@@ -62,6 +62,20 @@ function writeNpmLaunchers(platform: RuntimePlatform, nodeRoot: string): void {
   }
 }
 
+const PRUNED_NPM_MODULE_FILE = /(?:\.map|\.d\.[cm]?ts|^(?:readme|changelog|history|contributing|security|code_of_conduct)[^/]*\.md)$/iu
+
+/**
+ * Remove sourcemaps, TypeScript declarations, and Markdown documentation from the bundled npm's `node_modules`.
+ * Licenses and all runtime JS/executables remain untouched.
+ */
+async function pruneNpmNodeModules(root: string): Promise<void> {
+  if (!existsSync(root)) return
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !PRUNED_NPM_MODULE_FILE.test(entry.name)) continue
+    rmSync(join(entry.parentPath, entry.name), { force: true })
+  }
+}
+
 /**
  * Download, verify, and install Node.js and its bundled npm into the runtime directory.
  * @returns the bundled npm version.
@@ -109,6 +123,7 @@ async function prepareNode(platform: RuntimePlatform, arch: RuntimeArch): Promis
   // Documentation and manpages are never loaded by the embedded npm/npx CLIs.
   rmSync(join(npmDestination, 'docs'), { recursive: true, force: true })
   rmSync(join(npmDestination, 'man'), { recursive: true, force: true })
+  await pruneNpmNodeModules(join(npmDestination, 'node_modules'))
   const destinationRoot = join(RUNTIME_ROOT, 'node')
   const destination = join(destinationRoot, platform === 'win' ? 'node.exe' : 'node')
   rmSync(destinationRoot, { recursive: true, force: true })
@@ -237,15 +252,17 @@ async function main(): Promise<void> {
   const { platform, arch } = target()
   mkdirSync(DOWNLOAD_ROOT, { recursive: true })
   mkdirSync(RUNTIME_ROOT, { recursive: true })
-  const npmVersion = await prepareNode(platform, arch)
-  await prepareCuaDriver(platform, arch)
-  await installSyncthing({
-    platform,
-    arch,
-    downloads: DOWNLOAD_ROOT,
-    extraction: BUILD_PATHS.syncthingExtract,
-    destination: join(RUNTIME_ROOT, 'syncthing'),
-  })
+  const [npmVersion] = await Promise.all([
+    prepareNode(platform, arch),
+    prepareCuaDriver(platform, arch),
+    installSyncthing({
+      platform,
+      arch,
+      downloads: DOWNLOAD_ROOT,
+      extraction: BUILD_PATHS.syncthingExtract,
+      destination: join(RUNTIME_ROOT, 'syncthing'),
+    }),
+  ])
   const pnpmVersion = preparePnpm(platform, arch)
   writeFileSync(join(RUNTIME_ROOT, 'versions.json'), `${JSON.stringify({
     schemaVersion: 1,

@@ -18,7 +18,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { snapshotJsonValue } from '@aeven/util-values'
+import { isJsonValue, snapshotJsonValue } from '@aeven/util-values'
 import { SessionLogOffset } from '@aeven/session'
 import type {
   Session,
@@ -227,7 +227,7 @@ export class SessionProjectionCache extends Service {
     this.refreshedReplicas.add(session)
     const rows = this.ctx.sessionProjections.checkpoint(session)
     if (record !== undefined && coversRows(record.rows, rows)) return
-    void this.put(session.id, identity, rows).catch((error: unknown) => {
+    void this.put(session.id, identity, rows, true).catch((error: unknown) => {
       this.ctx.logger.warn(`session projection cache: replica write-back for "${session.id}" failed (cache stays stale): ${String(error)}`)
     })
   }
@@ -256,6 +256,7 @@ export class SessionProjectionCache extends Service {
       session.id,
       identityOf(session.header, session.inheritedEventCount),
       rows,
+      true,
     )
   }
 
@@ -380,9 +381,16 @@ export class SessionProjectionCache extends Service {
     }
   }
 
-  /** Replace one session's stored record with its log identity and a detached snapshot of `rows`. */
-  private async put(id: SessionId, identity: CheckpointIdentity, rows: ProjectionCheckpoint): Promise<void> {
-    const detached = snapshotJsonValue(rows)
+  /** Replace one session's stored record with its log identity and validated, detached `rows`. */
+  private async put(
+    id: SessionId,
+    identity: CheckpointIdentity,
+    rows: ProjectionCheckpoint,
+    alreadyDetached = false,
+  ): Promise<void> {
+    const detached = alreadyDetached
+      ? (isJsonValue(rows) ? rows : undefined)
+      : snapshotJsonValue(rows)
     if (detached === undefined) {
       throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
     }

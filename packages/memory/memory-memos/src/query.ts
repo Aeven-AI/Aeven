@@ -108,6 +108,29 @@ export function taskWords(text: string): Set<string> {
 }
 
 /**
+ * How well a learned procedure's name and description match pre-tokenized request words. A word of the name counts
+ * twice: the name is the kind of task, and its words (an application, a service, an action) are the ones a request
+ * for that task repeats.
+ * @param asked - tokenized words of the person's message and conversation context ({@link taskWords}).
+ * @param name - the procedure's kebab-case name.
+ * @param description - what the procedure does.
+ * @param common - words many procedures' names share, such as the product they all concern, which tell none apart.
+ * @returns the score; 0 when no word is shared.
+ */
+export function procedureMatchWords(
+  asked: ReadonlySet<string>,
+  name: string,
+  description: string,
+  common: ReadonlySet<string>,
+): number {
+  const named = taskWords(name)
+  let score = 0
+  for (const word of named) if (asked.has(word) && !common.has(word)) score += 2
+  for (const word of taskWords(description)) if (!named.has(word) && asked.has(word) && !common.has(word)) score += 1
+  return score
+}
+
+/**
  * How well a learned procedure's name and description match a request, by shared words. A word of the name counts
  * twice: the name is the kind of task, and its words (an application, a service, an action) are the ones a request
  * for that task repeats. Matching is by word, so a request in another language than the procedure matches only on
@@ -119,12 +142,7 @@ export function taskWords(text: string): Set<string> {
  * @returns the score; 0 when no word is shared.
  */
 export function procedureMatch(request: string, name: string, description: string, common: ReadonlySet<string>): number {
-  const asked = taskWords(request)
-  const named = taskWords(name)
-  let score = 0
-  for (const word of named) if (asked.has(word) && !common.has(word)) score += 2
-  for (const word of taskWords(description)) if (!named.has(word) && asked.has(word) && !common.has(word)) score += 1
-  return score
+  return procedureMatchWords(taskWords(request), name, description, common)
 }
 
 /**

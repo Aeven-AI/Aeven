@@ -918,8 +918,10 @@ export class ArtifactsService extends TypertRemoteService {
       ids.push(hit.artifact as ArtifactId)
     }
     for (const hit of own) add(hit)
-    const bySession = await this.index.artifactsOf(conversations)
-    for (const session of conversations) for (const hit of bySession.get(session) ?? []) add(hit)
+    if (ids.length < this.config.searchLimit && conversations.length > 0) {
+      const bySession = await this.index.artifactsOf(conversations)
+      for (const session of conversations) for (const hit of bySession.get(session) ?? []) add(hit)
+    }
     return { ids, complete: this.indexed }
   }
 

@@ -25,6 +25,8 @@ export const SEED_STORE_ARCHIVE_DIR = 'store-archives'
 export const SEED_STORE_ARCHIVE_MANIFEST = 'store-archives.json'
 
 const DEFAULT_SHARD_COUNT = 16
+const VALIDATION_CONCURRENCY = 8
+const POSIX_EXTRACTION_CONCURRENCY = 4
 const ARCHIVE_NAME_PATTERN = /^store-[0-9a-f]{2}\.tar$/u
 const STORE_VERSION_PATTERN = /^v\d+$/u
 
@@ -236,7 +238,7 @@ export function archivePnpmStore(
 /**
  * Validate and extract a packaged pnpm store archive set into an empty directory. Reading and writing stream through
  * the event loop, so the Electron main process stays responsive for the whole extraction.
- * Windows extracts up to sixteen validated shards concurrently and awaits every writer before reporting a failure.
+ * Shards are validated and extracted concurrently with bounded parallelism, awaiting every writer before reporting a failure.
  * @param seedRoot - verified packaged seed directory.
  * @param destination - empty Desktop-owned temporary extraction directory.
  * @param existingStore - pnpm store whose files are left out of the extraction where it already holds a file of the
@@ -267,7 +269,7 @@ export async function extractPnpmStoreArchives(
   }
   mkdirSync(destination, { recursive: true, mode: 0o700 })
   const paths = new Set<string>()
-  for (const archive of manifest.archives) {
+  const validateArchive = async (archive: SeedStoreArchiveRecord): Promise<void> => {
     const archivePath = join(archiveRoot, archive.file)
     const archiveShard = Number.parseInt(archive.file.slice('store-'.length, -'.tar'.length), 16)
     let entries = 0
@@ -306,6 +308,14 @@ export async function extractPnpmStoreArchives(
       throw new Error(`desktop seed: pnpm store archive ${archive.file} has an unexpected entry count`)
     }
   }
+  for (let offset = 0; offset < manifest.archives.length; offset += VALIDATION_CONCURRENCY) {
+    const results = await Promise.allSettled(
+      manifest.archives.slice(offset, offset + VALIDATION_CONCURRENCY).map(validateArchive),
+    )
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason
+    }
+  }
   const extracted = new Set<string>()
   const absent = (path: string, entry: { readonly size: number }): boolean => {
     if (existingStore !== undefined && !isStoreIndexPath(path)) {
@@ -316,8 +326,8 @@ export async function extractPnpmStoreArchives(
     return true
   }
   // tar serializes every file within an extractor on Windows. Validated shards contain distinct files, so separate
-  // extractors can write concurrently; POSIX already parallelizes files within each extractor.
-  const concurrency = process.platform === 'win32' ? DEFAULT_SHARD_COUNT : 1
+  // extractors can write concurrently on every platform.
+  const concurrency = process.platform === 'win32' ? DEFAULT_SHARD_COUNT : POSIX_EXTRACTION_CONCURRENCY
   for (let offset = 0; offset < manifest.archives.length; offset += concurrency) {
     const results = await Promise.allSettled(manifest.archives.slice(offset, offset + concurrency).map(archive => extract({
       chmod: true,

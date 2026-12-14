@@ -742,24 +742,48 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   }
 
   private async readArtifacts(): Promise<ListedArtifact[]> {
-    await this.ensureRootEncoding()
-    await this.loadListingIndex()
+    let resolveEncoding: (() => void) | undefined
+    let rejectEncoding: ((error: unknown) => void) | undefined
+    let encodingPromise: Promise<void> | undefined
+    if (this.rootEncodingCheck !== undefined) {
+      await this.ensureRootEncoding()
+    } else {
+      encodingPromise = new Promise<void>((resolve, reject) => {
+        resolveEncoding = resolve
+        rejectEncoding = reject
+      })
+      encodingPromise.catch(() => undefined)
+      this.rootEncodingCheck = encodingPromise
+    }
+    let read: (ListedArtifact | undefined)[]
+    try {
+      await this.loadListingIndex()
+      // Collect every session directory first, then read them concurrently: the
+      // per-directory work is three independent I/O waits (two existence probes
+      // and a bounded header read), and doing them one directory at a time made
+      // listing latency the sum of every session's I/O rather than its slowest.
+      const projects = await this.listProjectDirs()
+      const dirs = (await mapConcurrent(
+        projects,
+        LIST_READ_CONCURRENCY,
+        project => this.listSessionDirs(project),
+      )).flat()
+      const own = unwrapped(this)
+      read = await mapConcurrent(
+        dirs,
+        LIST_READ_CONCURRENCY,
+        dir => own.listedArtifactHeader(dir),
+      )
+      resolveEncoding?.()
+    } catch (error) {
+      if (encodingPromise !== undefined && this.rootEncodingCheck === encodingPromise) {
+        this.rootEncodingCheck = undefined
+      }
+      rejectEncoding?.(error)
+      throw error
+    }
     const artifacts: ListedArtifact[] = []
     const ids = new Set<SessionId>()
-    // Collect every session directory first, then read them concurrently: the
-    // per-directory work is three independent I/O waits (two existence probes
-    // and a bounded header read), and doing them one directory at a time made
-    // listing latency the sum of every session's I/O rather than its slowest.
-    const dirs: string[] = []
-    for (const project of await this.listProjectDirs()) {
-      dirs.push(...await this.listSessionDirs(project))
-    }
-    const own = unwrapped(this)
-    const read = await mapConcurrent(
-      dirs,
-      LIST_READ_CONCURRENCY,
-      dir => own.listedArtifactHeader(dir),
-    )
     const present = new Set(read.flatMap(artifact => artifact === undefined ? [] : [artifact.path]))
     for (const [path, entry] of this.listed) {
       if (present.has(path)) continue

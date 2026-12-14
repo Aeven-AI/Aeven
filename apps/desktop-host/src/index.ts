@@ -6,7 +6,7 @@
 
 import { createRequire } from 'node:module'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -350,7 +350,7 @@ function assetHandler(ctx: Context, projectDir: string): ConnectionFetchHandler 
       const target = resolve(normalize(join(distRoot, pathname)))
       if (target !== distRoot && !target.startsWith(distRoot + sep)) return new Response(null, { status: 403 })
       try {
-        const realTarget = realpathSync(target)
+        const realTarget = await realpath(target)
         if (realTarget !== distRoot && !realTarget.startsWith(distRoot + sep)) return new Response(null, { status: 403 })
         return new Response(request.method === 'HEAD' ? null : await readFile(realTarget), {
           headers: { 'content-type': MIME[extname(realTarget)] ?? 'application/octet-stream' },
@@ -437,7 +437,7 @@ const DESKTOP_BOOT_ATTEMPTS = 5
 export async function runDesktopHost(
   projectDir: string,
   writeResponse: (frame: Buffer) => Promise<void>,
-  options: { allowLinkedPackages?: boolean; portFile: string },
+  options: { allowLinkedPackages?: boolean; portFile: string; avnVersion?: string },
 ): Promise<DesktopHostController> {
   const absoluteProject = resolve(projectDir)
   mkdirSync(absoluteProject, { recursive: true })
@@ -519,7 +519,7 @@ export async function runDesktopHost(
     }
 
     return {
-      avnVersion: avnVersion(absoluteProject),
+      avnVersion: options.avnVersion ?? avnVersion(absoluteProject),
       url: connection.authenticatedUrl(subscriptionOrigin),
       aevenSignIn: aevenSignIn(ctx),
       skippedPlugins: skipped,
@@ -642,9 +642,10 @@ async function main(): Promise<void> {
     }
   }
   const home = resolveAvnHome()
-  const startup = await claimOrAttachHost(home, { lifetime: 'leased', avnVersion: avnVersion(projectDir) })
+  const installedAvnVersion = avnVersion(projectDir)
+  const startup = await claimOrAttachHost(home, { lifetime: 'leased', avnVersion: installedAvnVersion })
   if (startup.kind === 'attach') {
-    send({ type: 'ready', protocolVersion: DESKTOP_HOST_PROTOCOL_VERSION, avnVersion: avnVersion(projectDir), url: startup.url, ownsHost: false })
+    send({ type: 'ready', protocolVersion: DESKTOP_HOST_PROTOCOL_VERSION, avnVersion: installedAvnVersion, url: startup.url, ownsHost: false })
     requestPipe.destroy()
     responsePipe.destroy()
     process.disconnect()
@@ -654,19 +655,27 @@ async function main(): Promise<void> {
   // The process exits at the end of `stop`, which ends the routing with it.
   installSystemProxy(ipcProxyLookup(process).lookup)
   let controller: DesktopHostController | undefined
+  // Held for the launching shell while its IPC channel is open, so another
+  // launcher sees this Host in use; released when the shell leaves.
+  let releaseShellLease: (() => Promise<void>) | undefined
   try {
     controller = await runDesktopHost(projectDir, writeResponse, {
       allowLinkedPackages: option !== undefined,
       portFile: join(home, DESKTOP_PORT_FILE),
+      avnVersion: installedAvnVersion,
     })
-    await advertiseHostUrl(home, process.pid, controller.url)
+    const [advertiseResult, leaseResult] = await Promise.allSettled([
+      advertiseHostUrl(home, process.pid, controller.url),
+      acquireHostClientLease(home),
+    ])
+    if (leaseResult.status === 'fulfilled') releaseShellLease = leaseResult.value
+    if (advertiseResult.status === 'rejected') throw advertiseResult.reason
+    if (leaseResult.status === 'rejected') throw leaseResult.reason
   } catch (error: unknown) {
+    await releaseShellLease?.().catch(() => undefined)
     await controller?.dispose()
     throw error
   }
-  // Held for the launching shell while its IPC channel is open, so another
-  // launcher sees this Host in use; released when the shell leaves.
-  let releaseShellLease: (() => Promise<void>) | undefined = await acquireHostClientLease(home)
   send({
     type: 'ready',
     protocolVersion: DESKTOP_HOST_PROTOCOL_VERSION,

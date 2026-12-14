@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -7,8 +7,9 @@ import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt, { renderPrompt } from '@aeven/system-prompt'
 import {
   addHarnessSourceSection, assertEntriesActivated, assertEntriesLoaded, boot, bootTolerant,
-  FAIL_LOUD_RELEASE_TIMEOUT_MS, HARNESS_SOURCE_SECTION,
-  installFailLoud, loadEnv, loadLayeredEnv, loadOverlayPatches, resolveConfigPath, type FailLoudProcess,
+  FAIL_LOUD_RELEASE_TIMEOUT_MS, HARNESS_SOURCE_SECTION, healProfilesModuleFallback,
+  installFailLoud, loadEnv, loadLayeredEnv, loadOverlayPatches, PROFILE_PATCH_FILENAME,
+  resolveConfigPath, resolveProfileDir, type FailLoudProcess, type Profile,
 } from '../src/index.ts'
 
 const NAME = 'avn-test-bin'
@@ -980,5 +981,51 @@ describe('addHarnessSourceSection', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+})
+
+describe('healProfilesModuleFallback profile short-circuit', () => {
+  it('leaves .aeven-module-fallback uncreated when the profile has no external bundle anchors', async () => {
+    const installRoot = tmp()
+    const appDir = join(installRoot, 'app')
+    mkdirSync(join(appDir, 'node_modules', 'included-bundle'), { recursive: true })
+    writeFileSync(join(appDir, 'node_modules', 'included-bundle', 'package.json'), JSON.stringify({
+      name: 'included-bundle',
+      version: '0.0.0',
+      type: 'module',
+      main: './index.js',
+    }))
+    writeFileSync(join(appDir, 'node_modules', 'included-bundle', 'index.js'), 'export {}\n')
+    const installAnchor = join(appDir, 'package.json')
+    writeFileSync(installAnchor, JSON.stringify({
+      name: 'avn-app',
+      version: '0.0.0',
+      type: 'module',
+      main: './index.js',
+      dependencies: { 'included-bundle': '0.0.0' },
+    }))
+    writeFileSync(join(appDir, 'index.js'), 'export {}\n')
+
+    const home = tmp()
+    const profileDir = resolveProfileDir('no-external-bundles', home)
+    mkdirSync(profileDir, { recursive: true })
+    const profile: Profile = {
+      name: 'no-external-bundles',
+      dir: profileDir,
+      layers: [{
+        packageName: 'included-bundle',
+        packageDir: join(appDir, 'node_modules', 'included-bundle'),
+        patchPath: join(appDir, 'node_modules', 'included-bundle', 'cordis.patch.yml'),
+        patches: [],
+      }],
+      patchPath: join(profileDir, PROFILE_PATCH_FILENAME),
+      patches: [],
+      patchReload: 'live',
+    }
+
+    await healProfilesModuleFallback({ installAnchor, profile, home })
+
+    expect(existsSync(join(profileDir, '.aeven-module-fallback'))).toBe(false)
+    expect(existsSync(join(profileDir, 'node_modules'))).toBe(false)
   })
 })

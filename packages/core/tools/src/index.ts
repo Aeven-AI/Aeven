@@ -812,9 +812,16 @@ export class ToolRuntime extends Service {
   private cancellationStates = new WeakMap<ToolRunContext, ToolCancellationState>()
   /** Definition-owned final content transform snapshotted before policy begins. */
   private contentFinalizers = new WeakMap<ToolRunContext, ToolDefinition['finalizeContent']>()
+  /** Monotonic counter incremented whenever tool layers change, invalidating cached SDK sections. */
+  private layersVersion = 0
+  private readonly sdkCache = new WeakMap<ScopeKey, { readonly version: number; readonly language: string; readonly text: string }>()
+  private globalSdkCache: { readonly version: number; readonly language: string; readonly text: string } | undefined
   private readonly layers = new ScopedLayers(
     scope => new ToolLayer(scope),
-    () => { this.ctx.emit('tools/change') },
+    () => {
+      this.layersVersion += 1
+      this.ctx.emit('tools/change')
+    },
   )
   /** Presentation for scopes that declare none; {@link presentAs} shadows it per scope. */
   private readonly defaultMode: ToolPresentationMode
@@ -890,7 +897,16 @@ export class ToolRuntime extends Service {
         const render = SDK_RENDERERS[runtime.language]
         /* v8 ignore next -- requireCodeRuntime rejects an unknown language before this runs. */
         if (render === undefined) throw new Error(`avn-tools: no SDK renderer for ${runtime.language}`)
-        return render(this.sdkSchemas(context.scope))
+        const scope = context.scope
+        const cached = scope === undefined ? this.globalSdkCache : this.sdkCache.get(scope)
+        if (cached !== undefined && cached.version === this.layersVersion && cached.language === runtime.language) {
+          return cached.text
+        }
+        const text = render(this.sdkSchemas(scope))
+        const entry = { version: this.layersVersion, language: runtime.language, text }
+        if (scope === undefined) this.globalSdkCache = entry
+        else this.sdkCache.set(scope, entry)
+        return text
       },
     }
   }
@@ -1252,17 +1268,10 @@ export class ToolRuntime extends Service {
   private sdkSchemas(scope?: ScopeKey): ToolSdkSchema[] {
     return [...this.view(scope).visible.values()]
       .filter(definition => definition.name !== RUN_CODE_NAME)
-      .map((definition): ToolSdkSchema => {
-        const output = snapshotJsonValue(definition.output.schema)
-        /* v8 ignore next -- registration already validated and retained this schema as lossless JSON. */
-        if (output === undefined) {
-          throw new Error(`tool "${definition.name}" output schema must be lossless JSON before SDK projection`)
-        }
-        return {
-          ...this.schemaOf(definition, true),
-          output,
-        }
-      })
+      .map((definition): ToolSdkSchema => ({
+        ...this.schemaOf(definition, false),
+        output: definition.output.schema,
+      }))
   }
 
   /** Project one definition onto the model-facing schema fields. */

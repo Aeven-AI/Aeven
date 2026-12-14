@@ -1,5 +1,5 @@
 /** What an account's memory costs after a Host start: the saved vector index and the saved person listing. */
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -217,5 +217,52 @@ describe('the saved person listing', () => {
     const after = await created.profile({ scope: { owner: 'o', sessionId: 's' as never }, signal })
     expect(after.dates).toEqual([])
     expect((JSON.parse(readFileSync(file, 'utf8')) as { facts: unknown[] }).facts).toEqual([])
+  })
+
+  it('does not restore a stale person-facts file when a memory is forgotten while savePersonFacts is in flight', async () => {
+    const root = temporaryRoot()
+    const file = join(root, 'nested', 'person-facts.json')
+    const fact = (id: string, summary: string) => ({ refId: id, id, ts: 1_000, tags: ['domain:person'], userText: summary, summary })
+    let listed: readonly ReturnType<typeof fact>[] = [fact('a', 'Mira was born on 3 March 1990.')]
+    const owned = { ownerProfileId: '' }
+    const signal = new AbortController().signal
+    let lookups = 0
+    let forgetting: Promise<boolean> | undefined
+
+    const created = new MemosMemory({ writeTimeoutMs: 600_000,
+      cores: new OwnerCores(async () => ({
+        ...fakeCore([], { listTraces: async () => listed }),
+        getTrace: async () => owned,
+        deleteTrace: async () => { listed = []; return { deleted: true } },
+        shutdown: async () => {},
+      }) as never),
+      routes: new LlmRouteContext(),
+      toolLimits: { skills: 0, traces: 10, worldModels: 0 },
+      personFactsFile: () => {
+        lookups += 1
+        // Call 1 is restorePersonFacts; call 2 is savePersonFacts right before awaiting mkdir/writeFile.
+        if (lookups === 2) {
+          queueMicrotask(() => {
+            forgetting = created.forget({ owner: 'o', id: 'a' as never, signal })
+          })
+        }
+        return file
+      },
+      warn: () => {}, info: () => {},
+    })
+    cleanup.push(() => created.dispose())
+    const { ownerProfile } = await import('../src/runtime.ts')
+    owned.ownerProfileId = ownerProfile('o')
+
+    await created.profile({ scope: { owner: 'o', sessionId: 's' as never }, signal })
+    expect(forgetting).toBeDefined()
+    expect(await forgetting).toBe(true)
+
+    expect(existsSync(file)).toBe(false)
+    if (existsSync(join(root, 'nested'))) {
+      expect(readdirSync(join(root, 'nested'))).toEqual([])
+    }
+    const after = await created.profile({ scope: { owner: 'o', sessionId: 's' as never }, signal })
+    expect(after.dates).toEqual([])
   })
 })

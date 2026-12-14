@@ -1438,6 +1438,41 @@ describe('JsonlSessionPersistence: edge cases', () => {
     await expect(ctx.sessionPersistence.list()).rejects.toThrow(/unsupported flat-file layout/)
   })
 
+  it('cold-start list rejects encodingMismatch and resets rootEncodingCheck so fixing the directory succeeds', async () => {
+    const m = meta('cold-encoding-mismatch', '/cold-mismatch')
+    const dir = sessionDir(root, m.cwd, m.id)
+    const wrongArtifact = logPath(root, m.cwd, m.id, 'zstd')
+    await mkdir(dir, { recursive: true })
+    await writeFile(wrongArtifact, 'compressed-bytes')
+
+    // Cold-start list() before any other persistence call on this backend.
+    await expect(ctx.sessionPersistence.list()).rejects.toThrow(/configured for compression "none"/)
+
+    // Removing the mismatched artifact and writing a valid session succeeds because rootEncodingCheck reset on failure.
+    await rm(wrongArtifact)
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+    expect((await ctx.sessionPersistence.list()).map(header => header.id)).toEqual([m.id])
+  })
+
+  it('cold-start list rejects legacyLayout and resets rootEncodingCheck so fixing the directory succeeds', async () => {
+    const m = meta('cold-legacy-layout', '/cold-legacy')
+    const project = projectDir(root, m.cwd)
+    const legacyPath = join(project, `${encodeSegment(m.id)}.jsonl`)
+    await mkdir(project, { recursive: true })
+    await writeFile(legacyPath, `${JSON.stringify(toHeaderLine(m))}\n`)
+
+    // Cold-start list() before any other persistence call on this backend.
+    await expect(ctx.sessionPersistence.list()).rejects.toThrow(/unsupported flat-file layout/)
+
+    // Removing the legacy flat file allows subsequent list() and normal writes to succeed.
+    await rm(legacyPath)
+    expect(await ctx.sessionPersistence.list()).toEqual([])
+    await ctx.sessionPersistence.create(m)
+    await ctx.sessionPersistence.append(m.id, oneTurnLog())
+    expect((await ctx.sessionPersistence.list()).map(header => header.id)).toEqual([m.id])
+  })
+
   it('rejects a compressed obsolete flat-file artifact during targeted lookup', async () => {
     const m = meta('legacy-compressed-flat', '/legacy')
     const project = projectDir(root, m.cwd)

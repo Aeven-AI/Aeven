@@ -139,6 +139,44 @@ describe('memory sync', () => {
     expect(homeB.db.prepare('SELECT COUNT(*) AS n FROM writes').get()).toEqual({ n: 0 })
   })
 
+  it('skips rewriting rows whose scalar and Buffer BLOB columns match, and updates when a Buffer BLOB changes', async () => {
+    const network = new MemorySyncNetwork()
+    const a = network.device()
+    const b = network.device()
+    const homeA = memos()
+    const homeB = memos()
+    const initialVector = Buffer.from(new Float32Array([0.25, 0.5, 0.75]).buffer)
+    const updatedVector = Buffer.from(new Float32Array([0.5, 0.75, 1.0]).buffer)
+    insertTrace(homeA.db, 'tr_fe77777777', 'vector-row', initialVector)
+    const appliedTables: string[] = []
+    const warn = vi.fn<(message: string) => void>()
+    const mirrorB = new MemorySyncMirror(OWNER, homeB.file, b.asSync(), MODEL, TUNING, warn, (table) => { appliedTables.push(table) })
+    b.documentChanged = (id) => { mirrorB.documentChanged(id) }
+    cleanups.push(() => { void mirrorB.dispose() })
+    mirrorB.start()
+    mirror(a, homeA.file).mirror.start()
+
+    await vi.waitFor(() => {
+      const row = homeB.db.prepare('SELECT vec_summary FROM traces WHERE id = ?').get('tr_fe77777777') as { vec_summary: Buffer | null } | undefined
+      expect(row?.vec_summary).toBeInstanceOf(Buffer)
+      expect(Buffer.compare(row!.vec_summary!, initialVector)).toBe(0)
+    })
+    homeB.db.exec('CREATE TABLE writes (n INTEGER); CREATE TRIGGER count_writes AFTER UPDATE ON traces BEGIN INSERT INTO writes VALUES (1); END;')
+
+    const appliedBefore = appliedTables.length
+    mirrorB.documentChanged('id:memory/traces/fe')
+    await vi.waitFor(() => { expect(appliedTables.length).toBeGreaterThan(appliedBefore) })
+    expect(homeB.db.prepare('SELECT COUNT(*) AS n FROM writes').get()).toEqual({ n: 0 })
+
+    homeA.db.prepare('UPDATE traces SET vec_summary = ? WHERE id = ?').run(updatedVector, 'tr_fe77777777')
+    await vi.waitFor(() => {
+      const row = homeB.db.prepare('SELECT vec_summary FROM traces WHERE id = ?').get('tr_fe77777777') as { vec_summary: Buffer }
+      expect(Buffer.compare(row.vec_summary, updatedVector)).toBe(0)
+    })
+    expect(homeB.db.prepare('SELECT COUNT(*) AS n FROM writes').get()).toEqual({ n: 1 })
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   it('seeds existing rows only once per device', async () => {
     const network = new MemorySyncNetwork()
     const home = memos()

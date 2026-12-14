@@ -30,6 +30,7 @@ interface AssistantState {
   readonly turn: number
   readonly step: number
   readonly blocks: readonly (AssistantBlock | undefined)[]
+  readonly blockVisible: readonly (boolean | undefined)[]
   readonly visibleBlocks: number
   readonly firstVisibleSeq: number | undefined
   readonly firstVisibleTime: number | undefined
@@ -50,6 +51,7 @@ function initialState(turn: number, step: number): AssistantState {
     turn,
     step,
     blocks: [],
+    blockVisible: [],
     visibleBlocks: 0,
     firstVisibleSeq: undefined,
     firstVisibleTime: undefined,
@@ -70,10 +72,17 @@ function blockIsVisible(block: AssistantBlock | undefined): boolean {
   return true
 }
 
-function countVisibleBlocks(blocks: readonly AssistantBlock[]): number {
-  let count = 0
-  for (const block of blocks) if (blockIsVisible(block)) count++
-  return count
+function measureVisibility(blocks: readonly AssistantBlock[]): {
+  readonly blockVisible: readonly boolean[]
+  readonly visibleBlocks: number
+} {
+  let visibleBlocks = 0
+  const blockVisible = blocks.map((block) => {
+    const visible = blockIsVisible(block)
+    if (visible) visibleBlocks++
+    return visible
+  })
+  return { blockVisible, visibleBlocks }
 }
 
 function hasVisibleContent(blocks: readonly AssistantBlock[]): boolean {
@@ -101,30 +110,38 @@ function updateChunk(state: AssistantState, match: ConversationMatch): Assistant
   const blocks = [...state.blocks]
   let changedIndex = -1
   let previousVisible = false
+  let nextVisible = false
   switch (chunk.type) {
-    case 'block-start':
+    case 'block-start': {
       changedIndex = chunk.index
-      previousVisible = blockIsVisible(blocks[chunk.index])
-      blocks[chunk.index] = emptyAssistantBlock(chunk.blockType)
+      previousVisible = state.blockVisible[chunk.index] === true
+      const nextBlock = emptyAssistantBlock(chunk.blockType)
+      blocks[chunk.index] = nextBlock
+      nextVisible = blockIsVisible(nextBlock)
       break
+    }
     case 'text-delta': {
       const previous = blocks[chunk.index]
       changedIndex = chunk.index
-      previousVisible = blockIsVisible(previous)
-      blocks[chunk.index] = { kind: 'text', text: (previous?.kind === 'text' ? previous.text : '') + chunk.text }
+      previousVisible = state.blockVisible[chunk.index] === true
+      const sameKind = previous?.kind === 'text'
+      blocks[chunk.index] = { kind: 'text', text: (sameKind ? previous.text : '') + chunk.text }
+      nextVisible = (sameKind && previousVisible) || chunk.text.trim() !== ''
       break
     }
     case 'reasoning-delta': {
       const previous = blocks[chunk.index]
       changedIndex = chunk.index
-      previousVisible = blockIsVisible(previous)
-      blocks[chunk.index] = { kind: 'reasoning', text: (previous?.kind === 'reasoning' ? previous.text : '') + chunk.text }
+      previousVisible = state.blockVisible[chunk.index] === true
+      const sameKind = previous?.kind === 'reasoning'
+      blocks[chunk.index] = { kind: 'reasoning', text: (sameKind ? previous.text : '') + chunk.text }
+      nextVisible = (sameKind && previousVisible) || chunk.text.trim() !== ''
       break
     }
     case 'tool-call-delta': {
       const previous = blocks[chunk.index]
       changedIndex = chunk.index
-      previousVisible = blockIsVisible(previous)
+      previousVisible = state.blockVisible[chunk.index] === true
       const base = previous?.kind === 'tool-call'
         ? previous
         : { kind: 'tool-call' as const, callId: '', name: '', argsRaw: '' }
@@ -134,25 +151,36 @@ function updateChunk(state: AssistantState, match: ConversationMatch): Assistant
         name: chunk.name ?? base.name,
         argsRaw: base.argsRaw + chunk.argumentsDelta,
       }
+      nextVisible = false
       break
     }
-    case 'block-end':
+    case 'block-end': {
       changedIndex = chunk.index
-      previousVisible = blockIsVisible(blocks[chunk.index])
-      blocks[chunk.index] = toAssistantBlock(chunk.block)
+      previousVisible = state.blockVisible[chunk.index] === true
+      const nextBlock = toAssistantBlock(chunk.block)
+      blocks[chunk.index] = nextBlock
+      nextVisible = blockIsVisible(nextBlock)
       break
+    }
     case 'usage':
       return { ...state, usage: chunk.usage }
     default:
       return state
   }
+  let blockVisible = state.blockVisible
+  if (nextVisible !== previousVisible) {
+    const next = [...state.blockVisible]
+    next[changedIndex] = nextVisible
+    blockVisible = next
+  }
   const visibleBlocks = state.visibleBlocks
     - Number(previousVisible)
-    + Number(blockIsVisible(blocks[changedIndex]))
+    + Number(nextVisible)
   const firstToken = isTokenDelta(chunk)
   return {
     ...state,
     blocks,
+    blockVisible,
     visibleBlocks,
     hidden: visibleBlocks > 0 ? false : state.hidden,
     ...visibleBlocks > 0 && state.firstVisibleSeq === undefined
@@ -201,16 +229,25 @@ function chunkRunBoundaries(
 function updateChunkRun(state: AssistantState, event: ChunkRowEvent): AssistantState {
   const blocks = [...state.blocks]
   const previous = blocks[event.data.index]
-  const previousVisible = blockIsVisible(previous)
+  const previousVisible = state.blockVisible[event.data.index] === true
   let visibleFromStart = state.visibleBlocks - Number(previousVisible) > 0
+  let nextVisible = false
   if (event.type === 'chunkrow/text-chunks') {
-    const text = previous?.kind === 'text' ? previous.text : ''
-    visibleFromStart ||= text.trim() !== ''
-    blocks[event.data.index] = { kind: 'text', text: text + event.data.texts.join('') }
+    const sameKind = previous?.kind === 'text'
+    const text = sameKind ? previous.text : ''
+    const prevSameVisible = sameKind && previousVisible
+    visibleFromStart ||= prevSameVisible
+    const joined = event.data.texts.join('')
+    blocks[event.data.index] = { kind: 'text', text: text + joined }
+    nextVisible = prevSameVisible || joined.trim() !== ''
   } else if (event.type === 'chunkrow/reasoning-chunks') {
-    const text = previous?.kind === 'reasoning' ? previous.text : ''
-    visibleFromStart ||= text.trim() !== ''
-    blocks[event.data.index] = { kind: 'reasoning', text: text + event.data.texts.join('') }
+    const sameKind = previous?.kind === 'reasoning'
+    const text = sameKind ? previous.text : ''
+    const prevSameVisible = sameKind && previousVisible
+    visibleFromStart ||= prevSameVisible
+    const joined = event.data.texts.join('')
+    blocks[event.data.index] = { kind: 'reasoning', text: text + joined }
+    nextVisible = prevSameVisible || joined.trim() !== ''
   } else {
     const base = previous?.kind === 'tool-call'
       ? previous
@@ -221,6 +258,7 @@ function updateChunkRun(state: AssistantState, event: ChunkRowEvent): AssistantS
       name: Object.hasOwn(event.data, 'name') ? event.data.name as string : base.name,
       argsRaw: base.argsRaw + event.data.args.join(''),
     }
+    nextVisible = false
   }
   const boundaries = chunkRunBoundaries(
     event,
@@ -228,12 +266,19 @@ function updateChunkRun(state: AssistantState, event: ChunkRowEvent): AssistantS
     state.firstVisibleSeq === undefined,
     visibleFromStart,
   )
+  let blockVisible = state.blockVisible
+  if (nextVisible !== previousVisible) {
+    const next = [...state.blockVisible]
+    next[event.data.index] = nextVisible
+    blockVisible = next
+  }
   const visibleBlocks = state.visibleBlocks
     - Number(previousVisible)
-    + Number(blockIsVisible(blocks[event.data.index]))
+    + Number(nextVisible)
   return {
     ...state,
     blocks,
+    blockVisible,
     visibleBlocks,
     hidden: visibleBlocks > 0 ? false : state.hidden,
     ...(boundaries.firstVisible === undefined ? {} : {
@@ -313,10 +358,12 @@ function fallbackState(context: ConversationNodeContext<AssistantState>): Assist
     if (match.event.type === 'assistant/message') {
       state ??= initialState(match.event.data.turn, match.event.data.step)
       const blocks = toAssistantBlocks(match.event.data.message.content)
+      const { blockVisible, visibleBlocks } = measureVisibility(blocks)
       state = {
         ...state,
         blocks,
-        visibleBlocks: countVisibleBlocks(blocks),
+        blockVisible,
+        visibleBlocks,
         hidden: false,
         final: match,
         usage: match.event.data.usage,
@@ -400,10 +447,12 @@ export const assistantDefinition: ConversationNodeDefinition<AssistantState> = {
     if (match.event.type === 'assistant/chunk') return updateChunk(context.state, match)
     if (match.event.type === 'assistant/message') {
       const blocks = toAssistantBlocks(match.event.data.message.content)
+      const { blockVisible, visibleBlocks } = measureVisibility(blocks)
       return {
         ...context.state,
         blocks,
-        visibleBlocks: countVisibleBlocks(blocks),
+        blockVisible,
+        visibleBlocks,
         hidden: false,
         final: match,
         usage: match.event.data.usage,

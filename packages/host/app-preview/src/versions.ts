@@ -64,6 +64,31 @@ function versionOf(files: Readonly<Record<string, string>>): AppVersionId {
   return hash.digest('hex') as AppVersionId
 }
 
+/** Maximum concurrent file operations in one version scan, write, or prune pass. */
+const FILE_CONCURRENCY = 16
+
+/** Run an async operation over every item with at most `limit` in flight at once. */
+async function mapBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return
+  let next = 0
+  let failed = false
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (!failed && next < items.length) {
+      const item = items[next] as T
+      next += 1
+      try {
+        await work(item)
+      } catch (error: unknown) {
+        failed = true
+        throw error
+      }
+    }
+  })
+  const results = await Promise.allSettled(workers)
+  const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+  if (rejected !== undefined) throw rejected.reason
+}
+
 /** The Host's store of earlier site folder versions. */
 export class AppVersions {
   /** One promise per site, so two keepings of one site never interleave their writes. */
@@ -88,16 +113,23 @@ export class AppVersions {
     const hashed = new Map<string, { readonly token: string; readonly hash: string }>()
     const hashes: Record<string, string> = {}
     const read = new Map<string, Uint8Array>()
+    const toRead: AppVersionFile[] = []
     for (const file of files) {
-      let hash = known?.get(file.place)?.token === file.token ? known.get(file.place)?.hash : undefined
-      if (hash === undefined) {
-        const content = await file.read()
-        hash = sha256(content)
-        read.set(hash, content)
+      const cached = known?.get(file.place)?.token === file.token ? known.get(file.place)?.hash : undefined
+      if (cached !== undefined) {
+        hashed.set(file.place, { token: file.token, hash: cached })
+        hashes[file.place] = cached
+      } else {
+        toRead.push(file)
       }
+    }
+    await mapBounded(toRead, FILE_CONCURRENCY, async (file) => {
+      const content = await file.read()
+      const hash = sha256(content)
+      read.set(hash, content)
       hashed.set(file.place, { token: file.token, hash })
       hashes[file.place] = hash
-    }
+    })
     this.#hashed.set(site, hashed)
     return { hashes, read }
   }
@@ -128,19 +160,24 @@ export class AppVersions {
       const folder = this.#folder(site)
       await mkdir(join(folder, 'files'), { recursive: true })
       await mkdir(join(folder, 'versions'), { recursive: true })
+      const uniqueByHash = new Map<string, AppVersionFile>()
       for (const file of files) {
         const hash = hashes[file.place] as string
+        if (!uniqueByHash.has(hash)) uniqueByHash.set(hash, file)
+      }
+      await mapBounded([...uniqueByHash], FILE_CONCURRENCY, async ([hash, file]) => {
         const stored = join(folder, 'files', hash)
-        if (await exists(stored)) continue
+        if (await exists(stored)) return
         // A file hashed by an earlier keeping whose content the store no longer holds is read again.
         const content = read.get(hash) ?? await file.read()
         if (sha256(content) !== hash) throw new Error(`${file.place} changed while its version was kept`)
         await writeFile(stored, content)
-      }
+      })
       await writeFile(join(folder, 'versions', `${version}.json`), JSON.stringify(hashes))
       const entries = [{ version, at: now, by }, ...index.entries.filter(entry => entry.version !== version)]
       const kept = entries.slice(0, this.maxVersions)
-      for (const dropped of entries.slice(this.maxVersions)) await rm(join(folder, 'versions', `${dropped.version}.json`), { force: true })
+      await mapBounded(entries.slice(this.maxVersions), FILE_CONCURRENCY, dropped =>
+        rm(join(folder, 'versions', `${dropped.version}.json`), { force: true }))
       const staging = join(folder, `index.${String(now)}.tmp`)
       await writeFile(staging, JSON.stringify({ entries: kept } satisfies StoredIndex))
       await rename(staging, join(folder, 'index.json'))
@@ -196,13 +233,12 @@ export class AppVersions {
   async #prune(site: string, kept: readonly AppVersionEntry[]): Promise<void> {
     const folder = this.#folder(site)
     const used = new Set<string>()
-    for (const entry of kept) {
+    await mapBounded(kept, FILE_CONCURRENCY, async (entry) => {
       const files = JSON.parse(await readFile(join(folder, 'versions', `${entry.version}.json`), 'utf8')) as Record<string, string>
       for (const hash of Object.values(files)) used.add(hash)
-    }
-    for (const name of await readdir(join(folder, 'files'))) {
-      if (!used.has(name)) await rm(join(folder, 'files', name), { force: true })
-    }
+    })
+    const unused = (await readdir(join(folder, 'files'))).filter(name => !used.has(name))
+    await mapBounded(unused, FILE_CONCURRENCY, name => rm(join(folder, 'files', name), { force: true }))
   }
 
   async #serially(site: string, work: () => Promise<void>): Promise<void> {

@@ -36,6 +36,16 @@ export interface KeptBytes {
   readonly tag: string
 }
 
+/** Metadata of one file of a kept copy, without its bytes. */
+export interface KeptFileInfo {
+  /** Absolute path to the stored file on disk. */
+  readonly path: string
+  /** File size in bytes. */
+  readonly size: number
+  /** Changes whenever the file's bytes do. */
+  readonly tag: string
+}
+
 /** Account ids a folder is kept for; any other owner keeps and reads nothing. */
 const OWNER = /^[A-Za-z0-9_-]{1,128}$/
 const HASH = /^[0-9a-f]{64}$/
@@ -460,6 +470,24 @@ export class PageCopies {
   }
 
   /**
+   * Stat one file of a kept page folder without reading its bytes.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @param path - the file's place in the folder with `/` separators.
+   * @returns the file's metadata, `directory` for a folder of the copy, or undefined for a place the copy does not
+   * hold and for a file whose bytes have yet to arrive on this device.
+   */
+  async stat(owner: string, key: string, path: string): Promise<KeptFileInfo | 'directory' | undefined> {
+    const found = await this.entryOf(owner, key, path)
+    if (found === undefined || found === 'directory') return found
+    const { stored, file } = found
+    const entry = await stat(stored).catch(() => undefined)
+    return entry === undefined || !entry.isFile() || entry.size !== file.size
+      ? undefined
+      : { path: stored, size: file.size, tag: file.hash }
+  }
+
+  /**
    * Read one file of a kept page folder.
    * @param owner - the account the folder belongs to.
    * @param key - the name {@link PageCopies.keyOf} answers for the folder.
@@ -468,17 +496,30 @@ export class PageCopies {
    * a file whose bytes have yet to arrive on this device.
    */
   async read(owner: string, key: string, path: string): Promise<KeptBytes | 'directory' | undefined> {
+    const found = await this.entryOf(owner, key, path)
+    if (found === undefined || found === 'directory') return found
+    const { stored, file } = found
+    const bytes = await readFile(stored).catch(() => undefined)
+    return bytes === undefined || bytes.byteLength !== file.size ? undefined : { bytes, tag: file.hash }
+  }
+
+  /**
+   * Find one file of a kept page folder in the folder's listing.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @param path - the file's place in the folder with `/` separators.
+   * @returns the file's listing entry and where its bytes are stored, `directory` for a folder of the copy, or
+   * undefined for a place the copy does not hold.
+   */
+  private async entryOf(owner: string, key: string, path: string) {
     const root = this.folderOf(owner)
     const listed = root === undefined ? undefined : await this.listOf(root, key)
     if (root === undefined || listed === undefined) return undefined
     const file = listed.get(path)
-    if (file === undefined) {
-      const inside = `${path}/`
-      for (const place of listed.keys()) if (place.startsWith(inside)) return 'directory'
-      return undefined
-    }
-    const bytes = await readFile(join(root, 'files', file.hash.slice(0, 2), file.hash)).catch(() => undefined)
-    return bytes === undefined || bytes.byteLength !== file.size ? undefined : { bytes, tag: file.hash }
+    if (file !== undefined) return { stored: join(root, 'files', file.hash.slice(0, 2), file.hash), file }
+    const inside = `${path}/`
+    for (const place of listed.keys()) if (place.startsWith(inside)) return 'directory' as const
+    return undefined
   }
 
   /**

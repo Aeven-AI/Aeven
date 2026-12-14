@@ -147,6 +147,25 @@ function applyTurnErrors(
   }
 }
 
+/**
+ * Every field of an assistant request. `satisfies` fails to compile when a field is added to the request and not
+ * here, so a field the streaming fast path does not compare cannot keep a stale request on screen.
+ */
+const ASSISTANT_REQUEST_FIELDS = Object.keys({
+  purpose: true, startSeq: true, turn: true, step: true, startedAt: true, completedAt: true, status: true, error: true,
+  errorCode: true, retry: true, maxRetries: true, retryDelayMs: true, resultSeq: true, provenance: true,
+  requestConfig: true, usage: true, prompt: true, promptChange: true,
+} satisfies Record<keyof AssistantRequest, true>) as ReadonlyArray<keyof AssistantRequest>
+
+function assistantRequestEqual(
+  left: AssistantRequest | undefined,
+  right: AssistantRequest | undefined,
+): boolean {
+  if (left === right) return true
+  if (left === undefined || right === undefined) return false
+  return ASSISTANT_REQUEST_FIELDS.every(field => left[field] === right[field])
+}
+
 /** Simple keyed adapter retaining the old Trajectory snapshot and stage layout. */
 export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
   TrajectoryConversationViewNode,
@@ -155,6 +174,8 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
   private readonly nodes = new Map<string, TrajectoryConversationViewNode>()
   private readonly positions = new Map<string, number>()
   private contributions: TrajectoryConversationViewNode[] = []
+  private lastSnapshot: TrajectorySnapshot | undefined
+  private lastPartialPosition = -1
   readonly empty = EMPTY_TRAJECTORY_SNAPSHOT
 
   replace(input: {
@@ -170,18 +191,47 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
     readonly upserts: readonly TrajectoryConversationViewNode[]
   }): TrajectorySnapshot {
     let structural = false
+    let partialOnly = this.lastSnapshot !== undefined
+    let nextPartial: TrajectorySnapshot['partial'] = this.lastSnapshot?.partial ?? null
+    let nextPartialPosition = this.lastPartialPosition
     for (const node of input.upserts) {
       const previous = this.nodes.get(node.key)
       this.nodes.set(node.key, node)
       if (previous === undefined || previous.anchorSeq !== node.anchorSeq) {
         structural = true
+        partialOnly = false
         continue
       }
       const position = this.positions.get(node.key)
-      if (position === undefined) structural = true
-      else this.contributions[position] = node
+      if (position === undefined) {
+        structural = true
+        partialOnly = false
+        continue
+      }
+      this.contributions[position] = node
+      if (!partialOnly) continue
+      if (previous.data.kind !== 'assistant'
+        || node.data.kind !== 'assistant'
+        || previous.data.node !== node.data.node
+        || !assistantRequestEqual(previous.data.request, node.data.request)) {
+        partialOnly = false
+        continue
+      }
+      if (node.data.partial !== null) {
+        if (position >= nextPartialPosition) {
+          nextPartialPosition = position
+          nextPartial = node.data.partial
+        }
+      } else if (position === nextPartialPosition) {
+        partialOnly = false
+      }
     }
     if (structural) this.rebuildContributions()
+    if (!structural && partialOnly && this.lastSnapshot !== undefined) {
+      this.lastPartialPosition = nextPartialPosition
+      this.lastSnapshot = { ...this.lastSnapshot, partial: nextPartial }
+      return this.lastSnapshot
+    }
     return this.snapshot()
   }
 
@@ -214,9 +264,12 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
     let previousHeader: TrajectoryRequestHeaderState | undefined
     let previousTools: ReadonlyMap<string, ToolSchema> = new Map()
     let partial: TrajectorySnapshot['partial'] = null
+    let partialPosition = -1
     const runningCalls: TrajectorySnapshot['runningCalls'][number][] = []
 
-    for (const contribution of this.contributions) {
+    for (let index = 0; index < this.contributions.length; index++) {
+      const contribution = this.contributions[index]
+      if (contribution === undefined) continue
       const data = contribution.data
       if (data.kind === 'request-header') {
         previousHeader = data.header
@@ -233,7 +286,10 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
           ? undefined
           : headerFor(data.request, headersByStep, previousHeader)
         if (data.node !== undefined) finalized.push(withRequestConfig(data.node, header?.latest.prompt))
-        if (data.partial !== null) partial = data.partial
+        if (data.partial !== null) {
+          partial = data.partial
+          partialPosition = index
+        }
         if (data.request !== undefined) {
           const change = header?.change
           const includeChange = change !== undefined
@@ -272,7 +328,7 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
     applyTurnErrors(requests, turnEndings)
     finalized.sort((left, right) => left.seq - right.seq)
     const eventNodes = finalized
-    return {
+    const snapshot: TrajectorySnapshot = {
       eventNodes,
       eventLocations,
       requests,
@@ -280,6 +336,9 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
       partial,
       runningCalls,
     }
+    this.lastSnapshot = snapshot
+    this.lastPartialPosition = partialPosition
+    return snapshot
   }
 
   private rebuildContributions(): void {

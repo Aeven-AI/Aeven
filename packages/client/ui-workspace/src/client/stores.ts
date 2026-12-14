@@ -38,6 +38,13 @@ type WorkspaceViewState = {
   sessionUpdatedAtByAccount: Record<string, Record<string, number>>
 }
 
+/** One account's reconciled session order and observed timestamps to persist together. */
+export interface SessionOrderAccountSync {
+  readonly accountKey: string
+  readonly order: string[]
+  readonly updatedAt: Record<string, number>
+}
+
 /**
  * Annotation twin of the actions literal below (the export needs a declared
  * return type); drift fails assignability at the defineStore call.
@@ -55,6 +62,10 @@ type WorkspaceViewActions = {
     accountKey: string,
     order: string[],
     updatedAt: Record<string, number>,
+  ) => void
+  syncSessionOrderAccounts: (
+    draft: WorkspaceViewState,
+    updates: readonly SessionOrderAccountSync[],
   ) => void
   setSessionOrder: (draft: WorkspaceViewState, accountKey: string, order: string[]) => void
 }
@@ -103,6 +114,12 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
       syncSessionOrderAccount: (d, accountKey: string, order: string[], updatedAt: Record<string, number>) => {
         d.sessionOrderByAccount[accountKey] = order
         d.sessionUpdatedAtByAccount[accountKey] = updatedAt
+      },
+      syncSessionOrderAccounts: (d, updates: readonly SessionOrderAccountSync[]) => {
+        for (const { accountKey, order, updatedAt } of updates) {
+          d.sessionOrderByAccount[accountKey] = order
+          d.sessionUpdatedAtByAccount[accountKey] = updatedAt
+        }
       },
       setSessionOrder: (d, accountKey: string, order: string[]) => {
         d.sessionOrderByAccount[accountKey] = order

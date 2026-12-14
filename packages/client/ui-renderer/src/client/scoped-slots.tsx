@@ -686,6 +686,36 @@ function StrictSessionEntry({ slotKey, entry, ownerProps, slotInjected, hookCont
  * the anchor is purely addressable surface. Module-level constant — a stable
  * reference so the wrapper never diffs its style prop.
  */
+/**
+ * Per-(host, slotKey) subscribe/getVersion closure pair. Cached by host
+ * identity so useSyncExternalStore does not unsubscribe and resubscribe on
+ * every render of SlotOutlet or RootOutlet.
+ */
+const slotSubscriptionCache = new WeakMap<SlotRendererHost, Map<string, {
+  subscribe: (fn: () => void) => () => void
+  getVersion: () => number
+}>>()
+
+function slotSubscription(
+  host: SlotRendererHost,
+  slotKey: string,
+): { subscribe: (fn: () => void) => () => void; getVersion: () => number } {
+  let perKey = slotSubscriptionCache.get(host)
+  if (!perKey) {
+    perKey = new Map()
+    slotSubscriptionCache.set(host, perKey)
+  }
+  let cached = perKey.get(slotKey)
+  if (!cached) {
+    cached = {
+      subscribe: fn => host.subscribe(slotKey, fn),
+      getVersion: () => host.getVersion(slotKey),
+    }
+    perKey.set(slotKey, cached)
+  }
+  return cached
+}
+
 const ANCHOR_STYLE = { display: 'contents' } as const
 
 function SlotOutlet({ slotKey, ownerProps, opts }: {
@@ -695,10 +725,8 @@ function SlotOutlet({ slotKey, ownerProps, opts }: {
 }) {
   const host = useHost()
   // Version tick drives entries() re-read; the host batches per microtask.
-  useSyncExternalStore(
-    fn => host.subscribe(slotKey, fn),
-    () => host.getVersion(slotKey),
-  )
+  const subscription = slotSubscription(host, slotKey)
+  useSyncExternalStore(subscription.subscribe, subscription.getVersion)
   // Locale revision tick: a locale switch re-renders every outlet, and entry
   // bodies re-derive their `t` seat at the new revision (fresh identity).
   useLocaleRevision(host.locale)
@@ -899,10 +927,8 @@ const rootMounted = new WeakSet<object>()
  */
 function RootOutlet({ ownerProps }: { ownerProps: object }) {
   const host = useHost()
-  useSyncExternalStore(
-    fn => host.subscribe('root', fn),
-    () => host.getVersion('root'),
-  )
+  const subscription = slotSubscription(host, 'root')
+  useSyncExternalStore(subscription.subscribe, subscription.getVersion)
   useLocaleRevision(host.locale)
   const entry = host.entriesOfSlot('root')[0]
   if (!entry) {

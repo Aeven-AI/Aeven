@@ -18,7 +18,7 @@ import type { TypertLookup } from '@aeven/typert-protocol'
 import type { CreateSessionOptions, EpochHeader, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SurfaceIntent, SurfaceEventType } from './types.ts'
 import { deriveEventMessage, SurfaceManager } from './surface.ts'
 import type { SessionSurface } from './surface.ts'
-import { foldRequestHeader } from './request-header.ts'
+import { canonicalHeader } from './request-header.ts'
 
 export * from './types.ts'
 export { SessionPreparation } from './preparation.ts'
@@ -825,7 +825,11 @@ export class Session {
       // would desync every later comparison against the log, so mutation
       // throws instead.
       // The fold returns its input when the new events hold no header, and that input is already frozen.
-      const folded = foldRequestHeader(this.log.slice(this.headerFoldSeq), this.headerFold)
+      let folded = this.headerFold
+      for (let i = this.headerFoldSeq; i < this.log.length; i++) {
+        const event = this.log[i]
+        if (event?.type === 'request/header') folded = canonicalHeader(event.data.header)
+      }
       if (folded !== this.headerFold) this.headerFold = deepFreeze(folded)
       this.headerFoldSeq = this.log.length
     }
@@ -843,8 +847,9 @@ export class Session {
    */
   requestContext(): RequestContext | undefined {
     if (this.contextFoldSeq < this.log.length) {
-      for (const event of this.log.slice(this.contextFoldSeq)) {
-        if (event.type === 'request/context') this.contextFold = deepFreeze({ ...event.data })
+      for (let i = this.contextFoldSeq; i < this.log.length; i++) {
+        const event = this.log[i]
+        if (event?.type === 'request/context') this.contextFold = deepFreeze({ ...event.data })
       }
       this.contextFoldSeq = this.log.length
     }
@@ -886,11 +891,11 @@ export class Session {
       this.derivedNodes = 0
       this.derivedGeneration = generation
     }
-    for (const seq of nodes.slice(this.derivedNodes)) {
+    for (let i = this.derivedNodes; i < nodes.length; i++) {
       // Surface sequences are built from this.log — seq is always a valid
       // index by construction. The non-null assertion expresses that invariant.
       // oxlint-disable-next-line typescript/no-non-null-assertion
-      const msg = this.deriveEventMessage(this.log[seq]!)
+      const msg = this.deriveEventMessage(this.log[nodes[i]!]!)
       // A surface node is one of the five message-producing types, but an
       // empty-content assistant/message (a max-tokens step that hosts only
       // usage) derives to null and must not enter the transcript.

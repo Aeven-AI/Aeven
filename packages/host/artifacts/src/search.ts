@@ -13,6 +13,9 @@ import type { DatabaseSync } from 'node:sqlite'
 /** Format of the index; a database of another version is emptied and rebuilt from the logs. */
 const SCHEMA_VERSION = 4
 
+/** Maximum SQLite bind parameters per batched `IN (...)` query. */
+const SESSION_BATCH = 500
+
 /** Relative weight of each column in ranking: the name and title count most, the file's own text least. */
 const RANK_WEIGHTS = { name: 10, title: 8, context: 2, content: 1 } as const
 
@@ -203,11 +206,22 @@ export class SearchIndex {
   async artifactsOf(sessions: readonly string[]): Promise<Map<string, SearchHit[]>> {
     const found = new Map<string, SearchHit[]>()
     if (sessions.length === 0) return found
+    for (const session of sessions) found.set(session, [])
+    const unique = [...found.keys()]
     const db = await this.open()
-    const read = db.prepare('SELECT artifact, owner, project FROM docs WHERE session = ? ORDER BY rowid')
-    for (const session of sessions) {
-      const rows = read.all(session) as Array<{ artifact: string; owner: string | null; project: string | null }>
-      found.set(session, rows.map(row => ({ artifact: row.artifact, owner: row.owner ?? undefined, project: row.project ?? undefined })))
+    for (let offset = 0; offset < unique.length; offset += SESSION_BATCH) {
+      const batch = unique.slice(offset, offset + SESSION_BATCH)
+      const placeholders = batch.map(() => '?').join(', ')
+      const rows = db.prepare(
+        `SELECT session, artifact, owner, project FROM docs WHERE session IN (${placeholders}) ORDER BY rowid`,
+      ).all(...batch) as Array<{ session: string; artifact: string; owner: string | null; project: string | null }>
+      for (const row of rows) {
+        found.get(row.session)?.push({
+          artifact: row.artifact,
+          owner: row.owner ?? undefined,
+          project: row.project ?? undefined,
+        })
+      }
     }
     return found
   }

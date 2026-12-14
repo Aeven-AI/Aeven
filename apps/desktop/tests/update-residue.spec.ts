@@ -113,10 +113,10 @@ describe('desktop update residue', () => {
     await mkdir(resources, { recursive: true })
     await writeFile(join(resources, 'app-update.yml'), "provider: github\nupdaterCacheDirName: '@aevendesktop-updater'\n")
 
-    expect(updaterCacheDir(resources, join(root, 'Caches'))).toBe(join(root, 'Caches', '@aevendesktop-updater'))
-    expect(updaterCacheDir(join(root, 'missing'), join(root, 'Caches'))).toBeUndefined()
+    expect(await updaterCacheDir(resources, join(root, 'Caches'))).toBe(join(root, 'Caches', '@aevendesktop-updater'))
+    expect(await updaterCacheDir(join(root, 'missing'), join(root, 'Caches'))).toBeUndefined()
     await writeFile(join(resources, 'app-update.yml'), 'provider: github\n')
-    expect(updaterCacheDir(resources, join(root, 'Caches'))).toBeUndefined()
+    expect(await updaterCacheDir(resources, join(root, 'Caches'))).toBeUndefined()
   })
 
   it('reads the bundle identifier Squirrel names its cache after', async () => {

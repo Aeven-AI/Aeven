@@ -660,15 +660,15 @@ async function installHost(avnHome: string): Promise<void> {
   }, null, 2)}\n`
   if (windows) {
     await writeFile(files.manifest, manifest)
-    for (const key of windowsHostKeys()) await reg(['add', key, '/ve', '/t', 'REG_SZ', '/d', files.manifest, '/f'])
+    await Promise.all(windowsHostKeys().map(key => reg(['add', key, '/ve', '/t', 'REG_SZ', '/d', files.manifest, '/f'])))
     return
   }
-  for (const { browser, folder } of hostFolders()) {
+  await Promise.all(hostFolders().map(async ({ browser, folder }) => {
     const installed = await stat(browser).then(() => true, () => false)
-    if (!installed) continue
+    if (!installed) return
     await mkdir(folder, { recursive: true })
     await writeFile(join(folder, `${NATIVE_HOST_NAME}.json`), manifest)
-  }
+  }))
 }
 
 /**
@@ -836,9 +836,25 @@ export class ExtensionIntegration {
 
   async #serve(): Promise<void> {
     if (this.#stop !== undefined) return
-    await this.#parts.install(this.#avnHome)
-    const stopNative = await serveNativeHost(this.#parts.socket, this.#parts.registry)
-    const secret = await pairingSecret(this.#secretFile)
+    const [installResult, nativeResult, secretResult] = await Promise.allSettled([
+      this.#parts.install(this.#avnHome),
+      serveNativeHost(this.#parts.socket, this.#parts.registry),
+      pairingSecret(this.#secretFile),
+    ])
+    const stopNative = nativeResult.status === 'fulfilled' ? nativeResult.value : undefined
+    if (installResult.status === 'rejected') {
+      stopNative?.()
+      throw installResult.reason
+    }
+    if (nativeResult.status === 'rejected') {
+      stopNative?.()
+      throw nativeResult.reason
+    }
+    if (secretResult.status === 'rejected') {
+      stopNative?.()
+      throw secretResult.reason
+    }
+    const secret = secretResult.value
     // One pairing page per browser while the server runs; an extension retries every minute.
     const offered = new Set<string>()
     const served = await serveExtensions(this.#parts.registry, {
@@ -851,11 +867,11 @@ export class ExtensionIntegration {
         void this.#parts.pair(extensionId, browser, secret).catch((error: unknown) => { console.error('avn desktop: browser extension pairing failed', error) })
       },
     }).catch((error: unknown) => {
-      stopNative()
+      stopNative?.()
       throw error
     })
     this.#stop = () => {
-      stopNative()
+      stopNative?.()
       served.stop()
     }
     servingSecret = secret

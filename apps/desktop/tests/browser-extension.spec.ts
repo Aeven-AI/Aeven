@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import { EXTENSION_IDS, ExtensionLinks, hasExtension, lineTransport, pairingProof, serveExtensions } from '../src/browser-extension.ts'
+import { EXTENSION_IDS, ExtensionIntegration, ExtensionLinks, hasExtension, lineTransport, pairingProof, serveExtensions } from '../src/browser-extension.ts'
 
 const [EXTENSION_ID] = EXTENSION_IDS
 const SECRET = randomBytes(32).toString('hex')
@@ -221,6 +221,33 @@ describe('native host line transport', () => {
     } finally {
       client.destroy()
       await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    }
+  })
+})
+
+describe('ExtensionIntegration startup cleanup', () => {
+  it('closes the native host socket when install() rejects while serveNativeHost() succeeds', async () => {
+    const socket = join(folder, 'ext.sock')
+    const integration = new ExtensionIntegration(folder, {
+      registry: new ExtensionLinks(),
+      ports: [0],
+      pair: async () => {},
+      socket,
+      install: async () => { throw new Error('install failed') },
+      remove: async () => {},
+    })
+    try {
+      await expect(integration.setEnabled(true)).rejects.toThrow('install failed')
+      await expect(integration.start()).rejects.toThrow('install failed')
+      // The native host server was stopped on failure, so connecting to its socket must fail.
+      const connected = await new Promise<boolean>((resolve) => {
+        const client = connect(socket)
+        client.once('connect', () => { client.destroy(); resolve(true) })
+        client.once('error', () => { resolve(false) })
+      })
+      expect(connected).toBe(false)
+    } finally {
+      integration.close()
     }
   })
 })

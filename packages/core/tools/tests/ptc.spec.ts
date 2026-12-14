@@ -371,6 +371,62 @@ describe('mode-aware wire contribution', () => {
     expect(text(first)).toBe(text(second))
   })
 
+  it('caches SDK section output and invalidates when tools are added or disposed', async () => {
+    const { ctx, systemPrompt } = await setup({ mode: 'ptc' })
+    registerEcho(ctx, 'base_tool')
+    const sdkText = async (agent?: Agent) =>
+      (await systemPrompt.assemble(agent !== undefined ? { scope: agent } : undefined))
+        .sections.find(section => section.name === 'tools:sdk')?.text
+
+    const initial = await sdkText()
+    expect(initial).toContain('base_tool:')
+    expect(initial).not.toContain('extra_tool:')
+    expect(await sdkText()).toBe(initial)
+
+    const disposeExtra = ctx.tools.register(defineTool({
+      name: 'extra_tool',
+      description: 'Extra tool.',
+      parameters: { value: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      execute: args => Promise.resolve(args.value),
+    }))
+
+    const withExtra = await sdkText()
+    expect(withExtra).toContain('base_tool:')
+    expect(withExtra).toContain('extra_tool:')
+    expect(await sdkText()).toBe(withExtra)
+
+    disposeExtra()
+    expect(await sdkText()).toBe(initial)
+
+    const { scope, agent } = await mintAgentScope(ctx, 'sdk-cache-agent')
+    const scopedInitial = await sdkText(agent)
+    expect(scopedInitial).toBe(initial)
+    expect(await sdkText(agent)).toBe(scopedInitial)
+
+    const disposeScoped = scope.ctx.tools.register(defineTool({
+      name: 'scoped_only',
+      description: 'Scoped tool.',
+      parameters: { value: { type: 'string', required: true } },
+      output: {
+        schema: { type: 'string' },
+        render: (_args, value) => [{ type: 'text', text: value }],
+      },
+      execute: args => Promise.resolve(args.value),
+    }))
+
+    const scopedWithTool = await sdkText(agent)
+    expect(scopedWithTool).toContain('scoped_only:')
+    expect(await sdkText(agent)).toBe(scopedWithTool)
+    expect(await sdkText()).toBe(initial)
+
+    disposeScoped()
+    expect(await sdkText(agent)).toBe(scopedInitial)
+  })
+
   it('rejects every assembly when a non-native mode has no code runtime', async () => {
     const { systemPrompt } = await setup({ mode: 'ptc', runtime: false })
     await expect(systemPrompt.assemble()).rejects.toThrow(/requires a code runtime/)

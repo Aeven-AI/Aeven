@@ -526,37 +526,24 @@ function resolveModuleFallbackEntries(
   const manifestCache = new Map<string, ProfileManifest>()
   // BFS over the resolvable dependency graph; the visited set is the link
   // map itself (first resolution wins, matching Node's own nearest-wins).
-  const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: installAnchor, manifest: appManifest }]
-  for (let head = 0; head < queue.length; head += 1) {
-    const next = queue[head] as { anchor: string; manifest: ProfileManifest }
-    const searchPaths = ancestorNodeModules(dirname(next.anchor), searchCache)
-    // Peer dependencies participate: Service Definition packages (avn-subprocess,
-    // avn-compaction, ...) are peers of their implementations, never plain
-    // dependencies, yet out-of-tree plugins import them directly.
-    /* v8 ignore next -- a real app manifest always declares dependencies */
-    for (const dep of profileDependencyNames(next.manifest)) {
-      if (links.has(dep)) continue
-      let dir: string | undefined
-      for (const searchPath of searchPaths) {
-        const candidate = join(searchPath, dep)
-        if (existsSync(join(candidate, 'package.json'))) {
-          dir = candidate
-          break
-        }
-      }
-      // A declared-but-uninstalled dependency cannot be a loader-visible
-      // plugin; skip it rather than fail the whole boot.
-      if (dir === undefined) continue
-      links.set(dep, dir)
-      const manifestPath = join(dir, 'package.json')
-      let depManifest = manifestCache.get(manifestPath)
-      if (depManifest === undefined) {
-        depManifest = readModuleFallbackManifest(manifestPath)
-        manifestCache.set(manifestPath, depManifest)
-      }
-      queue.push({ anchor: manifestPath, manifest: depManifest })
+  // Peer dependencies participate: Service Definition packages (avn-subprocess,
+  // avn-compaction, ...) are peers of their implementations, never plain
+  // dependencies, yet out-of-tree plugins import them directly.
+  walkDependencies({ anchor: installAnchor, manifest: appManifest }, searchCache, (dep, searchPaths) => {
+    if (links.has(dep)) return undefined
+    const dir = installedDependency(searchPaths, dep)
+    // A declared-but-uninstalled dependency cannot be a loader-visible
+    // plugin; skip it rather than fail the whole boot.
+    if (dir === undefined) return undefined
+    links.set(dep, dir)
+    const manifestPath = join(dir, 'package.json')
+    let depManifest = manifestCache.get(manifestPath)
+    if (depManifest === undefined) {
+      depManifest = readModuleFallbackManifest(manifestPath)
+      manifestCache.set(manifestPath, depManifest)
     }
-  }
+    return { anchor: manifestPath, manifest: depManifest }
+  })
   const entries = !isPackagedExecutable()
     ? [...links].map(([packageName, packageDir]) => ({ kind: 'symlink' as const, packageName, packageDir }))
     : [...links].flatMap(([packageName, packageDir]) => {
@@ -782,43 +769,99 @@ function dependencyClosure(
 ): Map<string, string> {
   const links = new Map<string, string>()
   const visited = new Set(reserved)
+  const searchCache = new Map<string, readonly string[]>()
+  const manifestCache = new Map<string, ProfileManifest>()
+  const readManifest = (path: string): ProfileManifest => {
+    let manifest = manifestCache.get(path)
+    if (manifest === undefined) {
+      manifest = readModuleFallbackManifest(path)
+      manifestCache.set(path, manifest)
+    }
+    return manifest
+  }
   for (const anchor of anchors) {
     const canonicalAnchor = realpathSync.native(anchor)
-    const manifest = readModuleFallbackManifest(canonicalAnchor)
+    const manifest = readManifest(canonicalAnchor)
     /* v8 ignore next -- an installable package manifest always declares its name */
     if (manifest.name === undefined) continue
     if (!visited.has(manifest.name)) {
       visited.add(manifest.name)
       links.set(manifest.name, dirname(canonicalAnchor))
     }
-    const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: canonicalAnchor, manifest }]
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
-      // Service Provider packages commonly expose Service Definitions as peers.
-      /* v8 ignore next -- an installable package manifest always declares dependencies or peers */
-      for (const dep of profileDependencyNames(next.manifest)) {
-        if (visited.has(dep)) continue
-        const dir = packageDirFromAnchor(next.anchor, dep, exclude)
-        // A declared-but-uninstalled dependency cannot be loader-visible.
-        if (dir === undefined) continue
-        visited.add(dep)
-        links.set(dep, dir)
-        const manifestPath = join(dir, 'package.json')
-        queue.push({ anchor: manifestPath, manifest: readModuleFallbackManifest(manifestPath) })
-      }
-    }
+    // Service Provider packages commonly expose Service Definitions as peers.
+    walkDependencies({ anchor: canonicalAnchor, manifest }, searchCache, (dep, searchPaths) => {
+      if (visited.has(dep)) return undefined
+      const dir = installedDependency(searchPaths, dep, candidate => !exclude(candidate, dep))
+      // A declared-but-uninstalled dependency cannot be loader-visible.
+      if (dir === undefined) return undefined
+      visited.add(dep)
+      links.set(dep, dir)
+      const manifestPath = join(dir, 'package.json')
+      return { anchor: manifestPath, manifest: readManifest(manifestPath) }
+    })
   }
   return links
+}
+
+/** A package reached by a dependency walk: its manifest and the `package.json` it was read from. */
+interface DependencyNode {
+  readonly anchor: string
+  readonly manifest: ProfileManifest
+}
+
+/**
+ * Walk a package's dependency graph breadth-first, dependencies and peers alike.
+ * @param start - the package the walk starts at.
+ * @param searchCache - `node_modules` search paths by folder, shared across walks.
+ * @param visit - resolves one dependency name seen from a package; answers the package to walk next, or undefined to
+ * stop at that name.
+ */
+function walkDependencies(
+  start: DependencyNode,
+  searchCache: Map<string, readonly string[]>,
+  visit: (dep: string, searchPaths: readonly string[]) => DependencyNode | undefined,
+): void {
+  const queue: DependencyNode[] = [start]
+  for (let head = 0; head < queue.length; head += 1) {
+    const next = queue[head] as DependencyNode
+    const searchPaths = ancestorNodeModules(dirname(next.anchor), searchCache)
+    /* v8 ignore next -- an installable package manifest always declares dependencies or peers */
+    for (const dep of profileDependencyNames(next.manifest)) {
+      const found = visit(dep, searchPaths)
+      if (found !== undefined) queue.push(found)
+    }
+  }
+}
+
+/**
+ * The nearest installed copy of a dependency, as Node resolves it.
+ * @param searchPaths - `node_modules` folders from the nearest outward.
+ * @param dep - the package name.
+ * @param accept - further condition a candidate folder must meet.
+ * @returns the package folder, or undefined when no search path holds an accepted install.
+ */
+function installedDependency(
+  searchPaths: readonly string[],
+  dep: string,
+  accept: (candidate: string) => boolean = () => true,
+): string | undefined {
+  for (const searchPath of searchPaths) {
+    const candidate = join(searchPath, dep)
+    if (existsSync(join(candidate, 'package.json')) && accept(candidate)) return candidate
+  }
+  return undefined
 }
 
 /** Reconcile packages carried only by selected bundles into one profile. */
 function healProfileModuleFallback(profile: Profile, installationPackageNames: ReadonlySet<string>): void {
   const profileModulesDir = join(profile.dir, 'node_modules')
   const ownedModulesDir = join(profile.dir, PROFILE_MODULE_FALLBACK_DIR, 'node_modules')
-  mkdirSync(profileModulesDir, { recursive: true })
-  mkdirSync(ownedModulesDir, { recursive: true })
   const bundleAnchors = profile.layers
     .filter(layer => !installationPackageNames.has(layer.packageName))
     .map(layer => join(layer.packageDir, 'package.json'))
+  if (bundleAnchors.length === 0 && !existsSync(ownedModulesDir)) return
+  mkdirSync(profileModulesDir, { recursive: true })
+  mkdirSync(ownedModulesDir, { recursive: true })
   const bundleLinks = dependencyClosure(bundleAnchors, installationPackageNames, (candidate, packageName) => {
     const profileLink = join(profileModulesDir, packageName)
     if (canonicalLinkPath(candidate) !== canonicalLinkPath(profileLink)) return false
@@ -987,8 +1030,8 @@ export function loadProfile(
     }
     initProfile(dir, template.bundles, template.patchReload)
   }
-  normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
-  return loadProfileDirectory(binName, dir, installAnchor, options)
+  const manifest = normalizeShippedProfile(name, dir, readProfileManifest(binName, dir))
+  return loadProfileDirectoryWithManifest(binName, dir, installAnchor, manifest, options)
 }
 
 /**
@@ -1007,7 +1050,16 @@ export function loadProfileDirectory(
   installAnchor: string,
   options: { userLayer?: boolean } = {},
 ): Profile {
-  const manifest = readProfileManifest(binName, dir)
+  return loadProfileDirectoryWithManifest(binName, dir, installAnchor, readProfileManifest(binName, dir), options)
+}
+
+function loadProfileDirectoryWithManifest(
+  binName: string,
+  dir: string,
+  installAnchor: string,
+  manifest: ProfileManifest,
+  options: { userLayer?: boolean },
+): Profile {
   // A hand-written profile manifest may omit the avn section entirely.
   const bundles = manifest.avn?.profile?.bundles ?? []
   const rawPatchReload: unknown = manifest.avn?.profile?.patchReload

@@ -5,17 +5,24 @@
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import sharp from 'sharp'
 import { zipSync } from 'fflate'
+import type { Context } from '@deepseek-ai/cordis'
 import {
-  DrawingQueue, PreviewCache, embeddedThumbnail, previewKey, previewKind, siblingPdf,
+  Config, DrawingQueue, PreviewCache, apply, embeddedThumbnail, previewKey, previewKind, siblingPdf,
+  type Config as ConfigValue,
 } from '@aeven/host-artifact-previews'
 import { drawPdf } from '@aeven/host-artifact-previews/src/pdf.ts'
 import { serveFolder } from '@aeven/host-artifact-previews/src/folder-server.ts'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 
 const dirs: string[] = []
-afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
+const disposers: Array<() => unknown> = []
+afterEach(async () => {
+  for (const dispose of disposers.splice(0).reverse()) await dispose()
+  await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
+})
 async function scratch(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'artifact-previews-'))
   dirs.push(dir)
@@ -207,5 +214,72 @@ describe('folder server', () => {
     } finally {
       await server.close()
     }
+  })
+})
+
+describe('stored-copy thumbnail cache', () => {
+  it('serves a stored-copy thumbnail disk-cache hit without calling attachments.readObject', async () => {
+    const cacheDir = await scratch()
+    const png = new Uint8Array(await sharp({ create: { width: 40, height: 40, channels: 3, background: '#336699' } }).png().toBuffer())
+    const attachmentId = 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+
+    const mountRoute = (readObject: ReturnType<typeof vi.fn>) => {
+      let route: { fetch: (request: Request) => Promise<Response> } | undefined
+      const services: Record<string, unknown> = {
+        identityUsers: { actingUser: () => ({ id: 'account-1' }), mayReach: () => true, historyStart: () => undefined },
+        sessionPersistence: {
+          snapshot: async () => undefined,
+          inspect: async () => ({
+            meta: {},
+            events: [{ type: 'tool/result-file', data: { file: { attachmentId } } }],
+          }),
+        },
+        attachments: {
+          objectBytes: vi.fn(async () => png.byteLength),
+          readObject,
+        },
+      }
+      const ctx = {
+        effect: (start: () => unknown) => {
+          const dispose = start()
+          if (typeof dispose === 'function') disposers.push(dispose as () => unknown)
+        },
+        on: () => () => {},
+        logger: () => ({ debug: () => {}, warn: () => {} }),
+        get: (name: string) => services[name],
+        provide: () => {},
+        connection: { fetch: { register: (registered: typeof route) => { route = registered; return () => {} } } },
+        workspaceFiles: { locateFile: async () => undefined },
+        fs: { readBytes: async () => new Uint8Array() },
+      }
+      apply(ctx as unknown as Context, Config({ cacheDir } as Partial<ConfigValue> as ConfigValue))
+      return (url: string) => (route as NonNullable<typeof route>).fetch(new Request(url))
+    }
+
+    const url = `http://host/api/artifact-preview?sessionId=s1&path=%2Fwork%2Fphoto.png&copy=${encodeURIComponent(attachmentId)}`
+    const firstRead = vi.fn(async () => png)
+    const fetchFirst = mountRoute(firstRead)
+
+    const miss = await fetchFirst(url)
+    expect(miss.status).toBe(200)
+    expect(miss.headers.get('content-type')).toBe('image/webp')
+    const missBytes = new Uint8Array(await miss.arrayBuffer())
+    expect(firstRead).toHaveBeenCalledTimes(1)
+
+    // Same-process cache hit: must serve from disk without calling attachments.readObject again.
+    const warmHit = await fetchFirst(url)
+    expect(warmHit.status).toBe(200)
+    expect(warmHit.headers.get('etag')).toBe(miss.headers.get('etag'))
+    expect(new Uint8Array(await warmHit.arrayBuffer())).toEqual(missBytes)
+    expect(firstRead).toHaveBeenCalledTimes(1)
+
+    // Fresh instance over the same cache directory: disk-cache hit must never call attachments.readObject.
+    const secondRead = vi.fn(async () => png)
+    const fetchSecond = mountRoute(secondRead)
+    const coldHit = await fetchSecond(url)
+    expect(coldHit.status).toBe(200)
+    expect(coldHit.headers.get('etag')).toBe(miss.headers.get('etag'))
+    expect(new Uint8Array(await coldHit.arrayBuffer())).toEqual(missBytes)
+    expect(secondRead).not.toHaveBeenCalled()
   })
 })

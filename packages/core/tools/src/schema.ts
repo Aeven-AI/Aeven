@@ -2,7 +2,7 @@
 
 import { HarnessError } from '@aeven/llm'
 import type { ContentBlock } from '@aeven/llm'
-import type { JsonValue } from '@aeven/util-values'
+import { deepFreeze, type JsonValue } from '@aeven/util-values'
 import type { ToolDefinition, ToolExecution, ToolExecutionResult, ToolRunContext, ToolResult } from './index.ts'
 import { assertSupportedJsonSchema, isJsonSchemaRecord, isPlainJsonArray, JsonSchemaError, validateJsonSchemaValue } from './json-schema.ts'
 import type { JsonSchemaNode, JsonSchemaScalar, ObjectJsonSchema } from './json-schema.ts'
@@ -563,8 +563,8 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
   if (options.timeoutMs !== undefined && (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0)) {
     throw new Error(`defineTool(${options.name}): timeoutMs must be a positive finite number`)
   }
-  const parameters = parameterSchemaSpecToJsonSchema(options.parameters)
-  const outputSchema = valueSchemaSpecToJsonSchema(options.output.schema)
+  const parameters = deepFreeze(parameterSchemaSpecToJsonSchema(options.parameters))
+  const outputSchema = deepFreeze(valueSchemaSpecToJsonSchema(options.output.schema))
   const validate = (args: unknown): string[] => validateJsonSchemaValue(parameters, args, '')
   const tool: ToolDefinition = {
     name: options.name,

@@ -62,6 +62,41 @@ describe('headerEquals', () => {
   it('treats absent and empty tool arrays as equivalent canonical absence', () => {
     expect(headerEquals({ config: CONFIG }, { config: CONFIG, tools: [] })).toBe(true)
   })
+
+  it('returns identical results for frozen and unfrozen tool parameter schemas', () => {
+    const deepFreeze = <T>(value: T): T => {
+      if (typeof value === 'object' && value !== null) {
+        for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child)
+        Object.freeze(value)
+      }
+      return value
+    }
+    const makeParams = (propType: string): Record<string, unknown> => ({
+      type: 'object',
+      properties: { target: { type: propType } },
+      required: ['target'],
+    })
+
+    const unfrozenA: ToolSchema = { name: 't', description: 'd', parameters: makeParams('string') }
+    const unfrozenB: ToolSchema = { name: 't', description: 'd', parameters: makeParams('string') }
+    const frozenA: ToolSchema = { name: 't', description: 'd', parameters: deepFreeze(makeParams('string')) }
+    const frozenB: ToolSchema = { name: 't', description: 'd', parameters: deepFreeze(makeParams('string')) }
+    const unfrozenDiff: ToolSchema = { name: 't', description: 'd', parameters: makeParams('number') }
+    const frozenDiff: ToolSchema = { name: 't', description: 'd', parameters: deepFreeze(makeParams('number')) }
+
+    // Exercise both cold and cached lookups on frozen parameter objects.
+    for (let pass = 0; pass < 2; pass += 1) {
+      expect(headerEquals({ config: CONFIG, tools: [frozenA] }, { config: CONFIG, tools: [frozenB] })).toBe(true)
+      expect(headerEquals({ config: CONFIG, tools: [frozenA] }, { config: CONFIG, tools: [unfrozenA] })).toBe(true)
+      expect(headerEquals({ config: CONFIG, tools: [unfrozenA] }, { config: CONFIG, tools: [frozenB] })).toBe(true)
+      expect(headerEquals({ config: CONFIG, tools: [unfrozenA] }, { config: CONFIG, tools: [unfrozenB] })).toBe(true)
+
+      expect(headerEquals({ config: CONFIG, tools: [frozenA] }, { config: CONFIG, tools: [frozenDiff] })).toBe(false)
+      expect(headerEquals({ config: CONFIG, tools: [frozenA] }, { config: CONFIG, tools: [unfrozenDiff] })).toBe(false)
+      expect(headerEquals({ config: CONFIG, tools: [unfrozenA] }, { config: CONFIG, tools: [frozenDiff] })).toBe(false)
+      expect(headerEquals({ config: CONFIG, tools: [unfrozenA] }, { config: CONFIG, tools: [unfrozenDiff] })).toBe(false)
+    }
+  })
 })
 
 describe('foldRequestHeader', () => {

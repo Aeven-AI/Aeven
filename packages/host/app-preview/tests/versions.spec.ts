@@ -64,4 +64,70 @@ describe('AppVersions', () => {
     expect(await readdir(join(root, site!, 'files'))).toHaveLength(3)
     expect(await readdir(join(root, site!, 'versions'))).toHaveLength(2)
   })
+
+  it('waits for in-flight reads to settle before rejecting a failed keep, so a queued keep never overlaps it', async () => {
+    const { versions } = await store()
+    let slowStarted!: () => void
+    const started = new Promise<void>((resolve) => { slowStarted = resolve })
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => { releaseSlow = resolve })
+    let slowSettled = false
+    let secondStarted = false
+    let overlapped = false
+
+    const failing: AppVersionFile[] = [
+      {
+        place: 'a.js',
+        token: 'a1',
+        read: async () => {
+          await started
+          throw new Error('read failed')
+        },
+      },
+      {
+        place: 'b.js',
+        token: 'b1',
+        read: async () => {
+          slowStarted()
+          await slowGate
+          slowSettled = true
+          return new TextEncoder().encode('b')
+        },
+      },
+    ]
+    const queued: AppVersionFile[] = [
+      {
+        place: 'c.js',
+        token: 'c1',
+        read: async () => {
+          secondStarted = true
+          overlapped = !slowSettled
+          return new TextEncoder().encode('c')
+        },
+      },
+    ]
+
+    let firstSettled = false
+    const first = versions.keep('site', failing, 'agent', 1_000).finally(() => { firstSettled = true })
+    const second = versions.keep('site', queued, 'agent', 2_000)
+    // Attach rejection handler before awaiting other work so Node never reports an unhandled rejection.
+    const firstResult = first.then(() => undefined, (error: unknown) => error)
+
+    await started
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+    expect(firstSettled).toBe(false)
+    expect(secondStarted).toBe(false)
+
+    releaseSlow()
+    expect(await firstResult).toBeInstanceOf(Error)
+    expect((await firstResult as Error).message).toBe('read failed')
+    await second
+
+    expect(slowSettled).toBe(true)
+    expect(secondStarted).toBe(true)
+    expect(overlapped).toBe(false)
+    const entries = await versions.list('site')
+    expect(entries).toHaveLength(1)
+    expect(entries[0]?.at).toBe(2_000)
+  })
 })

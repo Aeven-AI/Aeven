@@ -118,6 +118,19 @@ describe('a file on no copy here', () => {
     expect((await fileRoute(EDITED, { 'If-None-Match': JSON.stringify(A) })).status).toBe(304)
   })
 
+  it('sends a stored copy with its byte length, so a player that needs the length reads it whole', async () => {
+    const { fileRoute, keep } = await harness({ copies: [[EDITED, A]] })
+    const text = `${'é'.repeat(70_000)}\n`
+    keep(A, text)
+    const response = await fileRoute(EDITED)
+    const bytes = Buffer.byteLength(text)
+    expect(response.headers.get('content-length')).toBe(String(bytes))
+    expect((await response.arrayBuffer()).byteLength).toBe(bytes)
+    const head = await fileRoute(EDITED, {}, 'HEAD')
+    expect(head.headers.get('content-length')).toBe(String(bytes))
+    expect(await head.text()).toBe('')
+  })
+
   it('opens from the newest of several copies', async () => {
     const { fileRoute, keep } = await harness({ copies: [[EDITED, A], [EDITED, B]] })
     keep(A, 'old\n')
