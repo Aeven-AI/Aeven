@@ -700,12 +700,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true when the site of the folder named by any of the paths is published.',
       },
       {
-        signature: 'publishedPages(sessionId: SessionId): readonly PublishedPage[]',
-        description: 'The page each published site of a conversation was published from, read from the site registry in memory.',
-        parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the sites\' folders.' }],
-        returns: 'each page\'s path as the workspace file service takes it, inside the conversation\'s workspace or else from the filesystem root, with the time its copy was published, in milliseconds since the epoch, and its address.',
-      },
-      {
         signature: 'keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void',
         description: 'Keep a copy of a page\'s folder for the account\'s other devices, as the acting user: every file a preview of the folder loads, including the files of Config.leftOutFolders its pages, scripts and stylesheets reference. It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host without Config.keepCopies, for a page this Host does not hold, or without an owner.',
         parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'owner', description: 'the account the conversation belongs to.' }, { name: 'stamp', description: 'a value that changes when the folder\'s files may have; a folder already kept under the same stamp since this Host started is not read again. Absent, the folder is read.' }],
@@ -7344,7 +7338,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Artifact',
-    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly copied?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n    readonly site?: string | undefined;\n    readonly project?: true | undefined;\n}',
+    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly copied?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n    readonly project?: true | undefined;\n}',
   },
   {
     name: 'ArtifactCursor',

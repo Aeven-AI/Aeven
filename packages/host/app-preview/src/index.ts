@@ -86,16 +86,6 @@ export interface AppProject {
   readonly built: { readonly page: string; readonly mtimeMs: number; readonly size: number } | undefined
 }
 
-/** The page a published site of a conversation was published from. */
-export interface PublishedPage {
-  /** The page's path, as the workspace file service takes it. */
-  readonly path: string
-  /** When the site's copy was published, in milliseconds since the epoch. */
-  readonly at: number
-  /** The address visitors read the published copy at. */
-  readonly url: string
-}
-
 /**
  * The projects of pages on this machine's disk, and whether a page's site is published, for a reader outside the
  * preview such as the card pictures and the Created list.
@@ -122,13 +112,6 @@ export interface AppProjects {
    * @returns true when the site of the folder named by any of the paths is published.
    */
   published(sessionId: SessionId, paths: readonly string[]): boolean
-  /**
-   * The page each published site of a conversation was published from, read from the site registry in memory.
-   * @param sessionId - the conversation whose workspace holds the sites' folders.
-   * @returns each page's path as the workspace file service takes it, inside the conversation's workspace or else
-   * from the filesystem root, with the time its copy was published, in milliseconds since the epoch, and its address.
-   */
-  publishedPages(sessionId: SessionId): readonly PublishedPage[]
   /**
    * Keep a copy of a page's folder for the account's other devices, as the acting user: every file a preview of the
    * folder loads, including the files of {@link Config.leftOutFolders} its pages, scripts and stylesheets reference.
@@ -880,12 +863,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     published: (sessionId, paths) => paths.some((path) => {
       const page = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
       return page !== undefined && names.known(sessionId, placeOf(page).folder)?.published !== undefined
-    }),
-    publishedPages: sessionId => names.ofSession(sessionId).flatMap((record) => {
-      const published = publishedOf(record)
-      return record.published === undefined || published === undefined
-        ? []
-        : [{ path: within(record.folder, record.published.page), at: published.at, url: published.url }]
     }),
     projectAt: async (page) => {
       if (!isAbsolute(page) || basename(page) !== 'index.html') return undefined

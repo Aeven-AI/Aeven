@@ -1,7 +1,7 @@
 /** An artifact's own address: its conversation with the file and stored copy after `#!`, read back the same way. */
 import { describe, expect, it } from 'vitest'
 import type { Artifact, ArtifactId } from '@aeven/host-artifacts/types'
-import { artifactHref, cardHref, linkedArtifact, opensNowhere, withKnownCopy } from '../src/client/links.ts'
+import { artifactHref, linkedArtifact, opensNowhere, withKnownCopy } from '../src/client/links.ts'
 
 const UUID = '45df5e4a-4133-4743-a3ec-dd98619df5a1'
 
@@ -53,10 +53,5 @@ describe('a Created card of a file another device holds', () => {
     expect(opensNowhere(artifact({ kind: 'image' }))).toBe(false)
     // A page may still be served on the conversation's preview site.
     expect(opensNowhere(artifact({ kind: 'page', missing: true }))).toBe(false)
-  })
-
-  it('links a published app whose files are not here to its site, and any other card to its conversation', () => {
-    expect(cardHref(artifact({ missing: true, site: 'https://second-scrub-castle.aeven.app/' }))).toBe('https://second-scrub-castle.aeven.app/')
-    expect(cardHref(artifact({ missing: true }))).toBe(artifactHref(artifact()))
   })
 })
