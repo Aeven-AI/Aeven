@@ -100,3 +100,27 @@ export type JobFollowFrame =
     readonly type: 'status'
     readonly job: JobView
   }
+
+/**
+ * One device's background jobs of one session, as it shares them with the account's other devices through session
+ * handoff: the session's own jobs, newest first and bounded, and the recent output of the jobs another device watches.
+ */
+export interface SharedJobs {
+  readonly jobs: readonly JobView[]
+  /** Per job id, the retained output tail a watching device reads; absent while no device watches one. */
+  readonly output?: Readonly<Record<string, SharedJobOutput>>
+}
+
+/** The recent output of one shared job. */
+export interface SharedJobOutput {
+  readonly chunks: readonly JobChunk[]
+  /** Offset the next chunk starts at. */
+  readonly next: number
+}
+
+/** What another device asks of a shared job: stop it, drop its finished record, or share its output for a while. */
+export interface SharedJobRequest {
+  readonly type: 'kill' | 'dismiss' | 'watch'
+  /** The job's id on the device that runs it. */
+  readonly jobId: string
+}

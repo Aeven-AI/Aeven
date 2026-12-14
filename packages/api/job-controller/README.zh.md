@@ -28,12 +28,19 @@ Host 控制器要求活体 Agent 注册表与 job 注册表（已发布组合里
 
 Client 入口安装 `ctx.jobs`（`IJobs`），由包内部的 `ClientJobsModel` 支撑。`kill(sessionId, jobId)` 转发到 `job.kill` 并把 Remote 结果交给调用方判定准入。`watchRows(sessionId)` 不论多少查看器持有都只为每个被关注的会话开一条名册流，最后一个释放后丢弃行；重连后的首帧已经是完整事实。`observe(sessionId, jobId)` 不论多少查看器展开同一 job 都只开一条 Gateway 流，按 job 保留有界的渲染尾部并用 `gapBefore` 标记淘汰或续读缺口，在终态帧上关闭视图或把流失败记到视图上，最后一个查看器释放后丢弃视图。插件在自己的上下文仍是当前上下文时解析 Gateway 流工厂与 `job` namespace，因为流的（重）开启跑在未声明 `remote.job` 的调用栈上。
 
+账户同步时（挂载了 `ctx.sessionHandoff`），Host 控制器把每个会话自己的 job 共享给账户的其他设备，不论哪台设备在写该会话：每一轮聚合过的生命周期提交之后，它经 `publishJobs` 发布该会话最新的 `shareMaxJobs` 个 job，标签截到 `shareLabelChars`，会话没有 job 后撤回共享。`job.list` 先列出本 Host 的 job，再列出其他设备共享的 job，其 id 形如 `<设备上的 id>@<设备 id>`；`visible(sessionId)` 返回同一合并集合，会话控制流的 `jobs` 帧也携带它。对共享 id 的 `job.follow` 向运行该 job 的设备发送 `watch` 请求，并每隔 `shareWatchMs` 的三分之一续期；观看期间，该设备最多每 `shareOutputMs` 一次把该 job 最新的 `shareOutputBytes` 输出加入共享，流读取它，更早的输出记为缺口。对共享 id 的 `job.kill` 与 `job.dismiss` 发送 `kill` 或 `dismiss` 请求，运行设备把它当作人自己的请求执行；`job.kill` 按共享的状态回答。设备撤回共享、关机或在同步提供者的 runner 租约内不再确认共享时，共享的 job 随之消失。
+
 ### 配置
 
 | 字段 | 默认值 | 含义 |
 |---|---:|---|
 | `observeFlushMs` | `100` | 注册表提交到下一次名册或输出读取之间的聚合窗口，毫秒 |
 | `observeMaxFrameBytes` | `65,536` | 每个观测输出帧的软字节预算；更大的单块整块发送 |
+| `shareMaxJobs` | `50` | 每个会话共享给账户其他设备的最多 job 数，最新的优先 |
+| `shareLabelChars` | `2,000` | 共享 job 标签的最大字符数；更长的被截断 |
+| `shareOutputBytes` | `16,384` | 其他设备观看的每个 job 共享的输出尾部字节数 |
+| `shareOutputMs` | `1,000` | 两次发布被观看输出之间的最短间隔，毫秒 |
+| `shareWatchMs` | `30,000` | 一次观看让 job 输出保持共享的时长，毫秒 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#aevenapi-job-controller)是所有受支持字段及其 JSDoc 的完整来源。
 
@@ -53,7 +60,7 @@ Client 入口安装 `ctx.jobs`（`IJobs`），由包内部的 `ClientJobsModel` 
 <a id="known-limitations-and-deferred-work"></a>
 
 - 环是尽力而为的实时预览，不是终端转录：生产者的拉取源按轮询轮次复制，同一轮询窗口内两条流的写入先 stdout 落地，客户端拼接 chunk 时也不区分 `channel`。
-- 两条流都是进程本地的：Host 重启丢失全部环与名册，续读的观测随后锚定在空注册表上，重开的名册从空开始。
+- 每个注册表都是进程本地的：Host 重启丢失全部环与名册，续读的观测随后锚定在空注册表上，重开的名册从空开始。其他设备只看到本 Host 共享的内容：被观看 job 的输出最多 `shareOutputBytes`；本 Host 未撤回共享就停止时，约晚一个 runner 租约才消失。
 - 按 session 的访问限制由注册表每次读取时的调用方参数强制；Remote 层本身服务任何已连接浏览器。
 
 <a id="dev-note"></a>

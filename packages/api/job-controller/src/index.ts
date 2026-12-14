@@ -4,7 +4,10 @@
  * namespace, and stops a job on a human's behalf. The streams are
  * projections of `ctx.jobs`; the model's consuming cursor and notice state
  * never observe them, and a human kill is not the model's own, so the
- * completion notice still reaches the owning agent.
+ * completion notice still reaches the owning agent. When the account syncs,
+ * this Host shares its sessions' jobs with the account's other devices and
+ * lists, follows, stops, and clears the jobs they share, so a background job
+ * shows on every device whichever one runs it.
  * @module @aeven/api-job-controller
  */
 
@@ -12,10 +15,14 @@ import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/jobs'
+import type { JobView } from '@aeven/jobs/view'
 import type { SessionId } from '@aeven/session'
+import type {} from '@aeven/session-handoff'
 import { Remote, RemoteError, TypertRemoteService } from '@aeven/typert-protocol'
 import { observeJobOutput } from './observe.ts'
+import { deviceJobs, followSharedJob, requestSharedJob, sharedJobTarget } from './remote.ts'
 import { streamJobRows } from './rows.ts'
+import { JobShare } from './share.ts'
 import type {
   JobKillRequest, JobKillValue, JobFollowFrame, JobFollowRequest, JobListFrame, JobListRequest, JobDismissRequest,
   JobDismissValue,
@@ -36,12 +43,40 @@ const DEFAULT_OBSERVE_FLUSH_MS = 100
 /** Default soft byte budget per output frame. */
 const DEFAULT_OBSERVE_MAX_FRAME_BYTES = 64 * 1024
 
+/** Default most jobs shared per session with the account's other devices. */
+const DEFAULT_SHARE_MAX_JOBS = 50
+
+/** Default longest shared job label, in characters. */
+const DEFAULT_SHARE_LABEL_CHARS = 2000
+
+/** Default output tail shared per watched job, in bytes. */
+const DEFAULT_SHARE_OUTPUT_BYTES = 16 * 1024
+
+/** Default shortest interval between two publications of watched output, in milliseconds. */
+const DEFAULT_SHARE_OUTPUT_MS = 1000
+
+/** Default length of one watch of another device's job output, in milliseconds. */
+const DEFAULT_SHARE_WATCH_MS = 30_000
+
 /** Job Controller deployment policy. */
 export interface Config {
   /** Coalescing window after a registry commit before the next rows or output read, in milliseconds (default 100). */
   readonly observeFlushMs?: number
   /** Soft byte budget per observation output frame (default 65536); one larger chunk ships whole. */
   readonly observeMaxFrameBytes?: number
+  /** Most jobs per session shared with the account's other devices, newest first (default 50). */
+  readonly shareMaxJobs?: number
+  /** Longest job label shared with the account's other devices, in characters (default 2000); a longer one is cut. */
+  readonly shareLabelChars?: number
+  /** Output tail shared per job another device watches, in bytes (default 16384). */
+  readonly shareOutputBytes?: number
+  /** Shortest interval between two publications of watched output, in milliseconds (default 1000). */
+  readonly shareOutputMs?: number
+  /**
+   * How long one watch keeps a job's output shared, in milliseconds (default 30000); a device following the job
+   * renews its watch three times per period.
+   */
+  readonly shareWatchMs?: number
 }
 
 /** Host service backing the generated `ctx.remote.job` namespace. */
@@ -51,10 +86,16 @@ export class JobController extends TypertRemoteService {
   static Config: z<Config> = z.object({
     observeFlushMs: z.natural().min(1).default(DEFAULT_OBSERVE_FLUSH_MS),
     observeMaxFrameBytes: z.natural().min(1).default(DEFAULT_OBSERVE_MAX_FRAME_BYTES),
+    shareMaxJobs: z.natural().min(1).default(DEFAULT_SHARE_MAX_JOBS),
+    shareLabelChars: z.natural().min(1).default(DEFAULT_SHARE_LABEL_CHARS),
+    shareOutputBytes: z.natural().min(1).default(DEFAULT_SHARE_OUTPUT_BYTES),
+    shareOutputMs: z.natural().min(1).default(DEFAULT_SHARE_OUTPUT_MS),
+    shareWatchMs: z.natural().min(3).default(DEFAULT_SHARE_WATCH_MS),
   })
 
   private readonly observeFlushMs: number
   private readonly observeMaxFrameBytes: number
+  private readonly shareWatchMs: number
 
   /**
    * @param ctx - Host context carrying the live Agent registry and the job registry.
@@ -67,6 +108,35 @@ export class JobController extends TypertRemoteService {
     const resolved = config as Required<Config>
     this.observeFlushMs = resolved.observeFlushMs
     this.observeMaxFrameBytes = resolved.observeMaxFrameBytes
+    this.shareWatchMs = resolved.shareWatchMs
+    new JobShare(ctx, {
+      flushMs: resolved.observeFlushMs,
+      maxJobs: resolved.shareMaxJobs,
+      labelChars: resolved.shareLabelChars,
+      outputBytes: resolved.shareOutputBytes,
+      outputMs: resolved.shareOutputMs,
+      watchMs: resolved.shareWatchMs,
+    })
+  }
+
+  /**
+   * The jobs one session can see on every device of its account: this Host's, then the ones the account's other
+   * devices share, whose ids carry `@<device id>`.
+   * @param sessionId - the session.
+   * @returns the jobs.
+   */
+  visible(sessionId: SessionId): JobView[] {
+    return [...this.ctx.jobs.list(sessionId), ...this.sharedRows(sessionId)]
+  }
+
+  /** The jobs the account's other devices share for a session. */
+  private sharedRows(sessionId: SessionId): JobView[] {
+    return deviceJobs(this.ctx, this.accountOf(sessionId), sessionId).flatMap(device => device.jobs)
+  }
+
+  /** The account a session belongs to: its header's owner, else the user acting on this request. */
+  private accountOf(sessionId: SessionId): string | undefined {
+    return this.ctx.get('sessions')?.get(sessionId)?.header.owner ?? this.ctx.get('identityUsers')?.actingUser()?.id
   }
 
   /**
@@ -80,7 +150,12 @@ export class JobController extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   list(request: JobListRequest, signal: AbortSignal): AsyncIterable<JobListFrame> {
     this.requireCallerSession(request.sessionId)
-    return streamJobRows(this.ctx.jobs, request, { flushMs: this.observeFlushMs }, signal)
+    return streamJobRows(this.ctx.jobs, request, { flushMs: this.observeFlushMs }, signal, {
+      rows: () => this.sharedRows(request.sessionId),
+      subscribe: wake => this.ctx.on('session-handoff/jobs', (_owner, sessionId) => {
+        if (sessionId === request.sessionId) wake()
+      }),
+    })
   }
 
   /**
@@ -96,6 +171,13 @@ export class JobController extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   follow(request: JobFollowRequest, signal: AbortSignal): AsyncIterable<JobFollowFrame> {
     if (request.sessionId !== undefined) this.requireCallerSession(request.sessionId)
+    if (request.sessionId !== undefined && sharedJobTarget(String(request.jobId)) !== undefined) {
+      return followSharedJob(this.ctx, this.accountOf(request.sessionId), request.sessionId, String(request.jobId), request.from, {
+        flushMs: this.observeFlushMs,
+        maxFrameBytes: this.observeMaxFrameBytes,
+        renewMs: Math.floor(this.shareWatchMs / 3),
+      }, signal)
+    }
     return observeJobOutput(this.ctx.jobs, request, {
       flushMs: this.observeFlushMs,
       maxFrameBytes: this.observeMaxFrameBytes,
@@ -116,6 +198,12 @@ export class JobController extends TypertRemoteService {
   @Remote('kill')
   kill(request: JobKillRequest): JobKillValue {
     this.requireCallerSession(request.sessionId)
+    const shared = this.requireSharedJob(request)
+    if (shared !== undefined) {
+      requestSharedJob(this.ctx, this.accountOf(request.sessionId), request.sessionId, String(request.jobId), 'kill')
+      const live = shared.status === 'running' || shared.status === 'stopping'
+      return { outcome: live ? 'requested' : 'already-finished' }
+    }
     const jobs = this.requireJob(request)
     // Same synchronous span as the lookup, so nothing can remove the job in
     // between — and a producer-cancel throw propagates per the registry
@@ -136,9 +224,30 @@ export class JobController extends TypertRemoteService {
   @Remote('dismiss')
   dismiss(request: JobDismissRequest): JobDismissValue {
     this.requireCallerSession(request.sessionId)
+    if (this.requireSharedJob(request) !== undefined) {
+      requestSharedJob(this.ctx, this.accountOf(request.sessionId), request.sessionId, String(request.jobId), 'dismiss')
+      return { outcome: 'dismissed' }
+    }
     const jobs = this.requireJob(request)
     jobs.remove(request.jobId, request.sessionId)
     return { outcome: 'dismissed' }
+  }
+
+  /**
+   * Resolve a job another device shares for the requesting session.
+   * @returns its view, or undefined when the id names a job of this Host.
+   * @throws `job/not-found` when the id names a shared job no device shares now.
+   */
+  private requireSharedJob(request: JobKillRequest | JobDismissRequest): JobView | undefined {
+    if (sharedJobTarget(String(request.jobId)) === undefined) return undefined
+    const job = this.sharedRows(request.sessionId).find(view => view.id === request.jobId)
+    if (job === undefined) {
+      throw new RemoteError('job/not-found', `job ${String(request.jobId)} is not shared by any device`, {
+        sessionId: request.sessionId,
+        jobId: request.jobId,
+      })
+    }
+    return job
   }
 
   /** Resolve a job through its requesting session's visibility fence. */

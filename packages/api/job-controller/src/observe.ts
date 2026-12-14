@@ -92,8 +92,15 @@ export async function* observeJobOutput(
   }
 }
 
-/** Split one read into frames along the soft per-frame byte budget. */
-function* outputFrames(
+/**
+ * Split one read into frames along the soft per-frame byte budget.
+ * @param chunks - the chunks read, in offset order.
+ * @param next - the offset the read continues from.
+ * @param lossy - whether bytes before the first chunk are missing.
+ * @param maxFrameBytes - the soft byte budget per frame.
+ * @returns the output frames.
+ */
+export function* outputFrames(
   chunks: readonly JobChunk[],
   next: number,
   lossy: boolean,

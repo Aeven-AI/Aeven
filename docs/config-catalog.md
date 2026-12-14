@@ -305,6 +305,19 @@ export interface Config {
   readonly observeFlushMs?: number
   /** Soft byte budget per observation output frame (default 65536); one larger chunk ships whole. */
   readonly observeMaxFrameBytes?: number
+  /** Most jobs per session shared with the account's other devices, newest first (default 50). */
+  readonly shareMaxJobs?: number
+  /** Longest job label shared with the account's other devices, in characters (default 2000); a longer one is cut. */
+  readonly shareLabelChars?: number
+  /** Output tail shared per job another device watches, in bytes (default 16384). */
+  readonly shareOutputBytes?: number
+  /** Shortest interval between two publications of watched output, in milliseconds (default 1000). */
+  readonly shareOutputMs?: number
+  /**
+   * How long one watch keeps a job's output shared, in milliseconds (default 30000); a device following the job
+   * renews its watch three times per period.
+   */
+  readonly shareWatchMs?: number
 }
 ```
 

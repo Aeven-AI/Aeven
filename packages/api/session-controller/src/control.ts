@@ -2,6 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@aeven/agent'
+import type {} from '@aeven/api-job-controller'
 import { Deque } from '@aeven/deque'
 import type { User } from '@aeven/identity-user'
 import type { JobView, JobEvent } from '@aeven/jobs'
@@ -116,6 +117,7 @@ export class SessionControlController {
     ctx.on('agent/status', ({ agent }) => { this.shareLive(agent) })
     ctx.on('session-handoff/live', (owner, sessionId) => { this.onRemoteLive(owner, sessionId) })
     ctx.on('session-handoff/inputs', (owner, sessionId) => { this.onInputs(owner, sessionId) })
+    ctx.on('session-handoff/jobs', (owner, sessionId) => { this.onSharedJobs(owner, sessionId) })
     ctx.sessionProjections.onChanged((session, key, value, seq) => {
       this.broadcast({
         type: 'projection',
@@ -129,7 +131,7 @@ export class SessionControlController {
       jobsCtx.jobs.events.subscribe({ owners: 'all' }, (event) => { this.onJobsChanged(event) })
     })
     ctx.on('session/created', (session) => {
-      const jobs = this.jobsFor(this.ctx.agents.get(session.id))
+      const jobs = this.jobsFor(session.id)
       if (jobs.length > 0) this.broadcast({ type: 'jobs', sessionId: session.id, jobs })
     })
     ctx.effect(() => () => {
@@ -164,7 +166,7 @@ export class SessionControlController {
     for (const session of sessions) {
       const agent = this.ctx.agents.get(session.id)
       queues[session.id] = this.withPending(session.header.owner, session.id, agent?.session === session ? queueItems(agent) : [])
-      jobs[session.id] = this.jobsFor(agent)
+      jobs[session.id] = this.jobsFor(session.id)
     }
     // Messages waiting for a session this Host has not loaded show too.
     if (caller !== undefined) {
@@ -326,21 +328,30 @@ export class SessionControlController {
     if (event.type === 'output') return
     const owner = event.job.owner
     if (owner !== undefined) {
-      this.broadcast({ type: 'jobs', sessionId: owner, jobs: this.jobsFor(this.ctx.agents.get(owner)) })
+      this.broadcast({ type: 'jobs', sessionId: owner, jobs: this.jobsFor(owner) })
       return
     }
     for (const session of this.ctx.sessions.list()) {
       this.broadcast({
         type: 'jobs',
         sessionId: session.id,
-        jobs: this.jobsFor(this.ctx.agents.get(session.id)),
+        jobs: this.jobsFor(session.id),
       })
     }
   }
 
-  private jobsFor(agent: Agent | undefined): SessionJob[] {
+  /** A session's jobs on every device of its account when the job controller shares them, else this Host's. */
+  private jobsFor(sessionId: SessionId): SessionJob[] {
+    const controller = this.ctx.get('jobController')
+    if (controller !== undefined) return controller.visible(sessionId).map(jobView)
     const jobs = this.ctx.get('jobs')
-    return jobs === undefined ? [] : jobs.list(agent?.id).map(jobView)
+    return jobs === undefined ? [] : jobs.list(sessionId).map(jobView)
+  }
+
+  /** Show the jobs another device shares for a session, which this Host's registry never announces. */
+  private onSharedJobs(owner: string, sessionId: SessionId): void {
+    const header = (this.ctx.sessions.get(sessionId)?.header ?? { id: sessionId, owner }) as SessionHeader
+    this.broadcastFor(header, { type: 'jobs', sessionId, jobs: this.jobsFor(sessionId) })
   }
 
   private broadcast(frame: SessionControlFrame & { readonly sessionId: SessionId }): void {

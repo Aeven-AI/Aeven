@@ -33,7 +33,8 @@ import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId
 import type { SessionEraseOrigin, SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentError, AttachmentId, type AttachmentStore } from '@aeven/attachment'
-import type { DesktopModelGroup, HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
+import type { DesktopModelGroup, HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedDeviceJobs, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
+import { JOBS, SharedJobs } from './jobs.ts'
 
 /** One session as the index records it: metadata only; the stream is the history. */
 interface IndexEntry {
@@ -529,6 +530,14 @@ interface LiveEntry {
 /** Receives the id of a session whose live state another device changed. */
 export type SessionLiveChange = (sessionId: SessionId) => void
 
+/** Receives what the account's other devices change about the background jobs they share. */
+export interface SessionJobEvents {
+  /** A session whose jobs another device shares changed, or whose share lapsed. */
+  changed(sessionId: SessionId): void
+  /** Another device asked this device to act on a job of a session; the request is the asking Consumer's JSON. */
+  requested(sessionId: SessionId, request: unknown): void
+}
+
 /** One forwarded input waiting for the device that runs its session's next turn. */
 interface InboxEntry {
   /** The session. */
@@ -973,6 +982,8 @@ function resentEdit(
 /** One account's, or one shared project's, session mirror on this device. */
 export class SessionMirror {
   private docs: { index: SyncDocument; inbox: SyncDocument; names: SyncDocument; live: SyncDocument } | undefined
+  /** The background jobs this device and the account's other devices share; set once the mirror started. */
+  private sharedJobs: SharedJobs | undefined
   /** Per session and delivery line, the forward this device runs last; the next one on the line waits for it. */
   private readonly forwarding = new Map<string, Promise<void>>()
   private starting: Promise<void> | undefined
@@ -1328,6 +1339,7 @@ export class SessionMirror {
    * @param eraseStored - stops a live session and erases this device's stored copy of a session another device
    * erased or moved; it calls {@link SessionPersistence.erase} with origin `synced` and, for a move, the replacement.
    * @param scope - the sessions this mirror serves; the account's own sessions by default.
+   * @param jobEvents - receives changes of the background jobs other devices share, and their requests for this device's.
    */
   constructor(
     private readonly owner: string,
@@ -1346,6 +1358,7 @@ export class SessionMirror {
     private readonly inputsChanged?: (sessionId: SessionId) => void,
     private readonly eraseStored?: (sessionId: SessionId, replacedBy?: SessionId) => Promise<void>,
     private readonly scope: MirrorScope = accountScope(owner),
+    private readonly jobEvents?: SessionJobEvents,
   ) {}
 
   /** @returns the refusal for a session this mirror does not serve. */
@@ -2447,6 +2460,34 @@ export class SessionMirror {
   }
 
   /**
+   * Share this device's background jobs of a session with the account's other devices, or withdraw the share.
+   * @param sessionId - the session.
+   * @param jobs - the jobs, in the publishing Consumer's vocabulary, or undefined to withdraw them.
+   */
+  publishJobs(sessionId: SessionId, jobs: unknown): void {
+    this.sharedJobs?.publish(sessionId, jobs)
+  }
+
+  /**
+   * The background jobs the account's other devices share for a session.
+   * @param sessionId - the session.
+   * @returns one entry per sharing device; none before the mirror started.
+   */
+  jobsOf(sessionId: SessionId): readonly SharedDeviceJobs[] {
+    return this.sharedJobs?.of(sessionId) ?? []
+  }
+
+  /**
+   * Ask the device that runs a background job of a session to act on it.
+   * @param sessionId - the session.
+   * @param device - that device's id.
+   * @param request - the request, in the asking Consumer's vocabulary.
+   */
+  requestJob(sessionId: SessionId, device: string, request: unknown): void {
+    this.sharedJobs?.request(sessionId, device, request)
+  }
+
+  /**
    * The live state the device running a session's turn published for it.
    * @param sessionId - the session.
    * @returns the state, or undefined when no other device runs a turn of it.
@@ -2920,11 +2961,20 @@ export class SessionMirror {
     const inbox = await this.sync.openDocument(this.owner, INBOX)
     const names = await this.sync.openDocument(this.owner, DEVICES)
     const live = await this.sync.openDocument(this.owner, LIVE)
+    const jobs = await this.sync.openDocument(this.owner, JOBS)
     if (this.isClosed()) {
-      for (const handle of [index, inbox, names, live]) handle.close()
+      for (const handle of [index, inbox, names, live, jobs]) handle.close()
       return
     }
     this.docs = { index, inbox, names, live }
+    this.sharedJobs = new SharedJobs(jobs, {
+      device: () => this.device(),
+      deviceEntry: device => this.devices()?.get(device),
+      ttlMs: this.tuning.runnerLease?.ttlMs ?? Infinity,
+      changed: (sessionId) => { this.jobEvents?.changed(sessionId) },
+      requested: (sessionId, request) => { this.jobEvents?.requested(sessionId, request) },
+    })
+    this.sharedJobs.start()
     this.watchLateFiling()
     // Withdrawn before any erasure applies here, so a stored copy of a restored session is never erased.
     await this.withdrawErasures()
@@ -3027,6 +3077,8 @@ export class SessionMirror {
           const state = states.get(id)
           if (state !== undefined && state.device === this.device()) states.set(id, { ...state, at: Date.now() })
         }
+        // Background jobs outlive their turns, so their shares are confirmed whether or not a turn runs.
+        this.sharedJobs?.renew()
       }, renew)
     }
     void this.publish()
@@ -4190,6 +4242,8 @@ export class SessionMirror {
       const states = this.liveStates()
       for (const [id, state] of [...states.entries()]) if (state.device === this.device()) states.delete(id)
     }
+    // This device's jobs end with this process.
+    this.sharedJobs?.dispose()
     for (const handle of Object.values(this.docs ?? {})) handle.close()
   }
 }
