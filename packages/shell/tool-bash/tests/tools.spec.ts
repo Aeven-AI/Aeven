@@ -205,6 +205,28 @@ describe('undeclared generated documents', () => {
 })
 
 describe('declared generated files', () => {
+  it('records preview roles only for verified HTML outputs', async () => {
+    const ctx = await setup()
+    const root = mkdtempSync(join(tmpdir(), 'avn-app-'))
+    const fsFiber = await ctx.plugin(LocalFileSystem)
+    try {
+      const args = {
+        description: 'Build app', workdir: root, command: 'echo ref > index.html; echo app > report.html',
+        output_files: ['index.html', 'report.html', 'missing.html'], reference_files: ['index.html', 'missing.html'],
+      }
+      expect((await call(ctx, 'bash', { ...args, app_entry: 'outside.html' })).isError).toBe(true)
+      expect((await call(ctx, 'bash', { ...args, app_entry: 'index.html' })).isError).toBe(true)
+      const result = await call(ctx, 'bash', { ...args, app_entry: 'report.html' })
+      expect(result.meta).toEqual({ producedFiles: [
+        { path: join(root, 'index.html'), created: true, appEntry: false },
+        { path: join(root, 'report.html'), created: true, appEntry: true },
+      ] })
+    } finally {
+      await fsFiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('records new and modified outputs but excludes unchanged, missing, and directory paths', async () => {
     const ctx = await setup()
     const root = mkdtempSync(join(tmpdir(), 'avn-generated-files-'))
@@ -827,7 +849,7 @@ describe('background execution through the job runtime', () => {
 
     const schema = ctx.tools.schemas().find(s => s.name === 'bash')!
     expect(Object.keys(schema.parameters.properties as Record<string, unknown>))
-      .toEqual(['description', 'command', 'timeoutMs', 'workdir', 'output_files'])
+      .toEqual(['description', 'command', 'timeoutMs', 'workdir', 'app_entry', 'reference_files', 'output_files'])
     expect(schema.description).toContain('Background execution is not available')
     expect(schema.description).not.toContain('run_in_background')
     // The registry-held definition agrees (schema and capability never disagree).

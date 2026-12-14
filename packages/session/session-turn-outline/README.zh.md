@@ -50,6 +50,8 @@ wire 值是按 `seq` 严格递增、按 `turn` 不减的完整条目数组（整
 
 `turnDeliverables` 的 wire 值列出每个产出过文件的轮次，按首次结算顺序给出 `{ turn, produced }` 条目。每个文件来自一次成功的 `write`、`edit` 或修改型 `str_replace_editor` 调用，来自 Claude Code 的一次成功的 `Write`、`Edit` 或 `MultiEdit` 调用（使用 Claude Code 模型的对话以这些名称记录它们），或来自命令结果声明的、或后台任务完成通知列出的 `producedFiles`（后者归入最新开始的轮次），读取它们的是聊天 `deliverables` Definition 所用的同一组 `./client` 读取函数。文件按轮次以路径和声明方式折叠：`seq` 为首次结算，仅当每次修改都记录了行数时，wire 值才包含累加的行数，最新的存储副本优先。`session/rewind` 会丢弃在其目标处或之后首次结算的文件。等待结果的调用只留在 Host 状态中，不发布任何内容。
 
+显式 HTML 选择按结算顺序单独记录，以便回退时移除后续选择。每条路径以最后一次显式 `appEntry` 为准。指定预览页的轮次仅交付这些页面作为应用。
+
 ### 失败与恢复
 
 没有投影注册表时单元是惰性的：`inject` 使 fiber 保持挂起，不注册任何内容，因此其他装配缺少 `turnOutline` 键。卸载插件会移除该键，因为注册是挂载 fiber 上的 effect。持久缓存行在恢复时经受 schema 校验——包括轮次严格递增的顺序——损坏的行被丢弃而不会喂坏折叠。

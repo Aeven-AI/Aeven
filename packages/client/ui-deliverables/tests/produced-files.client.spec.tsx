@@ -628,6 +628,39 @@ describe('app card', () => {
     expect(view.queryByTitle('/work/bakery/index.html')).toBeNull()
   })
 
+  it('opens each delivered app at its recorded destination and leaves a reference index in the file list', () => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      call(2, 'build', 'bash', { command: 'build' }),
+      at(3, 'tool/result', {
+        turn: 1, step: 1,
+        meta: { producedFiles: [
+          { path: '/work/ref/index.html', created: true, appEntry: false },
+          { path: '/work/app/dashboard.html', created: true, appEntry: true },
+        ] },
+        message: { source: { type: 'tool-result', callId: 'build' }, content: [{ type: 'tool-result', content: [] }] },
+      }),
+      call(4, 'write', 'write', { file_path: '/work/final/app/index.html', content: 'app', app_entry: true }),
+      result(5, 'write'),
+    ])
+    const matched = filesOf(selectProducedFiles(tailOwner(deliverablesOf(value), 6)))
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={matched ?? []} />)
+    expect(view.getByTitle('/work/ref/index.html')).not.toBeNull()
+    for (const button of view.getAllByText('app.preview')) fireEvent.click(button)
+    expect(previewApp).toHaveBeenCalledTimes(2)
+    expect(previewApp).toHaveBeenNthCalledWith(1, expect.objectContaining({ path: '/work/app/dashboard.html' }))
+    expect(previewApp).toHaveBeenNthCalledWith(2, expect.objectContaining({ path: '/work/final/app/index.html' }))
+  })
+
+  it('keeps reference-only indexes as rows and automatically previews unmarked command indexes', () => {
+    const file = { path: '/work/index.html', created: true, declared: true as const }
+    const view = render(<ProducedFiles {...props} matched={[{ ...file, appEntry: false }]} />)
+    expect(view.queryByText('app.preview')).toBeNull()
+    view.rerender(<ProducedFiles {...props} matched={[file]} />)
+    expect(view.getByText('app.preview')).not.toBeNull()
+  })
+
   it('previews the index page nearest the workspace root', async () => {
     const previewFile = vi.fn().mockResolvedValue('shown')
     const view = render(<ProducedFiles {...props} previewFile={previewFile}

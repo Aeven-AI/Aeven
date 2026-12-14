@@ -211,6 +211,8 @@ interface BashToolArgs {
   sandbox_permissions?: string
   justification?: string
   output_files?: string[]
+  app_entry?: string
+  reference_files?: string[]
 }
 
 function validateBashArgs(args: BashToolArgs): void {
@@ -227,6 +229,14 @@ function validateBashArgs(args: BashToolArgs): void {
   // the shared rule both enforcing families validate identically.
   validateEscalationArgs(args.sandbox_permissions, args.justification)
   if (args.output_files?.some(path => path.trim().length === 0)) throw new Error('output_files must contain non-blank file paths')
+  for (const page of [...args.reference_files ?? [], ...args.app_entry === undefined ? [] : [args.app_entry]]) {
+    if (!/\.html?$/i.test(page) || !args.output_files?.includes(page)) {
+      throw new Error('app_entry and reference_files must name HTML paths listed in output_files')
+    }
+  }
+  if (args.app_entry !== undefined && args.reference_files?.includes(args.app_entry)) {
+    throw new Error('app_entry cannot also be a reference file')
+  }
   if (args.output_files?.length && args.run_in_background === true) throw new Error('output_files requires a foreground command')
 }
 
@@ -543,6 +553,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       command: { type: 'string', required: true, description: 'The bash command to execute.' },
       timeoutMs: { type: 'number', description: 'Timeout in milliseconds. The executor applies its configured default and cap, and kills the command on expiry.' },
       workdir: { type: 'string', description: 'Working directory for this command. Defaults to the session workspace; a relative path is resolved against it.' },
+      app_entry: { type: 'string', description: 'For a finished app, give its final HTML preview path exactly as listed in output_files. Mark only the final destination after a move.' },
+      reference_files: { type: 'array', items: { type: 'string' }, description: 'List HTML paths from output_files used as references or intermediate sources, including downloaded index.html files. These stay file rows.' },
       output_files: {
         type: 'array', items: { type: 'string' },
         description: 'For commands generating deliverables (PDF, DOCX, spreadsheets, images, a built HTML page, etc.), list every output path here. Paths resolve against workdir. Verified new or changed files appear in the created/edited-files block'
@@ -589,6 +601,7 @@ export function apply(ctx: Context, config: Config = {}): void {
                   properties: {
                     path: { type: 'string', required: true },
                     created: { type: 'boolean', required: true },
+                    appEntry: { type: 'boolean' },
                     // The stored copy a reader who cannot open the Host's folders opens instead.
                     attachmentId: { type: 'string' },
                     // The copy's full reference, recorded by copyOutputFiles so the attachment route finds it in the log.
@@ -700,7 +713,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         fs: FileSystem,
         root: FsTarget | undefined,
         result: ReturnType<typeof finishForeground>,
-        producedFiles: { path: string; created: boolean }[],
+        producedFiles: { path: string; created: boolean; appEntry?: boolean }[],
         producedTargets: FsTarget[],
       ) => {
         if (producedTargets.length === 0 || (root === undefined && !copyOutputFiles)) return { ...result, producedFiles }
@@ -809,7 +822,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           return { path, before: await fs.stat(target, exec.signal) }
         }))
         const result = finishForeground(await ctx.shell.run(ctx.shell.resolve({ ...request, signal: exec.signal })))
-        const producedFiles: { path: string; created: boolean }[] = []
+        const producedFiles: { path: string; created: boolean; appEntry?: boolean }[] = []
         const producedTargets: FsTarget[] = []
         for (const output of outputs) {
           const target = await fs.resolve(output.path, { ...workdir === undefined ? {} : { cwd: workdir }, signal: exec.signal })
@@ -820,7 +833,11 @@ export function apply(ctx: Context, config: Config = {}): void {
             // Readers of a sharing deployment know the conversation folder, not the Host's paths.
             const path = root === undefined ? target.displayPath : relative(root.displayPath, target.displayPath)
             // An empty file holds nothing to change, such as one a failed earlier write left behind: filling it creates the file.
-            producedFiles.push({ path, created: output.before === undefined || (output.before.type === 'file' && output.before.size === 0) })
+            producedFiles.push({
+              path, created: output.before === undefined || (output.before.type === 'file' && output.before.size === 0),
+              ...args.app_entry === output.path ? { appEntry: true }
+                : args.reference_files?.includes(output.path) ? { appEntry: false } : {},
+            })
             producedTargets.push(target)
           }
         }

@@ -22,6 +22,17 @@
             "type": "string",
             "description": "Working directory for this command. Defaults to the session workspace; a relative path is resolved against it."
           },
+          "app_entry": {
+            "type": "string",
+            "description": "For a finished app, give its final HTML preview path exactly as listed in output_files. Mark only the final destination after a move."
+          },
+          "reference_files": {
+            "type": "array",
+            "description": "List HTML paths from output_files used as references or intermediate sources, including downloaded index.html files. These stay file rows.",
+            "items": {
+              "type": "string"
+            }
+          },
           "output_files": {
             "type": "array",
             "description": "For commands generating deliverables (PDF, DOCX, spreadsheets, images, a built HTML page, etc.), list every output path here. Paths resolve against workdir. Verified new or changed files appear in the created/edited-files block. Requires foreground execution.",

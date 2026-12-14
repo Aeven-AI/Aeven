@@ -5,8 +5,9 @@
  */
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import {
-  basename, declaredOutputs, filmFolder, isRecord, mutationCalls, noticeOutputs, pathValue, resultText, settledMutation, sharedImages,
-  storedCopies, withoutFilmSources, type FilmFolder, type LineCounts, type MutationCall, type ProducedPath, type TurnDeliverables,
+  appEntries, basename, declaredOutputs, filmFolder, isRecord, mutationCalls, noticeOutputs, pathValue, resultText, settledMutation,
+  sharedImages, storedCopies, withoutFilmSources,
+  type FilmFolder, type LineCounts, type MutationCall, type ProducedPath, type TurnDeliverables,
 } from '@aeven/session-turn-outline/client'
 import type { ProducedImages, TurnTailOwnerProps } from '@aeven/client-ui-chat/client'
 import type { ConversationNodeDefinition } from '@aeven/client-ui-conversation/client'
@@ -27,7 +28,9 @@ export interface ProducedFile {
   readonly attachmentId?: string | undefined
   /** The latest copy's full image reference, when the result shared the file as an image. */
   readonly image?: ImageAttachmentRef | undefined
-  /** Whether every mutation of the path came from a command's produced files, rather than a file tool. */
+  /** Explicit preview or exclusion after all successful mutations. */
+  readonly appEntry?: boolean | undefined
+  /** True when only commands produced the file. */
   readonly declared?: true | undefined
 }
 
@@ -102,6 +105,7 @@ export function producedFilesForClosing(
   const chosen = hasDeclared
     ? settled.filter(produced => produced.declared === true || WEB_PAGE.test(produced.path))
     : settled
+  const entries = appEntries(chosen)
   const files = new Map<string, ProducedFile>()
   for (const produced of chosen) {
     const seen = files.get(produced.path)
@@ -109,6 +113,7 @@ export function producedFilesForClosing(
       files.set(produced.path, {
         path: produced.path, created: produced.created, counts: produced.counts, attachmentId: produced.attachmentId, image: produced.image,
         declared: produced.declared,
+        appEntry: entries.get(produced.path),
       })
       continue
     }

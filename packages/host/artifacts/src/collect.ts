@@ -7,7 +7,7 @@
 
 import { homedir } from 'node:os'
 import type { SessionEvent, SessionHeader, SessionLogOffset } from '@aeven/session'
-import { turnDeliverablesProjectionDefinition } from '@aeven/session-turn-outline'
+import { appEntries, turnDeliverablesProjectionDefinition } from '@aeven/session-turn-outline'
 import type { Artifact, ArtifactId, ArtifactKind } from './types.ts'
 
 /** File extensions that count as artifacts, by kind. Source code and configuration files are deliberately absent. */
@@ -708,14 +708,22 @@ export function collectArtifacts(
   // Files an exporter wrote that no result declared: the page beside the exports a command declared, and the exports
   // beside a skill source the Session wrote, which its render command may not declare.
   const pages = new Map<string, { readonly seq: number }>()
+  const excludedPages = new Set<string>()
   for (const turn of state.turns) {
+    const entries = appEntries(turn.produced)
     for (const file of turn.produced) {
+      const entry = entries.get(file.path)
+      if (file.seq >= ownFrom && entry !== undefined) {
+        const path = comparable(file.path, cwdAt(file.seq))
+        if (entry) excludedPages.delete(path)
+        else excludedPages.add(path)
+      }
       const family = SOURCE_FAMILY[artifactName(file.path)]
       if (family !== undefined) families.set(folderOf(comparable(file.path, header.cwd)), family)
       if (family !== undefined && file.seq >= ownFrom) {
         for (const extension of SOURCE_EXPORTS) pages.set(`${stemOf(file.path)}.${extension}`, { seq: file.seq })
       }
-      if (file.seq < ownFrom || !(file.created || file.declared === true)) continue
+      if (file.seq < ownFrom || !(file.created || file.declared === true || entry === true)) continue
       const kind = artifactKind(file.path)
       if (kind === undefined || scratch(file.path)) continue
       if (file.declared === true && EXPORT_KINDS.has(kind)) pages.set(`${stemOf(file.path)}.html`, { seq: file.seq })
@@ -725,7 +733,7 @@ export function collectArtifacts(
       if (rel !== undefined) producedRelative.add(rel)
       // A web page only a command saved that is not an `index.html` (such as a fetched reference copy `ref/home.html`)
       // is not a standalone app; skill exports (`cv.html`, `deck.html`) still enter through `pages` below.
-      if (kind === 'page' && file.declared === true && !isIndexPage(file.path) && !byPath.has(file.path)) continue
+      if (kind === 'page' && entry !== true && file.declared === true && !isIndexPage(file.path) && !byPath.has(file.path)) continue
       byPath.set(file.path, {
         id: `${header.id}:${file.path}` as ArtifactId,
         sessionId: header.id,
@@ -817,6 +825,7 @@ export function collectArtifacts(
   const decks = new Set(files.filter(item => item.kind === 'slides').map(item => stemOf(comparable(item.path, header.cwd))))
   const listed = files.flatMap((item) => {
     const path = comparable(item.path, header.cwd)
+    if (item.kind === 'page' && excludedPages.has(path)) return []
     if (dirs.some(dir => path.startsWith(`${dir}/`))) return []
     if (item.kind === 'image' || item.kind === 'video') return [item]
     const family = families.get(folderOf(path)) ?? (decks.has(stemOf(path)) ? 'deck' : undefined)

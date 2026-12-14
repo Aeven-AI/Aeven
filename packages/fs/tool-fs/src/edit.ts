@@ -37,6 +37,7 @@ interface EditReplacementArgs {
 /** One file's edit: the single-file arguments, also the form of each `files` entry. */
 interface EditFileArgs {
   file_path: string
+  app_entry?: boolean
   old_string?: string
   new_string?: string
   replace_all?: boolean
@@ -80,6 +81,7 @@ function parseReplacement(args: EditReplacementArgs, label: string): FsEditReque
  * @returns the file path and the replacements in order, `replace_all` defaulted to false.
  */
 export function parseEditArgs(args: EditFileArgs): EditInput {
+  if (args.app_entry !== undefined && !/\.html?$/i.test(args.file_path)) throw new Error('app_entry requires an HTML file_path')
   if (args.file_path.trim().length === 0) throw new Error('file_path must be a non-empty string')
   const single = args.old_string !== undefined || args.new_string !== undefined
   if (args.edits !== undefined) {
@@ -119,8 +121,8 @@ export function parseEditCall(args: EditToolArgs): EditInput[] {
     if (args.file_path === undefined) throw new Error('file_path is required unless files is given')
     return [parseEditArgs({ ...args, file_path: args.file_path })]
   }
-  const single = args.file_path !== undefined || args.old_string !== undefined || args.new_string !== undefined
-    || args.replace_all !== undefined || args.edits !== undefined
+  const single = args.app_entry !== undefined || args.file_path !== undefined || args.old_string !== undefined
+    || args.new_string !== undefined || args.replace_all !== undefined || args.edits !== undefined
   if (single) throw new Error('pass either files or file_path with its replacements, not both')
   if (args.files.length === 0) throw new Error('files must contain at least one file')
   return args.files.map((file, index) => {
@@ -205,6 +207,7 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
     description: 'Edit existing UTF-8 text files by replacing literal text. Several files whose edits are already decided go together in one call through files.',
     /* jscpd:ignore-start -- per-tool schema text stays literal; the nested files/edits properties mirror the top-level ones. */
     parameters: {
+      app_entry: { type: 'boolean', description: 'For HTML, set true for the finished app preview page or false for a reference or intermediate source. Mark only the final destination after a move.' },
       file_path: { type: 'string', description: 'Path to edit, resolved by the filesystem backend. Required unless files is given.' },
       old_string: { type: 'string', description: 'Literal text to replace. Must match exactly. Required unless edits is given.' },
       new_string: { type: 'string', description: 'Literal replacement text. Use an empty string to delete the match. Required unless edits is given.' },
@@ -229,6 +232,7 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
           type: 'object',
           additionalProperties: false,
           properties: {
+            app_entry: { type: 'boolean', description: 'For HTML, set true for the finished app preview page or false for a reference or intermediate source. Mark only the final destination after a move.' },
             file_path: { type: 'string', required: true, description: 'Path to edit, resolved by the filesystem backend.' },
             old_string: { type: 'string', description: 'Literal text to replace. Must match exactly. Required unless edits is given.' },
             new_string: { type: 'string', description: 'Literal replacement text. Required unless edits is given.' },
