@@ -34,6 +34,7 @@ import type {
 import LocalSubprocessRuntime from '@aeven/subprocess-local'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import * as claudeCode from '../src/index.ts'
+import { claudeCodeExecutable } from '../src/executable.ts'
 import {
   claudeSpawnSpec,
   ManagedClaudeCodeProcess,
@@ -700,8 +701,8 @@ describe('task admission and package contracts', () => {
       expect.any(Error),
     )
     expect(resolveExecutable).not.toHaveBeenCalled()
-    expect(queryMock.mock.calls[1]?.[0].options)
-      .not.toHaveProperty('pathToClaudeCodeExecutable')
+    expect(queryMock.mock.calls[1]?.[0].options.pathToClaudeCodeExecutable)
+      .toBe(claudeCodeExecutable())
     expect(queryMock.mock.calls[1]?.[0].options.permissionMode).toBe('auto')
     expect(queryMock.mock.calls[1]?.[0].options.model)
       .toBe('claude-diagnostic-model')
@@ -907,7 +908,7 @@ describe('query options and result mapping', () => {
       permissionMode: 'acceptEdits',
       supportedDialogKinds: ['refusal_fallback_prompt'],
     })
-    expect(options).not.toHaveProperty('pathToClaudeCodeExecutable')
+    expect(options.pathToClaudeCodeExecutable).toBe(claudeCodeExecutable())
     expect(options).not.toHaveProperty('allowDangerouslySkipPermissions')
     expect(options.env).toMatchObject({
       HOST_VISIBLE: 'overridden',

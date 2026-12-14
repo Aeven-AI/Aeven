@@ -28,6 +28,12 @@
       "path": "../../subprocess/subprocess"
     },
     {
+      "path": "../../util/home-paths"
+    },
+    {
+      "path": "../../util/npm-tarball"
+    },
+    {
       "path": "../../util/timeout"
     },
     {

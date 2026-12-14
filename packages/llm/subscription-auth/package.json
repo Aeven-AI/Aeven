@@ -105,6 +105,7 @@
     "@aeven/identity-user": "workspace:^",
     "@aeven/invariants": "workspace:^",
     "@aeven/llm": "workspace:^",
+    "@aeven/llm-antigravity": "workspace:^",
     "@aeven/llm-claude-code": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@types/react": "~18.3.1",

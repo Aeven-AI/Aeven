@@ -32,7 +32,15 @@ import {
 } from './run.ts'
 
 export { claudeChildEnvironment } from './run.ts'
-export { claudeCodeExecutable } from './executable.ts'
+export {
+  CLAUDE_AGENT_SDK_VERSION,
+  claudeCodeExecutable,
+  claudeCodePlatformPackage,
+  installManagedClaudeCode,
+  isManagedClaudeCodeInstalled,
+  managedClaudeCodePath,
+  uninstallManagedClaudeCode,
+} from './executable.ts'
 export { claudeSpawnSpec, ManagedClaudeCodeProcess } from './process.ts'
 
 export const name = 'subagent-claude-code'

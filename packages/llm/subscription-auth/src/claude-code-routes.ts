@@ -18,12 +18,18 @@ import { registerWebRoutesAtomically } from './web-routes.ts'
 /** Status of the Claude card: hidden when the Host has no Claude Code route. */
 export type ClaudeCardStatus =
   | { readonly available: false }
-  | ({ readonly available: true; readonly models: readonly ClaudeCodeModelView[] } & ClaudeCodeAccountStatus)
+  | ({ readonly available: true; readonly hosted?: boolean; readonly models: readonly ClaudeCodeModelView[] } & ClaudeCodeAccountStatus)
 
 /** Claude card status. */
 export const CLAUDE_CODE_STATUS_PATH = '/plugins/avn-grok-build/claude-code/status'
+/** Install the pinned Claude Code CLI binary on demand. */
+export const CLAUDE_CODE_INSTALL_PATH = '/plugins/avn-grok-build/claude-code/install'
+/** Remove the Aeven-managed Claude Code CLI binary. */
+export const CLAUDE_CODE_UNINSTALL_PATH = '/plugins/avn-grok-build/claude-code/uninstall'
 /** Start the Claude browser sign-in. */
 export const CLAUDE_CODE_LOGIN_PATH = '/plugins/avn-grok-build/claude-code/login'
+/** Sign in on a hosted server with a pasted `claude setup-token` value. */
+export const CLAUDE_CODE_LOGIN_TOKEN_PATH = '/plugins/avn-grok-build/claude-code/login/token'
 /** Stop an open Claude sign-in. */
 export const CLAUDE_CODE_LOGIN_CANCEL_PATH = '/plugins/avn-grok-build/claude-code/login/cancel'
 /** Sign the Claude Code CLI out. */
@@ -56,6 +62,28 @@ function json(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value))
 }
 
+function readToken(body: unknown): string {
+  const token = typeof body === 'object' && body !== null ? (body as { token?: unknown }).token : undefined
+  if (typeof token !== 'string' || token.trim().length === 0) {
+    throw new TypeError('token must be a non-empty string')
+  }
+  return token
+}
+
+function resolveClaudeAccount(
+  ctx: Context,
+  req: IncomingMessage,
+): { readonly account: ClaudeCodeAccount; readonly hosted: boolean } | undefined {
+  const registry = ctx.get('claudeCodeAccounts')
+  if (registry !== undefined) {
+    const owner = ctx.get('identityUsers')?.resolve({ headers: req.headers })?.id
+    if (owner === undefined) return undefined
+    return { account: registry.forAccount(owner), hosted: registry.hosted }
+  }
+  const single = ctx.get('claudeCodeAccount')
+  return single === undefined ? undefined : { account: single, hosted: false }
+}
+
 /**
  * Register the Claude card routes.
  * @param ctx - plugin context carrying the web server.
@@ -65,21 +93,31 @@ export function registerClaudeCodeRoutes(ctx: Context, ownerRequestPolicy: Owner
   const route = (
     path: string,
     method: 'GET' | 'POST',
-    action: (account: ClaudeCodeAccount, req: IncomingMessage) => Promise<ClaudeCodeAccountStatus>,
+    action: (account: ClaudeCodeAccount, req: IncomingMessage, hosted: boolean) => Promise<ClaudeCodeAccountStatus>,
+    options?: { readonly rejectHosted?: boolean },
   ) => ({
     kind: 'exact' as const,
     path,
     handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       if (req.method !== method) { json(res, 405, { error: 'method not allowed' }); return }
       if (!ownerRequestPolicy.authorize(req).authorized) { json(res, 403, { error: 'forbidden' }); return }
-      const account = ctx.get('claudeCodeAccount')
-      if (account === undefined) {
+      const resolved = resolveClaudeAccount(ctx, req)
+      if (resolved === undefined) {
         const unavailable: ClaudeCardStatus = { available: false }
         json(res, method === 'GET' ? 200 : 404, unavailable)
         return
       }
+      if (resolved.hosted && options?.rejectHosted === true) {
+        json(res, 403, { error: 'This CLI binary is managed by the Host.' })
+        return
+      }
       try {
-        const status: ClaudeCardStatus = { available: true, ...await action(account, req), models: account.models() }
+        const status: ClaudeCardStatus = {
+          available: true,
+          ...resolved.hosted ? { hosted: true } : {},
+          ...await action(resolved.account, req, resolved.hosted),
+          models: resolved.account.models(),
+        }
         json(res, 200, status)
       } catch (error: unknown) {
         json(res, error instanceof TypeError ? 400 : requestErrorStatus(error, 500), { error: safeMessage(error) })
@@ -88,7 +126,11 @@ export function registerClaudeCodeRoutes(ctx: Context, ownerRequestPolicy: Owner
   })
   ctx.effect(() => registerWebRoutesAtomically(ctx.webServer, [
     route(CLAUDE_CODE_STATUS_PATH, 'GET', account => account.status()),
+    route(CLAUDE_CODE_INSTALL_PATH, 'POST', account => account.install(), { rejectHosted: true }),
+    route(CLAUDE_CODE_UNINSTALL_PATH, 'POST', account => account.uninstall(), { rejectHosted: true }),
     route(CLAUDE_CODE_LOGIN_PATH, 'POST', account => account.signIn()),
+    route(CLAUDE_CODE_LOGIN_TOKEN_PATH, 'POST', async (account, req) =>
+      account.signInWithToken(readToken(await readJsonRequest(req)))),
     route(CLAUDE_CODE_LOGIN_CANCEL_PATH, 'POST', account => account.cancel()),
     route(CLAUDE_CODE_LOGOUT_PATH, 'POST', account => account.signOut()),
     route(CLAUDE_CODE_MODELS_PATH, 'POST', async (account, req) => {
@@ -101,11 +143,11 @@ export function registerClaudeCodeRoutes(ctx: Context, ownerRequestPolicy: Owner
       handler: async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
         if (req.method !== 'GET') { json(res, 405, { error: 'method not allowed' }); return }
         if (!ownerRequestPolicy.authorize(req).authorized) { json(res, 403, { error: 'forbidden' }); return }
-        const account = ctx.get('claudeCodeAccount')
-        if (account === undefined) { json(res, 404, { error: 'Claude Code is not available on this Host.' }); return }
+        const resolved = resolveClaudeAccount(ctx, req)
+        if (resolved === undefined) { json(res, 404, { error: 'Claude Code is not available on this Host.' }); return }
         try {
           const force = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('refresh') === '1'
-          json(res, 200, await account.usage(force))
+          json(res, 200, await resolved.account.usage(force))
         } catch (error: unknown) {
           json(res, 424, { error: safeMessage(error) })
         }

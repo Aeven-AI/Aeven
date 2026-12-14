@@ -18,7 +18,9 @@ import { accountHomePath } from '@aeven/home-paths'
 import type {} from '@aeven/identity-user'
 import { createCodingOAuthAdapter } from './adapter.ts'
 import { createAvnHostAdapter } from './avn-host-adapter.ts'
+import { registerAntigravityRoutes } from './antigravity-routes.ts'
 import { createCodingOAuthRouteSet, registerCodingOAuthRouteHandlers, type CodingOAuthRouteSet } from './auth-routes.ts'
+import { registerClaudeCodeRoutes } from './claude-code-routes.ts'
 import { registerCapabilityRoutes } from './capability-routes.ts'
 import {
   CAPABILITY_SETTINGS_NAMESPACE,
@@ -232,6 +234,8 @@ export function applyAccountSubscriptions(ctx: Context, options: AccountSubscrip
   })
   const policy = accountRequestPolicy(ctx)
   registerCodingOAuthRouteHandlers(ctx, policy, req => requestAccount(req)?.routes)
+  registerClaudeCodeRoutes(ctx, policy)
+  registerAntigravityRoutes(ctx, policy)
   // Capability switches are the deployment's: a person reads them and cannot change them for everyone.
   const snapshot: CapabilitySettingsSnapshot = {
     ns: CAPABILITY_SETTINGS_NAMESPACE,

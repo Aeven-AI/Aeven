@@ -24,11 +24,13 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-The route runs only on a local Host, such as the desktop app, never on the hosted version at chat.aeven.io; a desktop publishes its models through `avn-session-sync` (`publishedRoutes`), so a chat at chat.aeven.io that selects one moves to that desktop and runs there while it is on. The web application bundle mounts the route as `llm-claude-code`; the hosted bundle turns it off, because a process with one person's Claude sign-in cannot serve every account of a shared Host. Its models appear in the model picker under **Claude Code**. A chat switches to Claude Code by selecting one of them. The picker's Effort row offers the effort levels Claude Code lists for the selected model, plus a default row that leaves Claude Code's own default; a picked level applies to the chat's Claude Code session from the next request.
+The web application bundle mounts the route as `llm-claude-code` on a local Host, such as the desktop app; a desktop publishes its models through `avn-session-sync` (`publishedRoutes`), so a chat at chat.aeven.io that selects one moves to that desktop and runs there while it is on. The hosted bundle mounts the route only when `AVN_HOSTED_SANDBOX=1`, with `accounts: true` and `sandboxed: true`: each signed-in account gets its own sign-in, model selection, and sessions, and each CLI runs inside that account's sandbox jail from the read-only Host binary that `packages/sandbox/sandbox-jail/host/install-cli-providers.sh` provisions. Its models appear in the model picker under **Claude Code**. A chat switches to Claude Code by selecting one of them. The picker's Effort row offers the effort levels Claude Code lists for the selected model, plus a default row that leaves Claude Code's own default; a picked level applies to the chat's Claude Code session from the next request.
 
 ### Sign in
 
-The route uses the Claude Code CLI that ships with the Agent SDK and the sign-in that CLI keeps for the person's user account, shared with `claude` in a terminal. The Claude card of the Subscriptions group, which `avn-subscription-auth` draws, signs in and out through the `claudeCodeAccount` service this package provides: it runs the CLI's `auth login --claudeai`, which opens the sign-in page in the default browser, and `auth logout`. The same card shows the plan limits and the usage-credit spend Claude Code reports, read through the SDK's structured usage method with the `/usage` text as the fallback, and the CLI's model list with a checkbox each; none of these reads calls the model. A chat whose CLI is not signed in ends its turn with an error that says so.
+The route runs the first Claude Code CLI it finds: `binaryPath` when configured, the Agent SDK's platform package when installed, Aeven's managed copy in `$AVN_HOME/claude-code/bin`, then `claude` in `~/.local/bin` or `PATH`. Desktop seeds prune the SDK's platform package, so the Claude card offers to download the pinned version from npm, verify its SHA-512 integrity, and install it into the managed directory, and to remove that copy again. On a local Host the CLI keeps its sign-in for the person's user account, shared with `claude` in a terminal. The Claude card of the Subscriptions group, which `avn-subscription-auth` draws, signs in and out through the `claudeCodeAccount` service this package provides: it runs the CLI's `auth login --claudeai`, which opens the sign-in page in the default browser, and `auth logout`. The same card shows the plan limits and the usage-credit spend Claude Code reports, read through the SDK's structured usage method with the `/usage` text as the fallback, and the CLI's model list with a checkbox each; none of these reads calls the model. A chat whose CLI is not signed in ends its turn with an error that says so.
+
+On a hosted Host each account's CLI state lives in its own profile directory, `<accountsRoot>/<owner>/.aeven-cli/claude`. Browser sign-in cannot reach the Host, so the card takes a pasted `claude setup-token` value instead; the route stores it in the profile directory with mode `0600` and passes it to the account's CLIs as `CLAUDE_CODE_OAUTH_TOKEN`, and a token the CLI does not accept is discarded. Install and uninstall are refused there, because the Host owns the binary.
 
 ### Configuration
 
@@ -48,6 +50,11 @@ The route uses the Claude Code CLI that ships with the Agent SDK and the sign-in
 | `bridgeExcludedTools` | shell, file, search, web, subagent, plan-mode, job, worktree, and git tools | Aeven tools never offered to Claude Code, because it has its own tool for the work or they serve another model's loop. |
 | `extraModels` | Claude Fable 5.2 (1M context) | Models appended to the CLI's list when it does not name them, such as one its staged rollout has not listed yet. |
 | `modelSelectionFile` | `claude-code-model-selection.json` in the Aeven home | File holding the model ids switched off in Settings. |
+| `binaryPath` | unset | Claude Code executable used instead of detection. |
+| `profileHome` | unset | Isolated `CLAUDE_CONFIG_DIR` and `HOME` for the CLI on a single-account Host. |
+| `accounts` | `false` | Keep sign-in, model selection, and sessions per signed-in Aeven account. |
+| `accountsRoot` | unset | Sandbox accounts root holding each account's profile directory; without it profiles live in each account's Aeven home. |
+| `sandboxed` | `false` | Confine each CLI in the chat account's `ctx.sandbox` jail. |
 
 ### Approvals
 
@@ -137,6 +144,7 @@ Registering a mirror tool changes the chat's tool catalog once per new tool name
 - **Usage reads rely on an experimental SDK method.** Anthropic marks the structured usage method experimental; when it fails, the card falls back to the `/usage` text, read with reset times as local dates. Model names derive from the resolved model id.
 - **Switching a chat to another route leaves its mirror tools registered** until the chat ends; they refuse every call they did not receive from Claude Code.
 - **A chat needs a project folder on this device.** A chat without one ends its first turn with an error.
+- **Hosted accounts need the sandbox jail and a provisioned binary.** Without `AVN_HOSTED_SANDBOX=1` the hosted bundle leaves the route off, and the Host's `claude` comes from `install-cli-providers.sh`, not from the card.
 - **PTC tool mode is unsupported.** Under `mode: ptc` the registry refuses model-direct calls to mirror tools.
 
 <a id="dev-note"></a>

@@ -163,6 +163,16 @@ export const SEED_STORE_PACKAGE_RULES: readonly SeedStorePackageRule[] = [
       'dist/transformers.web.min.js',
     ],
   },
+  ...(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64'] as const).map((plat): SeedStorePackageRule => {
+    const [platform, arch] = plat.split('-') as [SeedStorePruneTarget['platform'], SeedStorePruneTarget['arch']]
+    const binary = platform === 'win32' ? 'claude.exe' : 'claude'
+    return {
+      name: `@anthropic-ai/claude-agent-sdk-${plat}`,
+      version: '0.3.334',
+      reason: 'Claude Code CLI (~400 MB) is downloaded on demand when the user connects Claude in Settings, rather than bundled into every Desktop installer.',
+      remove: target => (target.platform === platform && target.arch === arch ? [binary] : []),
+    }
+  }),
   ...([
     ['darwin', 'arm64', '@deepseek-ai/libreoffice-kit-darwin-arm64'],
     ['darwin', 'x64', '@deepseek-ai/libreoffice-kit-darwin-x64'],

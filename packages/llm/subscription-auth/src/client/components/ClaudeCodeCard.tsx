@@ -8,19 +8,25 @@
 import { useCallback, useEffect, useState } from 'react'
 import { jsonRequest } from '../api.ts'
 import {
+  CLAUDE_CODE_INSTALL_PATH,
   CLAUDE_CODE_LOGIN_CANCEL_PATH,
   CLAUDE_CODE_LOGIN_PATH,
+  CLAUDE_CODE_LOGIN_TOKEN_PATH,
   CLAUDE_CODE_LOGOUT_PATH,
   CLAUDE_CODE_MODELS_PATH,
   CLAUDE_CODE_STATUS_PATH,
+  CLAUDE_CODE_UNINSTALL_PATH,
   CLAUDE_CODE_USAGE_PATH,
   POLL_INTERVAL_MS,
 } from '../constants.ts'
 import {
   bodyStyle,
   cardBodyStyle,
+  cardFooterStyle,
   errorStyle,
   foldoutStyle,
+  primaryButtonStyle,
+  secondaryButtonStyle,
 } from '../styles.ts'
 import type {
   ClaudeCardStatusView,
@@ -30,6 +36,7 @@ import type {
   UsageView,
   UsageWindowView,
 } from '../types.ts'
+import { BusyLabel } from './BusyLabel.tsx'
 import { CardHeader } from './CardHeader.tsx'
 import { DesktopHandoffCard } from './DesktopHandoffCard.tsx'
 import { ModelsList } from './ModelsList.tsx'
@@ -124,18 +131,19 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop, desktop }: C
   const [usage, setUsage] = useState<UsageSlotView | undefined>(undefined)
   const [savingModels, setSavingModels] = useState(false)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
+  const [tokenInput, setTokenInput] = useState('')
 
   const refresh = useCallback(async () => {
     onStatus(await loadClaudeCardStatus(t('requestFailed')))
   }, [onStatus, t])
 
-  const signingIn = status.available && status.status === 'signing-in'
+  const polling = status.available && (status.status === 'signing-in' || status.status === 'installing')
   useEffect(() => {
-    if (!signingIn) return
+    if (!polling) return
     setOpen(true)
     const timer = window.setInterval(() => { void refresh() }, POLL_INTERVAL_MS)
     return () => { window.clearInterval(timer) }
-  }, [refresh, signingIn])
+  }, [refresh, polling])
 
   const refreshUsage = useCallback(async (force: boolean) => {
     setUsage(current => ({ ...current, loading: true }))
@@ -169,10 +177,10 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop, desktop }: C
     }
   }
 
-  const act = async (path: string): Promise<void> => {
+  const act = async (path: string, body: Record<string, unknown> = {}): Promise<void> => {
     setBusy(true)
     try {
-      onStatus(await jsonRequest<ClaudeCardStatusView>(path, 'POST', {}))
+      onStatus(await jsonRequest<ClaudeCardStatusView>(path, 'POST', body))
       setRequestError(undefined)
     } catch (error: unknown) {
       setRequestError(error instanceof Error ? error.message : t('requestFailed'))
@@ -188,11 +196,36 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop, desktop }: C
     )
   }
   const title = t('claudeTitle')
+  const headerStatus = status.status === 'signed-in'
+    ? 'signed-in'
+    : status.status === 'installing'
+      ? 'installing'
+      : status.status === 'signing-in'
+        ? 'signing-in'
+        : status.status === 'error'
+          ? 'error'
+          : 'signed-out'
   const label = status.status === 'signed-in'
     ? t('signedIn')
     : status.status === 'signing-in'
       ? t('signingIn')
-      : status.status === 'error' ? t('requestFailed') : t('signedOut')
+      : status.status === 'installing'
+        ? t('antigravityInstalling')
+        : status.status === 'not-installed'
+          ? t('antigravityNotInstalled')
+          : status.status === 'error' ? t('requestFailed') : t('signedOut')
+  const hosted = status.hosted === true
+  const managed = !hosted && status.status !== 'not-installed' && status.status !== 'installing' && status.managed === true
+  const leadingActions = managed ? (
+    <button
+      type="button"
+      style={secondaryButtonStyle}
+      disabled={busy}
+      onClick={() => { void act(CLAUDE_CODE_UNINSTALL_PATH) }}
+    >
+      {t('antigravityUninstallButton')}
+    </button>
+  ) : undefined
 
   return (
     <li style={foldoutStyle(open)}>
@@ -200,7 +233,7 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop, desktop }: C
         t={t}
         title={title}
         description={t('claudeDescription')}
-        status={status.status}
+        status={headerStatus}
         statusLabel={label}
         open={open}
         onToggle={() => { setOpen(!open) }}
@@ -209,7 +242,61 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop, desktop }: C
         <div style={cardBodyStyle}>
           {requestError === undefined ? null : <p style={errorStyle} role="alert">{requestError}</p>}
           {status.status === 'error' ? <p style={errorStyle} role="alert">{status.message}</p> : null}
-          {status.status === 'signed-out' ? <p style={bodyStyle}>{t('claudeSignInHint')}</p> : null}
+          {status.status === 'not-installed' || status.status === 'installing' ? (
+            <>
+              <p style={bodyStyle}>{t('claudeNotInstalledHint')}</p>
+              <div style={cardFooterStyle}>
+                <button
+                  type="button"
+                  style={primaryButtonStyle}
+                  disabled={busy || status.status === 'installing'}
+                  onClick={() => { void act(CLAUDE_CODE_INSTALL_PATH) }}
+                >
+                  <BusyLabel
+                    busy={busy || status.status === 'installing'}
+                    label={t('claudeInstallButton')}
+                    busyLabel={t('antigravityInstalling')}
+                  />
+                </button>
+              </div>
+            </>
+          ) : null}
+          {status.status === 'signed-out' && !hosted ? <p style={bodyStyle}>{t('claudeSignInHint')}</p> : null}
+          {status.status === 'signed-out' && hosted ? (
+            <>
+              <p style={bodyStyle}>{t('claudeHostedSignInHint')}</p>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  type="password"
+                  value={tokenInput}
+                  placeholder={t('claudeTokenPlaceholder')}
+                  disabled={busy}
+                  onChange={(event) => { setTokenInput(event.target.value) }}
+                  style={{
+                    flex: 1,
+                    height: 'var(--dsw-aeven-control-size)',
+                    padding: '0 12px',
+                    border: '1px solid var(--dsw-alias-border-l3)',
+                    borderRadius: 'var(--dsw-aeven-radius-control)',
+                    background: 'var(--dsw-alias-bg-layer-1)',
+                    color: 'var(--dsw-alias-label-primary)',
+                    fontSize: 14,
+                  }}
+                />
+                <button
+                  type="button"
+                  style={primaryButtonStyle}
+                  disabled={busy || tokenInput.trim().length === 0}
+                  onClick={() => {
+                    const token = tokenInput.trim()
+                    void act(CLAUDE_CODE_LOGIN_TOKEN_PATH, { token }).then(() => { setTokenInput('') })
+                  }}
+                >
+                  {t('claudeTokenSubmit')}
+                </button>
+              </div>
+            </>
+          ) : null}
           {status.status === 'signing-in' ? <p style={bodyStyle}>{t('claudeSigningInHint')}</p> : null}
           {status.status === 'signed-in' ? (
             <>
@@ -230,14 +317,17 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop, desktop }: C
               />
             </>
           ) : null}
-          <CardFooter
-            t={t}
-            status={status.status}
-            busy={busy}
-            onSignOut={() => { setConfirmSignOut(true) }}
-            onCancelLogin={() => { void act(CLAUDE_CODE_LOGIN_CANCEL_PATH) }}
-            onSignIn={() => { void act(CLAUDE_CODE_LOGIN_PATH) }}
-          />
+          {status.status !== 'not-installed' && status.status !== 'installing' && !(hosted && status.status === 'signed-out') ? (
+            <CardFooter
+              t={t}
+              status={status.status}
+              busy={busy}
+              leadingActions={leadingActions}
+              onSignOut={() => { setConfirmSignOut(true) }}
+              onCancelLogin={() => { void act(CLAUDE_CODE_LOGIN_CANCEL_PATH) }}
+              onSignIn={() => { void act(CLAUDE_CODE_LOGIN_PATH) }}
+            />
+          ) : null}
         </div>
       ) : null}
       <SignOutDialog

@@ -461,6 +461,12 @@
     - id: llm-claude-code
       name: '@aeven/llm-claude-code'
 
+    # Google Antigravity as an optional model route: detects or installs the
+    # official `agy` CLI on demand and drives `agy acp` sessions on the user's
+    # Google subscription.
+    - id: llm-antigravity
+      name: '@aeven/llm-antigravity'
+
     # File attachments: the reader registry and the built-in JavaScript
     # readers (PDF, Office Open XML, OpenDocument, Pages, Keynote, Numbers,
     # RTF, EPUB, HTML, text). The office reader runs the bundled LibreOffice

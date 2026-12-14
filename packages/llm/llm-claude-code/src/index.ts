@@ -8,6 +8,7 @@
  * @module @aeven/llm-claude-code
  */
 
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk'
@@ -22,7 +23,8 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@aeven/llm'
-import { avnHomePath } from '@aeven/home-paths'
+import { accountHomePath, avnHomePath } from '@aeven/home-paths'
+import type {} from '@aeven/identity-user'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import { ClaudeCodeAccount, type ClaudeCodeModel } from './account.ts'
 import { ClaudeCodeRuntime } from './runtime.ts'
@@ -38,13 +40,30 @@ export type {
   ClaudeCodeUsageWindow,
 } from './account.ts'
 
+/** Per-account Claude Code registry provided when `accounts: true` (hosted multi-tenant mode). */
+export interface ClaudeCodeAccountRegistry {
+  /** Whether this Host runs in multi-account hosted mode (setup-token sign-in, read-only binary). */
+  readonly hosted: boolean
+  /**
+   * Return (lazily creating) the Claude Code account manager for `owner`.
+   * @param owner - signed-in Aeven account id.
+   * @returns the account's manager; repeated calls for one owner return the same instance.
+   */
+  forAccount(owner: string): ClaudeCodeAccount
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /**
      * The Claude account the route's CLI is signed in with; present while the
-     * route is mounted. Settings reads and changes the sign-in through it.
+     * route is mounted in single-user mode. Settings reads and changes the sign-in through it.
      */
     claudeCodeAccount: ClaudeCodeAccount
+    /**
+     * Per-account Claude Code registry; present when `accounts: true` on a
+     * multi-account hosted Host.
+     */
+    claudeCodeAccounts: ClaudeCodeAccountRegistry
   }
 }
 
@@ -70,6 +89,16 @@ export interface Config {
   extraModels?: ClaudeCodeModel[]
   /** File holding the model ids the person switched off; defaults to `claude-code-model-selection.json` in the Aeven home. */
   modelSelectionFile?: string
+  /** Explicit path to the `claude` CLI executable; overrides auto-detection. */
+  binaryPath?: string
+  /** Optional isolated config/HOME directory for Claude Code credentials and state. */
+  profileHome?: string
+  /** Keep Claude Code sign-in, model selection, and sessions per signed-in Aeven account. */
+  accounts?: boolean
+  /** Sandbox accounts root (e.g. `avnHomePath('sandbox', 'accounts')`) where per-account profiles live when jailed. */
+  accountsRoot?: string
+  /** Confine Claude Code sessions inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`). */
+  sandboxed?: boolean
   /**
    * Permission mode of a chat whose sandbox mode is narrower than full access;
    * a chat with full access runs `bypassPermissions`, and a switch takes effect
@@ -128,6 +157,11 @@ export const Config: z<Config> = z.object({
     { id: 'claude-fable-5-2[1m]', name: 'Claude Fable 5.2 (1M context)', description: 'Most capable for your hardest and longest-running tasks' },
   ]),
   modelSelectionFile: z.string().min(1),
+  binaryPath: z.string().min(1),
+  profileHome: z.string().min(1),
+  accounts: z.boolean().default(false),
+  accountsRoot: z.string().min(1),
+  sandboxed: z.boolean().default(false),
   permissionMode: z.union([...CLAUDE_CODE_PERMISSION_MODES]).default('default'),
   workspaceWritePermissionMode: z.union([...CLAUDE_CODE_PERMISSION_MODES]).default('acceptEdits'),
   env: z.dict(z.string()).default({}),
@@ -229,41 +263,109 @@ export function apply(ctx: Context, config: Config): void {
   const models = config.models as ClaudeCodeModel[]
   if (models.length === 0) throw new Error('llm-claude-code: models must name at least one model')
   const route = config.route as string
-  const runtime = new ClaudeCodeRuntime(ctx, {
-    route,
-    permissionMode: config.permissionMode as ClaudeCodePermissionMode,
-    workspaceWritePermissionMode: config.workspaceWritePermissionMode as ClaudeCodePermissionMode,
-    env: config.env as Record<string, string>,
-    disposeGraceMs,
-    imagePolicy: {
-      maxPixels: config.requestImagePixelBudget as number,
-      maxBytes: config.requestImageMaxBytes as number,
-    },
-    handoff: {
-      maxChars: config.handoffMaxChars as number,
-      toolTextMaxChars: config.handoffToolTextMaxChars as number,
-    },
-    bridgeExcludedTools: config.bridgeExcludedTools as string[],
-  })
-  ctx.effect(() => () => runtime.disposeAll(), 'llm-claude-code.sessions')
-  const account = new ClaudeCodeAccount(
-    spec => ctx.subprocess.spawn(spec),
-    config.env as Record<string, string>,
-    disposeGraceMs,
-    models,
-    config.extraModels as ClaudeCodeModel[],
-    config.modelSelectionFile ?? avnHomePath('claude-code-model-selection.json'),
-    () => {
-      try {
-        ctx.emit('llm/adapters-updated')
-      } catch (error: unknown) {
-        ctx.logger.warn('llm-claude-code: an llm/adapters-updated listener failed: %o', error)
+  const env = config.env as Record<string, string>
+  const notifyModelsChanged = (): void => {
+    try {
+      ctx.emit('llm/adapters-updated')
+    } catch (error: unknown) {
+      ctx.logger.warn('llm-claude-code: an llm/adapters-updated listener failed: %o', error)
+    }
+  }
+
+  const createPair = (
+    owner: string | undefined,
+    profileHome: string | undefined,
+    selectionFile: string,
+  ): { readonly account: ClaudeCodeAccount; readonly runtime: ClaudeCodeRuntime; readonly adapter: ClaudeCodeAdapter } => {
+    const account = new ClaudeCodeAccount(
+      spec => ctx.subprocess.spawn(spec),
+      env,
+      disposeGraceMs,
+      models,
+      config.extraModels as ClaudeCodeModel[],
+      selectionFile,
+      notifyModelsChanged,
+      profileHome,
+      config.binaryPath,
+    )
+    const runtime = new ClaudeCodeRuntime(ctx, {
+      route,
+      ...owner === undefined ? {} : { account: owner },
+      ...config.binaryPath === undefined ? {} : { binaryPath: config.binaryPath },
+      ...profileHome === undefined ? {} : { profileHome },
+      authEnv: () => account.authEnv(),
+      ...config.sandboxed === true ? { sandboxed: true } : {},
+      permissionMode: config.permissionMode as ClaudeCodePermissionMode,
+      workspaceWritePermissionMode: config.workspaceWritePermissionMode as ClaudeCodePermissionMode,
+      env,
+      disposeGraceMs,
+      imagePolicy: {
+        maxPixels: config.requestImagePixelBudget as number,
+        maxBytes: config.requestImageMaxBytes as number,
+      },
+      handoff: {
+        maxChars: config.handoffMaxChars as number,
+        toolTextMaxChars: config.handoffToolTextMaxChars as number,
+      },
+      bridgeExcludedTools: config.bridgeExcludedTools as string[],
+    })
+    const adapter = new ClaudeCodeAdapter(config.displayName as string, account, runtime)
+    return { account, runtime, adapter }
+  }
+
+  if (config.accounts === true) {
+    interface AccountEntry {
+      readonly account: ClaudeCodeAccount
+      readonly runtime: ClaudeCodeRuntime
+      readonly release: () => void
+    }
+    const entries = new Map<string, AccountEntry>()
+    const forAccount = (owner: string): AccountEntry => {
+      let entry = entries.get(owner)
+      if (entry === undefined) {
+        const profileHome = config.accountsRoot === undefined
+          ? accountHomePath(owner, 'claude-code')
+          : join(config.accountsRoot, owner, '.aeven-cli', 'claude')
+        const selectionFile = join(accountHomePath(owner, 'subscriptions'), 'claude-code-model-selection.json')
+        const { account, runtime, adapter } = createPair(owner, profileHome, selectionFile)
+        const release = ctx.llm.registerAdapter([route], adapter, owner)
+        entry = { account, runtime, release }
+        entries.set(owner, entry)
+        void account.start()
       }
-    },
+      return entry
+    }
+    const currentAccount = (): string | undefined =>
+      ctx.get('agents')?.currentInitiator()?.session.actor() ?? ctx.get('identityUsers')?.actingUser()?.id
+    ctx.llm.registerAccountSource(currentAccount, (owner) => {
+      forAccount(owner)
+      return Promise.resolve()
+    })
+    const registry: ClaudeCodeAccountRegistry = {
+      hosted: true,
+      forAccount: owner => forAccount(owner).account,
+    }
+    ctx.effect(() => ctx.provide('claudeCodeAccounts', registry), 'llm-claude-code.accounts-service')
+    ctx.on('agent/disposed', ({ agent }) => {
+      for (const entry of entries.values()) void entry.runtime.disposeChat(agent.id)
+    })
+    ctx.effect(() => () => Promise.all([...entries.values()].map(async (entry) => {
+      entry.release()
+      await entry.runtime.disposeAll()
+      await entry.account.dispose()
+    })).then(() => { entries.clear() }), 'llm-claude-code.accounts')
+    return
+  }
+
+  const { account, runtime, adapter } = createPair(
+    undefined,
+    config.profileHome,
+    config.modelSelectionFile ?? avnHomePath('claude-code-model-selection.json'),
   )
+  ctx.effect(() => () => runtime.disposeAll(), 'llm-claude-code.sessions')
   ctx.effect(() => () => account.dispose(), 'llm-claude-code.account')
   ctx.effect(() => ctx.provide('claudeCodeAccount', account), 'llm-claude-code.account-service')
   ctx.on('agent/disposed', ({ agent }) => { void runtime.disposeChat(agent.id) })
-  ctx.llm.registerAdapter([route], new ClaudeCodeAdapter(config.displayName as string, account, runtime))
+  ctx.llm.registerAdapter([route], adapter)
   void account.start()
 }

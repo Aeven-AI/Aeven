@@ -18,6 +18,7 @@ import { acquireCodingOAuthRuntime, CODING_OAUTH_CORE_ABI, type CodingOAuthRunti
 import { applyAccountSubscriptions } from './accounts.ts'
 import { createCodingOAuthAdapter } from './adapter.ts'
 import { registerCodingOAuthRoutes } from './auth-routes.ts'
+import { registerAntigravityRoutes } from './antigravity-routes.ts'
 import { registerClaudeCodeRoutes } from './claude-code-routes.ts'
 import { registerCapabilityRoutes } from './capability-routes.ts'
 import {
@@ -827,6 +828,7 @@ function applyOwned(ctx: Context, config: Config): void {
     subscriptionModelSelection(grok, subscriptions, selection),
   )
   registerClaudeCodeRoutes(ctx, ownerRequestPolicy)
+  registerAntigravityRoutes(ctx, ownerRequestPolicy)
 
   const mediaGate = (slug: 'grok' | 'codex'): SubscriptionMediaGate => ({
     ready: () => (slug === 'grok' ? credentialReadiness.imagine : credentialReadiness.codex),

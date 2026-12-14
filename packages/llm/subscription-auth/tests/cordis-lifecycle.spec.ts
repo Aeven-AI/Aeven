@@ -29,9 +29,11 @@ describe('Cordis webServer lifecycle', () => {
     await fiber
     expect(webServer?.paths.size).toBeGreaterThan(0)
     const initialPaths = [...webServer!.paths].sort()
-    expect(initialPaths).toHaveLength(22)
-    // The Claude card's six routes register with the rest; each answers "unavailable" until `avn-llm-claude-code` provides its account.
-    expect(initialPaths.filter(path => path.startsWith('/plugins/avn-grok-build/claude-code/'))).toHaveLength(6)
+    expect(initialPaths).toHaveLength(34)
+    // Claude's nine routes and Antigravity's nine routes register with the rest;
+    // each answers "unavailable" until its route plugin provides its account.
+    expect(initialPaths.filter(path => path.startsWith('/plugins/avn-grok-build/claude-code/'))).toHaveLength(9)
+    expect(initialPaths.filter(path => path.startsWith('/plugins/avn-grok-build/antigravity/'))).toHaveLength(9)
     await serviceFiber.dispose()
     expect(webServer!.paths.size).toBe(0)
     let replacement: TestWebServer | undefined
@@ -41,7 +43,7 @@ describe('Cordis webServer lifecycle', () => {
     await replacementFiber
     await fiber
     expect([...replacement!.paths].sort()).toEqual(initialPaths)
-    expect(replacement!.paths).toHaveLength(22)
+    expect(replacement!.paths).toHaveLength(34)
     expect(root.registry.get(apply)?.fibers.length).toBe(1)
     await replacementFiber.dispose()
     expect(replacement?.paths.size).toBe(0)

@@ -22,6 +22,7 @@ import {
 import { ToolCallId, type ContentBlock, type StreamChunk } from '@aeven/llm'
 import {
   claudeChildEnvironment,
+  claudeCodeExecutable,
   claudeSpawnSpec,
   ManagedClaudeCodeProcess,
 } from '@aeven/subagent-claude-code'
@@ -69,6 +70,10 @@ export interface ClaudeCodeSessionSpec {
   readonly permissionMode: ClaudeCodePermissionMode
   /** Explicit deployment entries layered over the inherited environment. */
   readonly env: Record<string, string>
+  /** Explicit path to the `claude` CLI executable; overrides auto-detection. */
+  readonly binaryPath?: string
+  /** Optional argv wrapper (e.g. `ctx.sandbox.confine`) for running `claude` inside a per-account jail. */
+  readonly confine?: (argv: readonly string[], env: Readonly<Record<string, string | undefined>>) => string[]
   /** Grace in milliseconds before the process tree is killed. */
   readonly disposeGraceMs: number
   /** Shared subprocess service spawn operation. */
@@ -439,6 +444,7 @@ export class ClaudeCodeSession {
 
   private options(): Options {
     const { spec } = this
+    const executable = spec.binaryPath ?? claudeCodeExecutable()
     return {
       abortController: this.controller,
       cwd: spec.cwd,
@@ -446,6 +452,7 @@ export class ClaudeCodeSession {
       model: spec.model,
       ...spec.effort === undefined ? {} : { effort: spec.effort },
       ...spec.resume === undefined ? {} : { resume: spec.resume },
+      ...executable === undefined ? {} : { pathToClaudeCodeExecutable: executable },
       env: claudeChildEnvironment(spec.env),
       includePartialMessages: true,
       persistSession: true,
@@ -462,7 +469,11 @@ export class ClaudeCodeSession {
       onElicitation: () => Promise.resolve({ action: 'decline' }),
       onUserDialog: () => Promise.resolve({ behavior: 'cancelled' as const }),
       spawnClaudeCodeProcess: (options: SpawnOptions) => {
-        const child = spec.spawn(claudeSpawnSpec(options, spec.disposeGraceMs))
+        const baseSpec = claudeSpawnSpec(options, spec.disposeGraceMs)
+        const finalSpec = spec.confine === undefined
+          ? baseSpec
+          : { ...baseSpec, argv: spec.confine(baseSpec.argv, baseSpec.env ?? {}) }
+        const child = spec.spawn(finalSpec)
         this.child = child
         return new ManagedClaudeCodeProcess(child)
       },

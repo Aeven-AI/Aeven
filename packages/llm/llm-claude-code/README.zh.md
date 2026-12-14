@@ -24,11 +24,13 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-该路由只在本地 Host（例如桌面应用）上运行，在 chat.aeven.io 托管版上永不运行；桌面端通过 `avn-session-sync`（`publishedRoutes`）发布其模型，因此 chat.aeven.io 上选择其中某个模型的对话会移到该桌面端，并在它开机时在那里运行。Web 应用 bundle 以 `llm-claude-code` 挂载该路由；托管 bundle 将其关闭，因为持有某一个人 Claude 登录的进程无法为共享 Host 上的每个账户服务。它的模型出现在模型选择器的 **Claude Code** 分组下。对话选择其中某个模型即切换到 Claude Code。选择器的“推理等级”一行提供 Claude Code 为所选模型列出的推理等级，外加一个保持 Claude Code 自身默认值的默认行；选中的等级从下一次请求起作用于该对话的 Claude Code 会话。
+Web 应用 bundle 在本地 Host（例如桌面应用）上以 `llm-claude-code` 挂载该路由；桌面端通过 `avn-session-sync`（`publishedRoutes`）发布其模型，因此 chat.aeven.io 上选择其中某个模型的对话会移到该桌面端，并在它开机时在那里运行。托管 bundle 只在 `AVN_HOSTED_SANDBOX=1` 时挂载该路由，并设置 `accounts: true` 与 `sandboxed: true`：每个已登录账户拥有自己的登录、模型选择与会话，每个 CLI 都在该账户的沙箱 jail 中运行，使用由 `packages/sandbox/sandbox-jail/host/install-cli-providers.sh` 预置的只读 Host 二进制。它的模型出现在模型选择器的 **Claude Code** 分组下。对话选择其中某个模型即切换到 Claude Code。选择器的“推理等级”一行提供 Claude Code 为所选模型列出的推理等级，外加一个保持 Claude Code 自身默认值的默认行；选中的等级从下一次请求起作用于该对话的 Claude Code 会话。
 
 ### 登录
 
-该路由使用随 Agent SDK 附带的 Claude Code CLI，以及该 CLI 为用户的操作系统账户保存的登录，与终端中的 `claude` 共用。订阅分组中由 `avn-subscription-auth` 绘制的 Claude 卡片通过本包提供的 `claudeCodeAccount` 服务登录与退出：它运行 CLI 的 `auth login --claudeai`（在默认浏览器中打开登录页）与 `auth logout`。同一张卡片还显示 Claude Code 报告的套餐额度与用量积分花费（通过 SDK 的结构化用量方法读取，以 `/usage` 文本作为回退），以及 CLI 的模型列表，每个模型一个复选框；这些读取都不会调用模型。CLI 尚未登录的对话会以说明此情况的错误结束其回合。
+该路由运行它找到的第一个 Claude Code CLI：配置了 `binaryPath` 时用它，其次是已安装的 Agent SDK 平台包、Aeven 在 `$AVN_HOME/claude-code/bin` 中的托管副本，最后是 `~/.local/bin` 或 `PATH` 中的 `claude`。桌面端种子会裁掉 SDK 的平台包，因此 Claude 卡片会提供从 npm 下载锁定版本、校验其 SHA-512 完整性并安装到托管目录的操作，也可以再移除该副本。在本地 Host 上，CLI 为用户的操作系统账户保存登录，与终端中的 `claude` 共用。订阅分组中由 `avn-subscription-auth` 绘制的 Claude 卡片通过本包提供的 `claudeCodeAccount` 服务登录与退出：它运行 CLI 的 `auth login --claudeai`（在默认浏览器中打开登录页）与 `auth logout`。同一张卡片还显示 Claude Code 报告的套餐额度与用量积分花费（通过 SDK 的结构化用量方法读取，以 `/usage` 文本作为回退），以及 CLI 的模型列表，每个模型一个复选框；这些读取都不会调用模型。CLI 尚未登录的对话会以说明此情况的错误结束其回合。
+
+在托管 Host 上，每个账户的 CLI 状态位于其自己的配置目录 `<accountsRoot>/<owner>/.aeven-cli/claude`。浏览器登录无法到达 Host，因此卡片改为接收粘贴的 `claude setup-token` 值；路由以 `0600` 模式把它保存在配置目录中，并以 `CLAUDE_CODE_OAUTH_TOKEN` 传给该账户的 CLI，CLI 不接受的令牌会被丢弃。那里会拒绝安装与卸载，因为二进制归 Host 所有。
 
 ### 配置
 
@@ -48,6 +50,11 @@ kind: "package-reference"
 | `bridgeExcludedTools` | shell、文件、搜索、网页、子代理、计划模式、作业、worktree 与 git 工具 | 从不提供给 Claude Code 的 Aeven 工具，因为它有自己的同类工具，或这些工具服务于另一个模型的循环。 |
 | `extraModels` | Claude Fable 5.2 (1M context) | 当 CLI 的列表未列出时追加到其中的模型，例如其分阶段发布尚未列出的模型。 |
 | `modelSelectionFile` | Aeven home 中的 `claude-code-model-selection.json` | 保存在设置中被关闭的模型 id 的文件。 |
+| `binaryPath` | 未设置 | 代替自动检测使用的 Claude Code 可执行文件。 |
+| `profileHome` | 未设置 | 单账户 Host 上 CLI 使用的隔离 `CLAUDE_CONFIG_DIR` 与 `HOME`。 |
+| `accounts` | `false` | 按已登录的 Aeven 账户分别保存登录、模型选择与会话。 |
+| `accountsRoot` | 未设置 | 存放每个账户配置目录的沙箱账户根目录；未设置时配置位于各账户的 Aeven home 中。 |
+| `sandboxed` | `false` | 把每个 CLI 限制在对话账户的 `ctx.sandbox` jail 中。 |
 
 ### 审批
 
@@ -137,6 +144,7 @@ Claude Code 管理自己的提示缓存。Aeven 一侧的提示变化不会影�
 - **用量读取依赖一个实验性的 SDK 方法。** Anthropic 将结构化用量方法标记为实验性；它失败时，卡片回退到 `/usage` 文本，并把重置时间按本地日期读取。模型名称由解析后的模型 id 推导。
 - **把对话切换到其他路由后，其镜像工具仍保持注册**，直到对话结束；它们会拒绝每一次并非来自 Claude Code 的调用。
 - **对话需要本设备上的一个项目文件夹。** 没有项目文件夹的对话会以错误结束其第一个回合。
+- **托管账户需要沙箱 jail 与预置的二进制。** 没有 `AVN_HOSTED_SANDBOX=1` 时托管 bundle 不启用该路由，Host 上的 `claude` 来自 `install-cli-providers.sh`，而不是卡片。
 - **不支持 PTC 工具模式。** 在 `mode: ptc` 下，注册表会拒绝模型直接调用镜像工具。
 
 <a id="开发备注"></a>

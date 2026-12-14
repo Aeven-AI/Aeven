@@ -1,14 +1,17 @@
 /**
- * The Claude account the bundled Claude Code CLI is signed in with: status,
- * browser sign-in, and sign-out through the CLI's own `auth` commands. The
+ * The Claude account the Claude Code CLI is signed in with: install state,
+ * on-demand managed install, status, browser or setup-token sign-in, and
+ * sign-out through the CLI's own `auth` commands. Without a profile home the
  * CLI stores the sign-in for the operating-system user, as it does in a
- * terminal, so every chat on the route uses it.
+ * terminal, so every chat on the route uses it; a per-account profile home
+ * keeps one sign-in per Aeven account.
  *
  * @module @aeven/llm-claude-code/account
  */
 
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, unlink } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import {
   query as officialQuery,
   type EffortLevel as SdkEffortLevel,
@@ -21,23 +24,30 @@ import {
   claudeChildEnvironment,
   claudeCodeExecutable,
   claudeSpawnSpec,
+  installManagedClaudeCode,
+  isManagedClaudeCodeInstalled,
   ManagedClaudeCodeProcess,
+  uninstallManagedClaudeCode,
 } from '@aeven/subagent-claude-code'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 import { AsyncQueue } from './queue.ts'
 
-/** What the Claude Code CLI reports about its sign-in. */
+/** What the Claude Code CLI reports about its installation and sign-in. */
 export type ClaudeCodeAccountStatus =
+  | { readonly status: 'not-installed' }
+  | { readonly status: 'installing' }
   | {
     readonly status: 'signed-in'
     /** Account email, when the CLI reports one. */
     readonly email?: string
     /** Claude plan, such as `pro` or `max`, when the CLI reports one. */
     readonly plan?: string
+    /** Whether Aeven's managed on-demand CLI binary is installed. */
+    readonly managed?: boolean
   }
-  | { readonly status: 'signed-out' }
-  | { readonly status: 'signing-in' }
-  | { readonly status: 'error'; readonly message: string }
+  | { readonly status: 'signed-out'; readonly managed?: boolean }
+  | { readonly status: 'signing-in'; readonly managed?: boolean }
+  | { readonly status: 'error'; readonly message: string; readonly managed?: boolean }
 
 /** One effort level Claude Code accepts, such as `high`. */
 export type ClaudeCodeEffort = SdkEffortLevel
@@ -296,12 +306,14 @@ function optionalText(value: unknown): string | undefined {
 
 /** Reads and changes the Claude Code CLI's sign-in. */
 export class ClaudeCodeAccount {
+  private installing: Promise<ClaudeCodeAccountStatus> | undefined
   private login: SubprocessHandle | undefined
   private loginFailure: string | undefined
   private discovered: readonly ClaudeCodeModel[] | undefined
   private discovery: Promise<void> | undefined
   private hidden: ReadonlySet<string> = new Set()
   private usageReading: { readonly usage: ClaudeCodeUsage; readonly at: number } | undefined
+  private oauthToken: string | undefined
 
   /**
    * @param spawn - shared subprocess service spawn operation.
@@ -311,6 +323,8 @@ export class ClaudeCodeAccount {
    * @param extraModels - models appended to the CLI's list when it does not name them.
    * @param selectionFile - file holding the model ids the person switched off.
    * @param onModelsChanged - called when the offered models or the selection change.
+   * @param profileHome - optional isolated config/HOME directory for per-account hosted mode.
+   * @param binaryPath - optional explicit path to the `claude` CLI executable.
    */
   constructor(
     private readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle,
@@ -320,13 +334,55 @@ export class ClaudeCodeAccount {
     private readonly extraModels: readonly ClaudeCodeModel[],
     private readonly selectionFile: string,
     private readonly onModelsChanged: () => void,
+    private readonly profileHome?: string,
+    private readonly binaryPath?: string,
   ) {}
+
+  /**
+   * Resolve the Claude Code executable: explicit config path first, else standard detection.
+   * @returns absolute executable path, or `undefined` when no CLI is installed.
+   */
+  resolveExecutable(): string | undefined {
+    return this.binaryPath ?? claudeCodeExecutable()
+  }
+
+  /**
+   * Per-account environment entries (config dir + stored setup token) to merge into child sessions.
+   * @returns the configured environment plus `CLAUDE_CONFIG_DIR`/`HOME` for a profile home
+   *   and `CLAUDE_CODE_OAUTH_TOKEN` for a stored setup token.
+   */
+  authEnv(): Record<string, string> {
+    const out: Record<string, string> = { ...this.env }
+    if (this.profileHome !== undefined && this.profileHome.length > 0) {
+      out['CLAUDE_CONFIG_DIR'] = this.profileHome
+      out['HOME'] = this.profileHome
+    }
+    if (this.oauthToken !== undefined && this.oauthToken.length > 0) {
+      out['CLAUDE_CODE_OAUTH_TOKEN'] = this.oauthToken
+    }
+    return out
+  }
+
+  private tokenFile(): string | undefined {
+    return this.profileHome === undefined ? undefined : join(this.profileHome, 'oauth-token.json')
+  }
 
   /**
    * Load the stored selection and read the CLI's model list once.
    * @returns fulfillment once both settled; failures leave the fallback list in place.
    */
   async start(): Promise<void> {
+    const tokenPath = this.tokenFile()
+    if (tokenPath !== undefined) {
+      try {
+        const raw = JSON.parse(await readFile(tokenPath, 'utf8')) as { token?: unknown }
+        if (typeof raw.token === 'string' && raw.token.trim().length > 0) {
+          this.oauthToken = raw.token.trim()
+        }
+      } catch {
+        // No stored setup token yet.
+      }
+    }
     try {
       const stored = JSON.parse(await readFile(this.selectionFile, 'utf8')) as { off?: unknown }
       if (Array.isArray(stored.off)) this.hidden = new Set(stored.off.filter((id): id is string => typeof id === 'string'))
@@ -408,7 +464,7 @@ export class ClaudeCodeAccount {
 
   /** Read usage from the text of Claude Code's `/usage` command. */
   private async textUsage(): Promise<ClaudeCodeUsage> {
-    const executable = claudeCodeExecutable()
+    const executable = this.resolveExecutable()
     if (executable === undefined) throw new Error('Claude Code is not installed with this app.')
     const child = this.spawn(this.spec(
       [executable, '-p', '/usage', '--output-format', 'json'],
@@ -431,9 +487,15 @@ export class ClaudeCodeAccount {
    * @returns the sign-in state; `signing-in` while a browser sign-in this account started is still open.
    */
   async status(): Promise<ClaudeCodeAccountStatus> {
-    if (this.login !== undefined) return { status: 'signing-in' }
-    const executable = claudeCodeExecutable()
-    if (executable === undefined) return { status: 'error', message: 'Claude Code is not installed with this app.' }
+    if (this.installing !== undefined) return { status: 'installing' }
+    const executable = this.resolveExecutable()
+    if (executable === undefined) {
+      return this.loginFailure === undefined
+        ? { status: 'not-installed' }
+        : { status: 'error', message: this.loginFailure }
+    }
+    const managed = this.binaryPath === undefined && isManagedClaudeCodeInstalled()
+    if (this.login !== undefined) return { status: 'signing-in', managed }
     const child = this.spawn(this.spec([executable, 'auth', 'status', '--json'], { maxBytes: STATUS_OUTPUT_MAX_BYTES }))
     await child.done
     const output = child.collected.stdout?.readFrom(0).text ?? ''
@@ -441,10 +503,10 @@ export class ClaudeCodeAccount {
     try {
       parsed = JSON.parse(output) as CliAuthStatus
     } catch {
-      return { status: 'error', message: 'Claude Code did not report its sign-in.' }
+      return { status: 'error', message: 'Claude Code did not report its sign-in.', managed }
     }
     if (parsed.loggedIn !== true) {
-      return this.loginFailure === undefined ? { status: 'signed-out' } : { status: 'error', message: this.loginFailure }
+      return this.loginFailure === undefined ? { status: 'signed-out', managed } : { status: 'error', message: this.loginFailure, managed }
     }
     this.loginFailure = undefined
     if (this.discovered === undefined) void this.refreshModels()
@@ -454,7 +516,48 @@ export class ClaudeCodeAccount {
       status: 'signed-in',
       ...email === undefined ? {} : { email },
       ...plan === undefined ? {} : { plan },
+      managed,
     }
+  }
+
+  /**
+   * Download, SHA-512 verify, and install the pinned Claude Code CLI binary into Aeven's managed cache.
+   * The install continues in the background; later {@link status} reads report its outcome.
+   * @returns `installing` immediately.
+   */
+  install(): Promise<ClaudeCodeAccountStatus> {
+    if (this.installing !== undefined) return Promise.resolve({ status: 'installing' })
+    this.loginFailure = undefined
+    this.installing = installManagedClaudeCode({
+      spawn: this.spawn,
+      graceMs: this.graceMs,
+    }).then(
+      async () => {
+        this.installing = undefined
+        await this.refreshModels()
+        return this.status()
+      },
+      (error: unknown) => {
+        this.installing = undefined
+        this.loginFailure = error instanceof Error ? error.message : 'Failed to install Claude Code CLI.'
+        return this.status()
+      },
+    )
+    return Promise.resolve({ status: 'installing' })
+  }
+
+  /**
+   * Remove Aeven's managed Claude Code CLI binary, cancel any sign-in, and clear cached models and usage.
+   * @returns the status after removal.
+   */
+  async uninstall(): Promise<ClaudeCodeAccountStatus> {
+    await this.cancel()
+    await uninstallManagedClaudeCode()
+    this.usageReading = undefined
+    this.discovered = undefined
+    this.loginFailure = undefined
+    this.onModelsChanged()
+    return this.status()
   }
 
   /**
@@ -464,8 +567,11 @@ export class ClaudeCodeAccount {
    */
   async signIn(): Promise<ClaudeCodeAccountStatus> {
     if (this.login !== undefined) return { status: 'signing-in' }
-    const executable = claudeCodeExecutable()
+    const executable = this.resolveExecutable()
     if (executable === undefined) return { status: 'error', message: 'Claude Code is not installed with this app.' }
+    if (this.profileHome !== undefined) {
+      await mkdir(this.profileHome, { recursive: true })
+    }
     this.loginFailure = undefined
     const child = this.spawn(this.spec([executable, 'auth', 'login', '--claudeai'], 'inherit'))
     this.login = child
@@ -499,12 +605,45 @@ export class ClaudeCodeAccount {
   }
 
   /**
+   * Sign in on a remote/hosted server using a Claude setup token produced by
+   * `claude setup-token` on the person's own machine. Persists the token inside
+   * this account's isolated profile directory (mode 0600) and verifies sign-in.
+   * @param rawToken - the pasted `CLAUDE_CODE_OAUTH_TOKEN` value.
+   * @returns the account status after applying the token.
+   */
+  async signInWithToken(rawToken: string): Promise<ClaudeCodeAccountStatus> {
+    const token = rawToken.trim()
+    if (token.length === 0) throw new TypeError('token must be a non-empty string')
+    await this.cancel()
+    this.loginFailure = undefined
+    this.oauthToken = token
+    const tokenPath = this.tokenFile()
+    if (tokenPath !== undefined && this.profileHome !== undefined) {
+      await mkdir(this.profileHome, { recursive: true })
+      await writeFileAtomic(tokenPath, JSON.stringify({ token }), { mode: 0o600 })
+    }
+    const current = await this.status()
+    if (current.status === 'signed-in') {
+      void this.refreshModels()
+    } else {
+      this.oauthToken = undefined
+      if (tokenPath !== undefined) await unlink(tokenPath).catch(() => undefined)
+      this.loginFailure = 'The Claude setup token was not accepted.'
+      return this.status()
+    }
+    return current
+  }
+
+  /**
    * Sign the CLI out of its Claude account.
    * @returns the state afterwards.
    */
   async signOut(): Promise<ClaudeCodeAccountStatus> {
     await this.cancel()
-    const executable = claudeCodeExecutable()
+    this.oauthToken = undefined
+    const tokenPath = this.tokenFile()
+    if (tokenPath !== undefined) await unlink(tokenPath).catch(() => undefined)
+    const executable = this.resolveExecutable()
     if (executable === undefined) return { status: 'error', message: 'Claude Code is not installed with this app.' }
     await this.spawn(this.spec([executable, 'auth', 'logout'], 'inherit')).done
     this.usageReading = undefined
@@ -558,13 +697,15 @@ export class ClaudeCodeAccount {
   private async withControlQuery<T>(request: (query: Query) => Promise<T>): Promise<T> {
     const prompt = new AsyncQueue<SDKUserMessage>()
     let child: SubprocessHandle | undefined
+    const executable = this.resolveExecutable()
     const query = officialQuery({
       prompt,
       options: {
         cwd: homedir(),
-        env: claudeChildEnvironment(this.env),
+        env: claudeChildEnvironment(this.authEnv()),
         persistSession: false,
         settingSources: [],
+        ...executable === undefined ? {} : { pathToClaudeCodeExecutable: executable },
         spawnClaudeCodeProcess: (options: SpawnOptions) => {
           child = this.spawn(claudeSpawnSpec(options, this.graceMs))
           return new ManagedClaudeCodeProcess(child)
@@ -589,7 +730,7 @@ export class ClaudeCodeAccount {
       cwd: homedir(),
       stdio: { stdin: 'ignore', stdout, stderr: 'inherit' },
       graceMs: this.graceMs,
-      env: claudeChildEnvironment(this.env),
+      env: claudeChildEnvironment(this.authEnv()),
     }
   }
 }

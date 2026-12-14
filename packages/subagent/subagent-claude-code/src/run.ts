@@ -36,6 +36,7 @@ import {
   claudeSpawnSpec,
   ManagedClaudeCodeProcess,
 } from './process.ts'
+import { claudeCodeExecutable } from './executable.ts'
 
 /** Default POSIX grace between subprocess termination tiers. */
 export const DEFAULT_DISPOSE_GRACE_MS = 3_000
@@ -358,9 +359,11 @@ export function claudeQueryOptions(
   ) => void,
   captureDiagnostic: (diagnostic: string) => void,
 ): Options {
+  const executable = claudeCodeExecutable()
   return {
     abortController: controller,
     cwd: spec.cwd,
+    ...executable === undefined ? {} : { pathToClaudeCodeExecutable: executable },
     ...spec.model === undefined ? {} : { model: spec.model },
     env: claudeChildEnvironment(spec.env),
     persistSession: false,

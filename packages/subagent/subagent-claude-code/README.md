@@ -110,6 +110,7 @@ This section explains how the provider drives a real Claude Code CLI and where t
 | [`src/index.ts`](src/index.ts) | Plugin entry: config schema, provider registration |
 | [`src/run.ts`](src/run.ts) | The SDK query lifecycle, result acceptance, and permission handling |
 | [`src/process.ts`](src/process.ts) | Process-tree termination escalation on disposal |
+| [`src/executable.ts`](src/executable.ts) | Claude Code CLI resolution (bundled SDK platform package, then the on-demand install in `$AVN_HOME/claude-code/bin`, then `claude` on `PATH`) and the SHA-512-verified on-demand install that `avn-llm-claude-code` starts; this provider's queries launch the resolved binary |
 | [`cordis.patch.yml`](cordis.patch.yml) | The Profile patch layer that registers the dormant provider |
 
 ### Run flow

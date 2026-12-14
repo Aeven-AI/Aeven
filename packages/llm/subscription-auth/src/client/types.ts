@@ -205,16 +205,51 @@ export interface ClaudeModelView {
 /** Mirrors the Host `ClaudeCardStatus`: the Claude Code CLI's sign-in, or unavailable on a Host without the route. */
 export type ClaudeCardStatusView =
   | { available: false }
-  | ({ available: true; models: ClaudeModelView[] } & (
-    | { status: 'signed-in'; email?: string; plan?: string }
-    | { status: 'signed-out' }
-    | { status: 'signing-in' }
-    | { status: 'error'; message: string }
+  | ({ available: true; hosted?: boolean; models: ClaudeModelView[] } & (
+    | { status: 'not-installed' }
+    | { status: 'installing' }
+    | { status: 'signed-in'; email?: string; plan?: string; managed?: boolean }
+    | { status: 'signed-out'; managed?: boolean }
+    | { status: 'signing-in'; managed?: boolean }
+    | { status: 'error'; message: string; managed?: boolean }
   ))
 
 /** Mirrors the Host `ClaudeCodeUsage`: the plan windows Claude Code's `/usage` reports. */
 export interface ClaudeUsageView {
   windows: { label: string; usedPercent: number; resets?: string; resetsAt?: number }[]
   credits?: { enabled: boolean; used: number; currency: string; limit?: number; balance?: number; canPurchase: boolean }
+  fetchedAt: number
+}
+
+/** Mirrors the Host `AntigravityModelView`. */
+export interface AntigravityModelView {
+  id: string
+  name: string
+  selected: boolean
+}
+
+/** Mirrors the Host `AntigravityInstallProgress`. */
+export interface AntigravityInstallProgressView {
+  phase: 'manifest' | 'downloading' | 'verifying' | 'extracting'
+  downloadedBytes: number
+  totalBytes?: number
+  version?: string
+}
+
+/** Mirrors the Host `AntigravityCardStatus`. */
+export type AntigravityCardStatusView =
+  | { available: false }
+  | ({ available: true; hosted?: boolean; models: AntigravityModelView[] } & (
+    | { status: 'not-installed' }
+    | { status: 'installing'; progress: AntigravityInstallProgressView }
+    | { status: 'signed-in'; email?: string; authMethod?: string; version?: string; managed: boolean; updateAvailable?: string }
+    | { status: 'signed-out'; version?: string; managed: boolean; updateAvailable?: string }
+    | { status: 'signing-in'; authUrl?: string; version?: string; managed: boolean }
+    | { status: 'error'; message: string; installed: boolean; version?: string; managed?: boolean }
+  ))
+
+/** Mirrors the Host `AntigravityUsage`. */
+export interface AntigravityUsageView {
+  windows: { label: string; usedPercent: number; resetsAt?: number }[]
   fetchedAt: number
 }
