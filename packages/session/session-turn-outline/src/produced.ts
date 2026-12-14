@@ -211,7 +211,7 @@ function hunkCounts(meta: unknown, path: string): LineCounts | undefined {
  * @param call - the recognized call.
  * @param text - the result's model-facing text.
  * @param meta - the result's opaque `meta`.
- * @returns whether it created the file, and its line counts when the tool recorded them.
+ * @returns whether it created the file, and its line counts when recorded. The wire value omits missing counts.
  */
 export function settledMutation(call: MutationCall, text: string, meta: unknown): Pick<ProducedPath, 'created' | 'counts'> {
   if (call.name === 'str_replace_editor') return { created: call.creates }
@@ -220,7 +220,8 @@ export function settledMutation(call: MutationCall, text: string, meta: unknown)
   if (call.name === 'write' && /\b(?:Created file|File created)\b/.test(text)) {
     return { created: true, counts: { added: call.lines ?? 0, deleted: 0 } }
   }
-  return { created: false, counts: hunkCounts(meta, call.path) }
+  const counts = hunkCounts(meta, call.path)
+  return counts === undefined ? { created: false } : { created: false, counts }
 }
 
 /** Validate the replacement fields that one `edit` file requires: the single form or an `edits` list. */

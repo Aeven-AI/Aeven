@@ -3003,7 +3003,7 @@ function FileView({
             )}
           </>
         )}
-        <div className={clsx(css.fileBody, kind === 'markdown' && css.fileBodyProse)} hidden={showCode}>
+        <div className={clsx(css.fileBody, kind === 'markdown' && css.fileBodyProse, kind === 'image' && css.fileBodyImage)} hidden={showCode}>
           {kind === 'image' && (
             <button
               type="button"

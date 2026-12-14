@@ -165,11 +165,26 @@ export interface NeedsDesktop {
   readonly needsDesktop: string | null
 }
 
-/** Read a refusal that names the computer a publish needs. */
-function needsDesktopOf(value: unknown): NeedsDesktop | undefined {
+/** A publish refused because the app exceeds a size or file-count cap. */
+export interface PublishLimitRefusal {
+  readonly limit: 'file' | 'files' | 'size'
+}
+
+/** A typed publish refusal that the dialog can explain directly. */
+export type PublishRefusal = NeedsDesktop | PublishLimitRefusal
+
+/** Read a typed refusal from a failed publish answer or HTTP status. */
+function publishRefusalOf(value: unknown, status?: number): PublishRefusal | undefined {
   const refusal = value as { error?: unknown; device?: unknown } | null | undefined
-  if (refusal?.error !== 'desktop-offline' && refusal?.error !== 'desktop-unreachable') return undefined
-  return { needsDesktop: typeof refusal.device === 'string' && refusal.device !== '' ? refusal.device : null }
+  if (refusal?.error === 'desktop-offline' || refusal?.error === 'desktop-unreachable') {
+    return { needsDesktop: typeof refusal.device === 'string' && refusal.device !== '' ? refusal.device : null }
+  }
+  if (refusal?.error === 'file-too-large') return { limit: 'file' }
+  if (refusal?.error === 'too-many-files') return { limit: 'files' }
+  if (refusal?.error === 'publish-too-large' || refusal?.error === 'too-large' || status === 413) {
+    return { limit: 'size' }
+  }
+  return undefined
 }
 
 /** Consecutive progress answers that tell nothing of a forwarded publish, such as after the Host restarted, before it counts as failed. */
@@ -179,9 +194,9 @@ const FORWARD_POLL_MS = 500
 
 /**
  * Follow a publish the Host forwarded to the computer that holds the page's folder until it ends.
- * @returns the published copy, the computer the publish needs, or undefined when it failed.
+ * @returns the published copy, a typed refusal, or undefined when it failed.
  */
-async function forwardedPublish(sessionId: string, path: string): Promise<PublishedPage | NeedsDesktop | undefined> {
+async function forwardedPublish(sessionId: string, path: string): Promise<PublishedPage | PublishRefusal | undefined> {
   let silent = 0
   while (silent < FORWARD_SILENCE_LIMIT) {
     await new Promise((resolve) => { setTimeout(resolve, FORWARD_POLL_MS) })
@@ -199,7 +214,7 @@ async function forwardedPublish(sessionId: string, path: string): Promise<Publis
       if (copy !== undefined) forgetSitePage(sessionId, path)
       return copy
     }
-    if (forwarded?.state === 'failed') return needsDesktopOf(forwarded)
+    if (forwarded?.state === 'failed') return publishRefusalOf(forwarded)
   }
   return undefined
 }
@@ -210,15 +225,15 @@ async function forwardedPublish(sessionId: string, path: string): Promise<Publis
  * when it is on, which this call waits for.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's workspace-relative path.
- * @returns the published copy; the computer the publish needs, when that computer holds a project's folder and is
- * off or did not answer; undefined when the Host refused or the request failed.
+ * @returns the published copy; a typed refusal (such as needing the computer holding the folder, or exceeding a
+ * size/file-count limit); or undefined when the Host refused otherwise or the request failed.
  */
-export async function publishSitePage(sessionId: string, path: string): Promise<PublishedPage | NeedsDesktop | undefined> {
+export async function publishSitePage(sessionId: string, path: string): Promise<PublishedPage | PublishRefusal | undefined> {
   try {
     const response = await post('api/app-preview/publish', sessionId, path)
     if (response.status === 202) return await forwardedPublish(sessionId, path)
-    const answer = await response.json() as unknown
-    if (!response.ok) return needsDesktopOf(answer)
+    const answer = await response.json().catch(() => null) as unknown
+    if (!response.ok) return publishRefusalOf(answer, response.status)
     const copy = publishedOf(answer)
     // Publishing can change the address the frame loads, so the Host is asked for it on the next visit.
     if (copy !== undefined) forgetSitePage(sessionId, path)
@@ -318,22 +333,69 @@ const PUBLISHED_SITES_GLOBAL = '__AVN_PUBLISHED_SITES__'
 /** Published site folders per conversation: the Host's registry as the page carried it, then every later answer. */
 let publishedSites: Map<string, Set<string>> | undefined
 
+/** Build output folders whose `index.html` belongs to the parent app's site. */
+const BUILD_OUTPUTS: readonly string[] = ['dist', 'dist/client', '.output/public', 'build']
+
 /** The site folder of a page, as the Host files it: the page's folder without a leading slash. */
 function siteFolderOf(path: string): string {
   return path.split('/').filter(part => part !== '').slice(0, -1).join('/')
 }
 
-/** The published site folders, read from the page global on first use. */
+/** The parent app folder of a build-output folder (e.g. `zenwax/dist` → `zenwax`), or undefined. */
+function parentOfBuild(folder: string): string | undefined {
+  for (const output of BUILD_OUTPUTS) {
+    if (folder === output) return ''
+    if (folder.endsWith(`/${output}`)) return folder.slice(0, -output.length - 1)
+  }
+  return undefined
+}
+
+/** The storage key of the signed-in account's known published site folders. */
+function publishedStorageKey(): string {
+  const reader = (globalThis as { __AVN_AEVEN_READER__?: { readonly userId?: string } }).__AVN_AEVEN_READER__
+  return `aeven.published-sites.${reader?.userId ?? 'local'}`
+}
+
+/** The published site folders, read from the page global (authoritative when present) or localStorage on first use. */
 function publishedFolders(): Map<string, Set<string>> {
   if (publishedSites !== undefined) return publishedSites
   publishedSites = new Map()
-  const carried: unknown = (globalThis as Record<string, unknown>)[PUBLISHED_SITES_GLOBAL]
+  const addFrom = (source: unknown): void => {
+    if (typeof source !== 'object' || source === null) return
+    for (const [sessionId, folders] of Object.entries(source)) {
+      if (!Array.isArray(folders)) continue
+      const set = publishedSites?.get(sessionId) ?? new Set<string>()
+      for (const folder of folders) if (typeof folder === 'string') set.add(folder)
+      publishedSites?.set(sessionId, set)
+    }
+  }
+  const carried = (globalThis as Record<string, unknown>)[PUBLISHED_SITES_GLOBAL]
   if (typeof carried === 'object' && carried !== null) {
-    for (const [sessionId, folders] of Object.entries(carried)) {
-      if (Array.isArray(folders)) publishedSites.set(sessionId, new Set(folders.filter(folder => typeof folder === 'string')))
+    // The Host's page global is authoritative on load; do not resurrect unpublished sites from stale storage.
+    addFrom(carried)
+  } else {
+    try {
+      const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(publishedStorageKey())
+      if (raw !== null) addFrom(JSON.parse(raw))
+    } catch {
+      // Unreadable or unavailable storage falls back to an empty set.
     }
   }
   return publishedSites
+}
+
+/** Persist the known published site folders so reloads know shared/synced sites on first render. */
+function savePublishedFolders(): void {
+  if (publishedSites === undefined || typeof localStorage === 'undefined') return
+  try {
+    const entries: Record<string, string[]> = {}
+    for (const [sessionId, folders] of publishedSites) {
+      if (folders.size > 0) entries[sessionId] = [...folders]
+    }
+    localStorage.setItem(publishedStorageKey(), JSON.stringify(entries))
+  } catch {
+    // Full or unavailable storage only loses the warm-start hint.
+  }
 }
 
 /**
@@ -343,7 +405,18 @@ function publishedFolders(): Map<string, Set<string>> {
  * @returns true when the page's site is published.
  */
 export function knownPublished(sessionId: string, path: string): boolean {
-  return publishedFolders().get(sessionId)?.has(siteFolderOf(path)) === true
+  const folders = publishedFolders().get(sessionId)
+  if (folders === undefined || folders.size === 0) return false
+  const folder = siteFolderOf(path)
+  const parent = parentOfBuild(folder)
+  if (folders.has(folder) || (parent !== undefined && folders.has(parent))) return true
+  // A site may be recorded workspace-relative (`shopify-offline`) while the link names an absolute path (`.../shopify-offline`).
+  for (const known of folders) {
+    if (known === '') continue
+    if (folder.endsWith(`/${known}`) || known.endsWith(`/${folder}`)) return true
+    if (parent !== undefined && (parent.endsWith(`/${known}`) || known.endsWith(`/${parent}`))) return true
+  }
+  return false
 }
 
 /**
@@ -355,9 +428,23 @@ export function knownPublished(sessionId: string, path: string): boolean {
 export function notePublished(sessionId: string, path: string, published: boolean): void {
   const sites = publishedFolders()
   const folders = sites.get(sessionId) ?? new Set<string>()
-  if (published) folders.add(siteFolderOf(path))
-  else folders.delete(siteFolderOf(path))
+  const folder = siteFolderOf(path)
+  const parent = parentOfBuild(folder)
+  if (published) {
+    folders.add(folder)
+  } else {
+    folders.delete(folder)
+    if (parent !== undefined) folders.delete(parent)
+    // Remove workspace-relative or absolute spellings of the same folder (`shopify-offline` vs `.../shopify-offline`).
+    for (const known of [...folders]) {
+      if (known === '') continue
+      const sameFolder = folder.endsWith(`/${known}`) || known.endsWith(`/${folder}`)
+      const sameParent = parent !== undefined && (parent.endsWith(`/${known}`) || known.endsWith(`/${parent}`))
+      if (sameFolder || sameParent) folders.delete(known)
+    }
+  }
   sites.set(sessionId, folders)
+  savePublishedFolders()
 }
 
 /**

@@ -406,3 +406,58 @@ describe('a received copy', () => {
     ])
   })
 })
+
+describe('deduplicating reply-linked paths against tool-produced files', () => {
+  it('does not list an absolute reply link twice when a tool already produced the same relative file under cwd', async () => {
+    const target = await session('s-dedupe-cwd')
+    const cwd = '/datadrive/apps/aeven-hosted/home/sandbox/accounts/.projects/p1'
+    target.append('turn/start', { turn: 1 })
+    const callId = ToolCallId('call-shot')
+    target.append('tool/call', { turn: 1, step: 1, callId, name: 'bash', arguments: '{"command":"shot"}' })
+    target.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'OK' }], isError: false }),
+      meta: { producedFiles: [{ path: 'shots/clients-loading.png', created: true, attachmentId: 'sha256:aaa' }] },
+    }, { surfaceOp: 'append' })
+    target.append('assistant/message', {
+      turn: 1,
+      step: 2,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: `![Client book](${cwd}/shots/clients-loading.png)` }],
+      },
+    } as never, { surfaceOp: 'append' })
+
+    const listed = collectArtifacts({ ...target.header, cwd }, SessionLogOffset(0), target.snapshotEvents())
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({ path: 'shots/clients-loading.png', attachmentId: 'sha256:aaa' })
+  })
+
+  it('does not list an absolute reply link from an earlier folder twice when a tool produced the same relative path', async () => {
+    const target = await session('s-dedupe-moved')
+    const cwd = '/datadrive/apps/aeven-hosted/home/sandbox/accounts/.projects/p1'
+    const oldFolder = '/datadrive/apps/aeven-hosted/home/sandbox/accounts/owner-1/chats'
+    target.append('turn/start', { turn: 1 })
+    const callId = ToolCallId('call-book')
+    target.append('tool/call', { turn: 1, step: 1, callId, name: 'bash', arguments: '{"command":"shot"}' })
+    target.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'OK' }], isError: false }),
+      meta: { producedFiles: [{ path: 'shots/clients-book.png', created: true, attachmentId: 'sha256:bbb' }] },
+    }, { surfaceOp: 'append' })
+    target.append('assistant/message', {
+      turn: 1,
+      step: 2,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: `![Client book tab](${oldFolder}/shots/clients-book.png)` }],
+      },
+    } as never, { surfaceOp: 'append' })
+
+    const listed = collectArtifacts({ ...target.header, cwd }, SessionLogOffset(0), target.snapshotEvents())
+    expect(listed).toHaveLength(1)
+    expect(listed[0]).toMatchObject({ path: 'shots/clients-book.png', attachmentId: 'sha256:bbb' })
+  })
+})

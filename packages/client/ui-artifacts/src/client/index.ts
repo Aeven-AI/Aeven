@@ -147,7 +147,7 @@ export function apply(ctx: Context): void {
   // The artifact a card, an artifact link, or an `artifactLinks.open` call opened. Its fragment joins the conversation's address
   // once a Files pill shows the file and leaves it once no pill does, such as after the reader closes the file, opens another in its
   // place, or moves to another conversation; so a reload, or the address copied meanwhile, opens the file again.
-  let linked: { readonly link: ArtifactLink; opening: boolean; shown: boolean } | undefined
+  let linked: { readonly link: ArtifactLink; opening: boolean; shown: boolean; readonly published?: boolean | undefined } | undefined
   let files: Context['sidebarFiles'] | undefined
   const writeFragment = (fragment: string): void => {
     if (typeof location === 'undefined' || location.hash === fragment) return
@@ -174,10 +174,11 @@ export function apply(ctx: Context): void {
   // A linked page's preview site is asked for at once, while the conversation and its Files pane still load.
   let sitePages: Context['sitePages'] | undefined
   const prepareLinked = (): void => {
-    if (linked?.opening === true) sitePages?.prepare(linked.link.sessionId, linked.link.path)
+    if (linked?.opening === true) sitePages?.prepare(linked.link.sessionId, linked.link.path, linked.published)
   }
-  const follow = (link: ArtifactLink): void => {
-    linked = { link: { sessionId: link.sessionId, path: link.path, attachmentId: link.attachmentId }, opening: true, shown: false }
+  const follow = (link: ArtifactLink, published?: boolean): void => {
+    const target = { sessionId: link.sessionId, path: link.path, attachmentId: link.attachmentId }
+    linked = { link: target, opening: true, shown: false, published }
     prepareLinked()
     openLinked()
   }
@@ -239,8 +240,12 @@ export function apply(ctx: Context): void {
         files.showMissing(artifact.path)
         return
       }
+      if (ctx.sessions.list.getSnapshot().phase === 'pending') {
+        location.assign(artifactHref(artifact))
+        return
+      }
       ctx.sessions.open(artifact.sessionId)
-      follow(artifact)
+      follow(artifact, artifact.published)
     },
     previewUrls,
     lastList: {

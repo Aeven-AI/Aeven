@@ -14,7 +14,7 @@ import {
 import css from './FilesPane.module.css'
 
 /** What the dialog is doing, or the last thing that went wrong. */
-type Status = 'idle' | 'busy' | 'failed' | 'nameInvalid' | 'nameTaken' | 'needsDesktop'
+type Status = 'idle' | 'busy' | 'failed' | 'nameInvalid' | 'nameTaken' | 'needsDesktop' | 'tooLarge' | 'fileTooLarge' | 'tooManyFiles'
 
 /**
  * The publish dialog of one workspace page.
@@ -117,7 +117,7 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
     setStatus('idle')
     setEditing(false)
   }
-  /** Publish the page's folder; the address that results is copied. */
+  /** Publish the page's folder. */
   const publish = async (): Promise<void> => {
     setStatus('busy')
     setDoing('publish')
@@ -130,14 +130,19 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
     // The field stays full a moment before the fill fades.
     window.setTimeout(() => { setFilling(false) }, copy === undefined ? 0 : 350)
     if (copy === undefined) {
-      if (answer !== undefined && 'needsDesktop' in answer) setDesktop(answer.needsDesktop)
-      setStatus(answer !== undefined && 'needsDesktop' in answer ? 'needsDesktop' : 'failed')
+      if (answer !== undefined && 'needsDesktop' in answer) {
+        setDesktop(answer.needsDesktop)
+        setStatus('needsDesktop')
+      } else if (answer !== undefined && 'limit' in answer) {
+        setStatus(answer.limit === 'file' ? 'fileTooLarge' : answer.limit === 'files' ? 'tooManyFiles' : 'tooLarge')
+      } else {
+        setStatus('failed')
+      }
       return
     }
     onPublished(copy)
     setChanged(false)
     setStatus('idle')
-    setCopied(await writeClipboard(copy.url))
   }
   const unpublish = async (): Promise<void> => {
     setStatus('busy')
@@ -163,7 +168,13 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
         ? t('publish.failed')
         : status === 'needsDesktop'
           ? desktop === null ? t('publish.needsDesktopUnnamed') : t('publish.needsDesktop', { device: desktop })
-          : null
+          : status === 'fileTooLarge'
+            ? t('publish.fileTooLarge')
+            : status === 'tooManyFiles'
+              ? t('publish.tooManyFiles')
+              : status === 'tooLarge'
+                ? t('publish.tooLarge')
+                : null
   /** Close the error dialog; a refused name stays in the field to be corrected. */
   const dismiss = (): void => { setStatus('idle') }
   // Escape reaches both dialogs' listeners in one keydown; while the error dialog shows, only it closes.

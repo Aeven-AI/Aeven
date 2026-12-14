@@ -12,7 +12,7 @@
  */
 import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
-import { IconChevronRightOutline14, ReferenceIcon, useAnchoredMaxHeight, usePopupMotion } from '@aeven/client-ui-primitives'
+import { IconChevronRightOutline14, ReferenceIcon, Spinner, useAnchoredMaxHeight, usePopupMotion } from '@aeven/client-ui-primitives'
 import type { PropsLocale } from '@aeven/client-ui-slots'
 import css from './MenuView.module.css'
 import type { MenuViewInjected } from './slots.ts'
@@ -130,9 +130,8 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
                 : <div className={css.groupTitle} role="presentation" data-source={group.source}>{t(group.source as MenuKey)}</div>}
               {group.status === 'pending' && group.items.length === 0
                 ? (
-                  <div role="status" aria-label={t('loading')} data-source={group.source}>
-                    <div className={css.skeletonRow}><span className={css.skeletonBar} style={{ width: '32%' }} /></div>
-                    <div className={css.skeletonRow}><span className={css.skeletonBar} style={{ width: '48%' }} /></div>
+                  <div className={css.loading} role="status" aria-label={t('loading')} data-source={group.source}>
+                    <Spinner />
                   </div>
                 )
                 : group.items.map((item, index) => {

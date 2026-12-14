@@ -205,3 +205,24 @@ describe('a file here', () => {
     expect(await (await fileRoute(EDITED)).text()).toBe('here\n')
   })
 })
+
+describe('produced file copies and moved paths', () => {
+  it('serves a stored copy from tool/result producedFiles when requested by a foreign absolute path', async () => {
+    const produced = {
+      type: 'tool/result',
+      seq: 12,
+      time: 12,
+      data: {
+        turn: 1,
+        step: 1,
+        message: { source: { kind: 'tool', callId: 'c1' }, content: [{ type: 'tool-result', toolCallId: 'c1', content: [{ type: 'text', text: 'OK' }], isError: false }] },
+        meta: { producedFiles: [{ path: 'shots/clients-book.png', created: true, attachmentId: A }] },
+      },
+    }
+    const { fileRoute, keep } = await harness({ unbound: true, project: { events: [produced] } })
+    keep(A, 'png-bytes')
+    const response = await fileRoute('/datadrive/apps/aeven-hosted/home/sandbox/accounts/owner-1/chats/shots/clients-book.png')
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe('png-bytes')
+  })
+})

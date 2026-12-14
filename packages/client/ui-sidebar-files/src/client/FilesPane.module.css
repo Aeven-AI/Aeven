@@ -590,6 +590,14 @@
   padding: 20px var(--dsw-aeven-page-inset) 48px;
 }
 
+.fileBodyImage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 20px var(--dsw-aeven-page-inset) var(--dsw-aeven-page-inset);
+  mask-image: none;
+}
+
 /* The source fills the file area and scrolls inside itself, fading at both ends as the file body does. */
 .codeView {
   flex: 1 1 auto;
@@ -694,32 +702,32 @@
 }
 
 .imageOpen {
-  display: block;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
   width: 100%;
   padding: 0;
   border: 0;
+  outline: none;
   background: none;
   cursor: zoom-in;
 }
 
 .image {
   display: block;
-  max-width: 100%;
-  height: auto;
-  margin: 12px auto;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
   border-radius: var(--dsw-aeven-radius-surface);
-  box-shadow: var(--files-glass-edge);
 }
 
-/* The place of an image still loading: a rounded square in the theme's well (#f2f2f2 in the light theme) with the
-   loading mark centred in it. */
+/* The place of an image still loading: fills the exact image frame with no outline. */
 .imageLoading {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: calc(100% - 24px);
-  aspect-ratio: 1;
-  margin: 12px auto;
+  width: 100%;
+  height: 100%;
   border-radius: var(--dsw-aeven-radius-surface);
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-secondary);

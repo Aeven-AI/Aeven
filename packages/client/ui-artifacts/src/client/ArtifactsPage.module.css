@@ -314,6 +314,35 @@ img.image {
   opacity: 0;
 }
 
+/* Circular visit button on published app cards: black with white icon in light mode, inverted in dark mode. */
+.visit {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
+  cursor: pointer;
+}
+
+.visit svg {
+  width: 15px;
+  height: 15px;
+}
+
+:global(body[data-ds-dark-theme]) .visit {
+  background: var(--dsw-static-neutral-00);
+  color: var(--dsw-static-neutral-1000);
+}
+
 /* A dark fade at the card's foot keeps the caption legible on any picture. */
 .shade {
   position: absolute;

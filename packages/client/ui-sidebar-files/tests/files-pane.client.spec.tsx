@@ -252,6 +252,19 @@ describe('the publish dialog of a page another computer holds', () => {
       expect(screen.getByRole('dialog', { name: en['publish.failedTitle'] }).textContent).toContain(en['publish.needsDesktopUnnamed'])
     })
   })
+
+  it('explains when the app is too large or has too many files to publish', async () => {
+    routedHost(
+      () => new Response(JSON.stringify({ error: 'publish-too-large' }), { status: 413 }),
+      () => ({ progress: null }),
+    )
+    mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: en['publish.failedTitle'] }).textContent).toContain(en['publish.tooLarge'])
+    })
+  })
 })
 
 describe('a site another device of the account changed', () => {

@@ -688,6 +688,17 @@ describe('served builds', () => {
     expect((await absolute.json() as AppPreviewOpened).name).toBe(relative.name)
   })
 
+  it('opens a project build page (dist/index.html) as the same site and published state as the project root', async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, PROJECT)
+    const rootSite = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    const buildResponse = await open(host, 'app/dist/index.html')
+    expect(buildResponse.status).toBe(200)
+    const buildSite = await buildResponse.json() as AppPreviewOpened
+    expect(buildSite.name).toBe(rootSite.name)
+    expect(buildSite.app).toBe(true)
+  })
+
   it('opens the index page of a project that has no page file, such as a TanStack Start app', async () => {
     const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
     await files(host.workspace, { 'start/package.json': PROJECT['app/package.json'], 'start/src/router.tsx': 'export {}\n' })

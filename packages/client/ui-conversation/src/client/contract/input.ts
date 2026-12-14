@@ -286,6 +286,8 @@ export interface ComposerKeyboard {
   arbitrate(key: ArbitrateKey, composing: boolean): ArbitrateOutcome
   /** Space adjudication; true = the input applied a claim — caller preventDefaults. */
   space(): boolean
+  /** Replace one trigger span with ordinary completion text (span-CAS'd). */
+  insertText(text: string, span: TokenSpan, keepCompleting?: boolean): boolean
   /** Dismiss the popupSelect shell (any interaction outside the box). */
   dismissPopup(): void
 }

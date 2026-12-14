@@ -36,8 +36,8 @@ import type { SessionPersistenceRevision, SessionPersistenceSnapshot } from '@ae
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { noticeOutputs } from '@aeven/session-turn-outline'
 import {
-  ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, collectProducedFiles, htmlTitle, linksFile,
-  turnsSettled, withoutSourcePages,
+  ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, collectProducedFiles, comparable,
+  htmlTitle, linksFile, matchesRelativePath, qualifiedRelative, turnsSettled, withoutSourcePages,
   type ProducedFile,
 } from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
@@ -88,7 +88,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 18
+const CACHE_VERSION = 19
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -208,6 +208,8 @@ export class ArtifactsService extends TypertRemoteService {
   private writing: Promise<void> = Promise.resolve()
   /** Sessions running on this Host whose events the live feed follows. */
   private readonly live = new Map<SessionId, LiveSession>()
+  /** Pending debounced cache write timer. */
+  private saveTimer: ReturnType<typeof setTimeout> | undefined
   /** Aborts the live feed's file checks when the service stops. */
   private readonly stopped = new AbortController()
 
@@ -245,7 +247,16 @@ export class ArtifactsService extends TypertRemoteService {
     ctx.on('session/event', (session, event) => { this.observe(session, event) })
     ctx.on('session/disposed', (session) => { this.live.delete(session.id) })
     ctx.on('session-persistence/erased', (header, events, _origin, replacedBy) => { this.erased(header, events, replacedBy) })
-    ctx.effect(() => () => { this.stopped.abort() }, 'artifacts: live feed')
+    ctx.effect(() => () => {
+      this.stopped.abort()
+      if (this.saveTimer !== undefined) {
+        clearTimeout(this.saveTimer)
+        this.saveTimer = undefined
+        this.flushSave()
+      }
+    }, 'artifacts: live feed')
+    // Preload lists.json eagerly at startup so the first /created open never waits on disk I/O + JSON.parse.
+    this.loaded ??= this.load()
     this.index = new SearchIndex(config.searchFile ?? ':memory:')
     ctx.effect(() => () => { void this.index.close() }, 'artifacts: search index')
     if (config.backgroundScanMs > 0) {
@@ -578,18 +589,25 @@ export class ArtifactsService extends TypertRemoteService {
    * @param shown - its artifacts as last checked against this device's files, and its other produced files here.
    * @param live - the conversation's Session when its own events started the check.
    */
-  private keepCopies(header: SessionHeader, shown: readonly CopyCandidate[], live?: Session): void {
+  private keepCopies(
+    header: SessionHeader,
+    shown: readonly CopyCandidate[],
+    live?: Session,
+    produced?: readonly ProducedFile[],
+  ): void {
     const max = this.config.copyMaxBytes
     const attachments = this.ctx.get('attachments')
     // A replica's events arrive from the device that writes it; only a scan takes such a conversation over.
     if (max === 0 || attachments === undefined || (live !== undefined && header.replica === true)) return
     const key = (item: CopyCandidate): string => `${header.id}\0${item.path}\0${String(item.version)}`
-    const wanted = shown.filter((item) => {
+    const needsCopy = (item: CopyCandidate): boolean => {
       if (item.version === undefined || item.missing === true || item.stored === true || item.kind === 'page') return false
       if (item.attachmentId !== undefined && (item.copied === undefined || item.copied === item.version)) return false
       return !this.copyTried.has(key(item))
-    })
-    if (wanted.length === 0) return
+    }
+    const wanted = shown.filter(needsCopy)
+    const hasProduced = produced !== undefined && produced.length > 0
+    if (wanted.length === 0 && !hasProduced) return
     const controller = live === undefined ? this.ctx.get('sessionController') : undefined
     if (live === undefined && (controller === undefined || this.copyBudget <= 0)) return
     for (const item of wanted) this.copyTried.add(key(item))
@@ -598,13 +616,25 @@ export class ArtifactsService extends TypertRemoteService {
     const later = (): void => { for (const item of wanted) this.copyTried.delete(key(item)) }
     this.copying = this.copying.then(async () => {
       const signal = this.stopped.signal
-      const locate = this.locator(header, signal)
-      const folder = this.ctx.get('aevenFolder')
       // The conversations queued before this one used the scan's allowance: a later scan takes this one.
       if (live === undefined && this.copyBudget <= 0) {
         later()
         return
       }
+      if (hasProduced) {
+        const extra = await this.ctx.identityUsers.runAs(
+          user,
+          () => this.producedHere(produced, shown as readonly Artifact[], header, signal),
+        )
+        for (const item of extra) {
+          if (!needsCopy(item)) continue
+          this.copyTried.add(key(item))
+          wanted.push(item)
+        }
+      }
+      if (wanted.length === 0) return
+      const locate = this.locator(header, signal)
+      const folder = this.ctx.get('aevenFolder')
       const copies: Array<{ file: FileAttachmentRef; path: string; version: string; replaces?: string }> = []
       for (const item of wanted) {
         if (this.closing()) return
@@ -686,12 +716,38 @@ export class ArtifactsService extends TypertRemoteService {
     const account = this.ctx.identityUsers.actingUser()?.id ?? ''
     const kept = this.answers.get(account)
     if (kept !== undefined) {
-      this.refresh(account, kept)
-      return kept
+      const current = this.withCurrentPublishState(kept)
+      this.answers.set(account, current)
+      this.refresh(account, current)
+      return current
     }
     const value = await this.scan(undefined, signal)
     if (value.nextCursor === null) this.answers.set(account, value)
     return value
+  }
+
+  /**
+   * Overlay the live `appProjects` publish state onto a cached list answer so publishing or unpublishing an app
+   * reflects immediately on `/created` without waiting for a full background rescan.
+   * @param value - cached list answer.
+   * @returns list answer with current `published` and `publishedUrl` on every page artifact.
+   */
+  private withCurrentPublishState(value: ArtifactListValue): ArtifactListValue {
+    const projects = this.ctx.get('appProjects')
+    if (projects === undefined) return value
+    const items = value.items.map((item) => {
+      if (item.kind !== 'page') return item
+      const published = projects.published(item.sessionId, [item.path])
+      const publishedUrl = projects.publishedUrl?.(item.sessionId, [item.path])
+      if (item.published === published && item.publishedUrl === publishedUrl) return item
+      const { published: _oldPub, publishedUrl: _oldUrl, ...rest } = item
+      return {
+        ...rest,
+        published,
+        ...publishedUrl === undefined ? {} : { publishedUrl },
+      }
+    })
+    return items.some((item, index) => item !== value.items[index]) ? { ...value, items } : value
   }
 
   /**
@@ -806,7 +862,7 @@ export class ArtifactsService extends TypertRemoteService {
     const hiding = new Map<SessionId, boolean>()
     let reads = 0
     let next = from
-    while (next < snapshots.length && reads < this.config.readsPerPage) {
+    while (next < snapshots.length && reads < this.config.readsPerPage && presented.length < PRESENCE_BATCH) {
       signal.throwIfAborted()
       const snapshot = snapshots[next] as (typeof snapshots)[number]
       next += 1
@@ -829,21 +885,20 @@ export class ArtifactsService extends TypertRemoteService {
       if (readable.length === 0 && cached.produced.length === 0) continue
       const { header } = snapshot
       const { produced, settled } = cached
-      presented.push(this.present(readable, header, signal, elsewhere).then(async (shown) => {
-        if (settled) this.keepCopies(header, [...shown, ...await this.producedHere(produced, shown, header, signal)])
+      presented.push(this.present(readable, header, signal, elsewhere).then((shown) => {
+        // Copying produced files runs strictly on the background `copying` queue and never blocks the /created response.
+        if (settled) this.keepCopies(header, shown, undefined, produced)
         return shown
       }))
-      if (presented.length % PRESENCE_BATCH === 0) {
-        await Promise.all(presented.slice(-PRESENCE_BATCH))
-        await new Promise(resolve => setImmediate(resolve))
-      }
     }
     const items = (await Promise.all(presented)).flat()
     this.save()
     const last = snapshots[next - 1]
-    // A scan of every Session in one call records what this device holds, so the account's other devices list the
-    // same files; a scan paged by log reads records it once its last page is read (see `scanAll`).
-    if (from === 0 && next >= snapshots.length) await this.publishPresent(items)
+    // A scan of every Session in one call records what this device holds in the background so it never delays /created;
+    // a paged scan records it once its last page is read (see `scanAll`).
+    if (from === 0 && next >= snapshots.length) {
+      void this.publishPresent(items).catch(() => {})
+    }
     // A file another device holds whose Session's log here does not name it, such as one this Host's copy of the log
     // has not caught up with, is listed as that device recorded it: with the page that scanned its Session, or with
     // the last page when this Host stores no such Session.
@@ -853,15 +908,31 @@ export class ArtifactsService extends TypertRemoteService {
       const inPage = new Set(snapshots.slice(from, next).map(snapshot => snapshot.header.id as string))
       const finished = next >= snapshots.length
       const headers = new Map(snapshots.map(snapshot => [snapshot.header.id, snapshot.header]))
+      const listedComparable = new Set<string>()
+      const listedRelative = new Map<string, Set<string>>()
+      for (const item of items) {
+        listedComparable.add(`${item.sessionId}\0${comparable(item.path, headers.get(item.sessionId)?.cwd)}`)
+        const rel = qualifiedRelative(item.path)
+        if (rel === undefined) continue
+        let rels = listedRelative.get(item.sessionId)
+        if (rels === undefined) {
+          rels = new Set()
+          listedRelative.set(item.sessionId, rels)
+        }
+        rels.add(rel)
+      }
       // A Session a device of the account erased lists nothing, though another device's record still names its files.
       const handoff = this.ctx.get('sessionHandoff')
       const account = this.ctx.identityUsers.actingUser()?.id
       const recordedIn = new Set<SessionId>()
       for (const [key, file] of elsewhere) {
         if (listed.has(key) || !(inPage.has(file.sessionId) || (finished && !stored.has(file.sessionId as SessionId)))) continue
+        const header = headers.get(file.sessionId as SessionId)
+        const fileComparable = comparable(file.path, header?.cwd)
+        const rels = listedRelative.get(file.sessionId)
+        if (listedComparable.has(`${file.sessionId}\0${fileComparable}`) || (rels !== undefined && matchesRelativePath(fileComparable, rels))) continue
         if (account !== undefined && handoff?.isErased(account, file.sessionId as SessionId) === true) continue
         const item = recordedArtifact(file)
-        const header = headers.get(file.sessionId as SessionId)
         if (item !== undefined && (header === undefined || this.readableBy([item], header, hiding.get(header.id) ?? false).length > 0)) {
           items.push(item)
           recordedIn.add(item.sessionId)
@@ -1208,8 +1279,17 @@ export class ArtifactsService extends TypertRemoteService {
     }
   }
 
-  /** Write the cache file when it lags the memory cache; one write at a time, through a temporary name. */
+  /** Schedule a debounced write of the cache file so multi-page scans serialize lists.json once instead of per page. */
   private save(): void {
+    if (this.config.cacheFile === undefined || !this.dirty || this.saveTimer !== undefined) return
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = undefined
+      this.flushSave()
+    }, 1500)
+  }
+
+  /** Write the cache file now when it lags the memory cache; one write at a time, through a temporary name. */
+  private flushSave(): void {
     const file = this.config.cacheFile
     if (file === undefined || !this.dirty) return
     this.dirty = false
@@ -1332,10 +1412,12 @@ export class ArtifactsService extends TypertRemoteService {
         if (manifest !== undefined) {
           const thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited).catch(() => undefined)
           const published = this.ctx.get('appProjects')?.published(header.id, [item.path])
+          const publishedUrl = this.ctx.get('appProjects')?.publishedUrl?.(header.id, [item.path])
           return {
             ...item,
             version: `${String(manifest.info.version)}:${String(manifest.info.size ?? '')}`,
             ...published === undefined ? {} : { published },
+            ...publishedUrl === undefined ? {} : { publishedUrl },
             ...thumb === undefined ? {} : { thumb },
           }
         }
@@ -1358,6 +1440,9 @@ export class ArtifactsService extends TypertRemoteService {
         const published = item.kind === 'page'
           ? this.ctx.get('appProjects')?.published(header.id, [item.path, resolved.displayPath])
           : undefined
+        const publishedUrl = item.kind === 'page'
+          ? this.ctx.get('appProjects')?.publishedUrl?.(header.id, [item.path, resolved.displayPath])
+          : undefined
         // A page's folder is kept for the account's other devices, under each path a preview may open it by.
         if (item.kind === 'page') {
           const stamp = `${version}:${String(item.edited ?? '')}`
@@ -1370,6 +1455,7 @@ export class ArtifactsService extends TypertRemoteService {
           version,
           ...title === undefined ? {} : { title },
           ...published === undefined ? {} : { published },
+          ...publishedUrl === undefined ? {} : { publishedUrl },
           ...family === undefined ? {} : { family },
           ...thumb === undefined ? {} : { thumb },
         }
@@ -1395,10 +1481,14 @@ export class ArtifactsService extends TypertRemoteService {
       const published = item.kind === 'page'
         ? this.ctx.get('appProjects')?.published(header.id, [item.path, ...relative])
         : undefined
+      const publishedUrl = item.kind === 'page'
+        ? this.ctx.get('appProjects')?.publishedUrl?.(header.id, [item.path, ...relative])
+        : undefined
       return {
         ...item,
         missing: true as const,
         ...published === undefined ? {} : { published },
+        ...publishedUrl === undefined ? {} : { publishedUrl },
         ...thumb === undefined ? {} : { thumb },
       }
     }))
@@ -1416,27 +1506,57 @@ export class ArtifactsService extends TypertRemoteService {
     const fs = this.ctx.get('fs')
     if (fs === undefined) return () => Promise.resolve(undefined)
     const where = header.cwd === undefined ? { signal } : { cwd: header.cwd, signal }
-    // A relative path in a Session with no working directory resolves as the card's preview and the conversation's
-    // file pane resolve it: against the Session's workspace. Every other path is found by itself, as before.
-    const workspaceFiles = header.cwd === undefined ? this.ctx.get('workspaceFiles') : undefined
-    return async (path: string): Promise<{ target: FsTarget; info: FsInfo } | undefined> => {
-      if (workspaceFiles !== undefined && !isAbsolute(path) && !/^[A-Za-z]:[\\/]/u.test(path)) {
-        try {
-          const located = await workspaceFiles.locateFile(header.id, path, signal, false)
-          if (located !== undefined) return located
-        } catch {
-          // A path outside the workspace, or a check with no acting user, falls back to the plain resolution below.
+    const workspaceFiles = this.ctx.get('workspaceFiles')
+    const user = this.ctx.identityUsers.actingUser()
+    // Check once per Session whether its recorded cwd exists locally, so deleted files in a local cwd skip workspaceFiles.
+    let cwdLocal: Promise<boolean> | undefined
+    const isCwdLocal = (): Promise<boolean> => {
+      if (header.cwd === undefined) return Promise.resolve(false)
+      cwdLocal ??= fs.resolve(header.cwd, { signal })
+        .then(target => fs.stat(target, signal))
+        .then(info => info !== undefined)
+        .catch(() => false)
+      return cwdLocal
+    }
+    let workspaceUnavailable = false
+    const locateInWorkspace = async (path: string): Promise<{ target: FsTarget; info: FsInfo } | undefined> => {
+      if (workspaceFiles === undefined || workspaceUnavailable) return undefined
+      try {
+        return await this.ctx.identityUsers.runAs(user, () => workspaceFiles.locateFile(header.id, path, signal, false))
+      } catch (error: unknown) {
+        const code = (error as { code?: unknown } | null)?.code
+        if (code === 'session/not-found' || (error instanceof Error && error.name === 'WorkingDirectoryUnavailableError')) {
+          workspaceUnavailable = true
         }
+        // A path outside the workspace, or a Session with no local directory here, falls back to direct resolution.
+        return undefined
+      }
+    }
+    const cwdPrefix = header.cwd === undefined ? undefined : `${header.cwd.replace(/[/\\]+$/u, '')}/`
+    return async (path: string): Promise<{ target: FsTarget; info: FsInfo } | undefined> => {
+      const absolute = isAbsolute(path) || /^[A-Za-z]:[\\/]/u.test(path)
+      // A relative path in a Session with no working directory resolves against the Session's workspace first,
+      // never against this Host process's own working directory.
+      if (header.cwd === undefined && !absolute) {
+        const located = await locateInWorkspace(path)
+        if (located !== undefined) return located
       }
       const target = await fs.resolve(path, where)
       const info = await fs.stat(target, signal)
       if (info !== undefined) return { target, info }
+      // A Session whose working directory was recorded on another device (such as a shared project or synced
+      // workspace) maps both relative paths and that device's absolute paths through workspaceFiles.
+      const underCwd = !absolute || (cwdPrefix !== undefined && path.replaceAll('\\', '/').startsWith(cwdPrefix))
+      if ((header.cwd !== undefined || absolute) && !(underCwd && await isCwdLocal())) {
+        const located = await locateInWorkspace(path)
+        if (located !== undefined) return located
+      }
       // A file another device of the account wrote into its Aeven folder, such as the cloud workspace, is found at
       // the same place in this device's Aeven folder, which the folder sync keeps in step.
       const folder = this.ctx.get('aevenFolder')
-      const absolute = isAbsolute(path) || /^[A-Za-z]:[\\/]/u.test(path)
-      if (folder === undefined || header.owner === undefined || !absolute) return undefined
-      const local = await folder.localPath(header.owner, path)
+      const owner = user?.id ?? header.owner
+      if (folder === undefined || owner === undefined || !absolute) return undefined
+      const local = await folder.localPath(owner, path)
       if (local === undefined || local === path) return undefined
       const synced = await fs.resolve(local, { signal })
       const syncedInfo = await fs.stat(synced, signal)

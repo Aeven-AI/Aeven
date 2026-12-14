@@ -38,7 +38,7 @@ declare module '@aeven/client-ui-slots' {
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
   'section.files': 'Files & folders',
-  'section.sessions': 'Sessions',
+  'section.sessions': 'Chats',
   'candidate.noCwd': '(no cwd)',
   'crumb.root': 'Workspace',
   'time.now': 'now',
@@ -52,7 +52,7 @@ export const en = {
 /** Spanish dictionary, checked complete against the zh key set. */
 export const es = {
   'section.files': 'Archivos y carpetas',
-  'section.sessions': 'Sesiones',
+  'section.sessions': 'Chats',
   'candidate.noCwd': '(sin directorio)',
   'crumb.root': 'Espacio de trabajo',
   'time.now': 'ahora',

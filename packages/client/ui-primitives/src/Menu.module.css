@@ -110,6 +110,14 @@
   overflow-y: auto;
 }
 
+.hideScrollbar .viewport {
+  scrollbar-width: none;
+}
+
+.hideScrollbar .viewport::-webkit-scrollbar {
+  display: none;
+}
+
 /* Pinned rows below the scroll region; l2 hairline (l1 is near-invisible on
  * the menu surface) mirrors the .separator spacing. */
 .footer {
