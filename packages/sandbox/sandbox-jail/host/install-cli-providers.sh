@@ -66,7 +66,8 @@ if [ "${ACTUAL_AGY_HEX}" != "${AGY_SHA512_HEX}" ]; then
 fi
 mkdir -p "${TMP_DIR}/agy-extract"
 tar -xzf "${TMP_DIR}/agy.tar.gz" -C "${TMP_DIR}/agy-extract"
-AGY_BIN="$(find "${TMP_DIR}/agy-extract" -type f -name agy | head -n 1)"
+# The release archive ships the CLI as `antigravity`; it is installed as `agy`.
+AGY_BIN="$(find "${TMP_DIR}/agy-extract" -type f \( -name agy -o -name antigravity \) | head -n 1)"
 if [ -z "${AGY_BIN}" ]; then
   echo "Could not find agy binary in archive!" >&2
   exit 1
