@@ -30,7 +30,7 @@ Web 应用 bundle 在本地 Host（例如桌面应用）上以 `llm-claude-code`
 
 该路由运行它找到的第一个 Claude Code CLI：配置了 `binaryPath` 时用它，其次是已安装的 Agent SDK 平台包、Aeven 在 `$AVN_HOME/claude-code/bin` 中的托管副本，最后是 `~/.local/bin` 或 `PATH` 中的 `claude`。桌面端种子会裁掉 SDK 的平台包，因此 Claude 卡片会提供从 npm 下载锁定版本、校验其 SHA-512 完整性并安装到托管目录的操作，也可以再移除该副本。在本地 Host 上，CLI 为用户的操作系统账户保存登录，与终端中的 `claude` 共用。订阅分组中由 `avn-subscription-auth` 绘制的 Claude 卡片通过本包提供的 `claudeCodeAccount` 服务登录与退出：它运行 CLI 的 `auth login --claudeai`（在默认浏览器中打开登录页）与 `auth logout`。同一张卡片还显示 Claude Code 报告的套餐额度与用量积分花费（通过 SDK 的结构化用量方法读取，以 `/usage` 文本作为回退），以及 CLI 的模型列表，每个模型一个复选框；这些读取都不会调用模型。CLI 尚未登录的对话会以说明此情况的错误结束其回合。
 
-在托管 Host 上，每个账户的 CLI 状态位于其自己的配置目录 `<accountsRoot>/<owner>/.aeven-cli/claude`。浏览器登录无法到达 Host，因此卡片改为接收粘贴的 `claude setup-token` 值；路由以 `0600` 模式把它保存在配置目录中，并以 `CLAUDE_CODE_OAUTH_TOKEN` 传给该账户的 CLI，CLI 不接受的令牌会被丢弃。那里会拒绝安装与卸载，因为二进制归 Host 所有。
+在托管 Host 上，每个账户的 CLI 状态位于其自己的配置目录 `<accountsRoot>/<owner>/.aeven-cli/claude`。浏览器登录无法到达 Host，因此卡片改为接收粘贴的 `claude setup-token` 值；路由以 `0600` 模式把它保存在配置目录中，并以 `CLAUDE_CODE_OAUTH_TOKEN` 传给该账户的 CLI，CLI 不接受的令牌会被丢弃。只有在这样的令牌使账户登录时，该账户的路由才存在；在此之前，该账户的 Claude 聊天会转到该账户发布此路由的桌面端。那里会拒绝安装与卸载，因为二进制归 Host 所有。
 
 ### 配置
 

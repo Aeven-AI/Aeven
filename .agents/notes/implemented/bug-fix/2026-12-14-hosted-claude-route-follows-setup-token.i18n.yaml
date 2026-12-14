@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-hosted-claude-route-follows-setup-token.md
+2026-12-14-hosted-claude-route-follows-setup-token.md: 528de86437514aab719f9ad1fd67127038dde010
+2026-12-14-hosted-claude-route-follows-setup-token.zh.md: 343ecac06acecb521e6571cc8501d40064d4386c

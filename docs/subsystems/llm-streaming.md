@@ -988,10 +988,22 @@ resolveExecutable(): string | undefined
 authEnv(): Record<string, string>
 
 /**
- * Load the stored selection and read the CLI's model list once.
- * @returns fulfillment once both settled; failures leave the fallback list in place.
+ * Whether a `claude setup-token` value signs this account's CLIs in, the only sign-in a hosted account has.
+ * @returns true once a stored or pasted token is in place.
+ */
+holdsSetupToken(): boolean
+
+/**
+ * Load the stored setup token and selection, then read the CLI's model list once.
+ * @returns fulfillment once all settled; failures leave the fallback list in place.
  */
 async start(): Promise<void>
+
+/**
+ * Load the stored setup token and selection, then report the offered models.
+ * @returns fulfillment once both files were read; a missing or unreadable file leaves its default.
+ */
+async load(): Promise<void>
 
 /**
  * Every model the route offers, with the person's selection.

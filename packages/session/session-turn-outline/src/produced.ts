@@ -1,8 +1,8 @@
 /**
  * Produced-file facts read from one Turn's tool calls and results, shared by the client's turn-scoped
  * `deliverables` Definition and the Host's `turnDeliverables` projection unit so both list the same files.
- * Environment-neutral and model-free: paths come from successful mutation calls of Aeven's file tools and of Claude
- * Code's, and from verified generated-file result metadata, never from assistant prose.
+ * Environment-neutral and model-free: paths come from successful mutation calls of Aeven's file tools, of Claude
+ * Code's and of Antigravity's, and from verified generated-file result metadata, never from assistant prose.
  *
  * @module @aeven/session-turn-outline/produced
  */
@@ -163,8 +163,36 @@ function lineCount(text: string): number {
 const CLAUDE_CODE_TOOLS: Readonly<Record<string, 'write' | 'edit'>> = { Write: 'write', Edit: 'edit', MultiEdit: 'edit' }
 
 /**
+ * A call of Antigravity's own file tools, which a chat on an Antigravity model logs under Antigravity's names and
+ * argument keys: `write_file` takes `Path` and `Content`, and `edit_file` takes `Path` with one `Target`/`Replacement`
+ * pair or an `Edits` list of them. Their results carry no text or hunks to read a create or line counts from.
+ * @param wireName - wire tool name.
+ * @param args - the call's parsed arguments.
+ * @returns the mutated path as the Aeven tool with the same effect, empty for an incomplete call, and undefined for
+ *   another tool.
+ */
+function antigravityMutation(wireName: string, args: Readonly<Record<string, unknown>>): MutationCall[] | undefined {
+  let path: string | null
+  switch (wireName) {
+    case 'write_file':
+      path = typeof args.Content === 'string' ? pathValue(args.Path) : null
+      return path === null ? [] : [{ name: 'write', path, creates: false }]
+    case 'edit_file': {
+      const edits = args.Edits === undefined ? [args] : args.Edits
+      const valid = Array.isArray(edits) && edits.length > 0 && (edits as unknown[]).every(edit => isRecord(edit)
+        && typeof edit.Target === 'string' && edit.Target.length > 0 && typeof edit.Replacement === 'string')
+      path = valid ? pathValue(args.Path) : null
+      return path === null ? [] : [{ name: 'edit', path, creates: false }]
+    }
+    default:
+      return undefined
+  }
+}
+
+/**
  * Extract the paths from a supported mutation call: one per file, several for an `edit` with a `files` list. A call
- * of one of Claude Code's file tools reads as the Aeven tool it matches, whose name the returned call carries.
+ * of one of Claude Code's or Antigravity's file tools reads as the Aeven tool it matches, whose name the returned
+ * call carries.
  * Session `tool/call` events are root calls; Code Dispatch children do not enter independently.
  * @param wireName - wire tool name.
  * @param argsRaw - model-produced JSON arguments.
@@ -180,6 +208,8 @@ export function mutationCalls(wireName: string, argsRaw: string): MutationCall[]
     return []
   }
   if (!isRecord(args)) return []
+  const antigravity = antigravityMutation(wireName, args)
+  if (antigravity !== undefined) return antigravity
   const entry = (file: Record<string, unknown>, path: string) =>
     typeof file.app_entry === 'boolean' && /\.html?$/i.test(path) ? { appEntry: file.app_entry } : {}
   let path: string | null

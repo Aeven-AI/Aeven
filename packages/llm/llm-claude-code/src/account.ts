@@ -322,7 +322,7 @@ export class ClaudeCodeAccount {
    * @param fallbackModels - models offered until the CLI's own list has been read.
    * @param extraModels - models appended to the CLI's list when it does not name them.
    * @param selectionFile - file holding the model ids the person switched off.
-   * @param onModelsChanged - called when the offered models or the selection change.
+   * @param onModelsChanged - called when the offered models, the selection, or the setup token change.
    * @param profileHome - optional isolated config/HOME directory for per-account hosted mode.
    * @param binaryPath - optional explicit path to the `claude` CLI executable.
    */
@@ -368,10 +368,27 @@ export class ClaudeCodeAccount {
   }
 
   /**
-   * Load the stored selection and read the CLI's model list once.
-   * @returns fulfillment once both settled; failures leave the fallback list in place.
+   * Whether a `claude setup-token` value signs this account's CLIs in, the only sign-in a hosted account has.
+   * @returns true once a stored or pasted token is in place.
+   */
+  holdsSetupToken(): boolean {
+    return this.oauthToken !== undefined
+  }
+
+  /**
+   * Load the stored setup token and selection, then read the CLI's model list once.
+   * @returns fulfillment once all settled; failures leave the fallback list in place.
    */
   async start(): Promise<void> {
+    await this.load()
+    await this.refreshModels()
+  }
+
+  /**
+   * Load the stored setup token and selection, then report the offered models.
+   * @returns fulfillment once both files were read; a missing or unreadable file leaves its default.
+   */
+  async load(): Promise<void> {
     const tokenPath = this.tokenFile()
     if (tokenPath !== undefined) {
       try {
@@ -390,7 +407,6 @@ export class ClaudeCodeAccount {
       // No stored selection yet, or an unreadable one: every model starts selected.
     }
     this.onModelsChanged()
-    await this.refreshModels()
   }
 
   /**
@@ -624,10 +640,12 @@ export class ClaudeCodeAccount {
     }
     const current = await this.status()
     if (current.status === 'signed-in') {
+      this.onModelsChanged()
       void this.refreshModels()
     } else {
       this.oauthToken = undefined
       if (tokenPath !== undefined) await unlink(tokenPath).catch(() => undefined)
+      this.onModelsChanged()
       this.loginFailure = 'The Claude setup token was not accepted.'
       return this.status()
     }
@@ -643,6 +661,7 @@ export class ClaudeCodeAccount {
     this.oauthToken = undefined
     const tokenPath = this.tokenFile()
     if (tokenPath !== undefined) await unlink(tokenPath).catch(() => undefined)
+    this.onModelsChanged()
     const executable = this.resolveExecutable()
     if (executable === undefined) return { status: 'error', message: 'Claude Code is not installed with this app.' }
     await this.spawn(this.spec([executable, 'auth', 'logout'], 'inherit')).done
