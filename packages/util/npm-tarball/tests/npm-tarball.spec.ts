@@ -23,12 +23,12 @@ async function destination(): Promise<string> {
 
 function registry(integrity: string): { fetchImpl: typeof fetch; urls: string[] } {
   const urls: string[] = []
-  const fetchImpl = ((input: string | URL | Request) => {
-    const url = String(input)
+  const fetchImpl: typeof fetch = (input) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     urls.push(url)
     if (url.endsWith('.tgz')) return Promise.resolve(new Response(BYTES))
     return Promise.resolve(Response.json({ dist: { tarball: 'https://registry.example/pkg/-/pkg-1.0.0.tgz', integrity } }))
-  }) as typeof fetch
+  }
   return { fetchImpl, urls }
 }
 
