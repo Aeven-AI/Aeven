@@ -27,6 +27,8 @@ export interface ProducedFile {
   readonly attachmentId?: string | undefined
   /** The latest copy's full image reference, when the result shared the file as an image. */
   readonly image?: ImageAttachmentRef | undefined
+  /** Whether every mutation of the path came from a command's produced files, rather than a file tool. */
+  readonly declared?: true | undefined
 }
 
 /** Immutable produced-file facts published against one Turn. */
@@ -99,6 +101,7 @@ export function producedFilesForClosing(
     if (seen === undefined) {
       files.set(produced.path, {
         path: produced.path, created: produced.created, counts: produced.counts, attachmentId: produced.attachmentId, image: produced.image,
+        declared: produced.declared,
       })
       continue
     }
@@ -110,6 +113,7 @@ export function producedFilesForClosing(
       counts,
       attachmentId: produced.attachmentId ?? seen.attachmentId,
       image: produced.attachmentId === undefined ? seen.image : produced.image,
+      declared: seen.declared === true && produced.declared === true ? true : undefined,
     })
   }
   // A copy shared by another result of the Turn, such as the image the agent viewed after writing it, is drawn too.
