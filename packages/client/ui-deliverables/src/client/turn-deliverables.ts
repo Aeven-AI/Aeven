@@ -76,13 +76,17 @@ export function producedForClosing(
   return producedFilesForClosing(data, seq).map(file => file.path)
 }
 
+/** A web page: a file tool's own HTML page stays a deliverable even when a Turn's commands declared other files. */
+const WEB_PAGE = /\.html?$/i
+
 /**
  * Files produced by one Turn data value, each path's mutations folded into
  * one entry: created when the first mutation created it, with line counts
  * summed while every mutation recorded them. A Turn whose commands declared
- * output files lists only those: they are what the Turn delivers, and the
- * files a file tool wrote on the way, such as a resume's `cv.json`, are its
- * sources. A motion film's own files are left out too: the film card shows the film.
+ * output files lists those outputs together with any web page a file tool
+ * wrote, so source files such as a resume's `cv.json` stay out while a built
+ * site's `index.html` is not hidden by downloaded assets or reference pages.
+ * A motion film's own files are left out too: the film card shows the film.
  * @param data - engine-published Deliverables data for one Turn.
  * @param seq - closing Assistant seq; later Tool settlements are excluded.
  * @returns Produced files in first-seen order; empty when the turn wrote nothing.
@@ -94,9 +98,12 @@ export function producedFilesForClosing(
   if (data === undefined) return []
   const folders = (data.films ?? []).filter(film => film.seq <= seq).map(film => film.folder)
   const settled = withoutFilmSources(data.produced.filter(produced => produced.seq <= seq), folders)
-  const declared = settled.filter(produced => produced.declared === true)
+  const hasDeclared = settled.some(produced => produced.declared === true)
+  const chosen = hasDeclared
+    ? settled.filter(produced => produced.declared === true || WEB_PAGE.test(produced.path))
+    : settled
   const files = new Map<string, ProducedFile>()
-  for (const produced of declared.length > 0 ? declared : settled) {
+  for (const produced of chosen) {
     const seen = files.get(produced.path)
     if (seen === undefined) {
       files.set(produced.path, {

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-14-keep-file-tool-pages-and-exclude-reference-pages-from-created.md
+2026-12-14-keep-file-tool-pages-and-exclude-reference-pages-from-created.md: 64f40f143f802c8cbec768e466a2d8c7dd1d4423
+2026-12-14-keep-file-tool-pages-and-exclude-reference-pages-from-created.zh.md: 1ff3c2041d4dec51c528c6257c2b1b84bd216341

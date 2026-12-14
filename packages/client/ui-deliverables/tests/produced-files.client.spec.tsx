@@ -666,6 +666,75 @@ describe('app card', () => {
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/invitation.html' }))
   })
 
+  it('keeps a file-tool web page in the app card when the same Turn also has command outputs', () => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      call(2, 'fetch', 'bash', { command: 'curl https://example.com -o /work/site/ref/home.html' }),
+      at(3, 'tool/result', {
+        turn: 1, step: 1,
+        meta: {
+          producedFiles: [
+            { path: '/work/site/ref/home.html', created: true },
+            { path: '/work/site/assets/hero.mp4', created: true },
+          ],
+        },
+        message: { source: { type: 'tool-result', callId: 'fetch' }, content: [{ type: 'tool-result', content: [] }] },
+      }),
+      call(4, 'data', 'write', { file_path: '/work/site/cv.json', content: '{}' }),
+      result(5, 'data'),
+      call(6, 'build', 'write', { file_path: '/work/site/index.html', content: '<!doctype html>' }),
+      result(7, 'build'),
+    ])
+    const matched = filesOf(selectProducedFiles(tailOwner(deliverablesOf(value), 8)))
+    expect(matched?.map(file => file.path)).toEqual([
+      '/work/site/ref/home.html',
+      '/work/site/assets/hero.mp4',
+      '/work/site/index.html',
+    ])
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={matched ?? []} />)
+    expect(view.container.querySelector('[data-app-files] [title="site"]')).not.toBeNull()
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/site/index.html' }))
+  })
+
+  it('previews a file-tool index page ahead of a shallower command-declared index page', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={[
+      { path: '/work/ref/index.html', created: true, declared: true },
+      { path: '/work/projects/bakery/index.html', created: true },
+    ]} />)
+    expect(view.container.querySelector('[data-app-files] [title="bakery"]')).not.toBeNull()
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/projects/bakery/index.html' }))
+  })
+
+  it('keeps an edited index page in the app card when a command produces media in the same Turn', () => {
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      call(2, 'encode', 'bash', { command: 'ffmpeg -i in.mp4 /work/site/assets/clip-720.mp4' }),
+      at(3, 'tool/result', {
+        turn: 1, step: 1,
+        meta: { producedFiles: [{ path: '/work/site/assets/clip-720.mp4', created: true }] },
+        message: { source: { type: 'tool-result', callId: 'encode' }, content: [{ type: 'tool-result', content: [] }] },
+      }),
+      call(4, 'patch', 'edit', {
+        file_path: '/work/site/index.html', old_string: 'old.mp4', new_string: 'clip-720.mp4',
+      }),
+      result(5, 'patch'),
+    ])
+    const matched = filesOf(selectProducedFiles(tailOwner(deliverablesOf(value), 6)))
+    expect(matched?.map(file => file.path)).toEqual([
+      '/work/site/assets/clip-720.mp4',
+      '/work/site/index.html',
+    ])
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={matched ?? []} />)
+    expect(view.container.querySelector('[data-app-files] [title="site"]')).not.toBeNull()
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/site/index.html' }))
+  })
+
   it('previews the page by its artifact address where a plugin keeps one, so a reload opens it again', () => {
     const previewFile = vi.fn().mockResolvedValue('shown')
     const previewApp = vi.fn().mockReturnValue(true)

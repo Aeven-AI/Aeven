@@ -460,4 +460,38 @@ describe('deduplicating reply-linked paths against tool-produced files', () => {
     expect(listed).toHaveLength(1)
     expect(listed[0]).toMatchObject({ path: 'shots/clients-book.png', attachmentId: 'sha256:bbb' })
   })
+
+  it('leaves command-saved reference pages out of artifacts even when a reply names them, while keeping index and exported pages', async () => {
+    const target = await session('s-ref-page')
+    const cwd = '/work/arboresens-rip'
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: `curl https://example.com -o ${cwd}/ref/home.html` }, {
+      meta: { producedFiles: [{ path: `${cwd}/ref/home.html`, created: true, attachmentId: 'sha256:ref1' }] },
+    })
+    runTool(target, 1, 'write', { file_path: `${cwd}/index.html`, content: '<title>Arboresens</title>' }, {
+      text: `Created file ${cwd}/index.html`,
+    })
+    runTool(target, 1, 'bash', { command: 'build-dist' }, {
+      meta: { producedFiles: [{ path: '/work/other/dist/index.html', created: true }] },
+    })
+    runTool(target, 1, 'bash', { command: 'export-cv' }, {
+      meta: { producedFiles: [{ path: '/work/cv/resume.pdf', created: true }, { path: '/work/cv/resume.html', created: true }] },
+    })
+    target.append('assistant/message', {
+      turn: 1,
+      step: 5,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: `Saved the scraped reference at \`${cwd}/ref/home.html\` and built \`${cwd}/index.html\`.` }],
+      },
+    } as never, { surfaceOp: 'append' })
+
+    const listed = collectArtifacts({ ...target.header, cwd }, SessionLogOffset(0), target.snapshotEvents())
+    const paths = listed.map(item => item.path)
+    expect(paths).not.toContain(`${cwd}/ref/home.html`)
+    expect(paths).toContain(`${cwd}/index.html`)
+    expect(paths).toContain('/work/other/dist/index.html')
+    expect(paths).toContain('/work/cv/resume.html')
+    expect(paths).toContain('/work/cv/resume.pdf')
+  })
 })

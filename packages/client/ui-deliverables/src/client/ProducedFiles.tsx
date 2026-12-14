@@ -77,7 +77,9 @@ function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page:
   const candidates = indexes.length > 0 ? pages : pages.filter(file => file.declared !== true)
   const depth = (file: ProducedFile) => file.path.split(/[\\/]/).length
   const nearest = (among: readonly ProducedFile[]) => among.slice().sort((a, b) =>
-    Number(isIndexPage(b)) - Number(isIndexPage(a)) || depth(a) - depth(b))[0]
+    Number(isIndexPage(b)) - Number(isIndexPage(a))
+    || Number(a.declared === true) - Number(b.declared === true)
+    || depth(a) - depth(b))[0]
   const first = nearest(candidates)
   if (first === undefined) return null
   const folder = dirname(first.path)
