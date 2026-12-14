@@ -197,7 +197,9 @@ describe('produced-file Turn data', () => {
         message: { source: { type: 'tool-result', callId: 'generate' }, content: [{ type: 'tool-result', content: [] }] },
       }),
     ])
-    expect(selectProducedFiles(tailOwner(deliverablesOf(value), 4))).toEqual(producedFiles.map(file => ({ ...file, counts: undefined })))
+    expect(selectProducedFiles(tailOwner(deliverablesOf(value), 4))).toEqual(
+      producedFiles.map(file => ({ ...file, counts: undefined, declared: true })),
+    )
   })
 
   it('deduplicates paths in first-seen order and stops at the closing Assistant seq', () => {
@@ -450,7 +452,7 @@ describe('produced images (#761)', () => {
       imageResult(3, 'crop', [{ path: 'Rainbow_High_Set_of_6_Dolls.jpg', created: true, attachmentId: rainbow.attachmentId }], [rainbow]),
     ])
     expect(selectProducedFiles(tailOwner(deliverablesOf(value), 4))).toEqual([
-      { path: 'Rainbow_High_Set_of_6_Dolls.jpg', created: true, counts: undefined, attachmentId: rainbow.attachmentId, image: rainbow },
+      { path: 'Rainbow_High_Set_of_6_Dolls.jpg', created: true, counts: undefined, attachmentId: rainbow.attachmentId, image: rainbow, declared: true },
     ])
   })
 
@@ -632,6 +634,36 @@ describe('app card', () => {
       matched={[{ path: '/work/bakery/pages/menu.html', created: true }, ...bakery]} />)
     fireEvent.click(view.getByText('app.preview'))
     await vi.waitFor(() => { expect(previewFile).toHaveBeenCalledWith('/work/bakery/index.html') })
+  })
+
+  it('previews the index page ahead of a shallower reference page a command saved', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={[
+      { path: '/work/ref/home.html', created: true, declared: true },
+      { path: '/work/projects/bakery/index.html', created: true },
+    ]} />)
+    expect(view.container.querySelector('[data-app-files] [title="bakery"]')).not.toBeNull()
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/projects/bakery/index.html' }))
+  })
+
+  it('keeps a web page a command fetched without an index page out of the app card', () => {
+    const view = render(<ProducedFiles {...props} matched={[
+      { path: '/work/ref/home.html', created: true, declared: true },
+      { path: '/work/ref/styles.css', created: true, declared: true },
+    ]} />)
+    expect(view.container.querySelector('[data-app-files]')).toBeNull()
+    expect(view.getByTitle('/work/ref/home.html')).not.toBeNull()
+  })
+
+  it('shows a single web page a file tool wrote as an app card', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={[
+      { path: '/work/invitation.html', created: true },
+    ]} />)
+    expect(view.container.querySelector('[data-app-files] [title="work"]')).not.toBeNull()
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/invitation.html' }))
   })
 
   it('previews the page by its artifact address where a plugin keeps one, so a reload opens it again', () => {

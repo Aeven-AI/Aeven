@@ -52,20 +52,33 @@ function movedTo(files: readonly ProducedFile[], folder: string): string | undef
 }
 
 /**
- * The site or app a Turn's files make: its page, the one nearest the workspace root, an `index.html` first, and the
- * name of the folder that holds it, or of the workspace when the page sits at its root. When the Turn went on to write
- * under another folder of the same name, the app moved there: its page is that folder's own page if the Turn wrote
- * one, else the page at the same place inside it.
+ * Whether a produced page is its folder's index page, the entry point of a site or app.
+ * @param file - one of the Turn's produced files.
+ * @returns true for `index.html` or `index.htm`, in any letter case.
+ */
+function isIndexPage(file: ProducedFile): boolean {
+  return /^index\.html?$/i.test(basename(file.path))
+}
+
+/**
+ * The site or app a Turn's files make: its page, an `index.html` first, then the one nearest the workspace root, and
+ * the name of the folder that holds it, or of the workspace when the page sits at its root. A Turn with no
+ * `index.html` names a page only when a file tool wrote it: a web page a command fetched or copied, such as a
+ * reference copy saved for study, is not an app. When the Turn went on to write under another folder of the same name,
+ * the app moved there: its page is that folder's own page if the Turn wrote one, else the page at the same place
+ * inside it.
  * @param files - the Turn's produced files.
  * @param cwd - the Session workspace root.
- * @returns the page and the name, or null when no file is a web page.
+ * @returns the page and the name, or null when no file is the Turn's app page.
  */
 function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page: ProducedFile; name: string } | null {
   const pages = files.filter(file => WEB_PAGE.test(file.path))
+  const indexes = pages.filter(isIndexPage)
+  const candidates = indexes.length > 0 ? pages : pages.filter(file => file.declared !== true)
   const depth = (file: ProducedFile) => file.path.split(/[\\/]/).length
-  const nearest = (among: readonly ProducedFile[]) => among.slice().sort((a, b) => depth(a) - depth(b)
-    || Number(basename(b.path).toLowerCase().startsWith('index.')) - Number(basename(a.path).toLowerCase().startsWith('index.')))[0]
-  const first = nearest(pages)
+  const nearest = (among: readonly ProducedFile[]) => among.slice().sort((a, b) =>
+    Number(isIndexPage(b)) - Number(isIndexPage(a)) || depth(a) - depth(b))[0]
+  const first = nearest(candidates)
   if (first === undefined) return null
   const folder = dirname(first.path)
   const moved = movedTo(files, folder)
