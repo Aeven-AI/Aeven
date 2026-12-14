@@ -81,7 +81,8 @@ export class AntigravitySession {
   private currentModel: string
   private currentEffort: AntigravityEffort | undefined
   private currentMode: AntigravityMode
-  private turnOpen = false
+  /** Number of `session/prompt` RPCs currently in flight on `agy acp`. */
+  private activePrompts = 0
   private closed = false
 
   constructor(
@@ -117,9 +118,9 @@ export class AntigravitySession {
     return this.currentMode
   }
 
-  /** Whether a prompt turn is open on `agy acp`. */
+  /** Whether at least one prompt turn is open on `agy acp`. */
   get awaitingResult(): boolean {
-    return this.turnOpen
+    return this.activePrompts > 0
   }
 
   /**
@@ -162,17 +163,22 @@ export class AntigravitySession {
 
   /**
    * Start a prompt turn against `agy acp`; updates arrive via {@link handleUpdate}.
+   * When a steering prompt starts while an earlier prompt is still in flight,
+   * `turn-end` is only emitted once the last in-flight prompt finishes so the
+   * event queue cannot fall out of sync with the Aeven loop.
    * @param blocks - the turn's prompt content blocks.
    */
   startPrompt(blocks: readonly AcpPromptBlock[]): void {
-    this.turnOpen = true
+    this.activePrompts += 1
     void this.client.prompt(this.acpSessionId, blocks).then(
       (result) => {
-        this.turnOpen = false
-        this.events.push({ kind: 'turn-end', ...result.stopReason === undefined ? {} : { stopReason: result.stopReason } })
+        this.activePrompts = Math.max(0, this.activePrompts - 1)
+        if (this.activePrompts === 0) {
+          this.events.push({ kind: 'turn-end', ...result.stopReason === undefined ? {} : { stopReason: result.stopReason } })
+        }
       },
       (error: unknown) => {
-        this.turnOpen = false
+        this.activePrompts = Math.max(0, this.activePrompts - 1)
         const raw = error instanceof Error ? error.message : String(error)
         const message = /authentication required|-32000/iu.test(raw)
           ? 'Antigravity is not signed in. Sign in with Google in Settings → Models → Antigravity.'
@@ -302,18 +308,25 @@ export class AntigravitySession {
           }
           case 'tool-call': {
             yield* flushOpen()
-            const surfaced = onToolCall(event.name, event.id, event.input)
-            if (!surfaced.bridged) this.ownCalls.add(event.id)
-            const serialized = JSON.stringify(surfaced.args ?? {})
-            const block: ContentBlock = {
-              type: 'tool-call',
-              id: ToolCallId(event.id),
-              name: surfaced.name,
-              arguments: serialized,
+            let callEvent: Extract<SessionEvent, { readonly kind: 'tool-call' }> = event
+            while (true) {
+              const surfaced = onToolCall(callEvent.name, callEvent.id, callEvent.input)
+              if (!surfaced.bridged) this.ownCalls.add(callEvent.id)
+              const serialized = JSON.stringify(surfaced.args ?? {})
+              const block: ContentBlock = {
+                type: 'tool-call',
+                id: ToolCallId(callEvent.id),
+                name: surfaced.name,
+                arguments: serialized,
+              }
+              yield { type: 'block-start', index: blockIndex, blockType: 'tool-call' }
+              yield { type: 'tool-call-delta', index: blockIndex, id: ToolCallId(callEvent.id), name: surfaced.name, argumentsDelta: serialized }
+              yield { type: 'block-end', index: blockIndex++, block }
+              if (this.events.peek()?.kind !== 'tool-call') break
+              const nextTool = await this.events.next(signal)
+              if (nextTool.done || nextTool.value.kind !== 'tool-call') break
+              callEvent = nextTool.value
             }
-            yield { type: 'block-start', index: blockIndex, blockType: 'tool-call' }
-            yield { type: 'tool-call-delta', index: blockIndex, id: ToolCallId(event.id), name: surfaced.name, argumentsDelta: serialized }
-            yield { type: 'block-end', index: blockIndex++, block }
             const replayState: AntigravityReplayState = { antigravitySessionId: this.acpSessionId }
             yield {
               type: 'finish',
@@ -387,7 +400,7 @@ export class AntigravitySession {
 
   /** Cancel an in-flight turn on `agy acp`. */
   interrupt(): void {
-    if (this.turnOpen && this.client.alive) {
+    if (this.activePrompts > 0 && this.client.alive) {
       this.client.cancel(this.acpSessionId)
     }
   }
@@ -398,7 +411,7 @@ export class AntigravitySession {
    */
   fail(error: Error): void {
     this.closed = true
-    this.turnOpen = false
+    this.activePrompts = 0
     this.events.fail(error)
     for (const pending of this.toolResults.values()) pending.reject(error)
     this.toolResults.clear()

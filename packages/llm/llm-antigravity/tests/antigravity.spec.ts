@@ -11,7 +11,7 @@ import {
   parseLoginStatus,
 } from '../src/account.ts'
 import { BRIDGE_SERVER, BridgeHost, ToolBridge, unwrapBridgeCall } from '../src/bridge.ts'
-import { promptBlocks } from '../src/runtime.ts'
+import { joinPromptTextBlocks, promptBlocks } from '../src/runtime.ts'
 import {
   compareVersions,
   parseAntigravityManifest,
@@ -237,6 +237,97 @@ describe('AntigravitySession streaming and tools', () => {
     expect(step2.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
   })
 
+  it('keeps the turn open across overlapping steering prompts without stranding stale turn-end events', async () => {
+    const prompt1 = Promise.withResolvers<{ stopReason: string }>()
+    const prompt2 = Promise.withResolvers<{ stopReason: string }>()
+    const prompt3 = Promise.withResolvers<{ stopReason: string }>()
+    const promptFn = vi.fn()
+      .mockReturnValueOnce(prompt1.promise)
+      .mockReturnValueOnce(prompt2.promise)
+      .mockReturnValueOnce(prompt3.promise)
+    const fakeClient = {
+      alive: true,
+      prompt: promptFn,
+      cancel: vi.fn(),
+      closeSession: vi.fn(() => Promise.resolve()),
+      setConfigOption: vi.fn(() => Promise.resolve()),
+      setMode: vi.fn(() => Promise.resolve()),
+    } as unknown as AcpClient
+
+    const session = new AntigravitySession(fakeClient, { sessionId: 'acp-steer' }, 'gemini-4-neon', 'medium', 'default')
+    session.startPrompt([{ type: 'text', text: 'first prompt' }])
+    session.handleUpdate({ sessionUpdate: 'tool_call', toolCallId: 'tc-1', name: 'run_command', rawInput: { command: 'echo 1' } })
+
+    const mirror = (name: string, _id: string, input: unknown) => ({ name, args: input, bridged: false })
+    const step1 = []
+    for await (const chunk of session.readStep(new AbortController().signal, mirror)) {
+      step1.push(chunk)
+    }
+    expect(step1.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'tool-calls' } })
+
+    // Steering message arrives while Prompt 1 is still in flight.
+    session.startPrompt([{ type: 'text', text: 'use devtools chrome' }])
+    prompt1.resolve({ stopReason: 'end_turn' })
+    await Promise.resolve()
+
+    // Prompt 2 is still running, so the session must remain open and emit no premature turn-end.
+    expect(session.awaitingResult).toBe(true)
+
+    session.handleUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Opened DevTools.' } })
+    prompt2.resolve({ stopReason: 'end_turn' })
+
+    const step2 = []
+    for await (const chunk of session.readStep(new AbortController().signal, mirror)) {
+      step2.push(chunk)
+    }
+    expect(step2.some(chunk => chunk.type === 'text-delta' && chunk.text === 'Opened DevTools.')).toBe(true)
+    expect(step2.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+    expect(session.awaitingResult).toBe(false)
+
+    // Next turn starts cleanly without popping a stale turn-end from Prompt 1.
+    session.startPrompt([{ type: 'text', text: 'next question' }])
+    session.handleUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fresh reply.' } })
+    prompt3.resolve({ stopReason: 'end_turn' })
+
+    const turn2 = []
+    for await (const chunk of session.readStep(new AbortController().signal, mirror)) {
+      turn2.push(chunk)
+    }
+    expect(turn2.some(chunk => chunk.type === 'text-delta' && chunk.text === 'Fresh reply.')).toBe(true)
+    expect(turn2.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'stop' } })
+  })
+
+  it('batches already-buffered parallel tool calls into a single step', async () => {
+    const promptDeferred = Promise.withResolvers<{ stopReason: string }>()
+    const fakeClient = {
+      alive: true,
+      prompt: vi.fn(() => promptDeferred.promise),
+      cancel: vi.fn(),
+      closeSession: vi.fn(() => Promise.resolve()),
+      setConfigOption: vi.fn(() => Promise.resolve()),
+      setMode: vi.fn(() => Promise.resolve()),
+    } as unknown as AcpClient
+
+    const session = new AntigravitySession(fakeClient, { sessionId: 'acp-par' }, 'gemini-4-neon', 'medium', 'default')
+    session.startPrompt([{ type: 'text', text: 'inspect' }])
+    session.handleUpdate({ sessionUpdate: 'tool_call', toolCallId: 'tc-a', name: 'read_file', rawInput: { Path: '/a' } })
+    session.handleUpdate({ sessionUpdate: 'tool_call', toolCallId: 'tc-b', name: 'read_file', rawInput: { Path: '/b' } })
+
+    const seen: string[] = []
+    const chunks = []
+    for await (const chunk of session.readStep(new AbortController().signal, (name, callId, input) => {
+      seen.push(callId)
+      return { name, args: input, bridged: false }
+    })) {
+      chunks.push(chunk)
+    }
+
+    expect(seen).toEqual(['tc-a', 'tc-b'])
+    const toolEnds = chunks.filter(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call')
+    expect(toolEnds).toHaveLength(2)
+    expect(chunks.at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'tool-calls' } })
+  })
+
   it('presents shell commands as terminal cards and file edits as generic cards with locations', () => {
     expect(presentAntigravityCall('run_command', { command: 'pnpm test' })).toEqual({
       card: 'terminal',
@@ -259,6 +350,27 @@ describe('Antigravity HTTP MCP bridge', () => {
       ToolName: 'mcp__whatsapp_1__send_message',
       Arguments: { msg: 'hi' },
     })).toEqual({ name: 'mcp__whatsapp_1__send_message', args: { msg: 'hi' } })
+
+    expect(unwrapBridgeCall('call_mcp_tool', {
+      ServerName: `${BRIDGE_SERVER}_b640157f`,
+      ToolName: 'skill',
+      Arguments: { name: 'visual-work' },
+    })).toEqual({ name: 'skill', args: { name: 'visual-work' } })
+
+    expect(unwrapBridgeCall('', {
+      ServerName: `${BRIDGE_SERVER}_b640157f`,
+      ToolName: 'skill',
+      Arguments: { name: 'visual-work' },
+    })).toEqual({ name: 'skill', args: { name: 'visual-work' } })
+
+    expect(unwrapBridgeCall(`mcp__${BRIDGE_SERVER}_b640157f__skill`, { name: 'cv' }))
+      .toEqual({ name: 'skill', args: { name: 'cv' } })
+
+    expect(unwrapBridgeCall('call_mcp_tool', {
+      ServerName: `${BRIDGE_SERVER}_other`,
+      ToolName: 'skill',
+      Arguments: {},
+    })).toBeUndefined()
 
     expect(unwrapBridgeCall('call_mcp_tool', {
       ServerName: 'chrome-devtools',
@@ -480,5 +592,19 @@ describe('Antigravity skill forwarding', () => {
     expect(texts).toContain('<skills>cv, slides</skills>')
     expect(texts).toContain('Use the cv skill.')
     expect(texts).toContain('Make my CV')
+  })
+
+  it('joins adjacent text prompt blocks with blank lines while preserving images in order', () => {
+    expect(joinPromptTextBlocks([
+      { type: 'text', text: 'first line' },
+      { type: 'text', text: 'second line' },
+      { type: 'image', mimeType: 'image/png', data: 'abc' },
+      { type: 'text', text: 'after image' },
+      { type: 'text', text: 'final line' },
+    ])).toEqual([
+      { type: 'text', text: 'first line\n\nsecond line' },
+      { type: 'image', mimeType: 'image/png', data: 'abc' },
+      { type: 'text', text: 'after image\n\nfinal line' },
+    ])
   })
 })

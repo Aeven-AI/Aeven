@@ -277,6 +277,25 @@ function requestedEffort(options: GenerateOptions): AntigravityEffort | undefine
   return options.reasoningEffort as AntigravityEffort | undefined
 }
 
+/**
+ * Join adjacent text blocks with blank lines so `agy acp` does not concatenate
+ * separate prompt segments (such as a user message and the skill note) directly.
+ * @param blocks - ordered ACP prompt blocks.
+ * @returns blocks with adjacent text entries merged by `\\n\\n` and image blocks preserved in place.
+ */
+export function joinPromptTextBlocks(blocks: readonly AcpPromptBlock[]): AcpPromptBlock[] {
+  const merged: AcpPromptBlock[] = []
+  for (const block of blocks) {
+    const previous = merged.at(-1)
+    if (block.type === 'text' && previous?.type === 'text') {
+      merged[merged.length - 1] = { type: 'text', text: `${previous.text}\n\n${block.text}` }
+    } else {
+      merged.push(block)
+    }
+  }
+  return merged
+}
+
 /** Owns the lazily started `agy acp` process and all active chat sessions for this route. */
 export class AntigravityRuntime {
   private client: AcpClient | undefined
@@ -286,6 +305,7 @@ export class AntigravityRuntime {
   private readonly sessions = new Map<SessionId, AntigravitySession>()
   private readonly byAcpId = new Map<string, { readonly agent: Agent; readonly session: AntigravitySession }>()
   private readonly mirrors = new Map<SessionId, Map<string, () => void>>()
+  private readonly pendingPermissions = new Map<string, Promise<AcpPermissionResponse>>()
   private readonly bridges = new Map<SessionId, {
     readonly bridge: ToolBridge
     readonly stop: () => void
@@ -324,7 +344,7 @@ export class AntigravityRuntime {
     if (blocks.length > 0) {
       const handoff = handoffText(options.messages, this.config.route, this.config.handoff)
       const fullPrompt: AcpPromptBlock[] = handoff === undefined ? blocks : [{ type: 'text', text: handoff }, ...blocks]
-      session.startPrompt(fullPrompt)
+      session.startPrompt(joinPromptTextBlocks(fullPrompt))
     } else if (!session.awaitingResult) {
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
@@ -506,24 +526,33 @@ export class AntigravityRuntime {
         : { outcome: { outcome: 'selected', optionId: rejectOnce.optionId } }
     }
 
+    const key = `${request.sessionId}:${request.toolCall.toolCallId}`
+    const existing = this.pendingPermissions.get(key)
+    if (existing !== undefined) return existing
+
     const toolName = request.toolCall.kind ?? request.toolCall.title ?? 'antigravity_action'
-    const outcome = await approval.request({
+    const pending = approval.request({
       agent: entry.agent,
       toolName,
       callId: ToolCallId(request.toolCall.toolCallId),
       reason: request.toolCall.title ?? `Antigravity wants to run ${toolName}.`,
       allowSession: `antigravity:${toolName}`,
       allowSessionCoverage: 'action',
+    }).then((outcome): AcpPermissionResponse => {
+      if (outcome === 'allowed-once' && allowOnce !== undefined) {
+        return { outcome: { outcome: 'selected', optionId: allowOnce.optionId } }
+      }
+      if (outcome === 'cancelled') {
+        return { outcome: { outcome: 'cancelled' } }
+      }
+      return rejectOnce === undefined
+        ? { outcome: { outcome: 'cancelled' } }
+        : { outcome: { outcome: 'selected', optionId: rejectOnce.optionId } }
+    }).finally(() => {
+      if (this.pendingPermissions.get(key) === pending) this.pendingPermissions.delete(key)
     })
-    if (outcome === 'allowed-once' && allowOnce !== undefined) {
-      return { outcome: { outcome: 'selected', optionId: allowOnce.optionId } }
-    }
-    if (outcome === 'cancelled') {
-      return { outcome: { outcome: 'cancelled' } }
-    }
-    return rejectOnce === undefined
-      ? { outcome: { outcome: 'cancelled' } }
-      : { outcome: { outcome: 'selected', optionId: rejectOnce.optionId } }
+    this.pendingPermissions.set(key, pending)
+    return pending
   }
 
   private modeFor(agent: Agent): AntigravityMode {

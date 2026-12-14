@@ -27,7 +27,11 @@ import type { ToolResultBlock, ToolSchema } from '@aeven/llm'
 /** MCP server name exposed to Antigravity ACP sessions. */
 export const BRIDGE_SERVER = 'aeven'
 
-const BRIDGE_PREFIX = `mcp__${BRIDGE_SERVER}__`
+/** Matches `aeven` or Antigravity's per-session hashed alias `aeven_<hex>` (e.g. `aeven_b640157f`). */
+const BRIDGE_SERVER_PATTERN = /^aeven(?:_[0-9a-f]+)?$/iu
+
+/** Matches `mcp__aeven__<tool>` or `mcp__aeven_<hex>__<tool>`. */
+const BRIDGE_PREFIX_PATTERN = /^mcp__aeven(?:_[0-9a-f]+)?__(.+)$/iu
 
 /** Instructions Antigravity shows the model for the Aeven bridge server. */
 const BRIDGE_INSTRUCTIONS = 'These are the Æven app\'s own tools and connected accounts for this chat: '
@@ -127,16 +131,18 @@ export type BridgeResultRenderer = (block: ToolResultBlock, signal: AbortSignal)
 
 /**
  * Unwrap an Antigravity ACP tool call if it targets the Aeven MCP bridge.
- * Handles both `call_mcp_tool({ ServerName: 'aeven', ToolName, Arguments })`
- * and direct `mcp__aeven__<tool>` names.
- * @param name - the ACP tool call name.
+ * Handles `call_mcp_tool({ ServerName: 'aeven' | 'aeven_<hex>', ToolName, Arguments })`,
+ * permission payloads where `name` is omitted but `rawInput` carries that bridge envelope,
+ * and direct `mcp__aeven__<tool>` / `mcp__aeven_<hex>__<tool>` names.
+ * @param name - the ACP tool call name (empty string when omitted on a permission request).
  * @param input - the ACP tool call raw input / arguments.
  * @returns the unwrapped Aeven tool name and arguments, or `undefined` for Antigravity's own tools.
  */
 export function unwrapBridgeCall(name: string, input: unknown): UnwrappedBridgeCall | undefined {
-  if (name === 'call_mcp_tool' && typeof input === 'object' && input !== null) {
+  if ((name === 'call_mcp_tool' || name === '') && typeof input === 'object' && input !== null) {
     const record = input as Record<string, unknown>
-    if (record['ServerName'] !== BRIDGE_SERVER) return undefined
+    const serverName = record['ServerName']
+    if (typeof serverName !== 'string' || !BRIDGE_SERVER_PATTERN.test(serverName)) return undefined
     const toolName = record['ToolName']
     if (typeof toolName !== 'string' || toolName.length === 0) return undefined
     const rawArgs = record['Arguments']
@@ -145,9 +151,10 @@ export function unwrapBridgeCall(name: string, input: unknown): UnwrappedBridgeC
       : {}
     return { name: toolName, args }
   }
-  if (name.startsWith(BRIDGE_PREFIX)) {
-    const toolName = name.slice(BRIDGE_PREFIX.length)
-    if (toolName.length === 0) return undefined
+  const prefixed = BRIDGE_PREFIX_PATTERN.exec(name)
+  if (prefixed !== null) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- capture group 1 exists on match
+    const toolName = prefixed[1]!
     const args = typeof input === 'object' && input !== null && !Array.isArray(input)
       ? input as Record<string, unknown>
       : {}
