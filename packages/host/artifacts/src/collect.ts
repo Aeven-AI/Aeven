@@ -808,14 +808,22 @@ export function collectArtifacts(
       stored: true,
     })
   }
+  // An app whose build page is listed is listed by that page alone, not also by the page its sources hold.
+  const pagePaths = new Set(listed.filter(item => item.kind === 'page').map(item => comparable(item.path, header.cwd)))
+  const apps = listed.filter((item) => {
+    if (item.kind !== 'page' || artifactName(item.path) !== 'index.html') return true
+    const folder = folderOf(comparable(item.path, header.cwd))
+    return !BUILD_OUTPUTS.some(output => pagePaths.has(`${folder}/${output}/index.html`))
+  })
   // A folder's `index.html` may be an app whose other files the Session edits; its card picture follows those edits.
+  // A build page follows the edits of the app whose build wrote it.
   const edits = state.turns.flatMap(turn => turn.produced.map(file => ({
     path: comparable(file.path, cwdAt(file.seq)),
     time: times.get(file.seq),
   })))
-  const shown = listed.map((item) => {
+  const shown = apps.map((item) => {
     if (item.kind !== 'page' || artifactName(item.path) !== 'index.html') return item
-    const folder = `${folderOf(comparable(item.path, header.cwd))}/`
+    const folder = `${appFolderOf(comparable(item.path, header.cwd))}/`
     let edited: number | undefined
     for (const edit of edits) {
       if (edit.time === undefined || !edit.path.startsWith(folder) || BUILT_OR_HIDDEN.test(edit.path.slice(folder.length))) continue
@@ -844,6 +852,23 @@ function openedPage(name: string, raw: string): string | undefined {
   if (typeof args !== 'object' || args === null) return undefined
   const { action, path } = args as Record<string, unknown>
   return action === 'open' && typeof path === 'string' && artifactName(path) === 'index.html' ? path : undefined
+}
+
+/**
+ * The folders inside a project where its build writes the app's page, as `@aeven/host-app-preview` publishes them. That
+ * package is an optional peer of this one, so the list is kept here as well.
+ */
+const BUILD_OUTPUTS: readonly string[] = ['dist', 'dist/client', '.output/public', 'build']
+
+/**
+ * The folder of the app a page belongs to: for a build's page, the project folder above the build output.
+ * @param page - the page's path, in the form {@link comparable} answers.
+ * @returns the app's folder.
+ */
+function appFolderOf(page: string): string {
+  const folder = folderOf(page)
+  const output = BUILD_OUTPUTS.find(candidate => folder.endsWith(`/${candidate}`))
+  return output === undefined ? folder : folder.slice(0, -output.length - 1)
 }
 
 /** A path inside a project folder that a build writes or that is hidden or installed: not one of the app's own sources. */

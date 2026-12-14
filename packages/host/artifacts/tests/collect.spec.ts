@@ -3,7 +3,7 @@
  * their stored copy; source files, changes to files the Session did not create, and failed calls are not.
  */
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createMessage, createToolResultMessage, ToolCallId } from '@aeven/llm'
 import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
@@ -237,6 +237,27 @@ describe('collectArtifacts', () => {
       '/home/Aeven/dist/index.html': 'Porcelain vase reassembly',
       '/home/Aeven/report.md': 'report.md',
     })
+  })
+})
+
+describe('an app with a build', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it("lists an app by its build page alone, dated by the latest edit of the app's sources", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000)
+    const target = await session('built-app')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'write', { file_path: '/work/zen/index.html', content: '<p>' }, { text: 'Created file /work/zen/index.html' })
+    runTool(target, 1, 'write', { file_path: '/work/zen/dist/index.html', content: '<p>' }, { text: 'Created file /work/zen/dist/index.html' })
+    runTool(target, 1, 'write', { file_path: '/work/shop/index.html', content: '<p>' }, { text: 'Created file /work/shop/index.html' })
+    vi.setSystemTime(9_000)
+    target.append('turn/start', { turn: 2 })
+    runTool(target, 2, 'write', { file_path: '/work/zen/src/main.ts', content: 'x' }, { text: 'Created file /work/zen/src/main.ts' })
+
+    const pages = collect(target).filter(item => item.kind === 'page')
+    expect(pages.map(item => item.path).sort()).toEqual(['/work/shop/index.html', '/work/zen/dist/index.html'])
+    expect(pages.find(item => item.path === '/work/zen/dist/index.html')?.edited).toBe(9_000)
   })
 })
 
