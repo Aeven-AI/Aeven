@@ -37,7 +37,7 @@ import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { noticeOutputs } from '@aeven/session-turn-outline'
 import {
   ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, collectProducedFiles, htmlTitle, linksFile,
-  turnsSettled,
+  turnsSettled, withoutSourcePages,
   type ProducedFile,
 } from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
@@ -847,6 +847,7 @@ export class ArtifactsService extends TypertRemoteService {
     // A file another device holds whose Session's log here does not name it, such as one this Host's copy of the log
     // has not caught up with, is listed as that device recorded it: with the page that scanned its Session, or with
     // the last page when this Host stores no such Session.
+    let shown = items
     if (elsewhere !== undefined) {
       const listed = new Set(items.map(item => `${item.sessionId}\0${item.path}`))
       const inPage = new Set(snapshots.slice(from, next).map(snapshot => snapshot.header.id as string))
@@ -855,6 +856,7 @@ export class ArtifactsService extends TypertRemoteService {
       // A Session a device of the account erased lists nothing, though another device's record still names its files.
       const handoff = this.ctx.get('sessionHandoff')
       const account = this.ctx.identityUsers.actingUser()?.id
+      const recordedIn = new Set<SessionId>()
       for (const [key, file] of elsewhere) {
         if (listed.has(key) || !(inPage.has(file.sessionId) || (finished && !stored.has(file.sessionId as SessionId)))) continue
         if (account !== undefined && handoff?.isErased(account, file.sessionId as SessionId) === true) continue
@@ -862,11 +864,24 @@ export class ArtifactsService extends TypertRemoteService {
         const header = headers.get(file.sessionId as SessionId)
         if (item !== undefined && (header === undefined || this.readableBy([item], header, hiding.get(header.id) ?? false).length > 0)) {
           items.push(item)
+          recordedIn.add(item.sessionId)
         }
+      }
+      // A device that recorded its files before apps were listed by their build page names their source pages too.
+      if (recordedIn.size > 0) {
+        const bySession = new Map<SessionId, Artifact[]>()
+        for (const item of items) {
+          if (!recordedIn.has(item.sessionId)) continue
+          const own = bySession.get(item.sessionId)
+          if (own === undefined) bySession.set(item.sessionId, [item])
+          else own.push(item)
+        }
+        const kept = new Set([...bySession].flatMap(([id, own]) => withoutSourcePages(own, headers.get(id)?.cwd)))
+        shown = items.filter(item => !recordedIn.has(item.sessionId) || kept.has(item))
       }
     }
     return {
-      items: items.sort((a, b) => dated(b) - dated(a)),
+      items: shown.sort((a, b) => dated(b) - dated(a)),
       nextCursor: last === undefined || next >= snapshots.length ? null : cursorOf(last.header),
       scanned: next,
       total: snapshots.length,
