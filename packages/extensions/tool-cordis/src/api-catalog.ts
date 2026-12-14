@@ -1341,10 +1341,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the configured environment plus `CLAUDE_CONFIG_DIR`/`HOME` for a profile home and `CLAUDE_CODE_OAUTH_TOKEN` for a stored setup token.',
       },
       {
-        signature: 'async start(): Promise<void>',
-        description: 'Load the stored selection and read the CLI\'s model list once.',
+        signature: 'holdsSetupToken(): boolean',
+        description: 'Whether a `claude setup-token` value signs this account\'s CLIs in, the only sign-in a hosted account has.',
         parameters: [],
-        returns: 'fulfillment once both settled; failures leave the fallback list in place.',
+        returns: 'true once a stored or pasted token is in place.',
+      },
+      {
+        signature: 'async start(): Promise<void>',
+        description: 'Load the stored setup token and selection, then read the CLI\'s model list once.',
+        parameters: [],
+        returns: 'fulfillment once all settled; failures leave the fallback list in place.',
+      },
+      {
+        signature: 'async load(): Promise<void>',
+        description: 'Load the stored setup token and selection, then report the offered models.',
+        parameters: [],
+        returns: 'fulfillment once both files were read; a missing or unreadable file leaves its default.',
       },
       {
         signature: 'models(): readonly ClaudeCodeModelView[]',
@@ -7906,7 +7918,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ClaudeCodeAccount',
-    declaration: 'export class ClaudeCodeAccount {\n    constructor(private readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle, private readonly env: Record<string, string>, private readonly graceMs: number, private readonly fallbackModels: readonly ClaudeCodeModel[], private readonly extraModels: readonly ClaudeCodeModel[], private readonly selectionFile: string, private readonly onModelsChanged: () => void, private readonly profileHome?: string, private readonly binaryPath?: string);\n    resolveExecutable(): string | undefined;\n    authEnv(): Record<string, string>;\n    async start(): Promise<void>;\n    models(): readonly ClaudeCodeModelView[];\n    visibleModels(): readonly ClaudeCodeModel[];\n    async selectModels(selected: readonly string[]): Promise<readonly ClaudeCodeModelView[]>;\n    refreshModels(): Promise<void>;\n    async usage(force: boolean): Promise<ClaudeCodeUsage>;\n    async status(): Promise<ClaudeCodeAccountStatus>;\n    install(): Promise<ClaudeCodeAccountStatus>;\n    async uninstall(): Promise<ClaudeCodeAccountStatus>;\n    async signIn(): Promise<ClaudeCodeAccountStatus>;\n    async cancel(): Promise<ClaudeCodeAccountStatus>;\n    async signInWithToken(rawToken: string): Promise<ClaudeCodeAccountStatus>;\n    async signOut(): Promise<ClaudeCodeAccountStatus>;\n    async dispose(): Promise<void>;\n}',
+    declaration: 'export class ClaudeCodeAccount {\n    constructor(private readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle, private readonly env: Record<string, string>, private readonly graceMs: number, private readonly fallbackModels: readonly ClaudeCodeModel[], private readonly extraModels: readonly ClaudeCodeModel[], private readonly selectionFile: string, private readonly onModelsChanged: () => void, private readonly profileHome?: string, private readonly binaryPath?: string);\n    resolveExecutable(): string | undefined;\n    authEnv(): Record<string, string>;\n    holdsSetupToken(): boolean;\n    async start(): Promise<void>;\n    async load(): Promise<void>;\n    models(): readonly ClaudeCodeModelView[];\n    visibleModels(): readonly ClaudeCodeModel[];\n    async selectModels(selected: readonly string[]): Promise<readonly ClaudeCodeModelView[]>;\n    refreshModels(): Promise<void>;\n    async usage(force: boolean): Promise<ClaudeCodeUsage>;\n    async status(): Promise<ClaudeCodeAccountStatus>;\n    install(): Promise<ClaudeCodeAccountStatus>;\n    async uninstall(): Promise<ClaudeCodeAccountStatus>;\n    async signIn(): Promise<ClaudeCodeAccountStatus>;\n    async cancel(): Promise<ClaudeCodeAccountStatus>;\n    async signInWithToken(rawToken: string): Promise<ClaudeCodeAccountStatus>;\n    async signOut(): Promise<ClaudeCodeAccountStatus>;\n    async dispose(): Promise<void>;\n}',
   },
   {
     name: 'ClaudeCodeAccountStatus',

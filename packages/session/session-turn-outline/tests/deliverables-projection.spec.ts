@@ -106,6 +106,30 @@ describe('turnDeliverables projection', () => {
     ])
   })
 
+  it("lists the files Antigravity's own file tools wrote, logged under Antigravity's names", async () => {
+    const { ctx, session } = await harness()
+    session.append('turn/start', { turn: 1 })
+    const page = runTool(session, 1, 'write_file', { Path: '/acct/chats/site/index.html', Content: '<p>\n', Overwrite: true }, { text: '{}' })
+    const one = runTool(session, 1, 'edit_file', { Path: '/acct/chats/site/js/main.js', Target: 'a', Replacement: 'b' }, { text: '{}' })
+    const several = runTool(session, 1, 'edit_file', {
+      Path: '/acct/chats/site/css/styles.css', Edits: [{ Target: 'a', Replacement: 'b' }, { Target: 'c', Replacement: '' }],
+    }, { text: '{}' })
+    runTool(session, 1, 'write_file', { Path: '/acct/chats/site/refused.html', Content: 'x' }, { isError: true })
+    runTool(session, 1, 'edit_file', { Path: '/acct/chats/site/empty.css', Edits: [] }, { text: '{}' })
+    runTool(session, 1, 'read_file', { Path: '/acct/chats/site/index.html' }, { text: '{}' })
+
+    expect(turnDeliverables(ctx, session)).toEqual([
+      {
+        turn: 1,
+        produced: [
+          { seq: page, path: '/acct/chats/site/index.html', created: false },
+          { seq: one, path: '/acct/chats/site/js/main.js', created: false },
+          { seq: several, path: '/acct/chats/site/css/styles.css', created: false },
+        ],
+      },
+    ])
+  })
+
   it('records the outputs a command declared, and nothing for failed or unsupported calls', async () => {
     const { ctx, session } = await harness()
     session.append('turn/start', { turn: 1 })

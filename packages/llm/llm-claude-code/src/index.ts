@@ -296,6 +296,7 @@ export function apply(ctx: Context, config: Config): void {
     owner: string | undefined,
     profileHome: string | undefined,
     selectionFile: string,
+    onModelsChanged: () => void,
   ): { readonly account: ClaudeCodeAccount; readonly runtime: ClaudeCodeRuntime; readonly adapter: ClaudeCodeAdapter } => {
     const account = new ClaudeCodeAccount(
       accountSpawn(owner, profileHome),
@@ -304,7 +305,7 @@ export function apply(ctx: Context, config: Config): void {
       models,
       config.extraModels as ClaudeCodeModel[],
       selectionFile,
-      notifyModelsChanged,
+      onModelsChanged,
       profileHome,
       config.binaryPath,
     )
@@ -337,6 +338,8 @@ export function apply(ctx: Context, config: Config): void {
     interface AccountEntry {
       readonly account: ClaudeCodeAccount
       readonly runtime: ClaudeCodeRuntime
+      /** Settles once the stored setup token and selection were read. */
+      readonly loaded: Promise<void>
       readonly release: () => void
     }
     const entries = new Map<string, AccountEntry>()
@@ -347,20 +350,36 @@ export function apply(ctx: Context, config: Config): void {
           ? accountHomePath(owner, 'claude-code')
           : join(config.accountsRoot, owner, '.aeven-cli', 'claude')
         const selectionFile = join(accountHomePath(owner, 'subscriptions'), 'claude-code-model-selection.json')
-        const { account, runtime, adapter } = createPair(owner, profileHome, selectionFile)
-        const release = ctx.llm.registerAdapter([route], adapter, owner)
-        entry = { account, runtime, release }
+        // The route serves an account only while a setup token signs it in, so a signed-out account's Claude chat
+        // goes to a desktop of the account that publishes the route instead of failing here.
+        let registration: (() => void) | undefined
+        let syncRoute = (): void => undefined
+        const { account, runtime, adapter } = createPair(owner, profileHome, selectionFile, () => {
+          syncRoute()
+          notifyModelsChanged()
+        })
+        syncRoute = () => {
+          if (account.holdsSetupToken()) {
+            registration ??= ctx.llm.registerAdapter([route], adapter, owner)
+          } else if (registration !== undefined) {
+            registration()
+            registration = undefined
+          }
+        }
+        const release = (): void => {
+          registration?.()
+          registration = undefined
+        }
+        const loaded = account.load()
+        void loaded.then(() => account.refreshModels())
+        entry = { account, runtime, loaded, release }
         entries.set(owner, entry)
-        void account.start()
       }
       return entry
     }
     const currentAccount = (): string | undefined =>
       ctx.get('agents')?.currentInitiator()?.session.actor() ?? ctx.get('identityUsers')?.actingUser()?.id
-    ctx.llm.registerAccountSource(currentAccount, (owner) => {
-      forAccount(owner)
-      return Promise.resolve()
-    })
+    ctx.llm.registerAccountSource(currentAccount, owner => forAccount(owner).loaded)
     const registry: ClaudeCodeAccountRegistry = {
       hosted: true,
       forAccount: owner => forAccount(owner).account,
@@ -381,6 +400,7 @@ export function apply(ctx: Context, config: Config): void {
     undefined,
     config.profileHome,
     config.modelSelectionFile ?? avnHomePath('claude-code-model-selection.json'),
+    notifyModelsChanged,
   )
   ctx.effect(() => () => runtime.disposeAll(), 'llm-claude-code.sessions')
   ctx.effect(() => () => account.dispose(), 'llm-claude-code.account')
