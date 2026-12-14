@@ -421,3 +421,90 @@
 .failureAction {
   min-width: 72px;
 }
+
+.snow {
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  width: min(45%, 220px);
+  height: 44px;
+}
+
+.dismissSnow {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+
+.dismissSnow svg {
+  width: 14px;
+  height: 14px;
+}
+
+@media (hover: hover) {
+  .snow:not(:hover) .dismissSnow:not(:focus-visible) {
+    opacity: 0;
+  }
+}
+
+.snow::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  right: 24px;
+  bottom: 0;
+  width: 94px;
+  height: 24px;
+  background: var(--dsw-alias-label-tertiary);
+  opacity: 0.68;
+  mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 94 24'>\
+    <defs><path id='fir' d='M0 0Q-1 4 -3.8 7.5L-2 7Q-3 10 -5.5 12L-3 11.5Q-4 14 -7 16.5L-4 16Q-5 18 -9 21Q-5 22 -1 21V24H1V21Q5 22 9 21Q6 19 4 16L7 16.5Q4 14 3 11.5L5.5 12Q3 10 2 7L3.8 7.5Q1 4 0 0'/></defs>\
+    <use href='%23fir' opacity='.46' transform='translate(28 12) scale(.5)'/>\
+    <use href='%23fir' opacity='.55' transform='translate(48 10) scale(.58)'/>\
+    <use href='%23fir' opacity='.65' transform='translate(72 11) scale(.54)'/>\
+    <use href='%23fir' opacity='.85' transform='translate(38 6) scale(.75)'/>\
+    <use href='%23fir' transform='translate(59 0)'/>\
+    </svg>") center / contain no-repeat;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .snow::before {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    right: 12px;
+    bottom: 0;
+    width: calc(100% - 12px);
+    height: 44px;
+    color: var(--dsw-alias-label-secondary);
+    opacity: 0.65;
+    mask-image: linear-gradient(transparent, currentColor 35%, currentColor 88%, transparent),
+      linear-gradient(to right, transparent, currentColor 35%, currentColor 92%, transparent);
+    mask-composite: intersect;
+    background-image:
+      radial-gradient(circle at 16% 24%, currentColor 1.3px, transparent 2px),
+      radial-gradient(circle at 65% 76%, currentColor 1px, transparent 1.7px),
+      radial-gradient(circle at 40% 50%, currentColor 0.7px, transparent 1.3px),
+      radial-gradient(circle at 88% 12%, currentColor 0.6px, transparent 1.2px);
+    background-size: 73px 48px, 73px 48px, 49px 32px, 49px 32px;
+    animation: snowfall 3.6s linear infinite;
+  }
+}
+
+@keyframes snowfall {
+  0% { background-position: 0 0, 0 0, 0 0, 0 0; }
+  25% { background-position: 4px 12px, -3px 12px, 2px 8px, -2px 8px; }
+  50% { background-position: 6px 24px, -5px 24px, 3px 16px, -3px 16px; }
+  75% { background-position: 2px 36px, -2px 36px, 1px 24px, -1px 24px; }
+  100% { background-position: 0 48px, 0 48px, 0 32px, 0 32px; }
+}

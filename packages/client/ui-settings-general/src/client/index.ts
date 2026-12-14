@@ -222,8 +222,7 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'recall-judge',
-    // Straight above Permission mode (order 95), the last row before Appearance.
-    order: 89,
+    order: 1000,
     locale: NS,
     inject: (): RecallPreferenceRowInjected => ({
       hooks: { recallPreference: recallJudge.enabled },
@@ -235,8 +234,7 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'shared-memory',
-    // Under the other memory preference, still above Permission mode.
-    order: 90,
+    order: 1001,
     locale: NS,
     inject: (): RecallPreferenceRowInjected => ({
       hooks: { recallPreference: sharedMemory.enabled },
@@ -245,8 +243,6 @@ export function apply(ctx: ClientContext): void {
     }),
   }, RecallPreferenceRow))
 
-  // Last in General: it changes which Settings pages exist, not how a
-  // session behaves.
   const developerMode = new DeveloperModePolicy(
     ctx.settingsScope.bind<DeveloperSettings>({ namespace: DEVELOPER_SETTINGS_NAMESPACE }),
   )
@@ -266,8 +262,7 @@ export function apply(ctx: ClientContext): void {
     ctx.slots.inject('settings.general.item', () => ctx.slots.register({
       name: 'settings.general.item',
       id: 'background-mode',
-      // Last of General's Advanced rows, after Developer mode (order 1000).
-      order: 1001,
+      order: 1003,
       locale: NS,
       inject: (): BackgroundModeRowInjected => ({
         hooks: { backgroundMode },
@@ -286,16 +281,13 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'mac-export',
-    // After Run in the background (order 1001).
-    order: 1002,
+    order: 1004,
     locale: NS,
     inject: (): MacExportRowInjected => ({
       hooks: { macExport: macExport.allowed },
       setMacExport: (allowed) => { macExport.setAllowed(allowed) },
     }),
   }, MacExportRow))
-  // Opens the Advanced rows: Browser extension (order 999, from ui-sidebar-browser), Developer mode (order 1000),
-  // Run in the background (order 1001), and Make Pages and Keynote files for other devices (order 1002).
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'advanced-heading',
@@ -305,7 +297,7 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'developer-mode',
-    order: 1000,
+    order: 1002,
     locale: NS,
     inject: (): DeveloperModeRowInjected => ({
       hooks: { developerMode: developerMode.enabled },
