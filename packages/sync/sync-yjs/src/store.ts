@@ -3,7 +3,7 @@
  * holds it, whether this device syncs, document updates keyed by opaque id, the outbox of sealed frames, and replay counters. Every
  * write that must survive a crash together runs in one transaction.
  */
-import { mkdirSync, rmSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import Database from 'better-sqlite3'
 import type { SyncKeyMode } from '@aeven/sync'
@@ -11,6 +11,39 @@ import { fromBase64Url, generateDeviceId, toBase64Url, type DeviceId, type Envel
 import { counterFloor, NEXT_COUNTER_SQL } from './frames.ts'
 
 const SCHEMA_VERSION = 3
+
+/**
+ * The statements that bring a store from the version they are listed under to the next one in place, keeping
+ * everything it holds. A store whose versions up to the current one are not all listed is upgraded as
+ * `SyncStore.upgrade` describes. A format change adds its step here and keeps the columns of {@link KEPT_TABLES}.
+ */
+const MIGRATIONS: ReadonlyMap<number, string> = new Map([
+  // Version 3 stores each update's size beside it, so measuring a document's backlog reads no update bodies.
+  [2, `ALTER TABLE doc_updates ADD COLUMN size INTEGER NOT NULL DEFAULT 0;
+    UPDATE doc_updates SET size = length(data);
+    DROP INDEX IF EXISTS doc_updates_id;`],
+])
+
+/**
+ * Tables whose rows outlive a store format this build cannot migrate: `meta` holds this device's id, the account key,
+ * who holds it, the sync grant and preference, and `counters` keeps sender counters from repeating. Both kept their
+ * columns in every format.
+ */
+const KEPT_TABLES = new Set(['meta', 'counters'])
+
+/** The `meta` rows that describe synced data rather than this device and the account key: dropped with that data. */
+const WIPED_META = "key = 'cursor' OR key LIKE 'fragment:%' OR key LIKE 'stream-complete:%' OR key LIKE 'local:%'"
+
+/** The tables of the current format; each statement leaves an existing table as it is. */
+const TABLES = `
+  CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS doc_updates (id TEXT NOT NULL, seq INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL, size INTEGER NOT NULL) STRICT;
+  CREATE INDEX IF NOT EXISTS doc_updates_id ON doc_updates (id, seq, size);
+  CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, frame BLOB NOT NULL, covers INTEGER) STRICT;
+  CREATE TABLE IF NOT EXISTS counters (id TEXT PRIMARY KEY, counter INTEGER NOT NULL) STRICT;
+  CREATE TABLE IF NOT EXISTS seen (device TEXT NOT NULL, id TEXT NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (device, id)) STRICT;
+  CREATE TABLE IF NOT EXISTS since_snapshot (id TEXT PRIMARY KEY, frames INTEGER NOT NULL) STRICT;
+`
 
 /** A sealed frame waiting for the relay's acknowledgment. */
 export interface OutboxFrame {
@@ -50,25 +83,8 @@ export class SyncStore {
     // commits with the frames it covers, so catch-up resumes from there.
     this.db.pragma('synchronous = NORMAL')
     const version = this.db.pragma('user_version', { simple: true }) as number
-    if (version !== 0 && version !== SCHEMA_VERSION) {
-      // A store of an earlier vault format holds nothing this build can use: the relay starts the account over with
-      // its account key, and the account's data is published again from each device's own copy.
-      this.db.close()
-      for (const suffix of ['', '-wal', '-shm']) rmSync(path + suffix, { force: true })
-      this.db = new Database(path)
-      this.db.pragma('journal_mode = WAL')
-      this.db.pragma('busy_timeout = 5000')
-      this.db.pragma('synchronous = NORMAL')
-    }
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-      CREATE TABLE IF NOT EXISTS doc_updates (id TEXT NOT NULL, seq INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL, size INTEGER NOT NULL) STRICT;
-      CREATE INDEX IF NOT EXISTS doc_updates_id ON doc_updates (id, seq, size);
-      CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, frame BLOB NOT NULL, covers INTEGER) STRICT;
-      CREATE TABLE IF NOT EXISTS counters (id TEXT PRIMARY KEY, counter INTEGER NOT NULL) STRICT;
-      CREATE TABLE IF NOT EXISTS seen (device TEXT NOT NULL, id TEXT NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (device, id)) STRICT;
-      CREATE TABLE IF NOT EXISTS since_snapshot (id TEXT PRIMARY KEY, frames INTEGER NOT NULL) STRICT;
-    `)
+    if (version !== 0 && version !== SCHEMA_VERSION) this.upgrade(version)
+    this.db.exec(TABLES)
     this.db.pragma(`user_version = ${String(SCHEMA_VERSION)}`)
     const stored = this.meta('owner')
     if (stored === undefined) this.setMeta('owner', owner)
@@ -76,6 +92,35 @@ export class SyncStore {
       this.db.close()
       throw new Error(`sync store ${path} belongs to another account`)
     }
+  }
+
+  /**
+   * Bring a store of another format to the current one in one transaction, so a crash leaves it in the old format or
+   * the new one. A chain of {@link MIGRATIONS} keeps everything. Any other format, earlier or later, keeps this
+   * device's id, the account key, who holds it, the sync grant, the sync preference, and the sender counters, and drops
+   * the synced data, as {@link dropAccountKey} does: catch-up reads the account from the relay again under the same
+   * key, and no passkey has to unlock this device again. Update sequence numbers continue past the dropped ones, so a
+   * document's version never repeats one this store reported before.
+   * @param version - the format the store was written in.
+   */
+  private upgrade(version: number): void {
+    this.transaction(() => {
+      let at = version
+      for (let step = MIGRATIONS.get(at); at < SCHEMA_VERSION && step !== undefined; step = MIGRATIONS.get(++at)) this.db.exec(step)
+      if (at !== SCHEMA_VERSION) {
+        const sequenced = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'").get() !== undefined
+        const updates = sequenced
+          ? (this.db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'doc_updates'").get() as { seq: number } | undefined)?.seq
+          : undefined
+        const tables = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>
+        for (const { name } of tables) if (!KEPT_TABLES.has(name)) this.db.exec(`DROP TABLE "${name}"`)
+        this.db.exec(TABLES)
+        this.db.exec(`DELETE FROM meta WHERE ${WIPED_META}`)
+        if (updates !== undefined) this.db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('doc_updates', ?)").run(updates)
+      }
+      this.db.exec(TABLES)
+      this.db.pragma(`user_version = ${String(SCHEMA_VERSION)}`)
+    })
   }
 
   /**
@@ -271,7 +316,7 @@ export class SyncStore {
 
   private wipe(): void {
     this.db.exec('DELETE FROM doc_updates; DELETE FROM outbox; DELETE FROM seen; DELETE FROM since_snapshot;')
-    this.statement("DELETE FROM meta WHERE key = 'cursor' OR key LIKE 'fragment:%' OR key LIKE 'stream-complete:%' OR key LIKE 'local:%'").run()
+    this.statement(`DELETE FROM meta WHERE ${WIPED_META}`).run()
   }
 
   /**

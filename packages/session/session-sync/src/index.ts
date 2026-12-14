@@ -20,7 +20,7 @@ import type {} from '@aeven/system-prompt'
 import type {} from '@aeven/llm'
 import type { SessionHeader, SessionId } from '@aeven/session'
 import { SessionHandoff, type DesktopModelGroup, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionPendingInput, type SessionRunner, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
-import { SessionMirror, accountScope, type DeviceEntry, type MirrorScope, type SessionInputDelivery, type SessionSyncTuning } from './mirror.ts'
+import { SessionMirror, accountScope, recordUnsyncedClaim, type DeviceEntry, type MirrorScope, type SessionInputDelivery, type SessionSyncTuning } from './mirror.ts'
 
 /** Provider configuration. */
 export interface Config extends SessionSyncTuning {
@@ -561,7 +561,23 @@ export default class SessionSync extends SessionHandoff {
 
   /** @inheritdoc */
   async claim(owner: string, sessionId: SessionId): Promise<SessionClaim> {
-    return await (await this.routeStored(owner, sessionId))?.claim(sessionId) ?? { claimed: true }
+    let mirror = await this.routeStored(owner, sessionId)
+    if (mirror === undefined && !this.mirrors.has(owner)) {
+      // An account that syncs here gets its mirror before this plugin hears its first status.
+      this.track(owner)
+      mirror = this.route(owner, sessionId)
+    }
+    if (mirror !== undefined) return await mirror.claim(sessionId)
+    // No mirror runs for the account while its sync is off here or its key is locked on this device, as a passkey
+    // account's is until its passkey unlocks it. Its copy becomes writable here, and its turns reach the account's
+    // other devices once a mirror runs. A shared project's chat stays a copy: other members may continue it meanwhile.
+    const header = (await this.ctx.sessionPersistence.snapshot(sessionId))?.header
+    if (header?.replica !== true || header.project !== undefined || header.owner !== owner) return { claimed: true }
+    await this.ctx.sessionPersistence.setReplica(sessionId, false)
+    await recordUnsyncedClaim(this.ctx.sync, this.ctx.sessionPersistence, owner, sessionId).catch((error: unknown) => {
+      this.ctx.logger.warn(`session sync: recording that ${sessionId} continues here while the account does not sync failed; if another device continues it meanwhile, the turns run here are dropped without being asked again: ${String(error)}`)
+    })
+    return { claimed: true }
   }
 
   /** @inheritdoc */
