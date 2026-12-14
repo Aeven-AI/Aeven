@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideCamera, IconPaperPlaneOutline16,
+  IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideCamera, IconLucideCircleX, IconPaperPlaneOutline16,
   Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, Tooltip, lastPressWasTouch,
 } from '@aeven/client-ui-primitives'
 import type { MenuEntry } from '@aeven/client-ui-primitives'
@@ -38,6 +38,15 @@ import { attachmentErrorText, desktopAwayTitle, imageSizeText } from '../image-l
 import { ComposerOptions } from './ComposerOptions.tsx'
 import { CameraDialog } from './camera/CameraDialog.tsx'
 import css from './InputBar.module.css'
+
+/** localStorage key that records the reader dismissed the seasonal composer decoration in this browser. */
+const SNOW_DISMISSED = 'aeven.composer.snowDismissed'
+
+/** Whether today, in local time, falls between December 1 and 25, when the composer shows its winter decoration. */
+function christmasSeason(): boolean {
+  const today = new Date()
+  return today.getMonth() === 11 && today.getDate() <= 25
+}
 
 /**
  * Where a keyboard-shortcut placeholder is worth showing: a mouse-and-keyboard device with room for it on one line.
@@ -87,6 +96,22 @@ export const InputBar = memo(function InputBar({
   // Session-maybe: the machine faces are absent together while no session is
   // current; the bar renders the same DOM inert instead of a parallel tree.
   const live = input !== undefined && keyboard !== undefined && inputActions !== undefined
+  const [showSnow, setShowSnow] = useState(() => christmasSeason() && localStorage.getItem(SNOW_DISMISSED) === null)
+  useEffect(() => {
+    if (!showSnow) return
+    let timer: number
+    function checkDate(): void {
+      if (!christmasSeason()) {
+        setShowSnow(false)
+        return
+      }
+      const now = new Date()
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      timer = window.setTimeout(checkDate, midnight.getTime() - now.getTime())
+    }
+    checkDate()
+    return () => { window.clearTimeout(timer) }
+  }, [showSnow])
   const draft = input?.draft ?? ''
   const editor = keyboard?.editor ?? null
   // Upload progress mutates draft files outside the input machine; the tick
@@ -576,6 +601,22 @@ export const InputBar = memo(function InputBar({
         onClick={workspaceTrigger ? onRequestWorkspace : undefined}
         onPointerDown={workspaceTrigger ? (e) => { e.stopPropagation() } : undefined}
       >
+        {showSnow && (
+          <div className={css.snow}>
+            <button
+              type="button"
+              className={css.dismissSnow}
+              aria-label={t('snow.dismiss')}
+              onClick={(event) => {
+                event.stopPropagation()
+                localStorage.setItem(SNOW_DISMISSED, '1')
+                setShowSnow(false)
+              }}
+            >
+              <IconLucideCircleX />
+            </button>
+          </div>
+        )}
         {sessionId !== undefined && (
           <div ref={overlayRef} className={css.overlayAnchor}>{renderSlot('conversation.input.overlay', {})}</div>
         )}

@@ -1716,6 +1716,14 @@ export const IconLucideArrowRight = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** Lucide circle-x for dismissing a surface. */
+export const IconLucideCircleX = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="m15 9-6 6m0-6 6 6" />
+  </LucideSvg>
+)
+
 /** lucide `camera`: capture a screenshot. */
 export const IconLucideCamera = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>
