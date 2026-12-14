@@ -848,6 +848,40 @@ interface Dropped {
 }
 
 /**
+ * Read a session's record as {@link SessionMirror} stores it.
+ * @param stored - the stored JSON, or undefined when none is stored.
+ * @returns the record, empty when none is stored.
+ */
+function parseRecord(stored: string | undefined): SessionRecord {
+  if (stored === undefined) return {}
+  try {
+    return JSON.parse(stored) as SessionRecord
+  } catch {
+    // A record this build cannot read costs one fold from the stream's start; nothing else depends on it.
+    return {}
+  }
+}
+
+/**
+ * Record that this device continues its copy of an account's conversation while no mirror runs for the account here,
+ * as it does while the account key is locked or sync is off. The record names a claim no device published, so once a
+ * mirror runs and the account's history rejects the events written here because another device continued the
+ * conversation meanwhile, the prompts in them are asked again on the accepted history, as for a claim of a running
+ * mirror. A record of an earlier claim the history never accepted keeps that claim's start.
+ * @param sync - the sync service holding the account's store.
+ * @param persistence - session persistence holding the copy.
+ * @param owner - the account.
+ * @param sessionId - the conversation.
+ */
+export async function recordUnsyncedClaim(sync: Sync, persistence: SessionPersistence, owner: string, sessionId: SessionId): Promise<void> {
+  const base = after((await persistence.readFrom(sessionId, SessionLogOffset(0))).events, 0)
+  const key = `${RECORD_PREFIX}${sessionId}`
+  const record = parseRecord(sync.localValue(owner, key))
+  const start = Math.min(record.mine?.base ?? base, base)
+  sync.setLocalValue(owner, key, JSON.stringify({ ...record, mine: { claim: randomUUID(), base: start } }))
+}
+
+/**
  * The messages a user typed in a dropped tail that the accepted history neither answered nor holds queued: the ones
  * a step ran there and the ones still waiting in its queue. A message its user cancelled, or that an edit there
  * replaced, is not among them. An edit of a message the kept history holds is asked again as that edit.
@@ -1245,14 +1279,7 @@ export class SessionMirror {
    * @returns the record, empty when none is stored.
    */
   private recorded(id: string): SessionRecord {
-    const stored = this.sync.localValue(this.owner, `${RECORD_PREFIX}${id}`)
-    if (stored === undefined) return {}
-    try {
-      return JSON.parse(stored) as SessionRecord
-    } catch {
-      // A record this build cannot read costs one fold from the stream's start; nothing else depends on it.
-      return {}
-    }
+    return parseRecord(this.sync.localValue(this.owner, `${RECORD_PREFIX}${id}`))
   }
 
   /**
