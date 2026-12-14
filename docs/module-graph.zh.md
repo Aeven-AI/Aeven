@@ -20,6 +20,7 @@ flowchart TD
     pkg_http_proxy["http-proxy"]
     pkg_launch_environment["launch-environment"]
     pkg_native_command["native-command"]
+    pkg_npm_tarball["npm-tarball"]
     pkg_output_retention["output-retention"]
     pkg_timeout["timeout"]
     pkg_util_crypto["util-crypto"]
@@ -1830,6 +1831,7 @@ flowchart TD
 | [`http-proxy`](../packages/util/http-proxy) | `util` | — |
 | [`launch-environment`](../packages/util/launch-environment) | `util` | — |
 | [`native-command`](../packages/util/native-command) | `util` | — |
+| [`npm-tarball`](../packages/util/npm-tarball) | `util` | — |
 | [`output-retention`](../packages/util/output-retention) | `util` | — |
 | [`timeout`](../packages/util/timeout) | `util` | — |
 | [`util-crypto`](../packages/util/crypto) | `util` | — |
