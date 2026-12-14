@@ -41,10 +41,11 @@
  */
 
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { constants as fsConstants } from 'node:fs'
+import { constants as fsConstants, createReadStream } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { basename, dirname, extname, isAbsolute, join, resolve as resolvePath } from 'node:path'
+import { Readable } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import mime from 'mime-types'
@@ -629,12 +630,12 @@ export class WorkspaceFiles extends TypertRemoteService {
         if (!(error instanceof WorkingDirectoryUnavailableError) && !(error instanceof RemoteError && error.code === 'workspace-file/outside-workspace')) throw error
         const stored = await this.storedCopy(id, path, request.signal)
         if (stored === undefined) throw error
-        return await this.storedResponse(request, url, path, stored)
+        return this.storedResponse(request, url, path, stored)
       }
       if (located === undefined) {
         // The copy the conversation stored answers at once; without one, the read waits for the workspace syncs.
         const stored = await this.storedCopy(id, path, request.signal)
-        if (stored !== undefined) return await this.storedResponse(request, url, path, stored)
+        if (stored !== undefined) return this.storedResponse(request, url, path, stored)
         located = await this.locateFile(id, path, request.signal)
       }
       if (located === undefined) return plain(404, 'not found')
@@ -737,7 +738,7 @@ export class WorkspaceFiles extends TypertRemoteService {
    * Answer a file read with a stored copy. Its id is a hash of its bytes, so it is the entity tag and the copy never
    * changes under it. A HEAD answer reads none of its bytes.
    */
-  private async storedResponse(request: Request, url: URL, path: string, stored: StoredCopy): Promise<Response> {
+  private storedResponse(request: Request, url: URL, path: string, stored: StoredCopy): Response {
     const name = path.split(/[/\\]/u).pop() ?? 'file'
     const etag = JSON.stringify(stored.id)
     if (matchesEtag(request.headers.get('if-none-match'), etag)) {
@@ -752,8 +753,12 @@ export class WorkspaceFiles extends TypertRemoteService {
       'Content-Disposition': `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; ${dispositionName(name)}`,
     }
     if (request.method === 'HEAD') return new Response(null, { status: 200, headers })
-    const bytes = await readFile(stored.source, { signal: request.signal })
-    return new Response(new Uint8Array(bytes), { status: 200, headers: { ...headers, 'Content-Length': String(bytes.byteLength) } })
+    if (request.signal.aborted) throw request.signal.reason
+    const stream = createReadStream(stored.source)
+    const onAbort = (): void => { stream.destroy() }
+    request.signal.addEventListener('abort', onAbort, { once: true })
+    stream.once('close', () => { request.signal.removeEventListener('abort', onAbort) })
+    return new Response(Readable.toWeb(stream) as unknown as ReadableStream<Uint8Array>, { status: 200, headers })
   }
 
   /**

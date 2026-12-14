@@ -189,10 +189,11 @@ export class TurnTracker {
    */
   observe(session: Session, event: SessionEvent): MemoryTurn | undefined {
     // Memory is per signed-in user; a session without an owner is never captured.
-    const scope = scopeOfSession(session)
-    if (scope === undefined) return undefined
+    if (memoryOwnerOf(session.header) === undefined) return undefined
     switch (event.type) {
       case 'turn/start': {
+        const scope = scopeOfSession(session)
+        if (scope === undefined) return undefined
         this.ensure(session, event.data.turn, scope).startedAt = event.time
         this.active.set(session.id, event.data.turn)
         return undefined
@@ -273,8 +274,9 @@ export class TurnTracker {
         if (!state) return undefined
         this.delete(session.id, event.data.turn)
         if (!state.userText) return undefined
+        const scope = scopeOfSession(session)
         // The route persisted by the turn's own request is the one its capture should call.
-        const turnScope = scope.route === undefined ? state.scope : { ...state.scope, route: scope.route }
+        const turnScope = scope?.route === undefined ? state.scope : { ...state.scope, route: scope.route }
         const reasoningText = state.reasoningText.join('\n\n').trim()
         const assistantText = state.assistantText.join('\n\n').trim()
         const correction = correctionOf(state.userText)

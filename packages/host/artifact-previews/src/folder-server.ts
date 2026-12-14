@@ -27,26 +27,25 @@ const TYPES: Readonly<Record<string, string>> = {
 /** An npm package name with an optional scope, then the path inside it. */
 const PACKAGE_PATH = /^((?:@[\w.-]+\/)?[\w.-]+)\/(.+)$/u
 
+/** Parsed `packages` map from a folder's `package-lock.json`. */
+type LockPackages = Readonly<Record<string, { readonly version?: unknown }>>
+
 /**
  * The npm CDN address of a file of an npm package that is absent from the folder's `node_modules`, at the exact
  * version the folder's `package-lock.json` names.
  * @param root - the served folder.
  * @param inside - the path below `node_modules/`.
+ * @param lockPackages - returns the cached `packages` map of the folder's `package-lock.json`.
  * @returns the address, or undefined when the file is present, or the lockfile is absent or names no version.
  */
-async function packageOnCdn(root: string, inside: string): Promise<string | undefined> {
+async function packageOnCdn(
+  root: string, inside: string, lockPackages: () => Promise<LockPackages | undefined>,
+): Promise<string | undefined> {
   const match = PACKAGE_PATH.exec(inside)
   if (match === null) return undefined
   const [, name, rest] = match as unknown as [string, string, string]
   if (await stat(join(root, 'node_modules', name)).then(() => true, () => false)) return undefined
-  let version: unknown
-  try {
-    const lock = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')) as { packages?: Record<string, { version?: unknown }> }
-    version = lock.packages?.[`node_modules/${name}`]?.version
-  } catch {
-    // A folder without a readable lockfile pins no version, so nothing is fetched.
-    return undefined
-  }
+  const version = (await lockPackages())?.[`node_modules/${name}`]?.version
   return typeof version === 'string' && /^[\w.+-]+$/u.test(version) ? `https://cdn.jsdelivr.net/npm/${name}@${version}/${rest}` : undefined
 }
 
@@ -65,6 +64,27 @@ export interface FolderServer {
  */
 export async function serveFolder(folder: string): Promise<FolderServer> {
   const root = await realpath(folder)
+  const lockfile = join(root, 'package-lock.json')
+  let lockCache: { readonly stamp: string | undefined; readonly packages: LockPackages | undefined } | undefined
+  const lockPackages = async (): Promise<LockPackages | undefined> => {
+    const info = await stat(lockfile).catch(() => undefined)
+    const stamp = info?.isFile() === true ? `${String(info.mtimeMs)}:${String(info.size)}` : undefined
+    if (lockCache !== undefined && lockCache.stamp === stamp) return lockCache.packages
+    if (stamp === undefined) {
+      lockCache = { stamp: undefined, packages: undefined }
+      return undefined
+    }
+    let packages: LockPackages | undefined
+    try {
+      const lock = JSON.parse(await readFile(lockfile, 'utf8')) as { packages?: LockPackages }
+      packages = lock.packages
+    } catch {
+      // A folder without a readable lockfile pins no version, so nothing is fetched.
+      packages = undefined
+    }
+    lockCache = { stamp, packages }
+    return packages
+  }
   const server: Server = createServer((request, response) => {
     void (async () => {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
@@ -81,7 +101,7 @@ export async function serveFolder(folder: string): Promise<FolderServer> {
       }
       // A page's npm packages that file sync left out are loaded from the npm CDN at the version its lockfile names.
       if (relative.startsWith('/node_modules/')) {
-        const cdn = await packageOnCdn(root, relative.slice('/node_modules/'.length))
+        const cdn = await packageOnCdn(root, relative.slice('/node_modules/'.length), lockPackages)
         if (cdn !== undefined) {
           response.writeHead(302, { Location: cdn, 'Cache-Control': 'no-store' }).end()
           return

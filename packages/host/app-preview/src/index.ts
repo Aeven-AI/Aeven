@@ -34,9 +34,11 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
+import { createReadStream } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@aeven/agent'
@@ -795,17 +797,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /**
-   * Read a file of a site's folder from the folder's kept copy, for a Host that does not hold the folder.
+   * Stat a file of a site's folder from the folder's kept copy, for a Host that does not hold the folder.
    * @param path - the file's path as the workspace file service takes it, inside the folder.
-   * @returns the file, `directory`, or undefined when no copy holds the path.
+   * @returns the file's metadata, `directory`, or undefined when no copy holds the path.
    */
   const keptFile = async (
     sessionId: SessionId, folder: string, owner: string | undefined, path: string,
-  ): ReturnType<PageCopies['read']> => {
+  ): ReturnType<PageCopies['stat']> => {
     if (pageCopies === undefined || owner === undefined) return undefined
     await shareCopies(owner)
     const inside = folder === '' ? path : path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : undefined
-    return inside === undefined ? undefined : await pageCopies.read(owner, PageCopies.keyOf(sessionId, folder), inside)
+    return inside === undefined ? undefined : await pageCopies.stat(owner, PageCopies.keyOf(sessionId, folder), inside)
   }
   const addressOf = (site: string, path: string): string => `${originOf(site)}/${path.split('/').map(encodeURIComponent).join('/')}`
   const publishedOf = (record: SiteRecord): AppPreviewPublished | undefined => record.published === undefined
@@ -1078,6 +1080,35 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(bytes.byteLength)}` },
     }, req.method === 'HEAD' ? undefined : body)
   }
+  /** Stream a file on disk, or the part of it a single-range `Range` header asks for, without holding it in memory. */
+  const sendFile = async (
+    req: IncomingMessage, res: ServerResponse, headers: Record<string, string>, filePath: string, size: number,
+  ): Promise<void> => {
+    const range = byteRange(req.headers.range, size)
+    if (range === 'unsatisfiable') {
+      send(res, 416, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${String(size)}`, 'Content-Length': '0' })
+      return
+    }
+    const length = range === undefined ? size : range.end - range.start + 1
+    const responseHeaders: Record<string, string> = {
+      ...siteHeaders,
+      ...headers,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(length),
+      ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(size)}` },
+    }
+    res.writeHead(range === undefined ? 200 : 206, responseHeaders)
+    if (req.method === 'HEAD' || length === 0) {
+      res.end()
+      return
+    }
+    const stream = range === undefined
+      ? createReadStream(filePath)
+      : createReadStream(filePath, { start: range.start, end: range.end })
+    await pipeline(stream, res).catch(() => {
+      // Client disconnect or read error after headers were sent; pipeline already destroyed both streams.
+    })
+  }
   /**
    * The answer to any request that carries no valid credential: the same for an unknown name and a known one. A read
    * of an address that names a page gets the entry document even when nothing marks it as a navigation: a service
@@ -1195,10 +1226,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           return
         }
         if (isPage) {
-          const page = Buffer.from(withPageScript(Buffer.from(kept.bytes).toString('utf8')), 'utf8')
+          let bytes: Buffer
+          try {
+            bytes = await readFile(kept.path, { signal: controller.signal })
+          } catch (error: unknown) {
+            if (controller.signal.aborted) throw error
+            plain(res, 404, 'not found')
+            return
+          }
+          if (bytes.byteLength !== kept.size) {
+            plain(res, 404, 'not found')
+            return
+          }
+          const page = Buffer.from(withPageScript(bytes.toString('utf8')), 'utf8')
           send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
         } else {
-          sendBytes(req, res, headers, kept.bytes)
+          await sendFile(req, res, headers, kept.path, kept.size)
         }
         return
       }
@@ -1274,7 +1317,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const path = workspacePath(url.pathname)
     if (path === undefined) return false
-    const file = await copies.read(record.name, path.split('/'), config.maxFileBytes)
+    const file = await copies.stat(record.name, path.split('/'), config.maxFileBytes)
     if (file === undefined) return false
     if (file === 'directory') {
       send(res, 302, { Location: `${url.pathname}/${url.search}`, 'Cache-Control': 'no-store' })
@@ -1292,7 +1335,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       send(res, 304, headers)
       return true
     }
-    sendBytes(req, res, headers, file.bytes)
+    await sendFile(req, res, headers, file.path, file.size)
     return true
   }
 

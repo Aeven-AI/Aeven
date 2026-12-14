@@ -9,8 +9,7 @@
  * @module @aeven/desktop/update-residue
  */
 
-import { existsSync, readFileSync } from 'node:fs'
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { access, readdir, readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { gt, valid } from 'semver'
@@ -53,12 +52,12 @@ export async function clearUpdateResidue(options: UpdateResidueOptions): Promise
     && /-win-(?:arm64|x64)(?:-unsigned)?\.exe$/u.test(staged)
     && version !== undefined && valid(version) !== null && valid(options.installedVersion) !== null
     && gt(version, options.installedVersion)
-  if (!keepWindowsDownload && existsSync(stagedDir)) {
+  if (!keepWindowsDownload && await pathExists(stagedDir)) {
     await rm(stagedDir, { recursive: true, force: true })
     removed.push(stagedDir)
   }
   const baseline = join(options.cacheDir, DIFFERENTIAL_BASELINE)
-  if (staged !== undefined && stagedVersion(staged) === options.installedVersion && existsSync(baseline)) {
+  if (staged !== undefined && stagedVersion(staged) === options.installedVersion && await pathExists(baseline)) {
     await rm(baseline, { force: true })
     removed.push(baseline)
   }
@@ -100,10 +99,10 @@ export function updateCacheRoot(platform: NodeJS.Platform, env: NodeJS.ProcessEn
  * @param cacheRoot - the platform's cache root, Electron's `cache` path.
  * @returns that directory, or undefined when no packaged updater configuration names one.
  */
-export function updaterCacheDir(resourcesPath: string, cacheRoot: string): string | undefined {
+export async function updaterCacheDir(resourcesPath: string, cacheRoot: string): Promise<string | undefined> {
   let config: string
   try {
-    config = readFileSync(join(resourcesPath, 'app-update.yml'), 'utf8')
+    config = await readFile(join(resourcesPath, 'app-update.yml'), 'utf8')
   } catch {
     // No packaged updater configuration: this application never downloaded a release.
     return undefined
@@ -135,6 +134,16 @@ async function stagedArtifactName(infoPath: string): Promise<string | undefined>
   return typeof fileName === 'string' ? fileName : undefined
 }
 
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await access(path)
+    return true
+  } catch {
+    // Absent or inaccessible paths have no residue to remove.
+    return false
+  }
+}
+
 /**
  * Remove Squirrel's state when the staged bundle it names is gone. A completed
  * install deletes that bundle and leaves the state behind; a state naming
@@ -144,7 +153,7 @@ async function stagedArtifactName(infoPath: string): Promise<string | undefined>
  */
 async function clearShipItState(shipItDir: string): Promise<boolean> {
   const state = join(shipItDir, SHIP_IT_STATE)
-  if (!existsSync(state)) return false
+  if (!await pathExists(state)) return false
   let staged: string[]
   try {
     staged = await readdir(shipItDir)

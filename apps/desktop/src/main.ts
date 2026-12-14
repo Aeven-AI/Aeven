@@ -1,6 +1,6 @@
 /** Electron shell: desktop project ownership, custom protocol, windows, and lifecycle. */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, extname, join, normalize, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -243,11 +243,11 @@ const TRAFFIC_LIGHT_INSET_Y = SIDEBAR_ROW_PADDING + (CONTROL_SIZE - WINDOW_BUTTO
  * @param cacheRoot - the platform's cache root.
  * @returns Squirrel's directory, or undefined where Squirrel is not the installer.
  */
-function shipItCacheDir(resourcesPath: string, cacheRoot: string): string | undefined {
+async function shipItCacheDir(resourcesPath: string, cacheRoot: string): Promise<string | undefined> {
   if (process.platform !== 'darwin') return undefined
   let plist: string
   try {
-    plist = readFileSync(join(resourcesPath, '..', 'Info.plist'), 'utf8')
+    plist = await readFile(join(resourcesPath, '..', 'Info.plist'), 'utf8')
   } catch {
     // A bundle without an Info.plist beside its resources has no identifier to name the cache by.
     return undefined
@@ -264,11 +264,14 @@ function shipItCacheDir(resourcesPath: string, cacheRoot: string): string | unde
 async function clearStaleUpdateResidue(): Promise<void> {
   if (!app.isPackaged) return
   const cacheRoot = updateCacheRoot(process.platform, process.env)
-  const cacheDir = updaterCacheDir(process.resourcesPath, cacheRoot)
+  const [cacheDir, shipItDir] = await Promise.all([
+    updaterCacheDir(process.resourcesPath, cacheRoot),
+    shipItCacheDir(process.resourcesPath, cacheRoot),
+  ])
   if (cacheDir === undefined) return
   const removed = await clearUpdateResidue({
     cacheDir,
-    shipItDir: shipItCacheDir(process.resourcesPath, cacheRoot),
+    shipItDir,
     installedVersion: app.getVersion(),
   })
   if (removed.length > 0) console.info('avn desktop: cleared update residue', removed)
@@ -565,7 +568,7 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
     // A check the menu started during startup can finish its download while startup installs this release's
     // profile; the project manager installs one release at a time, so preparing waits for startup.
     await startupFinished.promise
-    const shipItDir = shipItCacheDir(process.resourcesPath, updateCacheRoot(process.platform, process.env))
+    const shipItDir = await shipItCacheDir(process.resourcesPath, updateCacheRoot(process.platform, process.env))
     if (shipItDir === undefined || development !== undefined || plan.kind !== 'spawn') return
     try {
       const staged = await stagedReleaseResources(shipItDir, version)
@@ -899,24 +902,32 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
   // development shell adopts whatever serves the home.
   const plan = await planDesktopBackend(development === undefined ? { avnVersion: app.getVersion() } : {})
   if (development === undefined && plan.kind === 'spawn') await manager.recover()
-  // Only block launch on the login-shell PATH probe when spawning a Host; attaching to an already-running Host
-  // does not need a fresh PATH to start.
-  if (plan.kind === 'spawn') {
-    const loginPath = await loginPathProbe
-    if (loginPath === undefined) console.warn('desktop: the login shell did not report a PATH; the Host keeps the inherited one')
-    else process.env.PATH = mergePath(loginPath, process.env.PATH, delimiter)
-  } else {
+  // Resolve the login-shell PATH at most once, before the first install or Host spawn needs it.
+  let loginPathApplied: Promise<void> | undefined
+  const ensureLoginPath = (): Promise<void> => {
+    loginPathApplied ??= loginPathProbe.then((loginPath) => {
+      if (loginPath === undefined) {
+        console.warn('desktop: the login shell did not report a PATH; the Host keeps the inherited one')
+      } else {
+        process.env.PATH = mergePath(loginPath, process.env.PATH, delimiter)
+      }
+      // Last, so an installed Node.js still wins: on a machine without one, the bundled `node`, `npm`, and `npx` resolve.
+      process.env.PATH = mergePath(process.env.PATH ?? '', dirname(resources.node), delimiter)
+    })
+    return loginPathApplied
+  }
+  if (plan.kind !== 'spawn') {
     void loginPathProbe.then((loginPath) => {
       if (loginPath !== undefined) process.env.PATH = mergePath(loginPath, process.env.PATH, delimiter)
+      process.env.PATH = mergePath(process.env.PATH ?? '', dirname(resources.node), delimiter)
     }).catch(() => undefined)
   }
-  // Last, so an installed Node.js still wins: on a machine without one, the bundled `node`, `npm`, and `npx` resolve.
-  process.env.PATH = mergePath(process.env.PATH ?? '', dirname(resources.node), delimiter)
 
   // Repeat launches re-use the bytecode of the backend's module graph instead of parsing and compiling it again.
   const compileCacheDir = join(resolveAvnHome(), 'runtime', 'compile-cache')
 
   const startHost = async (projectDir = activeProject): Promise<DesktopHostProcess> => {
+    await ensureLoginPath()
     // The serving Host keeps its profile as the cwd that sessions without a directory fall back to; a staged health
     // check runs from `paths.work`, since its profile is renamed into place as soon as it stops.
     const workDir = projectDir === activeProject ? projectDir : paths.work
@@ -1006,6 +1017,8 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
     // keeps the staged boot, because a process left by a failed boot from the profile directory can hold it against
     // the undo rename.
     const validateInActivation = process.platform !== 'win32'
+    // The install's build scripts run tools from the login-shell PATH, such as Homebrew's.
+    await ensureLoginPath()
     await manager.applyRelease(resources.seed, app.getVersion(), {
       ...hooks,
       healthCheck: async (projectDir) => {
@@ -1021,15 +1034,18 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
   // advertised URL already owns this home, and two Hosts on one home overwrite
   // each other's domain state, so adopting it is both correct and cheaper.
   if (plan.kind === 'attach') {
-    await holdAttachedHost()
-    attachedBackend = { url: plan.url, origin: new URL(plan.url).origin }
-    console.log(`desktop: adopting the Host already serving this home at ${attachedBackend.origin}`)
     // No Host of ours reports the provider URLs, and without them the window's
     // navigation guard drops every provider sign-in the page starts.
-    aevenSignIn = await adoptedHostSignIn(plan.url).catch((error: unknown) => {
-      console.error('avn desktop: could not read sign-in endpoints from the adopted Host; provider sign-in is unavailable', error)
-      return undefined
-    })
+    const [, signIn] = await Promise.all([
+      holdAttachedHost(),
+      adoptedHostSignIn(plan.url).catch((error: unknown) => {
+        console.error('avn desktop: could not read sign-in endpoints from the adopted Host; provider sign-in is unavailable', error)
+        return undefined
+      }),
+    ])
+    attachedBackend = { url: plan.url, origin: new URL(plan.url).origin }
+    console.log(`desktop: adopting the Host already serving this home at ${attachedBackend.origin}`)
+    aevenSignIn = signIn
     keepAevenSession()
   } else if (host === undefined) {
     console.log(`desktop: starting a Host of its own because ${plan.reason}`)

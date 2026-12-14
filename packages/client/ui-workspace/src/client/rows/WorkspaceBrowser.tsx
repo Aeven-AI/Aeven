@@ -17,6 +17,7 @@ import type {
 } from '@aeven/api-workspace-controller/client'
 import type { SessionId } from '@aeven/session/types'
 import type { SendCopyOutcome, TogetherFailure, TogetherProject, TogetherTarget, WorkspaceBrowserProps } from '../contract/slots.ts'
+import type { SessionOrderAccountSync } from '../stores.ts'
 import type { SessionMoveTarget } from '../navigation.ts'
 import type { GroupNode, SessionNode, SessionOrderBy } from '../tree.ts'
 import {
@@ -221,8 +222,8 @@ type SessionTreeProps = Pick<
   sessionOrderByAccount: Readonly<Record<string, readonly string[]>>
   /** Last update timestamps observed for one-time recent-update promotions. */
   sessionUpdatedAtByAccount: Readonly<Record<string, Readonly<Record<string, number>>>>
-  /** Replace one shared order and its observed timestamps. */
-  syncSessionOrderAccount: (accountKey: string, order: string[], updatedAt: Record<string, number>) => void
+  /** Replace one or more shared orders and their observed timestamps in a single store write. */
+  syncSessionOrderAccounts: (updates: readonly SessionOrderAccountSync[]) => void
   /** Apply a drag to one shared order. */
   setSessionOrder: (accountKey: string, order: string[]) => void
   /** Registry-global archive set (hidden rows). */
@@ -266,7 +267,7 @@ function SessionTree({
   onInstallGitRequest, onCompareRequest,
   insertWorkspaceBefore, insertSessionBefore, publishGroupOrder, orderBy,
   groupExpansion, setGroupExpanded,
-  sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
+  sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccounts, setSessionOrder, t,
   revealSessionId, onSessionRevealed,
 }: SessionTreeProps) {
   const list = useSessions(s => s)
@@ -317,6 +318,7 @@ function SessionTree({
       })),
       { key: UNGROUPED_KEY, sessionIds: ungroupedSessionIds },
     ]
+    const updates: SessionOrderAccountSync[] = []
     for (const { key, sessionIds } of accounts) {
       const previousOrder = sessionOrderByAccount[key]
       const previousUpdatedAt = sessionUpdatedAtByAccount[key] ?? {}
@@ -328,10 +330,15 @@ function SessionTree({
         sortByRecency: orderBy === 'updated',
       })
       if (next.changed) {
-        syncSessionOrderAccount(key, next.order.map(id => id as string), next.updatedAt)
+        updates.push({
+          accountKey: key,
+          order: next.order.map(id => id as string),
+          updatedAt: next.updatedAt,
+        })
       }
     }
-  }, [list, orderBy, sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, ungroupedSessionIds, workspaces])
+    if (updates.length > 0) syncSessionOrderAccounts(updates)
+  }, [list, orderBy, sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccounts, ungroupedSessionIds, workspaces])
   const orderedWorkspaces = useMemo(() => {
     return workspaces.map((workspace) => {
       const stored = sessionOrderByAccount[workspace.workspaceId as string]
@@ -675,8 +682,8 @@ function SessionTree({
 function GroupFold({ open, children }: { open: boolean; children: ReactNode }): ReactNode {
   const ref = useRef<HTMLDivElement>(null)
   const { present, props } = useLeaveAnimation(open, ref)
-  const [shown, setShown] = useState(children)
-  if (open && children !== shown) setShown(children)
+  const lastOpen = useRef<ReactNode>(children)
+  if (open) lastOpen.current = children
   const [toggled, setToggled] = useState(false)
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
@@ -694,7 +701,7 @@ function GroupFold({ open, children }: { open: boolean; children: ReactNode }): 
   if (!present) return null
   return (
     <div ref={ref} className={css.fold} data-toggled={toggled ? '' : undefined} {...props}>
-      <div className={css.foldBody}>{open ? children : shown}</div>
+      <div className={css.foldBody}>{open ? children : lastOpen.current}</div>
     </div>
   )
 }
@@ -1703,7 +1710,7 @@ export function WorkspaceBrowser({
               setGroupExpanded={actions.setGroupExpanded}
               sessionOrderByAccount={sessionOrderByAccount}
               sessionUpdatedAtByAccount={sessionUpdatedAtByAccount}
-              syncSessionOrderAccount={actions.syncSessionOrderAccount}
+              syncSessionOrderAccounts={actions.syncSessionOrderAccounts}
               setSessionOrder={actions.setSessionOrder}
               archivedSessionIds={unlistedSessionIds}
               hideManaged={!showAutomations}

@@ -979,19 +979,37 @@ export function FilesPane({
   }), [registerControl, sessionId, surfaceId, update])
   const dockRef = useRef<HTMLDivElement>(null)
 
-  const [listWindow, setListWindow] = useState({ top: 0, height: 800 })
+  const offsets = useMemo(() => rowOffsets(rows), [rows])
+  const offsetsRef = useRef(offsets)
+  offsetsRef.current = offsets
+  const viewportRef = useRef({ top: 0, height: 800 })
+  const windowed = windowOf(
+    offsets,
+    viewportRef.current.top - LIST_TOP - OVERSCAN,
+    viewportRef.current.top + viewportRef.current.height + OVERSCAN,
+  )
+  const lastWindowedRef = useRef(windowed)
+  lastWindowedRef.current = windowed
+  const [, setListWindow] = useState(windowed)
+  const syncViewport = useCallback((top: number, height: number) => {
+    viewportRef.current = { top, height }
+    const next = windowOf(offsetsRef.current, top - LIST_TOP - OVERSCAN, top + height + OVERSCAN)
+    const rendered = lastWindowedRef.current
+    if (rendered.start === next.start && rendered.end === next.end) return
+    setListWindow(next)
+  }, [])
   useLayoutEffect(() => {
     const list = rowsRef.current
     if (list === null) return undefined
-    const measure = () => { setListWindow({ top: list.scrollTop, height: list.clientHeight }) }
+    const measure = () => { syncViewport(list.scrollTop, list.clientHeight) }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(list)
     return () => { observer.disconnect() }
-  }, [memory.openFile === null, treeDocked])
+  }, [memory.openFile === null, treeDocked, syncViewport])
   const onListScroll = (event: ReactUIEvent<HTMLDivElement>) => {
     const list = event.currentTarget
-    setListWindow({ top: list.scrollTop, height: list.clientHeight })
+    syncViewport(list.scrollTop, list.clientHeight)
   }
 
   const renderEntry = (row: Extract<Row, { kind: 'entry' }>): ReactNode => {
@@ -1057,8 +1075,6 @@ export function FilesPane({
     }
   }
 
-  const offsets = useMemo(() => rowOffsets(rows), [rows])
-
   // The docked tree opens on the open file: its folders expand, its row is focused, and the row scrolls into view
   // once its folder has loaded. Opening another file while the tree shows does the same.
   const followRow = useRef<{ readonly path: string; readonly scroll: RowScroll } | null>(null)
@@ -1096,7 +1112,6 @@ export function FilesPane({
     reveal(folder, 'directory')
   }, [reveal, update])
   const rootName = root === null ? '' : basename(root.replace(/\/+$/, ''))
-  const windowed = windowOf(offsets, listWindow.top - LIST_TOP - OVERSCAN, listWindow.top + listWindow.height + OVERSCAN)
 
   const tree = (
     <div className={css.tree}>

@@ -7,12 +7,14 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { create } from 'tar'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   archivePnpmStore,
@@ -219,5 +221,99 @@ describe('desktop seed store archives', () => {
     writeFileSync(manifestPath, JSON.stringify(manifest))
 
     await expect(extractPnpmStoreArchives(seed, join(root, 'extracted'))).rejects.toThrow(/unexpected entry count/u)
+  })
+
+  it('rejects duplicate paths across shards and within a shard during concurrent shard validation', async () => {
+    const root = temporaryRoot()
+    const seed = join(root, 'seed')
+    const store = join(seed, 'store')
+    mkdirSync(join(store, 'v11', 'files'), { recursive: true })
+    for (let index = 0; index < 32; index += 1) {
+      writeFileSync(join(store, 'v11', 'files', `pkg-${index}`), `pkg-${index}`)
+    }
+    archivePnpmStore(seed, store)
+
+    const manifestPath = join(seed, SEED_STORE_ARCHIVE_MANIFEST)
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      schemaVersion: 1
+      shardCount: number
+      archives: { file: string; entries: number }[]
+    }
+    expect(manifest.archives.length).toBeGreaterThanOrEqual(2)
+
+    // Duplicate a path across two shards by copying the first shard's bytes into the second shard's file.
+    const firstShard = manifest.archives[0]!
+    const secondShard = manifest.archives[1]!
+    const archiveDir = join(seed, SEED_STORE_ARCHIVE_DIR)
+    writeFileSync(join(archiveDir, secondShard.file), readFileSync(join(archiveDir, firstShard.file)))
+    secondShard.entries = firstShard.entries
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+
+    await expect(extractPnpmStoreArchives(seed, join(root, 'extracted-cross'))).rejects.toThrow(
+      /assigned to the wrong archive shard|duplicate pnpm store archive path/u,
+    )
+
+    // Duplicate the same valid path twice inside a single shard to reach the duplicate-path guard directly.
+    const dupSeed = join(root, 'dup-seed')
+    const dupStore = join(dupSeed, 'store')
+    mkdirSync(join(dupStore, 'v11', 'files'), { recursive: true })
+    writeFileSync(join(dupStore, 'v11', 'files', 'pkg-0'), 'pkg-0')
+    archivePnpmStore(dupSeed, dupStore, 1)
+    const dupStaging = join(root, 'dup-staging')
+    mkdirSync(join(dupStaging, 'v11', 'files'), { recursive: true })
+    writeFileSync(join(dupStaging, 'v11', 'files', 'pkg-0'), 'pkg-0')
+    create({
+      cwd: dupStaging,
+      file: join(dupSeed, SEED_STORE_ARCHIVE_DIR, 'store-00.tar'),
+      noDirRecurse: true,
+      noMtime: true,
+      portable: true,
+      sync: true,
+    }, ['v11/files/pkg-0', 'v11/files/pkg-0'])
+    const dupManifestPath = join(dupSeed, SEED_STORE_ARCHIVE_MANIFEST)
+    const dupManifest = JSON.parse(readFileSync(dupManifestPath, 'utf8')) as {
+      archives: { file: string; entries: number }[]
+    }
+    dupManifest.archives[0]!.entries = 2
+    writeFileSync(dupManifestPath, JSON.stringify(dupManifest))
+
+    await expect(extractPnpmStoreArchives(dupSeed, join(root, 'extracted-dup'))).rejects.toThrow(
+      /duplicate pnpm store archive path/u,
+    )
+  })
+
+  it('rejects invalid tar entries during concurrent shard validation', async () => {
+    const root = temporaryRoot()
+    const seed = join(root, 'seed')
+    const store = join(seed, 'store')
+    mkdirSync(join(store, 'v11', 'files'), { recursive: true })
+    for (let index = 0; index < 32; index += 1) {
+      writeFileSync(join(store, 'v11', 'files', `pkg-${index}`), `pkg-${index}`)
+    }
+    archivePnpmStore(seed, store)
+
+    const manifestPath = join(seed, SEED_STORE_ARCHIVE_MANIFEST)
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      archives: { file: string; entries: number }[]
+    }
+    const targetShard = manifest.archives[0]!
+    const staging = join(root, 'staging')
+    mkdirSync(join(staging, 'v11', 'files'), { recursive: true })
+    writeFileSync(join(staging, 'v11', 'files', 'real'), 'real')
+    symlinkSync('real', join(staging, 'v11', 'files', 'link'))
+    create({
+      cwd: staging,
+      file: join(seed, SEED_STORE_ARCHIVE_DIR, targetShard.file),
+      noDirRecurse: true,
+      noMtime: true,
+      portable: true,
+      sync: true,
+    }, ['v11/files/link'])
+    targetShard.entries = 1
+    writeFileSync(manifestPath, JSON.stringify(manifest))
+
+    await expect(extractPnpmStoreArchives(seed, join(root, 'extracted-invalid'))).rejects.toThrow(
+      /unsupported pnpm store archive entry type/u,
+    )
   })
 })

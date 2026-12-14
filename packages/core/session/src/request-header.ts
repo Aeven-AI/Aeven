@@ -30,12 +30,28 @@ export function canonicalHeader(header: EpochHeader): EpochHeader {
   }
 }
 
+/** Cached JSON serializations for frozen tool-parameter objects. */
+const frozenParametersJson = new WeakMap<object, string>()
+
+/** Serialize tool parameters, caching the result when the parameter object is frozen. */
+function parametersJson(parameters: Record<string, unknown>): string {
+  if (Object.isFrozen(parameters)) {
+    let cached = frozenParametersJson.get(parameters)
+    if (cached === undefined) {
+      cached = JSON.stringify(parameters)
+      frozenParametersJson.set(parameters, cached)
+    }
+    return cached
+  }
+  return JSON.stringify(parameters)
+}
+
 /** Canonical JSON equality for tool schemas assembled through the same path. */
 function sameSchema(a: ToolSchema, b: ToolSchema): boolean {
   if (a === b) return true
   if (a.name !== b.name || a.description !== b.description) return false
   if (a.parameters === b.parameters) return true
-  return JSON.stringify(a) === JSON.stringify(b)
+  return parametersJson(a.parameters) === parametersJson(b.parameters)
 }
 
 /**

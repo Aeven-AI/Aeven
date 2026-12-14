@@ -3714,6 +3714,40 @@ describe('ChatView', () => {
       expect(tickFor(view, 1).getAttribute('aria-current')).toBeNull()
     })
 
+    it('watches a turn that arrives after the first render, and marks it at the floor', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const handles = installIntersectionObserver()
+      const h = twoTurns()
+      const view = render(<h.ChatView {...h.props} />)
+      act(() => {
+        h.setChat({
+          nodes: [
+            userInTurn(1, 'first prompt', 1), assistant(2, 'first response', 1),
+            userInTurn(4, 'second prompt', 2), assistant(5, 'second response', 2),
+            userInTurn(7, 'third prompt', 3), assistant(8, 'third response', 3),
+          ],
+          turnEnds: new Map([[1, 3], [2, 6], [3, 9]]),
+        })
+        h.setOutline(turnOutline([{ turn: 1, seq: 1 }, { turn: 2, seq: 4 }, { turn: 3, seq: 7 }]))
+      })
+      // The rows' MutationObserver reports in a microtask.
+      await act(async () => { await Promise.resolve() })
+      const firstRow = view.container.querySelector<HTMLElement>('[data-chat-turn="1"]') as HTMLElement
+      const thirdRow = view.container.querySelector<HTMLElement>('[data-chat-turn="3"]')
+      expect(thirdRow).not.toBeNull()
+      expect(observerForElement(handles, thirdRow as HTMLElement)).toBeDefined()
+
+      const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+      const metrics = installScrollMetrics(scroller, 3_000, 300)
+      metrics.setLayout(3_000, 2_700)
+      scroller.scrollTop = 2_700
+      fireEvent.scroll(scroller)
+      act(() => {
+        observerForElement(handles, firstRow)?.([crossing(firstRow, true)], {} as IntersectionObserver)
+      })
+      expect(tickFor(view, 3).getAttribute('aria-current')).toBe('true')
+    })
+
     it('gives the mark back to the band once the reader leaves the floor', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const handles = installIntersectionObserver()

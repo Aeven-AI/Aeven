@@ -1,5 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
+  defineTool,
   JsonSchemaError,
   parameterSchemaSpecToJsonSchema,
   valueSchemaSpecToJsonSchema,
@@ -201,5 +202,68 @@ describe('the unified author schema DSL', () => {
       symbol: { [symbolKey]: { type: 'string' } } satisfies ParameterSchemaSpec,
     }
     expect(Object.keys(invalidObjects)).toHaveLength(5)
+  })
+
+  it('deeply freezes tool.parameters and tool.output.schema in defineTool()', () => {
+    const tool = defineTool({
+      name: 'freeze_check',
+      description: 'Checks deep freezing of compiled schemas.',
+      parameters: {
+        nested: {
+          type: 'object',
+          additionalProperties: false,
+          required: true,
+          properties: {
+            tags: { type: 'array', items: { type: 'string', enum: ['a', 'b'] } },
+          },
+        },
+      },
+      output: {
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            items: {
+              type: 'array',
+              required: true,
+              items: { oneOf: [{ type: 'string' }, { type: 'null' }] },
+            },
+          },
+        },
+        render: () => [{ type: 'text', text: 'ok' }],
+      },
+      execute: () => Promise.resolve({ items: ['a'] }),
+    })
+
+    const params = tool.parameters as {
+      properties: {
+        nested: {
+          properties: { tags: { items: { enum: string[] } } }
+        }
+      }
+      required: string[]
+    }
+    expect(Object.isFrozen(params)).toBe(true)
+    expect(Object.isFrozen(params.properties)).toBe(true)
+    expect(Object.isFrozen(params.properties.nested)).toBe(true)
+    expect(Object.isFrozen(params.properties.nested.properties)).toBe(true)
+    expect(Object.isFrozen(params.properties.nested.properties.tags)).toBe(true)
+    expect(Object.isFrozen(params.properties.nested.properties.tags.items)).toBe(true)
+    expect(Object.isFrozen(params.properties.nested.properties.tags.items.enum)).toBe(true)
+    expect(Object.isFrozen(params.required)).toBe(true)
+    expect(() => { params.required.push('mutated') }).toThrow(TypeError)
+
+    const outputSchema = tool.output.schema as {
+      properties: { items: { items: { oneOf: unknown[] } } }
+      required: string[]
+    }
+    expect(Object.isFrozen(outputSchema)).toBe(true)
+    expect(Object.isFrozen(outputSchema.properties)).toBe(true)
+    expect(Object.isFrozen(outputSchema.properties.items)).toBe(true)
+    expect(Object.isFrozen(outputSchema.properties.items.items)).toBe(true)
+    expect(Object.isFrozen(outputSchema.properties.items.items.oneOf)).toBe(true)
+    expect(Object.isFrozen(outputSchema.properties.items.items.oneOf[0])).toBe(true)
+    expect(Object.isFrozen(outputSchema.required)).toBe(true)
+    expect(() => { outputSchema.required.push('mutated') }).toThrow(TypeError)
   })
 })

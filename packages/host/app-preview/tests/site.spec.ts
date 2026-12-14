@@ -269,6 +269,47 @@ describe('publish_app', () => {
     expect(await runTool(mounted, 'publish_app', { app: 'draft' }, 'owner-a')).toMatch(/^The app is not published, so nothing changed\./)
     expect(await stat(join(mounted.state, 'published', 'alpha-draft')).catch(() => undefined)).toBeUndefined()
   })
+
+  it('serves published files with ETag 304, HEAD, and Range 206/416 via stat and streaming', async () => {
+    const mounted = await mount({ registry: REGISTRY })
+    const scriptBody = 'console.log("published")\n'
+    await files(mounted.workspace, { 'site/index.html': '<h1>Live</h1>', 'site/app.js': scriptBody })
+    await runTool(mounted, 'publish_app', { app: 'site' }, 'owner-a')
+
+    const port = await listen(mounted.host())
+    const hostname = 'alpha-live.preview.test'
+
+    const full = await call(port, hostname, '/app.js')
+    expect(full.status).toBe(200)
+    expect(full.body).toBe(scriptBody)
+    expect(full.headers['accept-ranges']).toBe('bytes')
+    expect(full.headers['content-length']).toBe(String(Buffer.byteLength(scriptBody)))
+    const etag = full.headers.etag as string
+    expect(etag).toBeTruthy()
+
+    const notModified = await call(port, hostname, '/app.js', { headers: { 'if-none-match': etag } })
+    expect(notModified.status).toBe(304)
+    expect(notModified.body).toBe('')
+    expect(notModified.headers.etag).toBe(etag)
+
+    const head = await call(port, hostname, '/app.js', { method: 'HEAD' })
+    expect(head.status).toBe(200)
+    expect(head.body).toBe('')
+    expect(head.headers['content-length']).toBe(String(Buffer.byteLength(scriptBody)))
+    expect(head.headers.etag).toBe(etag)
+
+    const partial = await call(port, hostname, '/app.js', { headers: { range: 'bytes=0-6' } })
+    expect(partial.status).toBe(206)
+    expect(partial.body).toBe(scriptBody.slice(0, 7))
+    expect(partial.headers['content-length']).toBe('7')
+    expect(partial.headers['content-range']).toBe(`bytes 0-6/${String(Buffer.byteLength(scriptBody))}`)
+
+    const invalid = await call(port, hostname, '/app.js', { headers: { range: 'bytes=9999-' } })
+    expect(invalid.status).toBe(416)
+    expect(invalid.body).toBe('')
+    expect(invalid.headers['content-length']).toBe('0')
+    expect(invalid.headers['content-range']).toBe(`bytes */${String(Buffer.byteLength(scriptBody))}`)
+  })
 })
 
 describe('index page injection', () => {
@@ -399,6 +440,7 @@ interface SiteResponse {
   readonly status: number
   readonly type: string | undefined
   readonly cache: string | undefined
+  readonly headers: Record<string, string | string[] | undefined>
   readonly body: string
 }
 
@@ -416,7 +458,7 @@ function call(
       res.on('end', () => {
         const type = res.headers['content-type']
         const cache = res.headers['cache-control']
-        resolve({ status: res.statusCode ?? 0, type, cache, body: Buffer.concat(chunks).toString('utf8') })
+        resolve({ status: res.statusCode ?? 0, type, cache, headers: res.headers, body: Buffer.concat(chunks).toString('utf8') })
       })
       res.on('error', reject)
     })
@@ -890,6 +932,44 @@ describe('kept page copies', () => {
     expect((await call(port, hostname, '/node_modules/unused/index.js', { headers: headers('script') })).status).toBe(404)
     expect((await call(port, hostname, '/.shots/one.png', { headers: headers('image') })).status).toBe(404)
     expect((await call(port, hostname, '/src', { headers: headers('document') })).status).toBe(302)
+  })
+
+  it('serves kept-copy files with ETag 304, HEAD, and Range 206/416 via stat and streaming', async () => {
+    const copiesDir = await keptBy(WATER)
+    const cloud = await mount({ config: { copiesDir }, services: { identityUsers: identity(OWNER) } })
+    const { port, hostname, headers } = await enter(cloud)
+    const css = WATER['water/styles.css']
+
+    const full = await call(port, hostname, '/styles.css', { headers: headers('style') })
+    expect(full.status).toBe(200)
+    expect(full.body).toBe(css)
+    expect(full.headers['accept-ranges']).toBe('bytes')
+    expect(full.headers['content-length']).toBe(String(Buffer.byteLength(css)))
+    const etag = full.headers.etag as string
+    expect(etag).toBeTruthy()
+
+    const notModified = await call(port, hostname, '/styles.css', { headers: { ...headers('style'), 'if-none-match': etag } })
+    expect(notModified.status).toBe(304)
+    expect(notModified.body).toBe('')
+    expect(notModified.headers.etag).toBe(etag)
+
+    const head = await call(port, hostname, '/styles.css', { method: 'HEAD', headers: headers('style') })
+    expect(head.status).toBe(200)
+    expect(head.body).toBe('')
+    expect(head.headers['content-length']).toBe(String(Buffer.byteLength(css)))
+    expect(head.headers.etag).toBe(etag)
+
+    const partial = await call(port, hostname, '/styles.css', { headers: { ...headers('style'), range: 'bytes=0-3' } })
+    expect(partial.status).toBe(206)
+    expect(partial.body).toBe('body')
+    expect(partial.headers['content-length']).toBe('4')
+    expect(partial.headers['content-range']).toBe(`bytes 0-3/${String(Buffer.byteLength(css))}`)
+
+    const invalid = await call(port, hostname, '/styles.css', { headers: { ...headers('style'), range: 'bytes=9999-' } })
+    expect(invalid.status).toBe(416)
+    expect(invalid.body).toBe('')
+    expect(invalid.headers['content-length']).toBe('0')
+    expect(invalid.headers['content-range']).toBe(`bytes */${String(Buffer.byteLength(css))}`)
   })
 
   it('serves the package files of a page whose folder is here without its node_modules', async () => {

@@ -22,10 +22,9 @@
  * The plugin provides `artifactThumbs`, which gives the Artifacts list each file's picture id.
  * @module @aeven/host-artifact-previews
  */
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/client-connection'
@@ -425,7 +424,7 @@ export function apply(ctx: Context, config: Config): void {
       if (located !== undefined || kind !== 'page' || !isAbsolute(path) || basename(path) !== 'index.html') return undefined
       const app = await ctx.get('appProjects')?.projectAt(path)
       const manifest = app === undefined ? undefined : await locate(join(dirname(path), 'package.json')).catch(() => undefined)
-      if (app === undefined || manifest === undefined || !onDisk(manifest.target)) return undefined
+      if (app === undefined || manifest === undefined || !await onDisk(manifest.target)) return undefined
       const built = app.built
       const editedAt = Math.max((await stat(manifest.target.displayPath)).mtimeMs, edited ?? 0)
       const project = { app, editedAt, changedAt: Math.max(editedAt, built?.mtimeMs ?? 0) }
@@ -434,7 +433,7 @@ export function apply(ctx: Context, config: Config): void {
       return { id: fileId(kind, sessionId, path, `${stamp}|${String(edited ?? '')}|${builtStamp}`), kind, path, project, ...manifest }
     }
     const stamp = await stampOf(located.target, located.info)
-    const app = kind === 'page' && onDisk(located.target) ? await ctx.get('appProjects')?.projectAt(located.target.displayPath) : undefined
+    const app = kind === 'page' && await onDisk(located.target) ? await ctx.get('appProjects')?.projectAt(located.target.displayPath) : undefined
     if (app !== undefined) {
       // A project's page shows its build or its dev server, so the build and the edits beside the page are part of its version.
       const page = await stat(located.target.displayPath)
@@ -561,8 +560,12 @@ export function apply(ctx: Context, config: Config): void {
   const read = (target: FsTarget, signal: AbortSignal): Promise<Uint8Array> =>
     ctx.fs.readBytes(target, signal, config.maxSourceBytes)
 
+  /** Whether a path exists on this machine's own disk. */
+  const existsOnDisk = (path: string): Promise<boolean> => access(path).then(() => true, () => false)
+
   /** Whether a target is a file on this machine's own disk, which the browser can open by path. */
-  const onDisk = (target: FsTarget): boolean => isAbsolute(target.displayPath) && existsSync(target.displayPath)
+  const onDisk = async (target: FsTarget): Promise<boolean> =>
+    isAbsolute(target.displayPath) && await existsOnDisk(target.displayPath)
 
   /** A text file's first `chars` characters, read as a stream so the rest is never decoded. */
   const openingText = async (target: FsTarget, chars: number, signal: AbortSignal): Promise<string> => {
@@ -576,19 +579,27 @@ export function apply(ctx: Context, config: Config): void {
 
 
   /**
-   * The bytes of a stored copy the caller may read: the Session must belong to the caller and its log must cite the copy.
-   * @returns the bytes, or undefined when the copy is not the caller's, not cited, too large, or held neither here nor
-   * by a device of the account.
+   * Whether the caller may read a stored copy: the Session must belong to the caller and its log must cite the copy.
+   * @returns true when the caller is authorized to read the copy.
    */
-  const storedCopy = async (sessionId: SessionId, attachmentId: string, signal: AbortSignal): Promise<Uint8Array | undefined> => {
+  const authorizeCopy = async (sessionId: SessionId, attachmentId: string, signal: AbortSignal): Promise<boolean> => {
     const persistence = ctx.get('sessionPersistence')
     const attachments = ctx.get('attachments')
-    if (persistence === undefined || attachments === undefined) return undefined
+    if (persistence === undefined || attachments === undefined) return false
     const inspection = await persistence.inspect(sessionId, signal)
     const identity = ctx.get('identityUsers')
     // A member who joined a chat that hides its earlier history reads no copy only its earlier events cite.
-    if (identity?.mayReach(inspection.meta) === false
-      || !citesCopy(readableEvents(inspection.events, identity?.historyStart(inspection.meta)), attachmentId)) return undefined
+    return identity?.mayReach(inspection.meta) !== false
+      && citesCopy(readableEvents(inspection.events, identity?.historyStart(inspection.meta)), attachmentId)
+  }
+
+  /**
+   * Read an authorized stored copy's bytes from the attachment store.
+   * @returns the bytes, or undefined when too large or held neither here nor by a device of the account.
+   */
+  const readStoredCopy = async (attachmentId: string, signal: AbortSignal): Promise<Uint8Array | undefined> => {
+    const attachments = ctx.get('attachments')
+    if (attachments === undefined) return undefined
     const id = brandString<AttachmentId>(attachmentId)
     const held = await attachments.objectBytes(id)
     if (held !== undefined && held > config.maxSourceBytes) return undefined
@@ -642,13 +653,22 @@ export function apply(ctx: Context, config: Config): void {
       case 'page': {
         // A page on this machine's own disk opens from its file, so its stylesheets, scripts and images load, and
         // only its opening is read here, so a page larger than `maxSourceBytes` is still drawn.
-        const local = onDisk(target)
+        const local = await onDisk(target)
         const html = local ? await openingText(target, config.maxSourceBytes, signal) : new TextDecoder().decode(await read(target, signal))
         // An app's source page draws nothing without its server; its build beside it, when there is one, is the app.
         let file = local ? target.displayPath : undefined
         if (needsAppServer(html)) {
           const folder = dirname(target.displayPath)
-          file = local ? config.builtPages.map(page => join(folder, page)).find(page => existsSync(page)) : undefined
+          file = undefined
+          if (local) {
+            for (const page of config.builtPages) {
+              const candidate = join(folder, page)
+              if (await existsOnDisk(candidate)) {
+                file = candidate
+                break
+              }
+            }
+          }
           if (file === undefined) return 'none'
         }
         const shot = await browser.screenshot(file !== undefined ? { kind: 'file', path: file } : { kind: 'html', html }, picture, config.timeoutMs, signal)
@@ -721,10 +741,10 @@ export function apply(ctx: Context, config: Config): void {
   const drawAhead = (owner: string, sessionId: SessionId, path: string, subject: Subject): void => {
     if (ahead.has(subject.id)) return
     ahead.add(subject.id)
-    const bounded = !(subject.kind === 'page' && onDisk(subject.target))
-    if (bounded && subject.info.size !== undefined && subject.info.size > config.maxSourceBytes) return
     behind = behind.then(async () => {
       if (stopped()) return
+      const bounded = !(subject.kind === 'page' && await onDisk(subject.target))
+      if (bounded && subject.info.size !== undefined && subject.info.size > config.maxSourceBytes) return
       const image = await drawSubject(owner, subject)
       if (image !== 'none') await point(owner, sessionId, path, subject.id, subject.project !== undefined)
     }).catch((error: unknown) => {
@@ -814,6 +834,50 @@ export function apply(ctx: Context, config: Config): void {
     })
   })
 
+  /** Parsed peer present-file records cached by file path and stat stamp (`mtimeMs:size`). */
+  const presentCache = new Map<string, {
+    readonly stamp: string
+    readonly recorded: boolean
+    readonly entries: ReadonlyArray<readonly [string, PresentFile]>
+  }>()
+  const readPresentRecord = async (filePath: string): Promise<{
+    readonly recorded: boolean
+    readonly entries: ReadonlyArray<readonly [string, PresentFile]>
+  } | undefined> => {
+    const info = await stat(filePath).catch(() => undefined)
+    if (info === undefined || !info.isFile()) {
+      presentCache.delete(filePath)
+      return undefined
+    }
+    const stamp = `${String(info.mtimeMs)}:${String(info.size)}`
+    const cached = presentCache.get(filePath)
+    if (cached?.stamp === stamp) return cached
+    let record: unknown
+    try {
+      record = JSON.parse(await readFile(filePath, 'utf8'))
+    } catch {
+      // A record another device is still writing, or one cut short, is read again on the next scan.
+      return undefined
+    }
+    const parsed = record as { format?: unknown; files?: unknown }
+    if (parsed.format !== PRESENT_FORMAT || !Array.isArray(parsed.files)) {
+      const empty = { stamp, recorded: false, entries: [] as const }
+      presentCache.set(filePath, empty)
+      return empty
+    }
+    const entries: Array<readonly [string, PresentFile]> = []
+    for (const entry of parsed.files as unknown[]) {
+      if (typeof entry !== 'object' || entry === null) continue
+      const file = entry as Record<string, unknown>
+      if (typeof file.sessionId !== 'string' || typeof file.path !== 'string') continue
+      const thumb = typeof file.thumb === 'string' && THUMB_ID.test(file.thumb) ? file.thumb : undefined
+      entries.push([`${file.sessionId}\0${file.path}`, { ...file, sessionId: file.sessionId, path: file.path, thumb }])
+    }
+    const value = { stamp, recorded: parsed.files.length > 0, entries }
+    presentCache.set(filePath, value)
+    return value
+  }
+
   ctx.provide('artifactThumbs', {
     idOf: async (sessionId, path, locate, edited) => {
       const subject = await subjectOf(sessionId, path, locate, edited)
@@ -872,32 +936,36 @@ export function apply(ctx: Context, config: Config): void {
       }
       const files = new Map<string, PresentFile>()
       let recorded = false
+      const PRESENT_CONCURRENCY = 8
       for (const bucket of buckets) {
         const directory = join(folderOf(bucket), 'present')
         const names = await readdir(directory).catch(() => [] as string[])
-        for (const name of names) {
-          if (name === deviceRecord || !name.endsWith('.json')) continue
-          let record: unknown
-          try {
-            record = JSON.parse(await readFile(join(directory, name), 'utf8'))
-          } catch {
-            // A record another device is still writing, or one cut short, is read again on the next scan.
-            continue
+        const paths = names
+          .filter(name => name !== deviceRecord && name.endsWith('.json'))
+          .map(name => join(directory, name))
+        const active = new Set(paths)
+        const prefix = `${directory}${sep}`
+        for (const cachedPath of presentCache.keys()) {
+          if (cachedPath.startsWith(prefix) && !active.has(cachedPath)) presentCache.delete(cachedPath)
+        }
+        const results = new Array<Awaited<ReturnType<typeof readPresentRecord>>>(paths.length)
+        let next = 0
+        await Promise.all(Array.from({ length: Math.min(PRESENT_CONCURRENCY, paths.length) }, async () => {
+          while (next < paths.length) {
+            const index = next
+            next += 1
+            results[index] = await readPresentRecord(paths[index] as string)
           }
-          const parsed = record as { format?: unknown; files?: unknown }
-          if (parsed.format !== PRESENT_FORMAT || !Array.isArray(parsed.files)) continue
+        }))
+        for (const parsed of results) {
+          if (parsed === undefined) continue
           // A device that holds none of the account's files says nothing about where they are; another device that has
           // not recorded its files yet may hold them.
-          if (parsed.files.length > 0) recorded = true
-          for (const entry of parsed.files as unknown[]) {
-            if (typeof entry !== 'object' || entry === null) continue
-            const file = entry as Record<string, unknown>
-            if (typeof file.sessionId !== 'string' || typeof file.path !== 'string') continue
-            const thumb = typeof file.thumb === 'string' && THUMB_ID.test(file.thumb) ? file.thumb : undefined
-            const key = `${file.sessionId}\0${file.path}`
+          if (parsed.recorded) recorded = true
+          for (const [key, item] of parsed.entries) {
             const known = files.get(key)
-            if (known === undefined || (known.thumb === undefined && thumb !== undefined)) {
-              files.set(key, { ...file, sessionId: file.sessionId, path: file.path, thumb })
+            if (known === undefined || (known.thumb === undefined && item.thumb !== undefined)) {
+              files.set(key, item)
             }
           }
         }
@@ -959,7 +1027,8 @@ export function apply(ctx: Context, config: Config): void {
           try {
             const known = await storeOf(owner).picture(key)
             if (known !== undefined) return pictured(request, known, key, key)
-            const bytes = await storedCopy(id, copy, request.signal)
+            if (!await authorizeCopy(id, copy, request.signal)) return noPicture()
+            const bytes = await readStoredCopy(copy, request.signal)
             if (bytes === undefined) return noPicture()
             const image = await pictureOf(owner, key, () => videoPoster(path, bytes, AbortSignal.timeout(config.timeoutMs * 2)))
             return image === 'none' ? noPicture() : pictured(request, image, key, key)
@@ -973,7 +1042,13 @@ export function apply(ctx: Context, config: Config): void {
         if (request.headers.get('if-none-match') === `"${key}"`) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${key}"` } })
         let image: CachedPreview
         try {
-          const bytes = await storedCopy(id, copy, request.signal)
+          if (!await authorizeCopy(id, copy, request.signal)) return await elsewhere()
+          const cached = await storeOf(owner).picture(key)
+          if (cached !== undefined) {
+            await point(owner, id, path, key)
+            return pictured(request, cached, key, asked)
+          }
+          const bytes = await readStoredCopy(copy, request.signal)
           if (bytes === undefined) return await elsewhere()
           image = await pictureOf(owner, key, () => drawBytes(kind, path, bytes, AbortSignal.timeout(config.timeoutMs * 2)))
         } catch (error) {
@@ -1019,7 +1094,7 @@ export function apply(ctx: Context, config: Config): void {
         return await elsewhere()
       }
       // A page on this disk is opened by path and only its opening is read, so its size does not bar a picture.
-      const bounded = !(subject.kind === 'page' && onDisk(subject.target))
+      const bounded = !(subject.kind === 'page' && await onDisk(subject.target))
       if (bounded && subject.info.size !== undefined && subject.info.size > config.maxSourceBytes) return await elsewhere()
       if (request.headers.get('if-none-match') === `"${subject.id}"`) {
         return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${subject.id}"` } })

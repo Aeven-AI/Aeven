@@ -276,6 +276,25 @@ const MERMAID_PATHS: readonly string[] = [
   'node_modules/dayjs',
 ]
 
+/**
+ * Drop legacy `.woff` and `.ttf` fallbacks from KaTeX's `@font-face` rules.
+ * Every browser and Electron target supports `.woff2`, so keeping the older
+ * formats only emits unused font files into `dist/assets/fonts/`.
+ */
+function stripLegacyKatexFonts(): Plugin {
+  return {
+    name: 'avn-strip-legacy-katex-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.split('?', 1)[0].replaceAll('\\', '/').endsWith('/katex/dist/katex.min.css')) return undefined
+      return {
+        code: code.replace(/,url\(fonts\/[^)]+\.woff\)\s*format\("woff"\)|,url\(fonts\/[^)]+\.ttf\)\s*format\("truetype"\)/g, ''),
+        map: null,
+      }
+    },
+  }
+}
+
 /** Font asset extensions routed to assets/fonts/ (KaTeX's woff2/woff/ttf faces). */
 const FONT_EXTENSIONS: readonly string[] = ['.woff2', '.woff', '.ttf']
 
@@ -297,8 +316,8 @@ export default defineConfig({
   // directory, and the served index resolves identically from the site root.
   base: './',
   plugins: [
-    rejectStandaloneServe(), clientDocumentTitle(), inlinePreloaderCss(), react(), destageBuiltStylesheets(),
-    preloadApplicationFonts(), emitPreviewPage(), emitPhoneBrowserScripts(),
+    rejectStandaloneServe(), clientDocumentTitle(), inlinePreloaderCss(), stripLegacyKatexFonts(), react(),
+    destageBuiltStylesheets(), preloadApplicationFonts(), emitPreviewPage(), emitPhoneBrowserScripts(),
   ],
   build: {
     // The worker bootstrap holds its page at top-level await; Vite's default

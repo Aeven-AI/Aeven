@@ -2197,4 +2197,125 @@ describe('built-in conversation node Definitions', () => {
       compaction: { summary: 'manual summary', summaryEventSeq: 20 },
     })
   })
+
+  it('tracks incremental blockVisible counts across whitespace, non-whitespace, block-end, and llm/retry', () => {
+    const matchOf = (seq: number, type: string, data: unknown) => ({
+      event: at(seq, type, data).event,
+      role: type === 'step/start' ? 'start' as const : 'update' as const,
+      location: { kind: 'session' as const },
+    }) as unknown as Parameters<typeof assistantDefinition.update>[1]
+    const ctxOf = (state: ReturnType<typeof assistantDefinition.start>) => ({
+      key: 'assistant-step:1:1',
+      kind: 'assistant-step',
+      id: '1:1',
+      matches: [],
+      start: undefined,
+      state,
+      current: new Map(),
+    }) as unknown as Parameters<typeof assistantDefinition.update>[0]
+    const reader = { previous: () => undefined }
+
+    let state = assistantDefinition.start(
+      ctxOf(undefined as never),
+      matchOf(1, 'step/start', { turn: 1, step: 1 }) as unknown as Parameters<typeof assistantDefinition.start>[1],
+      reader,
+    )
+    expect(state.visibleBlocks).toBe(0)
+
+    const apply = (seq: number, type: string, data: unknown) => {
+      state = assistantDefinition.update(ctxOf(state), matchOf(seq, type, data))
+      return state
+    }
+
+    expect(apply(2, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '  ' },
+    }).visibleBlocks).toBe(0)
+    expect(apply(3, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '\n\t' },
+    }).visibleBlocks).toBe(0)
+    expect(apply(4, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 1, text: '   ' },
+    }).visibleBlocks).toBe(0)
+    expect(state.firstVisibleSeq).toBeUndefined()
+
+    expect(apply(5, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'hello' },
+    }).visibleBlocks).toBe(1)
+    expect(state.firstVisibleSeq).toBe(5)
+
+    expect(apply(6, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: ' world' },
+    }).visibleBlocks).toBe(1)
+    expect(apply(7, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '   ' },
+    }).visibleBlocks).toBe(1)
+    expect(apply(8, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 1, text: 'think' },
+    }).visibleBlocks).toBe(2)
+
+    expect(apply(9, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'block-end', index: 0, block: { type: 'text', text: '   ' } },
+    }).visibleBlocks).toBe(1)
+    expect(apply(10, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'block-end', index: 1, block: { type: 'reasoning', text: '' } },
+    }).visibleBlocks).toBe(0)
+    expect(apply(11, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'block-end', index: 0, block: { type: 'text', text: 'final' } },
+    }).visibleBlocks).toBe(1)
+
+    expect(apply(12, 'llm/retry', {
+      retryId: 'retry-vis', turn: 1, step: 1, provider: 'fake', mode: 'normal',
+      policyKey: 'fake-normal', retry: 1, maxRetries: 2, delayMs: 10,
+      failure: { code: 'TRANSPORT', message: 'temporary' },
+    })).toMatchObject({ visibleBlocks: 0, blockVisible: [], firstVisibleSeq: undefined, hidden: true })
+
+    expect(apply(13, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '   ' },
+    }).visibleBlocks).toBe(0)
+    expect(apply(14, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'after retry' },
+    })).toMatchObject({ visibleBlocks: 1, firstVisibleSeq: 14, hidden: false })
+
+    // End-to-end view projection reflects the same visibility transitions.
+    const live = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'assistant/chunk', {
+        turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '  ' },
+      }),
+      at(4, 'assistant/chunk', {
+        turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 1, text: '\n' },
+      }),
+    ])
+    expect(node(snapshot(live), 'assistant-step')).toBeUndefined()
+
+    live.append(at(5, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'answer' },
+    }))
+    live.flush()
+    expect(node(snapshot(live), 'assistant-step')).toMatchObject({
+      anchorSeq: 5,
+      visibility: 'visible',
+    })
+
+    live.append(at(6, 'llm/retry', {
+      retryId: 'retry-live', turn: 1, step: 1, provider: 'fake', mode: 'normal',
+      policyKey: 'fake-normal', retry: 1, maxRetries: 2, delayMs: 10,
+      failure: { code: 'TRANSPORT', message: 'temporary' },
+    }))
+    live.append(at(7, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '  ' },
+    }))
+    live.flush()
+    expect(node(snapshot(live), 'assistant-step')?.visibility).toBe('hidden')
+
+    live.append(at(8, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'recovered' },
+    }))
+    live.flush()
+    expect(node(snapshot(live), 'assistant-step')).toMatchObject({
+      anchorSeq: 8,
+      visibility: 'visible',
+    })
+  })
 })

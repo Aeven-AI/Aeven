@@ -4,11 +4,20 @@
  * replaces a Session's documents whole, and forgets a removed Session.
  */
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { createToolResultMessage, ToolCallId } from '@aeven/llm'
+import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
+import ArtifactsService, { type Config } from '@aeven/host-artifacts'
 import { matchExpression, readableText, SearchIndex, type SearchDocument } from '../src/search.ts'
 
 const indexes: SearchIndex[] = []
-afterEach(async () => { await Promise.all(indexes.splice(0).map(index => index.close())) })
+const contexts: Context[] = []
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const ctx of contexts.splice(0)) ctx.registry.delete(ArtifactsService)
+  await Promise.all(indexes.splice(0).map(index => index.close()))
+})
 
 function open(): SearchIndex {
   const index = new SearchIndex(':memory:')
@@ -109,5 +118,99 @@ describe('SearchIndex', () => {
     await index.keepText('k2', 'second')
     expect(await index.text('k1')).toBe('')
     expect(await index.text('k2')).toBe('second')
+  })
+
+  it('returns artifactsOf rows in rowid order across multiple sessions, with empty arrays for sessions without hits', async () => {
+    const index = open()
+    await index.replace('s1', 'r1', [
+      doc('s1-first', { session: 's1' }),
+      doc('s1-second', { session: 's1' }),
+      doc('s1-third', { session: 's1', project: 'proj-1' }),
+    ])
+    await index.replace('s2', 'r1', [
+      doc('s2-first', { session: 's2', owner: 'owner-2' }),
+      doc('s2-second', { session: 's2', owner: 'owner-2' }),
+    ])
+    await index.replace('s3', 'r1', [])
+
+    const found = await index.artifactsOf(['s2', 'missing', 's1', 's3'])
+    expect([...found.keys()]).toEqual(['s2', 'missing', 's1', 's3'])
+    expect(found.get('s1')).toEqual([
+      { artifact: 's1-first', owner: 'owner-1', project: undefined },
+      { artifact: 's1-second', owner: 'owner-1', project: undefined },
+      { artifact: 's1-third', owner: 'owner-1', project: 'proj-1' },
+    ])
+    expect(found.get('s2')).toEqual([
+      { artifact: 's2-first', owner: 'owner-2', project: undefined },
+      { artifact: 's2-second', owner: 'owner-2', project: undefined },
+    ])
+    expect(found.get('s3')).toEqual([])
+    expect(found.get('missing')).toEqual([])
+    expect(await index.artifactsOf([])).toEqual(new Map())
+  })
+})
+
+describe('ArtifactsService.search', () => {
+  it('skips SearchIndex.artifactsOf when searchLimit is already met by direct hits', async () => {
+    const makeSession = async (id: string, createdAt: number, paths: readonly string[]) => {
+      const storeCtx = new Context()
+      await storeCtx.plugin(SessionStore)
+      const session = storeCtx.sessions.create(SessionId(id))
+      session.append('turn/start', { turn: 1 })
+      for (const [index, path] of paths.entries()) {
+        const callId = ToolCallId(`${id}-call-${String(index)}`)
+        session.append('tool/call', { turn: 1, step: 1, callId, name: 'write', arguments: JSON.stringify({ file_path: path, content: 'notes' }) })
+        session.append('tool/result', {
+          turn: 1,
+          step: 1,
+          message: createToolResultMessage({ callId, content: [{ type: 'text', text: `Created file ${path}` }], isError: false }),
+        }, { surfaceOp: 'append' })
+      }
+      return { header: { ...session.header, createdAt, owner: 'owner-1' }, events: session.snapshotEvents() }
+    }
+
+    const s1 = await makeSession('s1', 2000, ['/work/alpha-one.md', '/work/alpha-two.md'])
+    const sConv = await makeSession('s-conv', 1000, ['/work/companion.md'])
+    const stored = [s1, sConv]
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('sessionPersistence', {
+      listSnapshots: async () => stored.map(entry => ({ header: entry.header, revision: `r${String(entry.events.length)}` })),
+      inspect: async (id: string) => {
+        const entry = stored.find(item => item.header.id === id)!
+        return { meta: entry.header, inheritedEventCount: SessionLogOffset(0), events: entry.events }
+      },
+    })
+    ctx.provide('identityUsers', {
+      enforcing: true,
+      mayReach: () => true,
+      actingUser: () => ({ id: 'owner-1' }),
+    })
+    ctx.provide('sessionQuery', {
+      searchSessions: async () => ({ items: [{ header: sConv.header }] }),
+    })
+    await ctx.plugin(ArtifactsService, ArtifactsService.Config({ searchLimit: 2 } as Config))
+    const service = ctx.get('artifacts') as ArtifactsService
+
+    // Prime the search index until both sessions are indexed.
+    await vi.waitFor(async () => {
+      const primed = await service.search({ query: 'alpha' }, new AbortController().signal)
+      expect(primed.complete).toBe(true)
+      expect(primed.ids).toHaveLength(2)
+    })
+
+    const artifactsOfSpy = vi.spyOn(SearchIndex.prototype, 'artifactsOf')
+
+    // Direct hits already fill searchLimit (2), so artifactsOf must not be called for conversation matches.
+    const full = await service.search({ query: 'alpha' }, new AbortController().signal)
+    expect(full.ids).toHaveLength(2)
+    expect(artifactsOfSpy).not.toHaveBeenCalled()
+
+    // When direct hits are below searchLimit (1 < 2), artifactsOf is called to append conversation hits.
+    const partial = await service.search({ query: 'alpha one' }, new AbortController().signal)
+    expect(partial.ids).toHaveLength(2)
+    expect(artifactsOfSpy).toHaveBeenCalledTimes(1)
+    expect(artifactsOfSpy).toHaveBeenCalledWith(['s-conv'])
   })
 })

@@ -1071,40 +1071,60 @@ export const ChatView = memo(function ChatView({
     // those up instead of re-running the whole effect per commit; the rows
     // already standing at mount are noted here, because they are what a
     // first-paint mark resolves against.
-    const observeRows = (root: ParentNode): void => {
+    const flow = columnRef.current ?? local
+    const observeRows = (root: ParentNode): boolean => {
+      let found = false
       for (const row of root.querySelectorAll<HTMLElement>('[data-chat-turn]')) {
+        found = true
         noteTurn(Number(row.dataset.chatTurn))
         observer.observe(row)
       }
+      return found
     }
-    observeRows(local)
+    observeRows(flow)
     const rows = new MutationObserver((records) => {
+      let changed = false
       for (const record of records) {
         for (const node of record.addedNodes) {
           if (!(node instanceof HTMLElement)) continue
           if (node.dataset.chatTurn !== undefined) {
+            changed = true
             noteTurn(Number(node.dataset.chatTurn))
             observer.observe(node)
-          } else {
-            for (const row of node.querySelectorAll<HTMLElement>('[data-chat-turn]')) {
-              noteTurn(Number(row.dataset.chatTurn))
-            }
-            observeRows(node)
+          } else if (observeRows(node)) {
+            changed = true
           }
         }
-        if (record.type === 'attributes' && record.target instanceof HTMLElement) {
-          noteTurn(Number(record.target.dataset.chatTurn))
-          observer.observe(record.target)
+        if (!changed) {
+          for (const node of record.removedNodes) {
+            if (!(node instanceof HTMLElement)) continue
+            if (node.dataset.chatTurn !== undefined || node.querySelector('[data-chat-turn]') !== null) {
+              changed = true
+              break
+            }
+          }
         }
       }
       // A turn that appeared at the floor is the one being read, and the band
       // reports nothing for it: the mark is resolved here instead.
-      publishMark()
+      if (changed) publishMark()
     })
-    rows.observe(local, {
-      childList: true,
-      subtree: true,
+    rows.observe(flow, { childList: true })
+    const turnAttributes = new MutationObserver((records) => {
+      let changed = false
+      for (const record of records) {
+        if (record.type === 'attributes' && record.target instanceof HTMLElement) {
+          changed = true
+          noteTurn(Number(record.target.dataset.chatTurn))
+          observer.observe(record.target)
+        }
+      }
+      if (changed) publishMark()
+    })
+    turnAttributes.observe(flow, {
+      attributes: true,
       attributeFilter: ['data-chat-turn'],
+      subtree: true,
     })
     // The band stays silent while nothing crosses it, so a reader who scrolls
     // onto or off the floor is still inside the crossing they arrived with.
@@ -1120,6 +1140,7 @@ export const ChatView = memo(function ChatView({
       target.removeEventListener('scroll', publishMark)
       target.removeEventListener('scrollend', publishMark)
       rows.disconnect()
+      turnAttributes.disconnect()
       observer.disconnect()
       publishMarkRef.current = () => {}
     }

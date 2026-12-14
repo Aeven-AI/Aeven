@@ -1,5 +1,6 @@
 /** MemOS-backed {@link MemoryProvider}: namespaces, per-session capture ordering, and MemOS session lifecycle. */
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, rmSync } from 'node:fs'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { brandString } from '@aeven/brand'
 import { isShippedProcedureId, LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, memoryOriginLabel, mergeRankedHits, type ShippedProcedure } from '@aeven/memory'
@@ -32,7 +33,7 @@ import type { MemoryCore } from '@deepseek-ai/memos-local-plugin/agent-contract/
 import type { ResolvedHome } from '@deepseek-ai/memos-local-plugin/core/config/paths.js'
 import type { OwnerCores } from './cores.ts'
 import { abortReason, MemoryDeadlineError, withDeadline } from './deadline.ts'
-import { messageSentences, procedureMatch, queryClauses, taskWords, withoutExactIdentifiers } from './query.ts'
+import { messageSentences, procedureMatchWords, queryClauses, taskWords, withoutExactIdentifiers } from './query.ts'
 import { isLogMemory, LOG_TAG, parseRelevance, RELEVANCE_PROMPT, relevanceInput, type CandidateKind, type FilterCandidate, type RelevanceJudgment } from './filter.ts'
 import type { LlmRouteContext } from './host-llm.ts'
 import { recordedDates } from './dates.ts'
@@ -213,7 +214,7 @@ const PROCEDURE_HEADER = new RegExp(String.raw`^${LEARNED_PROCEDURE_PREFIX} ([\w
 /** Procedure names a word may appear in before it no longer tells procedures apart. */
 const PROCEDURE_COMMON_NAMES = 3
 
-/** Lowest {@link procedureMatch} score offered: one word of the name, or two of the description. */
+/** Lowest {@link procedureMatchWords} score offered: one word of the name, or two of the description. */
 const PROCEDURE_MATCH_MIN = 2
 
 /** Person traces one page of a profile read lists. */
@@ -472,16 +473,22 @@ export class MemosMemory implements MemoryProvider {
   }
 
   /** Save the owner's listing for the next start; a failed write only costs that start a waiting listing. */
-  private savePersonFacts(owner: string, facts: readonly PersonFact[]): void {
+  private async savePersonFacts(owner: string, facts: readonly PersonFact[], epoch: number): Promise<void> {
     const file = this.options.personFactsFile?.(owner)
     if (file === undefined) return
-    const temporary = `${file}.${String(process.pid)}.tmp`
+    const temporary = `${file}.${String(process.pid)}.${String(epoch)}.tmp`
     try {
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
-      writeFileSync(temporary, JSON.stringify({ version: 1, facts }), { mode: 0o600 })
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      if ((this.factsEpochs.get(owner) ?? 0) !== epoch) return
+      await writeFile(temporary, JSON.stringify({ version: 1, facts }), { mode: 0o600 })
+      if ((this.factsEpochs.get(owner) ?? 0) !== epoch) {
+        await rm(temporary, { force: true }).catch(() => undefined)
+        return
+      }
+      // Atomic publish with no await between the epoch check and rename so dropPersonFacts cannot interleave.
       renameSync(temporary, file)
     } catch (error) {
-      rmSync(temporary, { force: true })
+      await rm(temporary, { force: true }).catch(() => undefined)
       this.options.warn(`saving the person-memory listing failed: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
@@ -515,7 +522,7 @@ export class MemosMemory implements MemoryProvider {
     // An edit or forget during the listing may not be in it; the next read lists again.
     if ((this.factsEpochs.get(owner) ?? 0) !== epoch) return facts
     this.personFacts.set(owner, { at: Date.now(), facts })
-    this.savePersonFacts(owner, facts)
+    await this.savePersonFacts(owner, facts, epoch)
     return facts
   }
 
@@ -786,7 +793,7 @@ export class MemosMemory implements MemoryProvider {
   private procedureHits(request: MemoryRecallRequest, hits: readonly MemoryHit[], scanned: ProcedureScan): MemoryHit[] {
     const seen = new Set<string>(hits.map(hit => hit.id))
     const { entries, similarity } = scanned
-    const asked = `${request.context ?? ''}\n${request.request ?? request.query}`
+    const askedWords = taskWords(`${request.context ?? ''}\n${request.request ?? request.query}`)
     // A word in many names, such as the product most of the owner's procedures concern, tells none of them apart.
     const named = new Map<string, number>()
     for (const { name } of entries) for (const word of taskWords(name)) named.set(word, (named.get(word) ?? 0) + 1)
@@ -798,7 +805,7 @@ export class MemosMemory implements MemoryProvider {
     const ranked = entries
       .map((entry) => {
         const close = similarity?.get(entry.id) ?? 0
-        return { entry, close: close >= floor ? close : 0, words: procedureMatch(asked, entry.name, entry.description, common) }
+        return { entry, close: close >= floor ? close : 0, words: procedureMatchWords(askedWords, entry.name, entry.description, common) }
       })
       .filter(({ entry, close, words }) => (close > 0 || words >= PROCEDURE_MATCH_MIN) && !seen.has(entry.id))
       // A shipped procedure has no recorded time, so among equals the owner's newest procedures come first.

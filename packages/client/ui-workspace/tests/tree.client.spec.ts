@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type {
   SessionListState, SessionSearchResultItem, SessionSummary,
 } from '@aeven/api-session-controller/client'
@@ -627,6 +627,33 @@ describe('createWorkspaceViewStore', () => {
     expect(snapshot.groupExpansion).toEqual({ '': true, alpha: true })
     expect(snapshot.sessionOrderByAccount).toEqual({ alpha: ['alpha-session'] })
     expect(snapshot.sessionUpdatedAtByAccount).toEqual({ alpha: { 'alpha-session': 2 } })
+  })
+
+  it('batches syncSessionOrderAccounts across multiple workspaces into one notification', () => {
+    const store = createWorkspaceViewStore().create()
+    const listener = vi.fn()
+    const unsubscribe = store.subscribe(listener)
+
+    store.actions.syncSessionOrderAccounts([
+      { accountKey: 'alpha', order: ['a2', 'a1'], updatedAt: { a1: 1, a2: 2 } },
+      { accountKey: 'beta', order: ['b1'], updatedAt: { b1: 10 } },
+      { accountKey: 'gamma', order: ['g3', 'g2', 'g1'], updatedAt: { g1: 5, g2: 6, g3: 7 } },
+    ])
+    unsubscribe()
+
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(store.getSnapshot()).toMatchObject({
+      sessionOrderByAccount: {
+        alpha: ['a2', 'a1'],
+        beta: ['b1'],
+        gamma: ['g3', 'g2', 'g1'],
+      },
+      sessionUpdatedAtByAccount: {
+        alpha: { a1: 1, a2: 2 },
+        beta: { b1: 10 },
+        gamma: { g1: 5, g2: 6, g3: 7 },
+      },
+    })
   })
 })
 

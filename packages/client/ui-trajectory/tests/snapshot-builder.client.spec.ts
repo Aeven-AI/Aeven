@@ -298,4 +298,114 @@ describe('TrajectorySnapshotBuilder', () => {
     expect(builder.apply({ upserts: [middle] }).requests.map(request => request.startSeq))
       .toEqual([1, 3, 5])
   })
+
+  it('reuses snapshot collections on streaming partial updates and rebuilds on request or structural changes', () => {
+    const builder = new TrajectorySnapshotBuilder()
+    const prompt = {
+      config: { provider: 'test', model: 'test' },
+      system: 'system',
+      tools: [{ name: 'read', description: 'Read', parameters: { type: 'object' } }],
+    }
+    const runningRequest: Extract<RequestView, { purpose: 'assistant' }> = {
+      ...assistantRequest(3, 1),
+      completedAt: null,
+      status: 'running',
+    }
+    const initial = builder.replace({
+      nodes: [
+        contribution('header:1', 1, {
+          kind: 'request-header',
+          header: {
+            seq: 1,
+            time: 1,
+            prompt,
+            change: { seq: 1, time: 1, kind: 'initial' },
+            location: { kind: 'session' },
+          },
+        }),
+        contribution('user:2', 2, {
+          kind: 'node',
+          node: {
+            kind: 'user',
+            seq: 2,
+            time: 2,
+            source: undefined,
+            content: [{ type: 'text', text: 'hi' }],
+          },
+        }),
+        contribution('tool:4', 4, {
+          kind: 'tool',
+          root: {
+            callId: 'call-read',
+            name: 'read',
+            argsRaw: '{}',
+            turn: 1,
+            step: 1,
+            time: 4,
+            subCalls: [],
+          },
+        }),
+        contribution('assistant:1', 3, {
+          kind: 'assistant',
+          partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: 'hel' }] },
+          request: runningRequest,
+        }),
+      ],
+    })
+
+    const nextPartial = { turn: 1, step: 1, blocks: [{ kind: 'text' as const, text: 'hello' }] }
+    const streamed = builder.apply({
+      upserts: [
+        contribution('assistant:1', 3, {
+          kind: 'assistant',
+          partial: nextPartial,
+          request: { ...runningRequest },
+        }),
+      ],
+    })
+
+    expect(streamed.partial).toBe(nextPartial)
+    expect(streamed.requests).toBe(initial.requests)
+    expect(streamed.eventNodes).toBe(initial.eventNodes)
+    expect(streamed.eventLocations).toBe(initial.eventLocations)
+    expect(streamed.callSchemas).toBe(initial.callSchemas)
+    expect(streamed.runningCalls).toBe(initial.runningCalls)
+
+    const withUsage = builder.apply({
+      upserts: [
+        contribution('assistant:1', 3, {
+          kind: 'assistant',
+          partial: { turn: 1, step: 1, blocks: [{ kind: 'text', text: 'hello!' }] },
+          request: { ...runningRequest, usage: { inputTokens: 12, outputTokens: 4 } },
+        }),
+      ],
+    })
+    expect(withUsage.requests).not.toBe(streamed.requests)
+    expect(withUsage.requests[0]).toMatchObject({ usage: { inputTokens: 12, outputTokens: 4 } })
+
+    const withStatus = builder.apply({
+      upserts: [
+        contribution('assistant:1', 3, {
+          kind: 'assistant',
+          partial: null,
+          request: { ...runningRequest, status: 'error', error: 'aborted' },
+        }),
+      ],
+    })
+    expect(withStatus.requests).not.toBe(withUsage.requests)
+    expect(withStatus.partial).toBeNull()
+    expect(withStatus.requests[0]).toMatchObject({ status: 'error', error: 'aborted' })
+
+    const afterInsert = builder.apply({
+      upserts: [
+        contribution('assistant:2', 5, {
+          kind: 'assistant',
+          partial: null,
+          request: assistantRequest(5, 2),
+        }),
+      ],
+    })
+    expect(afterInsert.requests).not.toBe(withStatus.requests)
+    expect(afterInsert.requests.map(request => request.startSeq)).toEqual([3, 5])
+  })
 })

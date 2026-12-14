@@ -380,6 +380,46 @@ describe('child outlets and the renderSlot binding', () => {
     expect(view.container.textContent).toBe('alive')
     expect(view.container.querySelector('[data-slot-error]')).not.toBeNull()
   })
+
+  it('reuses cached slot subscriptions across RootOutlet and SlotOutlet re-renders without resubscribing', () => {
+    const h = makeHost()
+    h.declare('k.single', SINGLE_ROOT)
+    h.add('k.single', { component: ({ tick }: { tick?: number }) => <b>{tick}</b> })
+
+    const subscribed: string[] = []
+    const unsubscribed: string[] = []
+    const originalSubscribe = h.host.subscribe.bind(h.host)
+    vi.spyOn(h.host, 'subscribe').mockImplementation((key, fn) => {
+      subscribed.push(key)
+      const off = originalSubscribe(key, fn)
+      return () => {
+        unsubscribed.push(key)
+        off()
+      }
+    })
+
+    h.add('root', {
+      component: ({ renderSlot, tick }: { renderSlot: RenderSlotFn; tick?: number }) => (
+        <>{renderSlot('k.single', { tick })}</>
+      ),
+      children: { 'k.single': SINGLE_ROOT },
+    })
+    const renderer = createSlotRenderer()
+    const view = render(<>{renderer.renderRoot(h.host, { tick: 0 })}</>)
+    expect(view.container.textContent).toBe('0')
+    expect([...subscribed].sort()).toEqual(['k.single', 'root'])
+    expect(unsubscribed).toEqual([])
+
+    view.rerender(<>{renderer.renderRoot(h.host, { tick: 1 })}</>)
+    view.rerender(<>{renderer.renderRoot(h.host, { tick: 2 })}</>)
+    act(() => { h.add('root', { component: () => null }) })
+    expect(view.container.textContent).toBe('2')
+    expect([...subscribed].sort()).toEqual(['k.single', 'root'])
+    expect(unsubscribed).toEqual([])
+
+    view.unmount()
+    expect([...unsubscribed].sort()).toEqual(['k.single', 'root'])
+  })
 })
 
 describe('chain outlets and the renderSlotChain binding', () => {

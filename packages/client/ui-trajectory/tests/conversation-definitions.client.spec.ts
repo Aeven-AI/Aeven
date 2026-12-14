@@ -574,4 +574,92 @@ describe('Trajectory conversation Definitions', () => {
       { kind: 'steering', seq: 16 },
     ])
   })
+
+  it('tracks incremental blockVisible counts across whitespace, non-whitespace, block-end, and llm/retry', () => {
+    const assistantDef = DEFINITIONS.find(definition => definition.kind === 'trajectory-assistant-step')
+    if (assistantDef === undefined) throw new Error('trajectory-assistant-step definition was not registered')
+
+    interface TrackedAssistantState {
+      readonly visibleBlocks: number
+      readonly blockVisible: readonly (boolean | undefined)[]
+      readonly firstVisibleSeq: number | undefined
+    }
+
+    const matchOf = (seq: number, type: string, data: unknown) => ({
+      event: at(seq, type, data).event,
+      role: type === 'step/start' ? 'start' as const : 'update' as const,
+      location: { kind: 'session' as const },
+    }) as unknown as Parameters<typeof assistantDef.update>[1]
+    const ctxOf = (state: unknown) => ({
+      key: 'trajectory-assistant-step:1:1',
+      kind: 'trajectory-assistant-step',
+      id: '1:1',
+      matches: [],
+      start: undefined,
+      state,
+      current: new Map(),
+    }) as unknown as Parameters<typeof assistantDef.update>[0]
+    const reader = { previous: () => undefined }
+
+    let state = assistantDef.start(
+      ctxOf(undefined),
+      matchOf(1, 'step/start', { turn: 1, step: 1 }) as unknown as Parameters<typeof assistantDef.start>[1],
+      reader,
+    ) as TrackedAssistantState
+    expect(state.visibleBlocks).toBe(0)
+
+    const apply = (seq: number, type: string, data: unknown): TrackedAssistantState => {
+      state = assistantDef.update(ctxOf(state), matchOf(seq, type, data)) as TrackedAssistantState
+      return state
+    }
+
+    expect(apply(2, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '  ' },
+    }).visibleBlocks).toBe(0)
+    expect(apply(3, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '\n\t' },
+    }).visibleBlocks).toBe(0)
+    expect(apply(4, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 1, text: '   ' },
+    }).visibleBlocks).toBe(0)
+    expect(state.firstVisibleSeq).toBeUndefined()
+
+    expect(apply(5, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'hello' },
+    }).visibleBlocks).toBe(1)
+    expect(state.firstVisibleSeq).toBe(5)
+
+    expect(apply(6, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: ' world' },
+    }).visibleBlocks).toBe(1)
+    expect(apply(7, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '   ' },
+    }).visibleBlocks).toBe(1)
+    expect(apply(8, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 1, text: 'think' },
+    }).visibleBlocks).toBe(2)
+
+    expect(apply(9, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'block-end', index: 0, block: { type: 'text', text: '   ' } },
+    }).visibleBlocks).toBe(1)
+    expect(apply(10, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'block-end', index: 1, block: { type: 'reasoning', text: '' } },
+    }).visibleBlocks).toBe(0)
+    expect(apply(11, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'block-end', index: 0, block: { type: 'text', text: 'final' } },
+    }).visibleBlocks).toBe(1)
+
+    expect(apply(12, 'llm/retry', {
+      retryId: 'retry-vis', turn: 1, step: 1, provider: 'test', mode: 'normal',
+      policyKey: 'test-normal', retry: 1, maxRetries: 2, delayMs: 25,
+      failure: { code: 'TRANSPORT', message: 'temporary failure' },
+    })).toMatchObject({ visibleBlocks: 0, blockVisible: [], firstVisibleSeq: undefined })
+
+    expect(apply(13, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: '   ' },
+    }).visibleBlocks).toBe(0)
+    expect(apply(14, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 0, text: 'after retry' },
+    })).toMatchObject({ visibleBlocks: 1, firstVisibleSeq: 14 })
+  })
 })

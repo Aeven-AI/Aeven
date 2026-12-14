@@ -135,9 +135,24 @@ function decode(value: unknown): unknown {
   return typeof value === 'object' && value !== null ? Buffer.from((value as { $b: string }).$b, 'base64') : value
 }
 
+/** Compare one local SQLite column value against its encoded synced counterpart without double-stringifying. */
+function sameColumnValue(localValue: unknown, remoteValue: unknown): boolean {
+  if (localValue === remoteValue) return true
+  if (Buffer.isBuffer(localValue)) {
+    if (typeof remoteValue !== 'object' || remoteValue === null) return false
+    const encoded = (remoteValue as { $b?: unknown }).$b
+    return typeof encoded === 'string' && localValue.equals(Buffer.from(encoded, 'base64'))
+  }
+  if (typeof localValue === 'object' && localValue !== null && typeof remoteValue === 'object' && remoteValue !== null) {
+    return JSON.stringify(localValue) === JSON.stringify(remoteValue)
+  }
+  return false
+}
+
 /** One account's memory mirror. */
 export class MemorySyncMirror {
   private readonly db: Database.Database
+  private readonly statements = new Map<string, Database.Statement>()
   private readonly columns = new Map<string, readonly string[]>()
   private readonly names = new Map<string, string>()
   /** Shard documents other devices changed, applied one at a time in the background. */
@@ -152,6 +167,16 @@ export class MemorySyncMirror {
   /** Opaque read of {@link closed}: control flow cannot narrow it across awaits. */
   private isClosed(): boolean {
     return this.closed
+  }
+
+  /** Return a cached prepared statement for `sql`, preparing it once per mirror. */
+  private stmt(sql: string): Database.Statement {
+    let statement = this.statements.get(sql)
+    if (statement === undefined) {
+      statement = this.db.prepare(sql)
+      this.statements.set(sql, statement)
+    }
+    return statement
   }
 
   /**
@@ -239,7 +264,12 @@ export class MemorySyncMirror {
         if (!this.columns.has(table)) continue
         for (const { pk } of this.db.prepare(sql).all({ sid }) as Array<{ pk: string }>) {
           const shard = shardOf(table, String((JSON.parse(pk) as unknown[])[0]))
-          byShard.set(shard, [...byShard.get(shard) ?? [], { tbl: table, pk }])
+          let bucket = byShard.get(shard)
+          if (bucket === undefined) {
+            bucket = []
+            byShard.set(shard, bucket)
+          }
+          bucket.push({ tbl: table, pk })
         }
       }
     }
@@ -316,7 +346,7 @@ export class MemorySyncMirror {
   private readRow(table: string, keyValues: readonly unknown[]): Record<string, unknown> | undefined {
     const spec = specOf(table)
     const where = spec.key.map(column => `${column} = ?`).join(' AND ')
-    return this.db.prepare(`SELECT * FROM ${table} WHERE ${where}`).get(...keyValues) as Record<string, unknown> | undefined
+    return this.stmt(`SELECT * FROM ${table} WHERE ${where}`).get(...keyValues) as Record<string, unknown> | undefined
   }
 
   /**
@@ -330,18 +360,23 @@ export class MemorySyncMirror {
     if (this.sync.status(this.owner).pending > this.tuning.outboxLimit) return
     this.draining = true
     try {
-      const changes = this.db.prepare('SELECT seq, tbl, pk, op FROM sync_changes ORDER BY seq LIMIT ?').all(this.tuning.drainBatch) as Change[]
+      const changes = this.stmt('SELECT seq, tbl, pk, op FROM sync_changes ORDER BY seq LIMIT ?').all(this.tuning.drainBatch) as Change[]
       if (changes.length === 0) return
       const byShard = new Map<string, Change[]>()
       for (const change of changes) {
         if (!this.columns.has(change.tbl)) continue
         const keyValues = JSON.parse(change.pk) as unknown[]
         const shard = shardOf(change.tbl, String(keyValues[0]))
-        byShard.set(shard, [...byShard.get(shard) ?? [], change])
+        let bucket = byShard.get(shard)
+        if (bucket === undefined) {
+          bucket = []
+          byShard.set(shard, bucket)
+        }
+        bucket.push(change)
       }
       for (const [shard, shardChanges] of byShard) await this.publish(shard, shardChanges)
       if (this.isClosed()) return
-      this.db.prepare('DELETE FROM sync_changes WHERE seq <= ?').run(changes.at(-1)?.seq ?? 0)
+      this.stmt('DELETE FROM sync_changes WHERE seq <= ?').run(changes.at(-1)?.seq ?? 0)
     } catch (error) {
       this.warn(`memory sync: publishing changes failed: ${String(error)}`)
     } finally {
@@ -427,7 +462,7 @@ export class MemorySyncMirror {
         this.applied(table)
       }
       if (version !== undefined) {
-        this.db.prepare('INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
+        this.stmt('INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
           .run(`applied:${id}`, this.appliedStamp(name, version))
       }
     } catch (error) {
@@ -440,27 +475,26 @@ export class MemorySyncMirror {
   private apply(table: string, columns: readonly string[], rows: YMap<SyncedRow>, forgotten: YMap<boolean>): void {
     const spec = specOf(table)
     const where = spec.key.map(column => `${column} = ?`).join(' AND ')
+    const deleteRow = this.stmt(`DELETE FROM ${table} WHERE ${where}`)
     this.db.transaction(() => {
-      this.db.prepare('INSERT INTO sync_applying (marker) VALUES (1)').run()
+      this.stmt('INSERT INTO sync_applying (marker) VALUES (1)').run()
       for (const key of forgotten.keys()) {
-        this.db.prepare(`DELETE FROM ${table} WHERE ${where}`).run(...JSON.parse(key) as unknown[])
+        deleteRow.run(...JSON.parse(key) as unknown[])
       }
       for (const [key, row] of rows) {
         if (forgotten.get(key) === true) continue
         const keepLocalVectors = row.$model !== this.model
         const present = columns.filter(column => column in row && !(keepLocalVectors && spec.vectors.includes(column)))
         const local = this.readRow(table, JSON.parse(key) as unknown[])
-        const same = (column: string): boolean =>
-          JSON.stringify(encode({ [column]: local?.[column] }, this.model)[column]) === JSON.stringify(row[column])
-        if (local !== undefined && present.every(same)) continue
+        if (local !== undefined && present.every(column => sameColumnValue(local[column], row[column]))) continue
         if (this.yieldsToRival(table, spec, key, row)) continue
         const updates = present.filter(column => !spec.key.includes(column)).map(column => `${column} = excluded.${column}`)
-        this.db.prepare(
+        this.stmt(
           `INSERT INTO ${table} (${present.join(', ')}) VALUES (${present.map(() => '?').join(', ')})
            ON CONFLICT (${spec.key.join(', ')}) DO ${updates.length === 0 ? 'NOTHING' : `UPDATE SET ${updates.join(', ')}`}`,
         ).run(...present.map(column => decode(row[column])))
       }
-      this.db.prepare('DELETE FROM sync_applying').run()
+      this.stmt('DELETE FROM sync_applying').run()
     })()
   }
 
@@ -474,14 +508,14 @@ export class MemorySyncMirror {
   private yieldsToRival(table: string, spec: TableSpec, key: string, row: SyncedRow): boolean {
     if (spec.unique === undefined || !spec.unique.every(column => column in row)) return false
     const keyValues = JSON.parse(key) as unknown[]
-    const rival = this.db.prepare(
+    const rival = this.stmt(
       `SELECT ${spec.key.join(', ')} FROM ${table} WHERE ${spec.unique.map(column => `${column} = ?`).join(' AND ')}
        AND NOT (${spec.key.map(column => `${column} = ?`).join(' AND ')})`,
     ).get(...spec.unique.map(column => decode(row[column])), ...keyValues) as Record<string, unknown> | undefined
     if (rival === undefined) return false
     const rivalValues = spec.key.map(column => rival[column])
     if (JSON.stringify(rivalValues) < key) return true
-    this.db.prepare(`DELETE FROM ${table} WHERE ${spec.key.map(column => `${column} = ?`).join(' AND ')}`).run(...rivalValues)
+    this.stmt(`DELETE FROM ${table} WHERE ${spec.key.map(column => `${column} = ?`).join(' AND ')}`).run(...rivalValues)
     return false
   }
 
@@ -491,6 +525,7 @@ export class MemorySyncMirror {
     if (this.timer !== undefined) clearInterval(this.timer)
     this.queued.clear()
     await this.applying
+    this.statements.clear()
     this.db.close()
   }
 }

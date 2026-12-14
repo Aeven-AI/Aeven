@@ -19,6 +19,16 @@ export interface PublishedFile {
   readonly tag: string
 }
 
+/** Metadata of one file of a published copy, without its bytes. */
+export interface PublishedFileInfo {
+  /** Absolute path to the file on disk. */
+  readonly path: string
+  /** File size in bytes. */
+  readonly size: number
+  /** Changes whenever the file's bytes do. */
+  readonly tag: string
+}
+
 /** The published copies under one directory. */
 export class PublishedCopies {
   /** @param dir - absolute path of the directory that holds every site's copies. */
@@ -71,13 +81,13 @@ export class PublishedCopies {
   }
 
   /**
-   * Read one file of a site's published copy.
+   * Stat one file of a site's published copy without reading its bytes.
    * @param name - the site's name.
    * @param segments - the file's path inside the copy, as path segments without `.` or `..`.
    * @param maxBytes - inclusive byte cap; a larger file reads as absent.
-   * @returns the file, `directory` for a folder, or undefined for a path the copy does not hold.
+   * @returns the file's metadata, `directory` for a folder, or undefined for a path the copy does not hold.
    */
-  async read(name: string, segments: readonly string[], maxBytes: number): Promise<PublishedFile | 'directory' | undefined> {
+  async stat(name: string, segments: readonly string[], maxBytes: number): Promise<PublishedFileInfo | 'directory' | undefined> {
     const path = join(this.dir, name, CURRENT, ...segments)
     let info
     try {
@@ -89,6 +99,19 @@ export class PublishedCopies {
     }
     if (info.isDirectory()) return 'directory'
     if (!info.isFile() || info.size > maxBytes) return undefined
-    return { bytes: await readFile(path), tag: `${String(info.mtimeMs)}:${String(info.size)}` }
+    return { path, size: info.size, tag: `${String(info.mtimeMs)}:${String(info.size)}` }
+  }
+
+  /**
+   * Read one file of a site's published copy.
+   * @param name - the site's name.
+   * @param segments - the file's path inside the copy, as path segments without `.` or `..`.
+   * @param maxBytes - inclusive byte cap; a larger file reads as absent.
+   * @returns the file, `directory` for a folder, or undefined for a path the copy does not hold.
+   */
+  async read(name: string, segments: readonly string[], maxBytes: number): Promise<PublishedFile | 'directory' | undefined> {
+    const info = await this.stat(name, segments, maxBytes)
+    if (info === undefined || info === 'directory') return info
+    return { bytes: await readFile(info.path), tag: info.tag }
   }
 }
