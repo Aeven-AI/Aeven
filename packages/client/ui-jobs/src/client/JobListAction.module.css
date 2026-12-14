@@ -29,6 +29,14 @@
   cursor: pointer;
 }
 
+/* At the small breakpoint the pill grows with the band's 40px controls. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .trigger {
+    height: 40px;
+    border-radius: 30px;
+  }
+}
+
 .trigger:hover,
 .trigger[aria-expanded="true"] {
   color: var(--dsw-alias-label-primary);

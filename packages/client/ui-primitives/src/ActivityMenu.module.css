@@ -29,6 +29,14 @@
   cursor: pointer;
 }
 
+/* At the small breakpoint the pill grows with the band's 40px controls. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .trigger {
+    height: 40px;
+    border-radius: 30px;
+  }
+}
+
 .trigger:hover,
 .trigger[aria-expanded="true"] {
   color: var(--dsw-alias-label-primary);
@@ -59,14 +67,11 @@
 }
 
 /* ModelSelect .menu, opening below the header trigger instead of above the
-   composer one. */
+   composer one. Body-portaled and placed by `useAnchoredPosition`, which keeps
+   it inside the viewport. */
 .menu {
-  position: absolute;
-  left: 0;
-  /* The viewport fit shifts it back inside the window. */
-  translate: var(--activity-shift, 0px) 0;
-  top: calc(100% + 8px);
-  z-index: 20;
+  position: fixed;
+  z-index: 100;
   display: flex;
   flex-direction: column;
   /* One steady width (ModelSelect's 420px ceiling), so unfolding a job

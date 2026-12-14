@@ -1,6 +1,6 @@
 /** Strict per-session header/body content inserted into the resident conversation layout. */
 
-import { memo, useEffect } from 'react'
+import { memo, useEffect, useState, type ReactNode } from 'react'
 import type {
   ConversationSessionHeaderSlotProps, ConversationSessionSlotProps,
 } from '../contract/slots.ts'
@@ -80,13 +80,61 @@ export function ConversationSessionHeader({
           onShare={() => { shareChat?.open(title) }}
           t={t}
         />
-        {renderSlot(
-          'conversation.session.header.lineage',
-          { lineageSessionId: sessionId, displayTitle: title },
-          { fallback: null },
-        )}
-        {renderSlot('conversation.session.header.actions', {})}
+        <HeaderPills>
+          {renderSlot(
+            'conversation.session.header.lineage',
+            { lineageSessionId: sessionId, displayTitle: title },
+            { fallback: null },
+          )}
+          {renderSlot('conversation.session.header.actions', {})}
+        </HeaderPills>
       </div>
+    </div>
+  )
+}
+
+/**
+ * The agent and job pills as one strip that scrolls sideways when the bar is
+ * too narrow for them, so they never run under the corner dock. Each end that
+ * has a pill scrolled past it fades, the way the Files pane's path strip does.
+ * @param props.children - the lineage and actions seats.
+ * @returns the strip.
+ */
+function HeaderPills({ children }: { readonly children: ReactNode }) {
+  const [strip, setStrip] = useState<HTMLDivElement | null>(null)
+  const [fadeLeft, setFadeLeft] = useState(false)
+  const [fadeRight, setFadeRight] = useState(false)
+
+  useEffect(() => {
+    if (strip === null) return undefined
+    const measure = (): void => {
+      setFadeLeft(strip.scrollLeft > 1)
+      setFadeRight(strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1)
+    }
+    // A pill's label grows ("1 agent" to "12 agents") without the strip
+    // resizing, so each pill is observed too, and pills that mount later join.
+    const resize = new ResizeObserver(measure)
+    const observeAll = (): void => {
+      resize.disconnect()
+      resize.observe(strip)
+      for (const pill of strip.children) resize.observe(pill)
+      measure()
+    }
+    const mutation = new MutationObserver(observeAll)
+    mutation.observe(strip, { childList: true })
+    strip.addEventListener('scroll', measure, { passive: true })
+    observeAll()
+    return () => {
+      mutation.disconnect()
+      resize.disconnect()
+      strip.removeEventListener('scroll', measure)
+    }
+  }, [strip])
+
+  const fade = fadeLeft ? (fadeRight ? 'both' : 'left') : fadeRight ? 'right' : undefined
+  return (
+    <div ref={setStrip} className={css.headerPills} data-fade={fade}>
+      {children}
     </div>
   )
 }
