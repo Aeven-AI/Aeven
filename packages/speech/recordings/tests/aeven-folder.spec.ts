@@ -1,14 +1,15 @@
 /**
  * Recording audio in the account's Aeven folder: new audio lands in its `.recordings`, audio kept under `dataRoot`
  * moves there, an upload in progress carries the suffix file sync ignores, and an account without a folder here
- * keeps its audio under `dataRoot`.
+ * keeps its audio under `dataRoot`; once sync serves the account the audio moves without a read.
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import * as Y from 'yjs'
 import Recordings, { recordingId } from '../src/index.ts'
 
 const roots: Context[] = []
@@ -99,4 +100,30 @@ it('keeps audio under the data root while no Aeven folder service runs, and move
   ctx.provide('aevenFolder', { folderOf: async () => folder } as never)
   expect(Array.from(await ctx.recordings.readAudio('user-a', saved.id, 0, 1) ?? [])).toEqual([5])
   expect(await readdir(join(folder, '.recordings'))).toEqual([`${saved.id}.webm`])
+})
+
+it('moves the audio and removes deleted recordings\' audio once sync serves the account, before any read', async () => {
+  const dataRoot = await scratch()
+  const folder = await scratch()
+  const first = new Context()
+  roots.push(first)
+  await first.plugin(Recordings, { dataRoot })
+  const kept = await first.recordings.save('user-a', recording())
+  const gone = await first.recordings.save('user-a', recording())
+  for (const saved of [kept, gone]) {
+    await first.recordings.appendAudio('user-a', saved.id, 0, new Uint8Array([1]))
+    await first.recordings.finishAudio('user-a', saved.id)
+  }
+  await first.fiber.dispose()
+  // Another device deleted `gone` while this one was away; the synced document carries its tombstone.
+  const doc = new Y.Doc()
+  doc.getMap('recordings').set(gone.id, { id: gone.id, deleted: true, changedAt: Date.now() + 1000 })
+
+  const ctx = new Context()
+  roots.push(ctx)
+  ctx.provide('aevenFolder', { folderOf: async () => folder } as never)
+  ctx.provide('sync', { status: () => ({ state: 'ready' }), openDocument: async () => ({ doc, close: () => undefined }) } as never)
+  await ctx.plugin(Recordings, { dataRoot })
+  ctx.emit('sync/status', 'user-a')
+  await vi.waitFor(async () => { expect(await readdir(join(folder, '.recordings')).catch(() => [])).toEqual([`${kept.id}.webm`]) })
 })
