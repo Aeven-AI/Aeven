@@ -386,6 +386,20 @@
       env(safe-area-inset-left, 0px);
   }
 
+  /* The macOS desktop shell draws its window controls over the page's top-left,
+     on the 8px-inset control row (desktop main.ts `trafficLightPosition`), which
+     the sheet's title row would share. The sheet starts below that row instead,
+     so the title and tabs stand under the controls, while the close button
+     keeps its place on the account avatar's box in the corner band. */
+  :global(html[data-avn-traffic-lights]) .panel {
+    padding-top: calc(8px + var(--dsw-aeven-control-size));
+  }
+
+  :global(html[data-avn-traffic-lights]) .headerEnd {
+    position: relative;
+    top: calc(-8px - var(--dsw-aeven-control-size));
+  }
+
   .nav,
   .content {
     display: contents;
