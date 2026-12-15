@@ -15,6 +15,20 @@
   background: transparent;
   padding: 0 14px;
   font-weight: 400;
+  /* A label stays on one line. */
+  white-space: nowrap;
+}
+
+/* A text label wider than the space its row leaves ends in an ellipsis. */
+.text {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .button:disabled {
@@ -39,6 +53,8 @@
   align-items: center;
   justify-content: center;
   gap: inherit;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .busyable[aria-busy='true'] > .content {

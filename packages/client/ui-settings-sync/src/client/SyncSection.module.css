@@ -68,6 +68,11 @@
   gap: 8px;
 }
 
+/* Not now keeps its whole label; the passkey action takes any ellipsis the row needs. */
+.unlockActions > :first-child {
+  flex-shrink: 0;
+}
+
 .fallbackLabel {
   display: flex;
   align-items: center;
