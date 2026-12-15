@@ -357,6 +357,12 @@
    top row, the cells run as a horizontally scrolling tab strip beneath them,
    and the section takes the full panel width. */
 @media (max-width: 768px) {
+  /* The sheet covers the screen, so nothing behind it is dimmed or blurred. */
+  .mask {
+    background: none;
+    backdrop-filter: none;
+  }
+
   .panel {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
