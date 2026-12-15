@@ -163,7 +163,7 @@ export const SEED_STORE_PACKAGE_RULES: readonly SeedStorePackageRule[] = [
       'dist/transformers.web.min.js',
     ],
   },
-  ...(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-x64'] as const).map((plat): SeedStorePackageRule => {
+  ...(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64', 'win32-arm64', 'win32-x64'] as const).map((plat): SeedStorePackageRule => {
     const [platform, arch] = plat.split('-') as [SeedStorePruneTarget['platform'], SeedStorePruneTarget['arch']]
     const binary = platform === 'win32' ? 'claude.exe' : 'claude'
     return {
@@ -178,6 +178,7 @@ export const SEED_STORE_PACKAGE_RULES: readonly SeedStorePackageRule[] = [
     ['darwin', 'x64', '@deepseek-ai/libreoffice-kit-darwin-x64'],
     ['linux', 'arm64', '@deepseek-ai/libreoffice-kit-linux-arm64-glibc'],
     ['linux', 'x64', '@deepseek-ai/libreoffice-kit-linux-x64-glibc'],
+    ['win32', 'arm64', '@deepseek-ai/libreoffice-kit-win32-arm64'],
     ['win32', 'x64', '@deepseek-ai/libreoffice-kit-win32-x64'],
   ] as const).map(([platform, arch, name]): SeedStorePackageRule => ({
     name,
