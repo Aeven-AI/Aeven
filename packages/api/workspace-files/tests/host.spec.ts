@@ -1,13 +1,13 @@
 /**
  * The explorer's Host-filesystem helpers: entry names every platform refuses are refused, and one shared recursive
- * watcher per root delivers a burst of changes as one batch, leaves ignored folders out, and closes with its last
- * subscriber.
+ * watcher per root, native or folder by folder, delivers a burst of changes as one batch, leaves ignored folders out,
+ * and closes with its last subscriber. The folder-by-folder watch never opens an ignored folder.
  */
-import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { invalidName, watchRoot } from '../src/host.ts'
+import { invalidName, nativeRecursiveWatch, watchRoot } from '../src/host.ts'
 import type { WorkspaceFileChange } from '../src/types.ts'
 
 let root: string | undefined
@@ -15,6 +15,7 @@ const releases: Array<() => void> = []
 
 afterEach(async () => {
   for (const release of releases.splice(0)) release()
+  if (root !== undefined) await chmod(join(root, 'node_modules'), 0o755).catch(() => undefined)
   if (root !== undefined) await rm(root, { recursive: true, force: true })
   root = undefined
 })
@@ -48,12 +49,23 @@ describe('invalidName', () => {
   })
 })
 
-describe('watchRoot', () => {
+describe('nativeRecursiveWatch', () => {
+  it('names the platforms whose own recursive watch serves a tree', () => {
+    expect(nativeRecursiveWatch('darwin')).toBe(true)
+    expect(nativeRecursiveWatch('win32')).toBe(true)
+    expect(nativeRecursiveWatch('linux')).toBe(false)
+  })
+})
+
+// The native watch runs where the platform provides it; the folder-by-folder watch runs everywhere.
+const kinds = [...nativeRecursiveWatch(process.platform) ? [{ kind: 'native', native: true }] : [], { kind: 'folder by folder', native: false }]
+
+describe.each(kinds)('watchRoot ($kind)', ({ native }) => {
   it('delivers a burst of changes as one batch, with paths relative to the root', async () => {
     const dir = await workspace()
     await mkdir(join(dir, 'src'))
     const batches: Array<readonly WorkspaceFileChange[]> = []
-    releases.push(watchRoot(dir, { ignore: new Set(), delayMs: 50 }, (changes) => { batches.push(changes) }, () => undefined))
+    releases.push(watchRoot(dir, { ignore: new Set(), delayMs: 50, native }, (changes) => { batches.push(changes) }, () => undefined))
     await settled(dir, () => batches.flat().map(change => change.path))
 
     await writeFile(join(dir, 'a.txt'), 'a')
@@ -70,7 +82,7 @@ describe('watchRoot', () => {
     const dir = await workspace()
     await writeFile(join(dir, 'gone.txt'), 'x')
     const batches: Array<readonly WorkspaceFileChange[]> = []
-    releases.push(watchRoot(dir, { ignore: new Set(), delayMs: 30 }, (changes) => { batches.push(changes) }, () => undefined))
+    releases.push(watchRoot(dir, { ignore: new Set(), delayMs: 30, native }, (changes) => { batches.push(changes) }, () => undefined))
     await settled(dir, () => batches.flat().map(change => change.path))
 
     await unlink(join(dir, 'gone.txt'))
@@ -84,7 +96,7 @@ describe('watchRoot', () => {
     const dir = await workspace()
     await mkdir(join(dir, 'node_modules'))
     const batches: Array<readonly WorkspaceFileChange[]> = []
-    releases.push(watchRoot(dir, { ignore: new Set(['node_modules']), delayMs: 30 }, (changes) => { batches.push(changes) }, () => undefined))
+    releases.push(watchRoot(dir, { ignore: new Set(['node_modules']), delayMs: 30, native }, (changes) => { batches.push(changes) }, () => undefined))
     await settled(dir, () => batches.flat().map(change => change.path))
 
     await writeFile(join(dir, 'node_modules', 'dep.js'), 'x')
@@ -100,7 +112,7 @@ describe('watchRoot', () => {
     const dir = await workspace()
     const first: string[] = []
     const second: string[] = []
-    const options = { ignore: new Set<string>(), delayMs: 30 }
+    const options = { ignore: new Set<string>(), delayMs: 30, native }
     const leave = watchRoot(dir, options, (changes) => { first.push(...changes.map(change => change.path)) }, () => undefined)
     releases.push(watchRoot(dir, options, (changes) => { second.push(...changes.map(change => change.path)) }, () => undefined))
     await settled(dir, () => first)
@@ -113,5 +125,45 @@ describe('watchRoot', () => {
     await writeFile(join(dir, 'two.txt'), '2')
     await vi.waitFor(() => { expect(second).toContain('two.txt') }, { timeout: 2_000, interval: 20 })
     expect(first).not.toContain('two.txt')
+  })
+})
+
+describe('watchRoot (folder by folder)', () => {
+  it('never opens an ignored folder and reports nothing about files that were there before it started', async () => {
+    const dir = await workspace()
+    await mkdir(join(dir, 'node_modules'))
+    await writeFile(join(dir, 'node_modules', 'dep.js'), 'x')
+    await writeFile(join(dir, 'before.txt'), 'x')
+    // A folder the watcher may not read fails a watch that opens it.
+    await chmod(join(dir, 'node_modules'), 0o000)
+    const batches: Array<readonly WorkspaceFileChange[]> = []
+    const failures: Error[] = []
+    releases.push(watchRoot(dir, { ignore: new Set(['node_modules']), delayMs: 30, native: false },
+      (changes) => { batches.push(changes) }, (error) => { failures.push(error) }))
+    await settled(dir, () => batches.flat().map(change => change.path))
+
+    expect(failures).toEqual([])
+    expect(batches.flat().map(change => change.path)).not.toContain('before.txt')
+  })
+
+  it('never follows a symbolic link to a folder outside the root', async () => {
+    const dir = await workspace()
+    const outside = await realpath(await mkdtemp(join(tmpdir(), 'avn-workspace-outside-')))
+    try {
+      await symlink(outside, join(dir, 'linked'))
+      const batches: Array<readonly WorkspaceFileChange[]> = []
+      const options = { ignore: new Set<string>(), delayMs: 30, native: false }
+      releases.push(watchRoot(dir, options, (changes) => { batches.push(changes) }, () => undefined))
+      await settled(dir, () => batches.flat().map(change => change.path))
+
+      await writeFile(join(outside, 'elsewhere.txt'), 'x')
+      await writeFile(join(dir, 'here.txt'), 'x')
+      await vi.waitFor(() => {
+        expect(batches.flat().map(change => change.path)).toContain('here.txt')
+      }, { timeout: 2_000, interval: 20 })
+      expect(batches.flat().some(change => change.path.startsWith('linked/'))).toBe(false)
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
   })
 })

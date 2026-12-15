@@ -7817,6 +7817,11 @@ export interface Config {
   checkpointMaxBytes: number
   /** Untracked files a checkpoint reads the size of at once. */
   checkpointFileConcurrency: number
+  /**
+   * Folder names whose untracked files no checkpoint lists or carries, wherever they lie in the work tree, such as the
+   * tool caches a jailed command writes into the work tree it has as `HOME`.
+   */
+  checkpointSkip: string[]
   /** Delay after a turn before its uncommitted work is checkpointed. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */

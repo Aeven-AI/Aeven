@@ -106,6 +106,8 @@ export interface WorkspaceRepositoriesOptions {
   checkpointMaxBytes: number
   /** Untracked files a checkpoint reads the size of at once. */
   checkpointFileConcurrency: number
+  /** Folder names whose untracked files no checkpoint lists or carries. */
+  checkpointSkip: readonly string[]
   /** Delay after a turn before its work is checkpointed. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */
@@ -235,6 +237,7 @@ export class WorkspaceRepositories {
       confined: options.managedRoot !== undefined,
       checkpointMaxBytes: options.checkpointMaxBytes,
       checkpointFileConcurrency: options.checkpointFileConcurrency,
+      checkpointSkip: options.checkpointSkip,
       checkpointDebounceMs: options.checkpointDebounceMs,
       handoffWaitMs: options.handoffWaitMs,
       handoffStallMs: options.handoffStallMs,

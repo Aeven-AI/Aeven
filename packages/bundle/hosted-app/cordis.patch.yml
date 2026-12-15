@@ -340,11 +340,17 @@
 # This row replaces the web-app row's config, so it names the version folder
 # again: earlier versions of each file stay in the Host's own home, outside the
 # account folders the jail mounts, and are read only through confined reads.
+# A jailed command's HOME is its workspace, so the caches of npm, pnpm and
+# other tools (`.npm`, `.local`, `.cache`) land in it: the change stream and
+# searches leave them out with `.git` and `node_modules`, and, in the account
+# folder, the project copies (`.aeven-projects`, each a workspace of its own)
+# and the old file versions file sync keeps (`.stversions`).
 - id: api-workspace-files
   disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
   config:
     confineReads: true
     historyDir: !!js avnHomePath('file-history')
+    searchSkip: ['.git', 'node_modules', '.npm', '.local', '.cache', '.aeven-projects', '.stversions']
 
 # ── page preview on its own origin ──────────────────────────────────────────
 
@@ -633,6 +639,9 @@
         managedRoot: !!js avnHomePath('sandbox', 'accounts')
         maxFreeDiskBytes: !!js Number.MAX_SAFE_INTEGER
         prepareDependencies: false
+        # A jailed command's HOME is its work tree: the caches npm, pnpm and
+        # other tools write there are no work to carry to other devices.
+        checkpointSkip: ['.npm', '.local', '.cache']
 
 - insert:
     - id: speech-to-text-aeven

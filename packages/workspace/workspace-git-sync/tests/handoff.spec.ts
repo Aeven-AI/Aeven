@@ -61,6 +61,7 @@ function fixture(connected: { value: boolean }) {
     confined: false,
     checkpointMaxBytes: 1024,
     checkpointFileConcurrency: 4,
+    checkpointSkip: [],
     checkpointDebounceMs: 0,
     handoffWaitMs: WAIT_MS,
     // Longer than the wait, so these cases run the wait to its end.
