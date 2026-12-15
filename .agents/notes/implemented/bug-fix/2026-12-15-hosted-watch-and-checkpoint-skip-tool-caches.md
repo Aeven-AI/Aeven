@@ -13,7 +13,7 @@ On pink the hosted Host's event loop was held for 0.3–1.3 s in nearly every 10
 
 ## Decision
 
-`watchRoot` takes `native`, which `nativeRecursiveWatch(process.platform)` resolves: the platform's own recursive watch on macOS and Windows, and `chokidar` folder by folder elsewhere, with `ignored` built from `searchSkip`, so an ignored folder is never read. The hosted bundle adds `.npm`, `.local` and `.cache` to `searchSkip`.
+`watchRoot` takes `native`, which `nativeRecursiveWatch(process.platform)` resolves: the platform's own recursive watch on macOS and Windows, and `chokidar` folder by folder elsewhere, with `ignored` built from `searchSkip` and `followSymlinks: false`, so neither an ignored folder nor a link's target, which may lie anywhere on the Host, is read. The hosted bundle adds `.npm`, `.local` and `.cache` to `searchSkip`, and `.aeven-projects` (project copies, each a workspace of its own) and `.stversions` (file sync's old versions) for conversations that work in the account folder.
 
 `@aeven/workspace-git-sync` gains `checkpointSkip`, folder names whose untracked files no checkpoint lists or carries, passed to `git ls-files` as `--exclude=<name>/`. The default is empty; the hosted bundle sets `.npm`, `.local` and `.cache`.
 

@@ -124,7 +124,7 @@ export interface WatchOptions {
   readonly delayMs: number
   /**
    * Whether the platform's own recursive watch serves the root ({@link nativeRecursiveWatch}). Otherwise the root is
-   * watched folder by folder, and an ignored folder is never entered.
+   * watched folder by folder, and neither an ignored folder nor a symbolic link's target is entered.
    */
   readonly native: boolean
 }
@@ -194,6 +194,8 @@ export function watchRoot(
       const tree = watchTree(root, {
         ignoreInitial: true,
         persistent: false,
+        // A link may lead anywhere on the Host, even to `/`; its target is not the workspace's.
+        followSymlinks: false,
         ignored: (path: string) => ignoredPath(relativeOf(path), options.ignore),
       })
       tree.on('add', (path: string) => { gather(relativeOf(path), 'created') })

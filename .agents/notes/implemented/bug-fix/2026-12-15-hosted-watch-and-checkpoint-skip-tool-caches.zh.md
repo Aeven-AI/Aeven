@@ -13,7 +13,7 @@ Status: implemented
 
 ## 决定
 
-`watchRoot` 接受 `native`，由 `nativeRecursiveWatch(process.platform)` 决定：在 macOS 和 Windows 上使用平台自身的递归监听，其他平台上通过 `chokidar` 逐个文件夹监听，`ignored` 由 `searchSkip` 构成，因此从不读取被忽略的文件夹。托管 bundle 把 `.npm`、`.local` 和 `.cache` 加入 `searchSkip`。
+`watchRoot` 接受 `native`，由 `nativeRecursiveWatch(process.platform)` 决定：在 macOS 和 Windows 上使用平台自身的递归监听，其他平台上通过 `chokidar` 逐个文件夹监听，`ignored` 由 `searchSkip` 构成并设置 `followSymlinks: false`，因此既不读取被忽略的文件夹，也不读取可能位于 Host 任何位置的链接目标。托管 bundle 把 `.npm`、`.local` 和 `.cache` 加入 `searchSkip`，并为在账户文件夹中工作的对话加入 `.aeven-projects`（项目副本，各自是独立的工作区）和 `.stversions`（文件同步保留的旧版本）。
 
 `@aeven/workspace-git-sync` 新增 `checkpointSkip`：检查点不列出也不携带其中未跟踪文件的文件夹名称，以 `--exclude=<name>/` 传给 `git ls-files`。默认为空；托管 bundle 设为 `.npm`、`.local` 和 `.cache`。
 

@@ -3,7 +3,7 @@
  * watcher per root, native or folder by folder, delivers a burst of changes as one batch, leaves ignored folders out,
  * and closes with its last subscriber. The folder-by-folder watch never opens an ignored folder.
  */
-import { chmod, mkdir, mkdtemp, realpath, rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -144,5 +144,26 @@ describe('watchRoot (folder by folder)', () => {
 
     expect(failures).toEqual([])
     expect(batches.flat().map(change => change.path)).not.toContain('before.txt')
+  })
+
+  it('never follows a symbolic link to a folder outside the root', async () => {
+    const dir = await workspace()
+    const outside = await realpath(await mkdtemp(join(tmpdir(), 'avn-workspace-outside-')))
+    try {
+      await symlink(outside, join(dir, 'linked'))
+      const batches: Array<readonly WorkspaceFileChange[]> = []
+      const options = { ignore: new Set<string>(), delayMs: 30, native: false }
+      releases.push(watchRoot(dir, options, (changes) => { batches.push(changes) }, () => undefined))
+      await settled(dir, () => batches.flat().map(change => change.path))
+
+      await writeFile(join(outside, 'elsewhere.txt'), 'x')
+      await writeFile(join(dir, 'here.txt'), 'x')
+      await vi.waitFor(() => {
+        expect(batches.flat().map(change => change.path)).toContain('here.txt')
+      }, { timeout: 2_000, interval: 20 })
+      expect(batches.flat().some(change => change.path.startsWith('linked/'))).toBe(false)
+    } finally {
+      await rm(outside, { recursive: true, force: true })
+    }
   })
 })
