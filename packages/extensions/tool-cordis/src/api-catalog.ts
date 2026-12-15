@@ -2361,6 +2361,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host service backing the generated `ctx.remote.job` namespace.',
     methods: [
       {
+        signature: 'visible(sessionId: SessionId): JobView[]',
+        description: 'The jobs one session can see on every device of its account: this Host\'s, then the ones the account\'s other devices share, whose ids carry `@<device id>`.',
+        parameters: [{ name: 'sessionId', description: 'the session.' }],
+        returns: 'the jobs.',
+      },
+      {
         signature: '@Remote({ mode: \'stream\' }) list(request: JobListRequest, signal: AbortSignal): AsyncIterable<JobListFrame>',
         description: 'Stream the jobs one session can see — its own plus every unowned job — as whole-set frames: one on open, then one after each coalesced burst of lifecycle commits. The stream has no natural end; the carrier closes it.',
         parameters: [{ name: 'request', description: 'the session whose visible set to mirror.' }, { name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
@@ -3721,6 +3727,22 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The live state a device published for a session and stopped confirming without clearing it, such as a desktop that fell asleep or lost its connection mid-turn. `session-handoff/live` fires once the confirmation lapses.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
         returns: 'that device and the state it last published, or undefined while it confirms the state or cleared it.',
+      },
+      {
+        signature: 'publishJobs(_owner: string, _sessionId: SessionId, _jobs: unknown): void',
+        description: 'Share this device\'s background jobs of a session with the account\'s other devices, whichever device writes the session: jobs outlive the turn that started them and stay on the device that runs them. The jobs are the publishing Consumer\'s JSON; undefined withdraws this device\'s share. A share stops reading as current on the other devices when this device shuts down, or when it stops confirming the share for the provider\'s runner lease, as a sleeping desktop does. The default shares nothing.',
+        parameters: [{ name: '_owner', description: 'the account.' }, { name: '_sessionId', description: 'the session.' }, { name: '_jobs', description: 'the jobs, or undefined once this device holds none of the session.' }],
+      },
+      {
+        signature: 'jobsOf(_owner: string, _sessionId: SessionId): readonly SharedDeviceJobs[]',
+        description: 'The background jobs the account\'s other devices currently share for a session, one entry per device.',
+        parameters: [{ name: '_owner', description: 'the account.' }, { name: '_sessionId', description: 'the session.' }],
+        returns: 'each sharing device with its jobs; the default returns none.',
+      },
+      {
+        signature: 'requestJob(_owner: string, _sessionId: SessionId, _device: string, _request: unknown): void',
+        description: 'Ask the device that shares a session\'s background job to act on it, such as to stop it. The request reaches that device\'s `session-handoff/job-request` listeners once, while it is online; one it never reads expires after the provider\'s runner lease. The default drops the request.',
+        parameters: [{ name: '_owner', description: 'the account.' }, { name: '_sessionId', description: 'the session.' }, { name: '_device', description: 'the device id, as {@link jobsOf} names it.' }, { name: '_request', description: 'the request, in the asking Consumer\'s JSON.' }],
       },
     ],
   },
@@ -6890,6 +6912,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     signature: '\'session-handoff/inputs\'(owner: string, sessionId: SessionId): void',
     summary: 'The messages waiting to be applied to a session changed; read them with SessionHandoff.pendingInputs.',
     description: 'The messages waiting to be applied to a session changed; read them with SessionHandoff.pendingInputs.',
+    parameters: [{ name: 'owner', description: 'the account the session belongs to.' }, { name: 'sessionId', description: 'the session.' }],
+  },
+  {
+    name: 'session-handoff/job-request',
+    mode: 'emit',
+    signature: '\'session-handoff/job-request\'(owner: string, sessionId: SessionId, request: unknown): void',
+    summary: 'Another device of the account asked this device to act on a background job of a session that runs here, such as stopping it; the request is the asking Consumer\'s JSON, delivered once.',
+    description: 'Another device of the account asked this device to act on a background job of a session that runs here, such as stopping it; the request is the asking Consumer\'s JSON, delivered once.',
+    parameters: [{ name: 'owner', description: 'the account the session belongs to.' }, { name: 'sessionId', description: 'the session.' }, { name: 'request', description: 'the request, as {@link SessionHandoff.requestJob} received it.' }],
+  },
+  {
+    name: 'session-handoff/jobs',
+    mode: 'emit',
+    signature: '\'session-handoff/jobs\'(owner: string, sessionId: SessionId): void',
+    summary: 'The background jobs another device shares for a session changed, or that device\'s share lapsed; read them with SessionHandoff.jobsOf.',
+    description: 'The background jobs another device shares for a session changed, or that device\'s share lapsed; read them with SessionHandoff.jobsOf.',
     parameters: [{ name: 'owner', description: 'the account the session belongs to.' }, { name: 'sessionId', description: 'the session.' }],
   },
   {
@@ -11203,6 +11241,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SetValueAction',
     declaration: 'export interface SetValueAction {\n    kind: \'setValue\';\n    target: ElementTarget;\n    value: string;\n}',
+  },
+  {
+    name: 'SharedDeviceJobs',
+    declaration: 'export interface SharedDeviceJobs {\n    readonly runner: SessionRunner;\n    readonly jobs: unknown;\n}',
   },
   {
     name: 'SharedProject',

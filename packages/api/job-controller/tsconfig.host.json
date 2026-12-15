@@ -8,7 +8,9 @@
   "files": [
     "src/index.ts",
     "src/observe.ts",
+    "src/remote.ts",
     "src/rows.ts",
+    "src/share.ts",
     "src/types.ts",
     "src/wake.ts"
   ],
@@ -33,6 +35,12 @@
     },
     {
       "path": "../../identity/user"
+    },
+    {
+      "path": "../../session/session-handoff"
+    },
+    {
+      "path": "../../util/values"
     }
   ]
 }

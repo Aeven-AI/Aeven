@@ -1196,6 +1196,37 @@ abstract liveOf(owner: string, sessionId: SessionId): unknown
  * @returns that device and the state it last published, or undefined while it confirms the state or cleared it.
  */
 abstract lapsedLiveOf(owner: string, sessionId: SessionId): { readonly runner: SessionRunner; readonly live: unknown } | undefined
+
+/**
+ * Share this device's background jobs of a session with the account's other devices, whichever device writes the
+ * session: jobs outlive the turn that started them and stay on the device that runs them. The jobs are the
+ * publishing Consumer's JSON; undefined withdraws this device's share. A share stops reading as current on the other
+ * devices when this device shuts down, or when it stops confirming the share for the provider's runner lease, as a
+ * sleeping desktop does. The default shares nothing.
+ * @param _owner - the account.
+ * @param _sessionId - the session.
+ * @param _jobs - the jobs, or undefined once this device holds none of the session.
+ */
+publishJobs(_owner: string, _sessionId: SessionId, _jobs: unknown): void
+
+/**
+ * The background jobs the account's other devices currently share for a session, one entry per device.
+ * @param _owner - the account.
+ * @param _sessionId - the session.
+ * @returns each sharing device with its jobs; the default returns none.
+ */
+jobsOf(_owner: string, _sessionId: SessionId): readonly SharedDeviceJobs[]
+
+/**
+ * Ask the device that shares a session's background job to act on it, such as to stop it. The request reaches that
+ * device's `session-handoff/job-request` listeners once, while it is online; one it never reads expires after the
+ * provider's runner lease. The default drops the request.
+ * @param _owner - the account.
+ * @param _sessionId - the session.
+ * @param _device - the device id, as {@link jobsOf} names it.
+ * @param _request - the request, in the asking Consumer's JSON.
+ */
+requestJob(_owner: string, _sessionId: SessionId, _device: string, _request: unknown): void
 ```
 
 Types: [SessionId](core.md)
@@ -1710,6 +1741,49 @@ The messages waiting to be applied to a session changed; read them with SessionH
  * @param sessionId - the session.
  */
 'session-handoff/inputs'(owner: string, sessionId: SessionId): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/session/session-handoff/src/index.ts`](../../packages/session/session-handoff/src/index.ts)
+
+<a id="session-handoffjob-request--emit"></a>
+
+#### `session-handoff/job-request` — emit
+
+Another device of the account asked this device to act on a background job of a session that runs here, such as stopping it; the request is the asking Consumer's JSON, delivered once.
+
+```ts cordis-catalog
+/**
+ * Another device of the account asked this device to act on a background job of a session that runs here, such as
+ * stopping it; the request is the asking Consumer's JSON, delivered once.
+ * @mode emit
+ * @param owner - the account the session belongs to.
+ * @param sessionId - the session.
+ * @param request - the request, as {@link SessionHandoff.requestJob} received it.
+ */
+'session-handoff/job-request'(owner: string, sessionId: SessionId, request: unknown): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/session/session-handoff/src/index.ts`](../../packages/session/session-handoff/src/index.ts)
+
+<a id="session-handoffjobs--emit"></a>
+
+#### `session-handoff/jobs` — emit
+
+The background jobs another device shares for a session changed, or that device's share lapsed; read them with SessionHandoff.jobsOf.
+
+```ts cordis-catalog
+/**
+ * The background jobs another device shares for a session changed, or that device's share lapsed; read them with
+ * {@link SessionHandoff.jobsOf}.
+ * @mode emit
+ * @param owner - the account the session belongs to.
+ * @param sessionId - the session.
+ */
+'session-handoff/jobs'(owner: string, sessionId: SessionId): void
 ```
 
 Types: [SessionId](core.md)

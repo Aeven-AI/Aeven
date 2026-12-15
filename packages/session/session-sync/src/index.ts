@@ -19,7 +19,7 @@ import type {} from '@aeven/workspace'
 import type {} from '@aeven/system-prompt'
 import type {} from '@aeven/llm'
 import type { SessionHeader, SessionId } from '@aeven/session'
-import { SessionHandoff, type DesktopModelGroup, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionPendingInput, type SessionRunner, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
+import { SessionHandoff, type DesktopModelGroup, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionPendingInput, type SessionRunner, type SharedDeviceJobs, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
 import { SessionMirror, accountScope, recordUnsyncedClaim, type DeviceEntry, type MirrorScope, type SessionInputDelivery, type SessionSyncTuning } from './mirror.ts'
 
 /** Provider configuration. */
@@ -356,6 +356,14 @@ export default class SessionSync extends SessionHandoff {
       (sessionId) => { each((account) => { this.ctx.emit('session-handoff/inputs', account, sessionId) }) },
       (sessionId, replacedBy) => this.eraseSynced(() => release(sessionId), sessionId, replacedBy),
       scope,
+      {
+        changed: (sessionId) => { each((account) => { this.jobsChanged(account, sessionId) }) },
+        // A request acts once, so one account it reaches takes it.
+        requested: (sessionId, request) => {
+          const account = audience.accounts()[0]
+          if (account !== undefined) this.jobRequested(account, sessionId, request)
+        },
+      },
     )
   }
 
@@ -697,6 +705,21 @@ export default class SessionSync extends SessionHandoff {
   /** @inheritdoc */
   lapsedLiveOf(owner: string, sessionId: SessionId): { readonly runner: SessionRunner; readonly live: unknown } | undefined {
     return this.route(owner, sessionId)?.lapsedLiveOf(sessionId)
+  }
+
+  /** @inheritdoc */
+  override publishJobs(owner: string, sessionId: SessionId, jobs: unknown): void {
+    this.route(owner, sessionId)?.publishJobs(sessionId, jobs)
+  }
+
+  /** @inheritdoc */
+  override jobsOf(owner: string, sessionId: SessionId): readonly SharedDeviceJobs[] {
+    return this.route(owner, sessionId)?.jobsOf(sessionId) ?? []
+  }
+
+  /** @inheritdoc */
+  override requestJob(owner: string, sessionId: SessionId, device: string, request: unknown): void {
+    this.route(owner, sessionId)?.requestJob(sessionId, device, request)
   }
 
   /** @inheritdoc */

@@ -155,6 +155,7 @@
     "@aeven/agent-default-model": "workspace:^",
     "@aeven/agent-presets": "workspace:^",
     "@aeven/api-gateway": "workspace:^",
+    "@aeven/api-job-controller": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/client-connection": "workspace:^",
