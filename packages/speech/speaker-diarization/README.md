@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`ctx.speakerDiarization` tells voices apart for the Recorder. `segment` splits one recording into stretches that tile it, one voice each, and gives every stretch long enough to trust a unit-length voice embedding, so a caller can recognize the same voice across the recordings of one meeting. The models — pyannote segmentation 3.0 and a WeSpeaker ResNet34 voice embedding, 32.5 MB together — download on `prepare` into `dataRoot`, size- and SHA-256-verified against `runtime/assets.json`. Inference runs through the sherpa-onnx Node-API addon in one worker thread, so it never blocks the Host's event loop. A Host with no sherpa-onnx build for its platform reports `unavailable` instead of failing.
+`ctx.speakerDiarization` tells voices apart for the Recorder. `segment` splits one recording into stretches that tile it, one voice each, and gives every stretch long enough to trust a unit-length voice embedding, so a caller can recognize the same voice across the recordings of one meeting. The models — pyannote segmentation 3.0 and a WeSpeaker ResNet34 voice embedding, 32.5 MB together — download on `prepare` into `dataRoot`, size- and SHA-256-verified against the pins in `src/assets.ts`. Inference runs through the sherpa-onnx Node-API addon in one worker thread, so it never blocks the Host's event loop. A Host with no sherpa-onnx build for its platform reports `unavailable` instead of failing.
 
 ## Table of Contents
 

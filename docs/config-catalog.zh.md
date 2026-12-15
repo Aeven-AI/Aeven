@@ -5485,6 +5485,33 @@ export interface Config {
 
 来源：[`packages/speech/speaker-diarization/src/config.ts`](../packages/speech/speaker-diarization/src/config.ts)
 
+<a id="aevenspeaker-diarization-web"></a>
+
+## `@aeven/speaker-diarization-web`
+
+```ts config-catalog
+/** Plugin config: the settings stated in the page. */
+export type Config = BrowserDiarizationSettings
+
+/** Diarization settings the Host states in the served page; see the plugin `Config`. */
+export interface BrowserDiarizationSettings {
+  /** Cosine distance below which two voices inside one recording join one speaker. */
+  readonly clusteringThreshold: number
+  /** Shortest voiced stretch kept, in seconds. */
+  readonly minDurationOn: number
+  /** Shortest pause that separates two stretches of one speaker, in seconds. */
+  readonly minDurationOff: number
+  /** Shortest stretch given an embedding, in seconds; shorter ones join a neighbour. */
+  readonly minEmbeddingSeconds: number
+  /** Most segmentation windows run on the GPU at once. */
+  readonly segmentationBatch: number
+  /** Minimum interval between download progress states. */
+  readonly progressIntervalMs: number
+}
+```
+
+来源：[`packages/speech/speaker-diarization-web/src/index.ts`](../packages/speech/speaker-diarization-web/src/index.ts)
+
 <a id="aevenspeech-to-text"></a>
 
 ## `@aeven/speech-to-text`

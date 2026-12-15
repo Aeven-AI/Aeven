@@ -290,6 +290,31 @@ function framesToWav(frames: readonly Int16Array[], totalSamples: number): Uint8
 /* jscpd:ignore-end */
 
 /**
+ * The utterance's audio between two times, as an utterance of its own.
+ * @param utterance - the whole utterance.
+ * @param start - start, in seconds from the utterance's first sample.
+ * @param end - end, in seconds; clamped to the utterance.
+ * @returns the stretch, its start time moved by `start`.
+ */
+export function sliceUtterance(utterance: Utterance, start: number, end: number): Utterance {
+  const total = (utterance.wav.byteLength - 44) / 2
+  const from = Math.min(total, Math.max(0, Math.round(start * SAMPLE_RATE)))
+  const to = Math.min(total, Math.max(from, Math.round(end * SAMPLE_RATE)))
+  const pcm = new Int16Array(utterance.wav.buffer, utterance.wav.byteOffset + 44 + from * 2, to - from)
+  return { wav: framesToWav([pcm], pcm.length), startedAt: utterance.startedAt + Math.round((from / SAMPLE_RATE) * 1000) }
+}
+
+/**
+ * The utterance's samples as floats in [-1, 1].
+ * @param utterance - the utterance.
+ * @returns a fresh array the caller owns.
+ */
+export function utteranceSamples(utterance: Utterance): Float32Array {
+  const pcm = new Int16Array(utterance.wav.buffer, utterance.wav.byteOffset + 44, (utterance.wav.byteLength - 44) / 2)
+  return Float32Array.from(pcm, sample => sample / 32_768)
+}
+
+/**
  * Encode bytes for the JSON Remote carrier: an utterance WAV or a chunk of the saved audio.
  * @param bytes - the bytes.
  * @returns base64 without a data URL prefix.

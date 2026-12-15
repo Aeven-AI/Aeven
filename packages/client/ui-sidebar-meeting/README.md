@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Recorder pill records a meeting on the reader's own computer: the microphone as "You", with Chromium's system-wide echo cancellation, and the computer's audio as the others — the desktop shell answers an audio-only `getDisplayMedia` with system loopback on macOS, Windows, and Linux. Each source becomes utterances of several sentences, transcribed whole through the speech Remote as dictation transcribes one recording. While the Host's speaker diarizer is ready, each of Whisper's timed sentences takes the voice that spoke most of it, and the voices of one meeting are numbered Speaker 1, Speaker 2, and so on. A recording that ends with transcribed speech is saved, with its audio, through the speech Remote; the pane lists, plays, copies, adds to the chat, and deletes saved recordings in a modal.
+The Recorder pill records a meeting: the microphone as "You", with Chromium's system-wide echo cancellation, and the computer's audio as the others — the desktop shell answers an audio-only `getDisplayMedia` with system loopback on macOS, Windows, and Linux, and a desktop Chromium browser shares the audio of the tab or screen the reader picks. Each source becomes utterances of several sentences, transcribed whole through the speech Remote as dictation transcribes one recording. While a speaker diarizer is ready — the Host's, or on a Host without one the browser's from [speaker-diarization-web](../../speech/speaker-diarization-web/README.md) — each of Whisper's timed sentences takes the voice that spoke most of it, and the voices of one meeting are numbered Speaker 1, Speaker 2, and so on; with a recognizer that times no sentences, such as Aeven's hosted one, each voice's part of an utterance is transcribed on its own. A recording that ends with transcribed speech is saved, with its audio, through the speech Remote; the pane lists, plays, copies, adds to the chat, and deletes saved recordings in a modal.
 
 ## Table of Contents
 
@@ -49,7 +49,7 @@ None; this package neither assembles nor sends a provider request, and the trans
 ## Known Limitations and Deferred Work
 
 - **No invariant companion** — No invariant companion is published because the recorder is the only owner of the recording it shows: every pane renders that one recorder's snapshot, so the client keeps no second copy of the state an observer could compare against it.
-- **Desktop only** — the hosted bundle disables the pane, and its sidebar entry opens the desktop hand-off dialog instead; recording audio travels between the account's desktops through file sync, which the hosted Host does not run.
+- **Desktop Chromium browsers on the web** — in Firefox, Safari, and on phones the hosted app's Recorder entry opens the desktop hand-off dialog, since those browsers share no meeting audio.
 - **System audio is the whole computer** — the loopback captures everything the computer plays except Aeven itself, not only the meeting app.
 - **Short interjections can take the wrong speaker** — a stretch under four seconds joins the closest known voice instead of founding a new one.
 

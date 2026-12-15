@@ -55,6 +55,7 @@
     "@aeven/client-ui-sidebar-select": "workspace:^",
     "@aeven/client-ui-slots": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/speaker-diarization-web": "workspace:^",
     "@aeven/speech-to-text": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",

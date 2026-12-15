@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-让会话没有自己机器的 Web 组合会挂载它：ui-sidebar-select 中 `files`、`terminal`、`meeting`、`device` 四行注册的是弹窗打开器而不是面板，`desktop-handoff/request` bail 事件为其他界面打开弹窗并返回 `true`，`shell.overlay` 承载弹窗本身。下载页来自部署自己的站点；没有配置站点的部署不提供下载，只保留衔接操作。
+让会话没有自己机器的 Web 组合会挂载它：ui-sidebar-select 中 `files`、`terminal`、`meeting`、`device` 四行注册的是弹窗打开器而不是面板——在桌面 Chromium 浏览器中，`meeting` 打开器让位于已编排的录音机，可直接录制，在其他浏览器中则优先于录音机——`desktop-handoff/request` bail 事件为其他界面打开弹窗并返回 `true`，`shell.overlay` 承载弹窗本身。下载页来自部署自己的站点；没有配置站点的部署不提供下载，只保留衔接操作。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现

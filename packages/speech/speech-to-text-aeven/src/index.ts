@@ -108,7 +108,7 @@ async function transcribe(ctx: Context, config: Config, input: SpeechInput, sign
 export function apply(ctx: Context, config: Config): void {
   new URL(config.apiUrl)
   ctx.effect(() => ctx.speechToText.register({
-    info: { id: config.providerId as SpeechProviderId, name: 'Aeven', location: 'cloud', languages: ['auto'] },
+    info: { id: config.providerId as SpeechProviderId, name: 'Aeven', location: 'cloud', languages: ['auto'], timedSegments: false },
     transcribe: (input, signal) => transcribe(ctx, config, input, signal),
   }), 'speech-to-text-aeven: provider')
 }
