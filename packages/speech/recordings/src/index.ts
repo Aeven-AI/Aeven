@@ -331,7 +331,8 @@ export class Recordings extends Service {
 
   /**
    * Open the account's synced document once sync serves the account, merge it with the local
-   * entries (the newer `changedAt` wins on both sides), and follow other devices' changes.
+   * entries (the newer `changedAt` wins on both sides), follow other devices' changes, and settle the
+   * account's audio ({@link settleAudio}).
    * @param owner - the account.
    * @returns the open document, or undefined while sync does not serve the account.
    */
@@ -360,6 +361,7 @@ export class Recordings extends Service {
       map.observe((event: YMapEvent<Entry>, transaction: Transaction) => {
         if (!transaction.local) void this.take(owner, map, event.keysChanged)
       })
+      void this.settleAudio(owner)
       return handle
     }, (error: unknown) => {
       this.documents.delete(owner)
@@ -383,6 +385,22 @@ export class Recordings extends Service {
       if (isTombstone(remote)) await rm(await this.audioPath(owner, remote.id), { force: true })
     }
     if (changed) await this.persist(owner)
+  }
+
+  /**
+   * Move the account's audio into its Aeven folder as soon as sync serves the account, so it reaches the other
+   * devices before anyone opens it here, and remove the audio of recordings deleted while this device was away.
+   * @param owner - the account.
+   */
+  private async settleAudio(owner: string): Promise<void> {
+    try {
+      const dir = await this.audioDir(owner)
+      for (const entry of (await this.load(owner)).values()) {
+        if (isTombstone(entry) && ID.test(entry.id)) await rm(join(dir, `${entry.id}${AUDIO_EXTENSION}`), { force: true })
+      }
+    } catch (error) {
+      this.ctx.logger('recordings').warn(`settling the recordings audio failed: ${String(error)}`)
+    }
   }
 
   private async reset(owner: string): Promise<void> {
