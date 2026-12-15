@@ -3,7 +3,7 @@
  * computer, the right sidebar's Files, Browser, Terminal and Devices entries stay where they are and open the
  * "Available in Aeven Desktop" dialog, and so does a prompt the Host refuses because the conversation works in a
  * folder of a device that is not running it, and so does the model's `offer_desktop` call for a request that needs
- * the reader's computer. The Recorder entry opens the dialog too, except in a desktop Chromium browser on a Host that
+ * the reader's computer. The Recorder entry opens the dialog too, except in a Chromium browser on a Host that
  * composes the Recorder, which records there. The desktop app's own window never mounts it: there those entries are
  * real panes.
  */
@@ -96,7 +96,7 @@ export function apply(ctx: ClientContext): void {
         `ui-desktop-handoff: ${kind} launcher`,
       )
     }
-    // A desktop Chromium browser runs the Recorder where it is composed; any other browser offers the desktop app.
+    // A Chromium browser runs the Recorder where it is composed; any other browser offers the desktop app.
     const meetingOverPane = !recordsMeetings(navigator as BrowserBrands)
     scoped.effect(
       () => scoped.sidebarContent.registerLauncher('meeting', (sessionId) => { store.show('meeting', sessionId) }, { overPane: meetingOverPane }),

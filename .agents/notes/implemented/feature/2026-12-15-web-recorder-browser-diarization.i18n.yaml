@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-15-web-recorder-browser-diarization.md
-2026-12-15-web-recorder-browser-diarization.md: edcf7f9d674630ed7d8edd31363e322a2c77fcba
-2026-12-15-web-recorder-browser-diarization.zh.md: 1b2ccb8d3888e139bfe0670062ee40179f5d5e7d
+2026-12-15-web-recorder-browser-diarization.md: 0b628a16741c22454b65a101389f9e8b4f283079
+2026-12-15-web-recorder-browser-diarization.zh.md: 66e3d1ce00f7d582f2cbbf21b1719753e3ae70d2

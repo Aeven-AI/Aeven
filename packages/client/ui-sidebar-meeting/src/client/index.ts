@@ -43,6 +43,16 @@ function recordingUuid(): RecordingId {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}` as RecordingId
 }
 
+/**
+ * Whether this browser can share the computer's audio, the only source speaker labels apply to. A browser that
+ * cannot, such as Chrome on Android, records the microphone alone and loads no browser diarizer.
+ * @returns true when `getDisplayMedia` exists.
+ */
+function sharesComputerAudio(): boolean {
+  // `mediaDevices` is absent outside a secure context.
+  return typeof (navigator.mediaDevices as MediaDevices | undefined)?.getDisplayMedia === 'function'
+}
+
 /** Dictionary namespace owned by this plugin. */
 const NS = 'sidebarMeeting'
 
@@ -100,7 +110,7 @@ export function apply(ctx: ClientContext): void {
       state: diarization.state,
       prepare: () => { void speech.prepareDiarization() },
       diarize: async (audioBase64, signal) => await speech.diarize({ audioBase64 }, signal),
-    }, () => ctx.get('browserDiarization'))
+    }, () => sharesComputerAudio() ? ctx.get('browserDiarization') : undefined)
     const recorder = new MeetingRecorder({
       catalog: async () => await speech.catalog(),
       transcribe: async (request, signal) => await speech.transcribe(request, signal),
