@@ -1,7 +1,7 @@
 {
   "name": "@aeven/capability",
   "description": "Per-user learned procedures stored with revisions and execution evidence",
-  "version": "0.3.90-alpha",
+  "version": "0.3.91-alpha",
   "publishConfig": {
     "access": "public"
   },
