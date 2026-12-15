@@ -452,7 +452,8 @@ img.image {
 }
 
 /* The page's loader, while the page opens on its address and while a search is on its way: it lies over the cards'
-   place, its spinner held at 40% of the view while the place scrolls, and fades in fully and out again over 260ms;
+   place, its spinner held at the view's centre while the place scrolls, where the conversation's loader
+   (ui-primitives ContentLoader) centres its own, and fades in fully and out again over 260ms;
    the page lifts it only once its fade-in has ended (ArtifactsPage.tsx). It holds no ground of its own; the cards under it are transparent while it is up. */
 .cover {
   position: absolute;
@@ -467,7 +468,8 @@ img.image {
 
 .cover > span {
   position: sticky;
-  top: 40vh;
+  top: 50vh;
+  transform: translateY(-50%);
   align-self: flex-start;
   display: inline-flex;
 }
