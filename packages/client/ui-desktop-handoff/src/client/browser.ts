@@ -3,19 +3,17 @@
 /** The part of `navigator` that names the browser: User-Agent Client Hints, which only Chromium browsers expose. */
 export interface BrowserBrands {
   readonly userAgentData?: {
-    readonly mobile: boolean
     readonly brands: readonly { readonly brand: string }[]
   }
 }
 
 /**
- * Whether this browser records meetings: a desktop Chromium browser, such as Chrome or Edge, which shares a tab's
- * or screen's audio and runs the speaker labels on WebGPU. Firefox and Safari expose no client hints and
- * share no meeting audio.
+ * Whether this browser runs the Recorder: a Chromium browser, such as Chrome or Edge. On a computer it shares a
+ * tab's or screen's audio and labels its speakers; on Android it records the microphone. Firefox and Safari, and
+ * Chrome on iOS, which runs Safari's engine, expose no client hints.
  * @param navigator - the page's navigator.
- * @returns true in a desktop Chromium browser.
+ * @returns true in a Chromium browser.
  */
 export function recordsMeetings(navigator: BrowserBrands): boolean {
-  const data = navigator.userAgentData
-  return data !== undefined && !data.mobile && data.brands.some(({ brand }) => brand === 'Chromium')
+  return navigator.userAgentData?.brands.some(({ brand }) => brand === 'Chromium') ?? false
 }
