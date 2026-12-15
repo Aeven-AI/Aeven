@@ -45,6 +45,19 @@
   padding-top: var(--dsw-aeven-control-size);
 }
 
+/* At the small breakpoint an open column takes the whole frame (ui-layout
+   AppFrame.module.css) and reaches the corner row without full screen, which
+   is not offered there, so it clears the window controls the same way. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  :global(html[data-avn-traffic-lights]) .tabbar {
+    padding-left: calc(var(--dsw-aeven-window-controls-gutter) + var(--dsw-aeven-page-inset));
+  }
+
+  :global(html[data-avn-traffic-lights]) .launcher {
+    padding-top: var(--dsw-aeven-control-size);
+  }
+}
+
 /* The strip shares its row with the frame's corner controls (full screen,
    the column toggle and the account), so it stops short of them. The row is
    40px under the column's 8px top inset, which centres a 30px pill on the
