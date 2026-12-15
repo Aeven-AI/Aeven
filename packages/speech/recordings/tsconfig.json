@@ -21,7 +21,7 @@
       "path": "../../sync/sync"
     },
     {
-      "path": "../../sync/file-sync"
+      "path": "../../sync/aeven-folder-sync"
     },
     {
       "path": "../../host/account-data"

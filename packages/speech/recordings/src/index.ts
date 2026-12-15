@@ -2,19 +2,21 @@
  * Saved Recorder recordings, per account: each account's transcripts live in one JSON file under
  * `dataRoot`, mirrored into the account's synced `recordings` document so they appear on all of its
  * devices; the entry changed last wins, and a deletion leaves a tombstone. Audio is one file per
- * recording in the account's audio folder, which file sync shares with the account's other devices
- * when it runs. An account this Host does not sync (no signed-in user) keeps its recordings locally.
+ * recording in `.recordings` inside the account's Aeven folder where this Host keeps one, so the audio
+ * travels with that folder to the account's devices and the file cloud and counts against its storage.
+ * An account without an Aeven folder here, such as one with no signed-in user, keeps its audio under
+ * `dataRoot`.
  */
 import { createHash } from 'node:crypto'
-import { appendFile, mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
-import type {} from '@aeven/file-sync'
+// Type-only: the Aeven folder's Context merge (ctx.aevenFolder).
+import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/host-account-data'
-import type { FileSyncFolderId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type {} from '@aeven/sync'
 import type { Config } from './config.ts'
@@ -37,6 +39,10 @@ const DOCUMENT = 'recordings'
 const MAP = 'recordings'
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const AUDIO_EXTENSION = '.webm'
+/** The folder inside an account's Aeven folder that holds its recordings' audio. */
+const AEVEN_FOLDER_AUDIO = '.recordings'
+/** Suffix of an upload in progress; file sync ignores `*.tmp`, so a partial file never travels. */
+const PARTIAL = '.tmp'
 
 /** A deleted recording, kept so the deletion reaches the account's other devices. */
 interface Tombstone {
@@ -73,9 +79,11 @@ export class Recordings extends Service {
   private readonly entries = new Map<string, Promise<Map<string, Entry>>>()
   private readonly writes = new Map<string, Promise<void>>()
   private readonly documents = new Map<string, Promise<SyncDocument | undefined>>()
+  /** Each account's audio folder once resolved; see {@link audioDir}. */
+  private readonly audioDirs = new Map<string, Promise<string>>()
 
   /**
-   * @param ctx - Host context; `sync` and `fileSync` are read optionally.
+   * @param ctx - Host context; `sync` and `aevenFolder` are read optionally.
    * @param config - validated storage configuration.
    */
   constructor(ctx: Context, private readonly config: Config) {
@@ -181,8 +189,9 @@ export class Recordings extends Service {
    */
   async remove(owner: string, id: RecordingId): Promise<void> {
     await this.commit(owner, { id, deleted: true, changedAt: Date.now() })
-    await rm(this.audioPath(owner, id), { force: true })
-    await rm(`${this.audioPath(owner, id)}.part`, { force: true })
+    const path = await this.audioPath(owner, id)
+    await rm(path, { force: true })
+    await rm(`${path}${PARTIAL}`, { force: true })
   }
 
   /**
@@ -193,8 +202,8 @@ export class Recordings extends Service {
    * @param bytes - the chunk.
    */
   async appendAudio(owner: string, id: RecordingId, index: number, bytes: Uint8Array): Promise<void> {
-    const part = `${this.audioPath(owner, id)}.part`
-    await mkdir(this.audioDir(owner), { recursive: true })
+    const part = `${await this.audioPath(owner, id)}${PARTIAL}`
+    await mkdir(await this.audioDir(owner), { recursive: true })
     if (index === 0) await writeFile(part, bytes, { mode: 0o600 })
     else {
       const size = (await stat(part)).size
@@ -210,9 +219,9 @@ export class Recordings extends Service {
    * @returns the file's size.
    */
   async finishAudio(owner: string, id: RecordingId): Promise<number> {
-    const part = `${this.audioPath(owner, id)}.part`
-    const size = (await stat(part)).size
-    await rename(part, this.audioPath(owner, id))
+    const path = await this.audioPath(owner, id)
+    const size = (await stat(`${path}${PARTIAL}`)).size
+    await rename(`${path}${PARTIAL}`, path)
     return size
   }
 
@@ -226,7 +235,8 @@ export class Recordings extends Service {
    */
   async readAudio(owner: string, id: RecordingId, offset: number, length: number): Promise<Uint8Array | undefined> {
     let handle
-    try { handle = await open(this.audioPath(owner, id), 'r') } catch (error) {
+    const path = await this.audioPath(owner, id)
+    try { handle = await open(path, 'r') } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
       throw error
     }
@@ -244,12 +254,38 @@ export class Recordings extends Service {
     return join(this.config.dataRoot, key)
   }
 
-  private audioDir(owner: string): string { return join(this.dir(owner), 'audio') }
+  /**
+   * The account's audio folder: `.recordings` in its Aeven folder when this Host keeps one for the account, else
+   * `audio` under its data directory. The first answer inside the Aeven folder moves audio kept under the data
+   * directory there. While no Aeven folder service runs, the answer is not kept, so a later one can move the audio.
+   * @param owner - the account.
+   * @returns the absolute directory.
+   */
+  private audioDir(owner: string): Promise<string> {
+    const known = this.audioDirs.get(owner)
+    if (known !== undefined) return known
+    const local = join(this.dir(owner), 'audio')
+    const aevenFolder = owner === LOCAL_OWNER ? undefined : this.ctx.get('aevenFolder')
+    if (aevenFolder === undefined) return Promise.resolve(local)
+    const resolving = aevenFolder.folderOf(owner).then(async (folder) => {
+      if (folder === undefined) return local
+      const dir = join(folder, AEVEN_FOLDER_AUDIO)
+      await moveAudio(local, dir)
+      return dir
+    })
+    this.audioDirs.set(owner, resolving)
+    // A failed resolution is retried by the next request rather than kept.
+    void resolving.catch(() => { this.audioDirs.delete(owner) })
+    return resolving
+  }
 
-  private audioPath(owner: string, id: RecordingId): string { return join(this.audioDir(owner), `${recordingId(id)}${AUDIO_EXTENSION}`) }
+  private async audioPath(owner: string, id: RecordingId): Promise<string> {
+    return join(await this.audioDir(owner), `${recordingId(id)}${AUDIO_EXTENSION}`)
+  }
 
   private async audioPresent(owner: string, id: RecordingId): Promise<boolean> {
-    try { return (await stat(this.audioPath(owner, id))).isFile() } catch (error) {
+    const path = await this.audioPath(owner, id)
+    try { return (await stat(path)).isFile() } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
       throw error
     }
@@ -295,8 +331,7 @@ export class Recordings extends Service {
 
   /**
    * Open the account's synced document once sync serves the account, merge it with the local
-   * entries (the newer `changedAt` wins on both sides), follow other devices' changes, and share the
-   * audio folder with the account's devices.
+   * entries (the newer `changedAt` wins on both sides), and follow other devices' changes.
    * @param owner - the account.
    * @returns the open document, or undefined while sync does not serve the account.
    */
@@ -325,7 +360,6 @@ export class Recordings extends Service {
       map.observe((event: YMapEvent<Entry>, transaction: Transaction) => {
         if (!transaction.local) void this.take(owner, map, event.keysChanged)
       })
-      void this.share(owner)
       return handle
     }, (error: unknown) => {
       this.documents.delete(owner)
@@ -346,22 +380,9 @@ export class Recordings extends Service {
       if (remote === undefined || (local !== undefined && local.changedAt >= remote.changedAt)) continue
       entries.set(id, remote)
       changed = true
-      if (isTombstone(remote)) await rm(this.audioPath(owner, remote.id), { force: true })
+      if (isTombstone(remote)) await rm(await this.audioPath(owner, remote.id), { force: true })
     }
     if (changed) await this.persist(owner)
-  }
-
-  /** Share the account's audio folder with its other devices through file sync, when it runs. */
-  private async share(owner: string): Promise<void> {
-    const fileSync = this.ctx.get('fileSync')
-    if (fileSync === undefined) return
-    const id = brandString<FileSyncFolderId>(`recordings-${createHash('sha256').update(owner).digest('hex').slice(0, 20)}`)
-    try {
-      await mkdir(this.audioDir(owner), { recursive: true })
-      await fileSync.share({ id, owner, path: this.audioDir(owner) })
-    } catch (error) {
-      this.ctx.logger('recordings').warn(`sharing the recordings audio folder failed: ${String(error)}`)
-    }
   }
 
   private async reset(owner: string): Promise<void> {
@@ -369,6 +390,28 @@ export class Recordings extends Service {
     this.documents.delete(owner)
     ;(await opening)?.close()
   }
+}
+
+/**
+ * Move the audio files of one folder into another, then remove the first with any upload left unfinished there.
+ * @param from - the folder audio was kept in.
+ * @param to - the folder it belongs in.
+ */
+async function moveAudio(from: string, to: string): Promise<void> {
+  let names: string[]
+  try { names = await readdir(from) } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  await mkdir(to, { recursive: true })
+  for (const name of names.filter(file => file.endsWith(AUDIO_EXTENSION))) {
+    try { await rename(join(from, name), join(to, name)) } catch (error) {
+      // The Aeven folder can sit on another volume than the data directory.
+      if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error
+      await copyFile(join(from, name), join(to, name))
+    }
+  }
+  await rm(from, { recursive: true, force: true })
 }
 
 export default Recordings

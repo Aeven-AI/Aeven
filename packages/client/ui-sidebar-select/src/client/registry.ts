@@ -60,7 +60,7 @@ export type SidebarContentLauncher = (sessionId: string) => void
 export class SidebarContentRegistry extends Service {
   private readonly entries = new Map<SidebarContentKind, SidebarContentComponent>()
   private readonly closeHandlers = new Map<SidebarContentKind, SidebarSurfaceCloseHandler>()
-  private readonly launchers = new Map<SidebarContentKind, SidebarContentLauncher>()
+  private readonly launchers = new Map<SidebarContentKind, { readonly launch: SidebarContentLauncher; readonly overPane: boolean }>()
   private readonly pendingOpens = new Map<string, { kind: SidebarContentKind; newSurface: boolean; surfaceId?: string }>()
   private readonly listeners = new Set<() => void>()
   /** Bumped on every add or removal, so a reader can compare snapshots. */
@@ -94,13 +94,17 @@ export class SidebarContentRegistry extends Service {
    * Make one kind a launcher: picking it runs `launch` and opens no pill.
    * @param kind - the content kind this launcher answers.
    * @param launch - receives the column's session when the kind is picked.
+   * @param options - `overPane` makes the launcher answer even where a pane is composed for the kind, for a
+   * client that cannot run that pane.
+   * @param options.overPane - whether the launcher outranks a composed pane; false when omitted.
    * @returns disposer removing the launcher.
    */
-  registerLauncher(kind: SidebarContentKind, launch: SidebarContentLauncher): () => void {
-    this.launchers.set(kind, launch)
+  registerLauncher(kind: SidebarContentKind, launch: SidebarContentLauncher, options?: { readonly overPane?: boolean }): () => void {
+    const entry = { launch, overPane: options?.overPane ?? false }
+    this.launchers.set(kind, entry)
     this.emit()
     return () => {
-      if (this.launchers.get(kind) === launch) {
+      if (this.launchers.get(kind) === entry) {
         this.launchers.delete(kind)
         this.emit()
       }
@@ -110,12 +114,13 @@ export class SidebarContentRegistry extends Service {
   /**
    * The launcher for a kind, when one has registered and no pane answers the
    * kind: a composed pane outranks a launcher, such as a desktop-handoff
-   * prompt, for the same kind.
+   * prompt, for the same kind, unless the launcher registered `overPane`.
    * @param kind - the content kind to resolve.
    * @returns its launch action, or undefined while the kind has none or a pane answers it.
    */
   launcher(kind: SidebarContentKind): SidebarContentLauncher | undefined {
-    return this.entries.has(kind) ? undefined : this.launchers.get(kind)
+    const entry = this.launchers.get(kind)
+    return entry === undefined || (this.entries.has(kind) && !entry.overPane) ? undefined : entry.launch
   }
 
   /**

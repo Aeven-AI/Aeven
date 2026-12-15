@@ -49,6 +49,9 @@
     },
     {
       "path": "../../api/gateway/tsconfig.client.json"
+    },
+    {
+      "path": "../../speech/speaker-diarization-web"
     }
   ]
 }

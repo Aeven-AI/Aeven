@@ -187,8 +187,6 @@ const packageFileExtras: Readonly<Record<string, readonly string[]>> = {
   '@aeven/motion': ['audit'],
   // The pinned whisper.cpp asset lock is read through `<package>/runtime/assets.json`.
   '@aeven/speech-to-text-whisper': ['runtime/assets.json'],
-  // The pinned diarization model lock is read through `<package>/runtime/assets.json`.
-  '@aeven/speaker-diarization': ['runtime/assets.json'],
   // The bundle patch's browser MCP rows name the npm-shipped server runner as
   // their own plugin module beside the glue plugin.
   // tsdown also shares the surface code between the root and ./surface entries through a hashed chunk.

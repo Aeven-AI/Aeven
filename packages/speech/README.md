@@ -28,6 +28,7 @@ The Service Definition owns selection and cancellation; the Remote connects a br
 | [`api-speech-to-text/`](api-speech-to-text/README.md) | Exposes the `speech` Remote to the browser: provider discovery, preparation, and one complete-recording transcription |
 | [`speech-to-text-whisper/`](speech-to-text-whisper/README.md) | Registers the local Whisper recognizer: a managed whisper.cpp worker, models verified on demand, and the preparation state the surfaces show |
 | [`speaker-diarization/`](speaker-diarization/README.md) | Owns `ctx.speakerDiarization`: splits a recording by voice and embeds each stretch, with models verified on demand |
+| [`speaker-diarization-web/`](speaker-diarization-web/README.md) | Owns `ctx.browserDiarization`: the same diarization pipeline in the browser on WebGPU, for Hosts without a native diarizer |
 | [`recordings/`](recordings/README.md) | Owns `ctx.recordings`: the Recorder's saved transcripts per account through account sync, and their audio through file sync |
 | [`tool-recordings/`](tool-recordings/README.md) | Gives the agent `recording_list`, `recording_read`, and `recording_rename` over the account's saved recordings |
 

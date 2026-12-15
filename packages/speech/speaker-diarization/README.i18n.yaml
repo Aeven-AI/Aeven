@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/speech/speaker-diarization/README.md
-README.md: 489287ba1ba9c8f24e41b40d8eff7f3defcf6b81
-README.zh.md: a731798459a7a4b4826f6ca9068dbf928fd4b6cd
+README.md: 66b5bd79109c3fae31b1f454f2c14dc56928ed12
+README.zh.md: beb0980c45567d6d40216889e509536c8239be28

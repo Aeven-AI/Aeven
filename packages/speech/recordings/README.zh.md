@@ -1,5 +1,5 @@
 ---
-description: "按账户保存录音机的录音：转录经账户同步镜像，音频文件经文件同步共享。"
+description: "按账户保存录音机的录音：转录经账户同步镜像，音频文件保存在账户的 Aeven 文件夹中。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`ctx.recordings` 为每个账户保存录音机已完成的录音。一个账户的转录保存在 `dataRoot` 下的一个 JSON 文件中，并镜像到该账户同步的 `recordings` 文档，因此会出现在它的所有设备上；最后修改的条目胜出，删除会留下墓碑记录，在所有设备上移除录音及其音频。音频是每段录音一个文件，存放在账户的音频文件夹中，文件同步运行时会把该文件夹共享给账户的其他设备。本宿主不同步的账户（例如没有登录用户时）会把录音保存在本地。
+`ctx.recordings` 为每个账户保存录音机已完成的录音。一个账户的转录保存在 `dataRoot` 下的一个 JSON 文件中，并镜像到该账户同步的 `recordings` 文档，因此会出现在它的所有设备上；最后修改的条目胜出，删除会留下墓碑记录，在所有设备上移除录音及其音频。音频是每段录音一个文件，存放在账户 Aeven 文件夹内的 `.recordings` 中，因此随该文件夹到达账户的各设备、托管应用与文件云，并计入账户的存储空间。在本宿主上没有 Aeven 文件夹的账户（例如没有登录用户时）把音频保存在 `dataRoot` 下，账户的 Aeven 文件夹首次使用时会把这些音频移入其中。
 
 ## 目录
 
@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-以绝对路径 `dataRoot` 编排本插件；`maxAudioBytes` 限制一段录音的音频大小。每个方法都以 `owner` 接收账户（没有登录用户时为 `LOCAL_OWNER`，也可从服务的 `localOwner` 读取）：`list` 按从新到旧返回摘要，`has` 在不访问音频文件的情况下判断账户是否有录音，`get` 返回一段录音，`save` 保存一段含有已转录语音的录音，`rename` 与 `remove` 修改一段录音，`appendAudio`、`finishAudio` 与 `readAudio` 分块传输它的音频。`recordingId` 会在任何非 UUID 的 id 成为文件名之前拒绝它。服务在 `sync/status` 时打开账户的同步文档，与本地条目合并，并在编排了 `ctx.fileSync` 时通过它共享音频文件夹。
+以绝对路径 `dataRoot` 编排本插件；`maxAudioBytes` 限制一段录音的音频大小。每个方法都以 `owner` 接收账户（没有登录用户时为 `LOCAL_OWNER`，也可从服务的 `localOwner` 读取）：`list` 按从新到旧返回摘要，`has` 在不访问音频文件的情况下判断账户是否有录音，`get` 返回一段录音，`save` 保存一段含有已转录语音的录音，`rename` 与 `remove` 修改一段录音，`appendAudio`、`finishAudio` 与 `readAudio` 分块传输它的音频。`recordingId` 会在任何非 UUID 的 id 成为文件名之前拒绝它。服务在 `sync/status` 时打开账户的同步文档并与本地条目合并；在编排了 `ctx.aevenFolder` 时从中读取账户的 Aeven 文件夹。上传中的文件带 `.tmp` 后缀，文件同步会忽略它。
 
 -----
 
@@ -33,7 +33,7 @@ kind: "package-reference"
 
 - [api-speech-to-text](../api-speech-to-text/README.zh.md) —— 把本存储暴露给浏览器的 `speech` Remote 方法。
 - [ui-sidebar-meeting](../../client/ui-sidebar-meeting/README.zh.md) —— 录音机，它把录音保存到这里并列出它们。
-- [sync](../../sync/sync/README.zh.md) 与 [file-sync](../../sync/file-sync/README.zh.md) —— 本存储所依托的账户同步与文件同步。
+- [sync](../../sync/sync/README.zh.md) 与 [aeven-folder-sync](../../sync/aeven-folder-sync/README.zh.md) —— 本存储所依托的账户同步与同步的 Aeven 文件夹。
 
 -----
 
@@ -50,7 +50,7 @@ kind: "package-reference"
 ## 已知限制与延期工作
 
 - **无不变式伴生入口** —— 不发布不变式伴生入口，因为每个账户的条目只有一个所有者，即本服务，它在同一次提交中写入本地文件与同步文档，不存在可与之背离的独立观察。
-- **音频依赖文件同步** —— 没有文件同步的宿主（例如托管应用）能收到转录，但收不到音频；正因如此，录音机只在桌面应用中编排。
+- **音频随 Aeven 文件夹传输** —— 没有 Aeven 文件夹服务的宿主能收到转录，但收不到音频；录音的音频要等该文件夹把它带到另一台设备后，才能在那里播放。
 - **录音机中没有重命名控件** —— agent 通过 `recording_rename` 重命名，但录音机的弹窗没有提供重命名。
 
 <a id="dev-note"></a>

@@ -69,7 +69,7 @@ async function compose(home: string, withSettings: boolean): Promise<Context> {
 function registerProviders(ctx: Context): void {
   const speech = ctx.get('speechToText')!
   for (const id of ['whisper-local', 'another-provider']) speech.register({
-    info: { id: id as SpeechProviderId, name: id, location: 'host-local', languages: ['auto', 'nl', 'en'] },
+    info: { id: id as SpeechProviderId, name: id, location: 'host-local', languages: ['auto', 'nl', 'en'], timedSegments: true },
     transcribe: () => Promise.reject(new Error('Changing preferences must not transcribe audio')),
   })
 }

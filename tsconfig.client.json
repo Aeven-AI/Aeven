@@ -31,6 +31,8 @@
     // list is the TS6307 this program refuses.
     "packages/experimental/browser-overlay/src/*.ts",
     "packages/client/tsdown.client.ts",
+    // The browser diarizer's parity suite checks its client engine against the Host's native runtime.
+    "packages/speech/speaker-diarization-web/tests/parity.e2e.ts",
     "scripts/client-build-environment.ts",
     "scripts/*.client.spec.ts",
     "scripts/client-bundle-css.spec.ts",
@@ -89,6 +91,7 @@
     { "path": "./packages/client/ui-sidebar-terminal" },
     { "path": "./packages/client/ui-sidebar-device" },
     { "path": "./packages/client/ui-sidebar-meeting" },
+    { "path": "./packages/speech/speaker-diarization-web" },
     { "path": "./packages/client/ui-brand-official" },
     { "path": "./packages/client/ui-approval" },
     { "path": "./packages/client/ui-imagine" },

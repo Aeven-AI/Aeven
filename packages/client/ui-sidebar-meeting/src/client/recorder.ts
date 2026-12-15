@@ -8,12 +8,15 @@
  * macOS, Windows and Linux; a plain browser asks the reader to share a tab or screen with audio.
  *
  * Each source's utterances (several sentences each, see capture.ts) queue for transcription through
- * the speech Remote one at a time, in the order they ended. An utterance is always transcribed whole,
- * as dictation transcribes one whole recording, because Whisper needs the context. While the Host's
- * speaker diarizer is ready, a computer-audio utterance is also split by voice; each of Whisper's
- * timed sentences takes the voice that spoke during most of it, and each voice is matched against
- * the voices heard so far, so the others read as Speaker 1, Speaker 2, and so on. When the
- * recording finishes, every sentence is matched again against the final voices.
+ * the speech Remote one at a time, in the order they ended. An utterance is transcribed whole, as
+ * dictation transcribes one whole recording, because Whisper needs the context. While a speaker
+ * diarizer is ready (the Host's, or the browser's on a Host without one), a computer-audio utterance
+ * is also split by voice; each of Whisper's timed sentences takes the voice that spoke during most of
+ * it, and each voice is matched against the voices heard so far, so the others read as Speaker 1,
+ * Speaker 2, and so on. A recognizer that times no sentences instead transcribes each voice's part of
+ * an utterance with several voices on its own; the parts are cut from the same pause-free audio, so
+ * no silence is sent. When the recording finishes, every sentence is matched again against the final
+ * voices.
  *
  * Both sources are also mixed into one Opus track. A recording that ends with transcribed speech is
  * handed, with that audio, to the save callback; a discarded one is dropped.
@@ -23,10 +26,11 @@
  * detected in it, then decodes everything in that language and decodes again, in it, the utterances
  * transcribed before it settled that came out in another language.
  */
-import type { DiarizationRequest, SpeakerSegment, SpeechCatalog, TranscriptionRequest } from '@aeven/api-speech-to-text/types'
+import type { SpeakerSegment, SpeechCatalog, TranscriptionRequest } from '@aeven/api-speech-to-text/types'
 import type { Transcript } from '@aeven/speech-to-text/types'
 import type { RemoteResult } from '@aeven/typert-protocol'
-import { loadUtteranceWorklet, SAMPLE_RATE, UtteranceSource, wavBase64, type Utterance } from './capture.ts'
+import { loadUtteranceWorklet, SAMPLE_RATE, sliceUtterance, UtteranceSource, wavBase64, type Utterance } from './capture.ts'
+import type { MeetingDiarizer } from './diarization.ts'
 
 /** Who an utterance came from. */
 export type Speaker = 'me' | 'them'
@@ -74,7 +78,6 @@ export interface RecorderSnapshot {
 export interface SpeechCalls {
   catalog(): Promise<RemoteResult<SpeechCatalog>>
   transcribe(request: TranscriptionRequest, signal: AbortSignal): Promise<RemoteResult<Transcript>>
-  diarize(request: DiarizationRequest, signal: AbortSignal): Promise<RemoteResult<SpeakerSegment[]>>
 }
 
 /** A voice heard in this recording: the running sum of its unit embeddings. */
@@ -84,7 +87,7 @@ interface Voice {
 }
 
 /** A diarized stretch of one utterance with the meeting voice it was matched to. */
-interface LabelledStretch {
+export interface LabelledStretch {
   readonly start: number
   readonly end: number
   readonly voice: number | undefined
@@ -178,6 +181,8 @@ export class MeetingRecorder {
     language: string
     /** Language hints the selected provider accepts. */
     languages: readonly string[]
+    /** Whether the selected provider times its sentences; see `SpeechProviderInfo.timedSegments`. */
+    timedSegments: boolean
   } | undefined
   /** Seconds of speech per language Whisper detected, until the meeting language settles. */
   private spoken = new Map<string, number>()
@@ -197,11 +202,11 @@ export class MeetingRecorder {
 
   /**
    * @param speech - the speech Remote calls.
-   * @param diarizationReady - whether the Host's speaker diarizer can serve requests now.
+   * @param diarizer - the speaker diarizer: readiness and requests.
    */
   constructor(
     private readonly speech: SpeechCalls,
-    private readonly diarizationReady: () => boolean,
+    private readonly diarizer: Pick<MeetingDiarizer, 'ready' | 'diarize'>,
     private readonly persist: (recording: RecorderSnapshot, audio: Blob | undefined) => Promise<void>,
   ) {}
 
@@ -257,7 +262,10 @@ export class MeetingRecorder {
         this.fail(run, { kind: 'voiceNotReady' })
         return
       }
-      this.selection = { providerId: selection.providerId, language: selection.language, languages: provider.languages }
+      this.selection = {
+        providerId: selection.providerId, language: selection.language, languages: provider.languages,
+        timedSegments: provider.timedSegments,
+      }
       this.spoken = new Map()
       this.language = undefined
       this.unsettled = []
@@ -398,10 +406,20 @@ export class MeetingRecorder {
     this.queue = this.queue.then(async () => {
       if (run !== this.generation) return
       try {
-        const diarizing = speaker === 'them' && this.diarizationReady() ? this.diarize(utterance, signal) : undefined
-        const [decoded, stretches] = await Promise.all([this.transcribe(run, utterance, signal), diarizing])
+        const diarizing = speaker === 'them' && this.diarizer.ready()
+          ? this.diarizer.diarize(utterance, signal).then(stretches => stretches === undefined ? undefined : this.label(stretches))
+          : undefined
+        // A recognizer that times no sentences needs the voices first, to transcribe each voice's part on its own.
+        const labelledFirst = this.selection?.timedSegments === false ? await diarizing : undefined
+        const parts = labelledFirst === undefined ? [] : voiceParts(labelledFirst)
+        if (parts.length > 1) {
+          const split = await this.transcribeByVoice(run, utterance, parts, signal)
+          if (run !== this.generation) return
+          this.set({ ...this.state, segments: [...this.state.segments, ...split].sort((a, b) => a.startedAt - b.startedAt) })
+          return
+        }
+        const [decoded, labelled] = await Promise.all([this.transcribe(run, utterance, signal), diarizing])
         if (run !== this.generation || decoded === undefined) return
-        const labelled = stretches === undefined ? undefined : this.label(stretches)
         const segments = this.segmentsOf(utterance, speaker, decoded.transcript, labelled)
         if (decoded.language !== undefined && this.language === undefined && this.selection?.language === 'auto') {
           const ids = segments.map(segment => segment.id)
@@ -418,14 +436,27 @@ export class MeetingRecorder {
   }
 
   /**
-   * Split an utterance by voice; a failed diarization leaves it unlabelled.
+   * For a recognizer that times no sentences: transcribe each voice's part of an utterance on its
+   * own, so every part keeps its speaker.
+   * @param run - the recording generation.
    * @param utterance - the computer-audio utterance.
+   * @param parts - its voice parts, from {@link voiceParts}.
    * @param signal - recording cancellation.
-   * @returns its stretches, or undefined when diarization failed.
+   * @returns the segments; empty after a newer recording started.
    */
-  private async diarize(utterance: Utterance, signal: AbortSignal): Promise<readonly SpeakerSegment[] | undefined> {
-    const result = await this.speech.diarize({ audioBase64: wavBase64(utterance.wav) }, signal)
-    return result.ok ? result.value : undefined
+  private async transcribeByVoice(
+    run: number, utterance: Utterance, parts: readonly LabelledStretch[], signal: AbortSignal,
+  ): Promise<Segment[]> {
+    const segments: Segment[] = []
+    for (const part of parts) {
+      const piece = sliceUtterance(utterance, part.start, part.end)
+      if ((piece.wav.byteLength - 44) / 2 < MIN_TRANSCRIBED_SECONDS * SAMPLE_RATE) continue
+      const decoded = await this.transcribe(run, piece, signal)
+      if (run !== this.generation) return []
+      if (decoded === undefined) continue
+      segments.push(...this.segmentsOf(piece, 'them', decoded.transcript, [{ ...part, start: 0, end: part.end - part.start }]))
+    }
+    return segments
   }
 
   /**
@@ -658,6 +689,24 @@ export class MeetingRecorder {
     this.state = next
     for (const listener of this.listeners) listener()
   }
+}
+
+/**
+ * Join consecutive stretches of one voice into one part each.
+ * @param stretches - an utterance's labelled stretches, in order.
+ * @returns the parts, in order.
+ */
+export function voiceParts(stretches: readonly LabelledStretch[]): LabelledStretch[] {
+  const parts: LabelledStretch[] = []
+  for (const stretch of stretches) {
+    const last = parts.at(-1)
+    if (last === undefined || last.voice !== stretch.voice) { parts.push(stretch); continue }
+    // A merged part keeps the embedding of its longer stretch for the final relabelling.
+    const longer = stretch.end - stretch.start > last.end - last.start
+    const embedding = longer ? stretch.embedding ?? last.embedding : last.embedding ?? stretch.embedding
+    parts[parts.length - 1] = { start: last.start, end: stretch.end, voice: last.voice, embedding }
+  }
+  return parts
 }
 
 /**

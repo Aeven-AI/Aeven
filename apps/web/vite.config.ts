@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build, defineConfig } from 'vite'
@@ -186,6 +188,57 @@ function emitPhoneBrowserScripts(): Plugin {
 }
 
 /**
+ * Emit the speaker diarization Web Worker and the ONNX Runtime WebAssembly binary it runs, both under assets/
+ * with content hashes, and name the worker in a `<meta name="avn-diarization-worker">` tag. The worker reads the
+ * binary's file name and size from `__AVN_ORT_RUNTIME__` and loads it from Cache Storage, so the bundle's own
+ * reference to the binary is never fetched and is not emitted.
+ */
+function emitDiarizationWorker(): Plugin {
+  const meta = 'avn-diarization-worker'
+  const ortDist = dirname(createRequire(src('../../packages/speech/speaker-diarization-web/package.json')).resolve('onnxruntime-web/webgpu'))
+  let worker: { fileName: string; code: string } | undefined
+  let runtime: { fileName: string; source: Uint8Array } | undefined
+  return {
+    name: 'avn-diarization-worker',
+    apply: 'build',
+    async buildStart() {
+      const source = await readFile(join(ortDist, 'ort-wasm-simd-threaded.asyncify.wasm'))
+      const file = `ort-wasm-simd-threaded.asyncify-${createHash('sha256').update(source).digest('hex').slice(0, 8)}.wasm`
+      runtime = { fileName: `assets/${file}`, source }
+      const result = await build({
+        configFile: false,
+        logLevel: 'warn',
+        define: { __AVN_ORT_RUNTIME__: JSON.stringify({ file, bytes: source.byteLength }) },
+        build: {
+          write: false,
+          emptyOutDir: false,
+          minify: true,
+          target: 'es2022',
+          assetsInlineLimit: 0,
+          rollupOptions: {
+            input: src('../../packages/speech/speaker-diarization-web/src/worker.ts'),
+            output: { format: 'es', inlineDynamicImports: true, entryFileNames: 'speaker-diarization.js' },
+          },
+        },
+      })
+      const outputs = (Array.isArray(result) ? result : [result]).flatMap(entry => 'output' in entry ? entry.output : [])
+      const chunk = outputs.find(item => item.type === 'chunk')
+      if (chunk === undefined || chunk.type !== 'chunk') throw new Error('vite: the diarization worker produced no script')
+      const hash = createHash('sha256').update(chunk.code).digest('hex').slice(0, 8)
+      worker = { fileName: `assets/speaker-diarization-${hash}.js`, code: chunk.code }
+    },
+    generateBundle() {
+      if (worker === undefined || runtime === undefined) return
+      this.emitFile({ type: 'asset', fileName: worker.fileName, source: worker.code })
+      this.emitFile({ type: 'asset', fileName: runtime.fileName, source: runtime.source })
+    },
+    transformIndexHtml() {
+      return worker === undefined ? [] : [{ tag: 'meta', attrs: { name: meta, content: `./${worker.fileName}` }, injectTo: 'head' as const }]
+    },
+  }
+}
+
+/**
  * Emit preview.html beside index.html: the built index page with one module
  * script — the worker bootstrap entry — spliced ahead of its entry tag. Both
  * pages share every chunk; the extra tag is the only difference, so the
@@ -317,7 +370,7 @@ export default defineConfig({
   base: './',
   plugins: [
     rejectStandaloneServe(), clientDocumentTitle(), inlinePreloaderCss(), stripLegacyKatexFonts(), react(),
-    destageBuiltStylesheets(), preloadApplicationFonts(), emitPreviewPage(), emitPhoneBrowserScripts(),
+    destageBuiltStylesheets(), preloadApplicationFonts(), emitPreviewPage(), emitPhoneBrowserScripts(), emitDiarizationWorker(),
   ],
   build: {
     // The worker bootstrap holds its page at top-level await; Vite's default

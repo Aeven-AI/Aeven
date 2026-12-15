@@ -7,7 +7,7 @@ import type { SpeechCatalog } from '@aeven/api-speech-to-text/types'
 import { observeReadiness } from '../src/client/readiness.ts'
 
 const catalog: SpeechCatalog = {
-  providers: [{ id: 'whisper-local', name: 'Whisper small', location: 'host-local', languages: ['auto'],
+  providers: [{ id: 'whisper-local', name: 'Whisper small', location: 'host-local', languages: ['auto'], timedSegments: true,
     downloadSources: [], setupEstimate: { recommendedDiskBytes: 1, expectedMemoryBytes: 1, minimumMinutes: 1, maximumMinutes: 1 },
     preparation: { phase: 'standby', steps: [] } }],
   selection: { providerId: 'whisper-local', language: 'auto' },
