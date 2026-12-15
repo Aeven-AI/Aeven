@@ -2315,7 +2315,7 @@ export interface Config {
    * anyone opening the page; 0 scans only when the page asks.
    */
   readonly backgroundScanMs: number
-  /** File the derived lists are kept in across restarts; absent, they are kept in memory only. */
+  /** File the derived lists and each account's last complete answer are kept in across restarts; absent, they are kept in memory only. */
   readonly cacheFile?: string
   /** Characters of a page's opening searched for its `<title>`, which names its card. */
   readonly titleChars: number

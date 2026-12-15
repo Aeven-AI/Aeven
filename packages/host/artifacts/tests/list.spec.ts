@@ -1,10 +1,11 @@
 /**
  * The Artifacts list over stored Sessions: a file here carries its card picture's id, a file that should be here and
  * is gone is left out, a file another device holds is listed once that device's picture has arrived, and a later
- * visit is answered at once from the last complete answer while a scan behind it announces what changed.
+ * visit, also the first after a restart, is answered at once from the last complete answer while a scan behind it
+ * announces what changed.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -248,6 +249,28 @@ describe('artifacts list', () => {
     expect(listSnapshots.mock.calls.length).toBeGreaterThan(scans)
 
     await vi.waitFor(async () => { expect((await list()).items.map(item => item.path)).toEqual(['/work/b.md', '/work/a.md']) })
+  })
+
+  it('answers the first visit after a restart from the last complete answer and announces what the scan behind it found', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'avn-artifacts-'))
+    folders.push(folder)
+    const cacheFile = join(folder, 'lists.json')
+    const sessions = [await made('s1', 1000, ['/work/a.md']), await made('s0', 500, ['/work/z.md'])]
+    const here = new Set(['/work/a.md', '/work/b.md', '/work/z.md'])
+    const before = await mount(sessions, here, new Set(), undefined, { cacheFile })
+    expect((await before.list()).items.map(item => item.path).sort()).toEqual(['/work/a.md', '/work/z.md'])
+    before.ctx.registry.delete(ArtifactsService)
+    await vi.waitFor(async () => { expect(JSON.parse(await readFile(cacheFile, 'utf8'))).toHaveProperty('answers.account-1') })
+
+    sessions.unshift(await made('s2', 2000, ['/work/b.md']))
+    const after = await mount(sessions, here, new Set(), undefined, { cacheFile, readsPerPage: 1 })
+    const answer = await after.list()
+    expect(answer.nextCursor).toBeNull()
+    expect(answer.items.map(item => item.path).sort()).toEqual(['/work/a.md', '/work/z.md'])
+    await vi.waitFor(() => { expect(after.changes.map(([id]) => id)).toEqual(['s2']) })
+    // The stopping service writes the answer that scan found; the folder goes only once that write has landed.
+    after.ctx.registry.delete(ArtifactsService)
+    await vi.waitFor(async () => { expect(JSON.stringify(JSON.parse(await readFile(cacheFile, 'utf8')))).toContain('/work/b.md') })
   })
 
   it('announces a Session whose files are all gone with an empty list', async () => {

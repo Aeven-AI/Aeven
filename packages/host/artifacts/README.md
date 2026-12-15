@@ -43,7 +43,7 @@ The service requires `sessionPersistence` and `identityUsers`. When present it a
 | --- | --- | --- |
 | `readsPerPage` | 20 | Session logs one `list` call reads at most; Sessions whose list is already kept do not count. |
 | `backgroundScanMs` | 0 | How often every account whose Sessions this Host stores is scanned in the background, each as that account, so its card pictures are drawn and its present files recorded without anyone opening the page; 0 scans only on request. One pass runs at a time, one account after another, lists the stored Sessions once for every account and page, and reads only Session logs that changed. The hosted and desktop bundles set 30 minutes. |
-| `cacheFile` | absent | JSON file the derived lists are kept in across restarts; absent, they are kept in memory only. |
+| `cacheFile` | absent | JSON file the derived lists and each account's last complete answer are kept in across restarts; absent, they are kept in memory only. |
 | `titleChars` | 65,536 | Characters of a page's opening searched for its `<title>`. |
 | `searchFile` | absent | SQLite database of the search index; absent, the index lives in memory and is rebuilt after a restart. |
 | `searchContentChars` | 20,000 | Characters of a file's own text the index keeps. |
@@ -90,7 +90,7 @@ Each failure costs one round and is logged at debug level under `artifacts`. A l
 
 ### Derived lists and paging
 
-`collectArtifacts` folds one Session log into its artifacts. `list` keeps each Session's result by stored revision, in memory and in `cacheFile` (written through a temporary name, one write at a time), and forgets Sessions gone from storage while keeping other accounts' entries. A page stops after `readsPerPage` log reads, so a cold scan answers its first cards while older logs are still unread and a warm scan answers in one call. The last complete answer for each account is kept in memory: a later first-page call returns it at once, a scan of every page runs again behind it, and each Session whose artifacts differ is announced with `artifacts/change`. The background and refresh scans read page after page, yielding the event loop between pages, and record the files this device holds once the last page is read. Presence checks run beside the scan, 25 Sessions at a time with the event loop yielded between batches, and each folder is checked once for a skill source.
+`collectArtifacts` folds one Session log into its artifacts. `list` keeps each Session's result by stored revision, in memory and in `cacheFile` (written through a temporary name, one write at a time), and forgets Sessions gone from storage while keeping other accounts' entries. A page stops after `readsPerPage` log reads, so a cold scan answers its first cards while older logs are still unread and a warm scan answers in one call. The last complete answer for each account is kept in memory and in `cacheFile`: a later first-page call, also the first after a restart, returns it at once, a scan of every page runs again behind it, and each Session whose artifacts differ is announced with `artifacts/change`. The background and refresh scans read page after page, yielding the event loop between pages, and record the files this device holds once the last page is read. Presence checks run beside the scan, 25 Sessions at a time with the event loop yielded between batches, and each folder is checked once for a skill source.
 
 ### The search index
 
