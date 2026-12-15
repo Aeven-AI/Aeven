@@ -5,7 +5,7 @@ description: Make a web app with React and Vite — pages, forms, charts, dashbo
 
 # Web apps
 
-Run `command -v aeven-new-app` first: its answer decides how the app is made.
+Run `command -v aeven-new-app` first: its answer decides how the app is made. `$SKILL` below is this skill's directory, from `<skill_resources>`.
 
 ## When `aeven-new-app` exists
 
@@ -26,7 +26,7 @@ Your commands run in Æven's cloud, where every app starts from one shared React
 
 Your commands run on the person's own computer. Make the app in a new folder of the session workspace; the folders already there are the person's other work, which you read, copy or change only when they name one. When that workspace holds another project's own code, such as a repository, make it in a new folder of the Aeven folder the runtime context names instead. Anywhere else on the computer, each file you read or write asks the person first.
 
-`$SKILL` below is this skill's directory, from `<skill_resources>`. Create the app with `node "$SKILL/scripts/new-app.mjs" vite <folder>`: a React + TypeScript app on Vite, with its packages already installed. Add any other package it needs with `npm install`. Then show it by calling `sidebar_files` with action `open` and the path of its `index.html`: the Files view beside the conversation runs the project's own dev server, with live reload. Do not start the dev server yourself. The browser tools (`preview_*`) open web addresses, not this file.
+Create the app with `node "$SKILL/scripts/new-app.mjs" vite <folder>`: a React + TypeScript app on Vite, with its packages already installed. Add any other package it needs with `npm install`. Then show it by calling `sidebar_files` with action `open` and the path of its `index.html`: the Files view beside the conversation runs the project's own dev server, with live reload. Do not start the dev server yourself. The browser tools (`preview_*`) open web addresses, not this file.
 
 Before you reply after changing the app, run its build (`npm run build`) and fix what it reports. Æven's web app and the person's other devices have no dev server for this project and show its last build.
 
@@ -46,4 +46,4 @@ Visitors see the version last published. Check every change in the preview: a bu
 
 ## Cloud database, sign-in, files and server functions
 
-When the app needs data that outlasts one browser, is shared between people, belongs to signed-in users, or needs code that runs on a server, such as payments or webhooks, give it Æven's cloud backend: its own PostgreSQL database, sign-in with an Æven account on a screen in the app's own design, file storage, live updates, server functions with secrets, and mail. It works the same in the preview, on the published site, and on `localhost`. Read `$SKILL/database/backend.md` (`$SKILL` is this skill's directory, from `<skill_resources>`) before you use the `app_database` tool, and follow it. An app whose folder holds `.aeven/copy/` is a copy someone sent the person and has no backend yet: read `$SKILL/database/backend.md` and set the copy up first. An app whose folder holds `.aeven/transfer/` was transferred to the person with its backend: read the same file and take its site over first.
+When the app needs data that outlasts one browser, is shared between people, belongs to signed-in users, or needs code that runs on a server, such as payments or webhooks, give it Æven's cloud backend: its own PostgreSQL database, sign-in with an Æven account on a screen in the app's own design, file storage, live updates, server functions with secrets, and mail. It works the same in the preview, on the published site, and on `localhost`. Read `$SKILL/database/backend.md` before you use the `app_database` tool, and follow it. When the app's folder holds `.aeven/copy/` (a copy someone sent the person, with no backend yet) or `.aeven/transfer/` (transferred to the person with its backend), read that file first and set the copy up or take its site over.
