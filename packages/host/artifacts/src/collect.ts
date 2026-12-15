@@ -746,6 +746,7 @@ export function collectArtifacts(
       })
     }
   }
+  mergeDevicePaths(byPath, header.cwd, written)
   // Listed while it is on disk; the presence check leaves out one the exporter did not write.
   for (const [path, page] of pages) {
     const kind = artifactKind(path)
@@ -876,14 +877,52 @@ export function collectArtifacts(
   const shown = apps.map((item) => {
     if (item.kind !== 'page' || artifactName(item.path) !== 'index.html') return item
     const folder = `${appFolderOf(comparable(item.path, header.cwd))}/`
+    // A relative folder also takes the edits another device logged under its absolute path (see mergeDevicePaths).
+    const relative = !/^(?:\/|[A-Za-z]:\/)/u.test(folder)
     let edited: number | undefined
     for (const edit of edits) {
-      if (edit.time === undefined || !edit.path.startsWith(folder) || BUILT_OR_HIDDEN.test(edit.path.slice(folder.length))) continue
+      const nested = relative && /^(?:\/|[A-Za-z]:\/)/u.test(edit.path) ? edit.path.indexOf(`/${folder}`) : -1
+      const start = edit.path.startsWith(folder) ? 0 : nested < 0 ? -1 : nested + 1
+      if (edit.time === undefined || start < 0 || BUILT_OR_HIDDEN.test(edit.path.slice(start + folder.length))) continue
       if (edited === undefined || edit.time > edited) edited = edit.time
     }
     return edited === undefined ? item : { ...item, edited }
   })
   return shown.sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/**
+ * Lists once a file the Session's tools recorded under two spellings: an absolute path on one device and a
+ * folder-qualified relative path on another, such as a chat that ran on the desktop and then in Aeven Cloud, whose
+ * working folders differ. The relative entry stands, as for a reply's link ({@link matchesRelativePath}), with the
+ * earlier creation time, the stored copy of either, and the title of a page the absolute path wrote whole.
+ * @param byPath - the Session's produced artifacts by recorded path; changed in place.
+ * @param cwd - the Session's working directory, when recorded.
+ * @param written - the `<title>` of each page Aeven last wrote whole, by the path the call named.
+ */
+function mergeDevicePaths(byPath: Map<string, Artifact>, cwd: string | undefined, written: ReadonlyMap<string, string>): void {
+  const relatives = new Map<string, string>()
+  for (const path of byPath.keys()) {
+    const rel = qualifiedRelative(path)
+    if (rel !== undefined) relatives.set(rel, path)
+  }
+  if (relatives.size === 0) return
+  for (const [path, item] of [...byPath]) {
+    const full = comparable(path, cwd)
+    if (!full.startsWith('/') && !/^[A-Za-z]:\//u.test(full)) continue
+    const rel = [...relatives.keys()].find(candidate => full.endsWith(`/${candidate}`))
+    const key = rel === undefined ? undefined : relatives.get(rel)
+    const kept = key === undefined ? undefined : byPath.get(key)
+    if (key === undefined || key === path || kept === undefined) continue
+    const attachmentId = kept.attachmentId ?? item.attachmentId
+    byPath.delete(path)
+    byPath.set(key, {
+      ...kept,
+      createdAt: Math.min(kept.createdAt, item.createdAt),
+      ...written.has(path) && !written.has(key) ? { title: item.title } : {},
+      ...attachmentId === undefined ? {} : { attachmentId },
+    })
+  }
 }
 
 /**

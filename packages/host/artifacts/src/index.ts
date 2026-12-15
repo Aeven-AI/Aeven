@@ -88,7 +88,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 20
+const CACHE_VERSION = 21
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
