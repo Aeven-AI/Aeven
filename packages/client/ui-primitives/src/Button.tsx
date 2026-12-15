@@ -18,6 +18,8 @@ export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar'
  *   sets `aria-busy` and draws the spinner, in the button's text colour, over
  *   the hidden label, so the button keeps its width. The owner still drops
  *   presses while busy.
+ * @param props.children - the label. Every label stays on one line; a text
+ *   label wider than the space its row leaves ends in an ellipsis.
  * @returns the button element; native button attributes pass through.
  */
 export function Button({ variant = 'ghost', size = 'md', icon, busy, className, children, ...rest }: {
@@ -28,17 +30,19 @@ export function Button({ variant = 'ghost', size = 'md', icon, busy, className, 
   className?: string | undefined
   children?: ReactNode
 } & ButtonHTMLAttributes<HTMLButtonElement>) {
+  // A text label sits in its own box, the only kind text-overflow applies to; element children keep their flex layout.
+  const text = typeof children === 'string' || typeof children === 'number'
   const content = (
     <>
       {icon != null && <span className={css.icon}>{icon}</span>}
-      {children}
+      {text ? <span className={css.label}>{children}</span> : children}
     </>
   )
   if (busy === undefined) {
-    return <button type="button" className={clsx(css.button, css[variant], css[size], className)} {...rest}>{content}</button>
+    return <button type="button" className={clsx(css.button, text && css.text, css[variant], css[size], className)} {...rest}>{content}</button>
   }
   return (
-    <button type="button" className={clsx(css.button, css.busyable, css[variant], css[size], className)} {...rest} aria-busy={busy || undefined}>
+    <button type="button" className={clsx(css.button, text && css.text, css.busyable, css[variant], css[size], className)} {...rest} aria-busy={busy || undefined}>
       <span className={css.content}>{content}</span>
       {busy && <Spinner className={css.busySpinner} />}
     </button>
