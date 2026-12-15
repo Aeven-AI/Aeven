@@ -47,6 +47,7 @@
     "@aeven/scope": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
+    "chokidar": "^5.0.0",
     "zod": "^4.4.3",
     "mime-types": "^3.0.2"
   },

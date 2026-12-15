@@ -77,6 +77,8 @@ export interface WorkStateOptions {
   checkpointMaxBytes: number
   /** Untracked files a checkpoint reads the size of at once. */
   checkpointFileConcurrency: number
+  /** Folder names whose untracked files no checkpoint lists or carries, wherever they lie in the work tree. */
+  checkpointSkip: readonly string[]
   /** Delay after a turn before its work is checkpointed, so a burst of turns writes one checkpoint. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint to arrive before it runs without it. */
@@ -284,7 +286,8 @@ export class WorkState {
     await mkdir(staging, { recursive: true })
     try {
       await this.git.output(['diff', '--binary', 'HEAD', `--output=${join(staging, DIFF)}`], { cwd: path, roots: [staging] })
-      const listed = await this.git.output(['ls-files', '-z', '--others', '--exclude-standard'], { cwd: path })
+      const skipped = this.options.checkpointSkip.map(name => `--exclude=${name}/`)
+      const listed = await this.git.output(['ls-files', '-z', '--others', '--exclude-standard', ...skipped], { cwd: path })
       const untracked = listed.split('\0').filter(entry => entry !== '')
       const unpushed = Number((await this.git.output(['rev-list', '--count', 'HEAD', '--not', '--remotes'], { cwd: path })).trim())
       const diffBytes = (await stat(join(staging, DIFF))).size

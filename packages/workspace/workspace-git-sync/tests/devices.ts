@@ -111,8 +111,9 @@ export function account() {
    * @param name - the device id.
    * @param confined - whether it is a Host serving many accounts, whose Git commands run confined.
    * @param checkpointMaxBytes - the largest checkpoint the device writes.
+   * @param checkpointSkip - folder names whose untracked files the device's checkpoints leave out.
    */
-  function device(name: string, confined = false, checkpointMaxBytes = 10 * 1024 * 1024): Device {
+  function device(name: string, confined = false, checkpointMaxBytes = 10 * 1024 * 1024, checkpointSkip: readonly string[] = []): Device {
     const peer = brandString<FileSyncPeerId>(`${name}-peer`)
     const fileSync = {
       connected: () => Promise.resolve(true),
@@ -141,6 +142,7 @@ export function account() {
       confined,
       checkpointMaxBytes,
       checkpointFileConcurrency: 4,
+      checkpointSkip,
       checkpointDebounceMs: 0,
       handoffWaitMs: 1000,
       handoffStallMs: 1000,
