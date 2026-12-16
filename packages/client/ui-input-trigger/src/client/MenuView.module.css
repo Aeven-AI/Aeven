@@ -60,6 +60,7 @@
   line-height: 1.375rem;
   color: var(--dsw-alias-label-primary);
   text-align: left;
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 /* One shared highlight: pointer motion parks it here through the hover event,
@@ -157,6 +158,7 @@
   border-radius: 4px;
   /* label-caption, the quiet tint the composer's access-mode chevron uses. */
   color: var(--dsw-alias-label-caption);
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 .drill:hover {
@@ -215,6 +217,7 @@
   line-height: 1.125rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 .crumb:hover {
   background: var(--dsw-alias-interactive-bg-hover);
@@ -231,4 +234,12 @@
   flex: none;
   display: inline-flex;
   color: var(--dsw-alias-label-caption);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item,
+  .drill,
+  .crumb {
+    transition: none;
+  }
 }

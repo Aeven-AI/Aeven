@@ -152,6 +152,7 @@
   display: flex;
   align-items: flex-start;
   border-radius: var(--dsw-aeven-radius-control);
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 .item:not(.itemOpen) > .rowLine:hover {
@@ -278,6 +279,7 @@
   background: transparent;
   color: var(--dsw-alias-label-tertiary);
   cursor: pointer;
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 .rowButton:hover:not(:disabled) {
@@ -504,4 +506,11 @@
   flex: none;
   width: 12px;
   height: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rowLine,
+  .rowButton {
+    transition: none;
+  }
 }

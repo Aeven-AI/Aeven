@@ -1,5 +1,5 @@
 /**
- * The notifications question after sign-in: Aeven's standard modal holding this device's Notifications switch, and the
+ * The notifications question after sign-in: Aeven's standard modal with Enable and Close actions, and the
  * dialog explaining Brave's push setting when turning the switch on fails there. The question waits until no other
  * dialog has shown for {@link QUIET_MS}, so it comes after the passkey popup that follows a sign-in.
  */
@@ -7,8 +7,9 @@ import { useEffect, useState } from 'react'
 import type { ObservableSnapshot } from '@aeven/client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import type {} from '@aeven/client-ui-layout/client'
-import { Modal, SettingsRow, Switch } from '@aeven/client-ui-primitives'
+import { Button, Modal } from '@aeven/client-ui-primitives'
 import type { NotificationsState } from './NotificationsRow.tsx'
+import css from './NotificationsPrompt.module.css'
 
 /** How long no other dialog must show before the question opens. */
 const QUIET_MS = 3_000
@@ -78,12 +79,20 @@ export function NotificationsPrompt(props: NotificationsPromptProps) {
   const quiet = useQuietPage(asking)
   return (
     <>
-      <Modal open={asking && quiet} onClose={dismiss} title={t('title')} description={t('info')} closeLabel={t('close')}>
-        <SettingsRow
-          title={t('promptSwitch')}
-          description={state.blocked ? t('blocked') : undefined}
-          control={<Switch checked={state.enabled} onChange={setNotifications} label={t('promptSwitch')} />}
-        />
+      <Modal
+        open={asking && quiet}
+        onClose={dismiss}
+        title={t('title')}
+        description={t('info')}
+        closeLabel={t('close')}
+        footer={(
+          <div className={css.actions}>
+            <Button variant="primary" onClick={() => { setNotifications(true) }}>{t('enable')}</Button>
+            <Button variant="outline" onClick={dismiss}>{t('close')}</Button>
+          </div>
+        )}
+      >
+        {state.blocked ? <p className={css.blocked}>{t('blocked')}</p> : undefined}
       </Modal>
       <Modal open={state.braveHelp} onClose={closeBraveHelp} title={t('braveTitle')} description={t('braveBody')} closeLabel={t('close')} />
     </>

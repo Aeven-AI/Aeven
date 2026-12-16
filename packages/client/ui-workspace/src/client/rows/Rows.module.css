@@ -186,17 +186,18 @@
 
 /* Idle mark: the ring, or the arrow ring on the selected Session, at the group
    folder's own size. A Session that is not under the pointer and not selected
-   keeps it faint. The pointer on the row, a selected Session, or a hovered
-   search result draws it at the row's own ink. */
+   keeps it faint. The pointer on the row, a selected Session, an unread
+   Session, or a hovered search result draws it at the row's own ink. */
 .idleMark {
   flex: none;
   width: 18px;
   height: 18px;
   color: var(--dsw-alias-label-primary);
   opacity: 0.1;
-  transition: opacity 150ms var(--ds-ease-in-out);
+  transition: opacity var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
+.idleMark.unread,
 .sessionRow:hover .idleMark,
 .sessionRow.selected .idleMark,
 .searchResultRow:hover .idleMark {
@@ -312,7 +313,7 @@
 .rowActions > * {
   opacity: 0;
   pointer-events: none;
-  transition: opacity 150ms var(--ds-ease-in-out);
+  transition: opacity var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 /* A folder's menu and New Session button appear while the pointer is on the
@@ -432,7 +433,8 @@
     transition: none;
   }
 
-  .idleMark {
+  .idleMark,
+  .rowActions > * {
     transition: none;
   }
 }

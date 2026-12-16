@@ -90,6 +90,7 @@
   line-height: 1.375rem;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 .row:hover:not(:disabled),
@@ -169,6 +170,7 @@
   line-height: 1.375rem;
   cursor: pointer;
   text-align: left;
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 .cell:hover,
@@ -219,6 +221,7 @@
   line-height: 1.375rem;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 .option:hover:not(:disabled),
@@ -325,5 +328,13 @@
 @media (prefers-reduced-motion: reduce) {
   .pane[data-drilled] {
     animation: model-pane-fade 120ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row,
+  .cell,
+  .option {
+    transition: none;
   }
 }

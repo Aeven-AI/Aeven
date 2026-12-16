@@ -73,7 +73,7 @@ interface WorkerScope {
     openWindow(url: string): Promise<WindowClient | null>
   }
   readonly registration: {
-    showNotification(title: string, options: { body?: string; tag?: string; data?: unknown; icon?: string }): Promise<void>
+    showNotification(title: string, options: { body?: string; tag?: string; data?: unknown; icon?: string; badge?: string }): Promise<void>
   }
   skipWaiting(): Promise<void>
   addEventListener(type: 'push', listener: (event: { data: { json(): unknown } | null; waitUntil(work: Promise<unknown>): void }) => void): void
@@ -151,6 +151,8 @@ scope.addEventListener('push', (event) => {
     ...typeof payload.body === 'string' ? { body: payload.body } : {},
     ...sessionId === undefined ? {} : { tag: sessionId, data: { sessionId } },
     icon: '/web-app-manifest-192x192.png',
+    // Android's status bar draws the badge's alpha alone; without one it draws the browser's own icon.
+    badge: '/notification-badge-96x96.png',
   }))
 })
 
