@@ -68,6 +68,8 @@ Consumers call one of two exported helpers, never the header:
 
 Both throw `WorkingDirectoryUnavailableError` when the session's workspace has no local folder, and fall back to the header only when this plugin is not composed at all — a composition with no workspace registry, and therefore no synced sessions either. The shell tools (`tool-bash`, `tool-bash-persistent`, `tool-pwsh`, `tool-pwsh-persistent`), file tools (`tool-fs`), `glob`/`grep` (`tool-fs-search`), `tool-lsp`, `tool-media`, `bash-edit-guard`, the terminal panel, the workspace file browser, project instruction discovery, project context, hooks, and the Codex subagent provider all resolve through them. A persistent shell spawned in another directory restarts on its next command.
 
+The package also exports `workingDirectoryProjectionDefinition`, the projection unit itself: a consumer that keeps folded values on disk, such as the workspace file browser's `placesFile`, checks them against its `stateVersion` and `wire.viewSchema`.
+
 `@aeven/tool-working-directory` exposes the same capability to the model as `working_directory`; `@aeven/worktrees` moves sessions with `enter()`, and `@aeven/subagent` places children with `inherit()`.
 
 ## Known Limitations and Deferred Work

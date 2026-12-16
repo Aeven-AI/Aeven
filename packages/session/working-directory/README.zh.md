@@ -71,6 +71,8 @@ Chats 等虚拟工作区没有文件夹绑定。由本设备写入的聊天使�
 
 两者都会在会话的工作区没有本地文件夹时抛出 `WorkingDirectoryUnavailableError`，且只在本插件根本没有被组合时回退到头部：这种组合没有工作区注册表，因此也没有同步会话。shell 工具（`tool-bash`、`tool-bash-persistent`、`tool-pwsh`、`tool-pwsh-persistent`）、文件工具（`tool-fs`）、`glob`/`grep`（`tool-fs-search`）、`tool-lsp`、`tool-media`、`bash-edit-guard`、终端面板、工作区文件浏览器、项目指令发现、项目上下文、钩子与 Codex subagent 提供方都通过它们解析目录。在另一个目录中启动的持久 shell 会在下一条命令时重启。
 
+本包还导出 `workingDirectoryProjectionDefinition`，即投影单元本身：在磁盘上保存折叠值的使用方（例如工作区文件浏览器的 `placesFile`）依据其 `stateVersion` 与 `wire.viewSchema` 校验这些值。
+
 `@aeven/tool-working-directory` 把同一能力以 `working_directory` 暴露给模型；`@aeven/worktrees` 用 `enter()` 移动会话，`@aeven/subagent` 用 `inherit()` 安置子级。
 
 <a id="known-limitations-and-deferred-work"></a>

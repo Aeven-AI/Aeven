@@ -490,11 +490,14 @@
       name: '@aeven/document-extract-video'
 
     # Workspace listings, text previews and name search for the right
-    # sidebar's file explorer.
+    # sidebar's file explorer. `placesFile` keeps where each idle conversation
+    # ran across restarts, so the Created page's first scan after a restart
+    # reads only the logs that changed.
     - id: api-workspace-files
       name: '@aeven/api-workspace-files'
       config:
         historyDir: !!js avnHomePath('file-history')
+        placesFile: !!js avnHomePath('workspace-files', 'places.json')
 
     # Interactive shells the right sidebar's terminal pills attach to.
     - id: terminal-controller

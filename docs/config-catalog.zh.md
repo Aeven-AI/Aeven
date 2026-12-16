@@ -602,6 +602,11 @@ export interface Config {
   readonly maxViewBytes: number
   /** The folder earlier file versions are kept in; empty (the default) keeps none. */
   readonly historyDir: string
+  /**
+   * The file that keeps, across restarts, where each idle conversation's stored log says it ran, by stored revision;
+   * empty (the default) keeps them in memory only.
+   */
+  readonly placesFile: string
   /** Versions kept per file; the oldest go first. */
   readonly historyMaxVersions: number
   /** Inclusive byte cap on one kept version; a larger file keeps none. */

@@ -338,7 +338,7 @@
     verifyReads: !!js process.platform === 'linux'
 
 # This row replaces the web-app row's config, so it names the version folder
-# again: earlier versions of each file stay in the Host's own home, outside the
+# and the places file again: earlier versions of each file stay in the Host's own home, outside the
 # account folders the jail mounts, and are read only through confined reads.
 # A jailed command's HOME is its workspace, so the caches of npm, pnpm and
 # other tools (`.npm`, `.local`, `.cache`) land in it: the change stream and
@@ -350,6 +350,7 @@
   config:
     confineReads: true
     historyDir: !!js avnHomePath('file-history')
+    placesFile: !!js avnHomePath('workspace-files', 'places.json')
     searchSkip: ['.git', 'node_modules', '.npm', '.local', '.cache', '.aeven-projects', '.stversions']
 
 # ── page preview on its own origin ──────────────────────────────────────────
