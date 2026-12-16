@@ -30,6 +30,12 @@
       "path": "../../fs/fs"
     },
     {
+      "path": "../app-preview"
+    },
+    {
+      "path": "../../util/values"
+    },
+    {
       "path": "../artifact-previews"
     },
     {

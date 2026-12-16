@@ -34,7 +34,7 @@ export type { FileShareDialogProps, ShareLinks } from './FileShare.tsx'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
-    /** Public links for workspace files, which the Files pane's Share dialog offers beside its invitations. */
+    /** Public links for workspace files: the Share dialog the Files pane and the Created page open, and which files have a link. */
     shareLinks: ShareLinks
   }
 }
@@ -83,13 +83,14 @@ export function apply(ctx: ClientContext): void {
   const remove: MessageShareInjected['remove'] = async shareId => outcome(await ctx.remote.messageShare.delete({ shareId }))
   const removeAll: MessageShareInjected['removeAll'] = async () => outcome(await ctx.remote.messageShare.deleteAll())
   ctx.provide('shareLinks', {
-    FileShareDialog: fileShareDialog((sessionId, path) => ({
-      share: async () => outcome(await ctx.remote.messageShare.createFile({ sessionId, path })),
-      preview: async () => outcome(await ctx.remote.messageShare.previewFile({ sessionId, path })),
+    FileShareDialog: fileShareDialog((sessionId, path, copy) => ({
+      share: async () => outcome(await ctx.remote.messageShare.createFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
+      preview: async () => outcome(await ctx.remote.messageShare.previewFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
       list,
       remove,
       removeAll,
     }), ctx.locale.bind(NS)),
+    fileLinks: async files => outcome(await ctx.remote.messageShare.fileLinks({ files })),
   })
 
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({

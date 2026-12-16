@@ -4,7 +4,8 @@
  * app and serves its last build, whose index page answers every page address that names no file. The browser keeps a
  * build's content-named files and the versioned page script, and asks again for every other answer. A Host that
  * holds a page's folder keeps a copy of it, and a Host that does not serves the page, and the package files it
- * loads, from that copy; there its owner also publishes, updates, renames and unpublishes the page's site.
+ * loads, from that copy; there its owner also publishes, updates, renames and unpublishes the page's site. A shared
+ * app goes online under a site of its own.
  */
 import { rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -21,7 +22,7 @@ import type { IndexInjection, IndexRequest, WebHostRoute } from '@aeven/host-web
 import type { User } from '@aeven/identity-user'
 import type { Session } from '@aeven/session'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
-import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type Config as ConfigValue } from '@aeven/host-app-preview'
+import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type AppProjects, type Config as ConfigValue } from '@aeven/host-app-preview'
 import type { SiteRecord } from '../src/names.ts'
 import { PageCopies } from '../src/page-copies.ts'
 import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, entryDocument } from '../src/pages.ts'
@@ -135,6 +136,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   const services = options.services ?? {}
   const tools = new Map<string, ToolDefinition>()
   const restores: Array<{ folder: string; written: Array<[string, boolean]>; removed: Array<[string, boolean]> }> = []
+  const provided = new Map<string, unknown>()
   const ctx = {
     effect: (start: () => unknown) => {
       const dispose = start()
@@ -155,7 +157,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
         else listeners.set(name, waterfall(rest))
       }
     },
-    provide: () => {},
+    provide: (name: string, value: unknown) => { provided.set(name, value) },
     logger: { debug: () => {}, info: () => {}, warn: () => {} },
     get: (name: string) => services[name],
     // Every injected service is ready at once; the tool registry keeps what the plugin registers.
@@ -214,7 +216,9 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
     origin: 'http://{name}.preview.test', registryFile, publishDir: join(state, 'published'), ...options.config,
   } as Partial<ConfigValue> as ConfigValue)
   await apply(ctx as unknown as Context, config)
-  return { workspace, state, listeners, chains, routes, registryFile, tools, restores, reads: fs.reads, host: () => host as WebHostRoute }
+  return {
+    workspace, state, listeners, chains, routes, registryFile, tools, restores, provided, reads: fs.reads, host: () => host as WebHostRoute,
+  }
 }
 
 /** Ask the index page's injections for a page request. */
@@ -554,6 +558,42 @@ async function source(host: Awaited<ReturnType<typeof mount>>, path: string, ses
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, path }),
   }))
 }
+
+describe('a shared app', () => {
+  const OWNER: User = { id: 'owner-a' } as User
+
+  it('puts the app online under a site of its own, the same one each time, and leaves the page\'s own site unpublished', async () => {
+    const api = await siteApi()
+    const host = await mount({
+      config: { apiUrl: api.url },
+      services: { identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) } },
+    })
+    await files(host.workspace, { 'site/index.html': '<h1>App</h1>', 'site/app.js': 'go()' })
+    const apps = host.provided.get('appProjects') as AppProjects
+    const signal = new AbortController().signal
+
+    await expect(apps.shareSite(SESSION as never, 'site/index.html', 'owner-a', signal)).resolves.toEqual({ url: 'https://desk-live.sites.test/' })
+    await expect(apps.shareSite(SESSION as never, `${host.workspace}/site/index.html`, 'owner-a', signal)).resolves.toEqual({ url: 'https://desk-live.sites.test/' })
+
+    const claims = api.calls.filter(call => /^PUT \/api\/sites\/[0-9a-f]{32}$/.test(call))
+    expect(claims).toHaveLength(2)
+    expect(claims[1]).toBe(claims[0])
+    expect(api.calls).toContain(`POST ${claims[0]?.slice(4) ?? ''}/publish`)
+    expect(apps.published(SESSION as never, ['site/index.html'])).toBe(false)
+  })
+
+  it('answers not-found for a page the workspace does not hold, and asks the directory nothing', async () => {
+    const api = await siteApi()
+    const host = await mount({
+      config: { apiUrl: api.url },
+      services: { identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) } },
+    })
+    const apps = host.provided.get('appProjects') as AppProjects
+
+    await expect(apps.shareSite(SESSION as never, 'gone/index.html', 'owner-a', new AbortController().signal)).resolves.toEqual({ refused: 'not-found' })
+    expect(api.calls).toEqual([])
+  })
+})
 
 describe('download source', () => {
   it("zips an app's folder under its name, leaving out dot files, node_modules and the build", async () => {

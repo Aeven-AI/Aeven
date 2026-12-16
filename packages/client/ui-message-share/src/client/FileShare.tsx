@@ -7,7 +7,7 @@
 import { useCallback, useMemo, useState, type ComponentType, type ReactNode } from 'react'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type { SessionId } from '@aeven/session/types'
-import type { MessageShareLink, MessageSharePreview } from '@aeven/host-message-share/types'
+import type { MessageShareFileLinksValue, MessageShareFileRequest, MessageShareLink, MessageSharePreview } from '@aeven/host-message-share/types'
 import type { MessageShareInjected, ShareOutcome } from './slots.ts'
 import { ManageLinksDialog } from './ManageLinksDialog.tsx'
 import { ShareDialog } from './ShareDialog.tsx'
@@ -62,6 +62,8 @@ export interface FileShareDialogProps {
   readonly sessionId: SessionId
   /** Workspace-relative or absolute path of the file. */
   readonly path: string
+  /** Attachment id of the file's stored copy, shared when the workspace holds no file at `path`. */
+  readonly copy?: string | undefined
   readonly onClose: () => void
 }
 
@@ -69,6 +71,12 @@ export interface FileShareDialogProps {
 export interface ShareLinks {
   /** The open share dialog of one workspace file. */
   readonly FileShareDialog: ComponentType<FileShareDialogProps>
+  /**
+   * Find which of the named files already have a link.
+   * @param files - the files, each by Session and path.
+   * @returns the files that have one, with their links; a file without a link is left out.
+   */
+  readonly fileLinks: (files: readonly MessageShareFileRequest[]) => Promise<ShareOutcome<MessageShareFileLinksValue>>
 }
 
 /**
@@ -78,12 +86,12 @@ export interface ShareLinks {
  * @returns the dialog component.
  */
 export function fileShareDialog(
-  verbs: (sessionId: SessionId, path: string) => FileShareVerbs,
+  verbs: (sessionId: SessionId, path: string, copy: string | undefined) => FileShareVerbs,
   t: TranslateNS<'share'>,
 ): ComponentType<FileShareDialogProps> {
-  return function FileShareDialog({ sessionId, path, onClose }: FileShareDialogProps): ReactNode {
+  return function FileShareDialog({ sessionId, path, copy, onClose }: FileShareDialogProps): ReactNode {
     // One set of verbs per file, so the thumbnail draws its card once.
-    const bound = useMemo(() => verbs(sessionId, path), [path, sessionId])
+    const bound = useMemo(() => verbs(sessionId, path, copy), [copy, path, sessionId])
     return <FileShare verbs={bound} onClose={onClose} t={t} />
   }
 }

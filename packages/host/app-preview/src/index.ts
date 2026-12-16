@@ -133,7 +133,23 @@ export interface AppProjects {
    * stamp since this Host started is not read again. Absent, the folder is read.
    */
   keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void
+  /**
+   * Put a page's app online for a share link, as the caller: built and sent as a publish is, under a site of its own
+   * whose name is derived from the account, conversation, and folder, so sharing the page again replaces that copy.
+   * The page's own site, name, and published copy stay as they are.
+   * @param sessionId - the conversation whose workspace holds the page.
+   * @param path - the page's path, relative to the workspace or absolute.
+   * @param account - the account the share link is filed under.
+   * @param signal - aborts the build and the transfer.
+   * @returns the running app's address, or why it could not be put online.
+   */
+  shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>
 }
+
+/** A page's app put online for a share link, or why it was not. */
+export type SharedSiteResult =
+  | { readonly url: string }
+  | { readonly refused: 'signed-out' | 'not-found' | 'too-large' | 'build-failed' | 'unavailable' }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -951,6 +967,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const parent = parentOfBuild(folder)
       keepCopy(sessionId, parent !== undefined && names.known(sessionId, parent) !== undefined ? parent : folder, owner, stamp)
     },
+    shareSite: (sessionId, path, account, signal) => shareSite(sessionId, path, account, signal),
   } satisfies AppProjects)
   /** Request headers of a preview that stay with this Host. */
   const ownHeaders: ReadonlySet<string> = new Set([CREDENTIAL_HEADER, NAVIGATION_HEADER])
@@ -2797,6 +2814,40 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return { status: 413, error: error.message === 'too many files' ? 'too-many-files' : 'publish-too-large' }
       }
       if (isAbsent(error)) return { status: 404, error: 'not found' }
+      throw error
+    }
+  }
+
+  /**
+   * Build and send a page's app under the site of a share link: {@link AppProjects.shareSite}.
+   * @returns the app's address, or why it was not put online.
+   */
+  const shareSite = async (sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult> => {
+    if (directory === undefined) return { refused: 'unavailable' }
+    const named = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
+    if (named === undefined) return { refused: 'not-found' }
+    const keyed = await keyedPath(sessionId, named, signal)
+    const { folder, page } = placeOf(keyed)
+    try {
+      const source = await heldFolder(sessionId, folder, signal)
+      if (source?.info.type !== 'directory' || !await opens(sessionId, keyed, signal)) return { refused: 'not-found' }
+      // The directory files a site under a 32-hex id and serves it under one DNS label; both follow from the account,
+      // conversation, and folder, so the same app shared again replaces its copy and nothing needs to be stored here.
+      const seed = createHash('sha256').update(`share-site\n${account}\n${sessionId}\n${folder}`).digest('hex')
+      const record: SiteRecord = { name: `s${seed.slice(32, 63)}`, id: seed.slice(0, 32), sessionId, folder, owner: account, createdAt: Date.now() }
+      const claimed = await directory.claim(account, record.id, record.name)
+      if (claimed !== undefined) return { refused: claimed === 'signed-out' ? 'signed-out' : 'unavailable' }
+      const built = await builtOf(record, signal)
+      if (built === 'failed') return { refused: 'build-failed' }
+      const base = built?.base ?? source
+      const origin = built === undefined ? undefined : { root: source.target, output: built.output }
+      const done = await publishLive(record, account, { folder: base.target }, built === undefined ? page : 'index.html', signal, origin)
+      if (typeof done !== 'string') return { url: done.url }
+      if (done === 'signed-out') return { refused: 'signed-out' }
+      return { refused: done === 'publish-too-large' || done === 'too-many-files' || done === 'file-too-large' || done === 'too-large' ? 'too-large' : 'unavailable' }
+    } catch (error: unknown) {
+      if (error instanceof PublishLimitError) return { refused: 'too-large' }
+      if (isAbsent(error)) return { refused: 'not-found' }
       throw error
     }
   }

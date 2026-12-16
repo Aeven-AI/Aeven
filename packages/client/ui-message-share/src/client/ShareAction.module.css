@@ -139,11 +139,71 @@
 
 /* Link manager: a scrolling column of rows inside the dialog body. Rows span
    the body's full width, so their buttons line up under the close disc. */
+/* The links scroll without drawing a bar and fade out at both edges, as the
+   Files pane's lists do. The padding at each end is the fade, so nothing fades
+   at rest, and the negative margin keeps the dialog's spacing. */
 .list {
+  --links-fade: 16px;
   display: flex;
   flex-direction: column;
-  max-height: min(60vh, 480px);
+  max-height: calc(min(60vh, 480px) + 2 * var(--links-fade));
+  margin: calc(-1 * var(--links-fade)) 0;
+  padding: var(--links-fade) 0;
   overflow-y: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--links-fade),
+    #000 calc(100% - var(--links-fade)),
+    transparent 100%
+  );
+}
+
+.list::-webkit-scrollbar {
+  display: none;
+}
+
+/* As the Markdown popup in Created loads: while the first page loads the list holds three rows' height with the
+   spinner centred in it, then grows or shrinks to the rows' own height as they fade in. The target is clamped
+   inside `calc-size()` so the change runs its whole length; a browser without `calc-size()` takes it at once. */
+.list {
+  height: auto;
+  height: calc-size(auto, min(size, min(60vh, 480px) + 2 * var(--links-fade)));
+  transition: height 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.list:has(> .loading:first-child) {
+  height: calc(3 * 52px + 2 * var(--links-fade));
+}
+
+.list:has(> .loading:first-child) > .loading {
+  flex: 1;
+  align-items: center;
+  padding: 0;
+}
+
+.row,
+.empty {
+  animation: avn-share-links-fade-in 260ms ease both;
+}
+
+@keyframes avn-share-links-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .list {
+    transition: none;
+  }
+
+  .row,
+  .empty {
+    animation: none;
+  }
 }
 
 .row {
@@ -230,7 +290,6 @@
   justify-content: center;
   padding: 12px 0;
 }
-
 
 .sentinel {
   flex: none;

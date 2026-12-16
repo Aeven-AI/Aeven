@@ -59,6 +59,32 @@ export interface MessageShareFileRequest {
   readonly sessionId: SessionId
   /** Workspace-relative or absolute path of the file. */
   readonly path: string
+  /**
+   * Attachment id of the file's stored copy, which the Session's log cites; shared when the workspace holds no file at
+   * `path`, such as a generated clip or a file made on another device.
+   */
+  readonly copy?: string | undefined
+}
+
+/** Ask which workspace files already have a link. */
+export interface MessageShareFileLinksRequest {
+  /** The files, each by Session and path. */
+  readonly files: readonly MessageShareFileRequest[]
+}
+
+/** One workspace file's existing link. */
+export interface MessageShareFileLink {
+  /** Session whose workspace holds the file, as the request named it. */
+  readonly sessionId: SessionId
+  /** Path of the file, as the request named it. */
+  readonly path: string
+  /** The file's link. */
+  readonly link: MessageShareLink
+}
+
+/** The requested files that already have a link; a file without one is left out. */
+export interface MessageShareFileLinksValue {
+  readonly links: readonly MessageShareFileLink[]
 }
 
 /** The card a message's or file's link unfurls with, drawn before the link exists. */

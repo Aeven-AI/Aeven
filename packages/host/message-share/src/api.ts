@@ -33,6 +33,8 @@ const listSchema = z.object({
   nextCursor: z.string().min(1).transform(value => value as MessageShareCursor).nullable(),
 })
 
+const lookupSchema = z.object({ items: z.array(linkSchema) })
+
 const removedSchema = z.object({ removed: z.literal(true) })
 const removedCountSchema = z.object({ removed: z.number().int().nonnegative() })
 
@@ -85,18 +87,27 @@ export class ShareApi {
   /**
    * Publish one file, or refresh the link the file already has.
    * @param owner - the signed-in account.
-   * @param target - Session the file belongs to, the key the Host gave the file, its name and media type.
+   * @param target - Session the file belongs to, the key the Host gave the file, its name and media type, and for a web
+   * page the address of its running app.
    * @param bytes - the file's content.
    * @param picture - the file's picture, sent ahead of its content; the link's card and page show it.
    * @returns the link.
    */
   async createFile(
     owner: string,
-    target: { readonly sessionId: SessionId; readonly key: string; readonly name: string; readonly mediaType: string },
+    target: {
+      readonly sessionId: SessionId
+      readonly key: string
+      readonly name: string
+      readonly mediaType: string
+      readonly site?: string
+    },
     bytes: Uint8Array,
     picture: Uint8Array | undefined,
   ): Promise<MessageShareLink> {
     const query = new URLSearchParams({ sessionId: target.sessionId, key: target.key, name: target.name })
+    // A web page's running app, which the link's page shows in place of the file.
+    if (target.site !== undefined) query.set('site', target.site)
     let body = bytes
     if (picture !== undefined) {
       // The API reads the picture's length from the query and takes the file's bytes after it.
@@ -126,6 +137,19 @@ export class ShareApi {
     const answer = await this.send(owner, 'POST', `/api/shares/files/card?${query.toString()}`, picture ?? new Uint8Array(), 'image/webp')
     if (!answer.ok) return await this.refuse(answer)
     return new Uint8Array(await answer.arrayBuffer())
+  }
+
+  /**
+   * Find the account's links of the named files.
+   * @param owner - the signed-in account.
+   * @param files - Session and key of each file, at most the API's `shares.maxLookupFiles`.
+   * @returns the links that exist; a file without one is left out.
+   */
+  async lookupFiles(
+    owner: string,
+    files: readonly { readonly sessionId: SessionId; readonly key: string }[],
+  ): Promise<readonly MessageShareLink[]> {
+    return lookupSchema.parse(await this.call(owner, 'POST', '/api/shares/files/lookup', { files })).items
   }
 
   /**

@@ -90,6 +90,16 @@ export interface ArtifactThumbs {
     sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>,
   ): Promise<Uint8Array | undefined>
   /**
+   * The picture of a stored copy the Session's log cites, such as a generated clip or a file no longer on this
+   * device, drawn now when none is stored for the copy.
+   * @param sessionId - the Session whose log cites the copy, read as the acting user.
+   * @param path - the file's path, whose extension names its kind.
+   * @param attachmentId - the copy's content address.
+   * @returns the WebP bytes, or undefined for a kind whose copy has no picture, a copy the log does not cite or this
+   * Host cannot read, or one whose drawing gave no picture.
+   */
+  pictureOfCopy(sessionId: SessionId, path: string, attachmentId: string): Promise<Uint8Array | undefined>
+  /**
    * The id of the picture of a stored copy.
    * @param path - the file's path, whose extension names its kind.
    * @param attachmentId - the copy's content address.
@@ -917,6 +927,25 @@ export function apply(ctx: Context, config: Config): void {
       if (image === 'none') return undefined
       await point(owner, sessionId, path, subject.id, subject.project !== undefined)
       return image
+    },
+    pictureOfCopy: async (sessionId, path, attachmentId) => {
+      const kind = previewKind(path)
+      if (kind === undefined || !COPY_KINDS.has(kind)) return undefined
+      const signal = AbortSignal.timeout(config.timeoutMs * 2)
+      let image: CachedPreview
+      try {
+        if (!await authorizeCopy(sessionId, attachmentId, signal)) return undefined
+        const owner = await scopeForSession(sessionId)
+        image = await pictureOf(owner, copyId(kind, attachmentId), async () => {
+          const bytes = await readStoredCopy(attachmentId, signal)
+          return bytes === undefined ? 'none' : await drawBytes(kind, path, bytes, signal)
+        })
+      } catch (error) {
+        // An absent Session or a copy this Host cannot read has no picture, as the route answers it.
+        logger.debug('no picture of copy %s: %s', attachmentId, error instanceof Error ? error.message : String(error))
+        return undefined
+      }
+      return image === 'none' ? undefined : image
     },
     idOfCopy: (path, attachmentId) => {
       const kind = previewKind(path)

@@ -11,8 +11,10 @@
  */
 
 import type {} from '@aeven/api-workspace-files'
+import type {} from '@aeven/host-app-preview'
 import type {} from '@aeven/host-artifact-previews'
-import type {} from '@aeven/attachment'
+import type { AttachmentId } from '@aeven/attachment'
+import { brandString } from '@aeven/brand'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/settings'
 import type {} from '@aeven/workspace'
@@ -25,8 +27,9 @@ import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import type { MessageId } from '@aeven/llm/brand'
 import type { SessionInspection } from '@aeven/session-persistence'
 import type { SessionId } from '@aeven/session/types'
-import { readableEvents } from '@aeven/session'
+import { readableEvents, type SessionEvent } from '@aeven/session'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
+import { assertNever } from '@aeven/util-values'
 import { ShareApi, ShareApiError } from './api.ts'
 import { buildSnapshot, findShareTarget, responseText, type ShareTarget } from './snapshot.ts'
 import type {
@@ -35,6 +38,9 @@ import type {
   MessageShareDeleteRequest,
   MessageShareDeleteValue,
   MessageShareFailureCode,
+  MessageShareFileLink,
+  MessageShareFileLinksRequest,
+  MessageShareFileLinksValue,
   MessageShareFileRequest,
   MessageShareLink,
   MessageShareListRequest,
@@ -68,6 +74,10 @@ export interface Config {
   readonly imageTargetBytes: number
   /** Largest file one file link carries, in bytes; the Aeven API's `shares.maxFileBytes` must be at least this. */
   readonly maxFileBytes: number
+  /** Files one lookup call to the Aeven API names; the API's `shares.maxLookupFiles` must be at least this. */
+  readonly maxLookupFiles: number
+  /** Budget for building and sending a shared web page's app, in milliseconds. */
+  readonly siteTimeoutMs: number
 }
 
 /** One workspace file read for a file link. */
@@ -77,6 +87,23 @@ interface SharedFile {
   readonly name: string
   readonly mediaType: string
   readonly bytes: Uint8Array
+  /** Set when the bytes are the Session's stored copy, since the workspace holds no file at the path. */
+  readonly copied?: true | undefined
+}
+
+/**
+ * Whether a Session log cites a stored copy in a tool result, as the Created list finds it there.
+ * @param events - the events the acting user may read.
+ * @param copy - the copy's attachment id.
+ * @returns true when some result, or a file added to one, names it.
+ */
+function citesCopy(events: readonly SessionEvent[], copy: string): boolean {
+  return events.some((event) => {
+    // A film's video is added to its call after the result, by an event this package's event map does not declare.
+    const added = event as { readonly type: string; readonly data?: { readonly file?: { readonly attachmentId?: unknown } } }
+    if (added.type === 'tool/result-file') return added.data?.file?.attachmentId === copy
+    return event.type === 'tool/result' && JSON.stringify([event.data.meta ?? null, event.data.message.content]).includes(copy)
+  })
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -91,6 +118,11 @@ export const MESSAGE_SHARE_SETTINGS_NAMESPACE: MessageShareSettingsNamespace = '
 const MessageShareSettingsSchema: s<MessageShareSettings> = s.object({
   includePrompt: s.boolean().default(true),
 })
+
+/** Key of a workspace file's link: the same file shares under the same link again. */
+function fileKey(workspacePath: string): string {
+  return `file:${createHash('sha256').update(workspacePath).digest('hex').slice(0, 40)}`
+}
 
 /** Build a frozen refusal. */
 function rejected(code: MessageShareFailureCode): MessageShareRejected {
@@ -134,6 +166,8 @@ export class MessageShareService extends TypertRemoteService {
     imageMaxPixels: s.natural().min(1).default(1600 * 1600),
     imageTargetBytes: s.natural().min(1).default(400 * 1024),
     maxFileBytes: s.natural().min(1).default(64 * 1024 * 1024),
+    maxLookupFiles: s.natural().min(1).default(500),
+    siteTimeoutMs: s.natural().min(1).default(10 * 60_000),
   })
 
   private readonly api: ShareApi
@@ -236,8 +270,10 @@ export class MessageShareService extends TypertRemoteService {
     if (owner === undefined) return rejected('signed-out')
     const file = await this.readFile(request, true)
     if ('ok' in file) return file
-    const target = { sessionId: request.sessionId, key: file.key, name: file.name, mediaType: file.mediaType }
-    const picture = await this.pictureOf(request)
+    const site = await this.siteOf(request, owner)
+    if (site !== undefined && 'ok' in site) return site
+    const target = { sessionId: request.sessionId, key: file.key, name: file.name, mediaType: file.mediaType, ...site }
+    const picture = await this.pictureOf(request, file.copied === true)
     return await this.settle(() => this.api.createFile(owner, target, file.bytes, picture))
   }
 
@@ -252,12 +288,53 @@ export class MessageShareService extends TypertRemoteService {
     if (owner === undefined) return rejected('signed-out')
     const file = await this.readFile(request, false)
     if ('ok' in file) return file
-    const picture = await this.pictureOf(request)
+    const picture = await this.pictureOf(request, file.copied === true)
     const target = { sessionId: request.sessionId, key: file.key, name: file.name }
     return await this.settle(async () => Object.freeze({
       mediaType: 'image/png' as const,
       data: Buffer.from(await this.api.fileCard(owner, target, picture)).toString('base64'),
     }))
+  }
+
+  /**
+   * Find which workspace files already have a link, so a list of files can mark them.
+   * A file whose Session or path the acting user cannot read is left out.
+   * @param request - the files, each by Session and path.
+   * @returns the files' links, or why the lookup was refused.
+   */
+  @Remote('fileLinks')
+  async fileLinks(request: MessageShareFileLinksRequest): Promise<MessageShareResult<MessageShareFileLinksValue>> {
+    const owner = this.owner()
+    if (owner === undefined) return rejected('signed-out')
+    const files = this.ctx.get('workspaceFiles')
+    if (files === undefined) return rejected('unavailable')
+    const signal = AbortSignal.timeout(this.config.timeoutMs)
+    // A file is looked up under its workspace key and, with a stored copy, under the copy's key too: createFile keys a
+    // link by the copy when the workspace held no file.
+    const keyed = (await Promise.all(request.files.map(async (file) => {
+      const copy = file.copy === undefined ? [] : [{ file, key: fileKey(`copy:${file.copy}`) }]
+      try {
+        return [{ file, key: fileKey(await files.workspacePath(file.sessionId, file.path, signal) ?? file.path) }, ...copy]
+      } catch {
+        // An absent or foreign Session, or a refused path, has no workspace key; the lookup still asks for its copy.
+        return copy
+      }
+    }))).flat()
+    return await this.settle(async () => {
+      const links: MessageShareFileLink[] = []
+      for (let start = 0; start < keyed.length; start += this.config.maxLookupFiles) {
+        const batch = keyed.slice(start, start + this.config.maxLookupFiles)
+        const found = await this.api.lookupFiles(owner, batch.map(({ file, key }) => ({ sessionId: file.sessionId, key })))
+        const byKey = new Map(found.map(link => [`${link.sessionId}\n${link.messageId}`, link]))
+        for (const { file, key } of batch) {
+          const link = byKey.get(`${file.sessionId}\n${key}`)
+          if (link !== undefined && !links.some(known => known.sessionId === file.sessionId && known.path === file.path)) {
+            links.push(Object.freeze({ sessionId: file.sessionId, path: file.path, link }))
+          }
+        }
+      }
+      return Object.freeze({ links: Object.freeze(links) })
+    })
   }
 
   /**
@@ -332,12 +409,19 @@ export class MessageShareService extends TypertRemoteService {
       keyed = await files.workspacePath(request.sessionId, request.path, signal)
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
-      return rejected(code === 'session/not-found' ? 'session-not-found' : 'target-not-found')
+      if (code === 'session/not-found') return rejected('session-not-found')
+      located = undefined
     }
-    if (located?.info.type !== 'file') return rejected('target-not-found')
-    if ((located.info.size ?? 0) > this.config.maxFileBytes) return rejected('too-large')
     const name = request.path.split('/').filter(part => part !== '').pop() ?? request.path
     const lookup = mime.lookup(name)
+    if (located?.info.type !== 'file') {
+      if (request.copy === undefined) return rejected('target-not-found')
+      const copied = await this.readCopy(request.sessionId, request.copy, read, signal)
+      if (copied === 'not-found' || copied === 'too-large') return rejected(copied === 'not-found' ? 'target-not-found' : 'too-large')
+      // A stored copy never changes, so its content address keys the link wherever the Session named the file.
+      return { key: fileKey(`copy:${request.copy}`), name, mediaType: lookup === false ? 'application/octet-stream' : lookup, bytes: copied, copied: true }
+    }
+    if ((located.info.size ?? 0) > this.config.maxFileBytes) return rejected('too-large')
     let bytes: Uint8Array = new Uint8Array()
     try {
       if (read) bytes = await fs.readBytes(located.target, signal, this.config.maxFileBytes)
@@ -347,10 +431,66 @@ export class MessageShareService extends TypertRemoteService {
     }
     return {
       // The workspace names a file one way however the caller spelled its path, so sharing it again refreshes one link.
-      key: `file:${createHash('sha256').update(keyed ?? request.path).digest('hex').slice(0, 40)}`,
+      key: fileKey(keyed ?? request.path),
       name,
       mediaType: lookup === false ? 'application/octet-stream' : lookup,
       bytes,
+    }
+  }
+
+  /**
+   * Read a stored copy the Session's log cites, as the acting user: the copy a Created card shows for a file the
+   * workspace does not hold.
+   * @param sessionId - the Session whose log must cite the copy.
+   * @param copy - the copy's attachment id.
+   * @param read - whether to read its bytes; a preview needs only to know it is there.
+   * @param signal - aborts the read.
+   * @returns the bytes, empty when not read, or why the copy cannot be shared.
+   */
+  private async readCopy(sessionId: SessionId, copy: string, read: boolean, signal: AbortSignal): Promise<Uint8Array | 'not-found' | 'too-large'> {
+    const attachments = this.ctx.get('attachments')
+    const inspection = await this.inspectSession(sessionId)
+    if (attachments === undefined || inspection === undefined || !citesCopy(inspection.events, copy)) return 'not-found'
+    const id = brandString<AttachmentId>(copy)
+    const size = await attachments.objectBytes(id)
+    if (size !== undefined && size > this.config.maxFileBytes) return 'too-large'
+    if (!read) return new Uint8Array()
+    try {
+      // A copy another device of the account stored is fetched as the store fetches any object a read lacks.
+      const bytes = await attachments.readObject(id, signal)
+      return bytes.byteLength > this.config.maxFileBytes ? 'too-large' : bytes
+    } catch (error) {
+      // The store answers a copy neither this Host nor a device of the account holds with ATTACHMENT_NOT_FOUND.
+      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ATTACHMENT_NOT_FOUND') return 'not-found'
+      throw error
+    }
+  }
+
+  /**
+   * The running app of a web page, put online where `appProjects` runs, so the link's page shows the app itself.
+   * @param request - Session and path of the file.
+   * @param owner - the signed-in account.
+   * @returns the app's address, undefined for a file that is not a web page or a Host without apps, or the refusal.
+   */
+  private async siteOf(
+    request: MessageShareFileRequest, owner: string,
+  ): Promise<{ readonly site: string } | MessageShareRejected | undefined> {
+    const apps = this.ctx.get('appProjects')
+    if (apps === undefined || !/\.html?$/i.test(request.path)) return undefined
+    const online = await apps.shareSite(request.sessionId, request.path, owner, AbortSignal.timeout(this.config.siteTimeoutMs))
+    if ('url' in online) return { site: online.url }
+    switch (online.refused) {
+      case 'signed-out':
+        return rejected('signed-out')
+      case 'not-found':
+        return rejected('target-not-found')
+      case 'too-large':
+        return rejected('too-large')
+      case 'build-failed':
+      case 'unavailable':
+        return rejected('unavailable')
+      default:
+        return assertNever(online.refused)
     }
   }
 
@@ -360,10 +500,11 @@ export class MessageShareService extends TypertRemoteService {
    * @param request - Session and path of the file.
    * @returns the WebP bytes, or undefined.
    */
-  private async pictureOf(request: MessageShareFileRequest): Promise<Uint8Array | undefined> {
+  private async pictureOf(request: MessageShareFileRequest, copied: boolean): Promise<Uint8Array | undefined> {
     const thumbs = this.ctx.get('artifactThumbs')
     const files = this.ctx.get('workspaceFiles')
     if (thumbs === undefined || files === undefined) return undefined
+    if (copied && request.copy !== undefined) return await thumbs.pictureOfCopy(request.sessionId, request.path, request.copy)
     const signal = AbortSignal.timeout(this.config.timeoutMs)
     return await thumbs.picture(request.sessionId, request.path, async (path) => {
       try {

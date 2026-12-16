@@ -39,6 +39,8 @@ kind: "package-reference"
 | `imageMaxPixels` | `2560000` | 图片内容块发送前缩放到的像素预算。 |
 | `imageTargetBytes` | `409600` | 图片内容块发送前压缩趋近的编码大小。 |
 | `maxFileBytes` | `67108864` | 一个文件链接携带的文件上限；更大的文件以 `too-large` 拒绝。不得超过 API 的 `shares.maxFileBytes`。 |
+| `maxLookupFiles` | `500` | 一次 `fileLinks` 调用每批向 API 列出的文件数。不得超过 API 的 `shares.maxLookupFiles`。 |
+| `siteTimeoutMs` | `600000` | `createFile` 等待 `appProjects` 构建并上传 HTML 页面运行副本的时长，超时则应答 `unavailable`。 |
 
 ### Remote 方法
 
@@ -49,8 +51,9 @@ kind: "package-reference"
 | `delete` | `{ shareId }` | `{ removed: true }` |
 | `deleteAll` | 无 | `{ removed }`，删除的链接数 |
 | `preview` | `{ sessionId, messageId }` | `{ mediaType: 'image/png', data }`：链接展开时显示的卡片，base64 编码；API 不存储任何内容 |
-| `createFile` | `{ sessionId, path }` | 指向某个工作区文件副本的链接，带 `kind: 'file'` 和 `file: { name, mediaType, size }` |
+| `createFile` | `{ sessionId, path, copy? }` | 指向某个工作区文件副本的链接，带 `kind: 'file'` 和 `file: { name, mediaType, size }` |
 | `previewFile` | `{ sessionId, path }` | 该文件链接展开时显示的卡片，与 `preview` 为消息绘制的相同 |
+| `fileLinks` | `{ files: [{ sessionId, path }] }` | 所列文件中已有链接者的 `{ links: [{ sessionId, path, link }] }` |
 
 每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`session-not-found`、`target-not-found`、`too-large`、`share-limit`、`not-found` 或 `unavailable`。
 
@@ -68,7 +71,7 @@ kind: "package-reference"
 
 ### 文件
 
-`createFile` 以当前用户身份，按 workspace-file 路由的读取规则，通过 `workspaceFiles.locateFile` 和 `fs.readBytes` 读取文件，并以文件名对应的媒体类型把字节作为 `POST /api/shares/files` 的请求体发送。在运行 `artifactThumbs` 的地方，它为该文件绘制的图片放在字节之前，由 `pictureBytes` 查询参数给出长度；链接的卡片在文件名旁显示这张图片，链接页面对没有查看器的文件也显示它。`previewFile` 把同一张图片发送到 `POST /api/shares/files/card`，因此对话框的缩略图就是链接展开时的卡片。链接的键是文件工作区路径的哈希，因此无论调用方怎样书写路径，再次分享同一个文件都会刷新同一个链接。没有 workspace-files 路由的 Host 应答 `unavailable`。
+`createFile` 以当前用户身份，按 workspace-file 路由的读取规则，通过 `workspaceFiles.locateFile` 和 `fs.readBytes` 读取文件；工作区在 `path` 处没有文件且请求给出 `copy` 时，改为从 `attachments` 读取该存储副本（仅当会话日志引用它），并以该副本为链接的键。它以文件名对应的媒体类型把字节作为 `POST /api/shares/files` 的请求体发送。在运行 `artifactThumbs` 的地方，它为该文件绘制的图片放在字节之前，由 `pictureBytes` 查询参数给出长度；链接的卡片以这张图片铺满，其上是 Æven 字标，链接页面对没有查看器的文件也显示它。对于 `.html` 或 `.htm` 文件，`createFile` 先让 `appProjects.shareSite` 把该页面文件夹的运行副本发布到一个独立站点，并以 `site` 查询参数发送该站点的地址，因此链接页面在框架中显示正在运行的应用，而不是它的图片；页面自身的站点及其发布状态保持不变。拒绝时应答 `signed-out`、`target-not-found`、`too-large` 或 `unavailable`，构建失败或 Host 没有 `appProjects` 时应答最后一种。`previewFile` 把同一张图片发送到 `POST /api/shares/files/card`，因此对话框的缩略图就是链接展开时的卡片。链接的键是文件工作区路径的哈希，因此无论调用方怎样书写路径，再次分享同一个文件都会刷新同一个链接。`fileLinks` 通过 `workspaceFiles.workspacePath` 为每个所列文件推出同一个键，并按 `maxLookupFiles` 分批询问 `POST /api/shares/files/lookup`；当前用户无法读取其 Session 或路径的文件被略去。没有 workspace-files 路由的 Host 应答 `unavailable`。
 
 ### 图片
 

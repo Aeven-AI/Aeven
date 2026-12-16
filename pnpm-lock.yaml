@@ -3258,6 +3258,9 @@ importers:
       '@aeven/api-session-controller':
         specifier: workspace:^
         version: link:../../api/session-controller
+      '@aeven/api-workspace-files':
+        specifier: workspace:^
+        version: link:../../api/workspace-files
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
@@ -3267,6 +3270,9 @@ importers:
       '@aeven/client-ui-conversation':
         specifier: workspace:^
         version: link:../ui-conversation
+      '@aeven/client-ui-message-share':
+        specifier: workspace:^
+        version: link:../ui-message-share
       '@aeven/client-ui-primitives':
         specifier: workspace:^
         version: link:../ui-primitives
@@ -3288,6 +3294,9 @@ importers:
       '@aeven/host-artifacts':
         specifier: workspace:^
         version: link:../../host/artifacts
+      '@aeven/util-workspace-path':
+        specifier: workspace:^
+        version: link:../../util/workspace-path
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -9331,6 +9340,9 @@ importers:
 
   packages/host/message-share:
     dependencies:
+      '@aeven/util-values':
+        specifier: workspace:^
+        version: link:../../util/values
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -9356,6 +9368,9 @@ importers:
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
+      '@aeven/host-app-preview':
+        specifier: workspace:^
+        version: link:../app-preview
       '@aeven/host-artifact-previews':
         specifier: workspace:^
         version: link:../artifact-previews
