@@ -18,7 +18,7 @@ import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
   IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideCamera, IconPaperPlaneOutline16,
-  Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, Tooltip, lastPressWasTouch,
+  Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, Tooltip, holdScreenAwake, lastPressWasTouch,
 } from '@aeven/client-ui-primitives'
 import type { MenuEntry } from '@aeven/client-ui-primitives'
 // Type-only: the `plan` projection key merge (the TodoDock posture — the
@@ -110,6 +110,8 @@ export const InputBar = memo(function InputBar({
   const commandMenuOpen = useMenuLauncher(source => source === 'command')
   const promptError = useSession(s => s.promptError) ?? null
   const running = useSession(s => s.running) ?? false
+  // A phone that locks mid-reply suspends the page; keep its screen on while this conversation's turn runs.
+  useEffect(() => running ? holdScreenAwake() : undefined, [running])
   const subagent = useSession(s => s.subagent) ?? null
   const removed = useSession(s => s.removed) ?? false
   // Plan mode swaps the composer placeholder (the projection is the folded

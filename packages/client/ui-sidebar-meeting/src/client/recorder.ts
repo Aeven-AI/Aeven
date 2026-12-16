@@ -29,6 +29,7 @@
 import type { SpeakerSegment, SpeechCatalog, TranscriptionRequest } from '@aeven/api-speech-to-text/types'
 import type { Transcript } from '@aeven/speech-to-text/types'
 import type { RemoteResult } from '@aeven/typert-protocol'
+import { holdScreenAwake } from '@aeven/client-ui-primitives'
 import { loadUtteranceWorklet, SAMPLE_RATE, sliceUtterance, UtteranceSource, wavBase64, type Utterance } from './capture.ts'
 import type { MeetingDiarizer } from './diarization.ts'
 
@@ -201,6 +202,8 @@ export class MeetingRecorder {
   private mediaRecorder: MediaRecorder | undefined
   /** Settles with the saved track once the media recorder stopped; undefined without one. */
   private audio: Promise<Blob | undefined> = Promise.resolve(undefined)
+  /** Releases the screen wake lock; held from start until the transcript and audio are saved. */
+  private awake: (() => void) | undefined
 
   /**
    * @param speech - the speech Remote calls.
@@ -689,6 +692,10 @@ export class MeetingRecorder {
 
   private set(next: RecorderSnapshot): void {
     this.state = next
+    // A phone that locks suspends the page, which stops capture and transcription.
+    const busy = next.phase === 'starting' || next.phase === 'recording' || next.phase === 'finishing' || next.saved === 'saving'
+    if (busy && this.awake === undefined) this.awake = holdScreenAwake()
+    else if (!busy && this.awake !== undefined) { this.awake(); this.awake = undefined }
     for (const listener of this.listeners) listener()
   }
 }
