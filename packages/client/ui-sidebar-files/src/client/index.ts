@@ -18,6 +18,7 @@ import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/cl
 import { createElement, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { openTarget, showsPath, type FilesPill } from './open-target.ts'
 import { FilesPane } from './FilesPane.tsx'
+import { forget } from './memory.ts'
 import { pointAtPath } from './point.ts'
 import { answerExplorer, latestStatus, type ExplorerPaneControl } from './explorer.ts'
 import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types'
@@ -363,5 +364,9 @@ export function apply(ctx: ClientContext): void {
       })
     }
     scoped.effect(() => scoped.sidebarContent.register('files', Pane), 'ui-sidebar-files: files content kind')
+    // Closing the pill drops what it remembered; a pane unmounting on a session or pill switch keeps it.
+    scoped.effect(() => scoped.sidebarContent.registerCloseHandler('files', (sessionId, surfaceId) => {
+      forget(sessionId, surfaceId)
+    }), 'ui-sidebar-files: forget closed pills')
   })
 }

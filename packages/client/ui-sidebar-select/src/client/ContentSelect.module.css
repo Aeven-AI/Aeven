@@ -159,11 +159,15 @@
   cursor: pointer;
 }
 
+/* Glyph and cross share the seat, one over the other, and cross-fade on hover. */
 .pillGlyph,
 .pillX {
+  position: absolute;
+  inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: opacity 150ms ease;
 }
 
 /* The strip's marks carry the column toggle's own metric: an 18px box on the
@@ -193,15 +197,58 @@
 }
 
 .pillX {
-  display: none;
+  opacity: 0;
 }
 
-.pill:hover .pillGlyph {
-  display: none;
+/* Only a pointer that hovers swaps the glyph for the cross: a touch screen applies
+   :hover on the first tap and withholds that tap's click, so the seat would take
+   two taps to close. */
+@media (hover: hover) {
+  .pill:hover .pillGlyph {
+    opacity: 0;
+  }
+
+  .pill:hover .pillX {
+    opacity: 1;
+  }
 }
 
-.pill:hover .pillX {
-  display: flex;
+@media (prefers-reduced-motion: reduce) {
+  .pillGlyph,
+  .pillX {
+    transition: none;
+  }
+}
+
+/* A touch screen has no hover to reveal the seat's cross, so the pill ends in a
+   close button of its own and the glyph is only a mark. The button takes the
+   pill's full height for its touch target. */
+.pillTouchClose {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.pillTouchClose svg {
+  width: 18px;
+  height: 18px;
+}
+
+@media (hover: none) {
+  .pillClose {
+    pointer-events: none;
+  }
+
+  .pillTouchClose {
+    display: flex;
+  }
 }
 
 .pillTitle {
