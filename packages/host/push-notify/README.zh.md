@@ -9,14 +9,16 @@ kind: "package-reference"
 
 ## 概述
 
-`@aeven/push-notify` 在此 Host 运行的对话需要其所有者关注时告知 Aeven API。它以对话所有者的 Aeven 凭据发送 `POST /api/cloud/push/notify`，附带对话 id、标题和以下四种时刻之一：
+`@aeven/push-notify` 在此 Host 运行的对话需要其所有者关注时告知 Aeven API。它以对话所有者的 Aeven 凭据发送 `POST /api/cloud/push/notify`，附带对话 id、标题、预览和以下四种时刻之一：
 
 - **finished**：一个以 `completed` 或 `max-tokens` 结束的轮次之后，agent 进入空闲；
 - **failed**：一个以 `error` 或 `blocked` 结束的轮次之后，agent 进入空闲，或者一次机器人运行失败；
 - **needs-input**：一个审批、问题或位置请求在 `inputGraceMs` 内无人回答；
 - **bot-finished**：一次机器人运行成功并且有内容要报告。
 
-投递由 API 决定。它保存每台设备的推送注册，在所有者的任一设备显示该对话时暂不发送通知，并用所有者的语言撰写通知显示的那一行。
+预览是最多 `previewChars` 个字符的纯文本，去掉了 Markdown、代码块和图片：finished 和 bot-finished 取该轮最后一条回复的开头，needs-input 取第一个问题或审批的理由。failed 时刻和位置请求不带预览。
+
+投递由 API 决定。它保存每台设备的推送注册，在所有者正在某台设备上查看该对话时暂不发送通知，并用所有者的语言围绕预览撰写通知显示的那一行。
 
 ## 目录
 
@@ -40,6 +42,7 @@ kind: "package-reference"
 | `credentialRefs` | `[AEVEN_TOKEN]` | 保存每个所有者 Aeven 会话的凭据，按顺序提交，直到 API 不再回答 `401`。没有凭据的所有者不会被报告。 |
 | `inputGraceMs` | `3000` | 请求在报告 needs-input 之前保持无人回答的毫秒数。策略给出的回答会在此时间内完成。 |
 | `requestTimeoutMs` | `10000` | 一次报告在被放弃之前可用的毫秒数。 |
+| `previewChars` | `180` | 一次报告预览的最多字符数，含省略号；最多为 API 的 `300`。 |
 
 ### 不报告的情况
 

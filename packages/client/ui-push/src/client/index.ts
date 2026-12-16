@@ -1,7 +1,7 @@
 /**
  * Notifications on this device: the question after sign-in, the Settings › General switch, the presence this page
- * reports while it shows a chat (the Aeven API holds back every notification about a chat one of the reader's devices
- * shows), the desktop app's notification stream, and opening a chat from a clicked notification.
+ * reports while the reader looks at a chat (the Aeven API holds back every notification about a chat the reader looks at
+ * on one of their devices), the desktop app's notification stream, and opening a chat from a clicked notification.
  *
  * The Host reports moments through `@aeven/push-notify`; the Aeven API delivers them. A browser receives them in the
  * service worker (`apps/web/src/sw.ts`), the mobile app through its operating system's push service, and the desktop
@@ -37,7 +37,7 @@ export const inject = ['sessions', 'slots', 'locale']
 
 const NS = 'push'
 
-/** Milliseconds between repeats of this page's presence while it stays visible; the Aeven API expires it after 70 s. */
+/** Milliseconds between repeats of this page's presence while the reader looks at it; the Aeven API expires it after 70 s. */
 const PRESENCE_REPEAT_MS = 30_000
 
 /** Dismissals after which the question no longer opens on this device for the account. */
@@ -61,17 +61,28 @@ function openSession(ctx: ClientContext, sessionId: string): void {
 }
 
 /**
- * Report which chat this page shows while it is visible, and that it is hidden otherwise.
+ * Whether the reader is looking at this page: it is visible and its window has focus. A desktop window behind another
+ * app stays visible, so focus is what tells the API to hold a chat's notifications back. In the mobile app the page is
+ * the whole app, and its web view need not report focus before a tap, so being visible is enough there.
+ * @returns the answer; focus inside a frame of the page counts as the page's.
+ */
+function looking(): boolean {
+  if (document.visibilityState !== 'visible') return false
+  return (window as { avnMobile?: unknown }).avnMobile !== undefined || document.hasFocus()
+}
+
+/**
+ * Report which chat this page shows while the reader looks at it, and that nothing is shown otherwise.
  * @param ctx - Client root context.
  */
 function reportPresence(ctx: ClientContext): void {
   const path = `/push/presence/${deviceId()}`
-  // `undefined` before the first report; `false` once a hidden page was reported.
+  // `undefined` before the first report; `false` once a hidden or unfocused page was reported.
   let sent: string | null | false | undefined
   const send = (force: boolean): void => {
     const reader = signedInReader()
     if (reader === undefined) return
-    if (document.visibilityState !== 'visible') {
+    if (!looking()) {
       if (sent === false) return
       sent = false
       reader.cloud(path, { method: 'DELETE', keepalive: true }).catch(() => {})
@@ -83,6 +94,12 @@ function reportPresence(ctx: ClientContext): void {
     reader.cloud(path, { method: 'PUT', body: JSON.stringify({ sessionId: current }), keepalive: true }).catch(() => {})
   }
   const onVisibility = (): void => { send(false) }
+  // Focus moving into a frame of the page blurs the window first; the check after the move still finds the page focused.
+  let blurTimer: ReturnType<typeof setTimeout> | undefined
+  const onBlur = (): void => {
+    clearTimeout(blurTimer)
+    blurTimer = setTimeout(onVisibility, 0)
+  }
   const onHide = (): void => {
     sent = undefined
     signedInReader()?.cloud(path, { method: 'DELETE', keepalive: true }).catch(() => {})
@@ -90,15 +107,20 @@ function reportPresence(ctx: ClientContext): void {
   ctx.effect(() => ctx.sessions.list.subscribe(() => { send(false) }), 'ui-push: presence follows the open chat')
   ctx.effect(() => {
     document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onVisibility)
+    window.addEventListener('blur', onBlur)
     window.addEventListener('pagehide', onHide)
     const timer = setInterval(() => { send(true) }, PRESENCE_REPEAT_MS)
     send(true)
     return () => {
       clearInterval(timer)
+      clearTimeout(blurTimer)
       document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onVisibility)
+      window.removeEventListener('blur', onBlur)
       window.removeEventListener('pagehide', onHide)
     }
-  }, 'ui-push: presence while visible')
+  }, 'ui-push: presence while focused')
 }
 
 /**
