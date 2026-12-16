@@ -72,6 +72,8 @@ export interface RecorderSnapshot {
   readonly error: RecorderError | null
   /** Where saving the finished recording stands; null before it finishes or without speech. */
   readonly saved: 'saving' | 'saved' | 'failed' | null
+  /** The finished recording's audio, played in the done view; null before it finishes, without speech or a track. */
+  readonly audio: Blob | null
 }
 
 /** The speech Remote calls the recorder makes. */
@@ -137,7 +139,7 @@ const SAME_VOICE = 0.75
 const MIN_VOICE_SECONDS = 4
 
 const IDLE: RecorderSnapshot = {
-  phase: 'idle', startedAt: null, stoppedAt: null, segments: [], pending: 0, system: null, error: null, saved: null,
+  phase: 'idle', startedAt: null, stoppedAt: null, segments: [], pending: 0, system: null, error: null, saved: null, audio: null,
 }
 
 /** Audio containers tried for the saved track, in order; Chromium records WebM with Opus. */
@@ -345,7 +347,7 @@ export class MeetingRecorder {
       if (run !== this.generation) return
       const segments = this.relabel(this.state.segments)
       const speech = segments.some(segment => segment.text.trim() !== '')
-      this.set({ ...this.state, phase: 'done', segments, saved: speech ? 'saving' : null })
+      this.set({ ...this.state, phase: 'done', segments, saved: speech ? 'saving' : null, audio: speech ? track ?? null : null })
       if (!speech) return
       this.persist(this.state, track).then(
         () => { if (run === this.generation) this.set({ ...this.state, saved: 'saved' }) },

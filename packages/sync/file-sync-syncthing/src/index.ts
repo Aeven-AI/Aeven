@@ -408,7 +408,8 @@ export default class SyncthingFileSync extends FileSync {
     const folder = this.folders.get(id)
     if (folder === undefined) return []
     // A directory the ignore patterns name never syncs, so a copy in it is no conflict and its tree is not read.
-    const skipped = new Set([...SYNCTHING_DIRECTORIES, ...ignoredNames(this.ignoreSettings?.get().ignores ?? this.config.ignores)])
+    const ignores = ignoredNames(this.ignoreSettings?.get().ignores ?? this.config.ignores)
+    const skipped = new Set([...SYNCTHING_DIRECTORIES, ...HOST_DIRECTORIES, ...ignores])
     const conflicts: FileSyncConflict[] = []
     const pending = ['']
     for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
@@ -751,7 +752,7 @@ export default class SyncthingFileSync extends FileSync {
       paused: this.pausedOwners.has(folder.owner),
     })
     const ignores = this.ignoreSettings?.get().ignores ?? this.config.ignores
-    await running.rest.request('POST', `/rest/db/ignores?folder=${encodeURIComponent(folder.id)}`, { ignore: ignores })
+    await running.rest.request('POST', `/rest/db/ignores?folder=${encodeURIComponent(folder.id)}`, { ignore: [...HOST_DIRECTORIES, ...ignores] })
   }
 
   private async refreshStatus(running: Running, id: FileSyncFolderId): Promise<void> {
@@ -841,6 +842,13 @@ function wantedFromPeers(info: unknown): boolean {
 /** Syncthing's name for the other version of a conflicting file: `<name>.sync-conflict-<date>-<time>-<device><ext>`. */
 /** Directories Syncthing keeps in every folder for itself, which never sync. */
 const SYNCTHING_DIRECTORIES = ['.stversions', '.stfolder']
+
+/**
+ * Directories a Host keeps in an account's folder for itself, which never sync whatever the user's ignore patterns
+ * say: `.aeven-cli` holds the hosted agent CLIs' homes (`@aeven/llm-claude-code`, `@aeven/llm-antigravity`), with
+ * their sign-ins, sessions and browser profiles, written by the jailed CLI user and unreadable to Syncthing.
+ */
+const HOST_DIRECTORIES = ['.aeven-cli']
 
 /**
  * The plain names among ignore patterns: a pattern without wildcards or path separators matches a file or directory

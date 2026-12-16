@@ -45,12 +45,36 @@ export function AudioPlayer({ src, label, labels, title }: AudioPlayerProps) {
   const [current, setCurrent] = useState(0)
   const [duration, setDuration] = useState(Number.NaN)
   const [muted, setMuted] = useState(false)
+  /** Whether the element is seeking past the end to learn the length of a file that does not state it. */
+  const probing = useRef(false)
 
   useEffect(() => {
     setPlaying(false)
     setCurrent(0)
     setDuration(Number.NaN)
+    probing.current = false
   }, [src])
+
+  /**
+   * Take the element's length. A file that does not state it, such as WebM from a browser's MediaRecorder, reports
+   * Infinity until it has been read to the end, so the element seeks past the end once and comes back to the start
+   * when the real length arrives.
+   * @param element - the audio element.
+   */
+  const measure = (element: HTMLAudioElement): void => {
+    if (element.duration === Infinity) {
+      if (!probing.current) {
+        probing.current = true
+        element.currentTime = Number.MAX_SAFE_INTEGER
+      }
+      return
+    }
+    if (probing.current && Number.isFinite(element.duration)) {
+      probing.current = false
+      element.currentTime = 0
+    }
+    setDuration(element.duration)
+  }
 
   const toggle = (): void => {
     const element = audio.current
@@ -75,9 +99,9 @@ export function AudioPlayer({ src, label, labels, title }: AudioPlayerProps) {
           ref={audio}
           src={src}
           preload="metadata"
-          onLoadedMetadata={(event) => { setDuration(event.currentTarget.duration) }}
-          onDurationChange={(event) => { setDuration(event.currentTarget.duration) }}
-          onTimeUpdate={(event) => { setCurrent(event.currentTarget.currentTime) }}
+          onLoadedMetadata={(event) => { measure(event.currentTarget) }}
+          onDurationChange={(event) => { measure(event.currentTarget) }}
+          onTimeUpdate={(event) => { if (!probing.current) setCurrent(event.currentTarget.currentTime) }}
           onPlay={() => { setPlaying(true) }}
           onPause={() => { setPlaying(false) }}
           onEnded={() => { setPlaying(false) }}

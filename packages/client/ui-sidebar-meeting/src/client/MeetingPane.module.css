@@ -196,6 +196,14 @@
   padding: 16px var(--dsw-aeven-page-inset) 8px;
 }
 
+/* The finished recording's player, as the Recordings window places it. */
+.player {
+  position: relative;
+  flex: none;
+  height: 44px;
+  margin: -4px -10px 0;
+}
+
 .headerRow {
   display: flex;
   align-items: center;
