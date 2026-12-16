@@ -1,5 +1,5 @@
-/* Recorder pane. Colors come from the theme's alias tokens only; the record and stop controls take
-   the primary button fill, as the composer's send and dictation controls do. Text is the sidebar's
+/* Recorder pane. Colors come from the theme's alias tokens, and every button wears the composer's
+   glass disc (`.record, .side, .iconButton, .stop` below). Text is the sidebar's
    14px throughout, and the side gutters follow the page inset (24px, 16px on narrow windows).
    `--level*` variables are written per frame by MeetingPane's useLevels. */
 
@@ -105,6 +105,8 @@
 .ring[data-ring="middle"] {
   inset: 20px;
   opacity: 0.8;
+  /* A faint halo under the glass Record disc, so its translucent fill has something to lift from. */
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 /* The glass Record disc stands on the two lighter rings alone. */
@@ -159,9 +161,9 @@
 
 .title {
   margin: 0;
-  font-size: inherit;
-  font-weight: 400;
-  line-height: inherit;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.5rem;
 }
 
 .intro {
@@ -542,4 +544,24 @@
     0 2px 6px #0000004d,
     0 0 0 calc(4px + var(--level) * 10px) var(--dsw-alias-interactive-bg-active),
     0 0 0 calc(10px + var(--level) * 18px) var(--dsw-alias-interactive-bg-hover);
+}
+
+/* Record is the pane's one hero control: the glass disc keeps its rim and hairline, with a deeper lift for its 80px. */
+.record {
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 0.5px 0.5px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.04),
+    0 8px 24px rgba(0, 0, 0, 0.06);
+}
+
+:global(body[data-ds-dark-theme]) .record {
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 18%),
+    inset 0 -1px 0 0 rgb(255 255 255 / 18%),
+    0 0 0 0 #ffffff1a,
+    0 2px 6px #0000004d,
+    0 8px 24px rgb(0 0 0 / 30%);
 }
