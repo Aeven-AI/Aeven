@@ -161,12 +161,12 @@ describe('file links', () => {
 
     expect(found).toEqual({
       ok: true,
-      value: { links: [{ sessionId, path: '/w/clips/run.mp4', link: expect.objectContaining({ url: 'https://aeven.test/s/abcdefghijklmnopqrstuv' }) }] },
+      value: { links: [{ sessionId, path: '/w/clips/run.mp4', link: expect.objectContaining({ url: 'https://aeven.test/s/abcdefghijklmnopqrstuv' }) as unknown }] },
     })
     // The refused path never reaches the API; the other two go one per call.
     expect(server.lookups).toEqual([
       [{ sessionId: 'chat', key: server.uploads[0]?.query.get('key') }],
-      [{ sessionId: 'chat', key: expect.stringMatching(/^file:[0-9a-f]{40}$/) }],
+      [{ sessionId: 'chat', key: expect.stringMatching(/^file:[0-9a-f]{40}$/) as string }],
     ])
   })
 

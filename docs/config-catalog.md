@@ -2414,6 +2414,10 @@ export interface Config {
   readonly imageTargetBytes: number
   /** Largest file one file link carries, in bytes; the Aeven API's `shares.maxFileBytes` must be at least this. */
   readonly maxFileBytes: number
+  /** Files one lookup call to the Aeven API names; the API's `shares.maxLookupFiles` must be at least this. */
+  readonly maxLookupFiles: number
+  /** Budget for building and sending a shared web page's app, in milliseconds. */
+  readonly siteTimeoutMs: number
 }
 ```
 

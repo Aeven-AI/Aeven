@@ -560,7 +560,7 @@ async function source(host: Awaited<ReturnType<typeof mount>>, path: string, ses
 }
 
 describe('a shared app', () => {
-  const OWNER: User = { id: 'owner-a' } as User
+  const OWNER: User = { id: 'owner-a' }
 
   it('puts the app online under a site of its own, the same one each time, and leaves the page\'s own site unpublished', async () => {
     const api = await siteApi()

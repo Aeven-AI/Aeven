@@ -78,11 +78,14 @@ export function ArtifactDialog({ artifact, picture, markdown, openFile, onShare,
               <h2 className={css.title}>{artifact.title}</h2>
               <p className={css.description}>{`${t(`kind.${artifact.kind}`)} · ${made}`}</p>
             </div>
+            {/* jscpd:ignore-start */}
+            {/* The close disc and scrolling body copy the image dialog's own, as every popup's header does. */}
             <button type="button" className={css.close} aria-label={t('dialog.close')} onClick={onClose}>
               <IconCloseOutline16 size={14} />
             </button>
           </div>
           <div className={`${css.body} no-scrollbar`}>
+            {/* jscpd:ignore-end */}
             {markdown !== undefined && text.status === 'loading' && (
               <span className={css.state} role="status" aria-label={t('dialog.loading')}><Spinner /></span>
             )}

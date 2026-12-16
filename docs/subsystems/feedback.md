@@ -302,6 +302,14 @@ Remote service behind the share button and the link manager. It reads persisted 
 @Remote('previewFile') async previewFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageSharePreview>>
 
 /**
+ * Find which workspace files already have a link, so a list of files can mark them.
+ * A file whose Session or path the acting user cannot read is left out.
+ * @param request - the files, each by Session and path.
+ * @returns the files' links, or why the lookup was refused.
+ */
+@Remote('fileLinks') async fileLinks(request: MessageShareFileLinksRequest): Promise<MessageShareResult<MessageShareFileLinksValue>>
+
+/**
  * Read one page of the signed-in account's links, newest first.
  * @param request - the previous page's cursor, if any.
  * @returns the page, or why it was refused.

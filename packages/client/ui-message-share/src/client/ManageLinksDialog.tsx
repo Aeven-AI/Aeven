@@ -158,7 +158,7 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
           </Button>
         )}
       >
-        <div ref={scrollRef} className={css.list}>
+        <div ref={scrollRef} className={css.list} data-pending={(loading && items.length === 0) || undefined}>
           {items.map(item => (
             <div key={item.shareId} className={css.row} data-removing={removing.has(item.shareId) || undefined}>
               <a className={css.rowMain} href={item.url} target="_blank" rel="noopener noreferrer">
