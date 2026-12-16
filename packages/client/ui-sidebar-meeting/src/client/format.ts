@@ -48,6 +48,15 @@ export function speakerLabel(t: MeetingTranslate, speaker: 'me' | 'them', voice:
 }
 
 /**
+ * Whether a transcript names its speakers: only when someone besides the person recording can be in it.
+ * @param lines - phrases in spoken order.
+ * @returns true when any phrase is another speaker's.
+ */
+export function namesSpeakers(lines: readonly Pick<TranscriptLine, 'speaker'>[]): boolean {
+  return lines.some(line => line.speaker === 'them')
+}
+
+/**
  * Merge consecutive phrases of one speaker.
  * @param lines - phrases in spoken order.
  * @returns the turns.

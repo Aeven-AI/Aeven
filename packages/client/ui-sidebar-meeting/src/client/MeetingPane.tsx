@@ -18,7 +18,7 @@ import type { DiarizationState, SpeechCatalog } from '@aeven/api-speech-to-text/
 import type { SpeechPreparationState, SpeechProviderId } from '@aeven/speech-to-text/types'
 import type { ObservableSnapshot } from '@aeven/client-store'
 import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/client'
-import { formatDate, formatDuration, groupTurns, speakerLabel, transcriptText, type MeetingTranslate, type TranscriptLine } from './format.ts'
+import { formatDate, formatDuration, groupTurns, namesSpeakers, speakerLabel, transcriptText, type MeetingTranslate, type TranscriptLine } from './format.ts'
 import { List, MessageSquarePlus, StopSquare } from './icons.tsx'
 import type { RecordingLibrary } from './library.ts'
 import type { MeetingRecorder, RecorderError, RecorderSnapshot, Speaker } from './recorder.ts'
@@ -307,7 +307,10 @@ function Transcript({ t, state }: { t: MeetingTranslate; state: RecorderSnapshot
   const listRef = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const [fade, setFade] = useState({ top: false, bottom: false })
-  const turns = groupTurns(linesOf(state))
+  const lines = linesOf(state)
+  const turns = groupTurns(lines)
+  // With the computer's audio on, another voice can arrive at any moment, so the names show from the start.
+  const named = state.system === 'on' || namesSpeakers(lines)
 
   const measure = (): void => {
     const list = listRef.current
@@ -341,7 +344,7 @@ function Transcript({ t, state }: { t: MeetingTranslate; state: RecorderSnapshot
       {turns.map(turn => (
         <article key={turn.key} className={css.turn} data-speaker={turn.speaker} data-voice={turn.voice}>
           <div className={css.turnHead}>
-            <span className={css.speaker}>{speakerLabel(t, turn.speaker, turn.voice)}</span>
+            {named && <span className={css.speaker}>{speakerLabel(t, turn.speaker, turn.voice)}</span>}
             <span className={css.offset}>{formatDuration(turn.offsetMs)}</span>
           </div>
           <p className={css.turnText}>{turn.text}</p>

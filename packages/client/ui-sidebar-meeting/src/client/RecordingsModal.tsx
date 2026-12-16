@@ -12,7 +12,7 @@ import {
   Tooltip,
 } from '@aeven/client-ui-primitives'
 import type { RecordingId, RecordingSummary, SavedRecording } from '@aeven/api-speech-to-text/types'
-import { formatDate, formatDuration, groupTurns, speakerLabel, transcriptText, type MeetingTranslate } from './format.ts'
+import { formatDate, formatDuration, groupTurns, namesSpeakers, speakerLabel, transcriptText, type MeetingTranslate } from './format.ts'
 import { MessageSquarePlus } from './icons.tsx'
 import type { RecordingLibrary } from './library.ts'
 import css from './RecordingsModal.module.css'
@@ -169,7 +169,7 @@ function Detail({ t, library, id, onDelete, addToChat }: {
         {groupTurns(recording.segments).map(turn => (
           <article key={turn.key} className={css.turn} data-speaker={turn.speaker}>
             <div className={css.turnHead}>
-              <span className={css.speaker}>{speakerLabel(t, turn.speaker, turn.voice)}</span>
+              {namesSpeakers(recording.segments) && <span className={css.speaker}>{speakerLabel(t, turn.speaker, turn.voice)}</span>}
               <span className={css.offset}>{formatDuration(turn.offsetMs)}</span>
             </div>
             <p className={css.turnText}>{turn.text}</p>
