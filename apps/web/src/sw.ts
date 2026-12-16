@@ -73,7 +73,10 @@ interface WorkerScope {
     openWindow(url: string): Promise<WindowClient | null>
   }
   readonly registration: {
-    showNotification(title: string, options: { body?: string; tag?: string; data?: unknown; icon?: string; badge?: string }): Promise<void>
+    showNotification(
+      title: string,
+      options: { body?: string; tag?: string; renotify?: boolean; data?: unknown; icon?: string; badge?: string },
+    ): Promise<void>
   }
   skipWaiting(): Promise<void>
   addEventListener(type: 'push', listener: (event: { data: { json(): unknown } | null; waitUntil(work: Promise<unknown>): void }) => void): void
@@ -149,7 +152,8 @@ scope.addEventListener('push', (event) => {
   const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : undefined
   event.waitUntil(scope.registration.showNotification(typeof payload.title === 'string' && payload.title !== '' ? payload.title : 'Æven', {
     ...typeof payload.body === 'string' ? { body: payload.body } : {},
-    ...sessionId === undefined ? {} : { tag: sessionId, data: { sessionId } },
+    // One notification per chat: a newer one replaces it and alerts again.
+    ...sessionId === undefined ? {} : { tag: sessionId, renotify: true, data: { sessionId } },
     icon: '/web-app-manifest-192x192.png',
     // Android's status bar draws the badge's alpha alone; without one it draws the browser's own icon.
     badge: '/notification-badge-96x96.png',
