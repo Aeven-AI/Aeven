@@ -27,6 +27,9 @@
       "path": "../ui-sidebar-files"
     },
     {
+      "path": "../ui-message-share"
+    },
+    {
       "path": "../ui-renderer"
     },
     {
@@ -43,6 +46,12 @@
     },
     {
       "path": "../../api/session-controller/tsconfig.client.json"
+    },
+    {
+      "path": "../../util/workspace-path"
+    },
+    {
+      "path": "../../api/workspace-files"
     }
   ]
 }

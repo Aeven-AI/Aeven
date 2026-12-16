@@ -1,4 +1,4 @@
-/** `artifacts` namespace dictionaries: the Created sidebar row and the /created page. */
+/** `artifacts` namespace dictionaries: the Created sidebar row, the /created page and its card popups. */
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
@@ -24,16 +24,22 @@ export const zh = {
   'group.week': '过去 7 天',
   'group.month': '过去 30 天',
   'open': '打开 {name}',
-  'visit': '访问',
+  'view': '查看',
   'empty': 'Æven 做的东西都会出现在这里。',
   'emptyFilter': '还没有这种类型的创作。',
   'offline': '连接后即可查看你的创作。',
   'failed': '无法加载创作。',
   'retry': '重试',
   'search.label': '搜索',
-  'search.placeholder': '搜索 Æven 做过的东西',
+  'search.placeholder': '搜索',
   'search.clear': '清除搜索',
   'search.empty': '没有找到“{query}”。',
+  'dialog.close': '关闭',
+  'dialog.loading': '正在加载文档',
+  'dialog.failed': '无法加载这份文档。',
+  'dialog.conversation': '打开聊天',
+  'dialog.open': '打开',
+  'dialog.share': '分享',
 } satisfies Record<string, string>
 
 /** Keys of the `artifacts` namespace. */
@@ -63,16 +69,22 @@ export const en = {
   'group.week': 'Previous 7 days',
   'group.month': 'Previous 30 days',
   'open': 'Open {name}',
-  'visit': 'Visit',
+  'view': 'View',
   'empty': 'Everything Æven makes shows up here.',
   'emptyFilter': 'Nothing of this kind yet.',
   'offline': 'Connect to see what Æven created.',
   'failed': 'Could not load what Æven created.',
   'retry': 'Try again',
   'search.label': 'Search',
-  'search.placeholder': 'Search what Æven made',
+  'search.placeholder': 'Search',
   'search.clear': 'Clear search',
   'search.empty': 'Nothing found for “{query}”.',
+  'dialog.close': 'Close',
+  'dialog.loading': 'Loading the document',
+  'dialog.failed': 'Could not load this document.',
+  'dialog.conversation': 'Open chat',
+  'dialog.open': 'Open',
+  'dialog.share': 'Share',
 } satisfies Record<ArtifactsKey, string>
 
 /** Spanish dictionary. */
@@ -99,14 +111,20 @@ export const es = {
   'group.week': 'Últimos 7 días',
   'group.month': 'Últimos 30 días',
   'open': 'Abrir {name}',
-  'visit': 'Visitar',
+  'view': 'Ver',
   'empty': 'Todo lo que Æven crea aparece aquí.',
   'emptyFilter': 'Aún no hay nada de este tipo.',
   'offline': 'Conéctate para ver lo que creó Æven.',
   'failed': 'No se pudo cargar lo que creó Æven.',
   'retry': 'Reintentar',
   'search.label': 'Buscar',
-  'search.placeholder': 'Buscar lo que creó Æven',
+  'search.placeholder': 'Buscar',
   'search.clear': 'Borrar búsqueda',
   'search.empty': 'No se encontró nada para «{query}».',
+  'dialog.close': 'Cerrar',
+  'dialog.loading': 'Cargando el documento',
+  'dialog.failed': 'No se pudo cargar este documento.',
+  'dialog.conversation': 'Abrir chat',
+  'dialog.open': 'Abrir',
+  'dialog.share': 'Compartir',
 } satisfies Record<ArtifactsKey, string>

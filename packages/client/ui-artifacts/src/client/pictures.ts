@@ -39,6 +39,17 @@ export function previewUrl(artifact: Artifact, copy?: string): string {
   return url.href
 }
 
+/**
+ * Where the file itself is read from: its stored copy, which stands for the file, else the file on this Host.
+ * @param artifact - the artifact.
+ * @param context - the Host's file URL.
+ * @returns the URL, or undefined for a file not on this Host that has no stored copy.
+ */
+export function originalSource(artifact: Artifact, context: Pick<PictureContext, 'fileUrl'>): string | undefined {
+  if (artifact.attachmentId !== undefined) return attachmentUrl(artifact, artifact.attachmentId)
+  return artifact.missing === true || context.fileUrl === undefined ? undefined : context.fileUrl(artifact.sessionId, artifact.path)
+}
+
 /** What the page knows beside the artifact itself. */
 export interface PictureContext {
   /**
@@ -67,11 +78,8 @@ export interface PictureContext {
  * @returns the sources, first to last.
  */
 export function pictureSources(artifact: Artifact, context: PictureContext): readonly string[] {
-  // The stored copy stands for the file; the file itself is asked for only when no copy was kept and it is here.
-  const original = artifact.attachmentId !== undefined
-    ? [attachmentUrl(artifact, artifact.attachmentId)]
-    : artifact.missing === true || context.fileUrl === undefined ? [] : [context.fileUrl(artifact.sessionId, artifact.path)]
-  const originals = artifact.kind === 'image' || artifact.kind === 'video' ? original : []
+  const original = originalSource(artifact, context)
+  const originals = (artifact.kind === 'image' || artifact.kind === 'video') && original !== undefined ? [original] : []
   // A stored-only artifact, such as a generated picture or clip, is its copy: the Host draws from the copy.
   if (artifact.kind === 'video' || artifact.stored === true) {
     return [previewUrl(artifact, artifact.missing === true || artifact.stored === true ? artifact.attachmentId : undefined), ...originals]

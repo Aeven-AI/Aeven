@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Tooltip } from './Tooltip.tsx'
 import { VideoPlayer } from './VideoPlayer.tsx'
+import { saveClip } from './video-playback.ts'
 import type { VideoPlayerLabels } from './VideoPlayer.tsx'
 import css from './ImageLightbox.module.css'
 
@@ -17,6 +19,20 @@ export interface ImageLightboxLabels {
   next: string
   /** Accessible label of the download control. */
   download: string
+  /** The previous-entry control's label when that entry is a video; a caller whose entries include videos sets it. */
+  previousVideo?: string | undefined
+  /** The next-entry control's label when that entry is a video; a caller whose entries include videos sets it. */
+  nextVideo?: string | undefined
+  /** The download control's label while a video shows; a caller whose entries include videos sets it. */
+  downloadVideo?: string | undefined
+  /** The dialog's accessible name while a video shows; a caller whose entries include videos sets it. */
+  dialogVideo?: string | undefined
+  /** The close control's label while a video shows; a caller whose entries include videos sets it. */
+  closeVideo?: string | undefined
+  /** The info control's label while a video shows; a caller whose entries include videos sets it. */
+  infoVideo?: string | undefined
+  /** The info popover's media-type caption while a video shows; a caller whose entries include videos sets it. */
+  infoTypeVideo?: string | undefined
   /** Accessible label of the image-info control. */
   info: string
   /** Info-popover caption of the media type. */
@@ -31,6 +47,17 @@ export interface ImageLightboxLabels {
   megabytes: (value: string) => string
   /** The video player's chrome sentences; absent plays a video entry under the browser's own controls. */
   video?: VideoPlayerLabels | undefined
+}
+
+/** A control that acts on one image or video, for an opener showing media outside its chat: open its chat, share it. */
+export interface LightboxChatAction {
+  /** Accessible label and tooltip of the control. */
+  label: string
+  /**
+   * Act on one image or video: open its chat, or its share dialog.
+   * @param index - the shown entry's index in `images`.
+   */
+  open: (index: number) => void
 }
 
 /** One image or video the lightbox can show. */
@@ -77,10 +104,10 @@ export function imageFileName(src: string): string | undefined {
   return (url.searchParams.get('path') ?? url.pathname).split('/').filter(Boolean).pop()
 }
 
-/** Download name: the image's own name, else the name its URL carries. */
+/** Download name: the entry's own name, else the name its URL carries. */
 function downloadName(image: LightboxImage): string {
   if (image.name !== undefined && image.name !== '') return image.name
-  return imageFileName(image.src) ?? 'image'
+  return imageFileName(image.src) ?? (image.kind === 'video' ? 'video' : 'image')
 }
 
 /** Largest magnification the gallery offers, and the lowest (never below fit). */
@@ -166,7 +193,6 @@ function LightboxVideo({ image, labels }: { image: LightboxImage; labels: VideoP
         labels={labels}
         onRatio={(clip) => { setRatio(clip) }}
         poster={image.poster}
-        fullscreenControl={false}
         autoPlay
       />
     </div>
@@ -183,9 +209,10 @@ function LightboxIcon({ children }: { children: ReactNode }) {
 
 /**
  * Document-level image gallery (the Aeven web client's Gallery): the selected
- * image fills the viewport over the page surface, with an info popover,
- * download, and close at the top and previous/next at the sides when there is
- * more than one image. A video entry plays in the product's video player, sized
+ * image fills the viewport over the page surface, with an info popover, an
+ * optional open-chat control, download, and close at the top, and
+ * previous/next at the sides when there is more than one image; a tooltip
+ * names each control. A video entry plays in the product's video player, sized
  * to the clip, and is not magnified. Escape closes; ArrowLeft and ArrowRight wrap through
  * the images. Focus moves to the close control and returns to the opener on
  * unmount. Rendered through a body portal: an opener inside a transformed or
@@ -194,13 +221,20 @@ function LightboxIcon({ children }: { children: ReactNode }) {
  * @param props.images - the images in display order.
  * @param props.index - the image shown first.
  * @param props.labels - control, info, and dialog strings.
+ * @param props.chat - a control left of download that opens the shown entry's chat; absent shows none.
+ * @param props.share - a control left of the chat control that opens the shown entry's share dialog; absent shows none.
+ * @param props.covered - another dialog is open over the lightbox, so its keys are that dialog's: Escape and the
+ * arrow keys do nothing here while it is set.
  * @param props.onClose - dismiss callback owned by the opener; runs after the fade-out.
  * @returns the modal gallery dialog.
  */
-export function ImageLightbox({ images, index: startIndex, labels, onClose }: {
+export function ImageLightbox({ images, index: startIndex, labels, chat, share, covered = false, onClose }: {
   images: readonly LightboxImage[]
   index: number
   labels: ImageLightboxLabels
+  chat?: LightboxChatAction | undefined
+  share?: LightboxChatAction | undefined
+  covered?: boolean | undefined
   onClose: () => void
 }) {
   const count = images.length
@@ -231,6 +265,7 @@ export function ImageLightbox({ images, index: startIndex, labels, onClose }: {
   }, [])
 
   useEffect(() => {
+    if (covered) return undefined
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key === 'Escape') close()
       else if (event.key === 'ArrowLeft') step(-1)
@@ -240,7 +275,7 @@ export function ImageLightbox({ images, index: startIndex, labels, onClose }: {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => { window.removeEventListener('keydown', onKeyDown) }
-  }, [close, step])
+  }, [close, covered, step])
 
   useEffect(() => {
     if (!infoOpen) return
@@ -444,6 +479,21 @@ export function ImageLightbox({ images, index: startIndex, labels, onClose }: {
   const mediaType = selected.mediaType ?? resolved?.mediaType
   const bytes = selected.bytes ?? resolved?.bytes
   const size = bytes === undefined ? labels.unknown : labels.megabytes((bytes / 1_000_000).toFixed(2))
+  // Only the entry on show and the one on each side are mounted, so a long gallery loads three originals rather
+  // than all of them, and a step still crossfades from a picture already drawn.
+  const near = (i: number): boolean => {
+    const ahead = (i - index + count) % count
+    return ahead <= 1 || ahead === count - 1
+  }
+  // Each arrow names the entry it moves to, and the download control the entry on show.
+  const previous = images[(index - 1 + count) % count]?.kind === 'video' ? labels.previousVideo ?? labels.previous : labels.previous
+  const next = images[(index + 1) % count]?.kind === 'video' ? labels.nextVideo ?? labels.next : labels.next
+  const video = selected.kind === 'video'
+  const download = video ? labels.downloadVideo ?? labels.download : labels.download
+  const dialog = video ? labels.dialogVideo ?? labels.dialog : labels.dialog
+  const closeLabel = video ? labels.closeVideo ?? labels.close : labels.close
+  const info = video ? labels.infoVideo ?? labels.info : labels.info
+  const infoType = video ? labels.infoTypeVideo ?? labels.infoType : labels.infoType
 
   return createPortal(
     <div
@@ -452,11 +502,11 @@ export function ImageLightbox({ images, index: startIndex, labels, onClose }: {
       data-closing={closing || undefined}
       role="dialog"
       aria-modal="true"
-      aria-label={labels.dialog}
+      aria-label={dialog}
       onAnimationEnd={(event) => { if (closing && event.target === event.currentTarget) onClose() }}
     >
       <div className={css.stack} data-video={selected.kind === 'video' || undefined}>
-        {images.map((image, i) => (
+        {images.map((image, i) => near(i) && (
           <div key={`${image.src}:${i}`} className={css.imageBox} data-selected={i === index || undefined}>
             {image.kind === 'video'
               // Only the selected video is mounted, so stepping away stops it and no other video loads.
@@ -489,28 +539,34 @@ export function ImageLightbox({ images, index: startIndex, labels, onClose }: {
       </div>
 
       {count > 1 && <>
-        <button type="button" className={`${css.button} ${css.side} ${css.prev}`} aria-label={labels.previous} onClick={() => { step(-1) }}>
-          <LightboxIcon><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></LightboxIcon>
-        </button>
-        <button type="button" className={`${css.button} ${css.side} ${css.next}`} aria-label={labels.next} onClick={() => { step(1) }}>
-          <LightboxIcon><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></LightboxIcon>
-        </button>
+        <Tooltip label={previous} side="right">
+          <button type="button" className={`${css.button} ${css.side} ${css.prev}`} aria-label={previous} onClick={() => { step(-1) }}>
+            <LightboxIcon><path d="m12 19-7-7 7-7" /><path d="M19 12H5" /></LightboxIcon>
+          </button>
+        </Tooltip>
+        <Tooltip label={next} side="left">
+          <button type="button" className={`${css.button} ${css.side} ${css.next}`} aria-label={next} onClick={() => { step(1) }}>
+            <LightboxIcon><path d="M5 12h14" /><path d="m12 5 7 7-7 7" /></LightboxIcon>
+          </button>
+        </Tooltip>
       </>}
 
       <div ref={infoRef} className={css.infoCorner}>
-        <button
-          type="button"
-          className={css.button}
-          aria-label={labels.info}
-          aria-expanded={infoOpen}
-          onClick={() => { setInfoOpen(open => !open) }}
-        >
-          <LightboxIcon><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></LightboxIcon>
-        </button>
+        <Tooltip label={info} side="bottom" disabled={infoOpen}>
+          <button
+            type="button"
+            className={css.button}
+            aria-label={info}
+            aria-expanded={infoOpen}
+            onClick={() => { setInfoOpen(open => !open) }}
+          >
+            <LightboxIcon><circle cx="12" cy="12" r="10" /><path d="M12 16v-4" /><path d="M12 8h.01" /></LightboxIcon>
+          </button>
+        </Tooltip>
         {infoOpen && (
           <div className={css.info} role="status">
             <span className={css.infoItem}>
-              <span className={css.infoCaption}>{labels.infoType}</span>
+              <span className={css.infoCaption}>{infoType}</span>
               <span className={css.infoValue}>{mediaType ?? labels.unknown}</span>
             </span>
             <span className={css.infoItem}>
@@ -526,12 +582,42 @@ export function ImageLightbox({ images, index: startIndex, labels, onClose }: {
       </div>
 
       <div className={css.actions}>
-        <button type="button" className={css.button} aria-label={labels.download} onClick={() => { void saveImage(selected) }}>
-          <LightboxIcon><path d="M12 17V3" /><path d="m6 11 6 6 6-6" /><path d="M19 21H5" /></LightboxIcon>
-        </button>
-        <button ref={closeRef} type="button" className={css.button} aria-label={labels.close} onClick={close}>
-          <LightboxIcon><path d="M18 6 6 18" /><path d="m6 6 12 12" /></LightboxIcon>
-        </button>
+        {share !== undefined && (
+          <Tooltip label={share.label} side="bottom">
+            <button type="button" className={css.button} aria-label={share.label} onClick={() => { share.open(Math.min(index, count - 1)) }}>
+              {/* lucide `share-2` */}
+              <LightboxIcon>
+                <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
+                <path d="m8.59 13.51 6.83 3.98" /><path d="m15.41 6.51-6.82 3.98" />
+              </LightboxIcon>
+            </button>
+          </Tooltip>
+        )}
+        {chat !== undefined && (
+          <Tooltip label={chat.label} side="bottom">
+            <button type="button" className={css.button} aria-label={chat.label} onClick={() => { chat.open(Math.min(index, count - 1)) }}>
+              {/* lucide `message-circle-text` */}
+              <LightboxIcon>
+                <path d="M3.086 17.509a2 2 0 0 0-.094-1.167 10 10 0 1 1 4.777 4.719 2 2 0 0 0-1.099-.092l-3.413.998a1 1 0 0 1-1.236-1.168z" />
+                <path d="M8 12h9" /><path d="M8 16h5" /><path d="M8 8h7" />
+              </LightboxIcon>
+            </button>
+          </Tooltip>
+        )}
+        <Tooltip label={download} side="bottom">
+          <button
+            type="button" className={css.button} aria-label={download}
+            // A clip saves straight from its stored address, as the video player's own save does.
+            onClick={() => { if (selected.kind === 'video') saveClip(selected.src, downloadName(selected)); else void saveImage(selected) }}
+          >
+            <LightboxIcon><path d="M12 17V3" /><path d="m6 11 6 6 6-6" /><path d="M19 21H5" /></LightboxIcon>
+          </button>
+        </Tooltip>
+        <Tooltip label={closeLabel} side="bottom">
+          <button ref={closeRef} type="button" className={css.button} aria-label={closeLabel} onClick={close}>
+            <LightboxIcon><path d="M18 6 6 18" /><path d="m6 6 12 12" /></LightboxIcon>
+          </button>
+        </Tooltip>
       </div>
     </div>,
     document.body,
