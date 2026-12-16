@@ -19,6 +19,8 @@ export interface AssistantMarkdownProps {
   imageVisible?: ((src: string) => boolean) | undefined
   /** Stored-copy URL for an authored image source, when the Turn holds one. */
   imageUrl?: ((src: string) => string | undefined) | undefined
+  /** Whether an authored image's bytes are still arriving, so it shows the loading mark instead of the missing mark. */
+  imageSyncing?: ((src: string) => boolean) | undefined
   renderMessageImages: ChatNodeOwnerProps['renderMessageImages']
   /** Hide reasoning that belongs to the Turn-level process disclosure. */
   reasoningHidden?: boolean | undefined
@@ -103,7 +105,7 @@ export function runsOf(blocks: readonly AssistantBlock[]): StepRun[] {
  * append extends the tail run instead of remounting the runs before it.
  */
 export const AssistantMarkdown = memo(function AssistantMarkdown({
-  blocks, streaming, interrupted, renderMessageImages, imageVisible, imageUrl,
+  blocks, streaming, interrupted, renderMessageImages, imageVisible, imageUrl, imageSyncing,
   reasoningHidden = false, revealProcess, mentions, links, scrollDown, onFullscreenChange, t,
 }: AssistantMarkdownProps) {
   // Stable per locale revision (t identity changes on switch): a fresh object
@@ -140,6 +142,7 @@ export const AssistantMarkdown = memo(function AssistantMarkdown({
                 text={run.source}
                 imageVisible={imageVisible}
                 imageUrl={imageUrl}
+                imageSyncing={imageSyncing}
                 streaming={streaming}
                 labels={labels}
                 fileMentions={mentions}

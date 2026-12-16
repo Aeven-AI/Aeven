@@ -5,27 +5,23 @@
         <span class="image-error">
         <span class="image-loader">
         <img alt="https image" class="image" decoding="async" loading="lazy" referrerpolicy="no-referrer" src="https://example.com/secure.png" title="img title">
-    <span class="markdown-image-unavailable" role="note" title="http://example.com/plain.png">
-      <span class="markdown-image-unavailable-label">
-        #text "Image not shown"
-      <span class="markdown-image-unavailable-source">
-        #text "http://example.com/plain.png"
-      <span class="markdown-image-unavailable-alt">
-        #text "http image"
+    <span aria-label="Image not shown: http image" class="markdown-image-unavailable" role="img" title="http://example.com/plain.png">
+      <svg aria-hidden="true" class="markdown-image-missing-mark" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10">
+        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3">
+        <path d="M12 17h.01">
   <p>
-    <span class="markdown-image-unavailable" role="note" title="private.png">
-      <span class="markdown-image-unavailable-label">
-        #text "Image not shown"
-      <span class="markdown-image-unavailable-source">
-        #text "private.png"
-      <span class="markdown-image-unavailable-alt">
-        #text "relative not resolved"
+    <span aria-label="Image not shown: relative not resolved" class="markdown-image-unavailable" role="img" title="private.png">
+      <svg aria-hidden="true" class="markdown-image-missing-mark" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10">
+        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3">
+        <path d="M12 17h.01">
     #text " and inline "
-    <span class="markdown-image-unavailable" role="note">
-      <span class="markdown-image-unavailable-label">
-        #text "Image not shown"
-      <span class="markdown-image-unavailable-alt">
-        #text "bad scheme"
+    <span aria-label="Image not shown: bad scheme" class="markdown-image-unavailable" role="img">
+      <svg aria-hidden="true" class="markdown-image-missing-mark" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" stroke="currentColor" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10">
+        <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3">
+        <path d="M12 17h.01">
     #text " end."
   <p>
     <span class="markdown-image-container">

@@ -384,6 +384,12 @@ interface MarkdownTextCommonProps {
    * resolution.
    */
   imageUrl?: ((src: string) => string | undefined) | undefined
+  /**
+   * Whether an authored image's bytes are still arriving, such as a stored
+   * copy another device has not finished syncing: it shows the loading mark
+   * and loads again until it arrives, instead of the missing mark.
+   */
+  imageSyncing?: ((src: string) => boolean) | undefined
   /** Keep an enclosing transcript on its live tail after an engine render. */
   scrollDown?: (() => void) | undefined
   /**
@@ -473,7 +479,7 @@ export function defuseClosingTag(text: string): string {
  */
 export const MarkdownText = memo(function MarkdownText({
   text, streaming = false, labels, controls, fileMentions, fileLinks, scrollDown, onFullscreenChange,
-  variant = 'default', animation: animationProp, imageVisible, imageUrl,
+  variant = 'default', animation: animationProp, imageVisible, imageUrl, imageSyncing,
 }: MarkdownTextProps) {
   // A new override (the turn learned of a stored copy, for instance when older
   // history arrived) re-resolves every image already shown.
@@ -589,6 +595,7 @@ export const MarkdownText = memo(function MarkdownText({
         {...onFullscreenChange === undefined ? {} : { onFullscreenChange }}
         resolveImage={imageSource}
         imageUnavailableLabel={labels.imageUnavailable}
+        imageSyncing={imageSyncing}
         {...imageVisible === undefined ? {} : { imageVisible }}
         {...labels.image === undefined ? {} : { onImageOpen: openImage }}
       />

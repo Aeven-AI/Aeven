@@ -114,6 +114,13 @@ export interface RendererOptions extends UiOptions {
    */
   imageUnavailableLabel?: string | undefined
   /**
+   * Whether the bytes of an image the host knows of are still arriving, such
+   * as a stored copy another device has not finished syncing. Such an image
+   * shows a loading mark in its frame and loads again until it arrives,
+   * instead of the unavailable state. Absent, no image is syncing.
+   */
+  imageSyncing?: ((src: string) => boolean) | undefined
+  /**
    * Whether the host still shows this image here. `false` means it shows the
    * same artifact elsewhere, so dropping it is deliberate rather than a
    * failure: the alt text stands and the unavailable state is not used.
