@@ -306,6 +306,17 @@ The ids of card pictures, for the service that lists the files the pictures are 
 idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, edited?: number, ): Promise<string | undefined>
 
 /**
+ * The picture of a file on this device, drawn now when no picture is stored for its version. The picture is the
+ * card's: `width` by `height` WebP, or a page's or text's screenshot of that size.
+ * @param sessionId - the Session that made the file.
+ * @param path - the file's path as the Session or its workspace names it.
+ * @param locate - finds a path of that Session on this device.
+ * @returns the WebP bytes, or undefined for a file of a kind no renderer draws, one not here, one larger than
+ * `maxSourceBytes`, or one whose drawing gave no picture or failed.
+ */
+picture( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<Uint8Array | undefined>
+
+/**
  * The id of the picture of a stored copy.
  * @param path - the file's path, whose extension names its kind.
  * @param attachmentId - the copy's content address.

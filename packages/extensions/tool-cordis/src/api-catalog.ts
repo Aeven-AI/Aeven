@@ -882,6 +882,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the id, or undefined for a file of a kind no renderer draws or one not here.',
       },
       {
+        signature: 'picture( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<Uint8Array | undefined>',
+        description: 'The picture of a file on this device, drawn now when no picture is stored for its version. The picture is the card\'s: `width` by `height` WebP, or a page\'s or text\'s screenshot of that size.',
+        parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session or its workspace names it.' }, { name: 'locate', description: 'finds a path of that Session on this device.' }],
+        returns: 'the WebP bytes, or undefined for a file of a kind no renderer draws, one not here, one larger than `maxSourceBytes`, or one whose drawing gave no picture or failed.',
+      },
+      {
         signature: 'idOfCopy(path: string, attachmentId: string): string | undefined',
         description: 'The id of the picture of a stored copy.',
         parameters: [{ name: 'path', description: 'the file\'s path, whose extension names its kind.' }, { name: 'attachmentId', description: 'the copy\'s content address.' }],
