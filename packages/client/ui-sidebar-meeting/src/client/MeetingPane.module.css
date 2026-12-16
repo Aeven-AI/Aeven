@@ -107,10 +107,9 @@
   opacity: 0.8;
 }
 
+/* The glass Record disc stands on the two lighter rings alone. */
 .ring[data-ring="inner"] {
-  inset: 40px;
-  border-color: var(--dsw-alias-border-secondary);
-  box-shadow: 0 0 24px var(--dsw-alias-interactive-bg-active);
+  display: none;
 }
 
 .root[data-meeting-phase="starting"] .ring {
