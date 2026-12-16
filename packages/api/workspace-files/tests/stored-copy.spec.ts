@@ -89,7 +89,7 @@ async function harness(options: {
     ...options.project?.events ?? [],
     ...(options.copies ?? []).map(([path, id], index) => copyEvent(index + 10, path, id)),
   ]
-  ctx.set('sessionPersistence', { inspect: async () => ({ meta: header, inheritedEventCount: 0, events }) })
+  ctx.set('sessionPersistence', { inspect: async () => ({ meta: header, inheritedEventCount: 0, events }), snapshot: async () => undefined })
   ctx.set('attachments', { fileHostPath: (ref: { attachmentId: string }) => join(store, ref.attachmentId.replace(':', '-')) })
   const keep = (id: string, text: string): void => { writeFileSync(join(store, id.replace(':', '-')), text) }
   await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config({ arrivalWaitMs: 0 } as Parameters<typeof WorkspaceFiles.Config>[0]))

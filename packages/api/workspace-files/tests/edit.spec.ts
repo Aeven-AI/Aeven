@@ -208,7 +208,7 @@ describe('saving a stored copy into the folder', () => {
       data: { content: [{ type: 'image', attachment: { attachmentId } }] },
     })
     const events: unknown[] = [cites('sha256:early', 1_000), cites('sha256:later', 3_000)]
-    ctx.provide('sessionPersistence', { inspect: async () => ({ meta: { owner: 'owner', project: 'p-1' }, events }) } as never)
+    ctx.provide('sessionPersistence', { inspect: async () => ({ meta: { owner: 'owner', project: 'p-1' }, events }), snapshot: async () => undefined } as never)
     ctx.provide('attachments', {
       fileHostPath: (ref: { attachmentId: string }) => join(store, ref.attachmentId.replace('sha256:', '')),
       imageHostPath: () => undefined,

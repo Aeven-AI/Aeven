@@ -56,13 +56,13 @@ import type { FsError, FsInfo, FsTarget } from '@aeven/fs'
 import type {} from '@aeven/sandbox-policy'
 import type {} from '@aeven/aeven-folder-sync'
 import type { Reachable } from '@aeven/identity-user'
-import { readableEvents, type SessionId } from '@aeven/session'
+import { readableEvents, type SessionHeader, type SessionId } from '@aeven/session'
 import type {} from '@aeven/session-query'
-import type {} from '@aeven/session-persistence'
+import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import type {} from '@aeven/session-projection'
 import type {} from '@aeven/session-turn-outline'
 import type {} from '@aeven/workspace'
-import { observedSessionDirectory, sessionDirectory, sessionWorkspaceRoot, WorkingDirectoryUnavailableError } from '@aeven/working-directory'
+import { observedSessionDirectory, sessionDirectory, sessionWorkspaceRoot, WorkingDirectoryUnavailableError, type WorkingDirectoryProjection } from '@aeven/working-directory'
 import { Remote, RemoteError, TypertRemoteService } from '@aeven/typert-protocol'
 import { brandString } from '@aeven/brand'
 import { createUserMessage } from '@aeven/llm'
@@ -530,6 +530,12 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   /** The freshness token of each produced file when a turn last kept it, by Host path; an unchanged file is not read again. */
   private readonly keptTokens = new Map<string, string>()
+
+  /**
+   * The place each stored Session's log recorded, by Session, with the stored revision it was read at; a Session whose
+   * log is gone or changed is read again. The Created page's scans ask for one Session once per file it names.
+   */
+  private readonly storedPlaces = new Map<SessionId, KeptPlace>()
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'workspaceFiles')
@@ -1884,6 +1890,61 @@ export class WorkspaceFiles extends TypertRemoteService {
         recorded: recordedRoots(live.session.header.cwd, logged),
       }
     }
+    const { header, workingDirectory } = await this.storedPlaceOf(sessionId)
+    this.assertMayAccess(sessionId, header)
+    const local = observedSessionDirectory(this.ctx, header, workingDirectory)
+    if (local.state === 'unresolved') throw new WorkingDirectoryUnavailableError(sessionId, local.reason)
+    return {
+      root: local.state === 'local' ? local.root : this.ctx.sandboxPolicy.workspaceRoot,
+      owner: header.owner,
+      recorded: recordedRoots(header.cwd, workingDirectory),
+    }
+  }
+
+  /**
+   * A stored Session's header and folded `workingDirectory`, read from its log once per stored revision: a later call
+   * while the log keeps that revision costs a header read, and callers that ask at the same time share one log read.
+   * @param sessionId - a Session this process holds no live agent for.
+   * @returns the header and directory state of the Session's current stored log.
+   */
+  private async storedPlaceOf(sessionId: SessionId): Promise<StoredPlace> {
+    const persistence = this.ctx.get('sessionPersistence')
+    const before = await persistence?.snapshot(sessionId).catch(() => {
+      // An unreadable header leaves this call to the log read below, which reports the failure if the log has one.
+      return undefined
+    })
+    if (persistence === undefined || before === undefined) {
+      this.storedPlaces.delete(sessionId)
+      return await this.observeStoredPlace(sessionId)
+    }
+    const kept = this.storedPlaces.get(sessionId)
+    if (kept?.revision === before.revision) return await kept.read
+    const entry = { revision: before.revision, read: this.observeStoredPlace(sessionId) }
+    this.storedPlaces.set(sessionId, entry)
+    const forget = (): void => {
+      if (this.storedPlaces.get(sessionId) === entry) this.storedPlaces.delete(sessionId)
+    }
+    try {
+      const place = await entry.read
+      const after = await persistence.snapshot(sessionId).catch(() => {
+        // Without a second header the read cannot be tied to the revision, so the next call reads the log again.
+        return undefined
+      })
+      // A log appended to while it was read may record a later directory than the read saw.
+      if (after?.revision !== before.revision) forget()
+      return place
+    } catch (error: unknown) {
+      forget()
+      throw error
+    }
+  }
+
+  /**
+   * Read a stored Session's header and folded `workingDirectory` from its whole log.
+   * @param sessionId - the Session to read.
+   * @returns the header and directory state of the log as read.
+   */
+  private async observeStoredPlace(sessionId: SessionId): Promise<StoredPlace> {
     const query = this.ctx.get('sessionQuery')
     if (query === undefined) throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     let observation
@@ -1896,14 +1957,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       throw error
     }
     using held = observation
-    this.assertMayAccess(sessionId, held.header)
-    const local = observedSessionDirectory(this.ctx, held.header, held.projections?.values.workingDirectory)
-    if (local.state === 'unresolved') throw new WorkingDirectoryUnavailableError(sessionId, local.reason)
-    return {
-      root: local.state === 'local' ? local.root : this.ctx.sandboxPolicy.workspaceRoot,
-      owner: held.header.owner,
-      recorded: recordedRoots(held.header.cwd, held.projections?.values.workingDirectory),
-    }
+    return { header: held.header, workingDirectory: held.projections?.values.workingDirectory }
   }
 
   /**
@@ -2028,6 +2082,19 @@ interface SessionPlace {
   readonly owner: string | undefined
   /** The roots the Session's log recorded on each device that ran it, the header's first. */
   readonly recorded: readonly string[]
+}
+
+/** A stored Session's place as read at one stored revision. */
+interface KeptPlace {
+  readonly revision: SessionPersistenceRevision
+  readonly read: Promise<StoredPlace>
+}
+
+/** What a stored Session's log records about where it ran. */
+interface StoredPlace {
+  readonly header: SessionHeader
+  /** The log's folded `workingDirectory`, when the projection registry is mounted. */
+  readonly workingDirectory: WorkingDirectoryProjection | undefined
 }
 
 /**
