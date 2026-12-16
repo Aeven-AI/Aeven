@@ -324,6 +324,25 @@ describe('JsonlSessionPersistence: format helpers', () => {
 })
 
 describe('JsonlSessionPersistence: durability and crash semantics', () => {
+  it('reports one session\'s listed revision until its log changes, a replica\'s too', async () => {
+    const own = meta('own-log')
+    const copy = { ...meta('replica-log'), replica: true as const }
+    for (const m of [own, copy]) {
+      await ctx.sessionPersistence.create(m)
+      await ctx.sessionPersistence.append(m.id, oneTurnLog())
+    }
+    const listed = new Map((await ctx.sessionPersistence.listSnapshots()).map(entry => [entry.header.id, entry.revision]))
+    for (const m of [own, copy]) {
+      const first = await ctx.sessionPersistence.snapshot(m.id)
+      await ctx.sessionPersistence.inspect(m.id)
+      expect(first?.revision).toBe(listed.get(m.id))
+      expect((await ctx.sessionPersistence.snapshot(m.id))?.revision).toBe(first?.revision)
+    }
+    const next = oneTurnLog().length
+    await ctx.sessionPersistence.append(own.id, [{ type: 'turn/start', seq: SessionSeq(next), time: next + 1, data: { turn: 2 } }])
+    expect((await ctx.sessionPersistence.snapshot(own.id))?.revision).not.toBe(listed.get(own.id))
+  })
+
   it('promotes and demotes a cold replica durably without changing its header or event bytes', async () => {
     const m = { ...meta('promoted-copy'), replica: true as const }
     await ctx.sessionPersistence.create(m)
