@@ -1162,19 +1162,6 @@
   height: 16px;
 }
 
-.publishProblem {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-  color: var(--dsw-alias-state-error-primary);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  /* Two lines at most: as tall as the buttons beside it. */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
 
 .publishIntroStack {
   display: grid;
@@ -1231,6 +1218,11 @@
 .shareEmail {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+/* Invite takes the width of the Create link button beside the public link. */
+.shareInvite > .publishAction {
+  min-width: 10rem;
 }
 
 .sharePeople {

@@ -108,47 +108,59 @@ export function ShareDialog({ open, preview, share, title, description, failureT
   const label = copied ? 'dialog.copied' : link === null ? 'dialog.share' : 'dialog.copy'
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={title}
-      closeLabel={t('dialog.close')}
-      contentClassName={css.shareContent ?? ''}
-      width="min(480px, 100%)"
-      footer={(
-        <>
-          <Button variant="outline" onClick={onManage}>{t('dialog.manage')}</Button>
-          <Button
-            variant="primary"
-            className={css.createButton ?? ''}
-            aria-busy={pending || undefined}
-            onClick={() => { if (!pending) void onShare() }}
-          >
-            {/* Every label sits in one grid cell, so the button keeps the widest label's width. */}
-            <span className={css.createLabels}>
-              {(['dialog.share', 'dialog.copied', 'dialog.copy'] as const).map(key => (
-                <span key={key} aria-hidden={key !== label || undefined} data-current={key === label || undefined}>{t(key)}</span>
-              ))}
-            </span>
-            <span className={css.createGlyph}>{pending ? <Spinner /> : <IconLucideLink />}</span>
-          </Button>
-        </>
-      )}
-    >
-      <ShareThumb open={open} load={preview} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
-      <p className={css.description}>{description}</p>
-      {link !== null && (
-        <Input
-          className={css.linkField ?? ''}
-          icon={<IconLinkOutline16 />}
-          readOnly
-          value={link.url}
-          aria-label={t('dialog.link')}
-          onFocus={(event) => { event.currentTarget.select() }}
+    <>
+      <Modal
+        open={open}
+        // Escape reaches both dialogs' listeners in one keydown; while the error dialog shows, only it closes.
+        onClose={() => { if (failure === null) onClose() }}
+        title={title}
+        closeLabel={t('dialog.close')}
+        contentClassName={css.shareContent ?? ''}
+        width="min(480px, 100%)"
+        footer={(
+          <>
+            <Button variant="outline" onClick={onManage}>{t('dialog.manage')}</Button>
+            <Button
+              variant="primary"
+              className={css.createButton ?? ''}
+              aria-busy={pending || undefined}
+              onClick={() => { if (!pending) void onShare() }}
+            >
+              {/* Every label sits in one grid cell, so the button keeps the widest label's width. */}
+              <span className={css.createLabels}>
+                {(['dialog.share', 'dialog.copied', 'dialog.copy'] as const).map(key => (
+                  <span key={key} aria-hidden={key !== label || undefined} data-current={key === label || undefined}>{t(key)}</span>
+                ))}
+              </span>
+              <span className={css.createGlyph}>{pending ? <Spinner /> : <IconLucideLink />}</span>
+            </Button>
+          </>
+        )}
+      >
+        <ShareThumb open={open} load={preview} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
+        <p className={css.description}>{description}</p>
+        {link !== null && (
+          <Input
+            className={css.linkField ?? ''}
+            icon={<IconLinkOutline16 />}
+            readOnly
+            value={link.url}
+            aria-label={t('dialog.link')}
+            onFocus={(event) => { event.currentTarget.select() }}
+          />
+        )}
+        {children}
+      </Modal>
+      {open && failure !== null && (
+        <Modal
+          open
+          onClose={() => { setFailure(null) }}
+          closeLabel={t('dialog.close')}
+          title={t('error.title')}
+          description={failureText(failure)}
+          footer={<Button variant="primary" onClick={() => { setFailure(null) }}>{t('error.dismiss')}</Button>}
         />
       )}
-      {failure !== null && <p className={css.failure} role="alert">{failureText(failure)}</p>}
-      {children}
-    </Modal>
+    </>
   )
 }

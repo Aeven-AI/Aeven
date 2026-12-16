@@ -149,7 +149,6 @@ export function ShareDialog({ sessionId, path, t, onClose }: {
   )
   const people = (
     <>
-      {problem !== null && <p className={css.publishProblem} role="alert">{t(`share.error.${problem}`)}</p>}
       {shared !== null && shared.invites.length > 0 && (
         <ul className={css.sharePeople}>
           {shared.invites.map(invite => (
@@ -176,39 +175,59 @@ export function ShareDialog({ sessionId, path, t, onClose }: {
     </>
   )
 
+  // Escape reaches both dialogs' listeners in one keydown; while the error dialog shows, only it closes.
+  const close = (): void => { if (problem === null) onClose() }
+  const dismiss = (): void => { setProblem(null) }
+  const refusal = problem !== null && (
+    <Modal
+      open
+      onClose={dismiss}
+      closeLabel={t('publish.close')}
+      title={t('publish.failedTitle')}
+      description={t(`share.error.${problem}`)}
+      footer={<Button variant="primary" onClick={dismiss}>{t('publish.dismiss')}</Button>}
+    />
+  )
+
   if (links !== undefined) {
     return (
-      <links.FileShareDialog sessionId={sessionId as SessionId} path={path} onClose={onClose}>
-        <section className={css.shareInvites}>
-          <p className={css.shareLead}>{t('share.description')}</p>
-          {form}
-          {people}
-        </section>
-      </links.FileShareDialog>
+      <>
+        <links.FileShareDialog sessionId={sessionId as SessionId} path={path} onClose={close}>
+          <section className={css.shareInvites}>
+            <p className={css.shareLead}>{t('share.description')}</p>
+            {form}
+            {people}
+          </section>
+        </links.FileShareDialog>
+        {refusal}
+      </>
     )
   }
   return (
-    <Modal
-      open
-      onClose={onClose}
-      title={t('share.title')}
-      closeLabel={t('publish.close')}
-      description={t('share.description')}
-      width="440px"
-      footer={(
-        <Button
-          variant="primary"
-          className={css.publishAction}
-          icon={copied ? <IconLucideCheck /> : <IconLucideLink />}
-          busy={copying}
-          onClick={() => { void copyLink() }}
-        >
-          {copied ? t('publish.copied') : t('share.copyLink')}
-        </Button>
-      )}
-    >
-      {form}
-      {people}
-    </Modal>
+    <>
+      <Modal
+        open
+        onClose={close}
+        title={t('share.title')}
+        closeLabel={t('publish.close')}
+        description={t('share.description')}
+        width="440px"
+        footer={(
+          <Button
+            variant="primary"
+            className={css.publishAction}
+            icon={copied ? <IconLucideCheck /> : <IconLucideLink />}
+            busy={copying}
+            onClick={() => { void copyLink() }}
+          >
+            {copied ? t('publish.copied') : t('share.copyLink')}
+          </Button>
+        )}
+      >
+        {form}
+        {people}
+      </Modal>
+      {refusal}
+    </>
   )
 }

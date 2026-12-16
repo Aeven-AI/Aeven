@@ -141,7 +141,8 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
     <>
       <Modal
         open={open}
-        onClose={() => { if (!confirming) onClose() }}
+        // Escape reaches every stacked dialog's listener in one keydown; only the topmost closes.
+        onClose={() => { if (!confirming && failure === null) onClose() }}
         title={t('manage.title')}
         closeLabel={t('manage.close')}
         width="min(520px, 100%)"
@@ -186,20 +187,12 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
           ))}
           {empty && <p className={css.empty}>{t('manage.empty')}</p>}
           {loading && <div className={css.loading} role="status" aria-label={t('manage.loading')}><Spinner /></div>}
-          {failure !== null && (
-            <div className={css.listFailure} role="alert">
-              <span>{t(`error.${failure}`)}</span>
-              {paging.kind === 'more' && (
-                <Button variant="outline" size="sm" onClick={() => { setFailure(null); void loadMore(paging) }}>{t('manage.retry')}</Button>
-              )}
-            </div>
-          )}
           <div ref={sentinelRef} className={css.sentinel} aria-hidden="true" />
         </div>
       </Modal>
       <Modal
         open={open && confirming}
-        onClose={() => { if (!clearing) setConfirming(false) }}
+        onClose={() => { if (!clearing && failure === null) setConfirming(false) }}
         title={t('confirm.title')}
         closeLabel={t('confirm.cancel')}
         description={t('confirm.description')}
@@ -211,6 +204,16 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
           </>
         )}
       />
+      {open && failure !== null && (
+        <Modal
+          open
+          onClose={() => { setFailure(null) }}
+          closeLabel={t('manage.close')}
+          title={t('error.title')}
+          description={t(`error.${failure}`)}
+          footer={<Button variant="primary" onClick={() => { setFailure(null) }}>{t('error.dismiss')}</Button>}
+        />
+      )}
     </>
   )
 }

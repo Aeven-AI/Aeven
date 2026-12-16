@@ -95,6 +95,8 @@
 .createButton {
   justify-content: space-between;
   gap: 12px;
+  /* The width of the file dialog's Invite button, wide enough for the longest label in every locale. */
+  min-width: 10rem;
 }
 
 .createButton[aria-busy] {
@@ -136,12 +138,6 @@
   margin-top: 12px;
 }
 
-.failure {
-  margin: 12px 0 0;
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  color: var(--dsw-alias-state-error-primary);
-}
 
 /* Link manager: a scrolling column of rows inside the dialog body. Rows span
    the body's full width, so their buttons line up under the close disc. */
@@ -237,16 +233,6 @@
   padding: 12px 0;
 }
 
-.listFailure {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 0;
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  color: var(--dsw-alias-state-error-primary);
-}
 
 .sentinel {
   flex: none;

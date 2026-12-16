@@ -30,7 +30,7 @@ Mount this plugin alongside `ui-conversation` and the Host's `host-message-share
 
 ### Failures
 
-A refused share shows the failure under the thumbnail, and the dialog stays open. A failed page load in the link manager shows the failure with a retry action; a failed delete leaves the row in place.
+A refused share, a failed page load in the link manager, and a failed delete each open an error dialog over the dialog they came from, which stays open; a failed delete leaves the row in place. Closing the error dialog after a failed page load lets the list load that page again.
 
 -----
 
