@@ -2,8 +2,8 @@
  * The saved-recordings modal, laid out like the Settings detail pages: a header row of black 28px
  * discs on the card's 24px inset (back on the left of a recording, close on the right), then the
  * content on the same inset. The list shows each recording's title on one line; a recording shows
- * its date and length, its audio, its transcript, and round actions to delete it, copy it, or add it
- * to the chat. A deletion asks first in the standard Aeven confirmation dialog.
+ * its date and length, its audio, its transcript, and round glass actions to add it to the chat, copy
+ * it, or delete it. A deletion asks first in the standard Aeven confirmation dialog.
  */
 import type { ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -177,9 +177,9 @@ function Detail({ t, library, id, onDelete, addToChat }: {
         ))}
       </ScrollFade>
       <div className={css.actions}>
-        <Tooltip label={t('recordings.delete')} side="top">
-          <button type="button" className={css.iconButton} aria-label={t('recordings.delete')} onClick={() => { onDelete(recording) }}>
-            <IconLucideTrash />
+        <Tooltip label={t('addToChat')} side="top">
+          <button type="button" className={css.iconButton} aria-label={t('addToChat')} onClick={() => { addToChat(text()) }}>
+            <MessageSquarePlus />
           </button>
         </Tooltip>
         <Tooltip label={t(copied ? 'copied' : 'copy')} side="top">
@@ -188,9 +188,9 @@ function Detail({ t, library, id, onDelete, addToChat }: {
             {copied ? <IconLucideCheck /> : <IconLucideCopy />}
           </button>
         </Tooltip>
-        <Tooltip label={t('addToChat')} side="top">
-          <button type="button" className={css.iconButton} aria-label={t('addToChat')} onClick={() => { addToChat(text()) }}>
-            <MessageSquarePlus />
+        <Tooltip label={t('recordings.delete')} side="top">
+          <button type="button" className={css.iconButton} aria-label={t('recordings.delete')} onClick={() => { onDelete(recording) }}>
+            <IconLucideTrash />
           </button>
         </Tooltip>
       </div>
