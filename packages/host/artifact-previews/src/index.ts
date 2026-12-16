@@ -78,6 +78,18 @@ export interface ArtifactThumbs {
     edited?: number,
   ): Promise<string | undefined>
   /**
+   * The picture of a file on this device, drawn now when no picture is stored for its version. The picture is the
+   * card's: `width` by `height` WebP, or a page's or text's screenshot of that size.
+   * @param sessionId - the Session that made the file.
+   * @param path - the file's path as the Session or its workspace names it.
+   * @param locate - finds a path of that Session on this device.
+   * @returns the WebP bytes, or undefined for a file of a kind no renderer draws, one not here, one larger than
+   * `maxSourceBytes`, or one whose drawing gave no picture or failed.
+   */
+  picture(
+    sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>,
+  ): Promise<Uint8Array | undefined>
+  /**
    * The id of the picture of a stored copy.
    * @param path - the file's path, whose extension names its kind.
    * @param attachmentId - the copy's content address.
@@ -887,6 +899,24 @@ export function apply(ctx: Context, config: Config): void {
       if (subject.project === undefined) drawAhead(owner, sessionId, path, subject)
       else drawQuiet(owner, sessionId, path, { ...subject, project: subject.project })
       return subject.id
+    },
+    picture: async (sessionId, path, locate) => {
+      const subject = await subjectOf(sessionId, path, locate)
+      if (subject === undefined) return undefined
+      const bounded = !(subject.kind === 'page' && await onDisk(subject.target))
+      if (bounded && subject.info.size !== undefined && subject.info.size > config.maxSourceBytes) return undefined
+      const owner = await scopeForSession(sessionId)
+      let image: CachedPreview
+      try {
+        image = await drawSubject(owner, subject)
+      } catch (error) {
+        // Only a missing browser reaches here; drawSubject answers every other failure as no picture.
+        logger.debug('no picture of %s: %s', path, error instanceof Error ? error.message : String(error))
+        return undefined
+      }
+      if (image === 'none') return undefined
+      await point(owner, sessionId, path, subject.id, subject.project !== undefined)
+      return image
     },
     idOfCopy: (path, attachmentId) => {
       const kind = previewKind(path)

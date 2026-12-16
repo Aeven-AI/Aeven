@@ -68,7 +68,7 @@ kind: "package-reference"
 
 ### 文件
 
-`createFile` 以当前用户身份，按 workspace-file 路由的读取规则，通过 `workspaceFiles.locateFile` 和 `fs.readBytes` 读取文件，并以文件名对应的媒体类型把字节作为 `POST /api/shares/files` 的请求体发送。链接的键是文件工作区路径的哈希，因此无论调用方怎样书写路径，再次分享同一个文件都会刷新同一个链接。没有 workspace-files 路由的 Host 应答 `unavailable`。
+`createFile` 以当前用户身份，按 workspace-file 路由的读取规则，通过 `workspaceFiles.locateFile` 和 `fs.readBytes` 读取文件，并以文件名对应的媒体类型把字节作为 `POST /api/shares/files` 的请求体发送。在运行 `artifactThumbs` 的地方，它为该文件绘制的图片放在字节之前，由 `pictureBytes` 查询参数给出长度；链接的卡片在文件名旁显示这张图片，链接页面对没有查看器的文件也显示它。`previewFile` 把同一张图片发送到 `POST /api/shares/files/card`，因此对话框的缩略图就是链接展开时的卡片。链接的键是文件工作区路径的哈希，因此无论调用方怎样书写路径，再次分享同一个文件都会刷新同一个链接。没有 workspace-files 路由的 Host 应答 `unavailable`。
 
 ### 图片
 

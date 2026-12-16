@@ -9356,6 +9356,9 @@ importers:
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
+      '@aeven/host-artifact-previews':
+        specifier: workspace:^
+        version: link:../artifact-previews
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user

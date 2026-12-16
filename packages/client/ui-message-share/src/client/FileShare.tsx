@@ -1,7 +1,6 @@
 /**
  * The share dialog of one workspace file: the message share dialog with the
- * file's link, and below it whatever the caller adds, such as invitations by
- * email; Manage swaps it for the link manager.
+ * file's link; Manage swaps it for the link manager.
  * @module @aeven/client-ui-message-share/client/FileShare
  */
 
@@ -27,18 +26,16 @@ export interface FileShareVerbs {
 /** Props of {@link FileShare}. */
 export interface FileShareProps {
   readonly verbs: FileShareVerbs
-  /** More of the dialog under the link. */
-  readonly children?: ReactNode
   readonly onClose: () => void
   readonly t: TranslateNS<'share'>
 }
 
 /**
  * The open share dialog of one file, and the link manager it leads to.
- * @param props - the file's link verbs, the extra content, and the close callback.
+ * @param props - the file's link verbs and the close callback.
  * @returns the dialog.
  */
-export function FileShare({ verbs, children, onClose, t }: FileShareProps): ReactNode {
+export function FileShare({ verbs, onClose, t }: FileShareProps): ReactNode {
   const [managing, setManaging] = useState(false)
   const close = useCallback(() => { onClose() }, [onClose])
   return (
@@ -53,9 +50,7 @@ export function FileShare({ verbs, children, onClose, t }: FileShareProps): Reac
         onClose={close}
         onManage={() => { setManaging(true) }}
         t={t}
-      >
-        {children}
-      </ShareDialog>
+      />
       <ManageLinksDialog open={managing} list={verbs.list} remove={verbs.remove} removeAll={verbs.removeAll} onClose={close} t={t} />
     </>
   )
@@ -67,8 +62,6 @@ export interface FileShareDialogProps {
   readonly sessionId: SessionId
   /** Workspace-relative or absolute path of the file. */
   readonly path: string
-  /** More of the dialog under the link, such as invitations by email. */
-  readonly children?: ReactNode
   readonly onClose: () => void
 }
 
@@ -88,9 +81,9 @@ export function fileShareDialog(
   verbs: (sessionId: SessionId, path: string) => FileShareVerbs,
   t: TranslateNS<'share'>,
 ): ComponentType<FileShareDialogProps> {
-  return function FileShareDialog({ sessionId, path, children, onClose }: FileShareDialogProps): ReactNode {
+  return function FileShareDialog({ sessionId, path, onClose }: FileShareDialogProps): ReactNode {
     // One set of verbs per file, so the thumbnail draws its card once.
     const bound = useMemo(() => verbs(sessionId, path), [path, sessionId])
-    return <FileShare verbs={bound} onClose={onClose} t={t}>{children}</FileShare>
+    return <FileShare verbs={bound} onClose={onClose} t={t} />
   }
 }

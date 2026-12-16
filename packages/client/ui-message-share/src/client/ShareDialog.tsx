@@ -5,7 +5,7 @@
  * @module @aeven/client-ui-message-share/client/ShareDialog
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Input, IconLinkOutline16, IconLucideLink, Modal, Spinner, writeClipboard } from '@aeven/client-ui-primitives'
 import type { MessageShareFailureCode, MessageShareLink, MessageSharePreview } from '@aeven/host-message-share/types'
 import type { MessageShareActionProps, ShareOutcome } from './slots.ts'
@@ -28,8 +28,6 @@ export interface ShareDialogProps {
   readonly description: string
   /** The words for a refusal, by its code. */
   readonly failureText: (code: MessageShareFailureCode) => string
-  /** More of the dialog under the link, such as a file's invitations. */
-  readonly children?: ReactNode
   readonly onClose: () => void
   readonly onManage: () => void
   readonly t: MessageShareActionProps['t']
@@ -55,7 +53,7 @@ async function deliver(link: MessageShareLink): Promise<boolean> {
  * @param props - the share and preview verbs, the copy, and the close and manage callbacks.
  * @returns the dialog, or null while closed.
  */
-export function ShareDialog({ open, preview, share, title, description, failureText, children, onClose, onManage, t }: ShareDialogProps) {
+export function ShareDialog({ open, preview, share, title, description, failureText, onClose, onManage, t }: ShareDialogProps) {
   const [link, setLink] = useState<MessageShareLink | null>(null)
   const [pending, setPending] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -149,7 +147,6 @@ export function ShareDialog({ open, preview, share, title, description, failureT
             onFocus={(event) => { event.currentTarget.select() }}
           />
         )}
-        {children}
       </Modal>
       {open && failure !== null && (
         <Modal

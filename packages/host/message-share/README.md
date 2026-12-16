@@ -68,7 +68,7 @@ The target is the append-origin `assistant/message` event whose message id match
 
 ### Files
 
-`createFile` reads the file through `workspaceFiles.locateFile` and `fs.readBytes` as the acting user, under the read rule of the workspace-file route, and sends its bytes as the body of `POST /api/shares/files` with the media type its name gives. The link's key is a hash of the file's workspace path, so the same file shared again, whatever spelling of its path the caller used, refreshes one link. A Host without the workspace-files route answers `unavailable`.
+`createFile` reads the file through `workspaceFiles.locateFile` and `fs.readBytes` as the acting user, under the read rule of the workspace-file route, and sends its bytes as the body of `POST /api/shares/files` with the media type its name gives. Where `artifactThumbs` runs, the picture it draws of the file goes ahead of the bytes, named by the `pictureBytes` query; the link's card shows it beside the file's name, and the link's page shows it for a file the page has no viewer for. `previewFile` sends the same picture to `POST /api/shares/files/card`, so the dialog's thumbnail is the card the link will unfurl with. The link's key is a hash of the file's workspace path, so the same file shared again, whatever spelling of its path the caller used, refreshes one link. A Host without the workspace-files route answers `unavailable`.
 
 ### Images
 

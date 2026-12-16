@@ -11,7 +11,7 @@ kind: "package-reference"
 
 本包为 Web GUI 添加分享功能。它向已完成助手消息的操作条贡献 `share` 条目，即紧挨分支之前的 lucide `share-2` 按钮。按钮打开一个对话框，开头是链接在聊天应用中展开时显示的卡片，说明链接会公开这条回复，以及在 **分享时包含问题** 开启时引出它的问题，并提供 **管理** 和 **创建链接**。创建链接通过 [host-message-share](../../host/message-share/README.zh.md) 的 `messageShare` Remote 发布消息并复制 URL，在触屏设备上则打开系统分享面板；处理期间，旋转图标取代其链接图标，按钮保持宽度。管理的标题为 **已创建的链接**，列出已登录账户创建的所有链接，随列表滚动加载更多，每个链接都有删除操作，另有需确认的 **删除所有链接**。本包还在「设置 › 通用」的高级行中加入 **分享时包含问题**；它写入 host-message-share 注册的按账户 `message-share` 命名空间中的 `includePrompt`，默认开启。
 
-文件也通过同一个对话框分享。本包提供 `shareLinks` 客户端服务，其 `FileShareDialog` 是为某个工作区文件打开的、标题为 **分享文件** 的对话框：创建链接通过 `messageShare.createFile` 发布该文件的副本，管理打开同一个链接管理器，调用方的内容（例如 Files 窗格的邀请）跟在链接之后。
+文件也通过同一个对话框分享。本包提供 `shareLinks` 客户端服务，其 `FileShareDialog` 是为某个工作区文件打开的、标题为 **分享文件** 的对话框：创建链接通过 `messageShare.createFile` 发布该文件的副本，管理打开同一个链接管理器。缩略图是该文件的卡片：Artifacts 页面为它绘制的图片，旁边是文件名。
 
 ## 目录
 

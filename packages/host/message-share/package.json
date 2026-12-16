@@ -54,6 +54,7 @@
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/host-artifact-previews": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",
@@ -65,6 +66,9 @@
   },
   "peerDependenciesMeta": {
     "@aeven/attachment": {
+      "optional": true
+    },
+    "@aeven/host-artifact-previews": {
       "optional": true
     },
     "@aeven/settings": {
@@ -80,6 +84,7 @@
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/host-artifact-previews": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",

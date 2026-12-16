@@ -95,8 +95,6 @@
 .createButton {
   justify-content: space-between;
   gap: 12px;
-  /* The width of the file dialog's Invite button, wide enough for the longest label in every locale. */
-  min-width: 10rem;
 }
 
 .createButton[aria-busy] {

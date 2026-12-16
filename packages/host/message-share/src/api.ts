@@ -87,17 +87,45 @@ export class ShareApi {
    * @param owner - the signed-in account.
    * @param target - Session the file belongs to, the key the Host gave the file, its name and media type.
    * @param bytes - the file's content.
+   * @param picture - the file's picture, sent ahead of its content; the link's card and page show it.
    * @returns the link.
    */
   async createFile(
     owner: string,
     target: { readonly sessionId: SessionId; readonly key: string; readonly name: string; readonly mediaType: string },
     bytes: Uint8Array,
+    picture: Uint8Array | undefined,
   ): Promise<MessageShareLink> {
     const query = new URLSearchParams({ sessionId: target.sessionId, key: target.key, name: target.name })
-    const response = await this.send(owner, 'POST', `/api/shares/files?${query.toString()}`, bytes, target.mediaType)
+    let body = bytes
+    if (picture !== undefined) {
+      // The API reads the picture's length from the query and takes the file's bytes after it.
+      query.set('pictureBytes', String(picture.byteLength))
+      body = new Uint8Array(picture.byteLength + bytes.byteLength)
+      body.set(picture, 0)
+      body.set(bytes, picture.byteLength)
+    }
+    const response = await this.send(owner, 'POST', `/api/shares/files?${query.toString()}`, body, target.mediaType)
     if (!response.ok) return await this.refuse(response)
     return linkSchema.parse(await response.json())
+  }
+
+  /**
+   * Draw the card a file's link would unfurl with; the API stores nothing.
+   * @param owner - the signed-in account.
+   * @param target - Session, key, and name of the file; Session and key pick its colours.
+   * @param picture - the file's picture, which the card shows beside its name; absent, the card shows the name alone.
+   * @returns the PNG bytes.
+   */
+  async fileCard(
+    owner: string,
+    target: { readonly sessionId: SessionId; readonly key: string; readonly name: string },
+    picture: Uint8Array | undefined,
+  ): Promise<Uint8Array> {
+    const query = new URLSearchParams({ sessionId: target.sessionId, key: target.key, name: target.name })
+    const answer = await this.send(owner, 'POST', `/api/shares/files/card?${query.toString()}`, picture ?? new Uint8Array(), 'image/webp')
+    if (!answer.ok) return await this.refuse(answer)
+    return new Uint8Array(await answer.arrayBuffer())
   }
 
   /**

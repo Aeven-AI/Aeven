@@ -11,6 +11,7 @@
  */
 
 import type {} from '@aeven/api-workspace-files'
+import type {} from '@aeven/host-artifact-previews'
 import type {} from '@aeven/attachment'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/settings'
@@ -236,7 +237,8 @@ export class MessageShareService extends TypertRemoteService {
     const file = await this.readFile(request, true)
     if ('ok' in file) return file
     const target = { sessionId: request.sessionId, key: file.key, name: file.name, mediaType: file.mediaType }
-    return await this.settle(() => this.api.createFile(owner, target, file.bytes))
+    const picture = await this.pictureOf(request)
+    return await this.settle(() => this.api.createFile(owner, target, file.bytes, picture))
   }
 
   /**
@@ -250,9 +252,11 @@ export class MessageShareService extends TypertRemoteService {
     if (owner === undefined) return rejected('signed-out')
     const file = await this.readFile(request, false)
     if ('ok' in file) return file
+    const picture = await this.pictureOf(request)
+    const target = { sessionId: request.sessionId, key: file.key, name: file.name }
     return await this.settle(async () => Object.freeze({
       mediaType: 'image/png' as const,
-      data: Buffer.from(await this.api.card(owner, { sessionId: request.sessionId, messageId: file.key as MessageId }, file.name)).toString('base64'),
+      data: Buffer.from(await this.api.fileCard(owner, target, picture)).toString('base64'),
     }))
   }
 
@@ -348,6 +352,27 @@ export class MessageShareService extends TypertRemoteService {
       mediaType: lookup === false ? 'application/octet-stream' : lookup,
       bytes,
     }
+  }
+
+  /**
+   * The picture the Artifacts page draws of a file, which its link's card and page show; absent where no plugin draws
+   * pictures or the file has none.
+   * @param request - Session and path of the file.
+   * @returns the WebP bytes, or undefined.
+   */
+  private async pictureOf(request: MessageShareFileRequest): Promise<Uint8Array | undefined> {
+    const thumbs = this.ctx.get('artifactThumbs')
+    const files = this.ctx.get('workspaceFiles')
+    if (thumbs === undefined || files === undefined) return undefined
+    const signal = AbortSignal.timeout(this.config.timeoutMs)
+    return await thumbs.picture(request.sessionId, request.path, async (path) => {
+      try {
+        return await files.locateFile(request.sessionId, path, signal, false)
+      } catch {
+        // A path the workspace refuses or cannot find has no picture; the file itself was found by readFile.
+        return undefined
+      }
+    })
   }
 
   /** The signed-in account acting on this call. */
