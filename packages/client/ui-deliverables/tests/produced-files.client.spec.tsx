@@ -616,7 +616,7 @@ describe('app card', () => {
     expect(card?.querySelector('[title="bakery"]')).not.toBeNull()
     expect(view.queryByTitle('/work/bakery/src/App.tsx')).toBeNull()
 
-    const details = view.getByText('app.details')
+    const details = view.getByRole('button', { name: 'app.details' })
     expect(details.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(details)
     expect(details.getAttribute('aria-expanded')).toBe('true')

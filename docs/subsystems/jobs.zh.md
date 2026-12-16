@@ -203,6 +203,14 @@ Host service backing the generated `ctx.remote.job` namespace.
 
 ```ts cordis-catalog
 /**
+ * The jobs one session can see on every device of its account: this Host's, then the ones the account's other
+ * devices share, whose ids carry `@<device id>`.
+ * @param sessionId - the session.
+ * @returns the jobs.
+ */
+visible(sessionId: SessionId): JobView[]
+
+/**
  * Stream the jobs one session can see — its own plus every unowned job —
  * as whole-set frames: one on open, then one after each coalesced burst of
  * lifecycle commits. The stream has no natural end; the carrier closes it.
@@ -248,6 +256,8 @@ Host service backing the generated `ctx.remote.job` namespace.
  */
 @Remote('dismiss') dismiss(request: JobDismissRequest): JobDismissValue
 ```
+
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/api/job-controller/src/index.ts`](../../packages/api/job-controller/src/index.ts)
 

@@ -39,6 +39,7 @@ async function loadComposition(): Promise<Context> {
   await writeFile(distIndex, '<head></head><body>shell</body>')
   await writeFile(join(dist, 'app.js'), 'export {}')
   await writeFile(join(dist, 'blob.bin'), 'BLOB')
+  await writeFile(join(dist, 'runtime.wasm'), 'WASM')
   await writeFile(join(dist, 'manifest.webmanifest'), '{}')
   await mkdir(join(dist, 'empty'))
   const configPath = join(root, 'cordis.yml')
@@ -148,6 +149,9 @@ describe('real Loader composition', () => {
     expect(part.headers.get('content-range')).toBe('bytes 0-5/27')
     expect(part.headers.get('content-length')).toBe('6')
     expect(await part.text()).toBe('export')
+
+    // WebAssembly ships under its own type, which streaming compilation requires.
+    expect(await request(port, '/runtime.wasm')).toMatchObject({ status: 200, type: 'application/wasm', body: 'WASM' })
 
     // Unknown extension ships as octet-stream.
     expect(await request(port, '/blob.bin')).toMatchObject({ status: 200, type: 'application/octet-stream', body: 'BLOB' })

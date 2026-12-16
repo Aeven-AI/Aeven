@@ -28,7 +28,7 @@ export function apply(ctx: Context, config: Config): void {
   const worker = new WhisperWorker(ctx, config)
   ctx.effect(() => {
     const unregister = ctx.speechToText.register({
-      info: { id: config.providerId as SpeechProviderId, name: 'Whisper small', location: 'host-local', languages,
+      info: { id: config.providerId as SpeechProviderId, name: 'Whisper small', location: 'host-local', languages, timedSegments: true,
         downloadSources: worker.downloadSources, setupEstimate: SETUP_ESTIMATE },
       preparation: worker,
       transcribe: async (input, signal) => await worker.transcribe(input, signal),

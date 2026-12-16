@@ -102,6 +102,7 @@ function account() {
       retryMs: 60_000,
       checkpointMaxBytes: 10 * 1024 * 1024,
       checkpointFileConcurrency: 4,
+      checkpointSkip: [],
       checkpointDebounceMs: 0,
       handoffWaitMs: 1000,
       handoffStallMs: 1000,

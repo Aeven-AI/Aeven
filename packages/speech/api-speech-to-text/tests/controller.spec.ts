@@ -12,7 +12,7 @@ function fixture(maxAudioBytes = 32044, maxDurationSeconds = 1) {
   const ctx = new Context(); roots.push(ctx)
   const speech = new SpeechToText(ctx, SpeechToText.Config({ defaultProvider: id, language: 'auto' }))
   const recognize = vi.fn(async () => ({ text: '你好', audioSeconds: 1, inferenceSeconds: 0.1 }))
-  speech.register({ info: { id, name: 'test', location: 'host-local', languages: ['auto', 'zh', 'en', 'ja'] }, transcribe: recognize })
+  speech.register({ info: { id, name: 'test', location: 'host-local', languages: ['auto', 'zh', 'en', 'ja'], timedSegments: true }, transcribe: recognize })
   return { api: new SpeechController(ctx, { maxAudioBytes, maxDurationSeconds }), recognize }
 }
 function recording(): string {
@@ -43,7 +43,7 @@ it('forwards an explicit download source to the registered preparation owner', a
   const ctx = new Context(); roots.push(ctx)
   const speech = new SpeechToText(ctx, SpeechToText.Config({ defaultProvider: id }))
   const prepare = vi.fn()
-  speech.register({ info: { id, name: 'local', location: 'host-local', languages: ['auto'], downloadSources: ['https://hf-mirror.com'] },
+  speech.register({ info: { id, name: 'local', location: 'host-local', languages: ['auto'], timedSegments: true, downloadSources: ['https://hf-mirror.com'] },
     preparation: { snapshot: () => ({ phase: 'unprepared' }), subscribe: () => () => {}, prepare, cancel: async () => {} },
     transcribe: async () => ({ text: '', audioSeconds: 0, inferenceSeconds: 0 }),
   })

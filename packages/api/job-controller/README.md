@@ -28,12 +28,19 @@ The Host controller requires the live Agent registry and the job registry (`avn-
 
 The Client entry installs `ctx.jobs` (`IJobs`), backed by the package-internal `ClientJobsModel`. `kill(sessionId, jobId)` forwards to `job.kill` and returns the Remote result for the caller's admission verdict. `watchRows(sessionId)` keeps one roster stream open per watched session however many viewers hold it and drops the rows after the last release; a reconnect's first frame is already the whole truth. `observe(sessionId, jobId)` opens one Gateway stream per job however many viewers expand it, keeps a bounded render tail per job with `gapBefore` marking eviction or resume gaps, closes the view on the terminal frame or records a stream failure on it, and drops the view after the last viewer releases. The plugin resolves the Gateway stream factory and the `job` namespace while its own context is current, because stream (re)opens run on caller stacks whose dynamic context has not declared `remote.job`.
 
+When the account syncs (`ctx.sessionHandoff` mounted), the Host controller shares each session's own jobs with the account's other devices, whichever device writes the session: after every coalesced lifecycle commit it publishes the session's newest `shareMaxJobs` jobs, labels cut to `shareLabelChars`, through `publishJobs`, and withdraws the share once the session has none. `job.list` lists this Host's jobs first and then the jobs the other devices share, whose ids read `<id on its device>@<device id>`; `visible(sessionId)` returns the same merged set, which the session control stream's `jobs` frames also carry. `job.follow` on a shared id sends a `watch` request to the device that runs the job and renews it every third of `shareWatchMs`; while a watch lasts, that device adds the job's newest `shareOutputBytes` of output to its share at most once per `shareOutputMs`, and the stream reads it, with older output as a gap. `job.kill` and `job.dismiss` on a shared id send a `kill` or `dismiss` request that the running device applies as a human's own request; `job.kill` answers from the shared status. A shared job disappears when its device withdraws it, shuts down, or stops confirming its share for the sync provider's runner lease.
+
 ### Config
 
 | Field | Default | Meaning |
 |---|---:|---|
 | `observeFlushMs` | `100` | Coalescing window after a registry commit before the next rows or output read, in milliseconds |
 | `observeMaxFrameBytes` | `65,536` | Soft byte budget per observation output frame; one larger chunk ships whole |
+| `shareMaxJobs` | `50` | Most jobs per session shared with the account's other devices, newest first |
+| `shareLabelChars` | `2,000` | Longest shared job label, in characters; a longer one is cut |
+| `shareOutputBytes` | `16,384` | Output tail shared per job another device watches, in bytes |
+| `shareOutputMs` | `1,000` | Shortest interval between two publications of watched output, in milliseconds |
+| `shareWatchMs` | `30,000` | How long one watch keeps a job's output shared, in milliseconds |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#aevenapi-job-controller) is the exhaustive source for accepted fields and their JSDoc.
 
@@ -53,7 +60,7 @@ No direct effect; observation reads never touch model requests.
 <a id="known-limitations-and-deferred-work"></a>
 
 - The ring is a best-effort live preview, not a terminal transcript: producers' pull sources are copied per poll round, so two streams' writes inside one poll window land stdout first, and the client concatenates chunks regardless of `channel`.
-- Both streams are process-local: a Host restart loses every ring and roster; a resumed observation then anchors on an empty registry, and a re-opened roster starts empty.
+- Each registry is process-local: a Host restart loses every ring and roster; a resumed observation then anchors on an empty registry, and a re-opened roster starts empty. Another device sees only what this Host shares: at most `shareOutputBytes` of a watched job's output, about one runner lease late when this Host stops without withdrawing its share.
 - Per-session fencing is enforced by the caller argument of each registry read; the Remote layer itself serves any connected browser.
 
 <a id="dev-note"></a>

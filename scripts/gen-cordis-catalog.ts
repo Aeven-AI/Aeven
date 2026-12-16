@@ -192,6 +192,7 @@ export const SERVICE_PAGE: Record<string, string> = {
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
   webTerminals: 'client-face terminal registry — packages/api/terminal-controller/README.md owns the API',
   sidebarContent: 'client-face sidebar registry — packages/client/ui-sidebar-select/README.md owns the API',
+  browserDiarization: 'client-face browser diarizer — packages/speech/speaker-diarization-web/README.md owns the API',
   memoryInvariants: 'optional provider-installed document — packages/memory/memory-invariants/README.md owns the API',
   agent: 'not a service: the DX accessor field on Agent.ctx (root accessor defaulting to undefined) — docs/subsystems/core.md owns the Agent handle',
   appReady: 'not a service: launcher-provided successful-startup signal — packages/boot/cmdline/README.md owns the launcher contract',
@@ -804,6 +805,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   HandoffDesktop: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   HandoffDevices: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   SessionRunner: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
+  SharedDeviceJobs: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   SessionClaim: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   SessionInputFailure: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   SessionInputAuthor: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',

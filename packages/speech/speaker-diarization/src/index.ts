@@ -3,13 +3,13 @@
  * stretch, so a caller can label speakers consistently across the recordings of one meeting.
  *
  * The models (pyannote segmentation 3.0 and a WeSpeaker ResNet34 voice embedding) are downloaded
- * on demand into `dataRoot`, size- and SHA-256-verified against `runtime/assets.json`. Inference
+ * on demand into `dataRoot`, size- and SHA-256-verified against the pins in `./assets.ts`. Inference
  * runs through the sherpa-onnx Node-API addon in one worker thread, started at the first request
  * after the models verify. Hosts without a sherpa-onnx build for their platform report
  * `unavailable` instead of failing.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, createWriteStream, readFileSync } from 'node:fs'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { isAbsolute, join } from 'node:path'
@@ -18,6 +18,7 @@ import { pipeline } from 'node:stream/promises'
 import { Worker } from 'node:worker_threads'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { EMBEDDING_MODEL, SEGMENTATION_MODEL, type DiarizationModel } from './assets.ts'
 import type { Config } from './config.ts'
 import type { DiarizationState, SpeakerSegment } from './types.ts'
 import { WORKER_SOURCE } from './worker-source.ts'
@@ -32,26 +33,13 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** A pinned, verified download. */
-interface Asset {
-  readonly name: string
-  readonly url: string
-  readonly bytes: number
-  readonly sha256: string
-}
-
-interface AssetLock {
-  readonly segmentation: Asset
-  readonly embedding: Asset
-}
-
 interface Pending {
   readonly resolve: (segments: SpeakerSegment[]) => void
   readonly reject: (error: Error) => void
 }
 
-const LOCK = JSON.parse(readFileSync(new URL('../runtime/assets.json', import.meta.url), 'utf8')) as AssetLock
-const TOTAL_BYTES = LOCK.segmentation.bytes + LOCK.embedding.bytes
+const MODELS: readonly DiarizationModel[] = [SEGMENTATION_MODEL, EMBEDDING_MODEL]
+const TOTAL_BYTES = SEGMENTATION_MODEL.bytes + EMBEDDING_MODEL.bytes
 
 /**
  * Whether a file on disk is the pinned asset.
@@ -59,7 +47,7 @@ const TOTAL_BYTES = LOCK.segmentation.bytes + LOCK.embedding.bytes
  * @param asset - pinned identity.
  * @returns true when size and SHA-256 match.
  */
-async function matches(path: string, asset: Asset): Promise<boolean> {
+async function matches(path: string, asset: DiarizationModel): Promise<boolean> {
   try {
     if ((await stat(path)).size !== asset.bytes) return false
   } catch (error) {
@@ -185,7 +173,7 @@ export class SpeakerDiarization extends Service {
 
   private async verified(): Promise<boolean> {
     this.set({ phase: 'checking' })
-    for (const asset of [LOCK.segmentation, LOCK.embedding]) {
+    for (const asset of MODELS) {
       if (!await matches(join(this.config.dataRoot, asset.name), asset)) return false
     }
     return true
@@ -202,7 +190,7 @@ export class SpeakerDiarization extends Service {
       this.set({ phase: 'downloading', completedBytes: completed, totalBytes: TOTAL_BYTES })
     }
     report(0, true)
-    for (const asset of [LOCK.segmentation, LOCK.embedding]) {
+    for (const asset of MODELS) {
       const destination = join(this.config.dataRoot, asset.name)
       if (await matches(destination, asset)) { done += asset.bytes; report(done, true); continue }
       const partial = `${destination}.${randomUUID()}.part`
@@ -241,8 +229,8 @@ export class SpeakerDiarization extends Service {
         eval: true,
         workerData: {
           addon: this.addon,
-          segmentation: join(this.config.dataRoot, LOCK.segmentation.name),
-          embedding: join(this.config.dataRoot, LOCK.embedding.name),
+          segmentation: join(this.config.dataRoot, SEGMENTATION_MODEL.name),
+          embedding: join(this.config.dataRoot, EMBEDDING_MODEL.name),
           options: {
             threads: this.config.threads,
             clusteringThreshold: this.config.clusteringThreshold,

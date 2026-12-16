@@ -10,7 +10,7 @@ const result: Transcript = { text: 'hello', audioSeconds: 1, inferenceSeconds: 0
 const audio = new Uint8Array([1, 2])
 const input = new AbortController().signal
 function provider(id: string, transcribe: SpeechProvider['transcribe'] = async () => result): SpeechProvider {
-  return { info: { id: id as SpeechProviderId, name: id, location: 'host-local', languages: ['auto', 'zh', 'en', 'ja'] }, transcribe }
+  return { info: { id: id as SpeechProviderId, name: id, location: 'host-local', languages: ['auto', 'zh', 'en', 'ja'], timedSegments: true }, transcribe }
 }
 
 /** Mount the service over an in-memory settings provider; `writes` lists each saved preference section. */

@@ -77,7 +77,7 @@ import type {
   WorkspaceSearchHit, WorkspaceSearchResult,
 } from './types.ts'
 import { EXPLORER_CONTEXT, explorerOutcome, renderExplorerContext, renderUserEdits } from './explorer.ts'
-import { hasTrash, invalidName, moveToTrash, watchRoot } from './host.ts'
+import { hasTrash, invalidName, moveToTrash, nativeRecursiveWatch, watchRoot } from './host.ts'
 import { FileHistory } from './history.ts'
 
 export type * from './types.ts'
@@ -1663,9 +1663,12 @@ export class WorkspaceFiles extends TypertRemoteService {
     const reach = { revoked: false }
     let wake: (() => void) | undefined
     const notify = (): void => { wake?.(); wake = undefined }
-    const unsubscribe = watchRoot(host, { ignore: new Set(this.config.searchSkip), delayMs: this.config.watchDelayMs },
+    const unsubscribe = watchRoot(
+      host,
+      { ignore: new Set(this.config.searchSkip), delayMs: this.config.watchDelayMs, native: nativeRecursiveWatch(process.platform) },
       (changes) => { batches.push({ changes }); notify() },
-      (error) => { failure = error; notify() })
+      (error) => { failure = error; notify() },
+    )
     const stopReach = this.ctx.on('workspace/sharing', () => {
       const check = users === undefined ? this.placeOf(sessionId) : users.runAs(caller, () => this.placeOf(sessionId))
       void check.catch(() => { reach.revoked = true; notify() })

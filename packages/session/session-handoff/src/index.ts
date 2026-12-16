@@ -129,6 +129,14 @@ export type SessionClaim =
   /** Another device keeps writing it, such as while it runs a turn; input goes there. */
   | { readonly claimed: false }
 
+/** The background jobs one other device of the account shares for a session. */
+export interface SharedDeviceJobs {
+  /** The device running the jobs. */
+  readonly runner: SessionRunner
+  /** The jobs, in the publishing Consumer's JSON. */
+  readonly jobs: unknown
+}
+
 /** The device that writes a session right now. */
 export interface SessionRunner {
   /** Its device id in the account's vault. */
@@ -182,6 +190,25 @@ declare module '@deepseek-ai/cordis' {
      * @param sessionId - the session.
      */
     'session-handoff/inputs'(owner: string, sessionId: SessionId): void
+
+    /**
+     * The background jobs another device shares for a session changed, or that device's share lapsed; read them with
+     * {@link SessionHandoff.jobsOf}.
+     * @mode emit
+     * @param owner - the account the session belongs to.
+     * @param sessionId - the session.
+     */
+    'session-handoff/jobs'(owner: string, sessionId: SessionId): void
+
+    /**
+     * Another device of the account asked this device to act on a background job of a session that runs here, such as
+     * stopping it; the request is the asking Consumer's JSON, delivered once.
+     * @mode emit
+     * @param owner - the account the session belongs to.
+     * @param sessionId - the session.
+     * @param request - the request, as {@link SessionHandoff.requestJob} received it.
+     */
+    'session-handoff/job-request'(owner: string, sessionId: SessionId, request: unknown): void
 
     /**
      * Another device of the account took over writing a session this device wrote. Listeners stop running it
@@ -416,6 +443,58 @@ export abstract class SessionHandoff extends Service {
    * @returns that device and the state it last published, or undefined while it confirms the state or cleared it.
    */
   abstract lapsedLiveOf(owner: string, sessionId: SessionId): { readonly runner: SessionRunner; readonly live: unknown } | undefined
+
+  /**
+   * Share this device's background jobs of a session with the account's other devices, whichever device writes the
+   * session: jobs outlive the turn that started them and stay on the device that runs them. The jobs are the
+   * publishing Consumer's JSON; undefined withdraws this device's share. A share stops reading as current on the other
+   * devices when this device shuts down, or when it stops confirming the share for the provider's runner lease, as a
+   * sleeping desktop does. The default shares nothing.
+   * @param _owner - the account.
+   * @param _sessionId - the session.
+   * @param _jobs - the jobs, or undefined once this device holds none of the session.
+   */
+  publishJobs(_owner: string, _sessionId: SessionId, _jobs: unknown): void {}
+
+  /**
+   * The background jobs the account's other devices currently share for a session, one entry per device.
+   * @param _owner - the account.
+   * @param _sessionId - the session.
+   * @returns each sharing device with its jobs; the default returns none.
+   */
+  jobsOf(_owner: string, _sessionId: SessionId): readonly SharedDeviceJobs[] {
+    return []
+  }
+
+  /**
+   * Ask the device that shares a session's background job to act on it, such as to stop it. The request reaches that
+   * device's `session-handoff/job-request` listeners once, while it is online; one it never reads expires after the
+   * provider's runner lease. The default drops the request.
+   * @param _owner - the account.
+   * @param _sessionId - the session.
+   * @param _device - the device id, as {@link jobsOf} names it.
+   * @param _request - the request, in the asking Consumer's JSON.
+   */
+  requestJob(_owner: string, _sessionId: SessionId, _device: string, _request: unknown): void {}
+
+  /**
+   * Publish a change of another device's shared jobs to `session-handoff/jobs` listeners.
+   * @param owner - the account.
+   * @param sessionId - the session.
+   */
+  protected jobsChanged(owner: string, sessionId: SessionId): void {
+    this.ctx.emit('session-handoff/jobs', owner, sessionId)
+  }
+
+  /**
+   * Publish another device's request for a background job here to `session-handoff/job-request` listeners.
+   * @param owner - the account.
+   * @param sessionId - the session.
+   * @param request - the request.
+   */
+  protected jobRequested(owner: string, sessionId: SessionId, request: unknown): void {
+    this.ctx.emit('session-handoff/job-request', owner, sessionId, request)
+  }
 
   /**
    * Publish a change of another device's live state to `session-handoff/live` listeners.

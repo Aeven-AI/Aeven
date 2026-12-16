@@ -63,8 +63,6 @@ On a phone, Æven's reply plays light taps as its text streams into the chat on 
 <a id="temporary-composer-entries"></a>
 ## Temporary composer entries
 
-From December 1 through 25 in local time, the composer shows fir trees and snow. Hover over the winter scene or focus the close button to dismiss the decoration permanently in this browser. Reduced motion keeps the trees and stops the snowfall.
-
 `conversation.composer` is a generic chain. Its complete owner currency is:
 
 ```ts type-equiv

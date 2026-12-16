@@ -57,6 +57,22 @@ describe('work from another device', () => {
     expect(readFileSync(join(there, '.shots', 'menu.png'), 'utf8')).toBe('pixels')
   })
 
+  it('leaves untracked files inside skipped folders on the device, wherever they lie, and carries the rest', async () => {
+    const { made, cloud, clone } = await setup()
+    const desktop = made.device('jailed', false, 10 * 1024 * 1024, ['.local', '.npm'])
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, '.local', 'share', 'pnpm', 'store', 'index.json'), '{}')
+    write(join(here, 'packages', 'ui', '.npm', '_logs', 'debug.log'), 'log')
+    write(join(here, 'src', 'menu.jsx'), 'export const menu = 1\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+
+    const there = await clone(join(cloud.home, 'copy'))
+    await cloud.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, 'src', 'menu.jsx'), 'utf8')).toBe('export const menu = 1\n')
+    expect(existsSync(join(there, '.local'))).toBe(false)
+    expect(existsSync(join(there, 'packages', 'ui', '.npm'))).toBe(false)
+  })
+
   it('leaves behind only an untracked file too large for the checkpoint, and carries the rest', async () => {
     const { made, cloud, clone } = await setup()
     const desktop = made.device('small-desktop', false, 4096)

@@ -1,7 +1,7 @@
 {
   "name": "@aeven/api-job-controller",
   "description": "Job Remote observation stream and the reference-counted client job-output service",
-  "version": "0.3.90-alpha",
+  "version": "0.3.92-alpha",
   "publishConfig": {
     "access": "public"
   },
@@ -54,6 +54,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@aeven/typert-protocol": "workspace:^",
+    "@aeven/util-values": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
     "zod": "^4.4.3"
   },
@@ -69,6 +70,7 @@
     "@aeven/jobs": "workspace:^",
     "@aeven/jobs-local": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-handoff": "workspace:^",
     "@aeven/typert-registry": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },

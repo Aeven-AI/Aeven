@@ -1,6 +1,6 @@
 /** Per-session roster generations: the caller-visible job set, replaced whole after every lifecycle change. */
 
-import type { JobRegistry } from '@aeven/jobs'
+import type { JobRegistry, JobView } from '@aeven/jobs'
 import type { JobListFrame, JobListRequest } from './types.ts'
 import { OutputWaiter, sleep } from './wake.ts'
 
@@ -8,6 +8,17 @@ import { OutputWaiter, sleep } from './wake.ts'
 export interface RowsOptions {
   /** Coalescing window after a lifecycle event before the next rows read, in milliseconds. */
   readonly flushMs: number
+}
+
+/** The jobs the account's other devices share for the session, listed after this Host's own. */
+export interface SharedRows {
+  /** @returns the shared jobs now. */
+  rows(): readonly JobView[]
+  /**
+   * @param wake - called whenever the shared jobs change.
+   * @returns stops calling it.
+   */
+  subscribe(wake: () => void): () => void
 }
 
 /**
@@ -21,6 +32,7 @@ export interface RowsOptions {
  * @param request - the session whose visible set to mirror.
  * @param options - the coalescing window.
  * @param signal - generation cancellation owned by the Remote stream carrier.
+ * @param shared - the jobs other devices share for the session, which wake the stream too.
  * @returns the roster frame sequence for one generation.
  */
 export async function* streamJobRows(
@@ -28,6 +40,7 @@ export async function* streamJobRows(
   request: JobListRequest,
   options: RowsOptions,
   signal: AbortSignal,
+  shared?: SharedRows,
 ): AsyncIterable<JobListFrame> {
   signal.throwIfAborted()
   const waiter = new OutputWaiter()
@@ -38,16 +51,19 @@ export async function* streamJobRows(
     const owner = event.job.owner
     if (owner === undefined || owner === request.sessionId) waiter.wake()
   })
+  const unsubscribeShared = shared?.subscribe(() => { waiter.wake() })
+  const rows = (): JobView[] => [...registry.list(request.sessionId), ...shared?.rows() ?? []]
   try {
-    yield { type: 'rows', jobs: registry.list(request.sessionId) }
+    yield { type: 'rows', jobs: rows() }
     while (true) {
       await waiter.wait(signal)
       // Let a burst of commits settle into one frame.
       await sleep(options.flushMs, signal)
       if (signal.aborted) return
-      yield { type: 'rows', jobs: registry.list(request.sessionId) }
+      yield { type: 'rows', jobs: rows() }
     }
   } finally {
     unsubscribe()
+    unsubscribeShared?.()
   }
 }

@@ -19,6 +19,8 @@ export interface SpeechProviderInfo {
   readonly location: 'host-local' | 'cloud'
   /** Accepted language hints, including automatic detection when supported. */
   readonly languages: readonly string[]
+  /** Whether transcripts carry `Transcript.segments`, the recognizer's timed sentences. */
+  readonly timedSegments: boolean
   readonly setupEstimate?: SpeechSetupEstimate
   /** Origins offered for an explicit preparation download; omitted or empty when no choice applies. */
   readonly downloadSources?: readonly string[]

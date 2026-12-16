@@ -28,6 +28,7 @@ Service Definition 持有选择与取消；Remote 把浏览器录音接到它，
 | [`api-speech-to-text/`](api-speech-to-text/README.zh.md) | 向浏览器暴露 `speech` Remote：提供方发现、准备，以及一次完整录音的转录 |
 | [`speech-to-text-whisper/`](speech-to-text-whisper/README.zh.md) | 注册本地 Whisper 识别器：受管的 whisper.cpp worker、按需校验的模型，以及各界面显示的准备状态 |
 | [`speaker-diarization/`](speaker-diarization/README.zh.md) | 持有 `ctx.speakerDiarization`：按声音切分录音并为每个片段计算声纹，模型按需校验 |
+| [`speaker-diarization-web/`](speaker-diarization-web/README.zh.md) | 持有 `ctx.browserDiarization`：在浏览器中以 WebGPU 运行同一分离流程，供没有原生分离器的 Host 使用 |
 | [`recordings/`](recordings/README.zh.md) | 持有 `ctx.recordings`：录音机按账户保存的转录（经账户同步）及其音频（经文件同步） |
 | [`tool-recordings/`](tool-recordings/README.zh.md) | 为 agent 提供作用于账户已保存录音的 `recording_list`、`recording_read` 与 `recording_rename` |
 

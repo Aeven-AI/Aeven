@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`ctx.speakerDiarization` 为录音机区分不同的声音。`segment` 把一段录音切分为首尾相接、每段只有一个声音的片段，并为每个足够长、结果可信的片段给出单位长度的声纹向量，调用方据此在同一场会议的多段录音之间认出同一个声音。模型——pyannote segmentation 3.0 与 WeSpeaker ResNet34 声纹模型，合计 32.5 MB——在 `prepare` 时下载到 `dataRoot`，并按 `runtime/assets.json` 校验大小与 SHA-256。推理在一个 worker 线程中通过 sherpa-onnx 的 Node-API 插件运行，因此不会阻塞宿主的事件循环。宿主平台没有 sherpa-onnx 构建时，服务报告 `unavailable` 而不是失败。
+`ctx.speakerDiarization` 为录音机区分不同的声音。`segment` 把一段录音切分为首尾相接、每段只有一个声音的片段，并为每个足够长、结果可信的片段给出单位长度的声纹向量，调用方据此在同一场会议的多段录音之间认出同一个声音。模型——pyannote segmentation 3.0 与 WeSpeaker ResNet34 声纹模型，合计 32.5 MB——在 `prepare` 时下载到 `dataRoot`，并按 `src/assets.ts` 中的固定值校验大小与 SHA-256。推理在一个 worker 线程中通过 sherpa-onnx 的 Node-API 插件运行，因此不会阻塞宿主的事件循环。宿主平台没有 sherpa-onnx 构建时，服务报告 `unavailable` 而不是失败。
 
 ## 目录
 

@@ -5,9 +5,10 @@
  * once per stored revision and kept, in memory and, when `cacheFile` is set, on disk, so a restarted
  * Host does not read every log again. A page ends after a set number of log reads, and Sessions whose
  * list is kept cost none, so a cold scan shows its first cards while older logs are still being read
- * and a warm one answers in a single call. The last complete answer for each account is kept in memory:
- * a later first-page call is answered with it at once, while the Sessions are scanned again in the
- * background and each Session whose artifacts changed is announced with `artifacts/change`.
+ * and a warm one answers in a single call. The last complete answer for each account is kept in memory and in
+ * `cacheFile`: a later first-page call, also the first after a restart, is answered with it at once, while the
+ * Sessions are scanned again in the background and each Session whose artifacts changed is announced with
+ * `artifacts/change`.
  * @module @aeven/host-artifacts
  */
 
@@ -58,7 +59,7 @@ export interface Config {
    * anyone opening the page; 0 scans only when the page asks.
    */
   readonly backgroundScanMs: number
-  /** File the derived lists are kept in across restarts; absent, they are kept in memory only. */
+  /** File the derived lists and each account's last complete answer are kept in across restarts; absent, they are kept in memory only. */
   readonly cacheFile?: string
   /** Characters of a page's opening searched for its `<title>`, which names its card. */
   readonly titleChars: number
@@ -88,7 +89,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 20
+const CACHE_VERSION = 21
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -225,7 +226,10 @@ export class ArtifactsService extends TypertRemoteService {
   private indexAgain = false
   /** Whether every stored Session was indexed at its current revision when the last update finished. */
   private indexed = false
-  /** The last complete answer for each account, by its id; one shared entry where nobody is signed in. */
+  /**
+   * The last complete answer for each account, by its id; one shared entry where nobody is signed in. Kept in
+   * `cacheFile` too, so the first visit after a restart is answered at once instead of by a scan page after page.
+   */
   private readonly answers = new Map<string, ArtifactListValue>()
   /** The background scan in progress for each account, so scans of one account never overlap. */
   private readonly refreshing = new Map<string, Promise<void>>()
@@ -293,7 +297,7 @@ export class ArtifactsService extends TypertRemoteService {
     }
     for (const [account, answer] of this.answers) {
       const items = answer.items.filter(item => item.sessionId !== sessionId)
-      if (items.length !== answer.items.length) this.answers.set(account, { ...answer, items })
+      if (items.length !== answer.items.length) this.keepAnswer(account, { ...answer, items })
     }
     void this.index.remove(sessionId).catch((error: unknown) => {
       this.ctx.logger('artifacts').debug('search entries of %s not removed: %s', sessionId, error instanceof Error ? error.message : String(error))
@@ -373,7 +377,7 @@ export class ArtifactsService extends TypertRemoteService {
           if (this.closing()) return
           const listing: Listing = { all, offered: enforcing ? [...own, ...shared] : all }
           try {
-            this.answers.set(owner, await this.ctx.identityUsers.runAs({ id: owner }, () => this.scanAll(this.stopped.signal, listing)))
+            this.keepAnswer(owner, await this.ctx.identityUsers.runAs({ id: owner }, () => this.scanAll(this.stopped.signal, listing)))
           } catch (error) {
             // One account's failed scan leaves the others to scan; the next pass tries it again.
             this.ctx.logger('artifacts').debug('background scan of %s failed: %s', owner, error instanceof Error ? error.message : String(error))
@@ -717,12 +721,12 @@ export class ArtifactsService extends TypertRemoteService {
     const kept = this.answers.get(account)
     if (kept !== undefined) {
       const current = this.withCurrentPublishState(kept)
-      this.answers.set(account, current)
+      if (current !== kept) this.keepAnswer(account, current)
       this.refresh(account, current)
       return current
     }
     const value = await this.scan(undefined, signal)
-    if (value.nextCursor === null) this.answers.set(account, value)
+    if (value.nextCursor === null) this.keepAnswer(account, value)
     return value
   }
 
@@ -770,7 +774,7 @@ export class ArtifactsService extends TypertRemoteService {
     const running = (async () => {
       try {
         const value = await this.scanAll(this.stopped.signal)
-        this.answers.set(account, value)
+        this.keepAnswer(account, value)
         const before = bySession(kept.items)
         const after = bySession(value.items)
         for (const [sessionId, items] of after) {
@@ -1258,13 +1262,25 @@ export class ArtifactsService extends TypertRemoteService {
     return text
   }
 
-  /** Read the cache file once; a missing, unreadable or older file starts an empty cache. */
+  /**
+   * Keep an account's complete answer for its next first-page call, and in the cache file for the first after a restart.
+   * @param account - the account's key in `answers`.
+   * @param value - a complete answer: every page read.
+   */
+  private keepAnswer(account: string, value: ArtifactListValue): void {
+    this.answers.set(account, value)
+    this.dirty = true
+    this.save()
+  }
+
+  /** Read the cache file once; a missing, unreadable or older file starts an empty cache and keeps no answer. */
   private async load(): Promise<void> {
     if (this.config.cacheFile === undefined) return
     try {
       const parsed = JSON.parse(await readFile(this.config.cacheFile, 'utf8')) as {
         version?: unknown
         sessions?: Record<string, CachedSession> | null
+        answers?: Record<string, Partial<ArtifactListValue> | null> | null
       }
       if (parsed.version !== CACHE_VERSION || typeof parsed.sessions !== 'object' || parsed.sessions === null) return
       for (const [id, entry] of Object.entries(parsed.sessions)) {
@@ -1273,6 +1289,11 @@ export class ArtifactsService extends TypertRemoteService {
         if (typeof entry.revision === 'string' && complete) {
           this.cache.set(id as SessionId, entry)
         }
+      }
+      for (const [account, answer] of Object.entries(parsed.answers ?? {})) {
+        const whole = answer !== null && Array.isArray(answer.items) && answer.nextCursor === null
+          && typeof answer.scanned === 'number' && typeof answer.total === 'number'
+        if (whole) this.answers.set(account, answer as ArtifactListValue)
       }
     } catch {
       // No cache file yet, or one this build cannot read: every Session is derived from its log again.
@@ -1293,7 +1314,11 @@ export class ArtifactsService extends TypertRemoteService {
     const file = this.config.cacheFile
     if (file === undefined || !this.dirty) return
     this.dirty = false
-    const body = JSON.stringify({ version: CACHE_VERSION, sessions: Object.fromEntries(this.cache) })
+    const body = JSON.stringify({
+      version: CACHE_VERSION,
+      sessions: Object.fromEntries(this.cache),
+      answers: Object.fromEntries(this.answers),
+    })
     this.writing = this.writing.then(async () => {
       await mkdir(dirname(file), { recursive: true })
       const temporary = `${file}.${String(process.pid)}.tmp`

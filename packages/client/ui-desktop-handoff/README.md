@@ -24,7 +24,7 @@ On a Host that has no access to the reader's computer, the right sidebar's Files
 <a id="use-this-package"></a>
 ## Use this package
 
-A web composition that gives sessions no machine of their own mounts it: the ui-sidebar-select entries for `files`, `terminal`, `meeting`, and `device` register a dialog opener instead of a pane, a `desktop-handoff/request` bail event opens the dialog for any other surface and returns `true`, and `shell.overlay` hosts the dialog. The download page comes from the deployment's own site; a deployment that names none offers no download and keeps the hand-off action alone.
+A web composition that gives sessions no machine of their own mounts it: the ui-sidebar-select entries for `files`, `terminal`, `meeting`, and `device` register a dialog opener instead of a pane — the `meeting` opener yields to a composed Recorder in a Chromium browser, which records there, and outranks it in any other browser — a `desktop-handoff/request` bail event opens the dialog for any other surface and returns `true`, and `shell.overlay` hosts the dialog. The download page comes from the deployment's own site; a deployment that names none offers no download and keeps the hand-off action alone.
 
 ## Understand the implementation
 

@@ -1,7 +1,7 @@
 {
   "name": "@aeven/speaker-diarization",
   "description": "Local speaker diarization: splits recordings by voice with on-demand verified pyannote and WeSpeaker models through sherpa-onnx",
-  "version": "0.3.90-alpha",
+  "version": "0.3.92-alpha",
   "publishConfig": {
     "access": "public"
   },
@@ -22,12 +22,19 @@
       "types": "./lib/types/types.d.ts",
       "default": "./lib/types/types.js"
     },
+    "./assets": {
+      "types": "./lib/types/assets.d.ts",
+      "default": "./lib/types/assets.js"
+    },
+    "./stretches": {
+      "types": "./lib/types/stretches.d.ts",
+      "default": "./lib/types/stretches.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
   "files": [
     "lib/index.js",
-    "runtime/assets.json",
     "lib/types/**/*.js",
     "lib/types/**/*.d.ts"
   ],

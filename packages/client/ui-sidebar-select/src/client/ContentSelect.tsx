@@ -235,6 +235,14 @@ export function ContentSelect(props: ContentSelectComponentProps) {
                   >
                     {title}
                   </button>
+                  <button
+                    type="button"
+                    className={css.pillTouchClose}
+                    aria-label={t('tabs.close', { title })}
+                    onClick={() => { close([surface.id]) }}
+                  >
+                    <IconLucideX />
+                  </button>
                 </div>
               )
             })}

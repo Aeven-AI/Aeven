@@ -307,6 +307,19 @@ export interface Config {
   readonly observeFlushMs?: number
   /** Soft byte budget per observation output frame (default 65536); one larger chunk ships whole. */
   readonly observeMaxFrameBytes?: number
+  /** Most jobs per session shared with the account's other devices, newest first (default 50). */
+  readonly shareMaxJobs?: number
+  /** Longest job label shared with the account's other devices, in characters (default 2000); a longer one is cut. */
+  readonly shareLabelChars?: number
+  /** Output tail shared per job another device watches, in bytes (default 16384). */
+  readonly shareOutputBytes?: number
+  /** Shortest interval between two publications of watched output, in milliseconds (default 1000). */
+  readonly shareOutputMs?: number
+  /**
+   * How long one watch keeps a job's output shared, in milliseconds (default 30000); a device following the job
+   * renews its watch three times per period.
+   */
+  readonly shareWatchMs?: number
 }
 ```
 
@@ -2302,7 +2315,7 @@ export interface Config {
    * anyone opening the page; 0 scans only when the page asks.
    */
   readonly backgroundScanMs: number
-  /** File the derived lists are kept in across restarts; absent, they are kept in memory only. */
+  /** File the derived lists and each account's last complete answer are kept in across restarts; absent, they are kept in memory only. */
   readonly cacheFile?: string
   /** Characters of a page's opening searched for its `<title>`, which names its card. */
   readonly titleChars: number
@@ -5472,6 +5485,33 @@ export interface Config {
 
 来源：[`packages/speech/speaker-diarization/src/config.ts`](../packages/speech/speaker-diarization/src/config.ts)
 
+<a id="aevenspeaker-diarization-web"></a>
+
+## `@aeven/speaker-diarization-web`
+
+```ts config-catalog
+/** Plugin config: the settings stated in the page. */
+export type Config = BrowserDiarizationSettings
+
+/** Diarization settings the Host states in the served page; see the plugin `Config`. */
+export interface BrowserDiarizationSettings {
+  /** Cosine distance below which two voices inside one recording join one speaker. */
+  readonly clusteringThreshold: number
+  /** Shortest voiced stretch kept, in seconds. */
+  readonly minDurationOn: number
+  /** Shortest pause that separates two stretches of one speaker, in seconds. */
+  readonly minDurationOff: number
+  /** Shortest stretch given an embedding, in seconds; shorter ones join a neighbour. */
+  readonly minEmbeddingSeconds: number
+  /** Most segmentation windows run on the GPU at once. */
+  readonly segmentationBatch: number
+  /** Minimum interval between download progress states. */
+  readonly progressIntervalMs: number
+}
+```
+
+来源：[`packages/speech/speaker-diarization-web/src/index.ts`](../packages/speech/speaker-diarization-web/src/index.ts)
+
 <a id="aevenspeech-to-text"></a>
 
 ## `@aeven/speech-to-text`
@@ -7806,6 +7846,11 @@ export interface Config {
   checkpointMaxBytes: number
   /** Untracked files a checkpoint reads the size of at once. */
   checkpointFileConcurrency: number
+  /**
+   * Folder names whose untracked files no checkpoint lists or carries, wherever they lie in the work tree, such as the
+   * tool caches a jailed command writes into the work tree it has as `HOME`.
+   */
+  checkpointSkip: string[]
   /** Delay after a turn before its uncommitted work is checkpointed. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */

@@ -63,8 +63,6 @@ Session 首次绑定或缓存的 Session 成为 current 时，shell 会在渲染
 <a id="temporary-composer-entries"></a>
 ## 临时 composer entry
 
-每年 12 月 1 日至 25 日（本地时间），composer 显示冷杉与飘雪。将指针悬停在冬日场景上或让关闭按钮获得焦点，即可在此浏览器中永久关闭该装饰。开启「减少动态效果」时保留冷杉，不再下雪。
-
 `conversation.composer` 是通用 chain，其完整 owner currency 为：
 
 ```ts type-equiv

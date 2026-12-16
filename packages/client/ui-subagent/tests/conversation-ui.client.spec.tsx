@@ -372,16 +372,18 @@ describe('SubagentHeaderLineage', () => {
     expect(screen.queryByRole('list', { name: zh['agents.list'] })).toBeNull()
   })
 
-  it('shifts an open list back inside the viewport', () => {
+  it('opens the list outside the header, anchored under its pill', () => {
     render(<SubagentHeaderLineage {...props(catalog())} />)
-    openList(pill('1 个代理进行中'))
+    const trigger = pill('1 个代理进行中')
+    // The header's pill strip scrolls and would clip a list laid out inside it.
+    vi.spyOn(trigger.parentElement!, 'getBoundingClientRect').mockReturnValue({ left: 40, bottom: 30 } as DOMRect)
+    openList(trigger)
 
     const menu = list()
-    vi.spyOn(menu, 'getBoundingClientRect').mockReturnValue({ left: -50, right: 150, width: 200 } as DOMRect)
-    act(() => { window.dispatchEvent(new Event('resize')) })
-    // The list keeps the sheet's anchor until the measure says it would run off
-    // the left edge; then it moves over by exactly that overhang plus the margin.
-    expect(menu.style.getPropertyValue('--activity-shift')).toBe('62px')
+    expect(menu.parentElement).toBe(document.body)
+    expect(trigger.parentElement!.contains(menu)).toBe(false)
+    expect(menu.style.left).toBe('40px')
+    expect(menu.style.top).toBe('38px')
   })
 
   it('states durable token totals and ticks a running row by the second', async () => {

@@ -461,6 +461,34 @@ describe('deduplicating reply-linked paths against tool-produced files', () => {
     expect(listed[0]).toMatchObject({ path: 'shots/clients-book.png', attachmentId: 'sha256:bbb' })
   })
 
+  it('lists a page once when one device wrote it by absolute path and another declared it relative', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const target = await session('s-two-devices')
+      const folder = '/Users/me/Documents/Aeven/chats/site'
+      target.append('turn/start', { turn: 1 })
+      vi.setSystemTime(1_000)
+      runTool(target, 1, 'write', {
+        file_path: `${folder}/index.html`,
+        content: '<!DOCTYPE html><html><head><title>Arboresens</title></head><body></body></html>',
+      }, { text: `Created file ${folder}/index.html` })
+      target.append('turn/start', { turn: 2 })
+      vi.setSystemTime(3_000)
+      runTool(target, 2, 'bash', { command: 'register' }, {
+        meta: { producedFiles: [{ path: 'site/index.html', created: false, appEntry: true, attachmentId: 'sha256:site' }] },
+      })
+      target.append('turn/start', { turn: 3 })
+      vi.setSystemTime(5_000)
+      runTool(target, 3, 'write', { file_path: `${folder}/style.css`, content: 'a{}' }, { text: `Created file ${folder}/style.css` })
+
+      expect(collect(target)).toEqual([expect.objectContaining({
+        path: 'site/index.html', attachmentId: 'sha256:site', title: 'Arboresens', createdAt: 1_000, edited: 5_000,
+      })])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('lists only the delivered previews even when a reference is an index', async () => {
     const target = await session('s-app-entry')
     target.append('turn/start', { turn: 1 })

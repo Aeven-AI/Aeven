@@ -3,7 +3,9 @@
  * computer, the right sidebar's Files, Browser, Terminal and Devices entries stay where they are and open the
  * "Available in Aeven Desktop" dialog, and so does a prompt the Host refuses because the conversation works in a
  * folder of a device that is not running it, and so does the model's `offer_desktop` call for a request that needs
- * the reader's computer. The desktop app's own window never mounts it: there those entries are real panes.
+ * the reader's computer. The Recorder entry opens the dialog too, except in a Chromium browser on a Host that
+ * composes the Recorder, which records there. The desktop app's own window never mounts it: there those entries are
+ * real panes.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls ctx.locale into this program.
@@ -23,6 +25,7 @@ import type {} from '@aeven/api-remotes/client'
 import type {} from '@aeven/api-session-controller/client'
 import type { SessionId } from '@aeven/session/types'
 import { HandoffModal, type HandoffModalInjected } from './HandoffModal.tsx'
+import { recordsMeetings, type BrowserBrands } from './browser.ts'
 import { createHandoffStore, type HandoffReason } from './store.ts'
 import { en, es, NS, zh, type DesktopHandoffKey } from './locales.ts'
 
@@ -56,7 +59,7 @@ export const inject = ['slots', 'locale']
  * not among them: ui-sidebar-browser owns it and opens the reader's own browser through the Aeven
  * extension, whose install prompt also offers the desktop app.
  */
-const LOCAL_KINDS = ['files', 'terminal', 'meeting', 'device'] as const satisfies readonly SidebarContentKind[]
+const LOCAL_KINDS = ['files', 'terminal', 'device'] as const satisfies readonly SidebarContentKind[]
 
 /** The refusal a Host answers a prompt with when the conversation's folder is on a device that is not running it. */
 const NO_LOCAL_DIRECTORY = 'workspace/no-local-directory'
@@ -93,6 +96,12 @@ export function apply(ctx: ClientContext): void {
         `ui-desktop-handoff: ${kind} launcher`,
       )
     }
+    // A Chromium browser runs the Recorder where it is composed; any other browser offers the desktop app.
+    const meetingOverPane = !recordsMeetings(navigator as BrowserBrands)
+    scoped.effect(
+      () => scoped.sidebarContent.registerLauncher('meeting', (sessionId) => { store.show('meeting', sessionId) }, { overPane: meetingOverPane }),
+      'ui-desktop-handoff: meeting launcher',
+    )
   })
   ctx.inject(['uiConversation'], (scoped) => {
     scoped.effect(

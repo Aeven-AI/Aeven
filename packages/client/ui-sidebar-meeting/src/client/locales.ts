@@ -11,7 +11,7 @@ declare module '@aeven/client-ui-slots' {
 /** English meeting recorder copy. */
 export const en = {
   start: 'Start recording',
-  intro: 'Aeven transcribes what you and what the others in your call say.',
+  intro: 'Æven transcribes what you and what the others in your call say.',
   'source.systemUnavailable': 'Computer audio unavailable. Only your microphone is transcribed.',
   'source.systemDenied': 'Computer audio was not shared. Only your microphone is transcribed.',
   'status.starting': 'Starting…',
@@ -39,7 +39,7 @@ export const en = {
   copied: 'Copied',
   newRecording: 'New recording',
   'chat.heading': 'Meeting transcript, {date} ({duration})',
-  'error.permission': 'Aeven needs microphone access to record. Allow it in your system settings and try again.',
+  'error.permission': 'Æven needs microphone access to record. Allow it in your system settings and try again.',
   'error.unavailable': 'This browser cannot record audio.',
   'error.voiceOff': 'Voice input is turned off.',
   'error.voiceNotReady': 'Voice input is not ready yet.',
@@ -77,7 +77,7 @@ export type MeetingKey = keyof typeof en
 /** Chinese meeting recorder copy. */
 export const zh: Record<MeetingKey, string> = {
   start: '开始录制',
-  intro: 'Aeven 会转录你和通话中其他人所说的话。',
+  intro: 'Æven 会转录你和通话中其他人所说的话。',
   'source.systemUnavailable': '无法获取电脑音频，仅转录你的麦克风。',
   'source.systemDenied': '未共享电脑音频，仅转录你的麦克风。',
   'status.starting': '正在启动…',
@@ -105,7 +105,7 @@ export const zh: Record<MeetingKey, string> = {
   copied: '已复制',
   newRecording: '新录音',
   'chat.heading': '会议转录，{date}（{duration}）',
-  'error.permission': 'Aeven 需要麦克风权限才能录制。请在系统设置中允许后重试。',
+  'error.permission': 'Æven 需要麦克风权限才能录制。请在系统设置中允许后重试。',
   'error.unavailable': '此浏览器无法录制音频。',
   'error.voiceOff': '语音输入已关闭。',
   'error.voiceNotReady': '语音输入尚未就绪。',
@@ -140,7 +140,7 @@ export const zh: Record<MeetingKey, string> = {
 /** Spanish meeting recorder copy, checked complete against the English key set. */
 export const es = {
   start: 'Empezar a grabar',
-  intro: 'Aeven transcribe lo que dices tú y lo que dicen los demás en tu llamada.',
+  intro: 'Æven transcribe lo que dices tú y lo que dicen los demás en tu llamada.',
   'source.systemUnavailable': 'El audio del ordenador no está disponible. Solo se transcribe tu micrófono.',
   'source.systemDenied': 'No se compartió el audio del ordenador. Solo se transcribe tu micrófono.',
   'status.starting': 'Iniciando…',
@@ -168,7 +168,7 @@ export const es = {
   copied: 'Copiado',
   newRecording: 'Nueva grabación',
   'chat.heading': 'Transcripción de la reunión, {date} ({duration})',
-  'error.permission': 'Aeven necesita acceso al micrófono para grabar. Permítelo en los ajustes del sistema y vuelve a intentarlo.',
+  'error.permission': 'Æven necesita acceso al micrófono para grabar. Permítelo en los ajustes del sistema y vuelve a intentarlo.',
   'error.unavailable': 'Este navegador no puede grabar audio.',
   'error.voiceOff': 'La entrada de voz está desactivada.',
   'error.voiceNotReady': 'La entrada de voz aún no está lista.',

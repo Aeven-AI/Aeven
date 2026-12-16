@@ -14,16 +14,16 @@
   background: var(--dsw-specific-sidebar-fill);
 }
 /* Transparent until the shell's first screen has rendered, then faded in. The
-   24px sides match the column's page inset. */
+   sides are the column's page inset: 24px, 16px on a phone. */
 .screen {
   flex: 1;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  padding: 0 24px;
+  padding: 0 var(--dsw-aeven-page-inset);
   /* The fit addon measures the emulator's parent through `getComputedStyle`,
      which reports the border box while the app-wide border-box rule is in
-     force — the 48px of side inset included, so the emulator fitted about six
+     force — both side insets included, so the emulator fitted about six
      columns wider than the box it draws in and its last columns sat under the
      scrollbar. Stated as content-box, that reading is the drawing area. */
   box-sizing: content-box;
@@ -216,6 +216,6 @@
   display: flex;
   flex: none;
   gap: 6px;
-  padding: 6px 24px;
+  padding: 6px var(--dsw-aeven-page-inset);
   overflow-x: auto;
 }

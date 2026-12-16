@@ -1,7 +1,7 @@
 {
   "name": "@aeven/recordings",
   "description": "Saved Recorder recordings per account: transcripts mirrored through account sync, audio files shared through file sync",
-  "version": "0.3.90-alpha",
+  "version": "0.3.92-alpha",
   "publishConfig": {
     "access": "public"
   },
@@ -37,13 +37,13 @@
     "yjs": "13.6.33"
   },
   "peerDependencies": {
-    "@aeven/file-sync": "workspace:^",
+    "@aeven/aeven-folder-sync": "workspace:^",
     "@aeven/host-account-data": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "peerDependenciesMeta": {
-    "@aeven/file-sync": {
+    "@aeven/aeven-folder-sync": {
       "optional": true
     },
     "@aeven/host-account-data": {
@@ -54,7 +54,7 @@
     }
   },
   "devDependencies": {
-    "@aeven/file-sync": "workspace:^",
+    "@aeven/aeven-folder-sync": "workspace:^",
     "@aeven/host-account-data": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"

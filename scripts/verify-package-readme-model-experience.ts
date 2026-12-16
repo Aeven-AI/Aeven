@@ -237,6 +237,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/device/device': { kind: 'indirect', reason: 'avn-tool-device: the model\'s `device_*` calls invoke this service\'s device sessions and read the state it publishes, while that package owns the schemas, guidance, and results the model actually reads' },
   'packages/speech/recordings': { kind: 'none', reason: 'saved transcripts and audio stay in the account\'s own store; a transcript reaches a request only when the user adds it to the chat' },
   'packages/speech/speaker-diarization': { kind: 'none', reason: 'it splits recordings by voice for the Recorder through the speech Remote and registers no prompt, tool, or session event' },
+  'packages/speech/speaker-diarization-web': { kind: 'none', reason: 'it splits recordings by voice for the Recorder in the browser and registers no prompt, tool, or session event' },
   'packages/speech/api-speech-to-text': { kind: 'none', reason: 'recordings and preparation remain outside model requests; ordinary user submission owns any later text' },
   'packages/speech/speech-to-text': { kind: 'none', reason: 'recordings and preparation remain outside model requests; ordinary user submission owns any later text' },
   'packages/speech/api-text-to-speech': { kind: 'none', reason: 'the service carries calls its Consumers render; it registers no prompt, schema, or result' },

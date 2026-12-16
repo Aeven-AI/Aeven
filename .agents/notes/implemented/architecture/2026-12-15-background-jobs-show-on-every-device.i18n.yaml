@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-15-background-jobs-show-on-every-device.md
+2026-12-15-background-jobs-show-on-every-device.md: 5ccd685cd9a53657b71a7b4271e64bd6c69ecbc9
+2026-12-15-background-jobs-show-on-every-device.zh.md: 05d88fc33bf7b52401324aad047785b2b3ff9c16

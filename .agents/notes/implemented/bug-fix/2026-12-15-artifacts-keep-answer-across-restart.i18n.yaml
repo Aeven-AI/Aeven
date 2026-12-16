@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-artifacts-keep-answer-across-restart.md
+2026-12-15-artifacts-keep-answer-across-restart.md: 3f83393c36de47628b42e58059cbf258bdd6de45
+2026-12-15-artifacts-keep-answer-across-restart.zh.md: 8a52dda3a5a21f408b586865a1fc4fc83b4d96e9

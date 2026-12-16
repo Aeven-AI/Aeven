@@ -99,6 +99,11 @@ export interface Config {
   checkpointMaxBytes: number
   /** Untracked files a checkpoint reads the size of at once. */
   checkpointFileConcurrency: number
+  /**
+   * Folder names whose untracked files no checkpoint lists or carries, wherever they lie in the work tree, such as the
+   * tool caches a jailed command writes into the work tree it has as `HOME`.
+   */
+  checkpointSkip: string[]
   /** Delay after a turn before its uncommitted work is checkpointed. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */
@@ -162,6 +167,7 @@ export const Config: Schema<Config> = Schema.object({
   transferRoot: Schema.string().default(avnHomePath('workspace-git-sync', 'transfer')),
   checkpointMaxBytes: Schema.natural().min(1).default(100 * 1024 ** 2),
   checkpointFileConcurrency: Schema.natural().min(1).default(16),
+  checkpointSkip: Schema.array(Schema.string()).default([]),
   checkpointDebounceMs: Schema.natural().default(30_000),
   handoffWaitMs: Schema.natural().min(1_000).default(60_000),
   handoffStallMs: Schema.natural().min(1_000).default(10_000),
