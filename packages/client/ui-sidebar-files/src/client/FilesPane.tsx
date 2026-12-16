@@ -2433,6 +2433,13 @@ function FileView({
   // Every other file is shared through its folder's site, where the Host serves sites; a file that exists only as its
   // stored copy has no folder to share.
   const shareable = isHtml ? siteActions : !isFilm && onDevice !== false && mayServeSites()
+  const shareButton = (
+    <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
+      <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
+        <IconLucideShare2 />
+      </button>
+    </Tooltip>
+  )
   useLayoutEffect(() => {
     if (frame === null || liveSite === null) return undefined
     const controller = new AbortController()
@@ -2803,6 +2810,8 @@ function FileView({
             </Tooltip>
           )}
         />
+        {/* An app's Share sits beside Publish; any other file's comes first. */}
+        {shareable && !siteActions && shareButton}
         {/* One split button from the first render: it waits with its spinner until the Host has said where the file opens. */}
         {(!nativeKnown || (canOpenNative && onDevice !== false)) && (
           <OpenWithButton
@@ -2859,15 +2868,9 @@ function FileView({
             onClose={() => { setPublishOpen(false) }}
           />
         )}
-        {shareable && (
-          <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
-            <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
-              <IconLucideShare2 />
-            </button>
-          </Tooltip>
-        )}
         {siteActions && (
           <>
+            {shareButton}
             <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
               <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true); askAgain() }}>
                 {shownPublished ? t('publish.published') : t('publish.publish')}
