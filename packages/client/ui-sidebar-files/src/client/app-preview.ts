@@ -786,13 +786,20 @@ const GRANT_FRAGMENT = '#__aeven_grant='
  * Open a preview site's page in a new browser tab. The tab is opened at once, while the press that asked for it
  * still allows one, and is cut off from this window before the page loads, so the page cannot reach or navigate
  * the app. A fresh grant travels in the address fragment, which the site removes once it has let the reader in.
+ * A window that hands every new window to its own opener, as the desktop app does, returns no tab; the page's address
+ * then goes to that opener once the Host has answered.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's path.
  */
 export function openSiteTab(sessionId: string, path: string): void {
   const opened = window.open('', '_blank')
-  // A browser that refuses the tab, such as one blocking pop-ups, leaves the page in the explorer alone.
-  if (opened === null) return
+  if (opened === null) {
+    // A browser that refuses the tab, such as one blocking pop-ups, refuses this one too and leaves the page alone.
+    void openSitePage(sessionId, path, new AbortController().signal).then((page) => {
+      if (page !== undefined) window.open(`${page.url}${GRANT_FRAGMENT}${page.grant}`, '_blank', 'noopener,noreferrer')
+    })
+    return
+  }
   opened.opener = null
   void openSitePage(sessionId, path, new AbortController().signal).then((page) => {
     if (page === undefined) opened.close()

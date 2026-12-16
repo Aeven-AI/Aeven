@@ -783,16 +783,6 @@ flowchart TD
   pkg_turn_review --> pkg_llm
   pkg_turn_review --> pkg_session
   pkg_turn_review --> pkg_timeout
-  pkg_host_message_share --> pkg_attachment
-  pkg_host_message_share --> pkg_brand
-  pkg_host_message_share --> pkg_credentials
-  pkg_host_message_share --> pkg_identity_user
-  pkg_host_message_share --> pkg_llm
-  pkg_host_message_share --> pkg_session
-  pkg_host_message_share --> pkg_session_persistence
-  pkg_host_message_share --> pkg_settings
-  pkg_host_message_share --> pkg_typert_protocol
-  pkg_host_message_share --> pkg_workspace
   pkg_host_workspace_files --> pkg_client_connection
   pkg_host_workspace_files --> pkg_host_webserver
   pkg_host_workspace_files --> pkg_workspace
@@ -1834,6 +1824,20 @@ flowchart TD
   pkg_host_artifacts --> pkg_tools
   pkg_host_artifacts --> pkg_typert_protocol
   pkg_host_artifacts --> pkg_working_directory
+  pkg_host_message_share --> pkg_api_workspace_files
+  pkg_host_message_share --> pkg_attachment
+  pkg_host_message_share --> pkg_brand
+  pkg_host_message_share --> pkg_credentials
+  pkg_host_message_share --> pkg_fs
+  pkg_host_message_share --> pkg_host_app_preview
+  pkg_host_message_share --> pkg_host_artifact_previews
+  pkg_host_message_share --> pkg_identity_user
+  pkg_host_message_share --> pkg_llm
+  pkg_host_message_share --> pkg_session
+  pkg_host_message_share --> pkg_session_persistence
+  pkg_host_message_share --> pkg_settings
+  pkg_host_message_share --> pkg_typert_protocol
+  pkg_host_message_share --> pkg_workspace
 ```
 
 | 包 | 分组 | Peer 依赖 |
@@ -2069,7 +2073,6 @@ flowchart TD
 | [`document-extract-video`](../packages/document/document-extract-video) | `document` | [`document-extract`](../packages/document/document-extract), [`speech-to-text`](../packages/speech/speech-to-text), [`subprocess`](../packages/subprocess/subprocess) |
 | [`fs-e2b`](../packages/e2b/fs-e2b) | `e2b` | [`e2b`](../packages/e2b/e2b), [`fs`](../packages/fs/fs) |
 | [`turn-review`](../packages/guard/turn-review) | `guard` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`timeout`](../packages/util/timeout) |
-| [`host-message-share`](../packages/host/message-share) | `host` | [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`credentials`](../packages/credentials/credentials), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`settings`](../packages/settings/settings), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |
 | [`host-workspace-files`](../packages/host/workspace-files) | `host` | [`client-connection`](../packages/client/connection), [`host-webserver`](../packages/host/webserver), [`workspace`](../packages/workspace/workspace) |
 | [`user-approval`](../packages/interaction/user-approval) | `interaction` | [`agent`](../packages/core/agent), [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`session`](../packages/core/session), [`system-prompt`](../packages/core/system-prompt) |
 | [`user-questions`](../packages/interaction/user-questions) | `interaction` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope) |
@@ -2225,3 +2228,4 @@ flowchart TD
 | [`webhook-github`](../packages/webhook/webhook-github) | `webhook` | [`credentials`](../packages/credentials/credentials), [`host-webserver`](../packages/host/webserver), [`session`](../packages/core/session), [`webhook`](../packages/webhook/webhook) |
 | [`compaction-basic`](../packages/compaction/compaction-basic) | `compaction` | [`agent`](../packages/core/agent), [`commands`](../packages/interaction/commands), [`compaction`](../packages/compaction/compaction), [`compaction-tool-result-pruner`](../packages/compaction/compaction-tool-result-pruner), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`token-meter`](../packages/llm/token-meter) |
 | [`host-artifacts`](../packages/host/artifacts) | `host` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`api-session-controller`](../packages/api/session-controller), [`api-workspace-files`](../packages/api/workspace-files), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`document-extract`](../packages/document/document-extract), [`fs`](../packages/fs/fs), [`host-app-preview`](../packages/host/app-preview), [`host-artifact-previews`](../packages/host/artifact-previews), [`identity-user`](../packages/identity/user), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-persistence`](../packages/session/session-persistence), [`session-query`](../packages/session-query/session-query), [`session-turn-outline`](../packages/session/session-turn-outline), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol), [`working-directory`](../packages/session/working-directory) |
+| [`host-message-share`](../packages/host/message-share) | `host` | [`api-workspace-files`](../packages/api/workspace-files), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`credentials`](../packages/credentials/credentials), [`fs`](../packages/fs/fs), [`host-app-preview`](../packages/host/app-preview), [`host-artifact-previews`](../packages/host/artifact-previews), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`settings`](../packages/settings/settings), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |

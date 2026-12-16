@@ -26,6 +26,9 @@
       "path": "../ui-layout"
     },
     {
+      "path": "../ui-message-share"
+    },
+    {
       "path": "../ui-renderer"
     },
     {
@@ -45,6 +48,9 @@
     },
     {
       "path": "../../api/session-controller/tsconfig.client.json"
+    },
+    {
+      "path": "../../core/session"
     },
     {
       "path": "../../typert/protocol"

@@ -252,7 +252,26 @@
   overflow-wrap: break-word;
 }
 
-@media screen and (max-width: 640px) {
+/* Aeven's small breakpoint: the controls take the header band's touch
+   geometry (ui-conversation ConversationRoot.module.css, ui-sidebar-right
+   ToggleButton.module.css): 40px circles with 18px glyphs, centred in the
+   56px header row and one page inset from the window's sides. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .button {
+    width: 40px;
+    height: 40px;
+  }
+
+  .button svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .infoCorner,
+  .actions {
+    top: calc((56px - 40px) / 2 + env(safe-area-inset-top, 0px));
+  }
+
   .prev,
   .infoCorner {
     left: 16px;

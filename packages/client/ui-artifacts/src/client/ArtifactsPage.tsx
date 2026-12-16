@@ -3,15 +3,20 @@
  * over a grid of cards, one per finished file Æven created, grouped by date. The cards are the Inspiration
  * page's: 4:5, the preview filling the card, the title over a dark fade, four to a row and fewer as the page
  * narrows. The list arrives a page of conversations at a time, so the first cards show while older
- * conversations are still being read.
+ * conversations are still being read. A picture or clip opens in the conversation's lightbox, paging through the
+ * page's pictures, or its clips; any other card opens its popup, which opens the file or its conversation.
  */
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import {
-  IconLucideGlobeCheck, IconLucideSearch, IconLucideX, OutlineFileIcon, outlineFileKind, Spinner, useNarrowerThan,
+  IconLucideGlobeCheck, IconLucideSearch, IconLucideShare2, IconLucideX, ImageLightbox, OutlineFileIcon, outlineFileKind, Spinner,
+  useNarrowerThan,
+  type ImageLightboxLabels, type LightboxImage, type MarkdownLabels,
 } from '@aeven/client-ui-primitives'
 import type {} from '@aeven/client-ui-conversation/client'
 import type { Artifact, ArtifactCursor, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
+import type { ShareLinks } from '@aeven/client-ui-message-share/client'
+import { ArtifactDialog, type MarkdownSource } from './ArtifactDialog.tsx'
 import { groupByDate, withSession, type ArtifactGroup } from './groups.ts'
 import type { PictureOutcome } from './kept.ts'
 import { usePictureTurn } from './slots.ts'
@@ -83,6 +88,34 @@ export interface ArtifactsPageInjected {
    * @param artifact - the artifact to open.
    */
   open: (artifact: Artifact) => void
+  /**
+   * Where the file itself is read from, for the lightbox and a popup's file action.
+   * @param artifact - the artifact.
+   * @returns its stored copy or its file on this Host, or undefined when neither can be read here.
+   */
+  originalUrl: (artifact: Artifact) => string | undefined
+  /**
+   * The popup's action that opens the file itself: an app's published site, or its preview site while unpublished, a
+   * file on a desktop Host in its own application, and elsewhere the file in a new browser tab.
+   * @param artifact - the artifact the popup shows.
+   * @returns the action, or undefined when there is nothing to open.
+   */
+  openFile: (artifact: Artifact) => (() => void) | undefined
+  /**
+   * Read a Markdown document's text for its popup.
+   * @param url - the document's address, from `originalUrl`.
+   * @returns the text, or `null` when the Host could not serve it.
+   */
+  readText: (url: string) => Promise<string | null>
+  /** The lightbox's copy, the conversation's own. */
+  lightboxLabels: () => ImageLightboxLabels
+  /**
+   * The message share plugin's public links, which a popup's or lightbox's Share opens for its file.
+   * @returns the service, or undefined while the plugin is not mounted, which hides Share.
+   */
+  shareLinks: () => ShareLinks | undefined
+  /** The Markdown renderer's copy, the Files pane's own. */
+  markdownLabels: () => MarkdownLabels
   /**
    * The address that opens an artifact on its own, so a card opens in a new tab like any link.
    * @param artifact - the artifact.
@@ -235,6 +268,14 @@ export function resetQuickSearch(): void {
   for (const reset of searchResets) reset()
 }
 
+/** Documents a popup shows as their own text. */
+const MARKDOWN = /\.(md|markdown)$/iu
+
+/** What a card opened: the lightbox over the page's pictures and clips, or one artifact's popup. */
+type Opened =
+  | { readonly kind: 'media'; readonly artifacts: readonly Artifact[]; readonly entries: readonly LightboxImage[]; readonly index: number }
+  | { readonly kind: 'popup'; readonly artifact: Artifact; readonly picture: string | undefined }
+
 /** How far the list has loaded. */
 interface Loaded {
   readonly items: readonly Artifact[]
@@ -249,7 +290,10 @@ interface Loaded {
  * @param props - the injected list, open and preview operations, and the translator.
  * @returns the pills, the grouped grid, and the loading, empty or failed state.
  */
-export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, previewUrls, prepareFilm, lastList, pictures, t }:
+export function ArtifactsPage({
+  kind, showKind, list, search, open, originalUrl, openFile, readText, lightboxLabels, shareLinks, markdownLabels, hrefOf, previewUrls,
+  prepareFilm, lastList, pictures, t,
+}:
   PropsRuntime<'conversation.start'> & ArtifactsPageInjected & PropsLocale<'artifacts'>) {
   const [loaded, setLoaded] = useState<Loaded>(() => {
     const kept = lastList.read()
@@ -392,7 +436,44 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
   const [entry] = useState(entryKey)
   const [back] = useState(() => entries.get(entry))
   const [limit, setLimit] = useState(() => back?.limit ?? CARD_BATCH)
-  const groups = useMemo(() => groupByDate(shown.slice(0, limit), Date.now()), [shown, limit])
+  const onPage = useMemo(() => shown.slice(0, limit), [shown, limit])
+  const groups = useMemo(() => groupByDate(onPage, Date.now()), [onPage])
+  const [opened, setOpened] = useState<Opened | undefined>(undefined)
+  // The file whose share dialog is open over the popup or lightbox.
+  const [sharing, setSharing] = useState<Artifact | undefined>(undefined)
+  const links = shareLinks()
+  const shared = useSharedLinks(links, onPage, sharing === undefined)
+  const close = useCallback(() => { setOpened(undefined) }, [])
+  // A picture opens in the lightbox paging through every picture the page lists, and a clip through every clip, in the
+  // page's order; the lightbox loads only the entry on show and its neighbours.
+  const choose = useCallback((artifact: Artifact, picture: string | undefined) => {
+    if (artifact.kind === 'image' || artifact.kind === 'video') {
+      const media = shown.flatMap((item): { item: Artifact; entry: LightboxImage }[] => {
+        if (item.kind !== artifact.kind || (item.kind !== 'image' && item.kind !== 'video')) return []
+        const src = originalUrl(item)
+        if (src === undefined) return []
+        const poster = item.kind === 'video' ? previewUrls(item).find(isPicture) : undefined
+        return [{ item, entry: { src, kind: item.kind, poster, alt: item.title, name: item.name } }]
+      })
+      const index = media.findIndex(({ item }) => item.id === artifact.id)
+      if (index >= 0) {
+        setOpened({ kind: 'media', artifacts: media.map(({ item }) => item), entries: media.map(({ entry }) => entry), index })
+        return
+      }
+    }
+    setOpened({ kind: 'popup', artifact, picture })
+  }, [shown, originalUrl, previewUrls])
+  // The popup's file action and text source, made once per popup so the document is read once.
+  const popup = useMemo(() => {
+    if (opened?.kind !== 'popup') return undefined
+    const { artifact } = opened
+    const url = originalUrl(artifact)
+    const markdown: MarkdownSource | undefined = artifact.kind === 'document' && MARKDOWN.test(artifact.path) && url !== undefined
+      ? { read: () => readText(url), labels: markdownLabels() }
+      : undefined
+    // A Markdown document is read in its popup, which offers only its chat.
+    return { ...opened, markdown, openFile: markdown === undefined ? openFile(artifact) : undefined }
+  }, [opened, originalUrl, openFile, readText, markdownLabels])
   const more = limit < shown.length
   const monthName = useMemo(() => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }), [])
   const groupTitle = useCallback(
@@ -560,7 +641,8 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
                         prepareFilm={prepareFilm}
                         pictures={pictures}
                         href={hrefOf(artifact)}
-                        onOpen={() => { open(artifact) }}
+                        sharedUrl={shared.get(fileOf(artifact))}
+                        onOpen={(picture) => { choose(artifact, picture) }}
                       />
                     ))}
                   </div>
@@ -581,8 +663,96 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
           <div className={css.state}><p>{t(loaded.items.length === 0 ? 'empty' : 'emptyFilter')}</p></div>
         )}
       </div>
+      {opened?.kind === 'media' && (
+        <ImageLightbox
+          images={opened.entries} index={opened.index} labels={lightboxLabels()} covered={sharing !== undefined} onClose={close}
+          chat={{
+            label: t('dialog.conversation'),
+            open: (index) => {
+              const artifact = opened.artifacts[index]
+              if (artifact === undefined) return
+              close()
+              open(artifact)
+            },
+          }}
+          share={links === undefined ? undefined : {
+            label: t('dialog.share'),
+            open: (index) => {
+              const artifact = opened.artifacts[index]
+              if (artifact !== undefined) setSharing(artifact)
+            },
+          }}
+        />
+      )}
+      {popup !== undefined && (
+        <ArtifactDialog
+          artifact={popup.artifact} picture={popup.picture} markdown={popup.markdown} openFile={popup.openFile} t={t}
+          onShare={links === undefined ? undefined : () => { setSharing(popup.artifact) }}
+          // Escape reaches the share dialog's listener and this one in one keydown; while sharing, only that one closes.
+          onConversation={() => { open(popup.artifact) }} onClose={() => { if (sharing === undefined) close() }}
+        />
+      )}
+      {/* The share dialog opens over the popup or lightbox, which stays open beneath it. */}
+      {links !== undefined && sharing !== undefined && (
+        <links.FileShareDialog
+          sessionId={sharing.sessionId} path={sharing.path} copy={sharing.attachmentId} onClose={() => { setSharing(undefined) }}
+        />
+      )}
     </section>
   )
+}
+
+/** One file's key among the page's public links: its Session and path. */
+function fileOf(artifact: Artifact): string {
+  return `${artifact.sessionId}\n${artifact.path}`
+}
+
+/**
+ * The public links of the drawn cards, by {@link fileOf}. Each card is looked up once as it is drawn; a published
+ * page is skipped, since its site shows instead. Every drawn card is looked up again once the share dialog closes,
+ * which may have made or deleted links.
+ * @param links - the share service, absent when no plugin provides it.
+ * @param drawn - the cards on the page.
+ * @param idle - false while the share dialog is open.
+ * @returns each linked file's public URL.
+ */
+function useSharedLinks(links: ShareLinks | undefined, drawn: readonly Artifact[], idle: boolean): ReadonlyMap<string, string> {
+  const [shared, setShared] = useState<ReadonlyMap<string, string>>(() => new Map())
+  const checked = useRef(new Set<string>())
+  const wasIdle = useRef(idle)
+  useEffect(() => {
+    if (links === undefined || !idle) {
+      wasIdle.current = idle
+      return
+    }
+    if (!wasIdle.current) checked.current.clear()
+    wasIdle.current = true
+    const files = drawn.filter(item => !(item.kind === 'page' && item.publishedUrl !== undefined) && !checked.current.has(fileOf(item)))
+    if (files.length === 0) return
+    for (const item of files) checked.current.add(fileOf(item))
+    // A stored copy is named too, since a file shared from its copy is keyed by it.
+    const asked = files.map(({ sessionId, path, attachmentId }) => ({
+      sessionId, path, ...attachmentId === undefined ? {} : { copy: attachmentId },
+    }))
+    void links.fileLinks(asked).then((result) => {
+      if (!result.ok) {
+        // The next drawn batch asks again.
+        for (const item of files) checked.current.delete(fileOf(item))
+        return
+      }
+      const found = new Map(result.value.links.map(({ sessionId, path, link }) => [`${sessionId}\n${path}`, link.url]))
+      setShared((current) => {
+        const next = new Map(current)
+        for (const item of files) {
+          const url = found.get(fileOf(item))
+          if (url === undefined) next.delete(fileOf(item))
+          else next.set(fileOf(item), url)
+        }
+        return next
+      })
+    })
+  }, [links, drawn, idle])
+  return shared
 }
 
 /**
@@ -644,19 +814,22 @@ function groundOf(source: HTMLImageElement | HTMLVideoElement): string | undefin
  * One artifact card. An image or video draws itself, trying each candidate URL in turn, and a video plays
  * silently while hovered. Any other kind, and a
  * picture none of whose sources load, is a paper card with the kind and the name in ink.
- * The card is a link: a plain click opens the artifact in place, and a modified or middle click, or the
+ * The card is a link: a plain click opens the artifact's lightbox or popup, and a modified or middle click, or the
  * browser's own link menu, opens its address in a new tab.
- * @param props - the artifact, its candidate preview URLs, the film request, its address, the translator and the open handler.
+ * @param props - the artifact, its candidate preview URLs, the film request, its address, its public link, the translator and the
+ * open handler,
+ * which receives the picture the card drew.
  * @returns the card link.
  */
-function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, t, onOpen }: {
+function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, sharedUrl, t, onOpen }: {
   artifact: Artifact
   urls: readonly string[]
   prepareFilm: ArtifactsPageInjected['prepareFilm']
   pictures: ArtifactsPageInjected['pictures']
   href: string
+  sharedUrl: string | undefined
   t: Translate
-  onOpen: () => void
+  onOpen: (picture: string | undefined) => void
 }) {
   const settleKey = urls.length > 0 ? urls.join('\n') : undefined
   useEffect(() => { if (artifact.pending === true) prepareFilm(artifact) }, [artifact, prepareFilm])
@@ -726,6 +899,10 @@ function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, t, onOpen }
   // A recheck stays a paper card until a picture arrives: no spinner, no shade.
   const pictured = url !== undefined && (ready || !recheck)
   const state = !pictured ? 'paper' : ready ? 'ready' : 'loading'
+  // A published page shows its site; any other file with a public link shows that link.
+  const badge = artifact.kind === 'page' && artifact.publishedUrl !== undefined
+    ? { published: true, url: artifact.publishedUrl }
+    : sharedUrl === undefined ? undefined : { published: false, url: sharedUrl }
   return (
     <a
       ref={card} href={href} className={css.card} data-kind={artifact.kind} data-family={artifact.family} data-state={state}
@@ -734,7 +911,7 @@ function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, t, onOpen }
       onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
-        onOpen()
+        onOpen(ready && url !== undefined ? url : undefined)
       }}
       onMouseEnter={() => { setHovered(true) }} onMouseLeave={() => { setHovered(false) }}
       onFocus={() => { setHovered(true) }} onBlur={() => { setHovered(false) }}
@@ -752,19 +929,20 @@ function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, t, onOpen }
       {playOver && clip !== undefined && (
         <video key={clip} className={css.playing} src={clip} autoPlay muted loop playsInline aria-hidden="true" />
       )}
-      {artifact.kind === 'page' && artifact.publishedUrl !== undefined && (
+      {badge !== undefined && (
         <button
           type="button"
-          className={css.visit}
+          className={css.view}
           title=""
-          aria-label={t('visit')}
+          aria-label={t('view')}
+          data-badge={badge.published ? 'published' : 'shared'}
           onClick={(event) => {
             event.preventDefault()
             event.stopPropagation()
-            window.open(artifact.publishedUrl, '_blank', 'noopener,noreferrer')
+            window.open(badge.url, '_blank', 'noopener,noreferrer')
           }}
         >
-          <IconLucideGlobeCheck />
+          {badge.published ? <IconLucideGlobeCheck /> : <IconLucideShare2 />}
         </button>
       )}
       {pictured && <span className={css.shade} aria-hidden="true" />}

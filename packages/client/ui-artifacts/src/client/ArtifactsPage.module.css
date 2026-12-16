@@ -314,8 +314,8 @@ img.image {
   opacity: 0;
 }
 
-/* Circular visit button on published app cards: black with white icon in light mode, inverted in dark mode. */
-.visit {
+/* Circular view button on published app cards: black with white icon in light mode, inverted in dark mode. */
+.view {
   position: absolute;
   top: 16px;
   left: 16px;
@@ -333,12 +333,12 @@ img.image {
   cursor: pointer;
 }
 
-.visit svg {
+.view svg {
   width: 15px;
   height: 15px;
 }
 
-:global(body[data-ds-dark-theme]) .visit {
+:global(body[data-ds-dark-theme]) .view {
   background: var(--dsw-static-neutral-00);
   color: var(--dsw-static-neutral-1000);
 }

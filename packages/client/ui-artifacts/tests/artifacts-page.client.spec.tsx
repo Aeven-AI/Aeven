@@ -2,11 +2,12 @@
 /**
  * The Created page: cards arrive page by page until the Host has read every conversation, a kind pill narrows them,
  * a card opens its artifact, a Host that cannot be reached offers a retry, a return to the page shows the last list
- * until the fresh read completes, and the page's loader hides the cards while the page opens and while a search runs.
+ * until the fresh read completes, the page's loader hides the cards while the page opens and while a search runs, and a
+ * file with a public link shows the share mark unless it is a published page, which shows its site's.
  */
 import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@aeven/client-test-runtime'
 import type { Artifact, ArtifactCursor, ArtifactId, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
 import { ArtifactsPage } from '../src/client/ArtifactsPage.tsx'
@@ -63,6 +64,7 @@ function mount(
   search: (query: string, signal: AbortSignal) => Promise<ArtifactSearchValue | null> = async () => null,
   previewUrls: (artifact: Artifact) => readonly string[] = () => [],
   prepareFilm: (artifact: Artifact) => void = () => {},
+  shareLinks: () => unknown = () => undefined,
 ) {
   const open = vi.fn()
   render(
@@ -76,6 +78,12 @@ function mount(
       pictures={{ read: () => undefined, keep: () => {} }}
       search={search}
       lastList={lastList}
+      shareLinks={shareLinks}
+      originalUrl={() => undefined}
+      openFile={() => {}}
+      readText={async () => ''}
+      lightboxLabels={() => ({})}
+      markdownLabels={() => ({})}
     />,
   )
   return { open }
@@ -95,7 +103,7 @@ describe('artifacts page', () => {
     await waitFor(() => { expect(screen.queryByRole('status')).toBeNull() })
   })
 
-  it('narrows the cards to the chosen kind and opens a card', async () => {
+  it('narrows the cards to the chosen kind and opens a card\'s popup', async () => {
     const deck = artifact('deck.pptx', 'slides')
     const { open } = mount(async () => ({ items: [artifact('plan.md', 'document'), deck], nextCursor: null, scanned: 1, total: 1 }))
     await waitFor(() => { expect(screen.getByRole('link', { name: 'Open plan.md' })).toBeTruthy() })
@@ -104,12 +112,13 @@ describe('artifacts page', () => {
     expect(screen.queryByRole('link', { name: 'Open plan.md' })).toBeNull()
     const card = screen.getByRole('link', { name: 'Open deck.pptx' })
     expect(card.getAttribute('href')).toBe('/c/x#file=/work/deck.pptx')
-    fireEvent.click(card)
-    expect(open).toHaveBeenCalledWith(deck)
     // A modified click is the browser's: it opens the address in a new tab.
-    open.mockClear()
     fireEvent.click(card, { metaKey: true })
-    expect(open).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull()
+    // A plain click opens the file's popup, whose Open chat opens its conversation.
+    fireEvent.click(card)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }))
+    expect(open).toHaveBeenCalledWith(deck)
 
     fireEvent.click(screen.getByRole('button', { name: 'Videos' }))
     expect(await screen.findByText('Nothing of this kind yet.')).toBeTruthy()
@@ -128,6 +137,66 @@ describe('artifacts page', () => {
     reachable = true
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => { expect(screen.getByRole('link', { name: 'Open plan.md' })).toBeTruthy() })
+  })
+})
+
+describe('shared files', () => {
+  type Lookup = { sessionId: string; path: string }
+  const url = (item: Artifact) => `https://aeven.test/s/${item.name}`
+  /** The share service: `linked` names the files that have a link, and the dialog closes from its one button. */
+  function links(linked: () => readonly Artifact[]) {
+    const fileLinks = vi.fn(async (files: readonly Lookup[]) => ({
+      ok: true,
+      value: {
+        links: linked()
+          .filter(item => files.some(file => file.path === item.path))
+          .map(item => ({ sessionId: item.sessionId, path: item.path, link: { url: url(item) } })),
+      },
+    }))
+    const FileShareDialog = ({ onClose }: { onClose: () => void }) => <button type="button" onClick={onClose}>Done sharing</button>
+    return { fileLinks, FileShareDialog }
+  }
+  const badge = (name: string) => within(screen.getByRole('link', { name: `Open ${name}` })).queryByRole('button', { name: 'View' })
+
+  it('marks a file with a link, opens the link from the mark, and lets a published page show its site instead', async () => {
+    const plan = artifact('plan.md', 'document')
+    const site = { ...artifact('site.html', 'page'), publishedUrl: 'https://site.aeven.test/' }
+    const deck = artifact('deck.pptx', 'slides')
+    const service = links(() => [plan, site])
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    const listed = async () => ({ items: [plan, site, deck], nextCursor: null, scanned: 1, total: 1 })
+    mount(listed, keptList(), undefined, undefined, undefined, () => service)
+
+    await waitFor(() => { expect(badge('plan.md')?.getAttribute('data-badge')).toBe('shared') })
+    expect(badge('site.html')?.getAttribute('data-badge')).toBe('published')
+    expect(badge('deck.pptx')).toBeNull()
+    // A published page is never looked up.
+    expect(service.fileLinks).toHaveBeenCalledTimes(1)
+    expect(service.fileLinks.mock.calls[0]?.[0].map(file => file.path)).toEqual(['/work/plan.md', '/work/deck.pptx'])
+
+    fireEvent.click(badge('plan.md') as HTMLElement)
+    expect(opened).toHaveBeenLastCalledWith('https://aeven.test/s/plan.md', '_blank', 'noopener,noreferrer')
+    fireEvent.click(badge('site.html') as HTMLElement)
+    expect(opened).toHaveBeenLastCalledWith('https://site.aeven.test/', '_blank', 'noopener,noreferrer')
+    opened.mockRestore()
+  })
+
+  it('looks the cards up again once the share dialog closes', async () => {
+    const deck = artifact('deck.pptx', 'slides')
+    let linked: readonly Artifact[] = []
+    const service = links(() => linked)
+    const listed = async () => ({ items: [deck], nextCursor: null, scanned: 1, total: 1 })
+    mount(listed, keptList(), undefined, undefined, undefined, () => service)
+    await waitFor(() => { expect(service.fileLinks).toHaveBeenCalledTimes(1) })
+    expect(badge('deck.pptx')).toBeNull()
+
+    fireEvent.click(screen.getByRole('link', { name: 'Open deck.pptx' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Share' }))
+    linked = [deck]
+    fireEvent.click(await screen.findByRole('button', { name: 'Done sharing' }))
+
+    await waitFor(() => { expect(badge('deck.pptx')?.getAttribute('data-badge')).toBe('shared') })
+    expect(service.fileLinks).toHaveBeenCalledTimes(2)
   })
 })
 

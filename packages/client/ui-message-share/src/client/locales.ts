@@ -21,7 +21,8 @@ export const zh = {
   'manage.open': '打开链接',
   'manage.delete': '删除链接',
   'manage.deleteAll': '删除所有链接',
-  'manage.retry': '重试',
+  'error.title': '操作未完成',
+  'error.dismiss': '好的',
   'confirm.title': '删除所有链接？',
   'confirm.description': '所有链接都将失效，打开它们的人会看到链接已不存在。此操作无法撤销。',
   'confirm.cancel': '取消',
@@ -35,6 +36,10 @@ export const zh = {
   'error.unavailable': '暂时无法连接 Aeven，请稍后再试。',
   'settings.title': '分享时包含问题',
   'settings.description': '分享的链接也会显示引出这条回复的消息。',
+  'file.title': '分享文件',
+  'file.description': '任何拿到链接的人都能查看和下载这个文件的副本。再次创建会用文件现在的样子更新同一个链接。',
+  'file.error.target-not-found': '找不到这个文件。',
+  'file.error.too-large': '这个文件太大，无法分享。',
 } satisfies Record<string, string>
 
 /** The share namespace key union. */
@@ -68,7 +73,8 @@ export const en = {
   'manage.open': 'Open link',
   'manage.delete': 'Delete link',
   'manage.deleteAll': 'Delete all links',
-  'manage.retry': 'Try again',
+  'error.title': 'That didn’t work',
+  'error.dismiss': 'OK',
   'confirm.title': 'Delete all links?',
   'confirm.description': 'Every link will stop working, and anyone who opens one will see that it no longer exists. This can’t be undone.',
   'confirm.cancel': 'Cancel',
@@ -82,6 +88,10 @@ export const en = {
   'error.unavailable': 'Aeven can’t be reached right now. Try again shortly.',
   'settings.title': 'Include the question when sharing',
   'settings.description': 'A shared link also shows the message that led to the reply.',
+  'file.title': 'Share file',
+  'file.description': 'Anyone with the link can view and download a copy of this file. Creating it again updates the same link with the file as it is now.',
+  'file.error.target-not-found': 'This file can’t be found.',
+  'file.error.too-large': 'This file is too large to share.',
 } satisfies Record<MessageShareKey, string>
 
 /** Spanish dictionary, checked complete against the zh key set. */
@@ -105,7 +115,8 @@ export const es = {
   'manage.open': 'Abrir enlace',
   'manage.delete': 'Eliminar enlace',
   'manage.deleteAll': 'Eliminar todos los enlaces',
-  'manage.retry': 'Reintentar',
+  'error.title': 'No funcionó',
+  'error.dismiss': 'Aceptar',
   'confirm.title': '¿Eliminar todos los enlaces?',
   'confirm.description': 'Todos los enlaces dejarán de funcionar y quien abra uno verá que ya no existe. No se puede deshacer.',
   'confirm.cancel': 'Cancelar',
@@ -119,4 +130,8 @@ export const es = {
   'error.unavailable': 'No se puede conectar con Aeven ahora mismo. Inténtalo de nuevo en un momento.',
   'settings.title': 'Incluir la pregunta al compartir',
   'settings.description': 'Un enlace compartido también muestra el mensaje que originó la respuesta.',
+  'file.title': 'Compartir archivo',
+  'file.description': 'Cualquiera con el enlace puede ver y descargar una copia de este archivo. Crearlo de nuevo actualiza el mismo enlace con el archivo tal como está ahora.',
+  'file.error.target-not-found': 'No se encuentra este archivo.',
+  'file.error.too-large': 'Este archivo es demasiado grande para compartirlo.',
 } satisfies Record<MessageShareKey, string>

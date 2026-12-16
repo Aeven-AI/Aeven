@@ -133,7 +133,23 @@ export interface AppProjects {
    * stamp since this Host started is not read again. Absent, the folder is read.
    */
   keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void
+  /**
+   * Put a page's app online for a share link, as the caller: built and sent as a publish is, under a site of its own
+   * whose name is derived from the account, conversation, and folder, so sharing the page again replaces that copy.
+   * The page's own site, name, and published copy stay as they are.
+   * @param sessionId - the conversation whose workspace holds the page.
+   * @param path - the page's path, relative to the workspace or absolute.
+   * @param account - the account the share link is filed under.
+   * @param signal - aborts the build and the transfer.
+   * @returns the running app's address, or why it could not be put online.
+   */
+  shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>
 }
+
+/** A page's app put online for a share link, or why it was not. */
+export type SharedSiteResult =
+  | { readonly url: string }
+  | { readonly refused: 'signed-out' | 'not-found' | 'too-large' | 'build-failed' | 'unavailable' }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -196,6 +212,13 @@ export interface Config {
   readonly publicOrigin?: string
   /** How long an invited reader's credential opens a site, in milliseconds; it bounds how long a withdrawn reader stays in. */
   readonly visitorCredentialTtlMs: number
+  /**
+   * Origin of the app an invited reader signs in to, such as `https://chat.aeven.io`: invitation mails and copied
+   * links lead there, and the Aeven API must list it in `sites.linkOrigins`. Absent, it is the origin of the app that
+   * asked, which suits a Host the app reaches at its public address; a desktop Host, which the app reaches on
+   * loopback, sets it.
+   */
+  readonly appUrl?: string
   /**
    * Names of folders a publish leaves out, such as `node_modules`, apart from the files the site's pages, scripts and
    * stylesheets reference, and what those reference in turn.
@@ -282,6 +305,7 @@ export const Config: z<Config> = z.object({
   databaseTimeoutMs: z.natural().min(1).default(90_000),
   publicOrigin: z.string(),
   visitorCredentialTtlMs: z.natural().min(1).default(60 * 60 * 1000),
+  appUrl: z.string(),
   leftOutFolders: z.array(z.string()).default(['node_modules']),
   uploadConcurrency: z.natural().min(1).default(8),
   devServers: z.boolean().default(false),
@@ -943,6 +967,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const parent = parentOfBuild(folder)
       keepCopy(sessionId, parent !== undefined && names.known(sessionId, parent) !== undefined ? parent : folder, owner, stamp)
     },
+    shareSite: (sessionId, path, account, signal) => shareSite(sessionId, path, account, signal),
   } satisfies AppProjects)
   /** Request headers of a preview that stay with this Host. */
   const ownHeaders: ReadonlySet<string> = new Set([CREDENTIAL_HEADER, NAVIGATION_HEADER])
@@ -2793,6 +2818,40 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /**
+   * Build and send a page's app under the site of a share link: {@link AppProjects.shareSite}.
+   * @returns the app's address, or why it was not put online.
+   */
+  const shareSite = async (sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult> => {
+    if (directory === undefined) return { refused: 'unavailable' }
+    const named = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
+    if (named === undefined) return { refused: 'not-found' }
+    const keyed = await keyedPath(sessionId, named, signal)
+    const { folder, page } = placeOf(keyed)
+    try {
+      const source = await heldFolder(sessionId, folder, signal)
+      if (source?.info.type !== 'directory' || !await opens(sessionId, keyed, signal)) return { refused: 'not-found' }
+      // The directory files a site under a 32-hex id and serves it under one DNS label; both follow from the account,
+      // conversation, and folder, so the same app shared again replaces its copy and nothing needs to be stored here.
+      const seed = createHash('sha256').update(`share-site\n${account}\n${sessionId}\n${folder}`).digest('hex')
+      const record: SiteRecord = { name: `s${seed.slice(32, 63)}`, id: seed.slice(0, 32), sessionId, folder, owner: account, createdAt: Date.now() }
+      const claimed = await directory.claim(account, record.id, record.name)
+      if (claimed !== undefined) return { refused: claimed === 'signed-out' ? 'signed-out' : 'unavailable' }
+      const built = await builtOf(record, signal)
+      if (built === 'failed') return { refused: 'build-failed' }
+      const base = built?.base ?? source
+      const origin = built === undefined ? undefined : { root: source.target, output: built.output }
+      const done = await publishLive(record, account, { folder: base.target }, built === undefined ? page : 'index.html', signal, origin)
+      if (typeof done !== 'string') return { url: done.url }
+      if (done === 'signed-out') return { refused: 'signed-out' }
+      return { refused: done === 'publish-too-large' || done === 'too-many-files' || done === 'file-too-large' || done === 'too-large' ? 'too-large' : 'unavailable' }
+    } catch (error: unknown) {
+      if (error instanceof PublishLimitError) return { refused: 'too-large' }
+      if (isAbsent(error)) return { refused: 'not-found' }
+      throw error
+    }
+  }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: PUBLISH_ROUTE,
     methods: ['POST'],
@@ -2965,11 +3024,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const owner = ctx.get('identityUsers')?.actingUser()?.id
     if (directory === undefined || owner === undefined) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(asked.path)
+    const { bucket } = await syncSessionSites(asked.sessionId, owner)
+    // The folder's copy and site record go to the account's other devices, so an invited reader opens the file on the
+    // app while this Host is off, as an opened page's do.
+    keepCopy(asked.sessionId, folder, bucket ?? owner)
     const record = await held(await names.of(asked.sessionId, folder, owner))
-    // The app that asks is the one an invited reader signs in to.
-    const app = request.headers.get('origin') ?? new URL(request.url).origin
-    return { record, owner: record.owner ?? owner, page, app }
+    if (bucket !== undefined && pageCopies !== undefined) {
+      detach((async () => {
+        await shareCopies(bucket)
+        await pageCopies.keepSite(bucket, record)
+        await sendCopies(bucket, [`sites/${PageCopies.keyOf(asked.sessionId, folder)}.json`])
+      })())
+    }
+    return { record, owner: record.owner ?? owner, page, app: appOf(request) }
   }
+
+  /** The origin of the app an invited reader signs in to; see {@link Config.appUrl}. */
+  const appOf = (request: Request): string =>
+    config.appUrl ?? request.headers.get('origin') ?? new URL(request.url).origin
 
   /** What an invitation route answers: the list, and the link that leads an invited reader to this page. */
   const invitesOf = (shared: { record: SiteRecord; page: string; app: string }, invites: readonly SiteInvite[]): AppPreviewInvites => ({
@@ -3059,13 +3131,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     fetch: async (request) => {
       const body = await request.json().catch(() => null) as { site?: unknown; to?: unknown } | null
       const reader = ctx.get('identityUsers')?.actingUser()
-      const record = typeof body?.site === 'string' ? names.find(body.site) : undefined
+      const site = typeof body?.site === 'string' ? body.site : undefined
       const path = typeof body?.to === 'string' ? workspacePath(body.to) : undefined
-      // A site nobody is invited to, one the reader is not invited to, and a name never assigned answer alike.
-      if (directory === undefined || reader === undefined || record?.shared === undefined || record.owner === undefined
-        || path === undefined || !await directory.admits(reader.id, record.name)) {
+      // A site nobody is invited to, one the reader is not invited to, and a name never assigned answer alike. The
+      // account directory decides who is invited, so a site adopted from the device its owner invited on opens too.
+      if (directory === undefined || reader === undefined || site === undefined || path === undefined) {
         return answer(404, { error: 'not found' })
       }
+      const admitted = await directory.admits(reader.id, site)
+      if (admitted === undefined) return answer(404, { error: 'not found' })
+      // A site this Host has not read yet comes with its owner's kept copies, which another device of the owner wrote.
+      if (names.find(site) === undefined) await syncSites(admitted.siteOwner)
+      const record = names.find(site)
+      if (record?.owner === undefined) return answer(404, { error: 'not found' })
       const origin = originOf(record.name)
       // The files are read as the owner, who alone may read the workspace; the site opens its folder and nothing above it.
       const pass: Pass = reader.id === record.owner

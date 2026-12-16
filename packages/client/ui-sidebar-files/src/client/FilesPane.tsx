@@ -59,7 +59,7 @@ import {
   type SiteRoutes,
 } from './app-preview.ts'
 import { PublishDialog } from './PublishDialog.tsx'
-import { ShareDialog } from './ShareDialog.tsx'
+import { ShareDialog, useShareLinks } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
 import { splitLongLines, type SplitText } from './long-lines.ts'
 import { pageOf, siteOf, sitePath } from './site-path.ts'
@@ -2336,6 +2336,7 @@ function FileView({
   const [published, setPublished] = useState<PublishedPage | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
+  const shareLinks = useShareLinks()
   // The Host's answer for this page and when it was asked for, until the frame's first request for a grant takes the
   // one that came with it.
   const siteAnswer = useRef<{ readonly at: number; readonly answer: Promise<SitePage | undefined> } | null>(null)
@@ -2430,6 +2431,16 @@ function FileView({
   // and says when this browser cannot run it. Only the site's own origin, from this frame, is answered.
   // The site's actions show with the rest of the row, before the Host has answered for this page.
   const siteActions = isHtml && !isFilm && (sitePage === 'pending' ? mayServeSites() : sitePage !== null)
+  // Any file on this device shares as a public link where the message share plugin runs; a file that exists only as its
+  // stored copy has nothing here to read.
+  const shareable = shareLinks !== undefined && !isFilm && onDevice !== false
+  const shareButton = (
+    <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
+      <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
+        <IconLucideShare2 />
+      </button>
+    </Tooltip>
+  )
   useLayoutEffect(() => {
     if (frame === null || liveSite === null) return undefined
     const controller = new AbortController()
@@ -2800,6 +2811,8 @@ function FileView({
             </Tooltip>
           )}
         />
+        {/* An app's Share sits beside Publish; any other file's comes first. */}
+        {shareable && !siteActions && shareButton}
         {/* One split button from the first render: it waits with its spinner until the Host has said where the file opens. */}
         {(!nativeKnown || (canOpenNative && onDevice !== false)) && (
           <OpenWithButton
@@ -2827,8 +2840,8 @@ function FileView({
             </button>
           </Tooltip>
         )}
-        {/* Where the Host serves the page from a site of its own, its owner can publish it for everyone. */}
-        {shareOpen && <ShareDialog sessionId={sessionId} path={path} t={t} onClose={() => { setShareOpen(false) }} />}
+        {/* Where the Host serves the file's folder as a site of its own, its owner can invite people to it. */}
+        {shareOpen && <ShareDialog sessionId={sessionId} path={path} onClose={() => { setShareOpen(false) }} />}
         {versionsOpen && (
           <AppVersionsDialog
             sessionId={sessionId}
@@ -2858,11 +2871,7 @@ function FileView({
         )}
         {siteActions && (
           <>
-            <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
-              <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
-                <IconLucideShare2 />
-              </button>
-            </Tooltip>
+            {shareable && shareButton}
             <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
               <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true); askAgain() }}>
                 {shownPublished ? t('publish.published') : t('publish.publish')}

@@ -1,14 +1,14 @@
 /**
- * The share dialog: what publishing does, a thumbnail of the response, the
- * link once it exists, and the Create link and Manage actions.
+ * The share dialog: what publishing does, a thumbnail of the card the link
+ * unfurls with, the link once it exists, and the Create link and Manage
+ * actions. A message and a workspace file share through it alike.
  * @module @aeven/client-ui-message-share/client/ShareDialog
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Input, IconLinkOutline16, IconLucideLink, Modal, Spinner, writeClipboard } from '@aeven/client-ui-primitives'
-import type { MessageId } from '@aeven/api-remotes/client'
-import type { MessageShareFailureCode, MessageShareLink } from '@aeven/host-message-share/types'
-import type { MessageShareActionProps, MessageShareInjected } from './slots.ts'
+import type { MessageShareFailureCode, MessageShareLink, MessageSharePreview } from '@aeven/host-message-share/types'
+import type { MessageShareActionProps, ShareOutcome } from './slots.ts'
 import { ShareThumb } from './ShareThumb.tsx'
 import css from './ShareAction.module.css'
 
@@ -18,12 +18,16 @@ const COPIED_MS = 1500
 /** Props of {@link ShareDialog}. */
 export interface ShareDialogProps {
   readonly open: boolean
-  readonly messageId: MessageId
-  readonly share: MessageShareInjected['share']
+  /** Publishes what the dialog shares, or refreshes its link. */
+  readonly share: () => Promise<ShareOutcome<MessageShareLink>>
   /** Draws the card the link will unfurl with, for the thumbnail. */
-  readonly preview: MessageShareInjected['preview']
-  /** Whether the link also shows the question, which the description then names. */
-  readonly includePrompt: boolean
+  readonly preview: () => Promise<ShareOutcome<MessageSharePreview>>
+  /** The dialog's title. */
+  readonly title: string
+  /** What the link makes public. */
+  readonly description: string
+  /** The words for a refusal, by its code. */
+  readonly failureText: (code: MessageShareFailureCode) => string
   readonly onClose: () => void
   readonly onManage: () => void
   readonly t: MessageShareActionProps['t']
@@ -46,10 +50,10 @@ async function deliver(link: MessageShareLink): Promise<boolean> {
 
 /**
  * The share dialog.
- * @param props - the message, its thumbnail copies, the share verb, and the close and manage callbacks.
+ * @param props - the share and preview verbs, the copy, and the close and manage callbacks.
  * @returns the dialog, or null while closed.
  */
-export function ShareDialog({ open, messageId, preview, share, includePrompt, onClose, onManage, t }: ShareDialogProps) {
+export function ShareDialog({ open, preview, share, title, description, failureText, onClose, onManage, t }: ShareDialogProps) {
   const [link, setLink] = useState<MessageShareLink | null>(null)
   const [pending, setPending] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -88,7 +92,7 @@ export function ShareDialog({ open, messageId, preview, share, includePrompt, on
     }
     setPending(true)
     setFailure(null)
-    const result = await share(messageId)
+    const result = await share()
     if (!alive.current) return
     setPending(false)
     if (!result.ok) {
@@ -97,53 +101,63 @@ export function ShareDialog({ open, messageId, preview, share, includePrompt, on
     }
     setLink(result.value)
     await handOver(result.value)
-  }, [handOver, link, messageId, share])
-
-  const loadPreview = useCallback(async () => await preview(messageId), [preview, messageId])
+  }, [handOver, link, share])
 
   const label = copied ? 'dialog.copied' : link === null ? 'dialog.share' : 'dialog.copy'
 
   return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title={t('dialog.title')}
-      closeLabel={t('dialog.close')}
-      contentClassName={css.shareContent ?? ''}
-      width="min(480px, 100%)"
-      footer={(
-        <>
-          <Button variant="outline" onClick={onManage}>{t('dialog.manage')}</Button>
-          <Button
-            variant="primary"
-            className={css.createButton ?? ''}
-            aria-busy={pending || undefined}
-            onClick={() => { if (!pending) void onShare() }}
-          >
-            {/* Every label sits in one grid cell, so the button keeps the widest label's width. */}
-            <span className={css.createLabels}>
-              {(['dialog.share', 'dialog.copied', 'dialog.copy'] as const).map(key => (
-                <span key={key} aria-hidden={key !== label || undefined} data-current={key === label || undefined}>{t(key)}</span>
-              ))}
-            </span>
-            <span className={css.createGlyph}>{pending ? <Spinner /> : <IconLucideLink />}</span>
-          </Button>
-        </>
-      )}
-    >
-      <ShareThumb open={open} load={loadPreview} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
-      <p className={css.description}>{t(includePrompt ? 'dialog.descriptionWithPrompt' : 'dialog.description')}</p>
-      {link !== null && (
-        <Input
-          className={css.linkField ?? ''}
-          icon={<IconLinkOutline16 />}
-          readOnly
-          value={link.url}
-          aria-label={t('dialog.link')}
-          onFocus={(event) => { event.currentTarget.select() }}
+    <>
+      <Modal
+        open={open}
+        // Escape reaches both dialogs' listeners in one keydown; while the error dialog shows, only it closes.
+        onClose={() => { if (failure === null) onClose() }}
+        title={title}
+        closeLabel={t('dialog.close')}
+        contentClassName={css.shareContent ?? ''}
+        width="min(480px, 100%)"
+        footer={(
+          <>
+            <Button variant="outline" onClick={onManage}>{t('dialog.manage')}</Button>
+            <Button
+              variant="primary"
+              className={css.createButton ?? ''}
+              aria-busy={pending || undefined}
+              onClick={() => { if (!pending) void onShare() }}
+            >
+              {/* Every label sits in one grid cell, so the button keeps the widest label's width. */}
+              <span className={css.createLabels}>
+                {(['dialog.share', 'dialog.copied', 'dialog.copy'] as const).map(key => (
+                  <span key={key} aria-hidden={key !== label || undefined} data-current={key === label || undefined}>{t(key)}</span>
+                ))}
+              </span>
+              <span className={css.createGlyph}>{pending ? <Spinner /> : <IconLucideLink />}</span>
+            </Button>
+          </>
+        )}
+      >
+        <ShareThumb open={open} load={preview} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
+        <p className={css.description}>{description}</p>
+        {link !== null && (
+          <Input
+            className={css.linkField ?? ''}
+            icon={<IconLinkOutline16 />}
+            readOnly
+            value={link.url}
+            aria-label={t('dialog.link')}
+            onFocus={(event) => { event.currentTarget.select() }}
+          />
+        )}
+      </Modal>
+      {open && failure !== null && (
+        <Modal
+          open
+          onClose={() => { setFailure(null) }}
+          closeLabel={t('dialog.close')}
+          title={t('error.title')}
+          description={failureText(failure)}
+          footer={<Button variant="primary" onClick={() => { setFailure(null) }}>{t('error.dismiss')}</Button>}
         />
       )}
-      {failure !== null && <p className={css.failure} role="alert">{t(`error.${failure}`)}</p>}
-    </Modal>
+    </>
   )
 }

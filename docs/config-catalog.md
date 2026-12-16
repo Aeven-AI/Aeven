@@ -2148,6 +2148,13 @@ export interface Config {
   /** How long an invited reader's credential opens a site, in milliseconds; it bounds how long a withdrawn reader stays in. */
   readonly visitorCredentialTtlMs: number
   /**
+   * Origin of the app an invited reader signs in to, such as `https://chat.aeven.io`: invitation mails and copied
+   * links lead there, and the Aeven API must list it in `sites.linkOrigins`. Absent, it is the origin of the app that
+   * asked, which suits a Host the app reaches at its public address; a desktop Host, which the app reaches on
+   * loopback, sets it.
+   */
+  readonly appUrl?: string
+  /**
    * Names of folders a publish leaves out, such as `node_modules`, apart from the files the site's pages, scripts and
    * stylesheets reference, and what those reference in turn.
    */
@@ -2405,6 +2412,12 @@ export interface Config {
   readonly imageMaxPixels: number
   /** Encoded size an image content block is compressed toward before it is sent, in bytes. */
   readonly imageTargetBytes: number
+  /** Largest file one file link carries, in bytes; the Aeven API's `shares.maxFileBytes` must be at least this. */
+  readonly maxFileBytes: number
+  /** Files one lookup call to the Aeven API names; the API's `shares.maxLookupFiles` must be at least this. */
+  readonly maxLookupFiles: number
+  /** Budget for building and sending a shared web page's app, in milliseconds. */
+  readonly siteTimeoutMs: number
 }
 ```
 

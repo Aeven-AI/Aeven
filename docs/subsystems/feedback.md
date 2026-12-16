@@ -287,6 +287,29 @@ Remote service behind the share button and the link manager. It reads persisted 
 @Remote('preview') async preview(request: MessageShareCreateRequest): Promise<MessageShareResult<MessageSharePreview>>
 
 /**
+ * Publish one file of a conversation's workspace, or refresh the snapshot behind the link the file already has.
+ * The file is read as the acting user, under the read rule of the workspace-file route.
+ * @param request - Session and path of the file.
+ * @returns the link, or why it was refused.
+ */
+@Remote('createFile') async createFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageShareLink>>
+
+/**
+ * Draw the card a file's link unfurls with, before any link exists; nothing is stored.
+ * @param request - Session and path of the file.
+ * @returns the PNG, or why it was refused.
+ */
+@Remote('previewFile') async previewFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageSharePreview>>
+
+/**
+ * Find which workspace files already have a link, so a list of files can mark them.
+ * A file whose Session or path the acting user cannot read is left out.
+ * @param request - the files, each by Session and path.
+ * @returns the files' links, or why the lookup was refused.
+ */
+@Remote('fileLinks') async fileLinks(request: MessageShareFileLinksRequest): Promise<MessageShareResult<MessageShareFileLinksValue>>
+
+/**
  * Read one page of the signed-in account's links, newest first.
  * @param request - the previous page's cursor, if any.
  * @returns the page, or why it was refused.

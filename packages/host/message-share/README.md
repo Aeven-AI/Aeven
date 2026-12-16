@@ -38,6 +38,9 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL` and `works
 | `maxImageBytes` | `4194304` | Largest image one share carries; larger images are dropped. Must not exceed the API's `shares.maxImageBytes`. |
 | `imageMaxPixels` | `2560000` | Pixel budget an image content block is scaled down to before it is sent. |
 | `imageTargetBytes` | `409600` | Encoded size an image content block is compressed toward before it is sent. |
+| `maxFileBytes` | `67108864` | Largest file one file link carries; a larger file is refused as `too-large`. Must not exceed the API's `shares.maxFileBytes`. |
+| `maxLookupFiles` | `500` | Files one `fileLinks` call names to the API at a time. Must not exceed the API's `shares.maxLookupFiles`. |
+| `siteTimeoutMs` | `600000` | How long `createFile` waits for `appProjects` to build and upload the running copy of an HTML page before it answers `unavailable`. |
 
 ### Remote methods
 
@@ -48,6 +51,9 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL` and `works
 | `delete` | `{ shareId }` | `{ removed: true }` |
 | `deleteAll` | none | `{ removed }`, the number of links deleted |
 | `preview` | `{ sessionId, messageId }` | `{ mediaType: 'image/png', data }`: the card the link unfurls with, base64-encoded; the API stores nothing |
+| `createFile` | `{ sessionId, path, copy? }` | The link to a copy of one workspace file, with `kind: 'file'` and `file: { name, mediaType, size }` |
+| `previewFile` | `{ sessionId, path }` | The card the file's link unfurls with, as `preview` draws a message's |
+| `fileLinks` | `{ files: [{ sessionId, path }] }` | `{ links: [{ sessionId, path, link }] }` for the named files that already have a link |
 
 Every method answers `{ ok: true, value }` or `{ ok: false, error: { code } }`, where `code` is `signed-out`, `session-not-found`, `target-not-found`, `too-large`, `share-limit`, `not-found`, or `unavailable`.
 
@@ -62,6 +68,10 @@ Every method answers `{ ok: true, value }` or `{ ok: false, error: { code } }`, 
 ### The snapshot
 
 The target is the append-origin `assistant/message` event whose message id matches; an interrupted message is refused. Only that message is published, never a `user/message`, so neither the question nor injected context reaches a public page. Its text blocks become Markdown, followed by its image blocks, and the title is the first line of that Markdown. When a live Session has not yet stored the message, the Host flushes it and reads the log again.
+
+### Files
+
+`createFile` reads the file through `workspaceFiles.locateFile` and `fs.readBytes` as the acting user, under the read rule of the workspace-file route; when the workspace holds no file at `path` and the request names `copy`, it reads that stored copy from `attachments` instead, only if the Session's log cites it, and keys the link by the copy. It sends its bytes as the body of `POST /api/shares/files` with the media type its name gives. Where `artifactThumbs` runs, the picture it draws of the file goes ahead of the bytes, named by the `pictureBytes` query; the link's card fills with it under the Æven wordmark, and the link's page shows it for a file the page has no viewer for. For an `.html` or `.htm` file, `createFile` first has `appProjects.shareSite` publish a running copy of the page's folder to a site of its own, and sends that site's address as the `site` query, so the link's page shows the app running in a frame instead of its picture; the page's own site and its published state stay as they are. A refusal answers `signed-out`, `target-not-found`, `too-large`, or `unavailable`, the last for a build that fails or a Host without `appProjects`. `previewFile` sends the same picture to `POST /api/shares/files/card`, so the dialog's thumbnail is the card the link will unfurl with. The link's key is a hash of the file's workspace path, so the same file shared again, whatever spelling of its path the caller used, refreshes one link. `fileLinks` derives the same key for each named file through `workspaceFiles.workspacePath` and asks `POST /api/shares/files/lookup` in batches of `maxLookupFiles`; a file whose Session or path the acting user cannot read is left out. A Host without the workspace-files route answers `unavailable`.
 
 ### Images
 

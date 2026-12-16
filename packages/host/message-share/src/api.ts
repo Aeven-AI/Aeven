@@ -18,17 +18,22 @@ import type {
 const linkSchema = z.object({
   shareId: z.string().min(1).transform(value => value as MessageShareId),
   url: z.url(),
+  // An API without file links names no kind; every link it holds shows a message.
+  kind: z.enum(['message', 'file']).default('message'),
   title: z.string(),
   sessionId: z.string().min(1).transform(value => value as SessionId),
   messageId: z.string().min(1).transform(value => value as MessageId),
+  file: z.object({ name: z.string(), mediaType: z.string(), size: z.number() }).optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
-})
+}).transform(({ file, ...link }) => file === undefined ? link : { ...link, file })
 
 const listSchema = z.object({
   items: z.array(linkSchema),
   nextCursor: z.string().min(1).transform(value => value as MessageShareCursor).nullable(),
 })
+
+const lookupSchema = z.object({ items: z.array(linkSchema) })
 
 const removedSchema = z.object({ removed: z.literal(true) })
 const removedCountSchema = z.object({ removed: z.number().int().nonnegative() })
@@ -80,6 +85,74 @@ export class ShareApi {
   }
 
   /**
+   * Publish one file, or refresh the link the file already has.
+   * @param owner - the signed-in account.
+   * @param target - Session the file belongs to, the key the Host gave the file, its name and media type, and for a web
+   * page the address of its running app.
+   * @param bytes - the file's content.
+   * @param picture - the file's picture, sent ahead of its content; the link's card and page show it.
+   * @returns the link.
+   */
+  async createFile(
+    owner: string,
+    target: {
+      readonly sessionId: SessionId
+      readonly key: string
+      readonly name: string
+      readonly mediaType: string
+      readonly site?: string
+    },
+    bytes: Uint8Array,
+    picture: Uint8Array | undefined,
+  ): Promise<MessageShareLink> {
+    const query = new URLSearchParams({ sessionId: target.sessionId, key: target.key, name: target.name })
+    // A web page's running app, which the link's page shows in place of the file.
+    if (target.site !== undefined) query.set('site', target.site)
+    let body = bytes
+    if (picture !== undefined) {
+      // The API reads the picture's length from the query and takes the file's bytes after it.
+      query.set('pictureBytes', String(picture.byteLength))
+      body = new Uint8Array(picture.byteLength + bytes.byteLength)
+      body.set(picture, 0)
+      body.set(bytes, picture.byteLength)
+    }
+    const response = await this.send(owner, 'POST', `/api/shares/files?${query.toString()}`, body, target.mediaType)
+    if (!response.ok) return await this.refuse(response)
+    return linkSchema.parse(await response.json())
+  }
+
+  /**
+   * Draw the card a file's link would unfurl with; the API stores nothing.
+   * @param owner - the signed-in account.
+   * @param target - Session, key, and name of the file; Session and key pick its colours.
+   * @param picture - the file's picture, which the card shows beside its name; absent, the card shows the name alone.
+   * @returns the PNG bytes.
+   */
+  async fileCard(
+    owner: string,
+    target: { readonly sessionId: SessionId; readonly key: string; readonly name: string },
+    picture: Uint8Array | undefined,
+  ): Promise<Uint8Array> {
+    const query = new URLSearchParams({ sessionId: target.sessionId, key: target.key, name: target.name })
+    const answer = await this.send(owner, 'POST', `/api/shares/files/card?${query.toString()}`, picture ?? new Uint8Array(), 'image/webp')
+    if (!answer.ok) return await this.refuse(answer)
+    return new Uint8Array(await answer.arrayBuffer())
+  }
+
+  /**
+   * Find the account's links of the named files.
+   * @param owner - the signed-in account.
+   * @param files - Session and key of each file, at most the API's `shares.maxLookupFiles`.
+   * @returns the links that exist; a file without one is left out.
+   */
+  async lookupFiles(
+    owner: string,
+    files: readonly { readonly sessionId: SessionId; readonly key: string }[],
+  ): Promise<readonly MessageShareLink[]> {
+    return lookupSchema.parse(await this.call(owner, 'POST', '/api/shares/files/lookup', { files })).items
+  }
+
+  /**
    * Read one page of the account's links.
    * @param owner - the signed-in account.
    * @param cursor - the previous page's `nextCursor`.
@@ -109,12 +182,16 @@ export class ShareApi {
   }
 
   /** Send one request with the owner's token, or refuse when the owner is signed out. */
-  private async send(owner: string, method: string, path: string, body: unknown): Promise<Response> {
+  private async send(owner: string, method: string, path: string, body: unknown, mediaType?: string): Promise<Response> {
     const token = await this.options.sessionToken(owner)
     if (token === undefined || token === '') throw new ShareApiError('signed-out')
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: 'application/json' }
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(this.options.timeoutMs), redirect: 'error' }
-    if (body !== undefined) {
+    if (body instanceof Uint8Array) {
+      headers['Content-Type'] = mediaType ?? 'application/octet-stream'
+      // A copy backed by its own ArrayBuffer, which is what fetch takes as a body.
+      init.body = new Uint8Array(body)
+    } else if (body !== undefined) {
       headers['Content-Type'] = 'application/json'
       init.body = JSON.stringify(body)
     }

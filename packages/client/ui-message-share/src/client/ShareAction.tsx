@@ -21,6 +21,8 @@ export function ShareAction({ messageId, share, preview, list, remove, removeAll
   const includePrompt = useIncludePrompt(value => value)
   const [dialog, setDialog] = useState<'share' | 'manage' | null>(null)
   const close = useCallback(() => { setDialog(null) }, [])
+  const shareMessage = useCallback(async () => await share(messageId), [messageId, share])
+  const sharePreview = useCallback(async () => await preview(messageId), [messageId, preview])
 
   return (
     <>
@@ -37,10 +39,11 @@ export function ShareAction({ messageId, share, preview, list, remove, removeAll
       </Tooltip>
       <ShareDialog
         open={dialog === 'share'}
-        messageId={messageId}
-        preview={preview}
-        share={share}
-        includePrompt={includePrompt}
+        preview={sharePreview}
+        share={shareMessage}
+        title={t('dialog.title')}
+        description={t(includePrompt ? 'dialog.descriptionWithPrompt' : 'dialog.description')}
+        failureText={code => t(`error.${code}`)}
         onClose={close}
         onManage={() => { setDialog('manage') }}
         t={t}

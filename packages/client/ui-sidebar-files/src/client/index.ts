@@ -25,8 +25,9 @@ import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types
 import { randomUUID } from '@aeven/util-crypto'
 import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.tsx'
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
-import { knownSitePage, notePublished, prepareSitePage } from './app-preview.ts'
+import { knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
+import { setShareLinks } from './ShareDialog.tsx'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
 export type { SidebarFilesKey } from './locales.ts'
@@ -97,6 +98,22 @@ declare module '@deepseek-ai/cordis' {
        * @param published - Whether the caller already knows the page's site is published, so the toolbar renders Published on first paint.
        */
       prepare(sessionId: SessionId, path: string, published?: boolean): void
+      /**
+       * Open a page on its preview site in a new browser tab, or, in the desktop app, wherever the app opens
+       * addresses. A Host that serves no site for the page opens nothing.
+       * @param sessionId - Session owning the workspace.
+       * @param path - Workspace-relative or absolute file path.
+       */
+      view(sessionId: SessionId, path: string): void
+      /**
+       * Open a page's preview address in a browser of the Host's desktop, as the Files pane's Open with does.
+       * @param sessionId - Session owning the workspace.
+       * @param path - Workspace-relative or absolute file path.
+       * @param application - the browser, as the Host's file association query names it.
+       * @returns true when the browser took the address; false when the application is not a browser, the Host opens
+       * no addresses or serves no site, or the request fails.
+       */
+      openIn(sessionId: SessionId, path: string, application: string): Promise<boolean>
     }
   }
 }
@@ -127,6 +144,8 @@ export function apply(ctx: ClientContext): void {
       if (published === true) notePublished(sessionId, path, true)
       prepareSitePage(sessionId, path)
     },
+    view: (sessionId, path) => { openSiteTab(sessionId, path) },
+    openIn: async (sessionId, path, application) => await openSiteInApplication(sessionId, path, application),
   })
   // The path of the file the missing-file dialog reports, or undefined while it is closed.
   const missing = createSnapshotStore<{ path: string | undefined }>({ path: undefined })
@@ -140,6 +159,13 @@ export function apply(ctx: ClientContext): void {
       close: () => { missing.set({ path: undefined }) },
     }),
   }, MissingFileDialog))
+  // The Share dialog offers a public link where the message share plugin is mounted.
+  ctx.inject(['shareLinks'], (scoped) => {
+    scoped.effect(() => {
+      setShareLinks(scoped.shareLinks)
+      return () => { setShareLinks(undefined) }
+    }, 'ui-sidebar-files: public file links')
+  })
   ctx.inject(['sidebarContent', 'remote', 'remote.workspaceFiles', 'remote.session'], (scoped) => {
     const remote = scoped.remote
     // The path the next new Files pill of a session opens: a file to preview or a folder to expand to.

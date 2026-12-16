@@ -23,12 +23,21 @@ import type {} from '@aeven/client-ui-session/client'
 // Type-only: pulls the ctx.settingsScope Context merge and the settings.general.item slot.
 import type {} from '@aeven/client-ui-settings/client'
 import { ShareAction } from './ShareAction.tsx'
+import { fileShareDialog, type ShareLinks } from './FileShare.tsx'
 import { IncludePromptRow, type IncludePromptRowInjected } from './IncludePromptRow.tsx'
 import { IncludePromptPolicy, MESSAGE_SHARE_SETTINGS_NAMESPACE, type MessageShareSettings } from './include-prompt.ts'
 import type { MessageShareInjected, ShareOutcome } from './slots.ts'
 import { en, es, zh } from './locales.ts'
 
 export type { MessageShareActionProps, MessageShareInjected, ShareOutcome } from './slots.ts'
+export type { FileShareDialogProps, ShareLinks } from './FileShare.tsx'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Public links for workspace files: the Share dialog the Files pane and the Created page open, and which files have a link. */
+    shareLinks: ShareLinks
+  }
+}
 export type { MessageShareKey } from './locales.ts'
 
 /** Dictionary namespace owned by this plugin. */
@@ -70,6 +79,20 @@ export function apply(ctx: ClientContext): void {
     }),
   }, IncludePromptRow))
 
+  const list: MessageShareInjected['list'] = async cursor => outcome(await ctx.remote.messageShare.list(cursor === undefined ? {} : { cursor }))
+  const remove: MessageShareInjected['remove'] = async shareId => outcome(await ctx.remote.messageShare.delete({ shareId }))
+  const removeAll: MessageShareInjected['removeAll'] = async () => outcome(await ctx.remote.messageShare.deleteAll())
+  ctx.provide('shareLinks', {
+    FileShareDialog: fileShareDialog((sessionId, path, copy) => ({
+      share: async () => outcome(await ctx.remote.messageShare.createFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
+      preview: async () => outcome(await ctx.remote.messageShare.previewFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
+      list,
+      remove,
+      removeAll,
+    }), ctx.locale.bind(NS)),
+    fileLinks: async files => outcome(await ctx.remote.messageShare.fileLinks({ files })),
+  })
+
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions',
     id: 'share',
@@ -80,9 +103,9 @@ export function apply(ctx: ClientContext): void {
       hooks: { includePrompt: includePrompt.enabled },
       share: async messageId => outcome(await ctx.remote.messageShare.create({ sessionId, messageId })),
       preview: async messageId => outcome(await ctx.remote.messageShare.preview({ sessionId, messageId })),
-      list: async cursor => outcome(await ctx.remote.messageShare.list(cursor === undefined ? {} : { cursor })),
-      remove: async shareId => outcome(await ctx.remote.messageShare.delete({ shareId })),
-      removeAll: async () => outcome(await ctx.remote.messageShare.deleteAll()),
+      list,
+      remove,
+      removeAll,
     }),
   }, ShareAction))
 }

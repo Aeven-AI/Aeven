@@ -7,11 +7,12 @@
  * publish dialog's wait for and refusal by another computer that holds the page, and the open button's saved default
  * application before the desktop lists the file's applications.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ClientRemote } from '@aeven/api-remotes/client'
 import { FilesPane, type FilesPaneProps } from '../src/client/FilesPane.tsx'
 import { en } from '../src/client/locales.ts'
+import { setShareLinks } from '../src/client/ShareDialog.tsx'
 
 /** The workspace the stand-in Remote serves, by workspace-relative path. */
 const FILES: Record<string, string> = {
@@ -349,6 +350,9 @@ describe('the grant a preview site\'s frame asks for', () => {
 
 describe('an HTML file in the Files pane', () => {
   it('shows its path from the site folder in a pill, the homepage as /, with reload, the view toggle, the options and Share beside it', async () => {
+    // Share shows where the message share plugin offers public links.
+    setShareLinks({ FileShareDialog: () => null, fileLinks: async () => ({ ok: true, value: { links: [] } }) })
+    onTestFinished(() => { setShareLinks(undefined) })
     mount()
     expect(await screen.findByLabelText('Page path')).toHaveProperty('value', '/')
     expect(barLabels().slice(0, 4)).toEqual(['Reload page', 'Show the rendered page', 'More options', 'Share'])

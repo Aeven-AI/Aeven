@@ -824,6 +824,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Keep a copy of a page\'s folder for the account\'s other devices, as the acting user: every file a preview of the folder loads, including the files of Config.leftOutFolders its pages, scripts and stylesheets reference. It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host without Config.keepCopies, for a page this Host does not hold, or without an owner.',
         parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'owner', description: 'the account the conversation belongs to.' }, { name: 'stamp', description: 'a value that changes when the folder\'s files may have; a folder already kept under the same stamp since this Host started is not read again. Absent, the folder is read.' }],
       },
+      {
+        signature: 'shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>',
+        description: 'Put a page\'s app online for a share link, as the caller: built and sent as a publish is, under a site of its own whose name is derived from the account, conversation, and folder, so sharing the page again replaces that copy. The page\'s own site, name, and published copy stay as they are.',
+        parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'account', description: 'the account the share link is filed under.' }, { name: 'signal', description: 'aborts the build and the transfer.' }],
+        returns: 'the running app\'s address, or why it could not be put online.',
+      },
     ],
   },
   {
@@ -880,6 +886,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The id of the picture of a file on this device. The picture is drawn in the background when the account\'s folder holds none under that id, so the account\'s other devices receive it without a reader opening the card here.',
         parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }, { name: 'locate', description: 'finds a path of that Session on this device.' }, { name: 'edited', description: 'for a page, when its Session last changed a file in the page\'s folder, in milliseconds since the epoch. For a page that is the `index.html` of an app project, it gives the picture a new id, which is drawn when a card asks for it, else in the background once the project has gone `projectQuietMs` without a change.' }],
         returns: 'the id, or undefined for a file of a kind no renderer draws or one not here.',
+      },
+      {
+        signature: 'picture( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<Uint8Array | undefined>',
+        description: 'The picture of a file on this device, drawn now when no picture is stored for its version. The picture is the card\'s: `width` by `height` WebP, or a page\'s or text\'s screenshot of that size.',
+        parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session or its workspace names it.' }, { name: 'locate', description: 'finds a path of that Session on this device.' }],
+        returns: 'the WebP bytes, or undefined for a file of a kind no renderer draws, one not here, one larger than `maxSourceBytes`, or one whose drawing gave no picture or failed.',
+      },
+      {
+        signature: 'pictureOfCopy(sessionId: SessionId, path: string, attachmentId: string): Promise<Uint8Array | undefined>',
+        description: 'The picture of a stored copy the Session\'s log cites, such as a generated clip or a file no longer on this device, drawn now when none is stored for the copy.',
+        parameters: [{ name: 'sessionId', description: 'the Session whose log cites the copy, read as the acting user.' }, { name: 'path', description: 'the file\'s path, whose extension names its kind.' }, { name: 'attachmentId', description: 'the copy\'s content address.' }],
+        returns: 'the WebP bytes, or undefined for a kind whose copy has no picture, a copy the log does not cite or this Host cannot read, or one whose drawing gave no picture.',
       },
       {
         signature: 'idOfCopy(path: string, attachmentId: string): string | undefined',
@@ -2973,6 +2991,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Draw the card the message\'s link unfurls with, before any link exists; nothing is stored.',
         parameters: [{ name: 'request', description: 'Session and message to preview.' }],
         returns: 'the PNG, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'createFile\') async createFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageShareLink>>',
+        description: 'Publish one file of a conversation\'s workspace, or refresh the snapshot behind the link the file already has. The file is read as the acting user, under the read rule of the workspace-file route.',
+        parameters: [{ name: 'request', description: 'Session and path of the file.' }],
+        returns: 'the link, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'previewFile\') async previewFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageSharePreview>>',
+        description: 'Draw the card a file\'s link unfurls with, before any link exists; nothing is stored.',
+        parameters: [{ name: 'request', description: 'Session and path of the file.' }],
+        returns: 'the PNG, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'fileLinks\') async fileLinks(request: MessageShareFileLinksRequest): Promise<MessageShareResult<MessageShareFileLinksValue>>',
+        description: 'Find which workspace files already have a link, so a list of files can mark them. A file whose Session or path the acting user cannot read is left out.',
+        parameters: [{ name: 'request', description: 'the files, each by Session and path.' }],
+        returns: 'the files\' links, or why the lookup was refused.',
       },
       {
         signature: '@Remote(\'list\') async list(request: MessageShareListRequest): Promise<MessageShareResult<MessageShareListValue>>',
@@ -9767,12 +9803,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MessageShareFailureCode = \'signed-out\' | \'session-not-found\' | \'target-not-found\' | \'too-large\' | \'share-limit\' | \'not-found\' | \'unavailable\';',
   },
   {
+    name: 'MessageShareFile',
+    declaration: 'export interface MessageShareFile {\n    readonly name: string;\n    readonly mediaType: string;\n    readonly size: number;\n}',
+  },
+  {
+    name: 'MessageShareFileLink',
+    declaration: 'export interface MessageShareFileLink {\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly link: MessageShareLink;\n}',
+  },
+  {
+    name: 'MessageShareFileLinksRequest',
+    declaration: 'export interface MessageShareFileLinksRequest {\n    readonly files: readonly MessageShareFileRequest[];\n}',
+  },
+  {
+    name: 'MessageShareFileLinksValue',
+    declaration: 'export interface MessageShareFileLinksValue {\n    readonly links: readonly MessageShareFileLink[];\n}',
+  },
+  {
+    name: 'MessageShareFileRequest',
+    declaration: 'export interface MessageShareFileRequest {\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly copy?: string | undefined;\n}',
+  },
+  {
     name: 'MessageShareId',
     declaration: 'export type MessageShareId = Branded<\'MessageShareId\'>;',
   },
   {
     name: 'MessageShareLink',
-    declaration: 'export interface MessageShareLink {\n    readonly shareId: MessageShareId;\n    readonly url: string;\n    readonly title: string;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+    declaration: 'export interface MessageShareLink {\n    readonly shareId: MessageShareId;\n    readonly url: string;\n    readonly kind: \'message\' | \'file\';\n    readonly title: string;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly file?: MessageShareFile;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
   {
     name: 'MessageShareListRequest',
@@ -11257,6 +11313,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SharedSession',
     declaration: 'export interface SharedSession {\n    readonly header: SessionHeader;\n    readonly next: number;\n    readonly title?: string;\n    readonly updatedAt: number;\n}',
+  },
+  {
+    name: 'SharedSiteResult',
+    declaration: 'export type SharedSiteResult = {\n    readonly url: string;\n} | {\n    readonly refused: \'signed-out\' | \'not-found\' | \'too-large\' | \'build-failed\' | \'unavailable\';\n};',
   },
   {
     name: 'ShellDetachedRun',

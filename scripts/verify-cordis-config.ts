@@ -65,6 +65,7 @@ const pluginReferences: PluginReference[] = []
 const DROPPED_CONFIG_KEYS: ReadonlyMap<string, string> = new Map([
   ['hosted-app:app-preview:devServers', 'no dev server runs on the hosted machine; a site serves its build'],
   ['hosted-app:app-preview:openInApplications', 'the hosted machine has no desktop to open a browser on'],
+  ['hosted-app:app-preview:appUrl', 'the app reaches the hosted Host at its public address, which invitation links keep'],
   ['hosted-app:session-sync:publishedRoutes', 'the routes are subscriptions signed in on a person\'s own device'],
   ['apps/desktop-host/config/desktop.cordis.patch.yml:webserver:compressionLevel', 'the desktop row sets compression: none'],
   ['apps/desktop-host/config/desktop.cordis.patch.yml:webserver:compressionThresholdBytes', 'the desktop row sets compression: none'],

@@ -251,6 +251,18 @@ publishedUrl?(sessionId: SessionId, paths: readonly string[]): string | undefine
  * stamp since this Host started is not read again. Absent, the folder is read.
  */
 keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void
+
+/**
+ * Put a page's app online for a share link, as the caller: built and sent as a publish is, under a site of its own
+ * whose name is derived from the account, conversation, and folder, so sharing the page again replaces that copy.
+ * The page's own site, name, and published copy stay as they are.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path, relative to the workspace or absolute.
+ * @param account - the account the share link is filed under.
+ * @param signal - aborts the build and the transfer.
+ * @returns the running app's address, or why it could not be put online.
+ */
+shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>
 ```
 
 Types: [SessionId](core.md)
@@ -304,6 +316,28 @@ The ids of card pictures, for the service that lists the files the pictures are 
  * @returns the id, or undefined for a file of a kind no renderer draws or one not here.
  */
 idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, edited?: number, ): Promise<string | undefined>
+
+/**
+ * The picture of a file on this device, drawn now when no picture is stored for its version. The picture is the
+ * card's: `width` by `height` WebP, or a page's or text's screenshot of that size.
+ * @param sessionId - the Session that made the file.
+ * @param path - the file's path as the Session or its workspace names it.
+ * @param locate - finds a path of that Session on this device.
+ * @returns the WebP bytes, or undefined for a file of a kind no renderer draws, one not here, one larger than
+ * `maxSourceBytes`, or one whose drawing gave no picture or failed.
+ */
+picture( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<Uint8Array | undefined>
+
+/**
+ * The picture of a stored copy the Session's log cites, such as a generated clip or a file no longer on this
+ * device, drawn now when none is stored for the copy.
+ * @param sessionId - the Session whose log cites the copy, read as the acting user.
+ * @param path - the file's path, whose extension names its kind.
+ * @param attachmentId - the copy's content address.
+ * @returns the WebP bytes, or undefined for a kind whose copy has no picture, a copy the log does not cite or this
+ * Host cannot read, or one whose drawing gave no picture.
+ */
+pictureOfCopy(sessionId: SessionId, path: string, attachmentId: string): Promise<Uint8Array | undefined>
 
 /**
  * The id of the picture of a stored copy.

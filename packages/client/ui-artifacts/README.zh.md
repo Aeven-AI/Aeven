@@ -1,5 +1,5 @@
 ---
-description: "位于 /created 的“创作”页面及其侧栏行：把 Æven 在账户各会话中完成的每个文件呈现为按日期分组的卡片，提供类型筛选、搜索，以及在会话旁打开文件的链接。"
+description: "位于 /created 的“创作”页面及其侧栏行：把 Æven 在账户各会话中完成的每个文件呈现为按日期分组的卡片，提供类型筛选、搜索、图片与视频的灯箱，以及打开文件或其会话的弹窗。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-“创作”页面把 Æven 在账户各会话中完成的文件呈现为按日期分组的卡片，提供“全部”“应用”“图片”“视频”“幻灯片”“简历”“文档”筛选以及搜索。普通点击会打开卡片所属的会话，并在右侧栏的 Files 窗格中显示该文件；带修饰键的点击会在新标签页中打开卡片自己的链接。重新加载时，页面先从浏览器存储显示上次的列表，同时由 Host 读取新列表。列表、搜索与图片都来自 Host；Host 不可达时，页面显示保留的列表，若没有保留的列表则显示“重试”。
+“创作”页面把 Æven 在账户各会话中完成的文件呈现为按日期分组的卡片，提供“全部”“应用”“图片”“视频”“幻灯片”“简历”“文档”筛选以及搜索。普通点击图片或视频会打开会话的灯箱，在页面列出的所有图片（或所有视频）之间翻页；下载按钮左侧的“打开聊天”按钮像弹窗中的“打开聊天”一样，打开当前文件的聊天；“打开聊天”左侧的“分享”按钮在灯箱上方打开当前文件的分享对话框。普通点击其他卡片会打开一个与 Inspiration 页面弹窗布局相同的弹窗：卡片图片（Markdown 文档则为其正文）旁是标题、类型与日期，并带若干操作。“打开聊天”打开卡片所属的会话，并在右侧栏的 Files 窗格中显示该文件。“打开聊天”左侧的圆形描边“分享”按钮在弹窗上方打开该文件的分享对话框。消息分享插件提供 `shareLinks` 时才显示“分享”。另一个操作（应用为“查看”，其他文件为“打开”）打开文件本身：应用打开其已发布的网站（未发布时打开其预览网站：桌面 Host 上经 `sitePages.openIn` 在页面的默认浏览器中打开，其他情况经 `sitePages.view`），桌面 Host 上的文件用其自己的应用打开，其他情况在新的浏览器标签页中打开文件；Markdown 文档以及桌面上只有存储副本的文件没有这一操作。Markdown 文档的弹窗在正文淡入时从加载高度增长到正文的高度。带修饰键的点击会在新标签页中打开卡片自己的链接。重新加载时，页面先从浏览器存储显示上次的列表，同时由 Host 读取新列表。列表、搜索与图片都来自 Host；Host 不可达时，页面显示保留的列表，若没有保留的列表则显示“重试”。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-当 Web 客户端应当提供“创作”页面时编排本插件。它注入 `slots`、`locale`、`uiWorkspace`、`sessions`、`remote` 与 `remote.artifacts`，并在 `sidebarFiles` 存在时读取它；本插件没有配置项。`apply` 在插件 fiber 的 effect 中注册 `artifacts` 字典（英文、中文、西班牙文）、起始地址、侧栏行与页面，因此销毁 fiber 会撤下这一切。
+当 Web 客户端应当提供“创作”页面时编排本插件。它注入 `slots`、`locale`、`uiWorkspace`、`sessions`、`remote` 与 `remote.artifacts`，并在 `sidebarFiles`、`remote.session` 与 `remote.workspaceFiles` 存在时读取它们；本插件没有配置项。`apply` 在插件 fiber 的 effect 中注册 `artifacts` 字典（英文、中文、西班牙文）、起始地址、侧栏行与页面，因此销毁 fiber 会撤下这一切。
 
 页面通过 `uiWorkspace.registerStartAddress` 声明七个起始地址：`/created` 对应“全部”，`/created/apps`、`/created/images`、`/created/videos`、`/created/slides`、`/created/resumes` 与 `/created/documents` 对应各个筛选，因此筛选后的视图可以被链接和重新加载。每个声明都设置输入框占位文字（“做点什么…”）与 `builtInWorkspace: true`，因此在这里输入的消息会在内置 Workspace 中开始一个聊天，而不是在当时打开的项目文件夹中。每个地址都用同一个页面填充 `conversation.start` 插槽，并选中对应的筛选；按下某个筛选会打开该筛选的地址。
 
@@ -33,7 +33,7 @@ kind: "package-reference"
 
 页面用 `remote.artifacts.list` 读取列表，每次调用读取一页会话，沿 `nextCursor` 读到它为 `null` 为止，因此较早的会话仍在读取时，最先的卡片就已显示。输入停顿 150 ms 后，页面用 `remote.artifacts.search({ query })` 搜索，并在应答报告 `complete: false` 时每 2 s 再搜索一次；搜索保持页面的日期顺序，只显示所选筛选中的匹配项，查询词以 `#!q=<text>` 写入地址，因此重新加载或后退按钮会恢复搜索。`artifacts/change` Remote 事件会替换显示列表与保留列表中某个会话的产物。
 
-已发布应用左上角的按钮会在新标签页中打开其公开地址，悬停时保持不变。会话列表加载期间，点击缓存的卡片会直接跟随其链接。卡片的链接是其会话的地址，文件在 hashbang 片段中指明，即 `/c/<uuid>#!file=<path>&copy=<attachment id>`。直接点击卡片、单独打开链接（例如在新标签页中或重新加载），以及在该会话已显示时进入链接，都会在 Files 窗格可用后调用 `sidebarFiles.open(sessionId, path, copy)`；产物有存储副本时，传入该副本的 `/api/attachment-file` URL。只要某个 Files 标签显示该文件（通过 `sidebarFiles.shows` 与 `sidebarFiles.subscribe` 读取），地址就保留片段，因此重新加载会再次打开该文件；当没有标签显示该文件时（例如读者关闭它或转到其他会话），或侧栏没有可显示它的查看器、或报告其缺失时，片段会从地址中移除。另一台设备持有、在此没有存储副本的文件（页面除外）的卡片，在“创作”页面上通过 `sidebarFiles.showMissing` 显示缺失文件对话框，而不打开其会话。带有 `site` 的卡片（本设备缺少其文件的已发布应用）链接到该地址，并在新标签页中打开它。
+已发布应用左上角的按钮会在新标签页中打开其公开地址，悬停时保持不变。其他有公开链接的文件在该位置显示分享标记，点击打开该链接；页面每绘制一批卡片就询问一次 `shareLinks.fileLinks`，分享对话框关闭后再为所有已绘制的卡片询问一次。会话列表加载期间，点击缓存的卡片会直接跟随其链接。卡片的链接是其会话的地址，文件在 hashbang 片段中指明，即 `/c/<uuid>#!file=<path>&copy=<attachment id>`。在卡片弹窗中点击“打开聊天”、单独打开链接（例如在新标签页中或重新加载），以及在该会话已显示时进入链接，都会在 Files 窗格可用后调用 `sidebarFiles.open(sessionId, path, copy)`；产物有存储副本时，传入该副本的 `/api/attachment-file` URL。只要某个 Files 标签显示该文件（通过 `sidebarFiles.shows` 与 `sidebarFiles.subscribe` 读取），地址就保留片段，因此重新加载会再次打开该文件；当没有标签显示该文件时（例如读者关闭它或转到其他会话），或侧栏没有可显示它的查看器、或报告其缺失时，片段会从地址中移除。另一台设备持有、在此没有存储副本的文件（页面除外）的卡片，在“创作”页面上通过 `sidebarFiles.showMissing` 显示缺失文件对话框，而不打开其会话。带有 `site` 的卡片（本设备缺少其文件的已发布应用）链接到该地址，并在新标签页中打开它。
 
 其他 Client 插件通过本插件提供的 `artifactLinks` 服务以同样方式打开文件：`artifactLinks.open({ sessionId, path, attachmentId })` 在 Files 侧栏中打开文件，并在某个 Files 标签显示该文件期间把其片段保留在地址中，产出应用卡片的预览正是借此在重新加载后保留。
 
@@ -56,7 +56,8 @@ Motion 影片是 `video`。调用存储了页面的影片以 `pending` 列出，
 | 文件 | 内容 |
 |---|---|
 | [src/client/index.ts](src/client/index.ts) | 起始地址、侧栏行、Remote 调用、图片来源、产物链接 |
-| [src/client/ArtifactsPage.tsx](src/client/ArtifactsPage.tsx) | 筛选、搜索、列表读取、日期分组、卡片 |
+| [src/client/ArtifactsPage.tsx](src/client/ArtifactsPage.tsx) | 筛选、搜索、列表读取、日期分组、卡片、灯箱 |
+| [src/client/ArtifactDialog.tsx](src/client/ArtifactDialog.tsx) | 卡片的弹窗 |
 | [src/client/links.ts](src/client/links.ts) | 产物链接的格式与解析 |
 | [src/client/kept.ts](src/client/kept.ts) | 按账户保存的浏览器记录 |
 | [src/client/groups.ts](src/client/groups.ts) | 日期分组与按会话更新列表 |

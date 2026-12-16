@@ -8,19 +8,23 @@ import type { UiWorkspace } from '@aeven/client-ui-workspace/client'
 import type {} from '@aeven/client-locale/client'
 import type {} from '@aeven/client-ui-sidebar/client'
 import type {} from '@aeven/client-ui-sidebar-files/client'
+import type {} from '@aeven/client-ui-message-share/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/api-session-controller/client'
 import type {} from '@aeven/api-remotes/client'
 import type { Artifact } from '@aeven/host-artifacts/types'
-import { hostFetch } from '@aeven/client-ui-primitives'
+import type { ClientRemote } from '@aeven/api-remotes/client'
+import type {} from '@aeven/api-workspace-files/remote'
+import { resolveWorkspacePath } from '@aeven/util-workspace-path'
+import { hostFetch, videoPlayerLabels } from '@aeven/client-ui-primitives'
 import { ArtifactsPage, resetQuickSearch, type ArtifactsPageInjected, type Pill } from './ArtifactsPage.tsx'
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
 import { readKept, shortKey, writeKeptSoon } from './kept.ts'
 import { artifactFragment, artifactHref, conversationPath, linkedArtifact, opensNowhere, type ArtifactLink, withKnownCopy } from './links.ts'
 import { en, es, zh, type ArtifactsKey } from './locales.ts'
-import { attachmentUrl, EXPORTED_AS_PDF, pictureSources } from './pictures.ts'
+import { attachmentUrl, EXPORTED_AS_PDF, originalSource, pictureSources } from './pictures.ts'
 
 declare module '@aeven/client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -93,6 +97,9 @@ export const inject = ['slots', 'locale', 'uiWorkspace', 'sessions', 'remote', '
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh, es }), 'ui-artifacts: dictionaries')
   const t = ctx.locale.bind(NS)
+  // The lightbox speaks as the conversation's does, and a document renders as the Files pane renders it.
+  const conversation = ctx.locale.bind('conversation')
+  const filesCopy = ctx.locale.bind('sidebarFiles')
   const workspace = ctx.get('uiWorkspace') as UiWorkspace
   for (const path of Object.values(KIND_PATHS)) {
     ctx.effect(() => workspace.registerStartAddress(path, {
@@ -223,6 +230,49 @@ export function apply(ctx: Context): void {
     }, 'ui-artifacts: artifact links')
   }
 
+  // Whether the Host opens files on its desktop, as the desktop app's own Host does; asked once, and a Host that
+  // does not, such as Æven Cloud, opens a file in a new browser tab instead.
+  let opensPaths = false
+  // `ctx.get` reads the optional Remote; `ctx.remote.session` would demand it as a declared injection.
+  const sessionRemote = (): ClientRemote['session'] | undefined => ctx.get('remote.session') as ClientRemote['session'] | undefined
+  void sessionRemote()?.canOpenWorkspacePath().then((result) => { opensPaths = result.ok && result.value }, () => {
+    // A Host that could not be asked opens files in a new browser tab.
+  })
+  /** The workspace root the Host resolves a Session's relative paths against, when its list row names none. */
+  const workspaceRootOf = async (sessionId: Artifact['sessionId']): Promise<string | undefined> => {
+    // `ctx.get` reads the optional Remote; `ctx.remote.workspaceFiles` would demand it as a declared injection.
+    const workspaceFiles = ctx.get('remote.workspaceFiles') as ClientRemote['workspaceFiles'] | undefined
+    if (workspaceFiles === undefined) return undefined
+    const listed = await workspaceFiles.list(sessionId, '', new AbortController().signal)
+    return listed.ok ? listed.value.root : undefined
+  }
+  /** The absolute path the Host's desktop opens an artifact's file at. */
+  const desktopPathOf = async (artifact: Artifact): Promise<string> =>
+    resolveWorkspacePath(
+      ctx.sessions.list.getSnapshot().byId[artifact.sessionId]?.cwd ?? await workspaceRootOf(artifact.sessionId), artifact.path,
+    )
+  /** Open a file on this device in its own application, as the Files pane's Open does. */
+  const openOnDesktop = async (artifact: Artifact): Promise<void> => {
+    const remote = sessionRemote()
+    if (remote === undefined) return
+    const result = await remote.openWorkspacePath({ path: await desktopPathOf(artifact) })
+    if (result.ok) return
+    if (result.error.code === 'session/path-missing') files?.showMissing(artifact.path)
+    else console.warn(`ui-artifacts: the Host refused to open ${artifact.path}: ${result.error.message}`)
+  }
+  /**
+   * Open a page's preview site in its default browser on this device, as the Files pane's Open does, so the site
+   * admits the reader there; a page whose default application is no browser opens as a file in that application.
+   */
+  const viewOnDesktop = async (artifact: Artifact, pages: NonNullable<typeof sitePages>): Promise<void> => {
+    const remote = sessionRemote()
+    if (remote === undefined) return
+    const applications = await remote.workspacePathApplications({ path: await desktopPathOf(artifact) }, new AbortController().signal)
+    const preferred = applications.ok ? applications.value.find(application => application.default) : undefined
+    if (preferred !== undefined && await pages.openIn(artifact.sessionId, artifact.path, preferred.id)) return
+    await openOnDesktop(artifact)
+  }
+
   const page: Omit<ArtifactsPageInjected, 'kind'> = {
     showKind: (kind) => { workspace.openStartAddress(KIND_PATHS[kind]) },
     list: async (cursor) => {
@@ -234,6 +284,60 @@ export function apply(ctx: Context): void {
       return result.ok ? result.value : null
     },
     hrefOf: artifactHref,
+    originalUrl: (artifact) => {
+      const files = ctx.get('sidebarFiles')
+      return originalSource(artifact, {
+        fileUrl: files === undefined ? undefined : (sessionId, path) => files.fileUrl(sessionId, path),
+      })
+    },
+    openFile: (artifact) => {
+      if (artifact.kind === 'page') {
+        const site = artifact.publishedUrl
+        if (site !== undefined) return () => { window.open(site, '_blank', 'noopener,noreferrer') }
+        // An app not published shows its preview site, as the Files pane's own button does.
+        const pages = sitePages
+        if (pages === undefined) return undefined
+        if (opensPaths) return artifact.missing === true ? undefined : () => { void viewOnDesktop(artifact, pages) }
+        return () => { pages.view(artifact.sessionId, artifact.path) }
+      }
+      if (opensPaths) {
+        // A desktop opens only a file it holds; a stored copy alone has nowhere to open there.
+        return artifact.missing === true || artifact.stored === true ? undefined : () => { void openOnDesktop(artifact) }
+      }
+      const url = page.originalUrl(artifact)
+      return url === undefined ? undefined : () => { window.open(url, '_blank', 'noopener,noreferrer') }
+    },
+    readText: async (url) => {
+      const response = await hostFetch(new URL(url, document.baseURI))
+      return response.ok ? response.text() : null
+    },
+    shareLinks: () => ctx.get('shareLinks'),
+    lightboxLabels: () => ({
+      dialog: conversation('image.preview'),
+      close: conversation('image.closePreview'),
+      previous: conversation('image.previous'),
+      next: conversation('image.next'),
+      download: conversation('image.download'),
+      previousVideo: conversation('video.previous'),
+      nextVideo: conversation('video.next'),
+      downloadVideo: conversation('video.download'),
+      dialogVideo: conversation('video.preview'),
+      closeVideo: conversation('video.closePreview'),
+      infoVideo: conversation('video.info'),
+      infoTypeVideo: conversation('video.infoType'),
+      info: conversation('image.info'),
+      infoType: conversation('image.infoType'),
+      infoSize: conversation('image.infoSize'),
+      infoName: conversation('image.infoName'),
+      unknown: conversation('image.infoUnknown'),
+      megabytes: value => conversation('image.megabytes', { value }),
+      video: videoPlayerLabels(key => conversation(key)),
+    }),
+    markdownLabels: () => ({
+      code: { copyLabel: filesCopy('code.copy'), copiedLabel: filesCopy('code.copied') },
+      footnotes: filesCopy('markdown.footnotes'),
+      imageUnavailable: filesCopy('markdown.imageUnavailable'),
+    }),
     open: (artifact) => {
       // A file that opens nowhere here gets the missing-file dialog on this page, instead of its conversation.
       if (opensNowhere(artifact) && files !== undefined) {
