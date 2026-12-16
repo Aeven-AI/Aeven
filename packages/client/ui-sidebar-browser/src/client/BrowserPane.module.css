@@ -372,3 +372,12 @@
 .suggestionTail {
   color: var(--dsw-alias-label-tertiary);
 }
+
+/* At phone width the frame's account avatar is a 40px circle at the 16px page inset (ui-layout
+   AppFrame.module.css), so the row ends 5px further in than that inset, half the avatar's extra 10px, and the
+   30px menu control stands centred under the avatar. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .row {
+    padding-right: calc(var(--dsw-aeven-page-inset) + 5px);
+  }
+}

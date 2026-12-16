@@ -93,9 +93,9 @@ export function apply(ctx: ClientContext): void {
       recordingDelete: async request => await speech.recordingDelete(request),
     })
     // A finished recording reaches here only with transcribed speech (see MeetingRecorder.stop).
-    const persist = async (recording: RecorderSnapshot, audio: Blob | undefined): Promise<void> => {
+    const persist = async (recording: RecorderSnapshot, audio: Blob | undefined): Promise<RecordingId> => {
       const startedAt = recording.startedAt ?? Date.now()
-      await library.save({
+      const saved = await library.save({
         id: recordingUuid(),
         title: t('recordings.defaultTitle', { date: formatDate(startedAt) }),
         startedAt,
@@ -105,6 +105,7 @@ export function apply(ctx: ClientContext): void {
           ...segment.voice === undefined ? {} : { voice: segment.voice },
         })),
       }, audio)
+      return saved.id
     }
     const diarizer = meetingDiarizer({
       state: diarization.state,

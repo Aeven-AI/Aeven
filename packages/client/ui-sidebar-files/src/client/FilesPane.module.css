@@ -1263,3 +1263,11 @@
   font-size: 0.75rem;
   line-height: 1.125rem;
 }
+
+/* At phone width the frame's account avatar is a 40px circle (ui-layout AppFrame.module.css), so the row ends 5px
+   further in, half the avatar's extra 10px, and the 30px refresh control stands centred under the avatar. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .toolbar {
+    padding-right: calc(var(--dsw-aeven-page-inset) + 5px);
+  }
+}

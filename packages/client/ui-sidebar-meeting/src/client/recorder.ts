@@ -26,7 +26,7 @@
  * detected in it, then decodes everything in that language and decodes again, in it, the utterances
  * transcribed before it settled that came out in another language.
  */
-import type { SpeakerSegment, SpeechCatalog, TranscriptionRequest } from '@aeven/api-speech-to-text/types'
+import type { RecordingId, SpeakerSegment, SpeechCatalog, TranscriptionRequest } from '@aeven/api-speech-to-text/types'
 import type { Transcript } from '@aeven/speech-to-text/types'
 import type { RemoteResult } from '@aeven/typert-protocol'
 import { holdScreenAwake } from '@aeven/client-ui-primitives'
@@ -69,10 +69,13 @@ export interface RecorderSnapshot {
   readonly segments: readonly Segment[]
   /** Utterances captured and not yet transcribed. */
   readonly pending: number
+  /** The computer's audio: null before recording and on a browser that cannot share it, such as a phone's. */
   readonly system: SystemAudioState | null
   readonly error: RecorderError | null
   /** Where saving the finished recording stands; null before it finishes or without speech. */
   readonly saved: 'saving' | 'saved' | 'failed' | null
+  /** The saved recording shown in the done view; null until saving succeeded. */
+  readonly recording: RecordingId | null
   /** The finished recording's audio, played in the done view; null before it finishes, without speech or a track. */
   readonly audio: Blob | null
 }
@@ -140,7 +143,7 @@ const SAME_VOICE = 0.75
 const MIN_VOICE_SECONDS = 4
 
 const IDLE: RecorderSnapshot = {
-  phase: 'idle', startedAt: null, stoppedAt: null, segments: [], pending: 0, system: null, error: null, saved: null, audio: null,
+  phase: 'idle', startedAt: null, stoppedAt: null, segments: [], pending: 0, system: null, error: null, saved: null, recording: null, audio: null,
 }
 
 /** Audio containers tried for the saved track, in order; Chromium records WebM with Opus. */
@@ -208,11 +211,12 @@ export class MeetingRecorder {
   /**
    * @param speech - the speech Remote calls.
    * @param diarizer - the speaker diarizer: readiness and requests.
+   * @param persist - saves a finished recording with speech and returns its id.
    */
   constructor(
     private readonly speech: SpeechCalls,
     private readonly diarizer: Pick<MeetingDiarizer, 'ready' | 'diarize'>,
-    private readonly persist: (recording: RecorderSnapshot, audio: Blob | undefined) => Promise<void>,
+    private readonly persist: (recording: RecorderSnapshot, audio: Blob | undefined) => Promise<RecordingId>,
   ) {}
 
   /**
@@ -353,7 +357,7 @@ export class MeetingRecorder {
       this.set({ ...this.state, phase: 'done', segments, saved: speech ? 'saving' : null, audio: speech ? track ?? null : null })
       if (!speech) return
       this.persist(this.state, track).then(
-        () => { if (run === this.generation) this.set({ ...this.state, saved: 'saved' }) },
+        (id) => { if (run === this.generation) this.set({ ...this.state, saved: 'saved', recording: id }) },
         (error: unknown) => { if (run === this.generation) this.set({ ...this.state, saved: 'failed', error: { kind: 'failed', message: messageOf(error) } }) },
       )
     })
@@ -372,14 +376,28 @@ export class MeetingRecorder {
     this.set(IDLE)
   }
 
+  /**
+   * Leave the done view when the saved recording it shows was deleted.
+   * @param id - the deleted recording.
+   */
+  forget(id: RecordingId): void {
+    if (this.state.recording === id) this.discard()
+  }
+
   /** Release capture on plugin disposal. */
   dispose(): void {
     this.discard()
     this.listeners.clear()
   }
 
-  private async openSystemAudio(devices: MediaDevices): Promise<{ stream?: MediaStream; state: SystemAudioState }> {
-    if (typeof devices.getDisplayMedia !== 'function') return { state: 'unavailable' }
+  /**
+   * Ask for the computer's audio.
+   * @param devices - the browser's media devices.
+   * @returns the audio stream and its state; the state is null on a browser that cannot share the computer's audio
+   *   at all, such as a phone's, where the Recorder hears the microphone alone and says nothing about the computer.
+   */
+  private async openSystemAudio(devices: MediaDevices): Promise<{ stream?: MediaStream; state: SystemAudioState | null }> {
+    if (typeof devices.getDisplayMedia !== 'function') return { state: null }
     try {
       // The Desktop shell answers audio-only requests with system loopback and
       // no picker. A browser requires video, so the reader picks the meeting's

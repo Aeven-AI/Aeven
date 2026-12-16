@@ -182,7 +182,7 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
           </>
         )}
       <RecordingsModal t={t} library={library} open={libraryOpen} onClose={() => { setLibraryOpen(false) }}
-        addToChat={(text) => { addToChat(sessionId, text) }} />
+        addToChat={(text) => { addToChat(sessionId, text) }} onRemoved={(id) => { recorder.forget(id) }} />
     </div>
   )
 }
