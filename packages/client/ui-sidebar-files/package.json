@@ -70,6 +70,7 @@
     "@aeven/client-locale": "workspace:^",
     "@aeven/client-store": "workspace:^",
     "@aeven/client-ui-layout": "workspace:^",
+    "@aeven/client-ui-message-share": "workspace:^",
     "@aeven/client-ui-primitives": "workspace:^",
     "@aeven/client-ui-renderer": "workspace:^",
     "@aeven/client-ui-sidebar-select": "workspace:^",

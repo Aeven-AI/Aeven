@@ -45,12 +45,15 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
+    "mime-types": "^3.0.2",
     "zod": "^4.4.3"
   },
   "peerDependencies": {
+    "@aeven/api-workspace-files": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
+    "@aeven/fs": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",
@@ -72,9 +75,11 @@
     }
   },
   "devDependencies": {
+    "@aeven/api-workspace-files": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
+    "@aeven/fs": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",
@@ -83,6 +88,7 @@
     "@aeven/typert-protocol": "workspace:^",
     "@aeven/workspace": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
-    "@deepseek-ai/schemastery": "workspace:^"
+    "@deepseek-ai/schemastery": "workspace:^",
+    "@types/mime-types": "^3.0.1"
   }
 }

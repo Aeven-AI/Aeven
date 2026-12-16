@@ -26,6 +26,9 @@
       "path": "../ui-layout"
     },
     {
+      "path": "../ui-message-share"
+    },
+    {
       "path": "../ui-renderer"
     },
     {

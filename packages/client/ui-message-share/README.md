@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 This package adds sharing to the Web GUI. It contributes the `share` entry of the finalized assistant message's action strip, a lucide `share-2` button directly before branch. The button opens a dialog that starts with the card the link will unfurl with in chat apps, says the link makes the response public, and the question that led to it while **Include the question when sharing** is on, and offers **Manage** and **Create link**. Create link publishes the message through the `messageShare` Remote of [host-message-share](../../host/message-share/README.md) and copies the URL, or opens the system share sheet on a touch device; while it works, a spinner takes the place of its link glyph and the button keeps its width. Manage, titled **Created links**, lists every link the signed-in account created, loading more as the list scrolls, with a delete action per link and a confirmed **Delete all links**. The package also adds **Include the question when sharing** to the Advanced rows of Settings › General; it writes `includePrompt` in the per-account `message-share` namespace that host-message-share registers, on by default.
 
+Files share through the same dialog. The package provides the `shareLinks` client service, whose `FileShareDialog` is the dialog titled **Share file** for one workspace file: Create link publishes a copy of the file through `messageShare.createFile`, Manage opens the same link manager, and the caller's content, such as the Files pane's invitations, follows the link.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)
@@ -45,6 +47,7 @@ The package registers the `share` entry (order 30) of `conversation.chat.assista
 | [`src/client/index.ts`](src/client/index.ts) | Plugin entry: dictionaries and the slot entry |
 | [`src/client/ShareAction.tsx`](src/client/ShareAction.tsx) | The button and which dialog is open |
 | [`src/client/ShareDialog.tsx`](src/client/ShareDialog.tsx) | Share dialog: thumbnail, link field, Manage and Create link |
+| [`src/client/FileShare.tsx`](src/client/FileShare.tsx) | A workspace file's share dialog and the `shareLinks` service it is handed out by |
 | [`src/client/ManageLinksDialog.tsx`](src/client/ManageLinksDialog.tsx) | Link manager with paging, per-link delete, and delete-all confirmation |
 | [`src/client/ShareThumb.tsx`](src/client/ShareThumb.tsx) | Loads and shows the preview card |
 | [`src/client/locales.ts`](src/client/locales.ts) | `share` dictionaries |

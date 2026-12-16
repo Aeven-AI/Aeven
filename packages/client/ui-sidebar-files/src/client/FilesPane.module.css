@@ -1209,6 +1209,19 @@
   background: var(--dsw-alias-button-primary-fill);
 }
 
+/* Under a public link's part of the share dialog, the invitations: what they do in the card description's type, the
+   address field and Invite on one row, then one row per invited address. */
+.shareInvites {
+  margin-top: 20px;
+}
+
+.shareLead {
+  margin: 0 0 12px;
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  color: var(--dsw-alias-label-primary);
+}
+
 /* The share dialog: the address field and Invite on one row, then one row per invited address. */
 .shareInvite {
   display: flex;

@@ -27,6 +27,7 @@ import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
 import { knownSitePage, notePublished, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
+import { setShareLinks } from './ShareDialog.tsx'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
 export type { SidebarFilesKey } from './locales.ts'
@@ -140,6 +141,13 @@ export function apply(ctx: ClientContext): void {
       close: () => { missing.set({ path: undefined }) },
     }),
   }, MissingFileDialog))
+  // The Share dialog offers a public link where the message share plugin is mounted.
+  ctx.inject(['shareLinks'], (scoped) => {
+    scoped.effect(() => {
+      setShareLinks(scoped.shareLinks)
+      return () => { setShareLinks(undefined) }
+    }, 'ui-sidebar-files: public file links')
+  })
   ctx.inject(['sidebarContent', 'remote', 'remote.workspaceFiles', 'remote.session'], (scoped) => {
     const remote = scoped.remote
     // The path the next new Files pill of a session opens: a file to preview or a folder to expand to.

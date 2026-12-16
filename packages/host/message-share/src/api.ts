@@ -18,12 +18,15 @@ import type {
 const linkSchema = z.object({
   shareId: z.string().min(1).transform(value => value as MessageShareId),
   url: z.url(),
+  // An API without file links names no kind; every link it holds shows a message.
+  kind: z.enum(['message', 'file']).default('message'),
   title: z.string(),
   sessionId: z.string().min(1).transform(value => value as SessionId),
   messageId: z.string().min(1).transform(value => value as MessageId),
+  file: z.object({ name: z.string(), mediaType: z.string(), size: z.number() }).optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
-})
+}).transform(({ file, ...link }) => file === undefined ? link : { ...link, file })
 
 const listSchema = z.object({
   items: z.array(linkSchema),
@@ -80,6 +83,24 @@ export class ShareApi {
   }
 
   /**
+   * Publish one file, or refresh the link the file already has.
+   * @param owner - the signed-in account.
+   * @param target - Session the file belongs to, the key the Host gave the file, its name and media type.
+   * @param bytes - the file's content.
+   * @returns the link.
+   */
+  async createFile(
+    owner: string,
+    target: { readonly sessionId: SessionId; readonly key: string; readonly name: string; readonly mediaType: string },
+    bytes: Uint8Array,
+  ): Promise<MessageShareLink> {
+    const query = new URLSearchParams({ sessionId: target.sessionId, key: target.key, name: target.name })
+    const response = await this.send(owner, 'POST', `/api/shares/files?${query.toString()}`, bytes, target.mediaType)
+    if (!response.ok) return await this.refuse(response)
+    return linkSchema.parse(await response.json())
+  }
+
+  /**
    * Read one page of the account's links.
    * @param owner - the signed-in account.
    * @param cursor - the previous page's `nextCursor`.
@@ -109,12 +130,16 @@ export class ShareApi {
   }
 
   /** Send one request with the owner's token, or refuse when the owner is signed out. */
-  private async send(owner: string, method: string, path: string, body: unknown): Promise<Response> {
+  private async send(owner: string, method: string, path: string, body: unknown, mediaType?: string): Promise<Response> {
     const token = await this.options.sessionToken(owner)
     if (token === undefined || token === '') throw new ShareApiError('signed-out')
     const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: 'application/json' }
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(this.options.timeoutMs), redirect: 'error' }
-    if (body !== undefined) {
+    if (body instanceof Uint8Array) {
+      headers['Content-Type'] = mediaType ?? 'application/octet-stream'
+      // A copy backed by its own ArrayBuffer, which is what fetch takes as a body.
+      init.body = new Uint8Array(body)
+    } else if (body !== undefined) {
       headers['Content-Type'] = 'application/json'
       init.body = JSON.stringify(body)
     }

@@ -38,6 +38,7 @@ kind: "package-reference"
 | `maxImageBytes` | `4194304` | 一次分享携带的单张图片上限；更大的图片会被丢弃。不得超过 API 的 `shares.maxImageBytes`。 |
 | `imageMaxPixels` | `2560000` | 图片内容块发送前缩放到的像素预算。 |
 | `imageTargetBytes` | `409600` | 图片内容块发送前压缩趋近的编码大小。 |
+| `maxFileBytes` | `67108864` | 一个文件链接携带的文件上限；更大的文件以 `too-large` 拒绝。不得超过 API 的 `shares.maxFileBytes`。 |
 
 ### Remote 方法
 
@@ -48,6 +49,8 @@ kind: "package-reference"
 | `delete` | `{ shareId }` | `{ removed: true }` |
 | `deleteAll` | 无 | `{ removed }`，删除的链接数 |
 | `preview` | `{ sessionId, messageId }` | `{ mediaType: 'image/png', data }`：链接展开时显示的卡片，base64 编码；API 不存储任何内容 |
+| `createFile` | `{ sessionId, path }` | 指向某个工作区文件副本的链接，带 `kind: 'file'` 和 `file: { name, mediaType, size }` |
+| `previewFile` | `{ sessionId, path }` | 该文件链接展开时显示的卡片，与 `preview` 为消息绘制的相同 |
 
 每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`session-not-found`、`target-not-found`、`too-large`、`share-limit`、`not-found` 或 `unavailable`。
 
@@ -62,6 +65,10 @@ kind: "package-reference"
 ### 快照
 
 目标是消息 id 匹配的追加来源 `assistant/message` 事件；被中断的消息会被拒绝。只发布这条消息，从不发布 `user/message`，因此问题和注入的上下文都不会进入公开页面。它的文本块成为 Markdown，其后是图片块，标题取该 Markdown 的第一行。若活跃 Session 尚未存储该消息，Host 会先刷新它再重新读取日志。
+
+### 文件
+
+`createFile` 以当前用户身份，按 workspace-file 路由的读取规则，通过 `workspaceFiles.locateFile` 和 `fs.readBytes` 读取文件，并以文件名对应的媒体类型把字节作为 `POST /api/shares/files` 的请求体发送。链接的键是文件工作区路径的哈希，因此无论调用方怎样书写路径，再次分享同一个文件都会刷新同一个链接。没有 workspace-files 路由的 Host 应答 `unavailable`。
 
 ### 图片
 

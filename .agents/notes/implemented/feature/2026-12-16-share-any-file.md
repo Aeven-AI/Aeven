@@ -1,4 +1,4 @@
-# Agent Note: Share any file, and invitations from the desktop
+# Agent Note: Share any file by link or invitation, and invitations from the desktop
 
 Status: implemented
 
@@ -16,15 +16,19 @@ Share sat on app pages only, and inviting someone from the desktop app always fa
 
 **Inviting keeps the folder’s copy.** The invitation routes keep a copy of the file’s folder and its site record for the account’s other devices, as opening a page does, so a file whose folder has no page also reaches the web app.
 
-**Any file shares through its folder’s site.** The Files pane shows Share on every file that is on this device, not only on pages. The dialog says “file”, Invite is the outline button and Copy link the primary one. The dialog keeps the invitations it last showed for the file, so opening it again draws them at once, and it draws no spinner while the first read runs.
+**A file shares as a message does.** The Files pane shows Share on every file that is on this device, before Open with, or beside Publish on an app. The dialog is the message share dialog, titled Share file: its card, Create link, which publishes a copy of the file to the Aeven API at `/s/<shareId>` through `messageShare.createFile`, and Manage, the same list of created links. The API's page for a file link plays a video or audio file, shows an image or a PDF, and offers Download; any other type downloads, and nothing it serves runs script on its origin. `ui-message-share` hands the dialog out as the `shareLinks` client service, and the Files pane puts its invitations under the link.
+
+**Invitations stay for people with an Æven account.** Under the link, Invite is the outline button; the dialog keeps the invitations it last showed for the file, so opening it again draws them at once, and draws no spinner while the first read runs.
 
 ## Alternatives considered
 
 - **Sync `shared` in the kept site record.** The mark would need its own change time to settle between devices, and the directory already holds the invitations.
 - **One site per shared file.** Scoping a share to one file would need a site keyed by file as well as folder; a page already needs its whole folder.
+- **A public link through the folder's published site.** Publishing would make every file of the folder public at once; a file link carries one copy.
 
 ## Consequences
 
-- An invited reader can open every file of the shared file’s folder.
+- An invited reader can open every file of the shared file’s folder; a file link shows only its own copy.
+- A file link holds the file as it was when the link was created; creating it again replaces the copy. Files over 64 MiB, the API's `shares.maxFileBytes`, are refused.
 - The web app’s Host asks the Aeven API on every enter, including the owner’s own.
 - The enter route needs an Aeven API that answers `siteOwner`; an older API admits nobody, so the API deploys first.

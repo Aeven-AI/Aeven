@@ -1,20 +1,23 @@
 /**
- * Public links to shared assistant messages.
+ * Public links to shared assistant messages and files.
  *
  * The `messageShare` Remote publishes one finalized assistant message, and the text of the
- * person's message that led to it while the account's `includePrompt` setting is on, to the
- * Aeven API, which serves it at a public URL; lists the
+ * person's message that led to it while the account's `includePrompt` setting is on, or one
+ * file of a conversation's workspace, to the Aeven API, which serves it at a public URL; lists the
  * signed-in account's links; and deletes them. The snapshot is built here from the
  * persisted Session log, never from text a browser sends, and every API call carries the
  * signed-in user's own Aeven access token, so links are filed per account.
  * @module @aeven/host-message-share
  */
 
+import type {} from '@aeven/api-workspace-files'
 import type {} from '@aeven/attachment'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/settings'
 import type {} from '@aeven/workspace'
 import { Buffer } from 'node:buffer'
+import { createHash } from 'node:crypto'
+import mime from 'mime-types'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
@@ -31,6 +34,7 @@ import type {
   MessageShareDeleteRequest,
   MessageShareDeleteValue,
   MessageShareFailureCode,
+  MessageShareFileRequest,
   MessageShareLink,
   MessageShareListRequest,
   MessageShareListValue,
@@ -61,6 +65,17 @@ export interface Config {
   readonly imageMaxPixels: number
   /** Encoded size an image content block is compressed toward before it is sent, in bytes. */
   readonly imageTargetBytes: number
+  /** Largest file one file link carries, in bytes; the Aeven API's `shares.maxFileBytes` must be at least this. */
+  readonly maxFileBytes: number
+}
+
+/** One workspace file read for a file link. */
+interface SharedFile {
+  /** Stable key of the file within its Session: the same file shares under the same link again. */
+  readonly key: string
+  readonly name: string
+  readonly mediaType: string
+  readonly bytes: Uint8Array
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -117,6 +132,7 @@ export class MessageShareService extends TypertRemoteService {
     maxImageBytes: s.natural().min(1).default(4 * 1024 * 1024),
     imageMaxPixels: s.natural().min(1).default(1600 * 1600),
     imageTargetBytes: s.natural().min(1).default(400 * 1024),
+    maxFileBytes: s.natural().min(1).default(64 * 1024 * 1024),
   })
 
   private readonly api: ShareApi
@@ -208,6 +224,39 @@ export class MessageShareService extends TypertRemoteService {
   }
 
   /**
+   * Publish one file of a conversation's workspace, or refresh the snapshot behind the link the file already has.
+   * The file is read as the acting user, under the read rule of the workspace-file route.
+   * @param request - Session and path of the file.
+   * @returns the link, or why it was refused.
+   */
+  @Remote('createFile')
+  async createFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageShareLink>> {
+    const owner = this.owner()
+    if (owner === undefined) return rejected('signed-out')
+    const file = await this.readFile(request, true)
+    if ('ok' in file) return file
+    const target = { sessionId: request.sessionId, key: file.key, name: file.name, mediaType: file.mediaType }
+    return await this.settle(() => this.api.createFile(owner, target, file.bytes))
+  }
+
+  /**
+   * Draw the card a file's link unfurls with, before any link exists; nothing is stored.
+   * @param request - Session and path of the file.
+   * @returns the PNG, or why it was refused.
+   */
+  @Remote('previewFile')
+  async previewFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageSharePreview>> {
+    const owner = this.owner()
+    if (owner === undefined) return rejected('signed-out')
+    const file = await this.readFile(request, false)
+    if ('ok' in file) return file
+    return await this.settle(async () => Object.freeze({
+      mediaType: 'image/png' as const,
+      data: Buffer.from(await this.api.card(owner, { sessionId: request.sessionId, messageId: file.key as MessageId }, file.name)).toString('base64'),
+    }))
+  }
+
+  /**
    * Read one page of the signed-in account's links, newest first.
    * @param request - the previous page's cursor, if any.
    * @returns the page, or why it was refused.
@@ -259,6 +308,46 @@ export class MessageShareService extends TypertRemoteService {
     const target = await this.findTarget(inspection, request.messageId)
     if (target === undefined) return rejected('target-not-found')
     return { owner, inspection, target }
+  }
+
+  /**
+   * Find one file of a Session's workspace as the acting user, and read it when asked.
+   * @param request - Session and path of the file.
+   * @param read - whether to read its bytes; a preview needs only its name and key.
+   * @returns the file, or the refusal when the workspace route is absent, the path holds no file, or it is too large.
+   */
+  private async readFile(request: MessageShareFileRequest, read: boolean): Promise<SharedFile | MessageShareRejected> {
+    const files = this.ctx.get('workspaceFiles')
+    const fs = this.ctx.get('fs')
+    if (files === undefined || fs === undefined) return rejected('unavailable')
+    const signal = AbortSignal.timeout(this.config.timeoutMs)
+    let located: Awaited<ReturnType<typeof files.locateFile>>
+    let keyed: string | undefined
+    try {
+      located = await files.locateFile(request.sessionId, request.path, signal, false)
+      keyed = await files.workspacePath(request.sessionId, request.path, signal)
+    } catch (error) {
+      const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
+      return rejected(code === 'session/not-found' ? 'session-not-found' : 'target-not-found')
+    }
+    if (located?.info.type !== 'file') return rejected('target-not-found')
+    if ((located.info.size ?? 0) > this.config.maxFileBytes) return rejected('too-large')
+    const name = request.path.split('/').filter(part => part !== '').pop() ?? request.path
+    const lookup = mime.lookup(name)
+    let bytes: Uint8Array = new Uint8Array()
+    try {
+      if (read) bytes = await fs.readBytes(located.target, signal, this.config.maxFileBytes)
+    } catch {
+      // The file changed or went away between the stat and the read; the caller shares it again.
+      return rejected('target-not-found')
+    }
+    return {
+      // The workspace names a file one way however the caller spelled its path, so sharing it again refreshes one link.
+      key: `file:${createHash('sha256').update(keyed ?? request.path).digest('hex').slice(0, 40)}`,
+      name,
+      mediaType: lookup === false ? 'application/octet-stream' : lookup,
+      bytes,
+    }
   }
 
   /** The signed-in account acting on this call. */

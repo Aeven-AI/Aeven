@@ -18,10 +18,16 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../api/workspace-files"
+    },
+    {
       "path": "../../attachment/attachment"
     },
     {
       "path": "../../credentials/credentials"
+    },
+    {
+      "path": "../../fs/fs"
     },
     {
       "path": "../../identity/user"

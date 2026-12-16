@@ -19,12 +19,16 @@ export interface MessageShareLink {
   readonly shareId: MessageShareId
   /** Public URL anyone holding it can open. */
   readonly url: string
-  /** Title shown on the public page and in the link list: the opening of the response. */
+  /** What the link shows: one assistant message, or one file of a conversation's workspace. */
+  readonly kind: 'message' | 'file'
+  /** Title shown on the public page and in the link list: the opening of the response, or the file's name. */
   readonly title: string
-  /** Session the shared message belongs to. */
+  /** Session the shared message or file belongs to. */
   readonly sessionId: SessionId
-  /** The shared assistant message. */
+  /** The shared assistant message; for a file link, the key the Host gave the file. */
   readonly messageId: MessageId
+  /** The shared file's name, media type and size in bytes, on a file link. */
+  readonly file?: MessageShareFile
   /** Creation time in Unix epoch milliseconds. */
   readonly createdAt: number
   /** Time the published snapshot was last replaced, in Unix epoch milliseconds. */
@@ -39,7 +43,25 @@ export interface MessageShareCreateRequest {
   readonly messageId: MessageId
 }
 
-/** The card a message's link unfurls with, drawn before the link exists. */
+/** The file a file link shows. */
+export interface MessageShareFile {
+  /** The file's name, as the public page titles it. */
+  readonly name: string
+  /** Media type the public page chooses its viewer by. */
+  readonly mediaType: string
+  /** Size in bytes. */
+  readonly size: number
+}
+
+/** Publish one file of a conversation's workspace, or refresh the link it already has. */
+export interface MessageShareFileRequest {
+  /** Session whose workspace holds the file. */
+  readonly sessionId: SessionId
+  /** Workspace-relative or absolute path of the file. */
+  readonly path: string
+}
+
+/** The card a message's or file's link unfurls with, drawn before the link exists. */
 export interface MessageSharePreview {
   /** Media type of `data`. */
   readonly mediaType: 'image/png'
@@ -83,8 +105,8 @@ export interface MessageShareDeleteAllValue {
  * Why a share operation was refused.
  * - `signed-out`: no Aeven account is signed in, or its session expired.
  * - `session-not-found`: the Session is not persisted or belongs to another account.
- * - `target-not-found`: the message is not a finalized assistant message of the Session.
- * - `too-large`: the response or its images exceed what a share may hold.
+ * - `target-not-found`: the message is not a finalized assistant message of the Session, or the path holds no file.
+ * - `too-large`: the response or its images, or the file, exceed what a share may hold.
  * - `share-limit`: the account holds as many links as it may.
  * - `not-found`: the link does not exist or belongs to another account.
  * - `unavailable`: the Aeven API could not be reached or failed.
