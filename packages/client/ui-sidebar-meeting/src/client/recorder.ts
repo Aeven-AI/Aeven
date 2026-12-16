@@ -69,6 +69,7 @@ export interface RecorderSnapshot {
   readonly segments: readonly Segment[]
   /** Utterances captured and not yet transcribed. */
   readonly pending: number
+  /** The computer's audio: null before recording and on a browser that cannot share it, such as a phone's. */
   readonly system: SystemAudioState | null
   readonly error: RecorderError | null
   /** Where saving the finished recording stands; null before it finishes or without speech. */
@@ -378,8 +379,14 @@ export class MeetingRecorder {
     this.listeners.clear()
   }
 
-  private async openSystemAudio(devices: MediaDevices): Promise<{ stream?: MediaStream; state: SystemAudioState }> {
-    if (typeof devices.getDisplayMedia !== 'function') return { state: 'unavailable' }
+  /**
+   * Ask for the computer's audio.
+   * @param devices - the browser's media devices.
+   * @returns the audio stream and its state; the state is null on a browser that cannot share the computer's audio
+   *   at all, such as a phone's, where the Recorder hears the microphone alone and says nothing about the computer.
+   */
+  private async openSystemAudio(devices: MediaDevices): Promise<{ stream?: MediaStream; state: SystemAudioState | null }> {
+    if (typeof devices.getDisplayMedia !== 'function') return { state: null }
     try {
       // The Desktop shell answers audio-only requests with system loopback and
       // no picker. A browser requires video, so the reader picks the meeting's
