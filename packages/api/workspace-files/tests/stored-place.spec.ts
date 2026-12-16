@@ -2,34 +2,35 @@
  * Where an idle conversation ran is read from its stored log once per stored revision. The Created page's scans ask
  * for the same conversation once per file it names, so each ask that read the whole log held the Host for as long as
  * that took: a changed or erased log is read again, a failed read is not kept, and every ask still checks the caller.
+ * With `placesFile` set, a restarted Host starts with the places it read before.
  */
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import LocalFileSystem from '@aeven/fs-local'
 import { SandboxPolicyService } from '@aeven/sandbox-policy'
 import { SessionId } from '@aeven/session'
 import SessionProjectionRegistry from '@aeven/session-projection'
 import TypertRegistry from '@aeven/typert-registry'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceFiles } from '../src/index.ts'
 
 const dirs: string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 
 const S1 = SessionId('s1')
+/** The folder the conversation ran in on the desktop, which its log records and this Host does not have. */
+const DEVICE_ROOT = '/Users/someone/Projects/site'
 
-/**
- * Mount the workspace service over one idle conversation whose stored log this spec controls.
- * @returns the service, the stored log's state, and how many times its whole log was read.
- */
-async function harness() {
+/** The stored log one spec controls, shared by the Hosts it starts. */
+function storedLog() {
   const workspace = mkdtempSync(join(tmpdir(), 'avn-stored-place-'))
   dirs.push(workspace)
   writeFileSync(join(workspace, 'index.html'), '<main></main>\n')
-  const header = { id: S1, cwd: workspace, owner: 'owner-1' }
-  const log = {
+  return {
+    workspace,
+    placesFile: join(workspace, '.host', 'places.json'),
     /** The stored log's revision, or undefined once it is erased. */
     revision: 'r1' as string | undefined,
     reads: 0,
@@ -38,6 +39,17 @@ async function harness() {
     duringRead: (): void | Promise<void> => {},
     failNextRead: false,
   }
+}
+
+/**
+ * Mount the workspace service over one idle conversation whose stored log this spec controls.
+ * @param log - the stored log; a fresh one when absent.
+ * @param placesFile - whether the Host keeps places in the log's `placesFile`.
+ * @returns the service's file lookup and the stored log's state, with how many times its whole log was read.
+ */
+async function harness(log = storedLog(), placesFile = false) {
+  const { workspace } = log
+  const header = { id: S1, cwd: workspace, owner: 'owner-1' }
   const ctx = new Context()
   await ctx.plugin(LocalFileSystem, { cwd: workspace })
   await ctx.plugin(SessionProjectionRegistry)
@@ -53,7 +65,11 @@ async function harness() {
         throw new Error('log unreadable')
       }
       if (log.revision === undefined) throw Object.assign(new Error('gone'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
-      return { header, projections: { values: {} }, [Symbol.dispose]() {} }
+      return {
+        header,
+        projections: { values: { workingDirectory: { cwd: null, root: null, roots: [DEVICE_ROOT] } } },
+        [Symbol.dispose]() {},
+      }
     },
   })
   ctx.set('sessionPersistence', {
@@ -63,10 +79,23 @@ async function harness() {
     actingUser: () => ({ id: log.caller }),
     mayReach: (state: { owner?: string }) => state.owner === log.caller,
   })
-  await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config({} as Parameters<typeof WorkspaceFiles.Config>[0]))
+  const config = placesFile ? { placesFile: log.placesFile } : {}
+  await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config(config as Parameters<typeof WorkspaceFiles.Config>[0]))
   const files = ctx.get('workspaceFiles') as WorkspaceFiles
   const locate = (path = 'index.html') => files.locateFile(S1, path, new AbortController().signal, false)
   return { locate, log }
+}
+
+/**
+ * Wait until the places file names exactly these Sessions.
+ * @param file - the places file.
+ * @param ids - the Session ids it should hold.
+ */
+async function savedIds(file: string, ids: readonly string[]): Promise<void> {
+  await vi.waitFor(() => {
+    expect(existsSync(file)).toBe(true)
+    expect(Object.keys((JSON.parse(readFileSync(file, 'utf8')) as { places: object }).places)).toEqual(ids)
+  })
 }
 
 describe('the place of an idle conversation', () => {
@@ -123,5 +152,55 @@ describe('the place of an idle conversation', () => {
     log.caller = 'stranger'
     await expect(locate()).rejects.toMatchObject({ code: 'session/not-found' })
     expect(log.reads).toBe(1)
+  })
+})
+
+describe('the places a restarted Host starts with', () => {
+  it('reads no log for a conversation whose stored log is unchanged, and maps its recorded folder as before', async () => {
+    const first = await harness(storedLog(), true)
+    expect(await first.locate(`${DEVICE_ROOT}/index.html`)).toBeDefined()
+    await savedIds(first.log.placesFile, ['s1'])
+    const restarted = await harness(first.log, true)
+    expect(await restarted.locate(`${DEVICE_ROOT}/index.html`)).toBeDefined()
+    expect(restarted.log.reads).toBe(1)
+  })
+
+  it('reads the log again when it changed while the Host was down', async () => {
+    const first = await harness(storedLog(), true)
+    await first.locate()
+    await savedIds(first.log.placesFile, ['s1'])
+    first.log.revision = 'r2'
+    const restarted = await harness(first.log, true)
+    await restarted.locate()
+    expect(restarted.log.reads).toBe(2)
+  })
+
+  it('drops an erased conversation from the file', async () => {
+    const first = await harness(storedLog(), true)
+    await first.locate()
+    await savedIds(first.log.placesFile, ['s1'])
+    first.log.revision = undefined
+    await expect(first.locate()).rejects.toMatchObject({ code: 'session/not-found' })
+    await savedIds(first.log.placesFile, [])
+  })
+
+  it('reads every log again from a file of another directory state version or an entry that does not validate', async () => {
+    const log = storedLog()
+    const keep = (file: object): void => {
+      rmSync(log.placesFile, { force: true })
+      mkdirSync(dirname(log.placesFile), { recursive: true })
+      writeFileSync(log.placesFile, JSON.stringify(file))
+    }
+    const valid = { revision: 'r1', workingDirectory: { cwd: null, root: null, roots: [DEVICE_ROOT] } }
+    // Each Host that reads the log writes the file again; the spec waits for that write before replacing the file.
+    keep({ version: 1, stateVersion: -1, places: { s1: valid } })
+    await (await harness(log, true)).locate()
+    await savedIds(log.placesFile, ['s1'])
+    keep({ version: 1, stateVersion: 3, places: { s1: { revision: 'r1', workingDirectory: { roots: 'not a list' } } } })
+    await (await harness(log, true)).locate()
+    await savedIds(log.placesFile, ['s1'])
+    keep({ version: 1, stateVersion: 3, places: { s1: valid } })
+    await (await harness(log, true)).locate()
+    expect(log.reads).toBe(2)
   })
 })

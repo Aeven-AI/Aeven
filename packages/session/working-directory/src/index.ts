@@ -40,6 +40,7 @@ import { localDirectory, type LocalDirectory, type RecordedDirectory, WorkingDir
 export type * from './types.ts'
 export * from './local.ts'
 export { observedSessionDirectory, sessionDirectory, sessionWorkspaceRoot } from './directory.ts'
+export { workingDirectoryProjectionDefinition } from './projection.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {

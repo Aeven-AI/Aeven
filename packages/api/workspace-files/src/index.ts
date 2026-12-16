@@ -56,13 +56,16 @@ import type { FsError, FsInfo, FsTarget } from '@aeven/fs'
 import type {} from '@aeven/sandbox-policy'
 import type {} from '@aeven/aeven-folder-sync'
 import type { Reachable } from '@aeven/identity-user'
-import { readableEvents, type SessionHeader, type SessionId } from '@aeven/session'
+import { readableEvents, SessionId, type SessionHeader } from '@aeven/session'
 import type {} from '@aeven/session-query'
-import type { SessionPersistenceRevision } from '@aeven/session-persistence'
+import { SessionPersistenceRevision } from '@aeven/session-persistence'
 import type {} from '@aeven/session-projection'
 import type {} from '@aeven/session-turn-outline'
 import type {} from '@aeven/workspace'
-import { observedSessionDirectory, sessionDirectory, sessionWorkspaceRoot, WorkingDirectoryUnavailableError, type WorkingDirectoryProjection } from '@aeven/working-directory'
+import {
+  observedSessionDirectory, sessionDirectory, sessionWorkspaceRoot, WorkingDirectoryUnavailableError, workingDirectoryProjectionDefinition,
+  type WorkingDirectoryProjection,
+} from '@aeven/working-directory'
 import { Remote, RemoteError, TypertRemoteService } from '@aeven/typert-protocol'
 import { brandString } from '@aeven/brand'
 import { createUserMessage } from '@aeven/llm'
@@ -131,6 +134,11 @@ export interface Config {
   readonly maxViewBytes: number
   /** The folder earlier file versions are kept in; empty (the default) keeps none. */
   readonly historyDir: string
+  /**
+   * The file that keeps, across restarts, where each idle conversation's stored log says it ran, by stored revision;
+   * empty (the default) keeps them in memory only.
+   */
+  readonly placesFile: string
   /** Versions kept per file; the oldest go first. */
   readonly historyMaxVersions: number
   /** Inclusive byte cap on one kept version; a larger file keeps none. */
@@ -500,6 +508,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     maxLineChars: z.number().step(1).min(1).default(10_000),
     maxViewBytes: z.number().step(1).min(1).default(16 * 1024 * 1024),
     historyDir: z.string().default(''),
+    placesFile: z.string().default(''),
     historyMaxVersions: z.number().step(1).min(1).default(50),
     historyMaxBytes: z.number().step(1).min(1).default(8 * 1024 * 1024),
     historyCoalesceMs: z.number().step(1).min(0).default(5 * 60_000),
@@ -532,10 +541,23 @@ export class WorkspaceFiles extends TypertRemoteService {
   private readonly keptTokens = new Map<string, string>()
 
   /**
-   * The place each stored Session's log recorded, by Session, with the stored revision it was read at; a Session whose
-   * log is gone or changed is read again. The Created page's scans ask for one Session once per file it names.
+   * The `workingDirectory` each stored Session's log folds to, by Session, with the stored revision it was read at; a
+   * Session whose log is gone or changed is read again. The Created page's scans ask for one Session once per file it
+   * names.
    */
   private readonly storedPlaces = new Map<SessionId, KeptPlace>()
+
+  /** The settled entries of {@link storedPlaces} that `placesFile` holds, so a restarted Host starts with them. */
+  private readonly savedPlaces = new Map<SessionId, SavedPlace>()
+
+  /** The reading of `placesFile`, which every stored place waits for. */
+  private placesLoaded: Promise<void> | undefined
+
+  /** Whether {@link savedPlaces} changed since `placesFile` was last written. */
+  private placesDirty = false
+
+  /** The running write of `placesFile`; one at a time, each writing every change made before it starts. */
+  private placesWriting: Promise<void> | undefined
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'workspaceFiles')
@@ -1902,41 +1924,111 @@ export class WorkspaceFiles extends TypertRemoteService {
   }
 
   /**
-   * A stored Session's header and folded `workingDirectory`, read from its log once per stored revision: a later call
-   * while the log keeps that revision costs a header read, and callers that ask at the same time share one log read.
+   * A stored Session's header and folded `workingDirectory`. The header comes from the stored log's header on every
+   * call; the directory state is read from the whole log once per stored revision and kept, in memory and, when
+   * `placesFile` is set, on disk, so a later call while the log keeps that revision, also after a restart, costs a
+   * header read, and callers that ask at the same time share one log read.
    * @param sessionId - a Session this process holds no live agent for.
    * @returns the header and directory state of the Session's current stored log.
    */
   private async storedPlaceOf(sessionId: SessionId): Promise<StoredPlace> {
+    if (this.config.placesFile !== '') await (this.placesLoaded ??= this.loadPlaces(this.config.placesFile))
     const persistence = this.ctx.get('sessionPersistence')
     const before = await persistence?.snapshot(sessionId).catch(() => {
       // An unreadable header leaves this call to the log read below, which reports the failure if the log has one.
       return undefined
     })
     if (persistence === undefined || before === undefined) {
-      this.storedPlaces.delete(sessionId)
+      this.forgetPlace(sessionId)
       return await this.observeStoredPlace(sessionId)
     }
     const kept = this.storedPlaces.get(sessionId)
-    if (kept?.revision === before.revision) return await kept.read
-    const entry = { revision: before.revision, read: this.observeStoredPlace(sessionId) }
+    if (kept?.revision === before.revision) return { header: before.header, workingDirectory: (await kept.read).workingDirectory }
+    const read = this.observeStoredPlace(sessionId)
+    const entry: KeptPlace = { revision: before.revision, read }
     this.storedPlaces.set(sessionId, entry)
-    const forget = (): void => {
-      if (this.storedPlaces.get(sessionId) === entry) this.storedPlaces.delete(sessionId)
-    }
     try {
-      const place = await entry.read
+      const place = await read
       const after = await persistence.snapshot(sessionId).catch(() => {
         // Without a second header the read cannot be tied to the revision, so the next call reads the log again.
         return undefined
       })
       // A log appended to while it was read may record a later directory than the read saw.
-      if (after?.revision !== before.revision) forget()
+      if (after?.revision !== before.revision) {
+        this.forgetPlace(sessionId, entry)
+      } else if (place.workingDirectory !== undefined && this.storedPlaces.get(sessionId) === entry) {
+        this.savedPlaces.set(sessionId, { revision: before.revision, workingDirectory: place.workingDirectory })
+        this.savePlaces()
+      }
       return place
     } catch (error: unknown) {
-      forget()
+      this.forgetPlace(sessionId, entry)
       throw error
     }
+  }
+
+  /**
+   * Drop a Session's kept place, in memory and from `placesFile`.
+   * @param sessionId - the Session.
+   * @param entry - the entry to drop; another entry kept since stays.
+   */
+  private forgetPlace(sessionId: SessionId, entry?: KeptPlace): void {
+    if (entry !== undefined && this.storedPlaces.get(sessionId) !== entry) return
+    this.storedPlaces.delete(sessionId)
+    if (this.savedPlaces.delete(sessionId)) this.savePlaces()
+  }
+
+  /**
+   * Keep the places `placesFile` holds. A file of another format or `workingDirectory` state version, and any entry
+   * whose directory state does not validate, is left out; the next write replaces the file.
+   * @param file - the file to read.
+   */
+  private async loadPlaces(file: string): Promise<void> {
+    let parsed: { readonly version?: unknown; readonly stateVersion?: unknown; readonly places?: unknown }
+    try {
+      parsed = JSON.parse(await readFile(file, 'utf8')) as typeof parsed
+    } catch {
+      // No file yet, or one this build cannot read: every place is read from its log again.
+      return
+    }
+    if (parsed.version !== PLACES_FILE_VERSION || parsed.stateVersion !== workingDirectoryProjectionDefinition.stateVersion) return
+    if (typeof parsed.places !== 'object' || parsed.places === null) return
+    for (const [id, saved] of Object.entries(parsed.places)) {
+      const { revision, workingDirectory } = (saved ?? {}) as { readonly revision?: unknown; readonly workingDirectory?: unknown }
+      const state = workingDirectoryProjectionDefinition.wire.viewSchema.safeParse(workingDirectory)
+      if (typeof revision !== 'string' || !state.success) continue
+      const sessionId = SessionId(id)
+      const place: SavedPlace = { revision: SessionPersistenceRevision(revision), workingDirectory: state.data }
+      this.savedPlaces.set(sessionId, place)
+      this.storedPlaces.set(sessionId, { revision: place.revision, read: Promise.resolve(place) })
+    }
+  }
+
+  /** Write `placesFile` with every saved place, through a temporary name, after the write already running. */
+  private savePlaces(): void {
+    const file = this.config.placesFile
+    if (file === '') return
+    this.placesDirty = true
+    this.placesWriting ??= (async () => {
+      while (this.placesDirty) {
+        this.placesDirty = false
+        const body = JSON.stringify({
+          version: PLACES_FILE_VERSION,
+          stateVersion: workingDirectoryProjectionDefinition.stateVersion,
+          places: Object.fromEntries(this.savedPlaces),
+        })
+        await mkdir(dirname(file), { recursive: true })
+        const temporary = `${file}.${String(process.pid)}.tmp`
+        await writeFile(temporary, body)
+        await rename(temporary, file)
+      }
+    })().catch((error: unknown) => {
+      // A failed write costs only log reads after a restart; the next kept place writes the file again.
+      this.ctx.logger.warn(`keeping the places of idle conversations failed: ${error instanceof Error ? error.message : String(error)}`)
+    }).finally(() => {
+      this.placesWriting = undefined
+      if (this.placesDirty) this.savePlaces()
+    })
   }
 
   /**
@@ -2087,8 +2179,18 @@ interface SessionPlace {
 /** A stored Session's place as read at one stored revision. */
 interface KeptPlace {
   readonly revision: SessionPersistenceRevision
-  readonly read: Promise<StoredPlace>
+  /** The log read that settles the entry; only its directory state is used. */
+  readonly read: Promise<Pick<StoredPlace, 'workingDirectory'>>
 }
+
+/** A settled place as `placesFile` holds it. */
+interface SavedPlace {
+  readonly revision: SessionPersistenceRevision
+  readonly workingDirectory: WorkingDirectoryProjection
+}
+
+/** Format of `placesFile`; a file of another version is ignored and rewritten. */
+const PLACES_FILE_VERSION = 1
 
 /** What a stored Session's log records about where it ran. */
 interface StoredPlace {
