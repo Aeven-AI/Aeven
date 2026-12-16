@@ -28,6 +28,8 @@ export interface RecordingsModalProps {
   readonly onClose: () => void
   /** Append text to the pane's session composer. */
   readonly addToChat: (text: string) => void
+  /** Called after a recording was deleted. */
+  readonly onRemoved: (id: RecordingId) => void
 }
 
 /** Scroll-edge slack below which a pixel of overflow is not worth a fade. */
@@ -38,7 +40,7 @@ const EDGE_TOLERANCE = 1
  * @param props - dictionary, library, and open state.
  * @returns the modal, or null while closed.
  */
-export function RecordingsModal({ t, library, open, onClose, addToChat }: RecordingsModalProps): ReactNode {
+export function RecordingsModal({ t, library, open, onClose, addToChat, onRemoved }: RecordingsModalProps): ReactNode {
   const [view, setView] = useState<View>({ kind: 'list' })
   useEffect(() => { if (open) setView({ kind: 'list' }) }, [open])
 
@@ -47,7 +49,7 @@ export function RecordingsModal({ t, library, open, onClose, addToChat }: Record
       <Modal open={open} onClose={onClose} title={t('recordings.deleteTitle')} closeLabel={t('recordings.close')}
         description={t('recordings.deleteBody', { title: formatDate(view.recording.startedAt) })}
         footer={<DeleteActions t={t} onCancel={() => { setView({ kind: 'recording', id: view.recording.id }) }}
-          onConfirm={async () => { await library.remove(view.recording.id); setView({ kind: 'list' }) }} />} />
+          onConfirm={async () => { await library.remove(view.recording.id); onRemoved(view.recording.id); setView({ kind: 'list' }) }} />} />
     )
   }
   return (

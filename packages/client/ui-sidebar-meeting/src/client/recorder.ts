@@ -26,7 +26,7 @@
  * detected in it, then decodes everything in that language and decodes again, in it, the utterances
  * transcribed before it settled that came out in another language.
  */
-import type { SpeakerSegment, SpeechCatalog, TranscriptionRequest } from '@aeven/api-speech-to-text/types'
+import type { RecordingId, SpeakerSegment, SpeechCatalog, TranscriptionRequest } from '@aeven/api-speech-to-text/types'
 import type { Transcript } from '@aeven/speech-to-text/types'
 import type { RemoteResult } from '@aeven/typert-protocol'
 import { holdScreenAwake } from '@aeven/client-ui-primitives'
@@ -74,6 +74,8 @@ export interface RecorderSnapshot {
   readonly error: RecorderError | null
   /** Where saving the finished recording stands; null before it finishes or without speech. */
   readonly saved: 'saving' | 'saved' | 'failed' | null
+  /** The saved recording shown in the done view; null until saving succeeded. */
+  readonly recording: RecordingId | null
   /** The finished recording's audio, played in the done view; null before it finishes, without speech or a track. */
   readonly audio: Blob | null
 }
@@ -141,7 +143,7 @@ const SAME_VOICE = 0.75
 const MIN_VOICE_SECONDS = 4
 
 const IDLE: RecorderSnapshot = {
-  phase: 'idle', startedAt: null, stoppedAt: null, segments: [], pending: 0, system: null, error: null, saved: null, audio: null,
+  phase: 'idle', startedAt: null, stoppedAt: null, segments: [], pending: 0, system: null, error: null, saved: null, recording: null, audio: null,
 }
 
 /** Audio containers tried for the saved track, in order; Chromium records WebM with Opus. */
@@ -209,11 +211,12 @@ export class MeetingRecorder {
   /**
    * @param speech - the speech Remote calls.
    * @param diarizer - the speaker diarizer: readiness and requests.
+   * @param persist - saves a finished recording with speech and returns its id.
    */
   constructor(
     private readonly speech: SpeechCalls,
     private readonly diarizer: Pick<MeetingDiarizer, 'ready' | 'diarize'>,
-    private readonly persist: (recording: RecorderSnapshot, audio: Blob | undefined) => Promise<void>,
+    private readonly persist: (recording: RecorderSnapshot, audio: Blob | undefined) => Promise<RecordingId>,
   ) {}
 
   /**
@@ -354,7 +357,7 @@ export class MeetingRecorder {
       this.set({ ...this.state, phase: 'done', segments, saved: speech ? 'saving' : null, audio: speech ? track ?? null : null })
       if (!speech) return
       this.persist(this.state, track).then(
-        () => { if (run === this.generation) this.set({ ...this.state, saved: 'saved' }) },
+        (id) => { if (run === this.generation) this.set({ ...this.state, saved: 'saved', recording: id }) },
         (error: unknown) => { if (run === this.generation) this.set({ ...this.state, saved: 'failed', error: { kind: 'failed', message: messageOf(error) } }) },
       )
     })
@@ -371,6 +374,14 @@ export class MeetingRecorder {
     this.queue = Promise.resolve()
     this.unsettled = []
     this.set(IDLE)
+  }
+
+  /**
+   * Leave the done view when the saved recording it shows was deleted.
+   * @param id - the deleted recording.
+   */
+  forget(id: RecordingId): void {
+    if (this.state.recording === id) this.discard()
   }
 
   /** Release capture on plugin disposal. */
