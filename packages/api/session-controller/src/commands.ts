@@ -1732,19 +1732,39 @@ export class SessionCommandController {
   /**
    * On an always-on Host, take back a conversation whose home is a desktop because its previous model's route runs
    * only there, once the user selects a route this Host serves. A desktop the user chose while the previous route was
-   * also served here keeps the conversation.
+   * also served here keeps the conversation. The desktop writes the conversation, so this Host usually holds no live
+   * Agent for it and reads the previous route from its copy of the log.
    * @param sessionId - the conversation.
    * @param provider - the route being selected.
    */
   private async returnFromModelDesktop(sessionId: SessionId, provider: string): Promise<void> {
     const handoff = this.ctx.get('sessionHandoff')
     const owner = this.ctx.get('identityUsers')?.actingUser()?.id
-    const live = this.ctx.agents.get(sessionId)
-    if (handoff === undefined || owner === undefined || live === undefined || this.applyingForwarded.has(sessionId)) return
-    if (!routeServed(this.ctx, provider) || routeServed(this.ctx, this.agents.selectionFor(live).current.provider)) return
+    if (handoff === undefined || owner === undefined || this.applyingForwarded.has(sessionId)) return
+    if (!routeServed(this.ctx, provider)) return
     const placement = handoff.placementOf(owner, sessionId)
     if (placement?.alwaysOnHere !== true || placement.home === undefined || placement.home.alwaysOn) return
+    const previous = await this.selectedProvider(sessionId)
+    if (previous === undefined || routeServed(this.ctx, previous)) return
     await handoff.moveTo(owner, sessionId, placement.device)
+  }
+
+  /**
+   * The route a conversation's next request uses: the live Agent's selection here, otherwise the last selection or
+   * request this device's copy of its log records.
+   * @param sessionId - the conversation.
+   * @returns the route's provider id, or undefined when the log records neither.
+   */
+  private async selectedProvider(sessionId: SessionId): Promise<string | undefined> {
+    const live = this.ctx.agents.get(sessionId)
+    if (live !== undefined) return this.agents.selectionFor(live).current.provider
+    const { events } = await this.readSessionState(sessionId)
+    for (let index = events.length - 1; index >= 0; index--) {
+      const event = events[index]
+      if (event?.type === 'model/selection') return event.data.provider
+      if (event?.type === 'request/header') return event.data.header.config.provider
+    }
+    return undefined
   }
 
   /**
