@@ -2414,6 +2414,8 @@ export interface Config {
   readonly imageMaxPixels: number
   /** Encoded size an image content block is compressed toward before it is sent, in bytes. */
   readonly imageTargetBytes: number
+  /** Largest file one file link carries, in bytes; the Aeven API's `shares.maxFileBytes` must be at least this. */
+  readonly maxFileBytes: number
 }
 ```
 

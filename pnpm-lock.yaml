@@ -5428,6 +5428,9 @@ importers:
       '@aeven/experimental-browser-overlay':
         specifier: workspace:^
         version: link:../../experimental/browser-overlay
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
       '@aeven/typert-protocol':
         specifier: workspace:^
         version: link:../../typert/protocol

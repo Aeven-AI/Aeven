@@ -76,6 +76,7 @@
     "@aeven/client-ui-sidebar-select": "workspace:^",
     "@aeven/client-ui-slots": "workspace:^",
     "@aeven/experimental-browser-overlay": "workspace:^",
+    "@aeven/session": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@aeven/util-crypto": "workspace:^",
     "@aeven/util-values": "workspace:^",

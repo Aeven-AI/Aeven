@@ -2975,6 +2975,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the PNG, or why it was refused.',
       },
       {
+        signature: '@Remote(\'createFile\') async createFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageShareLink>>',
+        description: 'Publish one file of a conversation\'s workspace, or refresh the snapshot behind the link the file already has. The file is read as the acting user, under the read rule of the workspace-file route.',
+        parameters: [{ name: 'request', description: 'Session and path of the file.' }],
+        returns: 'the link, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'previewFile\') async previewFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageSharePreview>>',
+        description: 'Draw the card a file\'s link unfurls with, before any link exists; nothing is stored.',
+        parameters: [{ name: 'request', description: 'Session and path of the file.' }],
+        returns: 'the PNG, or why it was refused.',
+      },
+      {
         signature: '@Remote(\'list\') async list(request: MessageShareListRequest): Promise<MessageShareResult<MessageShareListValue>>',
         description: 'Read one page of the signed-in account\'s links, newest first.',
         parameters: [{ name: 'request', description: 'the previous page\'s cursor, if any.' }],
@@ -9767,12 +9779,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MessageShareFailureCode = \'signed-out\' | \'session-not-found\' | \'target-not-found\' | \'too-large\' | \'share-limit\' | \'not-found\' | \'unavailable\';',
   },
   {
+    name: 'MessageShareFile',
+    declaration: 'export interface MessageShareFile {\n    readonly name: string;\n    readonly mediaType: string;\n    readonly size: number;\n}',
+  },
+  {
+    name: 'MessageShareFileRequest',
+    declaration: 'export interface MessageShareFileRequest {\n    readonly sessionId: SessionId;\n    readonly path: string;\n}',
+  },
+  {
     name: 'MessageShareId',
     declaration: 'export type MessageShareId = Branded<\'MessageShareId\'>;',
   },
   {
     name: 'MessageShareLink',
-    declaration: 'export interface MessageShareLink {\n    readonly shareId: MessageShareId;\n    readonly url: string;\n    readonly title: string;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+    declaration: 'export interface MessageShareLink {\n    readonly shareId: MessageShareId;\n    readonly url: string;\n    readonly kind: \'message\' | \'file\';\n    readonly title: string;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly file?: MessageShareFile;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
   {
     name: 'MessageShareListRequest',
