@@ -187,7 +187,7 @@ export function apply(ctx: Context): void {
     ctx.slots.inject('settings.general.item', () => ctx.slots.register({
       name: 'settings.general.item',
       id: 'reply-haptics',
-      // After Composer enter (10), before Notifications (20).
+      // After Composer enter (10), before the browser's search engine (30).
       order: 15,
       locale: NS,
       inject: (): ReplyHapticsRowInjected => ({

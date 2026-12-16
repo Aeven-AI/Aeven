@@ -6,6 +6,7 @@
  * @module @aeven/client-ui-message-share/client/slots
  */
 
+import type { SnapshotStore } from '@aeven/client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import type {} from '@aeven/client-ui-conversation/client'
 import type { MessageId } from '@aeven/api-remotes/client'
@@ -23,6 +24,10 @@ export type ShareOutcome<T> =
 
 /** The link verbs one Session's share entries call. */
 export interface MessageShareInjected {
+  hooks: {
+    /** Whether a link also shows the question, bound as useIncludePrompt; the dialog says what becomes public. */
+    includePrompt: SnapshotStore<boolean>
+  }
   /**
    * Publish one assistant message, or refresh the link it already has.
    * @param messageId - the finalized assistant message.

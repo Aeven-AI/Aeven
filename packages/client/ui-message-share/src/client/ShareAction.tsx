@@ -17,7 +17,8 @@ import css from './ShareAction.module.css'
  * @param props - the owner's message identity, the injected link verbs, and the copy.
  * @returns the share button, with the share dialog or the link manager open above the page.
  */
-export function ShareAction({ messageId, share, preview, list, remove, removeAll, t }: MessageShareActionProps) {
+export function ShareAction({ messageId, share, preview, list, remove, removeAll, useIncludePrompt, t }: MessageShareActionProps) {
+  const includePrompt = useIncludePrompt(value => value)
   const [dialog, setDialog] = useState<'share' | 'manage' | null>(null)
   const close = useCallback(() => { setDialog(null) }, [])
 
@@ -39,6 +40,7 @@ export function ShareAction({ messageId, share, preview, list, remove, removeAll
         messageId={messageId}
         preview={preview}
         share={share}
+        includePrompt={includePrompt}
         onClose={close}
         onManage={() => { setDialog('manage') }}
         t={t}

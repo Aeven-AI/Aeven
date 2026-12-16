@@ -22,6 +22,8 @@ export interface ShareDialogProps {
   readonly share: MessageShareInjected['share']
   /** Draws the card the link will unfurl with, for the thumbnail. */
   readonly preview: MessageShareInjected['preview']
+  /** Whether the link also shows the question, which the description then names. */
+  readonly includePrompt: boolean
   readonly onClose: () => void
   readonly onManage: () => void
   readonly t: MessageShareActionProps['t']
@@ -47,7 +49,7 @@ async function deliver(link: MessageShareLink): Promise<boolean> {
  * @param props - the message, its thumbnail copies, the share verb, and the close and manage callbacks.
  * @returns the dialog, or null while closed.
  */
-export function ShareDialog({ open, messageId, preview, share, onClose, onManage, t }: ShareDialogProps) {
+export function ShareDialog({ open, messageId, preview, share, includePrompt, onClose, onManage, t }: ShareDialogProps) {
   const [link, setLink] = useState<MessageShareLink | null>(null)
   const [pending, setPending] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -130,7 +132,7 @@ export function ShareDialog({ open, messageId, preview, share, onClose, onManage
       )}
     >
       <ShareThumb open={open} load={loadPreview} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
-      <p className={css.description}>{t('dialog.description')}</p>
+      <p className={css.description}>{t(includePrompt ? 'dialog.descriptionWithPrompt' : 'dialog.description')}</p>
       {link !== null && (
         <Input
           className={css.linkField ?? ''}

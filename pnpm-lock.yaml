@@ -4353,6 +4353,9 @@ importers:
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
       '@aeven/client-ui-chat':
         specifier: workspace:^
         version: link:../ui-chat
@@ -4368,6 +4371,9 @@ importers:
       '@aeven/client-ui-session':
         specifier: workspace:^
         version: link:../ui-session
+      '@aeven/client-ui-settings':
+        specifier: workspace:^
+        version: link:../ui-settings
       '@aeven/client-ui-slots':
         specifier: workspace:^
         version: link:../ui-slots
@@ -9347,6 +9353,9 @@ importers:
       '@aeven/session-persistence':
         specifier: workspace:^
         version: link:../../session/session-persistence
+      '@aeven/settings':
+        specifier: workspace:^
+        version: link:../../settings/settings
       '@aeven/typert-protocol':
         specifier: workspace:^
         version: link:../../typert/protocol

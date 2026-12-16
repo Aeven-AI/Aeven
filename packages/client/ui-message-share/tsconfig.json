@@ -36,6 +36,12 @@
       "path": "../ui-session"
     },
     {
+      "path": "../ui-settings"
+    },
+    {
+      "path": "../store"
+    },
+    {
       "path": "../ui-conversation"
     },
     {

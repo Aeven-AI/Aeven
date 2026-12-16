@@ -117,3 +117,12 @@ export interface MessageShareRejected {
 
 /** Settled share operation. */
 export type MessageShareResult<T> = MessageShareSuccess<T> | MessageShareRejected
+
+/** Name of the settings namespace holding each account's share preferences. */
+export type MessageShareSettingsNamespace = 'message-share'
+
+/** One account's share preferences. */
+export interface MessageShareSettings {
+  /** Whether a published page also shows the person's message that led to the reply. */
+  includePrompt: boolean
+}

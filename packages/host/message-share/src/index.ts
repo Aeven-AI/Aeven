@@ -1,8 +1,9 @@
 /**
  * Public links to shared assistant messages.
  *
- * The `messageShare` Remote publishes one finalized assistant message, without the prompt
- * that led to it, to the Aeven API, which serves it at a public URL; lists the
+ * The `messageShare` Remote publishes one finalized assistant message, and the text of the
+ * person's message that led to it while the account's `includePrompt` setting is on, to the
+ * Aeven API, which serves it at a public URL; lists the
  * signed-in account's links; and deletes them. The snapshot is built here from the
  * persisted Session log, never from text a browser sends, and every API call carries the
  * signed-in user's own Aeven access token, so links are filed per account.
@@ -11,6 +12,7 @@
 
 import type {} from '@aeven/attachment'
 import type {} from '@aeven/identity-user'
+import type {} from '@aeven/settings'
 import type {} from '@aeven/workspace'
 import { Buffer } from 'node:buffer'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -35,6 +37,8 @@ import type {
   MessageSharePreview,
   MessageShareRejected,
   MessageShareResult,
+  MessageShareSettings,
+  MessageShareSettingsNamespace,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -64,6 +68,13 @@ declare module '@deepseek-ai/cordis' {
     messageShare: MessageShareService
   }
 }
+
+/** Settings namespace of each account's share preferences; Settings › General writes it. */
+export const MESSAGE_SHARE_SETTINGS_NAMESPACE: MessageShareSettingsNamespace = 'message-share'
+
+const MessageShareSettingsSchema: s<MessageShareSettings> = s.object({
+  includePrompt: s.boolean().default(true),
+})
 
 /** Build a frozen refusal. */
 function rejected(code: MessageShareFailureCode): MessageShareRejected {
@@ -120,11 +131,27 @@ export class MessageShareService extends TypertRemoteService {
     super(ctx, 'messageShare')
     this.ref = credentialRef(config.credentialRef)
     this.workspaceMount = mountPath(config.workspaceMount)
+    ctx.inject(['settings'], (settingsCtx) => {
+      settingsCtx.settings.register(MESSAGE_SHARE_SETTINGS_NAMESPACE, MessageShareSettingsSchema, { perAccount: true })
+    })
     this.api = new ShareApi({
       apiUrl: endpoint(config.apiUrl),
       timeoutMs: config.timeoutMs,
       sessionToken: async owner => (await this.ctx.credentials.resolve(this.ref, owner).catch(() => undefined))?.value,
     })
+  }
+
+  /**
+   * Whether the account publishes the question with a reply; on where no settings provider is mounted, as the
+   * setting's default is.
+   * @param owner - the signed-in account.
+   * @returns the account's choice.
+   */
+  private async includesPrompt(owner: string): Promise<boolean> {
+    const settings = this.ctx.get('settings')
+    if (settings === undefined) return true
+    const value = await settings.valueFor(MESSAGE_SHARE_SETTINGS_NAMESPACE, owner) as MessageShareSettings | undefined
+    return value?.includePrompt !== false
   }
 
   /** Nothing to open: links live on the Aeven API. */
@@ -158,7 +185,7 @@ export class MessageShareService extends TypertRemoteService {
       },
       maxImages: this.config.maxImages,
       maxImageBytes: this.config.maxImageBytes,
-    })
+    }, await this.includesPrompt(owner))
     if (snapshot.response.trim() === '') return rejected('target-not-found')
     return await this.settle(() => this.api.create(owner, request, snapshot))
   }

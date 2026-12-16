@@ -101,7 +101,7 @@ describe('ui-settings-general apply', () => {
     expect(sharedMemoryRow!.component).toBe(RecallPreferenceRow)
     expect(sharedMemoryRow!.options).toMatchObject({ id: 'shared-memory', order: 1001 })
     expect(advancedHeading!.component).toBe(AdvancedHeading)
-    expect(advancedHeading!.options).toMatchObject({ id: 'advanced-heading', order: 998 })
+    expect(advancedHeading!.options).toMatchObject({ id: 'advanced-heading', order: 990 })
     expect(developerRow!.component).toBe(DeveloperModeRow)
     expect(developerRow!.options).toMatchObject({ id: 'developer-mode', order: 1002 })
     expect(macExportRow!.component).toBe(MacExportRow)

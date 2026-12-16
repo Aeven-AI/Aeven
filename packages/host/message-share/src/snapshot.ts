@@ -1,8 +1,8 @@
 /**
  * Build the published snapshot of one assistant message from its Session log.
  *
- * The snapshot is the message alone, as Markdown; the prompt that led to it is never
- * published. Images travel beside the Markdown, which names image `n` as
+ * The snapshot is the message as Markdown and, when asked for, the text of the person's
+ * message that led to it; that message's images are never published. Images travel beside the Markdown, which names image `n` as
  * `share-image:n`: an image content block of the message, and a Markdown image whose
  * source is a file inside the Session's working directory or a registered workspace. An
  * `https` or `data:` image stays as written; any other image source is dropped, because
@@ -43,12 +43,16 @@ export interface ShareImage {
 /** What the Aeven API publishes for one message. */
 export interface ShareSnapshot {
   readonly title: string
+  /** Text of the person's message that led to the response; empty when not asked for or absent. */
+  readonly prompt: string
   readonly response: string
   readonly images: readonly ShareImage[]
 }
 
 /** The message a share publishes, as found in the log. */
 export interface ShareTarget {
+  /** Text of the last message a person sent before the shared message; empty when there is none. */
+  readonly prompt: string
   /** Content of the shared assistant message. */
   readonly response: readonly ContentBlock[]
 }
@@ -72,20 +76,39 @@ export interface SnapshotSources {
 }
 
 /**
- * Find the finalized assistant message.
+ * Find the finalized assistant message and the last message a person sent before it.
  * @param events - the Session's complete log.
  * @param messageId - the assistant message to share.
- * @returns the message's content, or undefined when the message is not a finalized
- *   append-origin assistant message of this log.
+ * @returns the message's content and the person's text before it, or undefined when the
+ *   message is not a finalized append-origin assistant message of this log.
  */
 export function findShareTarget(events: readonly SessionEvent[], messageId: MessageId): ShareTarget | undefined {
+  let prompt = ''
   for (const event of events) {
-    if (!isAppendSurfaceEvent(event) || event.type !== 'assistant/message') continue
+    if (!isAppendSurfaceEvent(event)) continue
+    if (event.type === 'user/message') {
+      // Context a plugin injects as a user-role message is not what the person asked.
+      if (event.data.source.kind === 'user') prompt = textOf(event.data.content)
+      continue
+    }
+    if (event.type !== 'assistant/message') continue
     const message = deriveEventMessage(event)
     if (message === null || message.id !== messageId) continue
-    return event.data.interrupted === true ? undefined : { response: message.content }
+    return event.data.interrupted === true ? undefined : { prompt, response: message.content }
   }
   return undefined
+}
+
+/**
+ * The text blocks of a message, joined.
+ * @param content - the message content.
+ * @returns the text, trimmed; empty when it has none.
+ */
+function textOf(content: readonly ContentBlock[]): string {
+  return content
+    .flatMap(block => block.type === 'text' && block.text.trim() !== '' ? [block.text] : [])
+    .join('\n\n')
+    .trim()
 }
 
 /**
@@ -255,10 +278,11 @@ export function responseText(target: ShareTarget): string {
  * Build the snapshot the Aeven API publishes.
  * @param target - the shared message.
  * @param sources - readers and bounds for images.
+ * @param includePrompt - whether the snapshot carries the person's message that led to the response.
  * @returns the snapshot; the response is empty when the message has no text or images.
  */
-export async function buildSnapshot(target: ShareTarget, sources: SnapshotSources): Promise<ShareSnapshot> {
+export async function buildSnapshot(target: ShareTarget, sources: SnapshotSources, includePrompt: boolean): Promise<ShareSnapshot> {
   const images = new ImageCollector(sources)
   const response = await contentMarkdown(target.response, images, sources)
-  return { title: shareTitle(response), response, images: images.images }
+  return { title: shareTitle(response), prompt: includePrompt ? target.prompt : '', response, images: images.images }
 }

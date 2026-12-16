@@ -73,6 +73,7 @@ export class ShareApi {
       sessionId: target.sessionId,
       messageId: target.messageId,
       title: snapshot.title,
+      prompt: snapshot.prompt,
       response: snapshot.response,
       images: snapshot.images.map(image => ({ mediaType: image.mediaType, data: Buffer.from(image.data).toString('base64') })),
     }))

@@ -1794,6 +1794,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-locale LanguageRow id \'language\'',
       'client-ui-conversation EnterBehaviorRow id \'composer-enter\'',
       'client-ui-conversation ReplyHapticsRow id \'reply-haptics\'',
+      'client-ui-message-share IncludePromptRow id \'share-include-prompt\'',
       'client-ui-permission-presets PermissionRow id \'permission\'',
       'client-ui-push NotificationsRow id \'notifications\'',
       'client-ui-settings-general RecallPreferenceRow id \'recall-judge\'',

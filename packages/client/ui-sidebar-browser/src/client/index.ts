@@ -695,7 +695,8 @@ export function apply(ctx: ClientContext): void {
   if (isDesktopShell()) ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'user-chrome',
-    order: 31,
+    // Under the Advanced switch (990), after Notifications (991).
+    order: 992,
     locale: NS,
     inject: (): UserChromeRowInjected => ({
       hooks: { userChrome: userChrome.allowed },
