@@ -5410,6 +5410,9 @@ importers:
       '@aeven/client-ui-layout':
         specifier: workspace:^
         version: link:../ui-layout
+      '@aeven/client-ui-message-share':
+        specifier: workspace:^
+        version: link:../ui-message-share
       '@aeven/client-ui-primitives':
         specifier: workspace:^
         version: link:../ui-primitives
@@ -9328,10 +9331,16 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      mime-types:
+        specifier: ^3.0.2
+        version: 3.0.2
       zod:
         specifier: ^4.4.3
         version: 4.6.7
     devDependencies:
+      '@aeven/api-workspace-files':
+        specifier: workspace:^
+        version: link:../../api/workspace-files
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
@@ -9341,6 +9350,9 @@ importers:
       '@aeven/credentials':
         specifier: workspace:^
         version: link:../../credentials/credentials
+      '@aeven/fs':
+        specifier: workspace:^
+        version: link:../../fs/fs
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
@@ -9365,6 +9377,9 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+      '@types/mime-types':
+        specifier: ^3.0.1
+        version: 3.0.1
 
   packages/host/plugin-inventory:
     dependencies:
