@@ -105,8 +105,6 @@
 .ring[data-ring="middle"] {
   inset: 20px;
   opacity: 0.8;
-  /* A faint halo under the glass Record disc, so its translucent fill has something to lift from. */
-  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 /* The glass Record disc stands on the two lighter rings alone. */
