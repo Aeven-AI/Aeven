@@ -5,6 +5,7 @@ export const zh = {
   'action.share': '分享',
   'dialog.title': '分享消息',
   'dialog.description': '任何拿到链接的人都能查看这条回复。你的名字和对话的其余部分不会公开。再次创建会更新同一个链接。',
+  'dialog.descriptionWithPrompt': '任何拿到链接的人都能查看这条回复以及引出它的问题。你的名字和对话的其余部分不会公开。再次创建会更新同一个链接。',
   'dialog.close': '关闭',
   'dialog.preview': '链接预览',
   'dialog.previewLoading': '正在生成预览…',
@@ -32,6 +33,8 @@ export const zh = {
   'error.share-limit': '你的链接已达上限。请先删除一些。',
   'error.not-found': '这个链接已不存在。',
   'error.unavailable': '暂时无法连接 Aeven，请稍后再试。',
+  'settings.title': '分享时包含问题',
+  'settings.description': '分享的链接也会显示引出这条回复的消息。',
 } satisfies Record<string, string>
 
 /** The share namespace key union. */
@@ -49,6 +52,7 @@ export const en = {
   'action.share': 'Share',
   'dialog.title': 'Share message',
   'dialog.description': 'Anyone with the link can view this response. Your name and the rest of the chat stay private. Creating it again updates the same link.',
+  'dialog.descriptionWithPrompt': 'Anyone with the link can view this response and the question that led to it. Your name and the rest of the chat stay private. Creating it again updates the same link.',
   'dialog.close': 'Close',
   'dialog.preview': 'Link preview',
   'dialog.previewLoading': 'Creating the preview…',
@@ -76,6 +80,8 @@ export const en = {
   'error.share-limit': 'You’ve reached the limit of links. Delete some first.',
   'error.not-found': 'This link no longer exists.',
   'error.unavailable': 'Aeven can’t be reached right now. Try again shortly.',
+  'settings.title': 'Include the question when sharing',
+  'settings.description': 'A shared link also shows the message that led to the reply.',
 } satisfies Record<MessageShareKey, string>
 
 /** Spanish dictionary, checked complete against the zh key set. */
@@ -83,6 +89,7 @@ export const es = {
   'action.share': 'Compartir',
   'dialog.title': 'Compartir mensaje',
   'dialog.description': 'Cualquiera con el enlace puede ver esta respuesta. Tu nombre y el resto del chat siguen siendo privados. Crearlo de nuevo actualiza el mismo enlace.',
+  'dialog.descriptionWithPrompt': 'Cualquiera con el enlace puede ver esta respuesta y la pregunta que la originó. Tu nombre y el resto del chat siguen siendo privados. Crearlo de nuevo actualiza el mismo enlace.',
   'dialog.close': 'Cerrar',
   'dialog.preview': 'Vista previa del enlace',
   'dialog.previewLoading': 'Creando la vista previa…',
@@ -110,4 +117,6 @@ export const es = {
   'error.share-limit': 'Has alcanzado el límite de enlaces. Elimina algunos primero.',
   'error.not-found': 'Este enlace ya no existe.',
   'error.unavailable': 'No se puede conectar con Aeven ahora mismo. Inténtalo de nuevo en un momento.',
+  'settings.title': 'Incluir la pregunta al compartir',
+  'settings.description': 'Un enlace compartido también muestra el mensaje que originó la respuesta.',
 } satisfies Record<MessageShareKey, string>

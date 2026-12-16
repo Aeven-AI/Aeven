@@ -55,12 +55,16 @@
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
+    "@aeven/settings": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@aeven/workspace": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@aeven/attachment": {
+      "optional": true
+    },
+    "@aeven/settings": {
       "optional": true
     },
     "@aeven/workspace": {
@@ -75,6 +79,7 @@
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
+    "@aeven/settings": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@aeven/workspace": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",

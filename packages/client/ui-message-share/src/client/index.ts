@@ -20,7 +20,11 @@ import type {} from '@aeven/client-locale/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-chat/client'
 import type {} from '@aeven/client-ui-session/client'
+// Type-only: pulls the ctx.settingsScope Context merge and the settings.general.item slot.
+import type {} from '@aeven/client-ui-settings/client'
 import { ShareAction } from './ShareAction.tsx'
+import { IncludePromptRow, type IncludePromptRowInjected } from './IncludePromptRow.tsx'
+import { IncludePromptPolicy, MESSAGE_SHARE_SETTINGS_NAMESPACE, type MessageShareSettings } from './include-prompt.ts'
 import type { MessageShareInjected, ShareOutcome } from './slots.ts'
 import { en, es, zh } from './locales.ts'
 
@@ -30,8 +34,8 @@ export type { MessageShareKey } from './locales.ts'
 /** Dictionary namespace owned by this plugin. */
 const NS = 'share'
 
-/** Required services: the slot registry, the Remote namespace, and the copy. */
-export const inject = ['slots', 'remote', 'remote.messageShare', 'locale']
+/** Required services: the slot registry, the Remote namespace, the copy, and the account's settings. */
+export const inject = ['slots', 'remote', 'remote.messageShare', 'locale', 'settingsScope']
 
 /**
  * Fold the carrier result and the Host's business result into one outcome;
@@ -51,6 +55,20 @@ function outcome<T>(carried: RemoteResult<MessageShareResult<T>>): ShareOutcome<
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, es }), 'ui-message-share: dictionaries')
+  const includePrompt = new IncludePromptPolicy(
+    ctx.settingsScope.bind<MessageShareSettings>({ namespace: MESSAGE_SHARE_SETTINGS_NAMESPACE }),
+  )
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'share-include-prompt',
+    // Under the Advanced switch (990), after Notifications (991) and Use your Chrome (992).
+    order: 993,
+    locale: NS,
+    inject: (): IncludePromptRowInjected => ({
+      hooks: { includePrompt: includePrompt.enabled },
+      setIncludePrompt: (enabled) => { includePrompt.setEnabled(enabled) },
+    }),
+  }, IncludePromptRow))
 
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions',
@@ -59,6 +77,7 @@ export function apply(ctx: ClientContext): void {
     order: 30,
     locale: NS,
     inject: (sessionId): MessageShareInjected => ({
+      hooks: { includePrompt: includePrompt.enabled },
       share: async messageId => outcome(await ctx.remote.messageShare.create({ sessionId, messageId })),
       preview: async messageId => outcome(await ctx.remote.messageShare.preview({ sessionId, messageId })),
       list: async cursor => outcome(await ctx.remote.messageShare.list(cursor === undefined ? {} : { cursor })),

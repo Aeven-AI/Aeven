@@ -271,8 +271,8 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'notifications',
-    // After Composer enter (10), before the browser's search engine (30).
-    order: 20,
+    // The first Advanced row, under the Advanced switch (990).
+    order: 991,
     locale: NS,
     inject: (): NotificationsRowInjected => ({
       hooks: { notifications: state },

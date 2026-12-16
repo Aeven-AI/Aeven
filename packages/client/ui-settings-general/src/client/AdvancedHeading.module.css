@@ -1,0 +1,25 @@
+/* The Advanced heading: SettingsGroup's group head and title (24px above, 14/500 primary,
+   the section's 16px heading size), with its switch centred on the title line. */
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.end {
+  display: none;
+}
+
+/* While the switch is off, every row after the marker is hidden. */
+.end:not([data-open]) ~ * {
+  display: none;
+}
