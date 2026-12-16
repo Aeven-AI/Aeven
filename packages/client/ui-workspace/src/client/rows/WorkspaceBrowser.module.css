@@ -207,10 +207,17 @@
   width: 18px;
   height: 18px;
   opacity: 0.1;
+  transition: opacity var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 .sessionOverflowButton:hover .sessionOverflowIcon {
   opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sessionOverflowIcon {
+    transition: none;
+  }
 }
 
 .sessionOverflowLabel {

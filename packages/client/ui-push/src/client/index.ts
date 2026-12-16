@@ -220,7 +220,7 @@ export function apply(ctx: ClientContext): void {
   const setNotifications = (enabled: boolean): void => {
     const change = enabled
       ? turnOn().then((refusal) => {
-        // A refusal the switch cannot explain ends the question; the operating system's refusal shows under the switch.
+        // A refusal the question cannot explain ends it; the operating system's refusal shows in the question.
         if (refusal !== undefined && refusal !== 'blocked') asking.set(false)
         if (refusal === 'brave') state.set({ ...state.getSnapshot(), braveHelp: true })
       })

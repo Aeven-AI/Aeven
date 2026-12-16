@@ -67,6 +67,7 @@
   font-size: 0.875rem;
   line-height: 1.375rem;
   color: var(--dsw-alias-label-primary);
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 /* The value the picker is on, and the rollover treatment: one look, so moving
@@ -138,4 +139,10 @@
   font-size: 0.75rem;
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .row {
+    transition: none;
+  }
 }

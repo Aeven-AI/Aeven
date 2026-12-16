@@ -152,6 +152,7 @@
   line-height: 1.375rem;
   color: var(--dsw-alias-label-primary);
   text-align: left;
+  transition: background-color var(--ds-transition-duration-slow) var(--ds-ease-in-out);
 }
 
 .item:hover:not(:disabled) {
@@ -338,4 +339,10 @@
   /* Above modal overlays, like `.portal`: a row can live inside a dialog. */
   z-index: 1100;
   min-width: 163px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item {
+    transition: none;
+  }
 }

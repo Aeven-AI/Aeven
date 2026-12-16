@@ -1,0 +1,21 @@
+/* The question's two actions, stacked full-width: Enable above Close. One
+   wrapper child keeps the Modal footer a single item, so the column comes
+   from this rule rather than the footer's own three-action stacking. */
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.actions > * {
+  width: 100%;
+}
+
+/* The operating system's refusal, in the descriptions' 12/18 tertiary. */
+.blocked {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--dsw-alias-label-tertiary);
+}

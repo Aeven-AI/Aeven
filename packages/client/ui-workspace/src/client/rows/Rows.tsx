@@ -402,6 +402,8 @@ type SessionMarkState = StateDotState | 'pending'
 interface SessionStatus {
   state: SessionMarkState
   label: string
+  /** A finished Session the reader has not opened since; its ring draws at full strength. */
+  unread?: boolean
 }
 
 /**
@@ -458,7 +460,7 @@ function sessionStatuses(
   if (node.running) return withLiveWork({ state: 'ongoing', label: t('status.running') }, subagents, jobs)
   if (subagents !== undefined) return withLiveWork(subagents, jobs)
   if (jobs !== undefined) return [jobs]
-  if (node.completed) return [{ state: 'done', label: t('status.completed') }]
+  if (node.completed) return [{ state: 'done', label: t('status.completed'), unread: true }]
   return [{ state: 'done', label: t('status.idle') }]
 }
 
@@ -476,17 +478,23 @@ function withLiveWork(
  * Session reads the same in the list as every other in-flight surface; a
  * Session at rest carries an empty ring, or the ring with an arrow when it is
  * the selected Session, at low opacity until the pointer is on the row or the
- * row is the selected Session. A search result at rest turns its ring into the
- * arrow ring while the pointer is on it.
+ * row is the selected Session; an unread Session's ring stays at full strength.
+ * A search result at rest turns its ring into the arrow ring while the pointer
+ * is on it.
  */
-function StatusMark({ state, selected, hoverArrow }: { state: SessionMarkState; selected: boolean; hoverArrow: boolean }) {
+function StatusMark({ state, unread, selected, hoverArrow }: {
+  state: SessionMarkState
+  unread: boolean
+  selected: boolean
+  hoverArrow: boolean
+}) {
   if (state === 'ongoing') return <Spinner className={css.runningMark} />
   if (state === 'done') {
     if (selected) return <IconLucideCircleArrowRight className={css.idleMark} />
-    if (!hoverArrow) return <IconLucideCircle className={css.idleMark} />
+    if (!hoverArrow) return <IconLucideCircle className={clsx(css.idleMark, unread && css.unread)} />
     return (
       <>
-        <IconLucideCircle className={clsx(css.idleMark, css.restRing)} />
+        <IconLucideCircle className={clsx(css.idleMark, unread && css.unread, css.restRing)} />
         <IconLucideCircleArrowRight className={clsx(css.idleMark, css.hoverArrow)} />
       </>
     )
@@ -509,7 +517,7 @@ function SessionStatusDots({ statuses, selected = false, hoverArrow = false }: {
 }) {
   return (
     <>
-      <StatusMark state={statuses[0].state} selected={selected} hoverArrow={hoverArrow} />
+      <StatusMark state={statuses[0].state} unread={statuses[0].unread === true} selected={selected} hoverArrow={hoverArrow} />
       {statuses.map(status => (
         <span className={css.visuallyHidden} key={status.label}>{status.label}</span>
       ))}
