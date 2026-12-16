@@ -1,4 +1,4 @@
-import { memo, useCallback, useState, useSyncExternalStore, type ImgHTMLAttributes } from 'react'
+import { memo, useCallback, useEffect, useState, useSyncExternalStore, type ImgHTMLAttributes } from 'react'
 
 import type { RendererHost } from './components.tsx'
 
@@ -9,14 +9,45 @@ interface ImageProps extends ImgHTMLAttributes<HTMLImageElement> {
   'data-blocked-src'?: string | undefined
 }
 
+/** The first wait before a syncing image loads again; each failed load doubles it. */
+const SYNC_RETRY_MS = 1000
+/** The longest wait between loads of a syncing image. */
+const SYNC_RETRY_MAX_MS = 30_000
+
+/** lucide `circle-question-mark`: the mark of an image that is not there. */
+function MissingMark() {
+  return (
+    <svg className="markdown-image-missing-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+      <path d="M12 17h.01" />
+    </svg>
+  )
+}
+
+/** The shared loading mark, the one a diagram shows while it draws. */
+function SyncingMark() {
+  return (
+    <span className="markdown-image-syncing-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M16 16L19 19M18 12H22M8 8L5 5M16 8L19 5M8 16L5 19M2 12H6M12 2V6M12 18V22" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </span>
+  )
+}
+
 /**
  * Images rendered from markdown, wrapped so a host can style loading and error
  * states around them. The host's `resolveImage` maps the authored source to
- * the URL that loads. A source link safety refused, a source the host cannot
- * resolve, and a URL whose bytes fail to load all show the host's
- * `imageUnavailableLabel` and the authored source, or the alt text alone when
- * the host supplies no label or suppressed the source itself. Its
- * `onImageOpen` makes the image a control that opens it enlarged.
+ * the URL that loads. A source the host reports through `imageSyncing` as still
+ * arriving shows the loading mark in the image's frame until its bytes load,
+ * loading again after each failure at a doubling interval up to 30 s; the mark
+ * fades off the image once it loads. Any other source link safety refused, the
+ * host cannot resolve, or whose URL fails to load shows a question-mark frame
+ * named by the host's `imageUnavailableLabel`, with the authored source as its
+ * tooltip, or the alt text alone when the host supplies no label or suppressed
+ * the source itself. Its `onImageOpen` makes the image a control that opens it
+ * enlarged.
  *
  * A loaded image also reports its own orientation, which is what lets a host
  * lay a row of images out in the shape each one actually has. Until the bytes
@@ -38,13 +69,36 @@ function MarkdownImage(props: ImageProps) {
   const [loaded, setLoaded] = useState(false)
   // The URL whose load failed; a later resolver naming another URL tries again.
   const [failed, setFailed] = useState<string | undefined>(undefined)
+  // Loads of a syncing image so far; a new count mounts a fresh element, which loads the URL again.
+  const [attempt, setAttempt] = useState(0)
+  // The host may have dropped the source on purpose, showing the same image
+  // elsewhere; that is not a failure and must not read as one.
+  const suppressed = src !== undefined && options?.imageVisible?.(src) === false
+  const syncing = !suppressed && blocked === undefined && src !== undefined && options?.imageSyncing?.(src) === true
+  const retrying = syncing && resolved !== undefined && resolved === failed
 
-  if (resolved === undefined || resolved === failed) {
+  useEffect(() => {
+    if (!retrying) return undefined
+    const timer = setTimeout(() => {
+      setFailed(undefined)
+      setAttempt(count => count + 1)
+    }, Math.min(SYNC_RETRY_MS * 2 ** attempt, SYNC_RETRY_MAX_MS))
+    return () => { clearTimeout(timer) }
+  }, [attempt, retrying])
+
+  if (resolved === undefined || (!syncing && resolved === failed)) {
+    if (syncing) {
+      return (
+        <span className="markdown-image-container" data-syncing aria-busy="true" title={src}>
+          <span className="markdown-image">
+            <span className="image-loader"><SyncingMark /></span>
+          </span>
+        </span>
+      )
+    }
+
     const authored = blocked ?? src
     const unavailable = options?.imageUnavailableLabel
-    // The host may have dropped the source on purpose, showing the same image
-    // elsewhere; that is not a failure and must not read as one.
-    const suppressed = src !== undefined && options?.imageVisible?.(src) === false
 
     // Without copy from the host this renderer has no language to speak, so
     // the older alt-only rendering stands rather than inventing English.
@@ -53,10 +107,13 @@ function MarkdownImage(props: ImageProps) {
     }
 
     return (
-      <span className="markdown-image-unavailable" role="note" title={authored}>
-        <span className="markdown-image-unavailable-label">{unavailable}</span>
-        {authored === undefined ? null : <span className="markdown-image-unavailable-source">{authored}</span>}
-        {alt === undefined || alt === '' ? null : <span className="markdown-image-unavailable-alt">{alt}</span>}
+      <span
+        className="markdown-image-unavailable"
+        role="img"
+        aria-label={alt === undefined || alt === '' ? unavailable : `${unavailable}: ${alt}`}
+        title={authored}
+      >
+        <MissingMark />
       </span>
     )
   }
@@ -67,41 +124,50 @@ function MarkdownImage(props: ImageProps) {
     : () => { open({ src: resolved, alt: alt ?? '' }) }
 
   return (
-    <span className="markdown-image-container" data-orientation={orientation} data-loaded={loaded ? true : undefined}>
+    <span
+      className="markdown-image-container"
+      data-orientation={orientation}
+      data-loaded={loaded ? true : undefined}
+      data-syncing={syncing ? true : undefined}
+      aria-busy={syncing && !loaded ? true : undefined}
+    >
       <span className="markdown-image">
         <span className="image-error" />
-        <span className="image-loader" />
+        <span className="image-loader">{syncing ? <SyncingMark /> : null}</span>
         {/*
           Defaults for images a document author does not control: deferred and
           off-thread decoding keep a long answer's images from blocking the
           render, and no referrer is sent, so the page a reader is on is not
           disclosed to whatever host the markdown pointed at.
         */}
-        <img
-          className="image"
-          src={resolved}
-          alt={alt ?? ''}
-          title={title}
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          data-openable={onOpen === undefined ? undefined : true}
-          data-orientation={orientation}
-          role={onOpen === undefined ? undefined : 'button'}
-          tabIndex={onOpen === undefined ? undefined : 0}
-          onClick={onOpen}
-          onLoad={(event) => {
-            const image = event.currentTarget
-            setOrientation(image.naturalHeight > image.naturalWidth ? 'portrait' : 'landscape')
-            setLoaded(true)
-          }}
-          onError={() => { setFailed(resolved) }}
-          onKeyDown={onOpen === undefined ? undefined : (event) => {
-            if (event.key !== 'Enter' && event.key !== ' ') return
-            event.preventDefault()
-            onOpen()
-          }}
-        />
+        {retrying ? null : (
+          <img
+            key={attempt}
+            className="image"
+            src={resolved}
+            alt={alt ?? ''}
+            title={title}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            data-openable={onOpen === undefined ? undefined : true}
+            data-orientation={orientation}
+            role={onOpen === undefined ? undefined : 'button'}
+            tabIndex={onOpen === undefined ? undefined : 0}
+            onClick={onOpen}
+            onLoad={(event) => {
+              const image = event.currentTarget
+              setOrientation(image.naturalHeight > image.naturalWidth ? 'portrait' : 'landscape')
+              setLoaded(true)
+            }}
+            onError={() => { setFailed(resolved) }}
+            onKeyDown={onOpen === undefined ? undefined : (event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              onOpen()
+            }}
+          />
+        )}
       </span>
     </span>
   )

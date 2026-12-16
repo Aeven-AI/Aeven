@@ -277,26 +277,29 @@ class Renderer {
   }
 
   /**
-   * Replace the host's image resolver and the copy it shows when a source does
-   * not resolve. Every rendered image, including those in cached blocks,
+   * Replace the host's image resolver, its test for an image still syncing, and
+   * the copy it shows when a source does not resolve. Every rendered image, including those in cached blocks,
    * re-renders, so a URL the host can only name later (a stored copy that
    * arrives with older history) replaces the one it named first, and copy that
    * follows the reader's language redraws in it; cached output is otherwise
    * untouched.
    * @param resolveImage - the host's current resolver.
    * @param imageUnavailableLabel - the host's current copy for an unresolved source.
+   * @param imageSyncing - the host's current test for an image whose bytes are still arriving.
    */
   setImageOptions(
     resolveImage: RendererOptions['resolveImage'],
     imageUnavailableLabel: RendererOptions['imageUnavailableLabel'],
+    imageSyncing: RendererOptions['imageSyncing'],
   ): void {
     if (
       this.options.resolveImage === resolveImage
       && this.options.imageUnavailableLabel === imageUnavailableLabel
+      && this.options.imageSyncing === imageSyncing
     ) {
       return
     }
-    this.options = { ...this.options, resolveImage, imageUnavailableLabel }
+    this.options = { ...this.options, resolveImage, imageUnavailableLabel, imageSyncing }
     this.imageRevision++
     for (const listener of [...this.imageListeners]) listener()
   }

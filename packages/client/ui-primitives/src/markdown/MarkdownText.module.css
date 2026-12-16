@@ -329,35 +329,102 @@ body[data-ds-dark-theme] .markdown.markdown {
   font-style: italic;
 }
 
-/* A source this app could not turn into a URL. The reader sees that an image
-   stood here and which source failed, instead of a gap that looks deliberate. */
+/* An image that is not there: a source this app could not turn into a URL, or
+   one whose bytes did not load. It keeps the frame an image would take, with a
+   question mark in it; the source it names is the frame's tooltip. In a row of
+   images it fills its tile instead. */
 .markdown :global(.markdown-image-unavailable) {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 8px;
-  max-width: 100%;
-  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: min(100%, 320px);
+  aspect-ratio: 4 / 3;
   border: 1px dashed var(--dsw-alias-border-l2);
   /* The radius of the image frame it stands in for. */
   border-radius: 30px;
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-tertiary);
-  font-size: 0.9em;
 }
 
-.markdown :global(.markdown-image-unavailable-label) {
-  font-style: italic;
+.markdown :global(.markdown-image-grid .markdown-image-unavailable) {
+  width: 100%;
+  height: 100%;
 }
 
-.markdown :global(.markdown-image-unavailable-source),
-.markdown :global(.markdown-image-unavailable-alt) {
-  font-family: var(--ds-font-family-code);
-  overflow-wrap: anywhere;
+.markdown :global(.markdown-image-missing-mark) {
+  width: 24px;
+  height: 24px;
 }
 
-.markdown :global(.markdown-image-unavailable-alt) {
-  color: var(--dsw-alias-label-caption);
+/* An image whose bytes are still syncing holds the same frame, with the app's
+   loading mark spinning on the loading surface; when its bytes arrive the
+   surface fades off the image as a tile's does. */
+.markdown :global(.markdown-image-container[data-syncing] .markdown-image) {
+  position: relative;
+  display: block;
+}
+
+.markdown :global(.markdown-image-container[data-syncing]:not([data-loaded]) .markdown-image) {
+  width: min(100%, 320px);
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 30px;
+}
+
+.markdown :global(.markdown-image-grid .markdown-image-container[data-syncing] .markdown-image) {
+  width: 100%;
+  height: 100%;
+}
+
+.markdown :global(.markdown-image-container[data-syncing] .image-loader) {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--dsw-alias-bg-layer-1);
+  opacity: 1;
+  transition: opacity 240ms ease;
+}
+
+.markdown :global(.markdown-image-container[data-syncing][data-loaded] .image-loader) {
+  opacity: 0;
+}
+
+.markdown :global(.markdown-image-syncing-mark),
+.markdown :global(.markdown-image-syncing-mark svg) {
+  display: block;
+  width: var(--dsw-aeven-loading-mark-size, 18px);
+  height: var(--dsw-aeven-loading-mark-size, 18px);
+}
+
+.markdown :global(.markdown-image-syncing-mark) {
+  color: var(--dsw-aeven-loading-mark-color, var(--dsw-alias-label-primary));
+  animation: image-syncing-spin 900ms linear infinite;
+}
+
+/* A loaded image's mark sits under a faded surface; it stops turning. */
+.markdown :global(.markdown-image-container[data-loaded] .markdown-image-syncing-mark) {
+  animation: none;
+}
+
+@keyframes image-syncing-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .markdown :global(.markdown-image-container[data-syncing] .image-loader) {
+    transition: none;
+  }
+
+  .markdown :global(.markdown-image-syncing-mark) {
+    animation: none;
+  }
 }
 
 /* A run of images the engine grouped: the generated-image lane's own geometry,

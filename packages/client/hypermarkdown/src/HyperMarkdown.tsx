@@ -93,6 +93,13 @@ export interface HyperMarkdownProps {
    */
   imageUnavailableLabel?: string | undefined
   /**
+   * Whether the bytes of an image the host knows of are still arriving, such
+   * as a stored copy another device has not finished syncing. Such an image
+   * shows a loading mark in its frame and loads again until it arrives,
+   * instead of the unavailable state. Absent, no image is syncing.
+   */
+  imageSyncing?: ((src: string) => boolean) | undefined
+  /**
    * Whether the host still shows this image here. `false` means the same
    * artifact appears elsewhere, so its alt text stands and the unavailable
    * state is not used.
@@ -236,13 +243,13 @@ const HyperMarkdown = memo(forwardRef<HyperMarkdownHandle, HyperMarkdownProps>(
     // Late-bound props the engine reads while rendering.
     store.setOptions({ scrollDown, animation, streaming })
 
-    // A new image resolver, or new copy for an unresolved one, re-renders images
+    // A new image resolver, syncing test, or new copy for an unresolved one, re-renders images
     // already on screen; after commit, so that re-render is not scheduled from
     // inside this one.
-    const { resolveImage, imageUnavailableLabel } = props
+    const { resolveImage, imageUnavailableLabel, imageSyncing } = props
     useEffect(
-      () => { store.setImageOptions(resolveImage, imageUnavailableLabel) },
-      [store, resolveImage, imageUnavailableLabel],
+      () => { store.setImageOptions(resolveImage, imageUnavailableLabel, imageSyncing) },
+      [store, resolveImage, imageUnavailableLabel, imageSyncing],
     )
 
     // write() is called from timers and network callbacks, so it reads the

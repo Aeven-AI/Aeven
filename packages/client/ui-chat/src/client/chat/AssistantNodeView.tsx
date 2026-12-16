@@ -1,8 +1,10 @@
 import { memo, useCallback, useMemo } from 'react'
 import type { ChatNodeViewProps, TurnTailOwnerProps } from '../contract/slots.ts'
 import { AssistantMarkdown } from './AssistantMarkdown.tsx'
-import { assistantImageUrl } from './workspace-images.ts'
+import type { ImageAttachmentRef } from '@aeven/attachment'
+import { assistantImageUrl, decodeImageSource } from './workspace-images.ts'
 import type { GeneratedImages } from '../contract/generated-images.ts'
+import type { ReadImages } from '../conversation-nodes/read-images.ts'
 
 /** A file of the Host's content-addressed attachment store (`attachments/v1/objects/<xx>/<sha256>`). */
 const ATTACHMENT_OBJECT_PATH = /\/attachments\/v1\/objects\/[0-9a-f]{2}\/([0-9a-f]{64})$/
@@ -33,14 +35,18 @@ export const AssistantNodeView = memo(function AssistantNodeView({
     cwd,
     ...(read === undefined || storedImageUrl === undefined ? {} : {
       stored: (decoded: string) => {
-        const objectHash = ATTACHMENT_OBJECT_PATH.exec(decoded)?.[1]
-        const stored = read.byPath.get(decoded)
-          ?? (cwd === undefined ? undefined : read.byPath.get(`${cwd.replace(/\/$/, '')}/${decoded}`))
-          ?? (objectHash === undefined ? undefined : read.byAttachment.get(`sha256:${objectHash}`))
+        const stored = storedImage(read, cwd, decoded)
         return stored === undefined ? undefined : storedImageUrl(stored)
       },
     }),
   }), [cwd, read, sessionId, storedImageUrl])
+  // A stored copy exists on the account even while its bytes have not reached this device, and an open Turn may still
+  // store one when it closes; every other source that fails to load is missing.
+  const turnOpen = turn !== undefined && turn.status !== 'closed'
+  const imageSyncing = useCallback(
+    (source: string): boolean => turnOpen || (read !== undefined && storedImage(read, cwd, decodeImageSource(source)) !== undefined),
+    [cwd, read, turnOpen],
+  )
   const blocks = useMemo(() => generated === undefined ? data.blocks
     : data.blocks.filter(block => block.kind !== 'image' || !generated.attachmentIds.has(String(block.attachment.attachmentId))),
   [data.blocks, generated])
@@ -68,6 +74,7 @@ export const AssistantNodeView = memo(function AssistantNodeView({
       blocks={blocks}
       imageVisible={imageVisible}
       imageUrl={imageUrl}
+      imageSyncing={imageSyncing}
       streaming={data.status === 'running'}
       interrupted={data.status === 'interrupted'}
       renderMessageImages={renderMessageImages}
@@ -81,6 +88,21 @@ export const AssistantNodeView = memo(function AssistantNodeView({
     />
   )
 })
+
+/**
+ * The stored copy of an image a reply shows: the copy of the path `read_image` read or the reply showed, absolute or
+ * under the workspace root, or the stored image a path into the Host's attachment store names by its hash.
+ * @param read - the Turn's stored images.
+ * @param cwd - the Session workspace root.
+ * @param decoded - the image source with Markdown escapes decoded.
+ * @returns the stored copy, or undefined when the Turn holds none.
+ */
+function storedImage(read: ReadImages, cwd: string | undefined, decoded: string): ImageAttachmentRef | undefined {
+  const objectHash = ATTACHMENT_OBJECT_PATH.exec(decoded)?.[1]
+  return read.byPath.get(decoded)
+    ?? (cwd === undefined ? undefined : read.byPath.get(`${cwd.replace(/\/$/, '')}/${decoded}`))
+    ?? (objectHash === undefined ? undefined : read.byAttachment.get(`sha256:${objectHash}`))
+}
 
 /** What decides whether a reply's Markdown image stays in the reply. */
 export interface ReplyImageContext {
