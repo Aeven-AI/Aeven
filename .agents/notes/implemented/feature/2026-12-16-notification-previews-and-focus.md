@@ -16,7 +16,13 @@ Chat notifications rarely arrived, and the ones that did said little. [Push noti
 
 **A newer notification alerts again.** The service worker sets `renotify` with the per-chat tag, so a second moment of the same chat replaces the first and still alerts.
 
-## Rejected
+## Alternatives considered
 
 - **Reply actions on the notification.** The owner chose open-only: a click opens the chat on every platform, and an inline reply would work on some platforms only.
 - **Presence by visibility with a shorter expiry.** A visible but unfocused window is not being read; a shorter expiry would not change that.
+
+## Consequences
+
+- Reply and question text now passes through the Aeven API and the push services of Google, Apple and Mozilla; the API relays it and stores none of it.
+- A Host older than this change sends no preview, and the API shows the fixed line as before; an API older than this change ignores the field.
+- A desktop chat left open behind another app now notifies, like any other chat the reader is not looking at.

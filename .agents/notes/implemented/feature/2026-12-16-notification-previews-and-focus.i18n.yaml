@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-16-notification-previews-and-focus.md
-2026-12-16-notification-previews-and-focus.md: df7e80092c4aa9aab8fbd41da530a1b839ab3966
-2026-12-16-notification-previews-and-focus.zh.md: 0de5bfaf06658e4c92d6a7326a36b4674c9e7893
+2026-12-16-notification-previews-and-focus.md: 8a1bb5480e17e0276d032b54aae258cbde4afa98
+2026-12-16-notification-previews-and-focus.zh.md: bb4d06966061a47d8914ca12d4863ca8577e5338

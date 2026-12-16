@@ -4522,6 +4522,8 @@ export interface Config {
   inputGraceMs?: number
   /** Milliseconds one report may take before it is abandoned. */
   requestTimeoutMs?: number
+  /** Most characters of a report's preview, at most the API's 300. */
+  previewChars?: number
 }
 ```
 
