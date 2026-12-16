@@ -479,14 +479,14 @@ describe('MarkdownText', () => {
     // sanitizes before it canonicalizes, and hast-util-sanitize compares the
     // scheme byte for byte — so a valid `HTTPS://` destination is dropped.
     expect(screen.getByText('upper').getAttribute('href')).toBeNull()
-    // A refused image becomes its alt text rather than a broken placeholder, so
-    // the words the author wrote still reach the reader; the one destination
-    // that survives draws a real image instead.
-    expect(screen.getByText('relative diagram')).toBeTruthy()
+    // A refused image becomes the question-mark frame named by its alt text
+    // rather than a broken <img>, so the words the author wrote still reach the
+    // reader; the one destination that survives draws a real image instead.
+    expect(screen.getByRole('img', { name: /relative diagram$/ })).toBeTruthy()
     expect(screen.getByAltText('absolute diagram')).toBeTruthy()
-    expect(screen.getByText('mail diagram')).toBeTruthy()
-    expect(screen.getByText('file diagram')).toBeTruthy()
-    expect(screen.getByText('script diagram')).toBeTruthy()
+    expect(screen.getByRole('img', { name: /mail diagram$/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /file diagram$/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /script diagram$/ })).toBeTruthy()
   })
 
   it('keeps incomplete streaming Markdown renderable', () => {
