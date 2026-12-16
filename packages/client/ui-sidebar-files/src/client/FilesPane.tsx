@@ -2430,6 +2430,9 @@ function FileView({
   // and says when this browser cannot run it. Only the site's own origin, from this frame, is answered.
   // The site's actions show with the rest of the row, before the Host has answered for this page.
   const siteActions = isHtml && !isFilm && (sitePage === 'pending' ? mayServeSites() : sitePage !== null)
+  // Every other file is shared through its folder's site, where the Host serves sites; a file that exists only as its
+  // stored copy has no folder to share.
+  const shareable = isHtml ? siteActions : !isFilm && onDevice !== false && mayServeSites()
   useLayoutEffect(() => {
     if (frame === null || liveSite === null) return undefined
     const controller = new AbortController()
@@ -2827,7 +2830,7 @@ function FileView({
             </button>
           </Tooltip>
         )}
-        {/* Where the Host serves the page from a site of its own, its owner can publish it for everyone. */}
+        {/* Where the Host serves the file's folder as a site of its own, its owner can invite people to it. */}
         {shareOpen && <ShareDialog sessionId={sessionId} path={path} t={t} onClose={() => { setShareOpen(false) }} />}
         {versionsOpen && (
           <AppVersionsDialog
@@ -2856,13 +2859,15 @@ function FileView({
             onClose={() => { setPublishOpen(false) }}
           />
         )}
+        {shareable && (
+          <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
+            <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
+              <IconLucideShare2 />
+            </button>
+          </Tooltip>
+        )}
         {siteActions && (
           <>
-            <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
-              <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
-                <IconLucideShare2 />
-              </button>
-            </Tooltip>
             <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
               <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true); askAgain() }}>
                 {shownPublished ? t('publish.published') : t('publish.publish')}

@@ -197,6 +197,13 @@ export interface Config {
   /** How long an invited reader's credential opens a site, in milliseconds; it bounds how long a withdrawn reader stays in. */
   readonly visitorCredentialTtlMs: number
   /**
+   * Origin of the app an invited reader signs in to, such as `https://chat.aeven.io`: invitation mails and copied
+   * links lead there, and the Aeven API must list it in `sites.linkOrigins`. Absent, it is the origin of the app that
+   * asked, which suits a Host the app reaches at its public address; a desktop Host, which the app reaches on
+   * loopback, sets it.
+   */
+  readonly appUrl?: string
+  /**
    * Names of folders a publish leaves out, such as `node_modules`, apart from the files the site's pages, scripts and
    * stylesheets reference, and what those reference in turn.
    */
@@ -282,6 +289,7 @@ export const Config: z<Config> = z.object({
   databaseTimeoutMs: z.natural().min(1).default(90_000),
   publicOrigin: z.string(),
   visitorCredentialTtlMs: z.natural().min(1).default(60 * 60 * 1000),
+  appUrl: z.string(),
   leftOutFolders: z.array(z.string()).default(['node_modules']),
   uploadConcurrency: z.natural().min(1).default(8),
   devServers: z.boolean().default(false),
@@ -2965,11 +2973,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const owner = ctx.get('identityUsers')?.actingUser()?.id
     if (directory === undefined || owner === undefined) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(asked.path)
+    const { bucket } = await syncSessionSites(asked.sessionId, owner)
+    // The folder's copy and site record go to the account's other devices, so an invited reader opens the file on the
+    // app while this Host is off, as an opened page's do.
+    keepCopy(asked.sessionId, folder, bucket ?? owner)
     const record = await held(await names.of(asked.sessionId, folder, owner))
-    // The app that asks is the one an invited reader signs in to.
-    const app = request.headers.get('origin') ?? new URL(request.url).origin
-    return { record, owner: record.owner ?? owner, page, app }
+    if (bucket !== undefined && pageCopies !== undefined) {
+      detach((async () => {
+        await shareCopies(bucket)
+        await pageCopies.keepSite(bucket, record)
+        await sendCopies(bucket, [`sites/${PageCopies.keyOf(asked.sessionId, folder)}.json`])
+      })())
+    }
+    return { record, owner: record.owner ?? owner, page, app: appOf(request) }
   }
+
+  /** The origin of the app an invited reader signs in to; see {@link Config.appUrl}. */
+  const appOf = (request: Request): string =>
+    config.appUrl ?? request.headers.get('origin') ?? new URL(request.url).origin
 
   /** What an invitation route answers: the list, and the link that leads an invited reader to this page. */
   const invitesOf = (shared: { record: SiteRecord; page: string; app: string }, invites: readonly SiteInvite[]): AppPreviewInvites => ({
@@ -3059,13 +3080,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     fetch: async (request) => {
       const body = await request.json().catch(() => null) as { site?: unknown; to?: unknown } | null
       const reader = ctx.get('identityUsers')?.actingUser()
-      const record = typeof body?.site === 'string' ? names.find(body.site) : undefined
+      const site = typeof body?.site === 'string' ? body.site : undefined
       const path = typeof body?.to === 'string' ? workspacePath(body.to) : undefined
-      // A site nobody is invited to, one the reader is not invited to, and a name never assigned answer alike.
-      if (directory === undefined || reader === undefined || record?.shared === undefined || record.owner === undefined
-        || path === undefined || !await directory.admits(reader.id, record.name)) {
+      // A site nobody is invited to, one the reader is not invited to, and a name never assigned answer alike. The
+      // account directory decides who is invited, so a site adopted from the device its owner invited on opens too.
+      if (directory === undefined || reader === undefined || site === undefined || path === undefined) {
         return answer(404, { error: 'not found' })
       }
+      const admitted = await directory.admits(reader.id, site)
+      if (admitted === undefined) return answer(404, { error: 'not found' })
+      // A site this Host has not read yet comes with its owner's kept copies, which another device of the owner wrote.
+      if (names.find(site) === undefined) await syncSites(admitted.siteOwner)
+      const record = names.find(site)
+      if (record?.owner === undefined) return answer(404, { error: 'not found' })
       const origin = originOf(record.name)
       // The files are read as the owner, who alone may read the workspace; the site opens its folder and nothing above it.
       const pass: Pass = reader.id === record.owner

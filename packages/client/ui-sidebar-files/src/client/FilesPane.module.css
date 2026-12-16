@@ -1220,13 +1220,6 @@
   min-width: 0;
 }
 
-.sharePending {
-  display: flex;
-  justify-content: center;
-  padding: 20px 0 4px;
-  --avn-spinner-size: 16px;
-}
-
 .sharePeople {
   display: flex;
   flex-direction: column;

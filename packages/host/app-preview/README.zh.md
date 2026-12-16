@@ -141,6 +141,8 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 被删除的对话
 
+所有者通过文件所在文件夹的站点分享对话中的任何文件，无论是否为页面。`POST /api/app-preview/invites`、`/invite` 和 `/uninvite` 携带 `{ sessionId, path, email? }`，分别读取、添加和撤回账户目录为该站点列出的人，并以受邀读者打开该文件的链接作答：`<app>/#!site=<name>&to=<path>`，其中 `<app>` 是 `appUrl`，未设置 `appUrl` 时是发出请求的应用的源。桌面 Host 设置 `appUrl`，因为应用通过回环地址访问它，而 Aeven API 拒绝邮寄这样的链接。邀请会像打开页面那样，为账户的其他设备保存该文件夹的副本及其站点记录，因此桌面关闭时，受邀读者也能在 Web 应用上打开该文件。`POST /api/app-preview/enter` 携带 `{ site, to }`，让账户目录准许的读者进入站点；尚未读取站点所有者记录的 Host 会先读取它们。
+
 带有已发布站点的对话不会被删除：插件以这些站点的公开地址应答 `api-session/published-apps`，会话控制器以 `session/delete-unavailable` 拒绝删除，由所有者先取消发布。`POST /api/app-preview/unpublish-session` 携带 `{ sessionId }`，像取消发布路由处理单个站点那样，撤下该对话中调用者拥有的每个站点的已发布副本，并以第一个拒绝作答；拒绝删除的对话框提供这一操作。当 `session-persistence/erased` 宣告某个对话被删除时，它的每个未发布站点随之移除：发起删除的设备移除站点的数据库，并让账户目录放弃该站点，目录随即撤回其邀请并永久保留其名称；每台设备都忘记自己的记录，以及为账户其他设备保留的该文件夹内容。插件以这些站点中没有其他对话为之建站的文件夹应答 `working-directory/erased-folders`，工作目录服务移除其中该对话产出过文件的每个文件夹。因移动或分享聊天而以新 id 被抹除的对话，在每台设备上把其站点交给那个新对话：每个站点保留名称、地址、已发布副本和受邀者（若新对话中该文件夹已有已发布站点，则移动过来的未发布站点被移除），其文件夹保留的副本改用新对话的名称，新对话打开这些预览并显示已发布的应用。经由另一台设备的抹除到达的已发布站点保持公开。
 
 ### 应用数据库
@@ -217,7 +219,7 @@ app: The app's folder: the folder holding its package.json or index.html.
 - 发布之前没有任何机制扫描文件夹，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
 - Host 自己提供已发布文件。前置的静态文件服务器可以为不带凭据头的请求提供 `publishDir/<name>/current`，该计划出于速度要求这样做；这条代理规则尚未编写。
 - 已发布的响应仍携带 `noindex` 和配置的 `frame-ancestors`。
-- 邀请他人访问站点的功能尚未构建。
+- 受邀读者能打开所分享文件所在文件夹中的每个文件，而不只是该文件，因为一个站点提供一个文件夹。
 - 项目的脚本以 Host 的用户身份、使用 Host 的环境运行，因此只有工作区属于该用户的 Host 才启用 `devServers`。服务多个账户的 Host 改为启用 `serveBuilds`，它显示构建结果，但不会随每次编辑重新加载。
 - TanStack Start 应用只有在其构建写出静态 `index.html` 时才能发布，例如 SPA 模式配合 `spa.prerender.outputPath: '/index.html'`；只在服务器端渲染的构建，以及任何没有静态 `index.html` 的构建，都无法发布：公开地址只提供静态文件。
 - 站点名在每个注册表文件内唯一，因此同一地址模式后面的两个 Host 需要共用一个注册表。

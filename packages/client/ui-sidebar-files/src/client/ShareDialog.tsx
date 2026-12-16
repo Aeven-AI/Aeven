@@ -1,13 +1,17 @@
 /**
- * The dialog the file bar's Share button opens: invite people with an Æven account to a page's site by email, see
- * who is invited, withdraw an invitation, and copy the link invited people open it with.
+ * The dialog the file bar's Share button opens: invite people with an Æven account to a file by email, see who is
+ * invited, withdraw an invitation, and copy the link invited people open it with. A file is shared through the site
+ * of its folder, as a page is.
  * @module
  */
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, IconLucideCheck, IconLucideLink, IconLucideTrash, Input, Modal, Spinner, Tooltip, writeClipboard } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import { siteInvites, type InviteRefusal, type SiteInvites } from './app-preview.ts'
 import css from './FilesPane.module.css'
+
+/** The invitations each file's dialog last showed, by conversation and path, so opening it again shows them at once. */
+const lastShown = new Map<string, SiteInvites>()
 
 /**
  * The share dialog of one workspace page.
@@ -23,18 +27,31 @@ export function ShareDialog({ sessionId, path, t, onClose }: {
   t: TranslateNS<'sidebarFiles'>
   onClose: () => void
 }): ReactNode {
-  const [shared, setShared] = useState<SiteInvites | null>(null)
+  const key = `${sessionId}\0${path}`
+  const [shared, setSharedState] = useState<SiteInvites | null>(() => lastShown.get(key) ?? null)
   const [email, setEmail] = useState('')
   const [inviting, setInviting] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
   const [problem, setProblem] = useState<InviteRefusal | null>(null)
   const [copied, setCopied] = useState(false)
+  const [copying, setCopying] = useState(false)
+  // The first read of the invitations, which a Copy link pressed before it answers waits for.
+  const loading = useRef<Promise<SiteInvites | InviteRefusal> | null>(null)
+  const setShared = (answer: SiteInvites): void => {
+    lastShown.set(key, answer)
+    setSharedState(answer)
+  }
   useEffect(() => {
     let live = true
-    void siteInvites('invites', sessionId, path).then((answer) => {
+    const read = siteInvites('invites', sessionId, path)
+    loading.current = read
+    void read.then((answer) => {
       if (!live) return
       if (typeof answer === 'string') setProblem(answer)
-      else setShared(answer)
+      else {
+        lastShown.set(`${sessionId}\0${path}`, answer)
+        setSharedState(answer)
+      }
     })
     return () => { live = false }
   }, [path, sessionId])
@@ -58,6 +75,22 @@ export function ShareDialog({ sessionId, path, t, onClose }: {
     setShared(answer)
     setEmail('')
   }
+  /** Copy the link invited people open the file with, once the Host has named it. */
+  const copyLink = async (): Promise<void> => {
+    if (copying) return
+    let link = shared?.link
+    if (link === undefined) {
+      setCopying(true)
+      const answer = await (loading.current ?? siteInvites('invites', sessionId, path))
+      setCopying(false)
+      if (typeof answer === 'string') {
+        setProblem(answer)
+        return
+      }
+      link = answer.link
+    }
+    setCopied(await writeClipboard(link))
+  }
   const uninvite = async (address: string): Promise<void> => {
     if (removing !== null) return
     setRemoving(address)
@@ -78,10 +111,11 @@ export function ShareDialog({ sessionId, path, t, onClose }: {
       width="440px"
       footer={(
         <Button
-          variant="outline"
+          variant="primary"
           className={css.publishAction}
           icon={copied ? <IconLucideCheck /> : <IconLucideLink />}
-          onClick={() => { if (shared !== null) void writeClipboard(shared.link).then(setCopied) }}
+          busy={copying}
+          onClick={() => { void copyLink() }}
         >
           {copied ? t('publish.copied') : t('share.copyLink')}
         </Button>
@@ -104,12 +138,11 @@ export function ShareDialog({ sessionId, path, t, onClose }: {
           spellCheck={false}
           onChange={(event) => { setEmail(event.target.value); setProblem(null) }}
         />
-        <Button type="submit" variant="primary" className={css.publishAction} busy={inviting}>
+        <Button type="submit" variant="outline" className={css.publishAction} busy={inviting}>
           {t('share.invite')}
         </Button>
       </form>
       {problem !== null && <p className={css.publishProblem} role="alert">{t(`share.error.${problem}`)}</p>}
-      {shared === null && problem === null && <div className={css.sharePending}><Spinner /></div>}
       {shared !== null && shared.invites.length > 0 && (
         <ul className={css.sharePeople}>
           {shared.invites.map(invite => (

@@ -507,11 +507,13 @@ async function post(host: Awaited<ReturnType<typeof mount>>, route: string, fiel
 
 /**
  * The Aeven API's account directory on a loopback port this spec owns: it holds the files it was sent, answers a
- * publish at `https://desk-live.sites.test/`, and records every call.
+ * publish at `https://desk-live.sites.test/`, keeps the invitations it was sent and admits `owner-a` and every invited
+ * reader to any site as `owner-a`'s, and records every call.
  */
-async function siteApi(): Promise<{ url: string; calls: string[]; held: Set<string> }> {
+async function siteApi(): Promise<{ url: string; calls: string[]; held: Set<string>; invited: Array<{ email: string; url: string }> }> {
   const calls: string[] = []
   const held = new Set<string>()
+  const invited: Array<{ email: string; url: string }> = []
   const server = createServer((req, res) => {
     const chunks: Buffer[] = []
     req.on('data', (chunk: Buffer) => { chunks.push(chunk) })
@@ -530,6 +532,11 @@ async function siteApi(): Promise<{ url: string; calls: string[]; held: Set<stri
         json({})
       } else if (req.method === 'POST' && path.endsWith('/publish')) {
         json({ url: 'https://desk-live.sites.test/', at: 50 })
+      } else if (req.method === 'POST' && path.endsWith('/invites')) {
+        invited.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as { email: string; url: string })
+        json({ invites: invited.map(({ email }) => ({ email, member: true })) })
+      } else if (req.method === 'GET' && path.startsWith('/api/sites/access/')) {
+        json({ allowed: true, owner: false, siteOwner: 'owner-a' })
       } else {
         json({})
       }
@@ -537,7 +544,7 @@ async function siteApi(): Promise<{ url: string; calls: string[]; held: Set<stri
   })
   servers.push(server)
   await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
-  return { url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`, calls, held }
+  return { url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`, calls, held, invited }
 }
 
 /** Ask a Host for the source of a page's folder, as the Files pane's Download source does. */
@@ -1096,6 +1103,43 @@ describe('kept page copies', () => {
   const cloudOf = (copiesDir: string, apiUrl: string): ReturnType<typeof mount> => mount({
     config: { copiesDir, apiUrl },
     services: { identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) } },
+  })
+
+  it('lets a reader invited to a file on the desktop open it from the cloud through the app, with the desktop off', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const credentials = { resolve: async () => ({ value: 'token-a' }) }
+    const fileSync = { share: async () => {}, scan: async () => {} }
+    const desktop = await mount({
+      config: { copiesDir, keepCopies: true, apiUrl: api.url, appUrl: 'https://chat.test' },
+      services: { identityUsers: identity(OWNER), credentials, fileSync },
+    })
+    await files(desktop.workspace, { 'notes/report.pdf': '%PDF-1.7 report' })
+
+    // The desktop Host is reached on loopback, so the invitation leads to the app's public address instead.
+    const invited = await post(desktop, '/api/app-preview/invite', { path: 'notes/report.pdf', email: 'friend@example.test' })
+    expect(invited.status).toBe(200)
+    const { link } = await invited.json() as { link: string }
+    expect(link).toMatch(/^https:\/\/chat\.test\/#!site=[a-z0-9-]+&to=%2Freport\.pdf$/)
+    expect(api.invited).toEqual([{ email: 'friend@example.test', url: expect.stringMatching(/^https:\/\/chat\.test\//) as unknown }])
+    await vi.waitFor(async () => {
+      expect(await readdir(join(copiesDir, OWNER.id, 'pages'))).toHaveLength(1)
+      expect(await readdir(join(copiesDir, OWNER.id, 'sites'))).toHaveLength(1)
+    })
+
+    // The cloud has never read the owner's sites; the invited reader is the first to ask for this one.
+    const cloud = await mount({ config: { copiesDir, apiUrl: api.url }, services: { identityUsers: identity({ id: 'friend' }), credentials } })
+    const site = /#!site=([a-z0-9-]+)&/.exec(link)?.[1] as string
+    const entered = await post(cloud, '/api/app-preview/enter', { site, to: '/report.pdf' })
+    expect(entered.status).toBe(200)
+    const { url, grant } = await entered.json() as { url: string; grant: string }
+    const port = await listen(cloud.host())
+    const hostname = new URL(url).host.replace(/:\d+$/, '')
+    const exchanged = await call(port, hostname, GRANT_PATH, { method: 'POST', body: JSON.stringify({ grant }) })
+    const credential = (JSON.parse(exchanged.body) as { credential: string }).credential
+    const file = await call(port, hostname, '/report.pdf', { headers: { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'document' } })
+    expect(file.status).toBe(200)
+    expect(file.body).toBe('%PDF-1.7 report')
   })
 
   it('unpublishes the site the desktop published, on a Host that holds none of its files', async () => {

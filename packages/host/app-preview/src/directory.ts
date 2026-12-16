@@ -220,11 +220,14 @@ export class SiteDirectory {
    * Whether an account may open a site: its owner, or an account whose verified address the owner invited.
    * @param account - the signed-in reader.
    * @param name - the site's name.
-   * @returns true only when the directory says so; a directory that cannot be asked admits nobody.
+   * @returns the account that holds the site when the directory admits the reader, else undefined; a directory that
+   * cannot be asked admits nobody.
    */
-  async admits(account: string, name: string): Promise<boolean> {
+  async admits(account: string, name: string): Promise<{ readonly siteOwner: string } | undefined> {
     const answer = await this.call(account, 'GET', `/api/sites/access/${encodeURIComponent(name)}`)
-    return typeof answer !== 'string' && answer?.allowed === true
+    return typeof answer === 'string' || answer?.allowed !== true || typeof answer.siteOwner !== 'string'
+      ? undefined
+      : { siteOwner: answer.siteOwner }
   }
 
   /** Send one request with the account's token; a byte body goes as it is, anything else as JSON. */
