@@ -5,7 +5,7 @@
  * rendered or as source.
  *
  * Kept in memory per session and surface, so switching sessions or pills and
- * back finds the explorer where it was; a reload starts it at the root. The
+ * back finds the explorer where it was; closing the pill or a reload starts it at the root. The
  * HTML view is the reader's own preference: a surface starts with the view
  * chosen last on this browser, rendered when none was chosen.
  */
@@ -172,6 +172,15 @@ export function recall(sessionId: string, surfaceId: string): ExplorerMemory {
  */
 export function remember(sessionId: string, surfaceId: string, memory: ExplorerMemory): void {
   memories.set(keyOf(sessionId, surfaceId), memory)
+}
+
+/**
+ * Drop a closed surface's state, so a Files pill opened later under the same id starts fresh.
+ * @param sessionId - the session the surface belonged to.
+ * @param surfaceId - the closed surface's pill id.
+ */
+export function forget(sessionId: string, surfaceId: string): void {
+  memories.delete(keyOf(sessionId, surfaceId))
 }
 
 /**
