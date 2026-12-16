@@ -13,12 +13,12 @@
  */
 import type { ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, IconLucideCheck, IconLucideCopy, IconLucideMic, IconLucideX, Spinner, TextShimmer, Tooltip } from '@aeven/client-ui-primitives'
+import { AudioPlayer, Button, IconLucideCheck, IconLucideCopy, IconLucideMic, IconLucideX, Spinner, TextShimmer, Tooltip } from '@aeven/client-ui-primitives'
 import type { DiarizationState, SpeechCatalog } from '@aeven/api-speech-to-text/types'
 import type { SpeechPreparationState, SpeechProviderId } from '@aeven/speech-to-text/types'
 import type { ObservableSnapshot } from '@aeven/client-store'
 import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/client'
-import { formatDuration, groupTurns, speakerLabel, transcriptText, type MeetingTranslate, type TranscriptLine } from './format.ts'
+import { formatDate, formatDuration, groupTurns, speakerLabel, transcriptText, type MeetingTranslate, type TranscriptLine } from './format.ts'
 import { List, MessageSquarePlus, StopSquare } from './icons.tsx'
 import type { RecordingLibrary } from './library.ts'
 import type { MeetingRecorder, RecorderError, RecorderSnapshot, Speaker } from './recorder.ts'
@@ -149,6 +149,7 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
               {state.system !== null && state.system !== 'on' && (
                 <p className={css.notice}>{t(state.system === 'denied' ? 'source.systemDenied' : 'source.systemUnavailable')}</p>
               )}
+              {state.phase === 'done' && state.audio !== null && <FinishedAudio t={t} audio={state.audio} startedAt={state.startedAt ?? Date.now()} />}
             </header>
 
             <Transcript t={t} state={state} />
@@ -177,7 +178,7 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
                 </footer>
               )
               : <DoneActions t={t} state={state} transcript={transcript} onAdd={(text) => { addToChat(sessionId, text) }}
-                onNew={() => { recorder.discard() }} />}
+                onNew={() => { recorder.discard() }} onLibrary={() => { setLibraryOpen(true) }} />}
           </>
         )}
       <RecordingsModal t={t} library={library} open={libraryOpen} onClose={() => { setLibraryOpen(false) }}
@@ -355,15 +356,34 @@ function Transcript({ t, state }: { t: MeetingTranslate; state: RecorderSnapshot
 }
 
 /**
- * Actions under a finished (or finishing) transcript, as round icon buttons: copy, a new recording,
- * and add to chat.
+ * The finished recording's audio under the Recordings window's player, from the track this device just recorded.
  */
-function DoneActions({ t, state, transcript, onAdd, onNew }: {
+function FinishedAudio({ t, audio, startedAt }: { t: MeetingTranslate; audio: Blob; startedAt: number }): ReactNode {
+  const [url, setUrl] = useState<string | null>(null)
+  useEffect(() => {
+    const created = URL.createObjectURL(audio)
+    setUrl(created)
+    return () => { URL.revokeObjectURL(created) }
+  }, [audio])
+  const labels = { play: t('audio.play'), pause: t('audio.pause'), mute: t('audio.mute'), unmute: t('audio.unmute'), seek: t('audio.seek') }
+  return (
+    <div className={css.player}>
+      <AudioPlayer src={url} label={formatDate(startedAt)} labels={labels} />
+    </div>
+  )
+}
+
+/**
+ * Actions under a finished (or finishing) transcript, as round icon buttons: copy, a new recording, the saved
+ * recordings, and add to chat.
+ */
+function DoneActions({ t, state, transcript, onAdd, onNew, onLibrary }: {
   t: MeetingTranslate
   state: RecorderSnapshot
   transcript: () => string
   onAdd: (text: string) => void
   onNew: () => void
+  onLibrary: () => void
 }): ReactNode {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
@@ -383,6 +403,11 @@ function DoneActions({ t, state, transcript, onAdd, onNew }: {
       <Tooltip label={t('newRecording')} side="top">
         <button type="button" className={css.iconButton} aria-label={t('newRecording')} onClick={onNew}>
           <IconLucideMic />
+        </button>
+      </Tooltip>
+      <Tooltip label={t('recordings.open')} side="top">
+        <button type="button" className={css.iconButton} aria-label={t('recordings.open')} onClick={onLibrary}>
+          <List />
         </button>
       </Tooltip>
       <Tooltip label={t('addToChat')} side="top">
