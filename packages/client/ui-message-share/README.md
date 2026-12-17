@@ -40,7 +40,7 @@ A refused share, a failed page load in the link manager, and a failed delete eac
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The package registers the `share` entry (order 30) of `conversation.chat.assistant-actions`. Its injected face binds the Session id into six verbs over `ctx.remote.messageShare` and folds a carrier failure into the `unavailable` code. The thumbnail of a link that exists is the card the Aeven API stored for it, at the link's `card` URL; otherwise, and when that image fails to load, it is the preview card the `preview` verb asks the API to draw when the dialog opens, the same image the link stores; a #f2f2f2 sheet with the black loading mark holds its 3:2 place and fades out once the image has loaded, and a refused preview leaves the thumbnail out. The link manager pages with the API cursor and loads the next page when a sentinel below the last row enters the list's scroll area.
+The package registers the `share` entry (order 30) of `conversation.chat.assistant-actions`. Its injected face binds the Session id into six verbs over `ctx.remote.messageShare`, folding a carrier failure into the `unavailable` code, and a `drawn` verb that reads the cards drawn in this page. The thumbnail of a link that exists is the card the Aeven API stored for it, at the link's `card` URL; otherwise, and when that image fails to load, it is the preview card the `preview` verb asks the API to draw when the dialog opens, the same image the link stores. The plugin keeps the last 16 drawn cards, by message or by file, for as long as the page is open: the dialog reopened on one shows its card at once, draws it again, and swaps the image only when the new card differs; the API keeps drawn cards too, so drawing the same card again and creating its link do not redraw it. A #f2f2f2 sheet with the black loading mark holds the thumbnail's 3:2 place, with 20px corners, and fades out once the image has loaded; a refused preview leaves the thumbnail out unless an earlier card is showing. The link manager pages with the API cursor and loads the next page when a sentinel below the last row enters the list's scroll area.
 
 | File | Role |
 | --- | --- |
@@ -50,6 +50,7 @@ The package registers the `share` entry (order 30) of `conversation.chat.assista
 | [`src/client/FileShare.tsx`](src/client/FileShare.tsx) | A workspace file's share dialog and the `shareLinks` service it is handed out by |
 | [`src/client/ManageLinksDialog.tsx`](src/client/ManageLinksDialog.tsx) | Link manager with paging, per-link delete, and delete-all confirmation |
 | [`src/client/ShareThumb.tsx`](src/client/ShareThumb.tsx) | Loads and shows the preview card |
+| [`src/client/drawn-cards.ts`](src/client/drawn-cards.ts) | The cards drawn in this page, for reopening the dialog |
 | [`src/client/locales.ts`](src/client/locales.ts) | `share` dictionaries |
 
 </details>

@@ -39,6 +39,12 @@ export interface MessageShareInjected {
    */
   preview: (messageId: MessageId) => Promise<ShareOutcome<MessageSharePreview>>
   /**
+   * The card last drawn for the message in this page, shown while it is drawn again.
+   * @param messageId - the finalized assistant message.
+   * @returns the card, or undefined when none was drawn yet.
+   */
+  drawn: (messageId: MessageId) => MessageSharePreview | undefined
+  /**
    * Find the link the message already has; null when it has none.
    * @param messageId - the finalized assistant message.
    */

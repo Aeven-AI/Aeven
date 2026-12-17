@@ -1,8 +1,9 @@
 /**
  * The share dialog's thumbnail: the card the link unfurls with in chat apps. A
  * link that exists shows the card the Aeven API stored for it; otherwise the API
- * draws the card before the link exists. A grey sheet with the loading mark holds
- * its place and fades out once the card has loaded.
+ * draws the card before the link exists. A card drawn earlier in the page shows at
+ * once and gives way to the one drawn now only when they differ. A grey sheet with
+ * the loading mark holds its place and fades out once the card has loaded.
  * @module @aeven/client-ui-message-share/client/ShareThumb
  */
 
@@ -23,6 +24,8 @@ export interface ShareThumbProps {
   readonly card: string | null | undefined
   /** Draws the card. */
   readonly load: () => Promise<ShareOutcome<MessageSharePreview>>
+  /** The card last drawn in this page; undefined when none was. */
+  readonly lastDrawn: () => MessageSharePreview | undefined
   /** Accessible name of the card. */
   readonly label: string
   /** Accessible name of the loading state. */
@@ -30,11 +33,21 @@ export interface ShareThumbProps {
 }
 
 /**
+ * A drawn card as an image source.
+ * @param card - the PNG.
+ * @returns its data URL.
+ */
+function dataUrl(card: MessageSharePreview): string {
+  return `data:${card.mediaType};base64,${card.data}`
+}
+
+/**
  * The card thumbnail with its loading sheet.
- * @param props - whether the dialog is open, the stored card, the card loader, and the accessible names.
+ * @param props - whether the dialog is open, the stored card, the card loader, the last drawn card, and the accessible
+ * names.
  * @returns the thumbnail, or null when the card cannot be shown.
  */
-export function ShareThumb({ open, card, load, label, loadingLabel }: ShareThumbProps) {
+export function ShareThumb({ open, card, load, lastDrawn, label, loadingLabel }: ShareThumbProps) {
   const [source, setSource] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [ready, setReady] = useState(false)
@@ -43,10 +56,13 @@ export function ShareThumb({ open, card, load, label, loadingLabel }: ShareThumb
   // The loader is read when the card is drawn, so a new function identity on a re-render draws nothing again.
   const loadRef = useRef(load)
   loadRef.current = load
+  const lastDrawnRef = useRef(lastDrawn)
+  lastDrawnRef.current = lastDrawn
 
   useEffect(() => {
     if (!open) return
-    setSource(null)
+    const last = lastDrawnRef.current()
+    setSource(last === undefined ? null : dataUrl(last))
     setFailed(false)
     setReady(false)
     setDrawn(false)
@@ -59,11 +75,13 @@ export function ShareThumb({ open, card, load, label, loadingLabel }: ShareThumb
       return
     }
     let current = true
-    setSource(null)
+    // A card drawn earlier stays up while this one is drawn; an equal data URL leaves the image as it is.
+    const last = lastDrawnRef.current()
+    setSource(last === undefined ? null : dataUrl(last))
     void loadRef.current().then((result) => {
       if (!current) return
-      if (result.ok) setSource(`data:${result.value.mediaType};base64,${result.value.data}`)
-      else setFailed(true)
+      if (result.ok) setSource(dataUrl(result.value))
+      else if (last === undefined) setFailed(true)
     })
     return () => { current = false }
   }, [open, card, drawn])

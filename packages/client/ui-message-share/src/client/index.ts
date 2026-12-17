@@ -9,7 +9,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@aeven/api-remotes/client'
-import type { MessageShareResult } from '@aeven/host-message-share/types'
+import type { MessageSharePreview, MessageShareResult } from '@aeven/host-message-share/types'
 // Type-only: pulls the generated Remote API and ctx.remote merge through the Client assembly boundary.
 import type {} from '@aeven/api-remotes/client'
 // Type-only: pulls the ui-conversation SlotMap merge (the assistant-actions entry).
@@ -27,6 +27,7 @@ import { fileShareDialog, type ShareLinks } from './FileShare.tsx'
 import { IncludePromptRow, type IncludePromptRowInjected } from './IncludePromptRow.tsx'
 import { IncludePromptPolicy, MESSAGE_SHARE_SETTINGS_NAMESPACE, type MessageShareSettings } from './include-prompt.ts'
 import type { MessageShareInjected, ShareOutcome } from './slots.ts'
+import { DrawnCards } from './drawn-cards.ts'
 import { en, es, zh } from './locales.ts'
 
 export type { MessageShareActionProps, MessageShareInjected, ShareOutcome } from './slots.ts'
@@ -42,6 +43,9 @@ export type { MessageShareKey } from './locales.ts'
 
 /** Dictionary namespace owned by this plugin. */
 const NS = 'share'
+
+/** Preview cards kept for reopening the share dialog: each is a 1200×800 PNG of a few hundred kilobytes. */
+const DRAWN_CARDS_KEPT = 16
 
 /** Required services: the slot registry, the Remote namespace, the copy, and the account's settings. */
 export const inject = ['slots', 'remote', 'remote.messageShare', 'locale', 'settingsScope']
@@ -82,10 +86,21 @@ export function apply(ctx: ClientContext): void {
   const list: MessageShareInjected['list'] = async cursor => outcome(await ctx.remote.messageShare.list(cursor === undefined ? {} : { cursor }))
   const remove: MessageShareInjected['remove'] = async shareId => outcome(await ctx.remote.messageShare.delete({ shareId }))
   const removeAll: MessageShareInjected['removeAll'] = async () => outcome(await ctx.remote.messageShare.deleteAll())
+  const drawnCards = new DrawnCards(DRAWN_CARDS_KEPT)
+  const kept = (key: string, card: ShareOutcome<MessageSharePreview>): ShareOutcome<MessageSharePreview> => {
+    if (card.ok) drawnCards.keep(key, card.value)
+    return card
+  }
+  const fileKey = (sessionId: string, path: string, copy: string | undefined): string => JSON.stringify(['file', sessionId, path, copy ?? null])
+  const messageKey = (sessionId: string, messageId: string): string => JSON.stringify(['message', sessionId, messageId])
   ctx.provide('shareLinks', {
     FileShareDialog: fileShareDialog((sessionId, path, copy) => ({
       share: async () => outcome(await ctx.remote.messageShare.createFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
-      preview: async () => outcome(await ctx.remote.messageShare.previewFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
+      preview: async () => kept(
+        fileKey(sessionId, path, copy),
+        outcome(await ctx.remote.messageShare.previewFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
+      ),
+      drawn: () => drawnCards.last(fileKey(sessionId, path, copy)),
       existing: async () => {
         const file = { sessionId, path, ...copy === undefined ? {} : { copy } }
         const found = outcome(await ctx.remote.messageShare.fileLinks({ files: [file] }))
@@ -107,7 +122,11 @@ export function apply(ctx: ClientContext): void {
     inject: (sessionId): MessageShareInjected => ({
       hooks: { includePrompt: includePrompt.enabled },
       share: async messageId => outcome(await ctx.remote.messageShare.create({ sessionId, messageId })),
-      preview: async messageId => outcome(await ctx.remote.messageShare.preview({ sessionId, messageId })),
+      preview: async messageId => kept(
+        messageKey(sessionId, messageId),
+        outcome(await ctx.remote.messageShare.preview({ sessionId, messageId })),
+      ),
+      drawn: messageId => drawnCards.last(messageKey(sessionId, messageId)),
       existing: async (messageId) => {
         const found = outcome(await ctx.remote.messageShare.messageLink({ sessionId, messageId }))
         return found.ok ? { ok: true, value: found.value.link } : found

@@ -40,7 +40,7 @@ kind: "package-reference"
 <details>
 <summary>实现内部细节 — 点击展开</summary>
 
-本包注册 `conversation.chat.assistant-actions` 的 `share` 条目（order 30）。其注入面把 Session id 绑定进基于 `ctx.remote.messageShare` 的六个动词，并把载体失败折叠为 `unavailable` 代码。已有链接的缩略图是 Aeven API 为它存储的卡片，位于链接的 `card` URL；否则，以及该图片加载失败时，缩略图是打开对话框时 `preview` 动词请 API 绘制的预览卡片，与链接存储的图片相同；加载期间由 #f2f2f2 底和黑色加载标记占住 3:2 的位置，图片加载完成后淡出；预览被拒绝时不显示缩略图。链接管理器用 API 游标分页，当最后一行下方的哨兵进入列表滚动区域时加载下一页。
+本包注册 `conversation.chat.assistant-actions` 的 `share` 条目（order 30）。其注入面把 Session id 绑定进基于 `ctx.remote.messageShare` 的六个动词，把载体失败折叠为 `unavailable` 代码，另有读取本页已绘制卡片的 `drawn` 动词。已有链接的缩略图是 Aeven API 为它存储的卡片，位于链接的 `card` URL；否则，以及该图片加载失败时，缩略图是打开对话框时 `preview` 动词请 API 绘制的预览卡片，与链接存储的图片相同。页面打开期间，插件按消息或文件保留最近绘制的 16 张卡片：对话框再次打开时立即显示该卡片，同时重新绘制，仅当新卡片不同时才替换图片；API 也保留已绘制的卡片，因此再次绘制同一卡片和创建其链接都不会重画。加载期间由 #f2f2f2 底和黑色加载标记占住缩略图 3:2、圆角 20px 的位置，图片加载完成后淡出；预览被拒绝时不显示缩略图，除非正在显示先前的卡片。链接管理器用 API 游标分页，当最后一行下方的哨兵进入列表滚动区域时加载下一页。
 
 | 文件 | 作用 |
 | --- | --- |
@@ -50,6 +50,7 @@ kind: "package-reference"
 | [`src/client/FileShare.tsx`](src/client/FileShare.tsx) | 工作区文件的分享对话框，以及提供它的 `shareLinks` 服务 |
 | [`src/client/ManageLinksDialog.tsx`](src/client/ManageLinksDialog.tsx) | 带分页、单个删除和全部删除确认的链接管理器 |
 | [`src/client/ShareThumb.tsx`](src/client/ShareThumb.tsx) | 加载并显示预览卡片 |
+| [`src/client/drawn-cards.ts`](src/client/drawn-cards.ts) | 本页已绘制的卡片，供再次打开对话框时使用 |
 | [`src/client/locales.ts`](src/client/locales.ts) | `share` 词典 |
 
 </details>
