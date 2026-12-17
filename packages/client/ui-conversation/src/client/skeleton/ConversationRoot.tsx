@@ -466,9 +466,11 @@ export function ConversationRoot({
 
   // Every page shares this one scroller, so a start page (Bots, Inspiration) or a new chat's empty start screen
   // would open at whatever offset the previous page left. Each one opens at its top instead; a chat's transcript
-  // places itself.
+  // places itself. Addresses that share one page, such as `/inspiration` and a card popup over it, keep its offset; a
+  // pattern key, such as `/bots/:id`, shows another record at each address, so there the address tells pages apart.
   const scrollRef = useRef<HTMLDivElement | null>(null)
-  const topPage = startPage ? `start:${startAddress ?? ''}` : centered ? `hero:${sessionId ?? ''}` : undefined
+  const shownStart = openStart?.key.includes('/:') === true ? startAddress : openStart?.key
+  const topPage = startPage ? `start:${shownStart ?? ''}` : centered ? `hero:${sessionId ?? ''}` : undefined
   useLayoutEffect(() => {
     if (topPage !== undefined && scrollRef.current !== null) scrollRef.current.scrollTop = 0
   }, [topPage])
