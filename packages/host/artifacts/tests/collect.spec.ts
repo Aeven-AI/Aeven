@@ -346,6 +346,25 @@ describe('apps a Session scaffolded', () => {
     expect(candidates(target, '/work')).toEqual(['/work/tiny-counter/index.html'])
   })
 
+  it('names the app\'s own page when the Session showed the page its build wrote', async () => {
+    const target = await session('shown-build')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'aeven-new-app --phone water-tap' })
+    runTool(target, 1, 'sidebar_files', { action: 'open', path: 'water-tap/dist/index.html' })
+
+    expect(candidates(target, '/work')).toEqual(['/work/water-tap/index.html'])
+  })
+
+  it('lists the page a build reported in a Session without a working directory, also when the built page was shown', async () => {
+    const target = await session('web-phone-app')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'aeven-new-app --phone water-tap' })
+    runTool(target, 1, 'bash', { command: 'cd water-tap && aeven-build' }, { meta: { producedFiles: [{ path: 'water-tap/index.html', created: false }] } })
+    runTool(target, 1, 'sidebar_files', { action: 'open', path: 'water-tap/dist/index.html' })
+
+    expect(collect(target).map(item => item.path)).toEqual(['water-tap/index.html'])
+  })
+
   it('names no shown index.html when no command started a project', async () => {
     const target = await session('shown-only')
     target.append('turn/start', { turn: 1 })

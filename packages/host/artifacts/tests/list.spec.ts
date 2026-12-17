@@ -7,7 +7,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createToolResultMessage, ToolCallId } from '@aeven/llm'
@@ -368,6 +368,21 @@ describe('apps a Session scaffolded', () => {
     expect(items.map(item => item.path)).toEqual([page])
     expect(items[0]).toMatchObject({ kind: 'page', version: 'v1:1', published: false })
     expect(items[0]?.missing).toBeUndefined()
+  })
+
+  it('lists an app with no page file that a Session without a working directory names relative to its own folder', async () => {
+    const { page } = await project(1000)
+    const root = join(page, '..', '..')
+    const stored = await made('web', 1000, ['shop/index.html'])
+    const { ctx, list, kept } = await mount([stored], new Set([join(root, 'shop', 'package.json')]), new Set(), undefined, {}, new Set(), new Set([page]))
+    const files = ctx.get('fs') as unknown as { resolve: (path: string) => Promise<{ displayPath: string }> }
+    files.resolve = async path => ({ displayPath: isAbsolute(path) ? path : join(root, path) })
+
+    const items = (await list()).items
+    expect(items.map(item => item.path)).toEqual(['shop/index.html'])
+    expect(items[0]).toMatchObject({ kind: 'page', version: 'v1:1' })
+    expect(items[0]?.missing).toBeUndefined()
+    expect(kept.map(([, path]) => path).sort()).toEqual([page, 'shop/index.html'].sort())
   })
 
   it('leaves out a page whose project was on disk before the Session began', async () => {

@@ -444,10 +444,12 @@ export function apply(ctx: Context, config: Config): void {
     if (located === undefined || located.info.type !== 'file') {
       // An app with no page file of its own, such as a TanStack Start project: its folder's address is the page, and
       // its `package.json` stands for the file whose version the picture follows.
-      if (located !== undefined || kind !== 'page' || !isAbsolute(path) || basename(path) !== 'index.html') return undefined
-      const app = await ctx.get('appProjects')?.projectAt(path)
-      const manifest = app === undefined ? undefined : await locate(join(dirname(path), 'package.json')).catch(() => undefined)
-      if (app === undefined || manifest === undefined || !await onDisk(manifest.target)) return undefined
+      if (located !== undefined || kind !== 'page' || basename(path) !== 'index.html') return undefined
+      const manifest = await locate(join(dirname(path), 'package.json')).catch(() => undefined)
+      if (manifest === undefined || !await onDisk(manifest.target)) return undefined
+      // A Session with no working directory names the page relative to its own folder, where the manifest was found.
+      const app = await ctx.get('appProjects')?.projectAt(isAbsolute(path) ? path : join(dirname(manifest.target.displayPath), 'index.html'))
+      if (app === undefined) return undefined
       const built = app.built
       const editedAt = Math.max((await stat(manifest.target.displayPath)).mtimeMs, edited ?? 0)
       const project = { app, editedAt, changedAt: Math.max(editedAt, built?.mtimeMs ?? 0) }
