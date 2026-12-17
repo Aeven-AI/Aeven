@@ -838,9 +838,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'keptPage(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<KeptPage | undefined>',
-        description: 'Find a page in the copy another device of the caller\'s account kept of its folder, for a page this Host does not hold, such as one made in a folder of the desktop that file sync does not carry.',
+        description: 'Find a page that has no file at its own path on this Host: in the copy another device of the caller\'s account kept of its folder, such as one made in a folder of the desktop that file sync does not carry, or, for an app with no page file, such as a phone app, in its build.',
         parameters: [{ name: 'sessionId', description: 'the conversation the page belongs to.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'account', description: 'the caller\'s account.' }, { name: 'signal', description: 'aborts the lookup.' }],
-        returns: 'the page\'s size and a reader of its bytes, or undefined when no copy the caller may read holds it.',
+        returns: 'the page\'s size and a reader of its bytes, or undefined when neither a copy the caller may read nor a project held here has it.',
       },
     ],
   },

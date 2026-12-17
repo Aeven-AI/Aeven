@@ -176,7 +176,9 @@ export async function signIn(): Promise<AevenUser | null> {
   const address = `${SIGN_IN_URL}?${query.toString()}`
   if (Platform.OS === 'web') {
     sessionStorage.setItem(PENDING_KEY, JSON.stringify(pending))
-    location.assign(address)
+    // The published app draws its phone on a computer around a frame of itself; Æven's page opens in no frame.
+    const page = window.name === 'aeven-phone' ? window.parent : window
+    page.location.assign(address)
     return null
   }
   const answer = await WebBrowser.openAuthSessionAsync(address, redirectUri)

@@ -208,6 +208,26 @@ self.addEventListener('fetch', (event) => {
 `
 }
 
+/** The statements that tell the frame's owner the document is parsed; they read `KEY`, the message channel. */
+export const READY_PART = `  const ready =() => { parent.postMessage({ [KEY]: 'ready', path: location.pathname }, '*'); };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', ready, { once: true });
+  else ready();
+`
+
+/** The statements that give a phone app the room its frame says the phone takes; they read `KEY`, the message channel. */
+export const PHONE_PART = `  // A phone app's frame draws an island and a home bar over the page and says how much room they take. A browser has
+  // no way to set its safe-area environment values, so the element that react-native-safe-area-context measures them
+  // by gets that room as its padding; it reports the change itself.
+  const phone = new CSSStyleSheet();
+  addEventListener('message', (event) => {
+    const data = event.data;
+    if (event.source !== parent || data === null || typeof data !== 'object' || data[KEY] !== 'insets') return;
+    const room = ['top', 'right', 'bottom', 'left'].map((edge) => Number(data[edge]) + 'px').join(' ');
+    phone.replaceSync('div[style*="safe-area-inset-top"] { padding: ' + room + ' !important; }');
+    if (!document.adoptedStyleSheets.includes(phone)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, phone];
+  });
+`
+
 /**
  * The script every served page runs before its own. It clears the entry document's attempt count and a grant
  * fragment left in the address. In the app's frame it also hides the page's horizontal scrollbar, tells the app
@@ -232,21 +252,7 @@ export function pageScript(): string {
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(':where(body) { overflow-x: hidden; }');
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  const ready =() => { parent.postMessage({ [KEY]: 'ready', path: location.pathname }, '*'); };
-  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', ready, { once: true });
-  else ready();
-  // A phone app's frame draws an island and a home bar over the page and says how much room they take. A browser has
-  // no way to set its safe-area environment values, so the element that react-native-safe-area-context measures them
-  // by gets that room as its padding; it reports the change itself.
-  const phone = new CSSStyleSheet();
-  addEventListener('message', (event) => {
-    const data = event.data;
-    if (event.source !== parent || data === null || typeof data !== 'object' || data[KEY] !== 'insets') return;
-    const room = ['top', 'right', 'bottom', 'left'].map((edge) => Number(data[edge]) + 'px').join(' ');
-    phone.replaceSync('div[style*="safe-area-inset-top"] { padding: ' + room + ' !important; }');
-    if (!document.adoptedStyleSheets.includes(phone)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, phone];
-  });
-  // An app that changes its address without loading a document says so, so the app's path pill follows it.
+${READY_PART}${PHONE_PART}  // An app that changes its address without loading a document says so, so the app's path pill follows it.
   const route = () => { parent.postMessage({ [KEY]: 'route', path: location.pathname }, '*'); };
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];

@@ -47,6 +47,11 @@ export interface KnownSitePage {
    * is a new build, which the preview loads.
    */
   readonly builds?: readonly string[]
+  /**
+   * For an app with no page file, such as a phone app, that the Host holds: its folder and its built page, as absolute
+   * Host paths, which other applications open in place of the page.
+   */
+  readonly held?: { readonly folder: string; readonly page?: string }
 }
 
 /** A page of a preview site the reader may open, as the Host answers for it. */
@@ -76,6 +81,7 @@ function knownPageOf(value: unknown): KnownSitePage | undefined {
     || typeof page.name !== 'string' || typeof page.hostSuffix !== 'string' || typeof page.address !== 'string') return undefined
   const published = publishedOf(page.published)
   const phone = page.phone as { devices?: unknown } | null | undefined
+  const held = page.held as { folder?: unknown; page?: unknown } | null | undefined
   const builds = Array.isArray(page.builds) ? page.builds.filter((build): build is string => typeof build === 'string') : []
   return {
     origin: page.origin, url: page.url, name: page.name, hostSuffix: page.hostSuffix, address: page.address,
@@ -83,6 +89,7 @@ function knownPageOf(value: unknown): KnownSitePage | undefined {
     app: page.app === true,
     ...phone === null || typeof phone !== 'object' ? {} : { phone: { devices: phone.devices === true } },
     ...builds.length === 0 ? {} : { builds },
+    ...typeof held?.folder === 'string' ? { held: { folder: held.folder, ...typeof held.page === 'string' ? { page: held.page } : {} } } : {},
     ...published === undefined ? {} : { published },
   }
 }

@@ -2437,9 +2437,12 @@ function FileView({
   // and says when this browser cannot run it. Only the site's own origin, from this frame, is answered.
   // The site's actions show with the rest of the row, before the Host has answered for this page.
   const siteActions = isHtml && !isFilm && (sitePage === 'pending' ? mayServeSites() : sitePage !== null)
-  // Any file on this device shares as a public link where the message share plugin runs; a file that exists only as its
-  // stored copy has nothing here to read.
-  const shareable = shareLinks !== undefined && !isFilm && onDevice !== false
+  // Any file on this device shares as a public link where the message share plugin runs, and any page the Host serves,
+  // which may have no file here: a phone app's is its build. A file that exists only as its stored copy has nothing
+  // here to read.
+  const shareable = shareLinks !== undefined && !isFilm && (onDevice !== false || liveSite !== null)
+  // An app with no page file opens elsewhere as its built page, and the file manager shows its folder.
+  const held = onDevice === false ? liveSite?.held : undefined
   const shareButton = (
     <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
       <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
@@ -2820,12 +2823,13 @@ function FileView({
         {/* An app's Share sits beside Publish; any other file's comes first. */}
         {shareable && !siteActions && shareButton}
         {/* One split button from the first render: it waits with its spinner until the Host has said where the file opens. */}
-        {(!nativeKnown || (canOpenNative && onDevice !== false)) && (
+        {(!nativeKnown || (canOpenNative && (onDevice !== false || held !== undefined))) && (
           <OpenWithButton
-            path={nativePath}
+            path={held === undefined ? nativePath : held.page ?? held.folder}
             remote={remote}
             t={t}
-            ready={nativeKnown && onDevice === true}
+            ready={nativeKnown && (onDevice === true || held !== undefined)}
+            {...held === undefined ? {} : { folder: held.folder }}
             {...liveSite === null ? {} : { site: { sessionId, path } }}
           />
         )}

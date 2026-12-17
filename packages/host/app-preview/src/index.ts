@@ -78,6 +78,7 @@ import {
   CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, WORKER_PATH,
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
+import { withPhonePage } from './phone-page.ts'
 
 export { CHANNEL } from './pages.ts'
 export type { DevProject, DevServerLoan } from './dev-server.ts'
@@ -159,22 +160,24 @@ export interface AppProjects {
    */
   shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>
   /**
-   * Find a page in the copy another device of the caller's account kept of its folder, for a page this Host does not
-   * hold, such as one made in a folder of the desktop that file sync does not carry.
+   * Find a page that has no file at its own path on this Host: in the copy another device of the caller's account kept
+   * of its folder, such as one made in a folder of the desktop that file sync does not carry, or, for an app with no
+   * page file, such as a phone app, in its build.
    * @param sessionId - the conversation the page belongs to.
    * @param path - the page's path, relative to the workspace or absolute.
    * @param account - the caller's account.
    * @param signal - aborts the lookup.
-   * @returns the page's size and a reader of its bytes, or undefined when no copy the caller may read holds it.
+   * @returns the page's size and a reader of its bytes, or undefined when neither a copy the caller may read nor a
+   * project held here has it.
    */
   keptPage(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<KeptPage | undefined>
 }
 
-/** A page as a kept copy of its folder holds it. */
+/** A page with no file at its own path, as a kept copy of its folder or its project's build holds it. */
 export interface KeptPage {
-  /** Size in bytes. */
+  /** Size in bytes; 0 for a project held here that has yet to be built. */
   readonly size: number
-  /** Reads the bytes; it throws while they have yet to arrive on this Host. */
+  /** Reads the bytes; it throws while they have yet to arrive on this Host, or while the project is not built. */
   readonly read: () => Promise<Uint8Array>
 }
 
@@ -398,6 +401,11 @@ export interface AppPreviewOpened {
    * is a new build, which the preview loads.
    */
   readonly builds?: readonly string[]
+  /**
+   * For an app with no page file, such as a phone app, that this Host holds: its folder and its built page, as absolute
+   * paths, which the app opens in other applications in place of the page.
+   */
+  readonly held?: { readonly folder: string; readonly page?: string }
 }
 
 /** What the invitation routes answer: who is invited, and the link that lets an invited reader in. */
@@ -1030,7 +1038,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const named = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
       if (named === undefined) return undefined
       const { folder, page } = placeOf(await keyedPath(sessionId, named, signal))
-      const file = (await keptListing(sessionId, folder, account))?.get(page)
+      // An app with no page file is shared as the page its build wrote, which a share link builds before it reads this.
+      if (page === 'index.html' && await projectIn(sessionId, folder, signal) !== undefined) {
+        const built = async (): Promise<Awaited<ReturnType<typeof locate>>> => {
+          for (const output of BUILD_OUTPUTS) {
+            const index = await locate(sessionId, within(folder, `${output}/index.html`), signal, false).catch(() => undefined)
+            if (index?.info.type === 'file') return index
+          }
+          return undefined
+        }
+        return {
+          size: (await built())?.info.size ?? 0,
+          read: async () => {
+            const index = await built()
+            if (index === undefined) throw new Error('app-preview: the project is not built')
+            return await ctx.fs.readBytes(index.target, signal, config.maxFileBytes)
+          },
+        }
+      }
+      const kept = await keptListing(sessionId, folder, account)
+      const file = kept?.get(page)
+        ?? (page === 'index.html' ? BUILD_OUTPUTS.map(output => kept?.get(`${output}/index.html`)).find(index => index !== undefined) : undefined)
       return file === undefined ? undefined : { size: file.size, read: () => file.read(signal) }
     },
   } satisfies AppProjects)
@@ -1120,12 +1148,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return page === 'index.html' && await projectIn(sessionId, folder, signal) !== undefined
   }
 
+  /** Where this Host holds an app with no page file, or undefined for one whose folder has its `index.html`. */
+  const heldApp = async (record: SiteRecord, root: string, signal: AbortSignal): Promise<AppPreviewOpened['held']> => {
+    const page = await locate(record.sessionId, within(record.folder, 'index.html'), signal, false).catch(() => undefined)
+    if (page?.info.type === 'file') return undefined
+    const output = await outputOf(record, signal)
+    return { folder: root, ...output === undefined ? {} : { page: join(root, output, 'index.html') } }
+  }
+
   /** What the app needs to frame a page of a site: its address, a fresh grant, its name, its published copy and kind. */
   const openedOf = async (record: SiteRecord, page: string, user: User | undefined, signal: AbortSignal): Promise<AppPreviewOpened> => {
     const origin = originOf(record.name)
     const published = publishedOf(record)
     const project = await projectOf(record, signal)
     const app = project !== undefined
+    const held = project === undefined || page !== 'index.html' ? undefined : await heldApp(record, project.root, signal)
     // A folder's index page is its folder's address, which is also the route a dev server's app starts at.
     const at = page === 'index.html' ? '/' : new URL(addressOf(record.name, page)).pathname
     // A request without a credential reads the published copy this Host serves, so only the entry address is sure
@@ -1142,6 +1179,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       app,
       ...project?.kind === 'expo' ? { phone: { devices: phones.available() } } : {},
       ...app && config.serveBuilds ? { builds: BUILD_OUTPUTS.map(output => `${output}/index.html`) } : {},
+      ...held === undefined ? {} : { held },
       ...published === undefined ? {} : { published },
     }
   }
@@ -2169,9 +2207,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /**
    * Copy a workspace folder into a published copy's folder, leaving out entries whose names start with a dot and
    * `node_modules`, and anything the folder does not itself contain.
+   * @param phone - whether the folder is a phone app's build, whose pages draw the phone on a computer.
    * @throws PublishLimitError when the folder passes the byte or file cap.
    */
-  const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal): Promise<void> => {
+  const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal, phone: boolean): Promise<void> => {
     let files = 0
     let bytes = 0
     const walk = async (folder: FsTarget, into: string): Promise<void> => {
@@ -2187,7 +2226,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           const content = await ctx.fs.readBytes(entry.target, signal, config.maxFileBytes)
           bytes += content.byteLength
           if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
-          await writeFile(join(into, entry.name), content)
+          await writeFile(join(into, entry.name), phone && entry.name.endsWith('.html')
+            ? withPhonePage(Buffer.from(content).toString('utf8'))
+            : content)
         }
       }
     }
@@ -2942,19 +2983,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const primary = record.owner ?? account
       if (directory !== undefined && primary !== undefined) {
         const origin = built === undefined ? undefined : { root: source.target, output: built.output }
-        const sent: PublishSource = {
-          folder: base.target, beside: built === undefined ? await keptListing(sessionId, folder, account ?? primary) : undefined,
-        }
+        const reader = account ?? primary
+        const sent: PublishSource = built === undefined
+          ? { folder: base.target, beside: await keptListing(sessionId, folder, reader) }
+          : await buildSource(record, base.target, built.output, reader, signal)
         let done = await publishLive(record, primary, sent, inside, signal, origin)
         // If another member of a shared project publishes while the original creator has no live token here, retry as the acting member.
         if (done === 'signed-out' && account !== undefined && account !== primary) {
           done = await publishLive(record, account, sent, inside, signal, origin)
         }
         if (typeof done === 'string') return { status: refusalStatus(done), error: done }
-        const digest = builtHere ? await digestIn(source.target, signal) : done.digest
+        // A build is compared by its own files, without those its kept copy and the drawn phone added.
+        const digest = built === undefined ? done.digest : await digestIn(builtHere ? source.target : base.target, signal)
         live = await names.publish(record.name, { page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest } })
       } else {
-        await copies.replace(record.name, root => copyFolder(base.target, root, signal))
+        const phone = built !== undefined && (await projectOf(record, signal))?.kind === 'expo'
+        await copies.replace(record.name, root => copyFolder(base.target, root, signal, phone))
         const digest = await digestIn(builtHere ? source.target : base.target, signal)
         live = await names.publish(record.name, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
       }
@@ -2970,8 +3014,39 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /**
+   * The kept copy's files of a project's build, by their place in it: file sync carries no `node_modules`, and Expo
+   * writes package images and icon fonts to `assets/node_modules` in its build.
+   */
+  const besideBuild = async (record: SiteRecord, output: string, account: string | undefined): Promise<KeptListing | undefined> => {
+    const kept = await keptListing(record.sessionId, record.folder, account)
+    return kept === undefined ? undefined : new Map([...kept]
+      .filter(([place]) => place.startsWith(`${output}/`))
+      .map(([place, file]) => [place.slice(output.length + 1), file]))
+  }
+
   /** What a share link's site is sent from, its entry page, and for a project built here where the build sits. */
   interface ShareSource { readonly source: PublishSource; readonly page: string; readonly origin?: BuildOrigin }
+  /**
+   * A phone app's build as it goes online: its pages draw the phone on a computer, as {@link withPhonePage} states.
+   * @returns the build's files, the pages among them changed and hashed again.
+   */
+  const phoneBuild = async (files: readonly ListedFile[], signal: AbortSignal): Promise<PublishSource> => ({
+    kept: await Promise.all(files.map(async (file) => {
+      if (!file.path.endsWith('.html')) return file
+      const bytes = Buffer.from(withPhonePage(Buffer.from(await file.read(signal)).toString('utf8')))
+      return { path: file.path, hash: createHash('sha256').update(bytes).digest('hex'), size: bytes.byteLength, read: () => Promise.resolve(bytes) }
+    })),
+  })
+  /** What a project's build is sent from: its folder, with its kept copy's package files, and for a phone app the phone. */
+  const buildSource = async (
+    record: SiteRecord, built: FsTarget, output: string, account: string | undefined, signal: AbortSignal,
+  ): Promise<PublishSource> => {
+    const beside = await besideBuild(record, output, account)
+    return (await projectOf(record, signal))?.kind === 'expo'
+      ? await phoneBuild(await listFolder(built, signal, beside), signal)
+      : { folder: built, beside }
+  }
   /**
    * What a share link's site is sent from for a page whose folder this Host holds: its project's build, else the
    * folder with the package files its kept copy adds. Runs as the caller.
@@ -2983,7 +3058,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ): Promise<ShareSource | 'build-failed'> => {
     const built = await builtOf(record, signal)
     if (built === 'failed') return 'build-failed'
-    if (built !== undefined) return { source: { folder: built.base.target }, page: 'index.html', origin: { root: folder, output: built.output } }
+    if (built !== undefined) {
+      return {
+        source: await buildSource(record, built.base.target, built.output, account, signal),
+        page: 'index.html',
+        origin: { root: folder, output: built.output },
+      }
+    }
     return { source: { folder, beside: await keptListing(record.sessionId, record.folder, account) }, page }
   }
   /**
@@ -2999,13 +3080,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const kept = await keptListing(sessionId, folder, account)
     if (kept === undefined) return 'not-found'
     const manifest = await kept.get('package.json')?.read(signal)
-    if (manifest === undefined || devProjectOf(Buffer.from(manifest).toString('utf8'), undefined) === undefined) {
-      return kept.has(page) ? { source: { kept: [...kept.values()] }, page } : 'not-found'
-    }
+    const project = manifest === undefined ? undefined : devProjectOf(Buffer.from(manifest).toString('utf8'), undefined)
+    if (project === undefined) return kept.has(page) ? { source: { kept: [...kept.values()] }, page } : 'not-found'
     const output = BUILD_OUTPUTS.find(place => kept.has(`${place}/index.html`))
     if (output === undefined) return 'build-failed'
     const built = [...kept.values()].filter(file => file.path.startsWith(`${output}/`))
-    return { source: { kept: built.map(file => ({ ...file, path: file.path.slice(output.length + 1) })) }, page: 'index.html' }
+      .map(file => ({ ...file, path: file.path.slice(output.length + 1) }))
+    return { source: project.kind === 'expo' ? await phoneBuild(built, signal) : { kept: built }, page: 'index.html' }
   }
 
   /**

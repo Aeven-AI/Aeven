@@ -122,7 +122,12 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
   }
   const items: MenuEntry[] = choice === null || choice.length === 0
     ? [{ id: 'none', label: t('phone.noDevices'), disabled: true }]
-    : choice.map(device => ({ id: `${device.hostId}\u0000${device.id}`, label: device.name, description: device.version, icon: <IconLucideSmartphone /> }))
+    : choice.map(device => ({
+      id: `${device.hostId}\u0000${device.id}`,
+      // The name and version are one label, so the menu grows to the longest name; a menu row cuts a name beside a description.
+      label: <span className={css.device}>{device.name}<span className={css.version}>{device.version}</span></span>,
+      icon: <IconLucideSmartphone />,
+    }))
   const themeLabel = dark ? t('phone.light') : t('phone.dark')
 
   return (

@@ -162,3 +162,18 @@
   height: 16px;
   background: var(--dsw-alias-border-secondary);
 }
+
+/* A device's row: its name in full, its system version as a menu row's description at the end. */
+.device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.version {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+}
