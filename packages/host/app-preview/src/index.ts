@@ -136,7 +136,8 @@ export interface AppProjects {
   /**
    * Put a page's app online for a share link, as the caller: built and sent as a publish is, under a site of its own
    * whose name is derived from the account, conversation, and folder, so sharing the page again replaces that copy.
-   * The page's own site, name, and published copy stay as they are.
+   * The page's own site, name, and published copy stay as they are. A page whose folder this Host does not hold is
+   * sent from the copy another device of the account kept of it, as its preview here is served from that copy.
    * @param sessionId - the conversation whose workspace holds the page.
    * @param path - the page's path, relative to the workspace or absolute.
    * @param account - the account the share link is filed under.
@@ -144,6 +145,24 @@ export interface AppProjects {
    * @returns the running app's address, or why it could not be put online.
    */
   shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>
+  /**
+   * Find a page in the copy another device of the caller's account kept of its folder, for a page this Host does not
+   * hold, such as one made in a folder of the desktop that file sync does not carry.
+   * @param sessionId - the conversation the page belongs to.
+   * @param path - the page's path, relative to the workspace or absolute.
+   * @param account - the caller's account.
+   * @param signal - aborts the lookup.
+   * @returns the page's size and a reader of its bytes, or undefined when no copy the caller may read holds it.
+   */
+  keptPage(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<KeptPage | undefined>
+}
+
+/** A page as a kept copy of its folder holds it. */
+export interface KeptPage {
+  /** Size in bytes. */
+  readonly size: number
+  /** Reads the bytes; it throws while they have yet to arrive on this Host. */
+  readonly read: () => Promise<Uint8Array>
 }
 
 /** A page's app put online for a share link, or why it was not. */
@@ -381,7 +400,16 @@ type ListedFile = PublishFile & { readonly read: (signal: AbortSignal) => Promis
  * Where a publish reads a folder: the folder this Host holds, or the files of the copy another device of the owner
  * kept, for a folder this Host does not hold.
  */
-type PublishSource = { readonly folder: FsTarget } | { readonly kept: readonly ListedFile[] }
+type PublishSource =
+  | {
+    readonly folder: FsTarget
+    /** The folder's kept copy, by place, for the package files this Host's folder lacks. */
+    readonly beside?: KeptListing | undefined
+  }
+  | { readonly kept: readonly ListedFile[] }
+
+/** The files of a folder's kept copy by their place in the folder. */
+type KeptListing = ReadonlyMap<string, ListedFile>
 
 /** A project's build as a publish sends it: the project folder, and the build output's path inside it. */
 interface BuildOrigin {
@@ -968,6 +996,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       keepCopy(sessionId, parent !== undefined && names.known(sessionId, parent) !== undefined ? parent : folder, owner, stamp)
     },
     shareSite: (sessionId, path, account, signal) => shareSite(sessionId, path, account, signal),
+    keptPage: async (sessionId, path, account, signal) => {
+      const named = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
+      if (named === undefined) return undefined
+      const { folder, page } = placeOf(await keyedPath(sessionId, named, signal))
+      const file = (await keptListing(sessionId, folder, account))?.get(page)
+      return file === undefined ? undefined : { size: file.size, read: () => file.read(signal) }
+    },
   } satisfies AppProjects)
   /** Request headers of a preview that stay with this Host. */
   const ownHeaders: ReadonlySet<string> = new Set([CREDENTIAL_HEADER, NAVIGATION_HEADER])
@@ -2100,9 +2135,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * outside the folders {@link Config.leftOutFolders} names, and those folders' files the others reference, found by
    * following the references of pages, scripts and stylesheets. Entries whose names start with a dot are left out, as
    * is anything the folder does not itself contain.
+   * @param beside - the folder's kept copy: a referenced file of a left-out folder that is not here, since file sync
+   * carries no `node_modules`, is taken from it, as the preview serves it.
    * @throws PublishLimitError for a folder past `maxPublishFiles` or `maxPublishBytes`.
    */
-  const listFolder = async (base: FsTarget, signal: AbortSignal): Promise<ListedFile[]> => {
+  const listFolder = async (base: FsTarget, signal: AbortSignal, beside?: KeptListing): Promise<ListedFile[]> => {
     const files: ListedFile[] = []
     const placed = new Set<string>()
     // Text of the files whose references are followed, until they are.
@@ -2113,16 +2150,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // Stored before the walk, so a listing a cap stops still spares the next one the files it read.
     const hashes = new Map<string, ListedHash>()
     listedHashes.set(base.targetKey, hashes)
-    const push = (place: string, target: FsTarget, hash: string, size: number): void => {
+    const push = (place: string, hash: string, size: number, read: ListedFile['read']): void => {
       if (files.length >= config.maxPublishFiles) throw new PublishLimitError('too many files')
       bytes += size
       if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
-      files.push({ path: place, hash, size, read: reading => ctx.fs.readBytes(target, reading, config.maxFileBytes) })
+      files.push({ path: place, hash, size, read })
       placed.add(place)
     }
+    const readerOf = (target: FsTarget): ListedFile['read'] => reading => ctx.fs.readBytes(target, reading, config.maxFileBytes)
     const add = (place: string, target: FsTarget, content: Uint8Array, version?: string): void => {
       const hash = createHash('sha256').update(content).digest('hex')
-      push(place, target, hash, content.byteLength)
+      push(place, hash, content.byteLength, readerOf(target))
       if (version !== undefined) hashes.set(place, { version, hash, size: content.byteLength })
       if (TRACED.test(place)) pending.push({ place, text: decoder.decode(content) })
     }
@@ -2138,7 +2176,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           const version = entry.version === undefined ? undefined : String(entry.version)
           const before = version === undefined ? undefined : known?.get(place)
           if (before !== undefined && before.version === version && !(leftOut.size > 0 && TRACED.test(place))) {
-            push(place, entry.target, before.hash, before.size)
+            push(place, before.hash, before.size, readerOf(entry.target))
             hashes.set(place, before)
           } else {
             add(place, entry.target, await ctx.fs.readBytes(entry.target, signal, config.maxFileBytes), version)
@@ -2163,12 +2201,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (wanted.split('/').some(segment => segment.startsWith('.'))) continue
         const target = await ctx.fs.resolve(join(root, ...wanted.split('/')), { signal }).catch(() => undefined)
         const info = target === undefined || !ctx.fs.contains(base, target) ? undefined : await ctx.fs.stat(target, signal)
-        if (target === undefined || info?.type !== 'file') continue
+        if (target === undefined || info?.type !== 'file') {
+          const kept = beside?.get(wanted)
+          // Bytes that have yet to arrive leave the file out, as it is left out without a copy.
+          const content = await kept?.read(signal).catch(() => undefined)
+          if (kept === undefined || content === undefined) continue
+          push(wanted, kept.hash, kept.size, kept.read)
+          if (TRACED.test(wanted)) pending.push({ place: wanted, text: decoder.decode(content) })
+          continue
+        }
         const version = String(info.version)
         const before = known?.get(wanted)
         // A referenced file unchanged since the last listing keeps its hash, unless its own references are followed.
         if (before !== undefined && before.version === version && !TRACED.test(wanted)) {
-          push(wanted, target, before.hash, before.size)
+          push(wanted, before.hash, before.size, readerOf(target))
           hashes.set(wanted, before)
         } else {
           add(wanted, target, await ctx.fs.readBytes(target, signal, config.maxFileBytes), version)
@@ -2280,7 +2326,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     /* v8 ignore next -- called only where the directory exists. */
     if (directory === undefined) return 'unavailable'
     transfers.set(record.id, { sent: 0, total: undefined })
-    const listed = 'kept' in source ? source.kept : await (listing ?? listFolder(source.folder, signal))
+    const listed = 'kept' in source ? source.kept : await (listing ?? listFolder(source.folder, signal, source.beside))
     const files: PublishFile[] = listed.map(({ path, hash, size }) => ({ path, hash, size }))
     const byHash = new Map(listed.map(file => [file.hash, file]))
     const missing = origin === undefined
@@ -2372,7 +2418,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       await shareCopies(owner)
       const base = await locate(sessionId, folder === '' ? '.' : folder, signal, false).catch(() => undefined)
       if (base?.info.type !== 'directory') return
-      const files = await listFolder(base.target, signal)
+      // A folder file sync brought here lacks its package files; the copy the device that has them kept stays whole.
+      const files = await listFolder(base.target, signal, await keptListing(sessionId, folder, owner))
       const byPath = new Map(files.map(file => [file.path, file]))
       const changed = await pageCopies.keep(owner, key, files.map(({ path, hash, size }) => ({ path, hash, size })), async (file) => {
         const listed = byPath.get(file.path)
@@ -2437,7 +2484,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const stage = (record: SiteRecord, owner: string, source: PublishSource): Promise<ListedFile[] | undefined> => {
     const known = staging.get(record.id)
     if (known !== undefined) return known.listed
-    const listing = 'kept' in source ? Promise.resolve([...source.kept]) : listFolder(source.folder, stopped.signal)
+    const listing = 'kept' in source ? Promise.resolve([...source.kept]) : listFolder(source.folder, stopped.signal, source.beside)
     // A listing that fails, such as for a folder past the caps, leaves the transfer and the comparison without one.
     const listed = listing.catch(() => undefined)
     // The directory files the transfer under the site, so the site's name is claimed there first.
@@ -2550,6 +2597,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (isAbsent(error)) return undefined
       throw error
     }
+  }
+
+  /**
+   * The files of a folder's kept copy, for a caller who may reach the conversation: the shared project's copy for a
+   * conversation of one, else the account's own.
+   * @param folder - the folder as its site names it.
+   * @param account - the caller's account, or the bucket the folder's copy is kept under.
+   * @returns the files by place, or undefined when no copy is kept, this Host reads none, or the conversation is not
+   * the caller's.
+   */
+  const keptListing = async (sessionId: SessionId, folder: string, account: string | undefined): Promise<KeptListing | undefined> => {
+    if (pageCopies === undefined || account === undefined) return undefined
+    const header = ctx.get('sessions')?.get(sessionId)?.header
+      ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
+    if (header !== undefined && ctx.get('identityUsers')?.mayReach(header) === false) return undefined
+    const bucket = header?.project === undefined ? account : `project-${header.project}`
+    await shareCopies(bucket)
+    const files = await pageCopies.files(bucket, PageCopies.keyOf(sessionId, folder))
+    return files === undefined ? undefined : new Map(files.map(file => [file.path, { ...file, read: () => file.read() }]))
   }
 
   /**
@@ -2793,10 +2859,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const primary = record.owner ?? account
       if (directory !== undefined && primary !== undefined) {
         const origin = built === undefined ? undefined : { root: source.target, output: built.output }
-        let done = await publishLive(record, primary, { folder: base.target }, inside, signal, origin)
+        const sent: PublishSource = {
+          folder: base.target, beside: built === undefined ? await keptListing(sessionId, folder, account ?? primary) : undefined,
+        }
+        let done = await publishLive(record, primary, sent, inside, signal, origin)
         // If another member of a shared project publishes while the original creator has no live token here, retry as the acting member.
         if (done === 'signed-out' && account !== undefined && account !== primary) {
-          done = await publishLive(record, account, { folder: base.target }, inside, signal, origin)
+          done = await publishLive(record, account, sent, inside, signal, origin)
         }
         if (typeof done === 'string') return { status: refusalStatus(done), error: done }
         const digest = builtHere ? await digestIn(source.target, signal) : done.digest
@@ -2818,6 +2887,44 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /** What a share link's site is sent from, its entry page, and for a project built here where the build sits. */
+  interface ShareSource { readonly source: PublishSource; readonly page: string; readonly origin?: BuildOrigin }
+  /**
+   * What a share link's site is sent from for a page whose folder this Host holds: its project's build, else the
+   * folder with the package files its kept copy adds. Runs as the caller.
+   * @param folder - the page's folder on this Host.
+   * @returns the files and the site's entry page, or `build-failed`.
+   */
+  const heldShare = async (
+    record: SiteRecord, folder: FsTarget, page: string, account: string, signal: AbortSignal,
+  ): Promise<ShareSource | 'build-failed'> => {
+    const built = await builtOf(record, signal)
+    if (built === 'failed') return 'build-failed'
+    if (built !== undefined) return { source: { folder: built.base.target }, page: 'index.html', origin: { root: folder, output: built.output } }
+    return { source: { folder, beside: await keptListing(record.sessionId, record.folder, account) }, page }
+  }
+  /**
+   * What a share link's site is sent from for a page whose folder this Host does not hold: the folder's kept copy, or
+   * for a project the build that copy holds, as {@link Config.serveBuilds} publishes a held project's last build.
+   * @param path - the page, keyed as {@link keyedPath} keys it.
+   * @returns the files and the site's entry page, or why there is nothing to send.
+   */
+  const keptShare = async (
+    sessionId: SessionId, path: string, account: string, signal: AbortSignal,
+  ): Promise<ShareSource | 'not-found' | 'build-failed'> => {
+    const { folder, page } = placeOf(path)
+    const kept = await keptListing(sessionId, folder, account)
+    if (kept === undefined) return 'not-found'
+    const manifest = await kept.get('package.json')?.read(signal)
+    if (manifest === undefined || devProjectOf(Buffer.from(manifest).toString('utf8'), undefined) === undefined) {
+      return kept.has(page) ? { source: { kept: [...kept.values()] }, page } : 'not-found'
+    }
+    const output = BUILD_OUTPUTS.find(place => kept.has(`${place}/index.html`))
+    if (output === undefined) return 'build-failed'
+    const built = [...kept.values()].filter(file => file.path.startsWith(`${output}/`))
+    return { source: { kept: built.map(file => ({ ...file, path: file.path.slice(output.length + 1) })) }, page: 'index.html' }
+  }
+
   /**
    * Build and send a page's app under the site of a share link: {@link AppProjects.shareSite}.
    * @returns the app's address, or why it was not put online.
@@ -2826,22 +2933,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (directory === undefined) return { refused: 'unavailable' }
     const named = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
     if (named === undefined) return { refused: 'not-found' }
+    // A build page is keyed by its app's site, which another device may have recorded.
+    await syncSessionSites(sessionId, account)
     const keyed = await keyedPath(sessionId, named, signal)
     const { folder, page } = placeOf(keyed)
     try {
       const source = await heldFolder(sessionId, folder, signal)
-      if (source?.info.type !== 'directory' || !await opens(sessionId, keyed, signal)) return { refused: 'not-found' }
+      const kept = source === undefined ? await keptShare(sessionId, keyed, account, signal) : undefined
+      if (typeof kept === 'string') return { refused: kept }
+      if (kept === undefined && (source?.info.type !== 'directory' || !await opens(sessionId, keyed, signal))) return { refused: 'not-found' }
       // The directory files a site under a 32-hex id and serves it under one DNS label; both follow from the account,
       // conversation, and folder, so the same app shared again replaces its copy and nothing needs to be stored here.
       const seed = createHash('sha256').update(`share-site\n${account}\n${sessionId}\n${folder}`).digest('hex')
       const record: SiteRecord = { name: `s${seed.slice(32, 63)}`, id: seed.slice(0, 32), sessionId, folder, owner: account, createdAt: Date.now() }
       const claimed = await directory.claim(account, record.id, record.name)
       if (claimed !== undefined) return { refused: claimed === 'signed-out' ? 'signed-out' : 'unavailable' }
-      const built = await builtOf(record, signal)
-      if (built === 'failed') return { refused: 'build-failed' }
-      const base = built?.base ?? source
-      const origin = built === undefined ? undefined : { root: source.target, output: built.output }
-      const done = await publishLive(record, account, { folder: base.target }, built === undefined ? page : 'index.html', signal, origin)
+      const sent = kept ?? (source === undefined ? 'not-found' : await heldShare(record, source.target, page, account, signal))
+      if (typeof sent === 'string') return { refused: sent }
+      const done = await publishLive(record, account, sent.source, sent.page, signal, sent.origin)
       if (typeof done !== 'string') return { url: done.url }
       if (done === 'signed-out') return { refused: 'signed-out' }
       return { refused: done === 'publish-too-large' || done === 'too-many-files' || done === 'file-too-large' || done === 'too-large' ? 'too-large' : 'unavailable' }
@@ -2904,11 +3013,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         await syncSessionSites(sessionId, ctx.get('identityUsers')?.actingUser()?.id)
         const record = names.known(sessionId, folder)
         const recorded = record?.published?.digest
+        const account = ctx.get('identityUsers')?.actingUser()?.id ?? record?.owner
         // Only a site the account directory serves publishes by transfer; a Host's own copy is taken at publish time.
         // A project's publish sends what its build writes, which only the publish itself runs.
         const listing = directory === undefined || record?.owner === undefined || await projectOf(record, request.signal) !== undefined
           ? undefined
-          : stage(record, record.owner, { folder: base.target })
+          : stage(record, record.owner, { folder: base.target, beside: await keptListing(sessionId, folder, account) })
         const status = listing === undefined ? 200 : 202
         const staged = listing !== undefined
         if (record === undefined || recorded === undefined) return answer(status, { staged, changed: null })

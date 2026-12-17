@@ -222,7 +222,7 @@
 }
 
 .list[data-pending] {
-  height: calc(3 * 52px + 2 * var(--links-fade));
+  height: calc(3 * 76px + 2 * var(--links-fade));
 }
 
 .list[data-pending] > .loading {
@@ -258,8 +258,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 52px;
-  padding: 6px 0;
+  min-height: 76px;
+  padding: 8px 0;
 }
 
 .row[data-removing] {
@@ -269,10 +269,39 @@
 .rowMain {
   display: flex;
   flex: 1;
-  flex-direction: column;
+  gap: 12px;
+  align-items: center;
   min-width: 0;
   color: inherit;
   text-decoration: none;
+}
+
+/* The link's card cropped to a circle, on the sheet the dialog's thumbnail loads on. */
+.rowPicture {
+  flex: none;
+  width: 60px;
+  height: 60px;
+  overflow: hidden;
+  border-radius: 50%;
+  background: #f2f2f2;
+}
+
+.rowPicture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.rowPicture img[hidden] {
+  display: none;
+}
+
+.rowText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .rowTitle {

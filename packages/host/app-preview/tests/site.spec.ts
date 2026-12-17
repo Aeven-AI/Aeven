@@ -1219,6 +1219,91 @@ describe('kept page copies', () => {
     expect(await staged.json()).toEqual({ staged: true, changed: false })
   })
 
+  it('shares an unpublished page from the copy the desktop kept, on a Host that holds none of its files', async () => {
+    const copiesDir = await keptBy(WATER)
+    const api = await siteApi()
+    const cloud = await cloudOf(copiesDir, api.url)
+    const apps = cloud.provided.get('appProjects') as AppProjects
+    const signal = new AbortController().signal
+
+    await expect(apps.shareSite(SESSION as never, 'water/index.html', OWNER.id, signal)).resolves.toEqual({ url: 'https://desk-live.sites.test/' })
+    // The page, its script and stylesheet, and the two package files it loads.
+    expect(api.held.size).toBe(5)
+    expect(apps.published(SESSION as never, ['water/index.html'])).toBe(false)
+    const page = await apps.keptPage(SESSION as never, 'water/index.html', OWNER.id, signal)
+    expect(new TextDecoder().decode(await page?.read())).toBe(WATER['water/index.html'])
+    expect(page?.size).toBe(Buffer.byteLength(WATER['water/index.html']))
+
+    await expect(apps.shareSite(SESSION as never, 'water/other.html', OWNER.id, signal)).resolves.toEqual({ refused: 'not-found' })
+    await expect(apps.shareSite(SESSION as never, 'water/index.html', 'owner-b', signal)).resolves.toEqual({ refused: 'not-found' })
+    await expect(apps.keptPage(SESSION as never, 'water/index.html', 'owner-b', signal)).resolves.toBeUndefined()
+  })
+
+  it('shares nothing from the kept copy of a conversation the caller may not reach', async () => {
+    const copiesDir = await keptBy(WATER)
+    const api = await siteApi()
+    const cloud = await mount({
+      config: { copiesDir, apiUrl: api.url },
+      services: {
+        identityUsers: { ...identity(OWNER), mayReach: () => false },
+        credentials: { resolve: async () => ({ value: 'token-a' }) },
+        sessions: { get: () => ({ header: { id: SESSION, owner: 'owner-b' } }) },
+      },
+    })
+    const apps = cloud.provided.get('appProjects') as AppProjects
+    const signal = new AbortController().signal
+    await expect(apps.shareSite(SESSION as never, 'water/index.html', OWNER.id, signal)).resolves.toEqual({ refused: 'not-found' })
+    await expect(apps.keptPage(SESSION as never, 'water/index.html', OWNER.id, signal)).resolves.toBeUndefined()
+  })
+
+  it('shares and publishes a folder that is here without its node_modules together with the package files its copy holds', async () => {
+    const copiesDir = await keptBy(WATER)
+    const synced = {
+      'water/index.html': WATER['water/index.html'].replace('water world', 'water world, edited'),
+      'water/src/main.js': WATER['water/src/main.js'],
+    }
+    const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex')
+    const sent = [
+      ...Object.values(synced), WATER['water/node_modules/three/build/three.module.js'], WATER['water/node_modules/three/build/three.core.js'],
+    ].map(hashOf).sort()
+
+    const shareApi = await siteApi()
+    const sharing = await cloudOf(copiesDir, shareApi.url)
+    await files(sharing.workspace, synced)
+    const apps = sharing.provided.get('appProjects') as AppProjects
+    await expect(apps.shareSite(SESSION as never, 'water/index.html', OWNER.id, new AbortController().signal))
+      .resolves.toEqual({ url: 'https://desk-live.sites.test/' })
+    expect([...shareApi.held].sort()).toEqual(sent)
+
+    const publishApi = await siteApi()
+    const publishing = await cloudOf(copiesDir, publishApi.url)
+    await files(publishing.workspace, synced)
+    expect((await open(publishing, 'water/index.html')).status).toBe(200)
+    expect((await post(publishing, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(200)
+    expect([...publishApi.held].sort()).toEqual(sent)
+    expect(await (await post(publishing, '/api/app-preview/stage', { path: 'water/index.html' })).json()).toEqual({ staged: true, changed: false })
+  })
+
+  it('shares a project only the desktop holds as the build its copy keeps, and refuses one that was never built', async () => {
+    const source = {
+      'water/index.html': '<!doctype html><html><body>source</body></html>',
+      'water/package.json': JSON.stringify({ scripts: { dev: 'vite', build: 'vite build' }, devDependencies: { vite: '^7.0.0' } }),
+    }
+    const built = { 'water/dist/index.html': '<!doctype html><html><body>built</body></html>', 'water/dist/app.js': 'go()\n' }
+    const signal = new AbortController().signal
+    const share = async (contents: Record<string, string>) => {
+      const api = await siteApi()
+      const cloud = await cloudOf(await keptBy(contents), api.url)
+      const apps = cloud.provided.get('appProjects') as AppProjects
+      return { answer: await apps.shareSite(SESSION as never, 'water/index.html', OWNER.id, signal), held: [...api.held].sort() }
+    }
+    expect(await share({ ...source, ...built })).toEqual({
+      answer: { url: 'https://desk-live.sites.test/' },
+      held: Object.values(built).map(text => createHash('sha256').update(text).digest('hex')).sort(),
+    })
+    expect((await share(source)).answer).toEqual({ refused: 'build-failed' })
+  })
+
   it('publishes no project from the copy the desktop kept, which lacks its build, while no desktop is known to hold it', async () => {
     const copiesDir = await scratch()
     const desktop = await mount({ config: { copiesDir, keepCopies: true }, services: { identityUsers: identity(OWNER) } })

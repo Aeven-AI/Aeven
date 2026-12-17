@@ -797,6 +797,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   AppProject: 'package-owned type is documented in packages/host/app-preview/src/index.ts',
   DevServerLoan: 'package-owned type is documented in packages/host/app-preview/src/dev-server.ts',
   PublishedPage: 'package-owned type is documented in packages/host/app-preview/src/index.ts',
+  KeptPage: 'package-owned type is documented in packages/host/app-preview/src/index.ts',
   SharedSiteResult: 'package-owned type is documented in packages/host/app-preview/src/index.ts',
   WebHostRoute: 'package-owned type is documented in packages/host/webserver/src/index.ts',
   DiskLimit: 'package-owned type is documented in packages/sandbox/sandbox-jail/src/index.ts',

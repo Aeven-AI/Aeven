@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host-artifact-previews` 负责绘制卡片图片。它在 Connection 的 fetch 表上注册 `GET`／`HEAD` `/api/artifact-preview?sessionId=…&path=…`，按与 `/api/workspace-file` 相同的所有权与读取规则经 [workspace 文件服务](../../api/workspace-files/README.zh.md) 解析文件，并以 WebP 作答：网页、Markdown 文件或文本文件在共享的无头浏览器中截图，PDF 的第一页由 pdf.js 在 worker 线程中绘制，图片被缩小，Office 或 iWork 文件显示旁边同名的 PDF，否则显示其自带的缩略图。每个文件版本只绘制一次，并以账户各设备算出相同的 id 保存在 `cacheDir` 中；在运行文件同步的地方，账户的图片会与其其他设备共享，因此一台设备画过的图片不会在另一台设备上重画。没有图片的文件回答空的 204，绝不回答错误状态。插件提供 `artifactThumbs`，为 [Artifacts 列表](../artifacts/README.zh.md) 给出每个文件的图片 id，并为[消息分享插件](../message-share/README.zh.md)给出文件的图片，用于其链接的卡片。
+Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host-artifact-previews` 负责绘制卡片图片。它在 Connection 的 fetch 表上注册 `GET`／`HEAD` `/api/artifact-preview?sessionId=…&path=…`，按与 `/api/workspace-file` 相同的所有权与读取规则经 [workspace 文件服务](../../api/workspace-files/README.zh.md) 解析文件，并以 WebP 作答：网页、Markdown 文件或文本文件在共享的无头浏览器中截图，PDF 的第一页由 pdf.js 在 worker 线程中绘制，图片被缩小，Office 或 iWork 文件显示旁边同名的 PDF，否则显示其自带的缩略图。每个文件版本只绘制一次，并以账户各设备算出相同的 id 保存在 `cacheDir` 中；在运行文件同步的地方，账户的图片会与其其他设备共享，因此一台设备画过的图片不会在另一台设备上重画。没有图片的文件回答空的 204，绝不回答错误状态。插件提供 `artifactThumbs`，为 [Artifacts 列表](../artifacts/README.zh.md) 给出每个文件的图片 id，并为[消息分享插件](../message-share/README.zh.md)给出文件的图片，用于其链接的卡片；不在本设备上的文件给出最后存入的图片。
 
 ## 目录
 

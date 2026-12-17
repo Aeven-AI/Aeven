@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-16-share-any-file.md
-2026-12-16-share-any-file.md: 5c40624ea1e6f82bed5b3b95e3006092287e470b
-2026-12-16-share-any-file.zh.md: e0311d5976a497142a3769891f96d162929fa405
+2026-12-16-share-any-file.md: 563c863a9c6ac3bbd356955eaf06a024b17a3a20
+2026-12-16-share-any-file.zh.md: 98f9f9a6c167ebbbffd8188912d0d8b9cb04699e

@@ -826,9 +826,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>',
-        description: 'Put a page\'s app online for a share link, as the caller: built and sent as a publish is, under a site of its own whose name is derived from the account, conversation, and folder, so sharing the page again replaces that copy. The page\'s own site, name, and published copy stay as they are.',
+        description: 'Put a page\'s app online for a share link, as the caller: built and sent as a publish is, under a site of its own whose name is derived from the account, conversation, and folder, so sharing the page again replaces that copy. The page\'s own site, name, and published copy stay as they are. A page whose folder this Host does not hold is sent from the copy another device of the account kept of it, as its preview here is served from that copy.',
         parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'account', description: 'the account the share link is filed under.' }, { name: 'signal', description: 'aborts the build and the transfer.' }],
         returns: 'the running app\'s address, or why it could not be put online.',
+      },
+      {
+        signature: 'keptPage(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<KeptPage | undefined>',
+        description: 'Find a page in the copy another device of the caller\'s account kept of its folder, for a page this Host does not hold, such as one made in a folder of the desktop that file sync does not carry.',
+        parameters: [{ name: 'sessionId', description: 'the conversation the page belongs to.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'account', description: 'the caller\'s account.' }, { name: 'signal', description: 'aborts the lookup.' }],
+        returns: 'the page\'s size and a reader of its bytes, or undefined when no copy the caller may read holds it.',
       },
     ],
   },
@@ -889,9 +895,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'picture( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<Uint8Array | undefined>',
-        description: 'The picture of a file on this device, drawn now when no picture is stored for its version. The picture is the card\'s: `width` by `height` WebP, or a page\'s or text\'s screenshot of that size.',
+        description: 'The picture of a file, drawn now when the file is on this device and no picture is stored for its version; for one not here, the picture another device of the account last stored for it. The picture is the card\'s: `width` by `height` WebP, or a page\'s or text\'s screenshot of that size. The caller checks that the reader may reach the Session.',
         parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session or its workspace names it.' }, { name: 'locate', description: 'finds a path of that Session on this device.' }],
-        returns: 'the WebP bytes, or undefined for a file of a kind no renderer draws, one not here, one larger than `maxSourceBytes`, or one whose drawing gave no picture or failed.',
+        returns: 'the WebP bytes, or undefined for a file of a kind no renderer draws, one neither here nor drawn by another device, one larger than `maxSourceBytes`, or one whose drawing gave no picture or failed.',
       },
       {
         signature: 'pictureOfCopy(sessionId: SessionId, path: string, attachmentId: string): Promise<Uint8Array | undefined>',
@@ -9231,6 +9237,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'JudgedExecution',
     declaration: 'export interface JudgedExecution {\n    readonly execution: CapabilityExecution;\n    readonly verdict: ExecutionVerdict;\n    readonly correction?: string;\n    readonly rating?: \'positive\' | \'negative\';\n}',
+  },
+  {
+    name: 'KeptPage',
+    declaration: 'export interface KeptPage {\n    readonly size: number;\n    readonly read: () => Promise<Uint8Array>;\n}',
   },
   {
     name: 'KnobState',
