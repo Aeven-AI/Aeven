@@ -18,13 +18,14 @@ import css from './ShareAction.module.css'
  * @returns the share button, with the share dialog or the link manager open above the page.
  */
 export function ShareAction({
-  messageId, share, preview, existing, list, remove, removeAll, useIncludePrompt, t,
+  messageId, share, preview, drawn, existing, list, remove, removeAll, useIncludePrompt, t,
 }: MessageShareActionProps) {
   const includePrompt = useIncludePrompt(value => value)
   const [dialog, setDialog] = useState<'share' | 'manage' | null>(null)
   const close = useCallback(() => { setDialog(null) }, [])
   const shareMessage = useCallback(async () => await share(messageId), [messageId, share])
   const sharePreview = useCallback(async () => await preview(messageId), [messageId, preview])
+  const shareDrawn = useCallback(() => drawn(messageId), [drawn, messageId])
   const shareExisting = useCallback(async () => await existing(messageId), [existing, messageId])
 
   return (
@@ -43,6 +44,7 @@ export function ShareAction({
       <ShareDialog
         open={dialog === 'share'}
         preview={sharePreview}
+        drawn={shareDrawn}
         share={shareMessage}
         existing={shareExisting}
         remove={remove}

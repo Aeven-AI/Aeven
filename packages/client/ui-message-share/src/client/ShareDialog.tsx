@@ -26,6 +26,8 @@ export interface ShareDialogProps {
   readonly share: () => Promise<ShareOutcome<MessageShareLink>>
   /** Draws the card the link will unfurl with, for the thumbnail. */
   readonly preview: () => Promise<ShareOutcome<MessageSharePreview>>
+  /** The card last drawn in this page, shown while the card is drawn again; undefined when none was. */
+  readonly drawn: () => MessageSharePreview | undefined
   /** Finds the link what the dialog shares already has; null when it has none. */
   readonly existing: () => Promise<ShareOutcome<MessageShareLink | null>>
   /** Deletes a link. */
@@ -58,11 +60,11 @@ async function deliver(link: MessageShareLink): Promise<boolean> {
 
 /**
  * The share dialog.
- * @param props - the share, preview, lookup and delete verbs, the copy, and the close and manage callbacks.
+ * @param props - the share, preview, last drawn card, lookup and delete verbs, the copy, and the close and manage callbacks.
  * @returns the dialog, or null while closed.
  */
 export function ShareDialog({
-  open, preview, share, existing, remove, title, description, failureText, onClose, onManage, t,
+  open, preview, drawn, share, existing, remove, title, description, failureText, onClose, onManage, t,
 }: ShareDialogProps) {
   const [link, setLink] = useState<MessageShareLink | null>(null)
   // The stored card of the link the dialog opened on: undefined while looking, null when there is none.
@@ -179,7 +181,7 @@ export function ShareDialog({
           </>
         )}
       >
-        <ShareThumb open={open} card={card} load={preview} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
+        <ShareThumb open={open} card={card} load={preview} lastDrawn={drawn} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
         <p className={css.description}>{description}</p>
         {link !== null && (
           <div className={css.linkRow}>
