@@ -86,6 +86,12 @@ export class FakeRelay {
   readonly unanswered = new Set<string>()
   /** Delay before accepting a handshake, in milliseconds. */
   handshakeDelayMs = 0
+  /** Answer every handshake with this HTTP status, as a proxy does while the relay behind it restarts. */
+  handshakeStatus: number | undefined
+  /** Handshakes answered with {@link handshakeStatus}. */
+  turnedAway = 0
+  /** Accounts by the sync grant that opens them, presented as `Authorization: Grant <token>`. */
+  readonly grants = new Map<string, string>()
   /** Shared projects by id: the key id members encrypt under, and the member accounts. */
   readonly projects = new Map<string, { keyId: string; members: Set<string> }>()
   private nextPeer = 0
@@ -104,12 +110,19 @@ export class FakeRelay {
       host: '127.0.0.1',
       port: 0,
       maxPayload,
-      verifyClient: (info: { req: { headers: Record<string, string | string[] | undefined> } }, done: (accept: boolean) => void) => {
-        const { authorization } = info.req.headers
-        const signed = typeof authorization === 'string' && authorization.startsWith('Bearer ok-')
+      verifyClient: (
+        info: { req: { headers: Record<string, string | string[] | undefined> } },
+        done: (accept: boolean, status?: number) => void,
+      ) => {
+        if (relay.handshakeStatus !== undefined) {
+          relay.turnedAway += 1
+          done(false, relay.handshakeStatus)
+          return
+        }
+        const owner = relay.ownerOf(info.req.headers.authorization)
         const scope = info.req.headers['x-aeven-sync-scope']
         const project = typeof scope === 'string' ? relay.projects.get(scope.slice('project-'.length)) : undefined
-        const accept = signed && (scope === undefined || project?.members.has(authorization.slice('Bearer ok-'.length)) === true)
+        const accept = owner !== undefined && (scope === undefined || project?.members.has(owner) === true)
         setTimeout(() => { done(accept) }, relay.handshakeDelayMs)
       },
     })
@@ -118,9 +131,16 @@ export class FakeRelay {
     relay = new FakeRelay(server, `ws://127.0.0.1:${String(port)}/sync`)
     server.on('connection', (socket, request) => {
       const scope = request.headers['x-aeven-sync-scope']
-      relay.connect(socket, String(request.headers.authorization).slice('Bearer ok-'.length), typeof scope === 'string' ? scope : undefined)
+      relay.connect(socket, relay.ownerOf(request.headers.authorization)!, typeof scope === 'string' ? scope : undefined)
     })
     return relay
+  }
+
+  /** The account an `Authorization` header signs in to, or undefined when the relay does not accept it. */
+  private ownerOf(authorization: string | string[] | undefined): string | undefined {
+    if (typeof authorization !== 'string') return undefined
+    if (authorization.startsWith('Grant ')) return this.grants.get(authorization.slice('Grant '.length))
+    return authorization.startsWith('Bearer ok-') ? authorization.slice('Bearer ok-'.length) : undefined
   }
 
   /**

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-17-sync-keeps-its-sign-in-through-a-relay-restart.md
+2026-12-17-sync-keeps-its-sign-in-through-a-relay-restart.md: 6327a8259812871fc85f9a11fb8def5cfc8f1f7d
+2026-12-17-sync-keeps-its-sign-in-through-a-relay-restart.zh.md: 1f36737843b47a9c64009e3c9ec89b0f83e60c6c

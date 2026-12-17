@@ -47,7 +47,13 @@ export function publishFrameLimit(bytes: number): number {
 /** Listener for socket errors whose `close` that follows is handled. */
 function ignore(): void {}
 
-/** A relay `error` answer. */
+/** The HTTP status the relay refuses a connection's credential with. */
+const UNAUTHORIZED = 401
+
+/**
+ * A relay `error` answer, or a connection the relay did not open: `refused` when it did not accept the credential,
+ * `unavailable` when it, or a proxy in front of it, answered anything else, which says nothing about the credential.
+ */
 export class RelayError extends Error {
   override name = 'RelayError'
 
@@ -186,7 +192,11 @@ export class RelayConnection {
         reject(error)
       }
       socket.once('error', fail)
-      socket.once('unexpected-response', (_request, response) => { fail(new RelayError('refused', `relay refused the connection (HTTP ${String(response.statusCode)})`)) })
+      socket.once('unexpected-response', (_request, response) => {
+        fail(response.statusCode === UNAUTHORIZED
+          ? new RelayError('refused', 'relay refused the credential')
+          : new RelayError('unavailable', `relay did not open the connection (HTTP ${String(response.statusCode)})`))
+      })
       socket.once('open', () => {
         socket.removeAllListeners()
         // A protocol error ends the connection; `close` follows and fails pending requests.

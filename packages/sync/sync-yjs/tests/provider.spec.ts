@@ -316,6 +316,49 @@ describe('the Yjs sync provider', () => {
     expect(unreachable.sync.status(lonely).state).toBe('starting')
   })
 
+  it('keeps its sign-in while the relay restarts behind a proxy, and asks for a new one once the relay refuses it', async () => {
+    const account = owner()
+    const grant = `grant-${account}`
+    relay.grants.set(grant, account)
+    relay.replies.set('grant.issue', [{ token: grant }])
+    const first = await host()
+    first.signIn(account)
+    await online(first, account)
+    await vi.waitFor(() => { expect(relay.replies.get('grant.issue')).toEqual([]) })
+    await first.sync.synchronize(account)
+
+    // With the app closed, the grant is the only credential. The proxy answers 502 for as long as the restart takes.
+    signedOut.add(account)
+    cleanups.push(() => { signedOut.delete(account); relay.handshakeStatus = undefined })
+    for (const status of [502, 503, 403]) {
+      relay.turnedAway = 0
+      relay.handshakeStatus = status
+      relay.corrupt(account)
+      await vi.waitFor(() => { expect(relay.turnedAway).toBeGreaterThan(1) })
+      expect(first.sync.status(account)).toMatchObject({ state: 'offline' })
+      expect(first.sync.status(account).error).toBeUndefined()
+      relay.handshakeStatus = undefined
+      await online(first, account)
+    }
+
+    relay.grants.delete(grant)
+    relay.corrupt(account)
+    await vi.waitFor(() => { expect(first.sync.status(account).error).toBe('sign-in') })
+  })
+
+  it('presents the same access token again after a proxy answered for the relay', async () => {
+    const account = owner()
+    relay.turnedAway = 0
+    relay.handshakeStatus = 502
+    cleanups.push(() => { relay.handshakeStatus = undefined })
+    const first = await host()
+    first.signIn(account)
+    await vi.waitFor(() => { expect(relay.turnedAway).toBeGreaterThan(1) })
+    expect(first.sync.status(account).error).toBeUndefined()
+    relay.handshakeStatus = undefined
+    await online(first, account)
+  })
+
   it('retains a refused frame and publishes it with the rest of the outbox on the next flush', async () => {
     const account = owner()
     const first = await host()
