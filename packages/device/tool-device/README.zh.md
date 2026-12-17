@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`avn-tool-device` 在 `ctx.tools` 上注册四个工具：`device_list`、`device_open`、`device_screenshot` 与 `device_close`。它们在每次调用时读取 `ctx.devices`，因此本包自身不持有任何设备状态：`device_open` 启动或连接一台设备，为调用它的 Agent 记录该设备，并返回绑定到该设备的 `agent-device` 可执行文件，之后驱动设备的每一步——点击、输入、安装、日志——都通过该 CLI 完成，而不是每个操作一个工具。四个工具在所有宿主机上都注册；缺少 `ctx.devices`、设备支持被关闭，或未开启 Agent 访问时，它们用各自固定的句子作答，而不是隐藏工具。
+`avn-tool-device` 在 `ctx.tools` 上注册四个工具：`device_list`、`device_open`、`device_screenshot` 与 `device_close`。它们在每次调用时读取 `ctx.devices`，因此本包自身不持有任何设备状态：`device_open` 启动或连接一台设备，为调用它的 Agent 记录该设备，并返回绑定到该设备的 `agent-device` 可执行文件，之后驱动设备的每一步——点击、输入、安装、日志——都通过该 CLI 完成，而不是每个操作一个工具。带有 `app`（对话中创建的 Expo 应用的文件夹）时，`device_open` 还会通过 `ctx.appProjects`（[应用预览](../../host/app-preview/README.zh.md)）在设备上打开该应用，无法打开时以 `DEVICE_APP_NOT_OPENED` 及其原因失败。四个工具在所有宿主机上都注册；缺少 `ctx.devices`、设备支持被关闭，或未开启 Agent 访问时，它们用各自固定的句子作答，而不是隐藏工具。
 
 ## 目录
 

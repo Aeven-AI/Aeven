@@ -16,9 +16,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { AttachmentStore, ImageAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/attachment'
 import {
-  LOCAL_DEVICE_HOST_ID, type DeviceHostId, type DeviceId, type DevicePlatform, type DeviceService, type DeviceSummary,
+  LOCAL_DEVICE_HOST_ID, type DeviceHostId, type DeviceId, type DevicePlatform, type DeviceService,
+  type DeviceSession, type DeviceSummary,
 } from '@aeven/device'
 import type {} from '@aeven/device'
+import type { PhoneOpenRefusal } from '@aeven/host-app-preview'
 import type {} from '@aeven/llm'
 import { HarnessError } from '@aeven/llm'
 import { defineTool, type ToolRunContext } from '@aeven/tools'
@@ -59,6 +61,28 @@ export function agentDeviceQuickStart(device: DeviceSummary, command: string, ar
       ? 'First use builds an XCTest runner and can take a couple of minutes; later commands are fast.'
       : 'The Android snapshot helper installs itself on first use.',
   ].join('\n')
+}
+
+/** The app that shows a phone app made in a conversation while it is developed, by platform. */
+const EXPO_GO: Readonly<Record<DevicePlatform, string>> = { ios: 'host.exp.Exponent', android: 'host.exp.exponent' }
+
+/** What the model reads when a phone app did not open on a device. */
+const APP_REFUSALS: Readonly<Record<PhoneOpenRefusal, string>> = {
+  'not-phone-app': 'that folder holds no phone app made with Expo: name the folder with its package.json.',
+  unavailable: 'phone apps cannot run on devices here.',
+  'not-started': 'its dev server did not start. Check that its packages are installed and run its dev script to see the error.',
+}
+
+/**
+ * What the model reads once a phone app is open on a device.
+ * @param device - the device showing it.
+ * @returns where the app runs and how it follows edits.
+ */
+export function phoneAppNote(device: DeviceSummary): string {
+  return [
+    `The app is open on ${device.name}, inside Expo Go (${EXPO_GO[device.platform]}), from the same dev server as its preview.`,
+    'It loads for a few seconds the first time, then follows every saved edit by itself. After a native package or app.json change, call device_open with app again.',
+  ].join(' ')
 }
 
 /**
@@ -116,6 +140,21 @@ export function apply(ctx: Context): void {
   }
 
   /**
+   * Open a phone app on a device this session holds.
+   * @throws HarnessError with what the model reads when it did not open.
+   */
+  const openApp = async (exec: ToolRunContext, app: string, device: DeviceSession): Promise<void> => {
+    const session = exec.agent?.session
+    const projects = ctx.get('appProjects')
+    const opened = session === undefined || projects === undefined
+      ? { kind: 'refused', reason: 'unavailable' } as const
+      : await projects.openOnDevice(session, app, device, exec.signal)
+    if (opened.kind === 'opened') return
+    const why = opened.kind === 'refused' ? APP_REFUSALS[opened.reason] : opened.detail
+    throw new HarnessError(`The device is open, but the app "${app}" did not open on it: ${why}`, 'DEVICE_APP_NOT_OPENED')
+  }
+
+  /**
    * The attachment store, when the session's model can read images.
    * @returns the store, or the reason an image cannot be attached.
    */
@@ -158,6 +197,7 @@ export function apply(ctx: Context): void {
       parameters: {
         deviceId: { type: 'string', description: 'Simulator udid or emulator serial from device_list. Omit to use the booted device for the platform, or the first one.' },
         platform: { type: 'string', enum: ['ios', 'android'], description: 'Required when deviceId is omitted and both platforms are available.' },
+        app: { type: 'string', description: 'Folder of a phone app made with Expo in this conversation, the one holding its package.json. Opens that app on the device, and starts whatever it needs to run.' },
         hostId,
       },
       output: { schema: { type: 'string' }, ...text },
@@ -174,8 +214,10 @@ export function apply(ctx: Context): void {
           .find(candidate => candidate.hostId === session.hostId && candidate.id === session.deviceId) ?? target
         // A booted AVD has a new id (its emulator serial), so the flags are resolved for the opened device.
         const agent = await service.agentTarget(sessionId, device)
+        if (args.app !== undefined) await openApp(exec, args.app, session)
         return JSON.stringify({
           device,
+          ...args.app === undefined ? {} : { app: phoneAppNote(device) },
           agentDevice: { command: agent.command, args: agent.args },
           quickStart: agentDeviceQuickStart(device, agent.command, agent.args),
         })

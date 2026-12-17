@@ -27,6 +27,7 @@ import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
 import { knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
+import type { PhoneDeviceAccess } from './PhoneFrame.tsx'
 import { setShareLinks } from './ShareDialog.tsx'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
@@ -168,6 +169,21 @@ export function apply(ctx: ClientContext): void {
   })
   ctx.inject(['sidebarContent', 'remote', 'remote.workspaceFiles', 'remote.session'], (scoped) => {
     const remote = scoped.remote
+    // The machine's simulators and emulators, while the Host has device support.
+    let devices: PhoneDeviceAccess | undefined
+    scoped.inject(['remote.device'], (deviceScope) => {
+      deviceScope.effect(() => {
+        const { device } = deviceScope.remote
+        devices = {
+          list: async () => {
+            const answer = await device.list()
+            return answer.ok ? { state: answer.value } : { message: answer.error.message }
+          },
+          setUp: (sessionId) => { scoped.sidebarContent.requestOpen(sessionId, 'device') },
+        }
+        return () => { devices = undefined }
+      }, 'ui-sidebar-files: simulators and emulators')
+    })
     // The path the next new Files pill of a session opens: a file to preview or a folder to expand to.
     const pending = new Map<string, { readonly path: string; readonly type: 'file' | 'directory' }>()
     const openFiles = new Map<string, FilesPill>()
@@ -375,7 +391,7 @@ export function apply(ctx: ClientContext): void {
         setRequested(undefined)
       }, [props.sessionId, requested])
       return createElement(FilesPane, {
-        ...props, t, remote, onFileChange, registerReveal, registerOpen, registerControl,
+        ...props, t, remote, devices, onFileChange, registerReveal, registerOpen, registerControl,
         copyOf: (path: string) => copies.get(`${props.sessionId}\u0000${path}`),
         onMissing: showMissing,
         takeReview: (path: string) => reviews.delete(`${props.sessionId}\u0000${path}`),

@@ -63,14 +63,15 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `requestPollMs` | `2000` | 保存副本的 Host 查找其所持有文件夹的发布请求的间隔；文件同步报告副本文件夹变化时也会查找。 |
 | `uploadConcurrency` | `8` | 一次发布中同时发送到 Aeven API 的文件数。 |
 | `databaseTimeoutMs` | `90000` | 一次 `app_database` 调用 Aeven API 的时间预算；它覆盖 API 允许应用数据库 owner 运行的最长迁移。 |
-| `devServers` | `false` | 文件夹中含 Vite 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
+| `devServers` | `false` | 文件夹中含 Vite 或 Expo 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
 | `devServerStartTimeoutMs` | `120000` | 开发服务器打印其应答地址之前可用的时长。 |
 | `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长。 |
 | `devServerGraceMs` | `3000` | 停止开发服务器或构建时，SIGTERM 与 SIGKILL 之间的时间。 |
 | `devServerOutputBytes` | `16384` | 开发服务器或构建失败时，为其日志条目保留的输出最多字节数。 |
 | `openInApplications` | `false` | `POST /api/app-preview/open-in` 是否在本 Host 所在桌面的浏览器中打开页面的预览地址，供 Files 窗格的“打开方式”菜单使用。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它。 |
 | `routeScanFiles` | `2000` | 为路径胶囊列出的地址最多读取的文件数：应用的源文件，或普通站点的页面。 |
-| `serveBuilds` | `false` | 在不运行开发服务器的 Host 上，文件夹中含 Vite 项目的站点是否提供项目最近一次构建写出的内容；与 `devServers` 互斥，两者都启用时加载失败。[托管 bundle](../../bundle/hosted-app/README.zh.md) 启用它。 |
+| `phoneOpenTimeoutMs` | `300000` | 手机应用在模拟器上打开最多允许的时间；设备上的第一个应用还会在其中安装 Expo Go。 |
+| `serveBuilds` | `false` | 在不运行开发服务器的 Host 上，文件夹中含 Vite 或 Expo 项目的站点是否提供项目最近一次构建写出的内容；与 `devServers` 互斥，两者都启用时加载失败。[托管 bundle](../../bundle/hosted-app/README.zh.md) 启用它。 |
 | `versionsDir` | 不设置 | 存放每个站点文件夹早期版本的目录，供“早期版本”列出和恢复。不设置时不保留版本。两个 bundle 都设置为 `avnHomePath('app-preview', 'versions')`。 |
 | `maxVersions` | `30` | 每个站点保留的版本数；最旧的先删除。 |
 
@@ -118,7 +119,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 带开发服务器的项目
 
-启用 `devServers` 时，若站点文件夹中有依赖 `vite` 且含 `dev` 脚本的 `package.json`，例如 Vite、TanStack Router 或 TanStack Start 项目，该站点就不以文件形式提供。包管理器取 `packageManager` 字段指定的那个，否则取按 `pnpm-lock.yaml`、`bun.lock`、`bun.lockb`、`yarn.lock`、`package-lock.json` 顺序找到的第一个锁文件所对应的包管理器，再否则使用 npm。每次导航都会重新读取项目。没有 `index.html` 的项目文件夹（如 TanStack Start 应用）按其文件夹地址所代表的 `index.html` 路径打开、暂存、发布和取消发布；其他不存在的页面一律返回 `404`。
+启用 `devServers` 时，若站点文件夹中有依赖 `vite` 且含 `dev` 脚本的 `package.json`，例如 Vite、TanStack Router 或 TanStack Start 项目，或有依赖 `expo` 与 `react-native-web` 且其 `dev` 或 `start` 脚本运行 `expo start` 的 `package.json`，该站点就不以文件形式提供。包管理器取 `packageManager` 字段指定的那个，否则取按 `pnpm-lock.yaml`、`bun.lock`、`bun.lockb`、`yarn.lock`、`package-lock.json` 顺序找到的第一个锁文件所对应的包管理器，再否则使用 npm。每次导航都会重新读取项目。没有 `index.html` 的项目文件夹（如 TanStack Start 应用）按其文件夹地址所代表的 `index.html` 路径打开、暂存、发布和取消发布；其他不存在的页面一律返回 `404`。
 
 - 第一个带凭据的请求通过子进程服务启动 `dev` 脚本，并追加 `--port <free port> --strictPort --host 127.0.0.1`，然后等待输出打印出回环地址；实际使用的就是该地址，因此丢弃这些参数的脚本仍然可用。启动失败或超过 `devServerStartTimeoutMs` 时，会连同其输出末尾一起记录日志，站点改以文件形式提供。
 - 所有方法的请求都会转发，去掉 `X-Aeven-Preview` 头并带上 `Accept-Encoding: identity`；HTML 应答会加入页面脚本。文件夹的 `index.html` 在该文件夹的地址 `/`（应用起始的路由）打开。
@@ -129,6 +130,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 发布到目录时，会为每个构建出的文件指明账户同步的项目副本中已存有它的位置：`public/` 下路径和大小相同的文件（Vite 构建会原样复制它），否则是构建输出中的该文件。API 在那里找到大小和哈希与声明一致的文件时直接采用，因此只上传同步文件夹中缺少的文件。
 - 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；仅为一次借用而启动的服务器在释放时停止，正在运行的服务器在有借用未归还期间持续运行。`devServers` 关闭时，`lend` 应答 undefined。`published(sessionId, paths)` 根据内存中的站点注册表应答某页面所在文件夹的站点是否有已发布副本；页面可以以工作区路径、绝对路径或二者同时给出。`shareSite(sessionId, path, account, signal)` 把页面所在文件夹（先按发布的方式构建）发布到一个供共享链接使用的独立站点，并应答 `{ url }`，即页面在该站点的地址；站点的名称和标识由账户、会话和文件夹派生，因此再次共享同一页面会替换该副本。页面自身的站点、记录及其发布状态保持不变，共享站点不保留也不同步任何记录。本 Host 不持有其文件夹的页面，从另一台设备为它保留的副本发布；其中的项目从保留的构建输出发布。`keptPage(sessionId, path, account, signal)` 在账户可以访问其会话时，应答这类页面本身的大小和读取器。Aeven API 没有该账户的登录时应答 `{ refused }` 为 `signed-out`，账户无法读取页面时为 `not-found`，超过 `maxPublishBytes` 或 `maxPublishFiles` 时为 `too-large`，构建失败时为 `build-failed`，没有 `apiUrl` 或 API 以其他原因拒绝时为 `unavailable`。
 - 文件夹中没有 `node_modules` 的项目（例如账户的另一台设备创建的应用）不启动开发服务器：其站点像提供构建结果那样提供该项目最近一次的构建产物，没有构建产物时则把文件夹作为文件提供。每次导航都会重新读取，因此安装依赖包后开发服务器即恢复。
+- 手机应用（Expo 项目）以其开发服务器同时提供的浏览器版本预览。该服务器只应答发往 `localhost` 的请求，因此 Host 以该 `Host` 发送请求；来自站点自身源的请求，其 `Origin` 也同样替换。打开的站点随后带有 `phone: { devices }`，客户端在页面外绘制一部手机，并告知页面刘海与主屏幕指示条占用的空间。`POST /api/app-preview/device` 与 `appProjects.openOnDevice(session, app, device, signal)` 通过开发服务器自身的 `/_expo/open` 在模拟器上打开同一应用，它会在设备上安装 Expo Go。在对话关闭该设备之前，服务器持续运行。
 
 ### 提供构建结果的项目
 

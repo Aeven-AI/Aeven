@@ -53,6 +53,9 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../device/device"
+    },
+    {
       "path": "../../typert/protocol"
     }
   ]

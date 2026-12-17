@@ -58,6 +58,7 @@ import {
   type PublishedPage, type SitePage,
   type SiteRoutes,
 } from './app-preview.ts'
+import { PhoneFrame, type PhoneDeviceAccess } from './PhoneFrame.tsx'
 import { PublishDialog } from './PublishDialog.tsx'
 import { ShareDialog, useShareLinks } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
@@ -101,6 +102,8 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
   readonly registerControl?: ((control: ExplorerPaneControl) => () => void) | undefined
   readonly t: TranslateNS<'sidebarFiles'>
   readonly remote: ClientRemote
+  /** The machine's simulators and emulators, for a phone app's preview; absent on a Host without device support. */
+  readonly devices?: PhoneDeviceAccess | undefined
   /**
    * The stored copy another surface named for a file, which an image, video, or audio file plays from instead of
    * the workspace path, such as a file another device wrote.
@@ -323,7 +326,7 @@ function fromTextField(event: ReactKeyboardEvent): boolean {
  */
 export function FilesPane({
   sessionId, surfaceId, visible, setTab, t, remote, requestedFile, opening, requestedFolder, registerReveal, registerOpen,
-  registerControl, onFileChange, copyOf, onMissing, takeReview, openInNewTab,
+  registerControl, onFileChange, copyOf, onMissing, takeReview, openInNewTab, devices,
 }: FilesPaneProps): ReactNode {
   const session = sessionId as SessionId
   const [memory, setMemory] = useState<ExplorerMemory>(() => recall(sessionId, surfaceId))
@@ -1239,6 +1242,7 @@ export function FilesPane({
               canDock={dockRoom}
               htmlView={memory.htmlView}
               remote={remote}
+              devices={devices}
               sessionId={sessionId}
               t={t}
               // A file outside the workspace has no tree of its own folders to keep its path above; its folders
@@ -2130,7 +2134,7 @@ function PaneImage({ src, alt, loadingLabel }: { src: string | undefined; alt: s
 
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
-  path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, sessionId, t,
+  path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, devices, sessionId, t,
   onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, site, onNavigate, onBuilds,
 }: {
   path: string
@@ -2151,6 +2155,8 @@ function FileView({
   canDock: boolean
   htmlView: 'preview' | 'source'
   remote: ClientRemote
+  /** See {@link FilesPaneProps.devices}. */
+  devices: PhoneDeviceAccess | undefined
   sessionId: string
   t: TranslateNS<'sidebarFiles'>
   onReveal: (path: string) => void
@@ -2900,7 +2906,20 @@ function FileView({
           ? <div className={clsx(css.note, css.fileNote)} hidden={!showPreview}>{content.message}</div>
           : (
             <div className={css.previewStage} hidden={!showPreview}>
-              {liveSite !== null && (
+              {liveSite?.phone !== undefined && (
+                <PhoneFrame
+                  site={liveSite}
+                  title={name}
+                  frame={frame}
+                  setFrame={setFrame}
+                  loaded={pageLoaded}
+                  devices={liveSite.phone.devices ? devices : undefined}
+                  sessionId={sessionId}
+                  path={path}
+                  t={t}
+                />
+              )}
+              {liveSite !== null && liveSite.phone === undefined && (
                 // The site's page says when it is ready; its first load may be the site's entry document.
                 <iframe
                   ref={setFrame}

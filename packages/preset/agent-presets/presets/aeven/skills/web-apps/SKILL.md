@@ -1,11 +1,15 @@
 ---
 name: web-apps
-description: Make a web app with React and Vite — pages, forms, charts, dashboards, tools, games — and show it running beside the conversation. Use when someone asks for an app or an interactive site, not for a single static page.
+description: Make a web app with React and Vite, or a phone app for iPhone and Android with Expo — pages, forms, charts, dashboards, tools, games — and show it running beside the conversation. Use when someone asks for an app, a mobile app or an interactive site, not for a single static page.
 ---
 
 # Web apps
 
 Run `command -v aeven-new-app` first: its answer decides how the app is made. `$SKILL` below is this skill's directory, from `<skill_resources>`.
+
+## Phone apps
+
+When the person asks for a mobile app, an iPhone or Android app, or something made for a phone, such as a tracker they carry along, and not for a website, make a phone app: read `$SKILL/phone/phone-apps.md` and follow it. Where `aeven-new-app` exists, phone apps cannot be made: say so, and offer the two ways on, the phone app in Æven Desktop or a web app made for phone screens here. When it is unclear which they want, ask once with `ask_user_question`: a phone app, or a website that also works on phones.
 
 ## When `aeven-new-app` exists
 

@@ -2171,8 +2171,8 @@ export interface Config {
   /** Files of a publish sent to the Aeven API at once. */
   readonly uploadConcurrency: number
   /**
-   * Whether a site whose folder holds a Vite project, such as a TanStack one, previews through the project's own
-   * `dev` script and publishes what its `build` script writes. The scripts run as this Host's user, through the
+   * Whether a site whose folder holds a Vite project, such as a TanStack one, or an Expo project previews through the
+   * project's own dev script and publishes what its `build` script writes. The scripts run as this Host's user, through the
    * subprocess service, so only a Host whose workspaces belong to that user turns it on.
    */
   readonly devServers: boolean
@@ -2185,6 +2185,11 @@ export interface Config {
   /** Most bytes of a dev server's or build's output kept for the log entry of its failure. */
   readonly devServerOutputBytes: number
   /**
+   * How long a phone app may take to open on a simulator or emulator, in milliseconds; the first one on a device
+   * downloads Expo Go to it.
+   */
+  readonly phoneOpenTimeoutMs: number
+  /**
    * Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for
    * the Files pane's Open with menu. Only a Host whose desktop is the reader's own turns it on.
    */
@@ -2192,7 +2197,7 @@ export interface Config {
   /** Most files read for the addresses the path pill lists: an app's source files, or a plain site's pages. */
   readonly routeScanFiles: number
   /**
-   * Whether a site whose folder holds a Vite project serves what the project's build last wrote, on a Host that runs
+   * Whether a site whose folder holds a Vite or Expo project serves what the project's build last wrote, on a Host that runs
    * no dev server: the first of the build outputs that holds an `index.html`, with that page answering every page
    * request that names no file, and a publish copies it without building. The project's own commands build it, such
    * as the agent's in a sandbox. Exclusive with `devServers`.

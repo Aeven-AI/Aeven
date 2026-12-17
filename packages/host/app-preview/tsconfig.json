@@ -36,6 +36,9 @@
       "path": "../../credentials/credentials"
     },
     {
+      "path": "../../device/device"
+    },
+    {
       "path": "../../fs/fs"
     },
     {

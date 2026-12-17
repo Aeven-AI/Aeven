@@ -799,13 +799,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'projectAt(page: string): Promise<AppProject | undefined>',
         description: 'The project a page is the source page of.',
         parameters: [{ name: 'page', description: 'the absolute path of a page on this machine\'s disk.' }],
-        returns: 'the project, or undefined for a page that is not the `index.html` of a folder whose `package.json` depends on Vite and has a `dev` script.',
+        returns: 'the project, or undefined for a page that is not the `index.html` of a folder whose `package.json` makes it a dev-server project, one of Vite or of Expo.',
       },
       {
         signature: 'lend(project: AppProject): Promise<DevServerLoan | undefined>',
         description: 'Borrow the project\'s dev server, starting it when none runs; the caller releases it once done.',
         parameters: [{ name: 'project', description: 'a project {@link AppProjects.projectAt} answered.' }],
         returns: 'the loan, or undefined on a Host without dev servers or when the server could not start.',
+      },
+      {
+        signature: 'openOnDevice(session: Session, app: string, device: DeviceSession, signal: AbortSignal): Promise<PhoneOpenResult>',
+        description: 'Open a phone app made in a conversation on a device the conversation holds, from the dev server its preview runs on, which keeps running while the device stays open.',
+        parameters: [{ name: 'session', description: 'the conversation.' }, { name: 'app', description: 'the app\'s folder as the model wrote it.' }, { name: 'device', description: 'the conversation\'s open device.' }, { name: 'signal', description: 'stops waiting for the app to open.' }],
+        returns: 'whether the app opened, or why not.',
       },
       {
         signature: 'published(sessionId: SessionId, paths: readonly string[]): boolean',
@@ -8552,7 +8558,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DevProject',
-    declaration: 'export interface DevProject {\n    readonly root: string;\n    readonly manager: PackageManager;\n    readonly builds: boolean;\n}',
+    declaration: 'export interface DevProject {\n    readonly root: string;\n    readonly manager: PackageManager;\n    readonly kind: DevProjectKind;\n    readonly script: string;\n    readonly builds: boolean;\n}',
+  },
+  {
+    name: 'DevProjectKind',
+    declaration: 'export type DevProjectKind = \'vite\' | \'expo\';',
   },
   {
     name: 'DevServerLoan',
@@ -10097,6 +10107,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PersonProfile',
     declaration: 'export interface PersonProfile {\n    readonly displayName?: string;\n    readonly avatarUrl?: string;\n}',
+  },
+  {
+    name: 'PhoneOpenRefusal',
+    declaration: 'export type PhoneOpenRefusal = \'not-phone-app\' | \'unavailable\' | \'not-started\';',
+  },
+  {
+    name: 'PhoneOpenResult',
+    declaration: 'export type PhoneOpenResult = {\n    readonly kind: \'opened\';\n} | {\n    readonly kind: \'refused\';\n    readonly reason: PhoneOpenRefusal;\n} | {\n    readonly kind: \'failed\';\n    readonly detail: string;\n};',
   },
   {
     name: 'PlatformInvocation',

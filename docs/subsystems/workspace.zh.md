@@ -211,7 +211,7 @@ The projects of pages on this machine's disk, and whether a page's site is publi
  * The project a page is the source page of.
  * @param page - the absolute path of a page on this machine's disk.
  * @returns the project, or undefined for a page that is not the `index.html` of a folder whose `package.json`
- * depends on Vite and has a `dev` script.
+ * makes it a dev-server project, one of Vite or of Expo.
  */
 projectAt(page: string): Promise<AppProject | undefined>
 
@@ -221,6 +221,17 @@ projectAt(page: string): Promise<AppProject | undefined>
  * @returns the loan, or undefined on a Host without dev servers or when the server could not start.
  */
 lend(project: AppProject): Promise<DevServerLoan | undefined>
+
+/**
+ * Open a phone app made in a conversation on a device the conversation holds, from the dev server its preview runs
+ * on, which keeps running while the device stays open.
+ * @param session - the conversation.
+ * @param app - the app's folder as the model wrote it.
+ * @param device - the conversation's open device.
+ * @param signal - stops waiting for the app to open.
+ * @returns whether the app opened, or why not.
+ */
+openOnDevice(session: Session, app: string, device: DeviceSession, signal: AbortSignal): Promise<PhoneOpenResult>
 
 /**
  * Whether a page's site has a published copy, read from the site registry in memory.
@@ -277,7 +288,7 @@ shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSign
 keptPage(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<KeptPage | undefined>
 ```
 
-Types: [SessionId](core.zh.md)
+Types: [Session](session.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/host/app-preview/src/index.ts`](../../packages/host/app-preview/src/index.ts)
 

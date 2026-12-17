@@ -18,6 +18,9 @@
       "path": "../device"
     },
     {
+      "path": "../../host/app-preview"
+    },
+    {
       "path": "../../llm/llm"
     },
     {

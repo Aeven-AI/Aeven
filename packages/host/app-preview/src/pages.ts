@@ -216,7 +216,8 @@ self.addEventListener('fetch', (event) => {
  * files that are not pages, and to the page already shown, whether named by its file or by its folder's address,
  * behave as written. The page shown is the file the document loaded from, read once: a document loaded at an address
  * that names no page, such as a built app's `/prices`, is the site's `/index.html`, and an app's router changing the
- * address later does not make its own entry page another page.
+ * address later does not make its own entry page another page. A phone app's page also learns from the frame how much
+ * room the phone's island and home bar take.
  * @returns the script's text.
  */
 export function pageScript(): string {
@@ -234,6 +235,17 @@ export function pageScript(): string {
   const ready =() => { parent.postMessage({ [KEY]: 'ready', path: location.pathname }, '*'); };
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', ready, { once: true });
   else ready();
+  // A phone app's frame draws an island and a home bar over the page and says how much room they take. A browser has
+  // no way to set its safe-area environment values, so the element that react-native-safe-area-context measures them
+  // by gets that room as its padding; it reports the change itself.
+  const phone = new CSSStyleSheet();
+  addEventListener('message', (event) => {
+    const data = event.data;
+    if (event.source !== parent || data === null || typeof data !== 'object' || data[KEY] !== 'insets') return;
+    const room = ['top', 'right', 'bottom', 'left'].map((edge) => Number(data[edge]) + 'px').join(' ');
+    phone.replaceSync('div[style*="safe-area-inset-top"] { padding: ' + room + ' !important; }');
+    if (!document.adoptedStyleSheets.includes(phone)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, phone];
+  });
   // An app that changes its address without loading a document says so, so the app's path pill follows it.
   const route = () => { parent.postMessage({ [KEY]: 'route', path: location.pathname }, '*'); };
   for (const name of ['pushState', 'replaceState']) {

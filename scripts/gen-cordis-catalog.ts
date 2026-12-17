@@ -797,6 +797,7 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   AppProject: 'package-owned type is documented in packages/host/app-preview/src/index.ts',
   DevServerLoan: 'package-owned type is documented in packages/host/app-preview/src/dev-server.ts',
+  PhoneOpenResult: 'package-owned type is documented in packages/host/app-preview/src/phone-devices.ts',
   PublishedPage: 'package-owned type is documented in packages/host/app-preview/src/index.ts',
   KeptPage: 'package-owned type is documented in packages/host/app-preview/src/index.ts',
   SharedSiteResult: 'package-owned type is documented in packages/host/app-preview/src/index.ts',

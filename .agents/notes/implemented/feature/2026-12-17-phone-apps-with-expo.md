@@ -1,0 +1,32 @@
+# Agent Note: Phone apps for iPhone and Android, made with Expo
+
+Status: implemented
+
+English | [中文](2026-12-17-phone-apps-with-expo.zh.md)
+
+## Problem
+
+Æven made web apps only. Asked for an iPhone or Android app, the agent made a web page, although the desktop app already shows simulators and emulators beside the chat. Lovable makes such apps with Expo: it keeps the project in an `expo/` folder, previews the browser version in a drawn iPhone, and runs the app on rented cloud simulators.
+
+## Decision
+
+The web-apps skill gains an `expo` template, a guide read only for phone apps (`phone/phone-apps.md`), and a database and sign-in helper for React Native. Everything after that reuses what web apps have: `new-app.mjs`, the app preview and its dev servers, builds, cards, versions, publishing and databases.
+
+- **One dev server for the preview and the devices.** Expo's server answers the browser version and both phone platforms, so one edit reloads all of them. `devProjectOf` recognises an Expo project, and the preview rewrites `Host` and the site's own `Origin`, because Expo refuses other names while it listens on loopback only.
+- **The preview is the browser version in a drawn phone.** It starts in seconds and needs no simulator. Dark mode is the frame's CSS `color-scheme`, which the page inside reads as the system's. The page script gives the element `react-native-safe-area-context` measures the phone's insets; the template wraps the app in that package's `SafeAreaProvider`, because Expo Router reports zero insets in a browser.
+- **Devices through Expo Go.** `POST /_expo/open` installs Expo Go and opens the app on the first running device of a platform. When several run, the Host opens the link on the conversation's own device instead. A loan keeps the dev server running until the conversation closes the device.
+- **Sign-in returns to Expo Go on the same machine.** The helper sends people back to `exp://127.0.0.1:<port>/--/`, and the Aeven API accepts `exp:` for loopback addresses only, as it does `http:`. The helper builds that address itself, because `Linking.createURL` in Expo Go 58.0.7 for Android answers the app's own scheme, which Expo Go does not open.
+- **Cards for projects without an `index.html`.** `tool-bash` asks `appProjects` whether a folder runs without that file, so a build of an Expo or TanStack Start app also ends in an app card.
+
+## Alternatives considered
+
+- **Swift and Kotlin projects.** They need Xcode and Gradle builds for each change, twice the code, and have no browser version to preview.
+- **A development build instead of Expo Go.** It allows any native package, and needs a native build of several minutes for each app and platform. Packages outside Expo Go are refused in the guide until then.
+- **The simulator as the only preview.** It needs Xcode or Android Studio, and takes far longer to start than a page.
+
+## Consequences
+
+- Hosted Aeven has no simulators and installs no packages, so phone apps are made in Æven Desktop; the skill says so there. The web client shows such an app's last build.
+- `node_modules` of a phone app takes about 590 MB, cloned from the installed template where the file system clones.
+- Publishing puts the browser version online. Installing on a phone and the app stores are not covered.
+- Expo Go on Android receives no push messages, and the simulators have no camera.

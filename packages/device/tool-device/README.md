@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`avn-tool-device` registers four tools on `ctx.tools`: `device_list`, `device_open`, `device_screenshot`, and `device_close`. Each reads `ctx.devices` at call time, so the package holds no device state of its own: `device_open` boots or attaches a device, records it for the calling agent, and returns the `agent-device` executable pinned to that device, and every later step of driving it — taps, typing, installs, logs — runs through that CLI rather than through a tool per operation. All four tools register on every host; a deployment without `ctx.devices`, with device support switched off, or without agent access answers with its own fixed sentence instead of hiding the tool.
+`avn-tool-device` registers four tools on `ctx.tools`: `device_list`, `device_open`, `device_screenshot`, and `device_close`. Each reads `ctx.devices` at call time, so the package holds no device state of its own: `device_open` boots or attaches a device, records it for the calling agent, and returns the `agent-device` executable pinned to that device, and every later step of driving it — taps, typing, installs, logs — runs through that CLI rather than through a tool per operation. With `app`, the folder of an Expo app made in the conversation, `device_open` also opens that app on the device through `ctx.appProjects` ([app preview](../../host/app-preview/README.md)) and fails with `DEVICE_APP_NOT_OPENED` and the reason when it cannot. All four tools register on every host; a deployment without `ctx.devices`, with device support switched off, or without agent access answers with its own fixed sentence instead of hiding the tool.
 
 ## Table of Contents
 

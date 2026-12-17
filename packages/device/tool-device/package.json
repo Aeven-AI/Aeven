@@ -29,6 +29,7 @@
   "peerDependencies": {
     "@aeven/attachment": "workspace:^",
     "@aeven/device": "workspace:^",
+    "@aeven/host-app-preview": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
@@ -36,9 +37,15 @@
   "devDependencies": {
     "@aeven/attachment": "workspace:^",
     "@aeven/device": "workspace:^",
+    "@aeven/host-app-preview": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@aeven/util-values": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/host-app-preview": {
+      "optional": true
+    }
   }
 }

@@ -1,17 +1,18 @@
 /**
- * Start a web app in a new folder from one of this skill's templates, with its packages already installed.
+ * Start a web or phone app in a new folder from one of this skill's templates, with its packages already installed.
  *
  *   node new-app.mjs <template> <folder>
  *
  * Templates, the folders of `../templates`:
  *   vite             React + TypeScript on Vite.
  *   tanstack-start   TanStack Start, whose build writes a static `index.html`.
+ *   expo             A phone app for iPhone and Android with Expo and React Native, which also runs in a browser.
  *
  * The first app from a template version runs `npm ci` once in `<Aeven home>/app-templates/<template>/<version>`, where
  * the Aeven home is `$AVN_HOME` or `~/.aeven`. Every app is then a copy of that folder, cloned file by file where the
  * file system supports it (APFS, Btrfs, XFS) and copied elsewhere, so it owns its `node_modules` and can add packages.
  * The version is a hash of the template's files: a template that changes installs anew, and older versions are removed.
- * The folder must be missing or empty; the app's package takes the folder's name.
+ * The folder must be missing or empty; the app's package takes the folder's name, and so does a phone app's `app.json`.
  */
 
 import { createHash } from 'node:crypto'
@@ -95,6 +96,14 @@ function rename(folder) {
     rmSync(path)
     writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`)
   }
+  const settings = join(folder, 'app.json')
+  if (!existsSync(settings)) return
+  const app = JSON.parse(readFileSync(settings, 'utf8'))
+  app.expo.name = basename(folder)
+  app.expo.slug = name.replace(/[^a-z0-9-]+/gu, '-')
+  // A link scheme starts with a letter.
+  app.expo.scheme = name.replace(/[^a-z0-9]+/gu, '').replace(/^[0-9]+/u, '') || 'app'
+  writeFileSync(settings, `${JSON.stringify(app, null, 2)}\n`)
 }
 
 const names = readdirSync(TEMPLATES).sort()

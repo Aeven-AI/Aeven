@@ -21,6 +21,7 @@ import type { JobId, JobOutcome, JobProducedFile, JobRegistry } from '@aeven/job
 import { sessionDirectory } from '@aeven/working-directory'
 import type {} from '@aeven/user-approval'
 import type {} from '@aeven/shell-env'
+import type {} from '@aeven/host-app-preview'
 import type { SandboxExecutionPolicy, SandboxMode } from '@aeven/sandbox'
 import { ESCALATION_TARGETS, approveEscalation, canonicalPath, validateEscalationArgs } from '@aeven/sandbox'
 import type { SandboxPolicyService } from '@aeven/sandbox-policy'
@@ -779,6 +780,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         const appBuilds = await watchAppBuilds({
           fs, command: args.command, workspace, workspaceRoot: detectRoot, workdir: workdir ?? detectRoot,
           buildOutputs: appBuildOutputs, outsideWorkspace: !shareOutputFiles, signal: exec.signal,
+          runsAt: async page => await ctx.get('appProjects')?.projectAt(page) !== undefined,
         })
         if (outputs === undefined && appBuilds === undefined) return undefined
         const root = shareOutputFiles ? workspace : undefined

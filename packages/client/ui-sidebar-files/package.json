@@ -75,6 +75,7 @@
     "@aeven/client-ui-renderer": "workspace:^",
     "@aeven/client-ui-sidebar-select": "workspace:^",
     "@aeven/client-ui-slots": "workspace:^",
+    "@aeven/device": "workspace:^",
     "@aeven/experimental-browser-overlay": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",

@@ -1,0 +1,4 @@
+# The app reads only names that start with EXPO_PUBLIC_, so the database's values are passed on under such names.
+EXPO_PUBLIC_AEVEN_DB_URL=$VITE_AEVEN_DB_URL
+EXPO_PUBLIC_AEVEN_DB_KEY=$VITE_AEVEN_DB_KEY
+EXPO_PUBLIC_AEVEN_SIGN_IN_URL=$VITE_AEVEN_SIGN_IN_URL
