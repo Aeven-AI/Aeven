@@ -69,6 +69,16 @@ describe('RelayConnection', () => {
       handlers(), 2000, 2000, 0, 0)).rejects.toThrow()
   })
 
+  it('tells a refused credential from a relay that could not answer', async () => {
+    relay.handshakeStatus = 502
+    try {
+      await expect(RelayConnection.open(relay.url, { scheme: 'Bearer', token: 'ok-bob' },
+        handlers(), 2000, 2000, 0, 0)).rejects.toMatchObject({ code: 'unavailable' })
+    } finally {
+      relay.handshakeStatus = undefined
+    }
+  })
+
   it('delivers pushed frames and ignores unknown pushes', async () => {
     const frameHandler = vi.fn()
     const receiver = await RelayConnection.open(relay.url, { scheme: 'Bearer', token: 'ok-bob' },
