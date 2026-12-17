@@ -263,8 +263,12 @@ export class AppWebEntry {
         // Before the graph boots: the connection builds its caller once, from
         // whatever the transport hook holds at that moment.
         auth.installAuthenticatedTransport()
+        // The reader is where the sign-in returns them, so an invitation is not kept for the next sign-in.
+        auth.settleInvitationReturn()
         return true
       }
+      // Read under the cover, so the sign-in screen names the invitation from its first paint.
+      const invitation = result.state === 'unauthenticated' ? await auth.loadSignInInvitation(window.location.pathname) : undefined
       // A screen is the page now, so the boot's cover comes off it.
       hidePreloader()
       // Whatever was rendered into the mount point has to let go of it before
@@ -295,7 +299,7 @@ export class AppWebEntry {
         // so signing in returns the reader to what they asked for.
         let screen = auth.mountAuthScreen(this.container, pathname, cover)
         if (screen === undefined) {
-          auth.requireSignIn(pathname + window.location.search)
+          auth.requireSignIn(pathname + window.location.search, invitation?.registered === false)
           screen = auth.mountAuthScreen(this.container, window.location.pathname, cover)
         }
         if (screen === undefined) throw new Error('web boot: no authentication screen owns the page')

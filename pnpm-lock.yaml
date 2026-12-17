@@ -3153,6 +3153,9 @@ importers:
       '@aeven/api-session-controller':
         specifier: workspace:^
         version: link:../../api/session-controller
+      '@aeven/api-workspace-controller':
+        specifier: workspace:^
+        version: link:../../api/workspace-controller
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
@@ -4664,6 +4667,9 @@ importers:
       '@aeven/client-store':
         specifier: workspace:^
         version: link:../store
+      '@aeven/client-ui-account-aeven':
+        specifier: workspace:^
+        version: link:../ui-account-aeven
       '@aeven/client-ui-auth-aeven':
         specifier: workspace:^
         version: link:../ui-auth-aeven

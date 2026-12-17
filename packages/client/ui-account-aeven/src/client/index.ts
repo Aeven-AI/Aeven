@@ -14,6 +14,7 @@ import type {} from '@aeven/client-ui-layout/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-session/client'
 import type {} from '@aeven/client-ui-settings/client'
+import type {} from '@aeven/api-workspace-controller/client'
 import type { ClientRemote, RemoteResult } from '@aeven/api-remotes/client'
 import type { ISessions } from '@aeven/api-session-controller/client'
 import type { ProjectNotificationId, ProjectOfferId, ProjectOfferResult } from '@aeven/host-project-offer/types'
@@ -28,10 +29,26 @@ import {
 } from './AccountMenu.tsx'
 import { AccountSection, type AccountSectionInjected } from './AccountSection.tsx'
 import type { CloudSubscription } from './cloud.ts'
+import { InvitationJoin, type InvitationHost } from './invitation.ts'
+import { InvitationDialog, type InvitationDialogInjected } from './InvitationDialog.tsx'
 import { en, es, NS, zh, type AccountAevenKey } from './locales.ts'
 
 export type { AccountMenuInjected, AccountMenuProps, AccountReader } from './AccountMenu.tsx'
 export type { AccountSectionInjected, AccountSectionProps } from './AccountSection.tsx'
+export type { InvitationDialogInjected, InvitationDialogProps } from './InvitationDialog.tsx'
+export type { InvitationFailure, InvitationState } from './invitation.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * Show an invitation to a shared workspace or chat, for the reader to accept or decline, as when the notification
+     * naming it was tapped.
+     * @mode emit
+     * @param offerId - the invitation's id.
+     */
+    'invitation/open'(offerId: string): void
+  }
+}
 
 declare module '@aeven/client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -81,6 +98,20 @@ const PROGRESS_ROUTE = 'api/account-data/export/progress'
 
 /** Required services for locale registration, the header seat, and the Account page. */
 export const inject = ['slots', 'locale']
+
+/**
+ * The one call of the `uiWorkspace` service this plugin makes. Its package depends on this one through the sync
+ * settings, so the type cannot be imported from it.
+ */
+interface WorkspaceNavigation {
+  startSession(workspaceId: string): void
+}
+
+/** The address an invitation's mail links to; the auth library's route, which a plugin bundle cannot import. */
+const INVITE_ADDRESS = /^\/invite\/([0-9a-f]{32})\/*$/
+
+/** Query of an invitation address opened from a notification, which asks before joining. */
+const REVIEW_PARAM = 'review'
 
 /** Page global the authentication gate states the reader on. */
 interface ReaderScope {
@@ -141,9 +172,11 @@ function failureOf(carried: RemoteResult<ProjectOfferResult<unknown>>): AccountN
 /**
  * The Notifications operations over the projectOffer Remote.
  * @param remote - the Remote.
+ * @param open - opens a chat.
+ * @param joined - opens the shared workspace or chat of an invitation the reader accepted.
  * @returns the operations.
  */
-function noticesOver(remote: OfferRemote, open: (sessionId: string) => void): AccountNotifications {
+function noticesOver(remote: OfferRemote, open: (sessionId: string) => void, joined: AccountNotifications['joined']): AccountNotifications {
   // Reading the list also reads the account's shared projects on the Host, which updates every Workspace they change.
   const follow = (listener: () => void): (() => void) => publishedReader()?.onNotifications(listener) ?? (() => {})
   // The menu hands back only ids this Remote listed, so they carry the brands they were listed with.
@@ -155,12 +188,96 @@ function noticesOver(remote: OfferRemote, open: (sessionId: string) => void): Ac
       const failure = failureOf(carried)
       if (failure !== undefined) return { failure }
       const value = carried.ok && carried.value.ok ? carried.value.value : undefined
-      return value !== undefined && 'sessionId' in value ? { sessionId: value.sessionId } : {}
+      if (value === undefined) return {}
+      if ('projectId' in value) return { projectId: value.projectId }
+      return 'sessionId' in value ? { sessionId: value.sessionId } : {}
     },
     decline: async offerId => failureOf(await remote.decline({ offerId: offerId as ProjectOfferId })),
     open,
+    joined,
     follow,
   }
+}
+
+/**
+ * What taking up an invitation reads and calls.
+ * @param ctx - Client root context.
+ * @param offers - the projectOffer Remote, or undefined where the Host mounts none.
+ * @returns the calls.
+ */
+function invitationHost(ctx: ClientContext, offers: () => OfferRemote | undefined): InvitationHost {
+  // `ctx.get`: these belong to the chat surface, absent where no chat is mounted.
+  const sessions = (): ISessions | undefined => ctx.get('sessions')
+  const listed = (): string => `${String(ctx.get('workspaces')?.list.getSnapshot().items.length)}/${String(sessions()?.list.getSnapshot().ids.length)}`
+  return {
+    read: offerId => publishedReader()?.invitation(offerId) ?? Promise.reject(new Error('account: nobody is signed in')),
+    email: () => publishedReader()?.email,
+    accept: async (offerId) => {
+      const carried = await offers()?.accept({ offerId: offerId as ProjectOfferId })
+      const failure = carried === undefined ? 'failed' : failureOf(carried)
+      return failure === undefined || failure === 'locked' ? failure : 'failed'
+    },
+    decline: async (offerId) => {
+      const carried = await offers()?.decline({ offerId: offerId as ProjectOfferId })
+      return carried !== undefined && failureOf(carried) === undefined
+    },
+    projects: async () => {
+      const carried = await offers()?.projects()
+      const projects = carried === undefined ? undefined : valueOf(carried)?.projects
+      return projects?.map(project => ({
+        ...project,
+        members: project.members.map(({ name, role, image }) => {
+          const imageUrl = image === null ? undefined : publishedReader()?.pictureUrl(image)
+          return { name, role, ...imageUrl === undefined ? {} : { imageUrl } }
+        }),
+      }))
+    },
+    open: (project) => {
+      if (project.kind === 'chat') {
+        const chats = sessions()
+        const chat = chats?.list.getSnapshot().ids.find(id => id === project.sessionId)
+        if (chats === undefined || chat === undefined) return false
+        chats.open(chat)
+        return true
+      }
+      const workspace = ctx.get('workspaces')?.list.getSnapshot().items.find(item => item.workspaceId === project.linkedWorkspaceId)
+      const navigation = (ctx as unknown as { get(name: 'uiWorkspace'): WorkspaceNavigation | undefined }).get('uiWorkspace')
+      if (workspace === undefined || navigation === undefined) return false
+      navigation.startSession(workspace.workspaceId)
+      return true
+    },
+    follow: (listener) => {
+      let seen = listed()
+      // The lists also change with every reply; only a workspace or chat that arrived can be the invitation's.
+      const onList = (): void => {
+        const now = listed()
+        if (now === seen) return
+        seen = now
+        listener()
+      }
+      const disposers = [
+        publishedReader()?.onNotifications(listener),
+        ctx.get('workspaces')?.list.subscribe(onList),
+        sessions()?.list.subscribe(onList),
+      ]
+      return () => { for (const dispose of disposers) dispose?.() }
+    },
+    switchAccount: (offerId) => {
+      void publishedReader()?.signOut().finally(() => { window.location.assign(`/invite/${offerId}`) })
+    },
+  }
+}
+
+/**
+ * Take the invitation the address names off it, so the address shows the chat that opens.
+ * @returns the invitation and whether to ask before joining, or undefined on any other address.
+ */
+function takeAddressedInvitation(): { readonly offerId: string; readonly review: boolean } | undefined {
+  const offerId = INVITE_ADDRESS.exec(window.location.pathname)?.[1]
+  if (offerId === undefined) return undefined
+  const review = new URLSearchParams(window.location.search).has(REVIEW_PARAM)
+  window.history.replaceState(null, '', '/')
+  return { offerId, review }
 }
 
 /** Register the dictionaries and the resident navigation-band account menu. */
@@ -197,16 +314,19 @@ export function apply(ctx: ClientContext): void {
     }
   }
 
+  // `ctx.get`, not a declared injection: the Remote exists only where the Host mounts project offers.
+  const offers = (): OfferRemote | undefined => ctx.get('remote.projectOffer') as OfferRemote | undefined
+  const join = new InvitationJoin(invitationHost(ctx, offers))
+
   // One operations object per mounted Remote, so the menu's effects keyed on it do not run on every render.
   let notices: { remote: OfferRemote; operations: AccountNotifications } | undefined
   const notifications = (): AccountNotifications | undefined => {
-    // `ctx.get`, not a declared injection: the Remote exists only where the Host mounts project offers.
-    const remote = ctx.get('remote.projectOffer') as OfferRemote | undefined
+    const remote = offers()
     if (remote === undefined) return undefined
     if (notices?.remote !== remote) {
       // `ctx.get`: the session list is the chat surface's, absent where no chat is mounted.
       const open = (sessionId: string): void => { ctx.get('sessions')?.open(sessionId as Parameters<ISessions['open']>[0]) }
-      notices = { remote, operations: noticesOver(remote, open) }
+      notices = { remote, operations: noticesOver(remote, open, (projectId, title, from) => { void join.arrive(projectId, title, from) }) }
     }
     return notices.operations
   }
@@ -260,6 +380,25 @@ export function apply(ctx: ClientContext): void {
   // when the gate stated a reader, so a deployment without Aeven has no tab.
   const reader = publishedReader()
   if (reader === undefined) return
+
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'invitation',
+    locale: NS,
+    inject: (): InvitationDialogInjected => ({
+      hooks: { invitation: join.state },
+      accept: () => { join.accept() },
+      decline: () => { join.decline() },
+      retry: () => { join.retry() },
+      switchAccount: () => { join.switchAccount() },
+      close: () => { join.close() },
+    }),
+  }, InvitationDialog))
+  ctx.effect(() => () => { join.close() }, 'ui-account-aeven: invitation being joined')
+  ctx.on('invitation/open', (offerId) => { void join.open(offerId, true) })
+  const addressed = takeAddressedInvitation()
+  // The Remote mounts with the Host connection, which may come after this plugin.
+  if (addressed !== undefined) ctx.inject(['remote.projectOffer'], () => { void join.open(addressed.offerId, addressed.review) })
 
   // The account's language is the reader's wherever they set it — here, on the
   // Aeven website, or on another device — so the app takes it when it boots and

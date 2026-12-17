@@ -60,6 +60,7 @@ interface WindowClient {
 /** A delivered push's notification fields, read as untrusted input from the Aeven API's payload. */
 interface PushPayload {
   readonly sessionId?: unknown
+  readonly invitationId?: unknown
   readonly title?: unknown
   readonly body?: unknown
 }
@@ -138,7 +139,7 @@ function cacheOf(owner: string, background: (work: Promise<unknown>) => void): P
   return files.cache
 }
 
-/** Message a window receives when a notification for one of its chats is clicked; `@aeven/client-ui-push` opens it. */
+/** Message a window receives when a notification is clicked; `@aeven/client-ui-push` opens the chat or invitation it names. */
 const OPEN_EVENT = 'aeven-push/open'
 
 // Every push shows a notification: a browser may revoke a subscription whose pushes show none.
@@ -150,29 +151,34 @@ scope.addEventListener('push', (event) => {
     // A payload that is not JSON still shows the product's name.
   }
   const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : undefined
+  const invitationId = typeof payload.invitationId === 'string' ? payload.invitationId : undefined
+  const tag = sessionId ?? invitationId
   event.waitUntil(scope.registration.showNotification(typeof payload.title === 'string' && payload.title !== '' ? payload.title : 'Æven', {
     ...typeof payload.body === 'string' ? { body: payload.body } : {},
-    // One notification per chat: a newer one replaces it and alerts again.
-    ...sessionId === undefined ? {} : { tag: sessionId, renotify: true, data: { sessionId } },
+    // One notification per chat or invitation: a newer one replaces it and alerts again.
+    ...tag === undefined ? {} : { tag, renotify: true, data: { sessionId, invitationId } },
     icon: '/web-app-manifest-192x192.png',
     // Android's status bar draws the badge's alpha alone; without one it draws the browser's own icon.
     badge: '/notification-badge-96x96.png',
   }))
 })
 
-// A click brings a window of this origin forward and opens the chat there, or opens the chat in a new window.
+// A click brings a window of this origin forward and opens the chat or invitation there, or opens it in a new window.
 scope.addEventListener('notificationclick', (event) => {
   event.notification.close()
-  const data = event.notification.data as { sessionId?: unknown } | null
+  const data = event.notification.data as { sessionId?: unknown; invitationId?: unknown } | null
   const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : undefined
+  const invitationId = typeof data?.invitationId === 'string' ? data.invitationId : undefined
   event.waitUntil(scope.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
     const open = windows[0]
     if (open !== undefined) {
       await open.focus()
-      if (sessionId !== undefined) open.postMessage({ type: OPEN_EVENT, sessionId })
+      if (sessionId !== undefined || invitationId !== undefined) open.postMessage({ type: OPEN_EVENT, sessionId, invitationId })
       return
     }
-    await scope.clients.openWindow(sessionId === undefined ? '/' : `/c/${encodeURIComponent(sessionId)}`)
+    await scope.clients.openWindow(invitationId !== undefined
+      ? `/invite/${encodeURIComponent(invitationId)}?review`
+      : sessionId === undefined ? '/' : `/c/${encodeURIComponent(sessionId)}`)
   }))
 })
 

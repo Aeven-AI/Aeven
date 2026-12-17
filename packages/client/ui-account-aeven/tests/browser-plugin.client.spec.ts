@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SlotRegistry } from '@aeven/client-ui-renderer/client'
@@ -130,7 +131,7 @@ describe('ui-account-aeven browser half', () => {
   it('follows changes to the notifications through the reader\'s account socket', async () => {
     const listeners = new Set<() => void>()
     scope.__AVN_AEVEN_READER__ = {
-      userId: 'u-6', signOut: () => Promise.resolve(), setDisplayName: () => Promise.reject(new Error('unused')), setLocale: () => Promise.reject(new Error('unused')), onLocale: () => () => {},
+      userId: 'u-6', signOut: () => Promise.resolve(), setDisplayName: () => Promise.reject(new Error('unused')), setLocale: () => Promise.reject(new Error('unused')), invitation: () => Promise.reject(new Error('unused')), pictureUrl: () => undefined, onLocale: () => () => {},
       onNotifications: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
       setImage: () => Promise.reject(new Error('unused')), removeImage: () => Promise.reject(new Error('unused')), mfa: () => Promise.resolve({ enabled: false }), cloud: () => Promise.reject(new Error('unused')), cloudResponse: () => Promise.reject(new Error('unused')), account: () => Promise.reject(new Error('unused')), installOffer: () => undefined, installApp: () => Promise.reject(new Error('unused')),
     }
@@ -161,6 +162,7 @@ describe('ui-account-aeven browser half', () => {
       signOut: () => Promise.resolve(),
       setDisplayName: () => Promise.reject(new Error('unused')),
       setLocale: () => Promise.reject(new Error('unused')),
+      invitation: () => Promise.reject(new Error('unused')), pictureUrl: () => undefined,
       onLocale: () => () => {}, onNotifications: () => () => {},
       setImage: () => Promise.reject(new Error('unused')),
       removeImage: () => Promise.reject(new Error('unused')),
@@ -184,6 +186,7 @@ describe('ui-account-aeven browser half', () => {
       signOut: () => Promise.resolve(),
       setDisplayName: () => Promise.reject(new Error('unused')),
       setLocale: () => Promise.reject(new Error('unused')),
+      invitation: () => Promise.reject(new Error('unused')), pictureUrl: () => undefined,
       onLocale: () => () => {}, onNotifications: () => () => {},
       setImage: () => Promise.reject(new Error('unused')),
       removeImage: () => Promise.reject(new Error('unused')),
@@ -199,7 +202,7 @@ describe('ui-account-aeven browser half', () => {
 
   it('leaves the Account page unlinked when the deployment names no web client', async () => {
     const ctx = await baseContext()
-    scope.__AVN_AEVEN_READER__ = { userId: 'u-5', signOut: () => Promise.resolve(), setDisplayName: () => Promise.reject(new Error('unused')), setLocale: () => Promise.reject(new Error('unused')), onLocale: () => () => {}, onNotifications: () => () => {}, setImage: () => Promise.reject(new Error('unused')), removeImage: () => Promise.reject(new Error('unused')), mfa: () => Promise.resolve({ enabled: false }), cloud: () => Promise.reject(new Error('unused')), cloudResponse: () => Promise.reject(new Error('unused')), account: () => Promise.reject(new Error('unused')), installOffer: () => undefined, installApp: () => Promise.reject(new Error('unused')) }
+    scope.__AVN_AEVEN_READER__ = { userId: 'u-5', signOut: () => Promise.resolve(), setDisplayName: () => Promise.reject(new Error('unused')), setLocale: () => Promise.reject(new Error('unused')), invitation: () => Promise.reject(new Error('unused')), pictureUrl: () => undefined, onLocale: () => () => {}, onNotifications: () => () => {}, setImage: () => Promise.reject(new Error('unused')), removeImage: () => Promise.reject(new Error('unused')), mfa: () => Promise.resolve({ enabled: false }), cloud: () => Promise.reject(new Error('unused')), cloudResponse: () => Promise.reject(new Error('unused')), account: () => Promise.reject(new Error('unused')), installOffer: () => undefined, installApp: () => Promise.reject(new Error('unused')) }
     await ctx.plugin({ inject: [...inject], apply }).await()
     declareSeats(ctx)
     expect(sectionFace(ctx)).not.toHaveProperty('accountUrl')
@@ -209,7 +212,7 @@ describe('ui-account-aeven browser half', () => {
     const ctx = await baseContext()
     await ctx.plugin({ inject: [...inject], apply }).await()
     declareSeats(ctx)
-    scope.__AVN_AEVEN_READER__ = { userId: 'u-2', signOut: () => Promise.resolve(), setDisplayName: () => Promise.reject(new Error('unused')), setLocale: () => Promise.reject(new Error('unused')), onLocale: () => () => {}, onNotifications: () => () => {}, setImage: () => Promise.reject(new Error('unused')), removeImage: () => Promise.reject(new Error('unused')), mfa: () => Promise.resolve({ enabled: false }), cloud: () => Promise.reject(new Error('unused')), cloudResponse: () => Promise.reject(new Error('unused')), account: () => Promise.reject(new Error('unused')), installOffer: () => undefined, installApp: () => Promise.reject(new Error('unused')) }
+    scope.__AVN_AEVEN_READER__ = { userId: 'u-2', signOut: () => Promise.resolve(), setDisplayName: () => Promise.reject(new Error('unused')), setLocale: () => Promise.reject(new Error('unused')), invitation: () => Promise.reject(new Error('unused')), pictureUrl: () => undefined, onLocale: () => () => {}, onNotifications: () => () => {}, setImage: () => Promise.reject(new Error('unused')), removeImage: () => Promise.reject(new Error('unused')), mfa: () => Promise.resolve({ enabled: false }), cloud: () => Promise.reject(new Error('unused')), cloudResponse: () => Promise.reject(new Error('unused')), account: () => Promise.reject(new Error('unused')), installOffer: () => undefined, installApp: () => Promise.reject(new Error('unused')) }
     expect(injectedFace(ctx).reader()).toEqual({ userId: 'u-2' })
   })
 
@@ -236,7 +239,7 @@ describe('ui-account-aeven browser half', () => {
     injectedFace(ctx).signOut()
     expect(signOut).not.toHaveBeenCalled()
 
-    scope.__AVN_AEVEN_READER__ = { userId: 'u-3', signOut, setDisplayName: () => Promise.reject(new Error('unused')), setLocale: () => Promise.reject(new Error('unused')), onLocale: () => () => {}, onNotifications: () => () => {}, setImage: () => Promise.reject(new Error('unused')), removeImage: () => Promise.reject(new Error('unused')), mfa: () => Promise.resolve({ enabled: false }), cloud: () => Promise.reject(new Error('unused')), cloudResponse: () => Promise.reject(new Error('unused')), account: () => Promise.reject(new Error('unused')), installOffer: () => undefined, installApp: () => Promise.reject(new Error('unused')) }
+    scope.__AVN_AEVEN_READER__ = { userId: 'u-3', signOut, setDisplayName: () => Promise.reject(new Error('unused')), setLocale: () => Promise.reject(new Error('unused')), invitation: () => Promise.reject(new Error('unused')), pictureUrl: () => undefined, onLocale: () => () => {}, onNotifications: () => () => {}, setImage: () => Promise.reject(new Error('unused')), removeImage: () => Promise.reject(new Error('unused')), mfa: () => Promise.resolve({ enabled: false }), cloud: () => Promise.reject(new Error('unused')), cloudResponse: () => Promise.reject(new Error('unused')), account: () => Promise.reject(new Error('unused')), installOffer: () => undefined, installApp: () => Promise.reject(new Error('unused')) }
     injectedFace(ctx).signOut()
     await Promise.resolve()
     await Promise.resolve()
@@ -260,6 +263,7 @@ describe('ui-account-aeven browser half', () => {
         signOut: () => Promise.resolve(),
         setDisplayName: () => Promise.reject(new Error('unused')),
         setLocale: () => Promise.reject(new Error('unused')),
+        invitation: () => Promise.reject(new Error('unused')), pictureUrl: () => undefined,
         setImage: () => Promise.reject(new Error('unused')),
         removeImage: () => Promise.reject(new Error('unused')),
         mfa: () => Promise.resolve({ enabled: false }),

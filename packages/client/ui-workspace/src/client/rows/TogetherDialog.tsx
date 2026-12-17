@@ -64,6 +64,8 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<GrantedRole>('member')
   const [inviting, setInviting] = useState(false)
+  // The addresses whose open invitation the reader sent once more since the dialog opened.
+  const [sentAgain, setSentAgain] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState<string | null>(null)
   const [problem, setProblem] = useState<TogetherFailure | null>(typeof initial === 'string' ? initial : null)
   // The reader's chats already in the Workspace that sharing it shares as well, and whether some of them stayed the reader's.
@@ -97,6 +99,8 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
     setInviting(true)
     setProblem(null)
     const sharing = project === null && target.kind === 'workspace' ? privateChats.flatMap(chat => shareEarlier.has(chat.id) ? [chat.id] : []) : []
+    const address = email.trim().toLowerCase()
+    const invited = project?.invites.some(invite => invite.email === address) === true
     const answer = await together.invite(target, email.trim(), role, project?.projectId)
     if (typeof answer === 'string') {
       setInviting(false)
@@ -107,6 +111,7 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
     const refused = sharing.length === 0 || target.kind !== 'workspace' ? 0 : await together.shareChats(target.workspaceId, sharing)
     setInviting(false)
     show(answer)
+    if (invited) setSentAgain(current => new Set([...current, address]))
     setEmail('')
     setChatsLeft(refused > 0)
   }
@@ -216,7 +221,7 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
             <li key={invite.offerId} className={css.togetherPerson}>
               <span className={css.togetherWho}>
                 <span className={css.togetherName}>{invite.email}</span>
-                <span className={css.togetherRole}>{t('together.invited')}</span>
+                <span className={css.togetherRole}>{t(sentAgain.has(invite.email) ? 'together.sentAgain' : 'together.invited')}</span>
               </span>
               {MANAGES[readerRole].includes(invite.role) && (
                 <Tooltip label={t('together.cancelInvite')} side="bottom" anchor="icon">

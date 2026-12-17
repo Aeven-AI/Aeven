@@ -1,7 +1,8 @@
 /**
  * Notifications on this device: the question after sign-in, the Settings › General switch, the presence this page
  * reports while the reader looks at a chat (the Aeven API holds back every notification about a chat the reader looks at
- * on one of their devices), the desktop app's notification stream, and opening a chat from a clicked notification.
+ * on one of their devices), the desktop app's notification stream, and opening the chat or the invitation a clicked
+ * notification names.
  *
  * The Host reports moments through `@aeven/push-notify`; the Aeven API delivers them. A browser receives them in the
  * service worker (`apps/web/src/sw.ts`), the mobile app through its operating system's push service, and the desktop
@@ -12,10 +13,11 @@ import type {} from '@aeven/api-session-controller/client'
 import { createSnapshotStore } from '@aeven/client-store'
 import type { AevenReader } from '@aeven/client-ui-auth-aeven'
 import type {} from '@aeven/client-locale/client'
+import type {} from '@aeven/client-ui-account-aeven/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-layout/client'
 import type { SessionId } from '@aeven/session/types'
-import { canRegister, register, streamDesktop, unregister, type RegisterRefusal } from './channels.ts'
+import { canRegister, register, streamDesktop, unregister, type PushTarget, type RegisterRefusal } from './channels.ts'
 import { countDismissal, deviceId, pageChannel, readChoice, readDismissals, readEnabled, signedInReader, writeEnabled, type PushChannel } from './device.ts'
 import { NotificationsRow, type NotificationsRowInjected, type NotificationsState } from './NotificationsRow.tsx'
 import { NotificationsPrompt, type NotificationsPromptInjected } from './NotificationsPrompt.tsx'
@@ -43,10 +45,10 @@ const PRESENCE_REPEAT_MS = 30_000
 /** Dismissals after which the question no longer opens on this device for the account. */
 const QUESTION_LIMIT = 2
 
-/** Message the service worker posts to a window when a notification for a chat is clicked. */
+/** Message the service worker posts to a window when a notification is clicked, with the chat or the invitation it names. */
 const OPEN_EVENT = 'aeven-push/open'
 
-/** Window event the mobile app dispatches when a notification for a chat is tapped. */
+/** Window event the mobile app dispatches when a notification is tapped, with the chat or the invitation it names. */
 const SHELL_OPEN_EVENT = 'aeven:push-open'
 
 /**
@@ -58,6 +60,16 @@ function openSession(ctx: ClientContext, sessionId: string): void {
   const list = ctx.sessions.list.getSnapshot()
   if (list.ids.includes(sessionId as SessionId)) ctx.sessions.open(sessionId as SessionId)
   else location.assign(`/c/${encodeURIComponent(sessionId)}`)
+}
+
+/**
+ * Open what a notification names: its invitation, for the reader to accept or decline, or its chat.
+ * @param ctx - Client root context.
+ * @param target - the ids the notification carried; anything that is not text is ignored.
+ */
+function openTarget(ctx: ClientContext, target: { readonly [K in keyof PushTarget]?: unknown } | null | undefined): void {
+  if (typeof target?.invitationId === 'string') ctx.emit('invitation/open', target.invitationId)
+  else if (typeof target?.sessionId === 'string') openSession(ctx, target.sessionId)
 }
 
 /**
@@ -140,8 +152,8 @@ async function firstChoice(reader: AevenReader, channel: PushChannel): Promise<'
 }
 
 /**
- * Register the question after sign-in, the notifications row, presence, the desktop stream, and opening chats from
- * notifications.
+ * Register the question after sign-in, the notifications row, presence, the desktop stream, and opening what
+ * notifications name.
  */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, es }), 'ui-push: dictionaries')
@@ -149,24 +161,23 @@ export function apply(ctx: ClientContext): void {
 
   if ('serviceWorker' in navigator) {
     const onMessage = (event: MessageEvent): void => {
-      const data = event.data as { type?: unknown; sessionId?: unknown } | null
-      if (data?.type === OPEN_EVENT && typeof data.sessionId === 'string') openSession(ctx, data.sessionId)
+      const data = event.data as { type?: unknown; sessionId?: unknown; invitationId?: unknown } | null
+      if (data?.type === OPEN_EVENT) openTarget(ctx, data)
     }
     ctx.effect(() => {
       navigator.serviceWorker.addEventListener('message', onMessage)
       return () => { navigator.serviceWorker.removeEventListener('message', onMessage) }
-    }, 'ui-push: open chats from clicked notifications')
+    }, 'ui-push: open what clicked notifications name')
   }
 
-  // The mobile app opens the chat of a notification tapped while this page was loaded.
+  // The mobile app hands over a notification tapped while this page was loaded.
   const onShellOpen = (event: Event): void => {
-    const sessionId = (event as CustomEvent<{ sessionId?: unknown } | null>).detail?.sessionId
-    if (typeof sessionId === 'string') openSession(ctx, sessionId)
+    openTarget(ctx, (event as CustomEvent<{ sessionId?: unknown; invitationId?: unknown } | null>).detail)
   }
   ctx.effect(() => {
     window.addEventListener(SHELL_OPEN_EVENT, onShellOpen)
     return () => { window.removeEventListener(SHELL_OPEN_EVENT, onShellOpen) }
-  }, 'ui-push: open chats from notifications tapped in the mobile app')
+  }, 'ui-push: open what notifications tapped in the mobile app name')
 
   const channel = pageChannel()
   const reader = signedInReader()
@@ -185,7 +196,7 @@ export function apply(ctx: ClientContext): void {
   const follow = (): void => {
     if (channel !== 'desktop' || stream !== undefined) return
     stream = new AbortController()
-    void streamDesktop(reader, (sessionId) => { openSession(ctx, sessionId) }, stream.signal)
+    void streamDesktop(reader, (target) => { openTarget(ctx, target) }, stream.signal)
   }
   const unfollow = (): void => {
     stream?.abort()

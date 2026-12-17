@@ -38,7 +38,12 @@ const projectsSchema = z.object({
     })),
     peers: z.array(z.object({ userId: z.string(), peer: z.string() })),
     // Listed to the owner and admins only; the API answers every other member an empty list.
-    invites: z.array(z.object({ offerId, email: z.string(), role: role.exclude(['owner']), at: z.iso.datetime() })),
+    invites: z.array(z.object({
+      offerId, email: z.string(), role: role.exclude(['owner']), at: z.iso.datetime(),
+      // The invited account's public key while the project key is not sealed to it, which servers/node gives from
+      // 2026-12-17 on; null for an address without an account or a key.
+      publicKey: z.string().nullable().default(null),
+    })),
     sites: z.array(z.string()),
     unsealed: z.array(z.object({ userId: z.string(), publicKey: z.string() })),
   })),
@@ -178,6 +183,16 @@ export class OfferApi {
    */
   async seal(owner: string, id: string, key: SealedKey): Promise<void> {
     await this.call(owner, 'PUT', `/api/offers/${id}/key`, { key })
+  }
+
+  /**
+   * Seal a project's key to the account an open invitation is for, so the project opens there the moment it accepts.
+   * @param owner - the sender, or the project's owner or an admin, holding the key.
+   * @param id - the invitation.
+   * @param seal - the project key id and the key sealed to the invited account's current public key.
+   */
+  async sealInvite(owner: string, id: string, seal: { readonly keyId: string; readonly key: SealedKey }): Promise<void> {
+    await this.call(owner, 'PUT', `/api/offers/${id}/key`, seal)
   }
 
   /**

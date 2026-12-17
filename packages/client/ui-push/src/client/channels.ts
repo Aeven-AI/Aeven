@@ -13,10 +13,15 @@ interface PushConfig {
   readonly fcm: boolean
 }
 
+/** What a notification opens: a chat, or an invitation to a shared workspace or chat. */
+export interface PushTarget {
+  readonly sessionId?: string
+  readonly invitationId?: string
+}
+
 /** One notification as the Aeven API delivers it. */
-export interface PushPayload {
+export interface PushPayload extends PushTarget {
   readonly id: string
-  readonly sessionId: string
   readonly kind: string
   readonly title: string
   readonly body: string
@@ -152,27 +157,28 @@ export async function unregister(reader: AevenReader, channel: PushChannel): Pro
 }
 
 /**
- * Show one delivered notification in the desktop app; a click brings the window forward and opens the chat.
+ * Show one delivered notification in the desktop app; a click brings the window forward and opens what it names.
  * @param payload - the notification.
- * @param open - opens a chat by id.
+ * @param open - opens its chat or invitation.
  */
-function showDesktop(payload: PushPayload, open: (sessionId: string) => void): void {
-  const notification = new Notification(payload.title, { body: payload.body, tag: payload.sessionId })
+function showDesktop(payload: PushPayload, open: (target: PushTarget) => void): void {
+  const notification = new Notification(payload.title, { body: payload.body, tag: payload.sessionId ?? payload.invitationId ?? payload.id })
   notification.onclick = () => {
     desktopCarrier()?.window?.focus?.().catch(() => {})
-    open(payload.sessionId)
+    open(payload)
   }
 }
 
 /**
  * Follow one connection of the desktop app's notification stream until it ends.
  * @param reader - the signed-in reader.
- * @param open - opens a chat by id when a notification is clicked.
+ * @param open - opens the chat or the invitation of a clicked notification.
  * @param signal - ends the connection.
  * @returns whether the stream connected.
  */
-async function followStream(reader: AevenReader, open: (sessionId: string) => void, signal: AbortSignal): Promise<boolean> {
-  const response = await reader.cloudResponse(`/push/stream?deviceId=${encodeURIComponent(deviceId())}`, { signal })
+async function followStream(reader: AevenReader, open: (target: PushTarget) => void, signal: AbortSignal): Promise<boolean> {
+  // The API sends invitations only to a stream that names them: an earlier desktop app took every notification for a chat.
+  const response = await reader.cloudResponse(`/push/stream?deviceId=${encodeURIComponent(deviceId())}&include=invitation`, { signal })
   if (!response.ok || response.body === null) return false
   const frames = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffered = ''
@@ -193,10 +199,10 @@ async function followStream(reader: AevenReader, open: (sessionId: string) => vo
 /**
  * Hold the desktop app's notification stream open until `signal` aborts, reconnecting with growing pauses.
  * @param reader - the signed-in reader.
- * @param open - opens a chat by id when a notification is clicked.
+ * @param open - opens the chat or the invitation of a clicked notification.
  * @param signal - ends the stream.
  */
-export async function streamDesktop(reader: AevenReader, open: (sessionId: string) => void, signal: AbortSignal): Promise<void> {
+export async function streamDesktop(reader: AevenReader, open: (target: PushTarget) => void, signal: AbortSignal): Promise<void> {
   let pause = 1_000
   while (!signal.aborted) {
     let connected = false

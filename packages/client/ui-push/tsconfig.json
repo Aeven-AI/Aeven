@@ -24,6 +24,9 @@
       "path": "../store"
     },
     {
+      "path": "../ui-account-aeven"
+    },
+    {
       "path": "../ui-auth-aeven"
     },
     {

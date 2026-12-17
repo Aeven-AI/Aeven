@@ -22,7 +22,8 @@ export interface FakeOffer {
   manifest: string | null
   blobs: { hash: string; size: number }[]
   status: 'uploading' | 'pending' | 'accepted' | 'declined' | 'cancelled'
-  key: { publicKey: string; sealed: string } | null
+  /** The sealed content key; for an invitation the sealed project key, with the project key's id. */
+  key: { publicKey: string; sealed: string; keyId?: string } | null
   seenAt: number | null
   bodies: Map<string, Buffer>
 }
@@ -339,8 +340,9 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         offer.key = json().key as FakeOffer['key']
         return send(res, 200, { status: 'pending', mailed: true })
       }
-      if (req.method === 'PUT' && rest === '/key' && mine) {
-        const key = json().key as NonNullable<FakeOffer['key']>
+      if (req.method === 'PUT' && rest === '/key' && (mine || manages)) {
+        const { key: sent, keyId } = json() as { key: NonNullable<FakeOffer['key']>; keyId?: string }
+        const key = keyId === undefined ? sent : { ...sent, keyId }
         const current = recipientKeyOf(offer.email)
         if (key.publicKey !== current) return send(res, 409, { error: 'key-changed', recipientKey: current })
         offer.key = key
@@ -374,7 +376,13 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
           if (moving.length > 0 && databaseLimit.has(userId)) return send(res, 409, { error: 'database-limit' })
           for (const site of moving) site.userId = userId
         }
-        if (rest === '/accept' && offer.kind === 'invite') projects.get(offer.projectId!)!.members.push({ userId, role: offer.role!, joinedAt: new Date().toISOString() })
+        if (rest === '/accept' && offer.kind === 'invite') {
+          const project = projects.get(offer.projectId!)!
+          project.members.push({ userId, role: offer.role!, joinedAt: new Date().toISOString() })
+          if (offer.key !== null && offer.key.keyId === project.keyId) {
+            project.keys.set(userId, { publicKey: offer.key.publicKey, sealed: offer.key.sealed })
+          }
+        }
         offer.status = rest === '/accept' ? 'accepted' : 'declined'
         offer.bodies.clear()
         return send(res, 200, { status: offer.status })
@@ -401,7 +409,10 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         invites: ['owner', 'admin'].includes(project.members.find(member => member.userId === userId)!.role)
           ? [...offers.values()]
             .filter(offer => offer.kind === 'invite' && offer.projectId === project.projectId && offer.status === 'pending')
-            .map(offer => ({ offerId: offer.offerId, email: offer.email, role: offer.role!, at: new Date(0).toISOString() }))
+            .map(offer => ({
+              offerId: offer.offerId, email: offer.email, role: offer.role!, at: new Date(0).toISOString(),
+              publicKey: offer.key !== null && offer.key.publicKey === recipientKeyOf(offer.email) ? null : recipientKeyOf(offer.email),
+            }))
           : [],
         unsealed: holds
           ? project.members

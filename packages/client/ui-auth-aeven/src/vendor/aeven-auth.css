@@ -6597,6 +6597,68 @@ html[data-avn-traffic-lights] .popup :is(button, a, input, [role='menu'], [role=
   -webkit-app-region: no-drag;
 }
 
+/* An invitation's heading: the inviter's picture over who invites to what, with the address to use below. Its title
+   has the other sign-in screens' size and its note the buttons'; a phone draws the title smaller on every step, so the
+   form stays on the screen. */
+#app-root .view-container .authenticate.view .main-content .content-container .form-container .form .form-invitation {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 400px;
+  padding-bottom: 28px;
+  text-align: center;
+}
+#app-root .view-container .authenticate.view .main-content .content-container .form-container .form .form-invitation .form-title {
+  display: block;
+  padding-bottom: 0;
+  line-height: 2.25rem;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.form-invitation-picture {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 18px;
+  border-radius: 50%;
+  background: #222222;
+  color: #ffffff;
+  font-size: 1.625rem;
+  font-weight: 500;
+  line-height: 1;
+  object-fit: cover;
+}
+.form-invitation-note {
+  padding-top: 10px;
+  font-size: 1rem;
+  line-height: 1.5rem;
+  color: rgb(80, 80, 80);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+@media screen and (max-width: 640px) {
+  #app-root .view-container .authenticate.view .main-content .content-container .form-container .form .form-invitation {
+    padding-bottom: 20px;
+  }
+  #app-root .view-container .authenticate.view .main-content .content-container .form-container .form .form-invitation .form-title {
+    font-size: 1.5rem;
+    line-height: 1.875rem;
+  }
+  .form-invitation-picture {
+    width: 52px;
+    height: 52px;
+    margin-bottom: 14px;
+    font-size: 1.375rem;
+  }
+  .form-invitation-note {
+    padding-top: 8px;
+  }
+}
+
 /* The passkey step's second slot stands where the email step's password field does, so its buttons line up with
    that step's; it shows only the note that an email has no passkey. */
 .passkey-slot {

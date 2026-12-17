@@ -81,6 +81,17 @@ async function online(target: Host, account: string): Promise<void> {
 }
 
 describe('the Yjs sync provider', () => {
+  it('reports that an account\'s shared projects changed when the relay says so', async () => {
+    const first = await host()
+    const account = owner()
+    first.signIn(account)
+    await online(first, account)
+    const told: string[] = []
+    first.ctx.on('sync/projects', (who) => { told.push(who) })
+    relay.tellProjects(account)
+    await vi.waitFor(() => { expect(told).toEqual([account]) })
+  })
+
   it('reports an account it has never seen as starting and refuses document work for it', async () => {
     const { sync } = await host()
     expect(sync.status('nobody')).toEqual({ state: 'starting', pending: 0, queued: 0 })

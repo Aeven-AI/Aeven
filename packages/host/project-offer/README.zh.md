@@ -64,7 +64,7 @@ kind: "package-reference"
 | `chatSharing` | `{ sessionId }` | `{ shareable, projectId }`：调用者能否为该对话打开“分享对话”，以及共享后它的项目 |
 | `chatMembers` | `{ sessionId }` | `{ self, members }`：对话所属共享项目的成员及其名字，供 `@` 菜单使用；对话不属于调用者所在的任何项目时，`self` 为 null，`members` 为空 |
 | `invite` | `{ projectId, email, role }` | `{ offerId, mailed }`；`role` 为 `admin` 或 `member` |
-| `projects` | 无 | `{ projects }`：每项包含 `projectId`、`kind`（`workspace`、`chat`）、`title`、`workspaceId`、调用者的 `role` 和成员 id `self`、`members`（`userId`、`name`、`role`）、`invites`（`offerId`、`email`、`role`；待处理的邀请，只列给所有者和管理员）和 `syncing` |
+| `projects` | 无 | `{ projects }`：每项包含 `projectId`、`kind`（`workspace`、`chat`）、`title`、`workspaceId`、调用者的 `role` 和成员 id `self`、`members`（`userId`、`name`、`role`）、`invites`（`offerId`、`email`、`role`；待处理的邀请，只列给所有者和管理员）、`sessionId`（共享对话在此处的会话，到达前为 null）和 `syncing` |
 | `setRole` | `{ projectId, userId, role }` | 更改后的项目 |
 | `removeMember` | `{ projectId, userId }` | 更改后的项目；指定调用者本人即离开项目 |
 | `cancelInvite` | `{ offerId }` | 取消邀请后的项目；服务器允许项目所有者取消其任何邀请，管理员取消成员邀请，发送者取消自己发出的邀请 |
@@ -97,7 +97,7 @@ kind: "package-reference"
 
 ### 共同协作
 
-`share` 创建一个 32 字节的项目密钥，用标签 `aeven-project/key` 把它封装给所有者自己的公钥，并用密钥的 id（`keyIdOf`，同步中转服务器比较的 id）记录项目。`projects`、`setRole`、`removeMember`、`cancelInvite`、接受邀请以及每次读取 `notifications` 都会列出调用者的项目；对于每个封装的密钥能用调用者的密钥对打开并与项目密钥 id 相符的项目，Host 把密钥封装给服务器在 `unsealed` 中列出的每个成员，并调用 `ctx.sync.joinProject(projectId, owner, key)`；对于本 Host 曾为调用者加入但已不再列出的每个项目，它调用 `ctx.sync.leaveProject`，当 Host 上没有成员再同步它时，这会删除设备上的副本。因此，新成员发布公钥后，只要持有密钥的成员的任何一台设备读取了列表，新成员就开始同步。
+`share` 创建一个 32 字节的项目密钥，用标签 `aeven-project/key` 把它封装给所有者自己的公钥，并用密钥的 id（`keyIdOf`，同步中转服务器比较的 id）记录项目。`projects`、`setRole`、`removeMember`、`cancelInvite`、接受邀请以及每次读取 `notifications` 都会列出调用者的项目；对于每个封装的密钥能用调用者的密钥对打开并与项目密钥 id 相符的项目，Host 把密钥封装给服务器在 `unsealed` 中列出的每个成员，并调用 `ctx.sync.joinProject(projectId, owner, key)`；对于本 Host 曾为调用者加入但已不再列出的每个项目，它调用 `ctx.sync.leaveProject`，当 Host 上没有成员再同步它时，这会删除设备上的副本。因此，新成员发布公钥后，只要持有密钥的成员的任何一台设备读取了列表，新成员就开始同步。所有者或管理员的 Host 还会把密钥封装给每个受邀账户已有公钥的待处理邀请，因此该账户一接受就能读取项目；当项目中的某个账户仍缺少密钥时，中转服务器会发送 `sync/projects` 事件，让每个已连接成员的 Host 读取列表。
 
 该服务用 `IdentityUsers.registerProjectRoles` 注册每个项目成员的角色（取自本设备上任一成员最近一次读取的列表），并以每个账户已链接工作区所属的项目回答 `workspace/shared-project`，因此在那里创建的会话属于该项目。它还用 `IdentityUsers.registerProfiles` 注册每个列出成员的名字和头像，因此共享聊天能显示每条消息的发送者。Host 启动时两者都为空，在第一次读取列表时填充，头像菜单在每次启动和登录时都会读取；在此之前共享会话显示为不存在。被移出项目的成员会在本设备上任一成员下一次读取列表时失去其角色。每次列表读取都保存在 `knownPath` 中，每个账户一个文件并整体替换；启动的 Host 在处理任何请求之前，按读取的先后从这些文件取得角色和资料，如同实时读取一样，因此列出某项目的最新读取决定其成员，而某账户不再列出某项目的读取会把该账户从中移除，这样成员在重启后的第一个请求起就能访问其项目的对话。每个账户还保留自己上次读取时在每个项目中持有的角色，其他账户的读取不会改变它，启动的 Host 从该账户的 `knownPath` 文件取得它，因此即使所有者的读取在前，该成员自己的下一次读取也会发现它离开的项目。随后该成员的副本被移除：项目的对话从其工作区取出，仍归其他成员所有；该成员在那里的私人对话由写入它们的设备以该成员身份通过 `session.move` 移到其“对话”下（移动被拒绝时随工作区归档）；工作区被删除，接受邀请时在其 Aeven 文件夹下创建的文件夹也一并删除。
 
@@ -168,7 +168,7 @@ kind: "package-reference"
 - **只有带数据库的应用可共同拥有**：站点通过其应用 `.env` 中的数据库引用找到，因此没有数据库的站点仍只属于其所有者。
 - **关机时被移除**：成员被移除时处于关机状态的 Host 会在磁盘上保留项目文档的副本，因为它不会再次加入该作用域来离开它。
 - **仅文件夹和应用**：副本携带工作区文件夹以及每个应用的数据库结构和函数列表；转让还会转移应用的站点和数据库。工作区的对话和密钥的值永远不会转移，`.env` 未指向数据库的应用在转让中不保留站点。
-- **无推送通知**：新邀请在下次读取列表时显示在通知中。
+- **等待成员**：在任何成员的 Host 封装密钥之前加入的账户，要等其中一台 Host 在线后才能看到项目。
 
 <a id="dev-note"></a>
 ### 开发备注

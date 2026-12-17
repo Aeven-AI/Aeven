@@ -1,7 +1,8 @@
 /**
  * Client side of the relay protocol, JSON text messages over one WebSocket per account, authenticated with the
  * account's Aeven access token. Requests carry `rid` and receive `ok` or `error` with the same `rid`; the relay
- * also pushes `frame` messages. Frames and the account key travel as base64url.
+ * also pushes `frame` messages, and `projects` when the account's devices should read its shared projects now. Frames
+ * and the account key travel as base64url.
  *
  * Requests:
  * - `key.get` → `{ key }`; the account key, created by the relay on first use
@@ -85,6 +86,8 @@ export interface RelayHandlers {
    * @param frame - the sealed frame.
    */
   frame(seq: number, frame: Uint8Array): void
+  /** The account's shared projects changed and its devices should read them now; absent on a project's own connection. */
+  projects?(): void
   /** The connection closed, for any reason. */
   closed(): void
 }
@@ -234,6 +237,9 @@ export class RelayConnection {
       case 'frame':
         this.count('frame', bytes)
         this.handlers.frame(message.seq as number, new Uint8Array(Buffer.from(message.frame as string, 'base64url')))
+        return
+      case 'projects':
+        this.handlers.projects?.()
         return
       default:
         // Messages this build does not know are ignored so the relay can add push types.

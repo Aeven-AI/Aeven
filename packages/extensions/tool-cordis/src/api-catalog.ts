@@ -3181,13 +3181,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'invite\') async invite(request: ProjectInviteRequest): Promise<ProjectOfferResult<ProjectInviteValue>>',
-        description: 'Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an admin members.',
+        description: 'Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an admin members. Inviting an address again that has not answered sends its open invitation once more.',
         parameters: [{ name: 'request', description: 'the project, the address and the role.' }],
         returns: 'the invitation, or why it was refused.',
       },
       {
         signature: '@Remote(\'projects\') async projects(): Promise<ProjectOfferResult<ProjectListValue>>',
-        description: 'The caller\'s shared projects. Reading them also seals each project\'s key to members who lack it, joins the sync scope of each project whose key this device holds, and leaves those the caller is no longer a member of.',
+        description: 'The caller\'s shared projects. Reading them also seals each project\'s key to members who lack it and to the accounts the caller\'s open invitations are for, so a project opens there on accept, joins the sync scope of each project whose key this device holds, and leaves those the caller is no longer a member of.',
         parameters: [],
         returns: 'the projects, or why they could not be read.',
       },
@@ -7169,6 +7169,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'A shared project\'s sync status changed on this device.',
     description: 'A shared project\'s sync status changed on this device.',
     parameters: [{ name: 'scope', description: 'the project\'s sync scope, as {@link Sync.joinProject} returns it.' }],
+  },
+  {
+    name: 'sync/projects',
+    mode: 'emit',
+    signature: '\'sync/projects\'(owner: string): void',
+    summary: 'The relay reports that the account\'s shared projects changed in a way its devices should act on now, as when a member who joined needs the project key sealed.',
+    description: 'The relay reports that the account\'s shared projects changed in a way its devices should act on now, as when a member who joined needs the project key sealed. Consumers read the projects again.',
+    parameters: [{ name: 'owner', description: 'the account.' }],
   },
   {
     name: 'sync/reset',
@@ -11324,7 +11332,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SharedProject',
-    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly linkedWorkspaceId: WorkspaceId | null;\n    readonly kind: ProjectKind;\n    readonly role: ProjectRole;\n    readonly self: ProjectMemberId;\n    readonly members: readonly ProjectMember[];\n    readonly invites: readonly ProjectInvite[];\n    readonly syncing: boolean;\n}',
+    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly linkedWorkspaceId: WorkspaceId | null;\n    readonly sessionId: SessionId | null;\n    readonly kind: ProjectKind;\n    readonly role: ProjectRole;\n    readonly self: ProjectMemberId;\n    readonly members: readonly ProjectMember[];\n    readonly invites: readonly ProjectInvite[];\n    readonly syncing: boolean;\n}',
   },
   {
     name: 'SharedProjectId',

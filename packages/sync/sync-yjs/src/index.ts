@@ -450,10 +450,11 @@ export default class YjsSync extends Sync {
     })
   }
 
-  private open(credential: RelayCredential, account: Account): Promise<RelayConnection> {
+  private open(credential: RelayCredential, owner: string, account: Account): Promise<RelayConnection> {
     return RelayConnection.open(this.config.relayUrl, credential, {
       frame: (seq, frame) => { account.vault.receiveFrame(seq, frame) },
       closed: () => { account.vault.detach() },
+      ...account.project === undefined ? { projects: () => { this.ctx.emit('sync/projects', owner) } } : {},
     }, this.config.connectTimeoutMs, this.config.requestTimeoutMs, this.config.heartbeatMs, this.config.silenceTimeoutMs)
   }
 
@@ -541,7 +542,7 @@ export default class YjsSync extends Sync {
   private async session(owner: string, credential: RelayCredential, account: Account): Promise<void> {
     let relay: RelayConnection
     try {
-      relay = await this.open(credential, account)
+      relay = await this.open(credential, owner, account)
     } catch (error) {
       this.ctx.logger.debug('sync: relay connection for %s failed: %s', owner, error)
       // A project connection is refused when its member left or was removed; the member's own credential stands.

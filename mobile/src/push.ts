@@ -1,7 +1,7 @@
 /**
  * The shell's side of notifications: the reader's permission and the operating system's push token the page registers
  * with the Aeven API, how
- * a notification shows while the app is open, and which chat a tapped notification opens.
+ * a notification shows while the app is open, and which chat or invitation a tapped notification opens.
  */
 
 import * as Notifications from 'expo-notifications'
@@ -18,7 +18,7 @@ export type PushTokenAnswer =
 /** Window event the page awaits after `push-register`. */
 const PUSH_TOKEN_EVENT = 'aeven:push-token'
 
-/** Window event that asks `@aeven/client-ui-push` to open a chat. */
+/** Window event that asks `@aeven/client-ui-push` to open a chat or an invitation. */
 const PUSH_OPEN_EVENT = 'aeven:push-open'
 
 // A notification that arrives while the app is open still shows: the Aeven API already held back the ones about
@@ -87,26 +87,51 @@ export function pushTokenScript(answer: PushTokenAnswer): string {
   return `window.dispatchEvent(new CustomEvent(${JSON.stringify(PUSH_TOKEN_EVENT)}, { detail: ${JSON.stringify(answer)} })); true;`
 }
 
+/** What a tapped notification opens: a chat, or an invitation to a shared workspace or chat. */
+export type PushTarget = { readonly sessionId: string } | { readonly invitationId: string }
+
+/** A conversation id as the Host mints them. */
+export const SESSION_ID = /^[0-9A-Za-z_-]{8,64}$/u
+
+/** An invitation's id as the Aeven API assigns it. */
+const INVITATION_ID = /^[0-9a-f]{32}$/u
+
 /**
- * Script that opens a chat in the loaded page.
- * @param sessionId - the chat.
+ * Script that opens a tapped notification's chat or invitation in the loaded page.
+ * @param target - what it opens.
  * @returns JavaScript for `injectJavaScript`.
  */
-export function openSessionScript(sessionId: string): string {
-  return `window.dispatchEvent(new CustomEvent(${JSON.stringify(PUSH_OPEN_EVENT)}, { detail: { sessionId: ${JSON.stringify(sessionId)} } })); true;`
+export function openTargetScript(target: PushTarget): string {
+  return `window.dispatchEvent(new CustomEvent(${JSON.stringify(PUSH_OPEN_EVENT)}, { detail: ${JSON.stringify(target)} })); true;`
 }
 
 /**
- * The chat a tapped notification names. The Aeven API puts `sessionId` beside `aps` in an APNs payload and in the
- * `data` of a Firebase message.
- * @param response - the tap.
- * @returns the chat id, or undefined for a notification that names none.
+ * The address that opens a tapped notification's chat or invitation when no page is loaded yet.
+ * @param target - what it opens.
+ * @returns the path and query on the app's origin.
  */
-export function tappedSession(response: Notifications.NotificationResponse): string | undefined {
+export function targetPath(target: PushTarget): string {
+  return 'invitationId' in target ? `/invite/${target.invitationId}?review` : `/c/${target.sessionId}`
+}
+
+/** The ids the Aeven API puts in a notification. */
+interface PushIds {
+  readonly sessionId?: unknown
+  readonly invitationId?: unknown
+}
+
+/**
+ * What a tapped notification names. The Aeven API puts `sessionId` or `invitationId` beside `aps` in an APNs payload
+ * and in the `data` of a Firebase message.
+ * @param response - the tap.
+ * @returns the chat or the invitation, or undefined for a notification that names neither.
+ */
+export function tappedTarget(response: Notifications.NotificationResponse): PushTarget | undefined {
   const request = response.notification.request
-  const fromData = (request.content.data as { sessionId?: unknown } | null)?.sessionId
-  if (typeof fromData === 'string') return fromData
-  const trigger = request.trigger as { payload?: { sessionId?: unknown }; remoteMessage?: { data?: { sessionId?: unknown } } } | null
-  const sessionId = trigger?.payload?.sessionId ?? trigger?.remoteMessage?.data?.sessionId
-  return typeof sessionId === 'string' ? sessionId : undefined
+  const trigger = request.trigger as { payload?: PushIds | null; remoteMessage?: { data?: PushIds | null } | null } | null
+  for (const ids of [request.content.data as PushIds | null, trigger?.payload, trigger?.remoteMessage?.data]) {
+    if (typeof ids?.invitationId === 'string' && INVITATION_ID.test(ids.invitationId)) return { invitationId: ids.invitationId }
+    if (typeof ids?.sessionId === 'string' && SESSION_ID.test(ids.sessionId)) return { sessionId: ids.sessionId }
+  }
+  return undefined
 }

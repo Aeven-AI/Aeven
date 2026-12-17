@@ -348,6 +348,14 @@ export class FakeRelay {
     for (const peer of this.account(`project-${projectId}`).sockets) if (peer.project?.member === member) peer.socket.close(4003, 'removed')
   }
 
+  /**
+   * Tell an account's connected devices that its shared projects changed, as the relay does.
+   * @param owner - the account, or a shared project's scope.
+   */
+  tellProjects(owner: string): void {
+    for (const peer of this.account(owner).sockets) peer.socket.send(JSON.stringify({ t: 'projects' }))
+  }
+
   /** Close every connection and stop listening. */
   async stop(): Promise<void> {
     for (const client of this.server.clients) client.terminate()

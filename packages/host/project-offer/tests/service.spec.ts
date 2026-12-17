@@ -714,6 +714,40 @@ describe('working on a project together', () => {
     expect(b.created).toEqual([{ path: join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan'), title: 'Plan', owner: RECIPIENT.userId }])
   })
 
+  it('seals the key for an invited account that has one, so the project syncs there the moment it accepts', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    b.as(RECIPIENT)
+    // Any earlier read on the recipient's device published its account key.
+    valueOf(await b.service.projects())
+    b.as(SENDER)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    valueOf(await b.service.projects())
+    const sealed = b.api.offers.get(invited.offerId)!.key
+    expect(sealed).toMatchObject({ keyId: b.api.projects.get(projectId)!.keyId })
+    const key = b.joined.get(`${projectId}/${SENDER.userId}`)
+    expect(sealed!.sealed).not.toContain(key)
+
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    expect(valueOf(await b.service.projects()).projects).toEqual([
+      expect.objectContaining({ projectId, syncing: true, linkedWorkspaceId: 'ws-new-1', sessionId: null }),
+    ])
+    expect(b.joined.get(`${projectId}/${RECIPIENT.userId}`)).toBe(key)
+  })
+
+  it('seals a key to a new member when the relay says the projects changed, without any page reading them', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    expect(valueOf(await b.service.projects()).projects[0]!.syncing).toBe(false)
+    b.ctx.emit('sync/projects', SENDER.userId)
+    await vi.waitFor(() => { expect(b.api.projects.get(projectId)!.keys.has(RECIPIENT.userId)).toBe(true) })
+    expect(valueOf(await b.service.projects()).projects[0]!.syncing).toBe(true)
+  })
+
   it('links each member\'s workspace to the project and keeps the project\'s members and devices in step', async () => {
     const b = await bench()
     const projectId = await shared(b)

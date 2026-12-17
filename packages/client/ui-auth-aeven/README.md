@@ -60,6 +60,10 @@ X starts with a handoff under `redirect`. On a phone the X app opens for x.com a
 
 The sign-in screen offers a passkey button when the deployment states `passkeyOAuthUrl`, and the button reaches that page on the Aeven site as a provider is reached, under either flow; the sign-up screen does not offer it, since a passkey signs in only to an account that registered it from Settings → Sync. When the screen mounts it draws a one-use X25519 key pair and a verifier, keeps them in session storage, and gives the passkey page `#key=…&vault=…&salt=…`, so the same prompt that signs the reader in also evaluates the passkey's PRF and deposits it sealed to that key. The published reader's `takePasskeyUnlock` hands the pair to the Settings → Sync plugin once, which unlocks the account's synced data with it; a browser without X25519 in Web Crypto signs in without the fragment. The fragment is drawn on mount because the `window` flow must open its window inside the press.
 
+### Signing in from an invitation
+
+A signed-out reader who follows an invitation's mail link, `/invite/<offer id>`, gets the sign-in screens with the invitation on them. `loadSignInInvitation` reads it without a session from `/api/invitations/<offer id>` before the first paint; the provider list and the email steps then show the inviter's picture or initial, who invited the reader to what, and the invited address, which the email fields start with. An address without an account starts on sign-up. The link is kept as the page to return to, so the account joins after any kind of sign-in, and `settleInvitationReturn` forgets it once the reader is in. An invitation that was answered, taken back, or not read within four seconds leaves the plain screens. The published reader carries `invitation`, which reads one, and `pictureUrl`, which completes another account's stored picture path.
+
 -----
 
 <a id="understand-the-implementation"></a>
