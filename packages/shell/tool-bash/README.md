@@ -51,7 +51,7 @@ Two config fields cover background support.
 | `detectOutputExtensions` | PDF, office, iWork, image, HTML, audio, video | Extensions, without the dot, of documents a foreground command without `output_files` is checked for; empty turns the check off |
 | `detectDocumentExtensions` | PDF, office, iWork, ePub | Extensions, without the dot, that check watches in the folders the command works in even when the command text names none; empty turns this part off |
 | `detectOutputMaxEntries` | `5000` | Most entries that check visits before and after the command |
-| `detectAppBuildOutputs` | `dist`, `build` | Folders, relative to an app's folder, whose `index.html` a build writes; a command that works in a folder holding an `index.html` and leaves one of them new or changed records the folder's own `index.html` as changed, without a stored copy; empty turns the check off |
+| `detectAppBuildOutputs` | `dist`, `build` | Folders, relative to an app's folder, whose `index.html` a build writes; a command that works in a folder holding an `index.html`, or a project `ctx.appProjects` runs without one, such as a TanStack Start or Expo app, and leaves one of them new or changed records the folder's own `index.html` as changed, without a stored copy; empty turns the check off |
 | `copyOutputFiles` | `false` | Store a copy of each produced `output_files` file, wherever it is and images included, as an attachment recorded only on its `producedFiles` entry, so the account's other devices open it; nothing shows at the call and the model's result is unchanged. Requires `ctx.attachments`, uses the per-call and per-conversation caps, and cannot be combined with `shareOutputFiles` |
 | `escalationSkillScripts` | `[]` | Skill scripts whose requested sandbox escalation runs without asking: `{ skill, script, finalArgs }`. A command qualifies only as exactly `[cd <dir> && ] node <script> <arg> <arg> <final>` with plain or double-quoted tokens (no `$`, backquotes or backslashes), the script resolving to that file in the resource directory of a skill whose source is `custom` or `bundled`, and an allowed final argument; any other escalation still asks. The desktop composition lists the CV and slides exporters' Pages and Keynote conversion |
 | `shareMaxFiles` | `10` | Most produced files one call shares |
@@ -199,7 +199,7 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 #### What the model sees
 
-Start returns exactly `started background job <jobId>`. This producer supplies incremental process output, optional `[some output was dropped from memory; full output: <paths-or-(unavailable)>]`, sandbox facts, and terminal detail such as `exit code: <exitCode>` or `signal: <signal>` to the generic job runtime. [`avn-tool-jobs`](../../jobs/tool-jobs/README.md) owns the visible status line, completion notice, listing, and cancellation response.
+Start returns exactly `started background job <jobId>`. This producer supplies incremental process output, optional `[some output was dropped from memory; full output: <paths-or-(unavailable)>]`, for a command the sandbox refused the same denial and escalation lines as a foreground result, once after its output, and terminal detail such as `exit code: <exitCode>` or `signal: <signal>` to the generic job runtime. [`avn-tool-jobs`](../../jobs/tool-jobs/README.md) owns the visible status line, completion notice, listing, and cancellation response.
 
 #### Token effect
 

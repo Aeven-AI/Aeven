@@ -4316,6 +4316,10 @@ get_location 由显示该会话的客户端在读者做出选择后应答；该�
         "android"
       ]
     },
+    "app": {
+      "type": "string",
+      "description": "Folder of a phone app made with Expo in this conversation, the one holding its package.json. Opens that app on the device, and starts whatever it needs to run."
+    },
     "hostId": {
       "type": "string",
       "description": "Device host from device_list. Defaults to this machine."

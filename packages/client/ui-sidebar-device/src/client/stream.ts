@@ -18,6 +18,7 @@
  * hidden panel calls `stop()` so an idle device costs nothing on the GPU.
  */
 import type { DevicePlatform } from '@aeven/device/types'
+import { inDisplayOrder } from './h264-order.ts'
 import { type DeviceHubAccess, withDeviceHubQuery } from './hub-access.ts'
 
 /** Stream state the viewer renders: connecting, streaming, or failed. */
@@ -599,7 +600,7 @@ export function createDeviceStreamClient(
             case 'description': {
               awaitingKeyframe = true
               const configured = await configureDecoder(
-                { codec: avcCodecString(chunk.payload), description: chunk.payload },
+                { codec: avcCodecString(chunk.payload), description: inDisplayOrder(chunk.payload) },
                 isCurrent,
               )
               if (!isCurrent()) return

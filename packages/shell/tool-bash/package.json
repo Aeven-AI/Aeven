@@ -30,6 +30,7 @@
     "@aeven/agent": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/host-app-preview": "workspace:^",
     "@aeven/jobs": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/sandbox": "workspace:^",
@@ -54,6 +55,7 @@
     "@aeven/bash-local": "workspace:^",
     "@aeven/fs": "workspace:^",
     "@aeven/fs-local": "workspace:^",
+    "@aeven/host-app-preview": "workspace:^",
     "@aeven/jobs": "workspace:^",
     "@aeven/jobs-local": "workspace:^",
     "@aeven/llm": "workspace:^",
@@ -72,5 +74,10 @@
     "@aeven/user-approval": "workspace:^",
     "@aeven/working-directory": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/host-app-preview": {
+      "optional": true
+    }
   }
 }

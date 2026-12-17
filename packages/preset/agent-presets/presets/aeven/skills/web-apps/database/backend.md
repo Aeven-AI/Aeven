@@ -1,6 +1,6 @@
-# Æven's cloud backend for web apps
+# Æven's cloud backend for web and phone apps
 
-How to give an app made with the web-apps skill its database, sign-in, mail, files, live updates and server functions. `$SKILL` is the web-apps skill's directory.
+How to give an app made with the web-apps skill its database, sign-in, mail, files, live updates and server functions. `$SKILL` is the web-apps skill's directory. For a phone app, read “The cloud backend” in `$SKILL/phone/phone-apps.md` first: it names the few steps that differ.
 
 ## Database and sign-in
 

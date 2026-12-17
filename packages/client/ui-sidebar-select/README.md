@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The right sidebar shows a session's content as pills — Files, Browser, Terminal, and Device — and this package owns that selection: which pills a session has open, which one is shown, which kinds have a provider behind them, and whether the column is full screen. Content plugins join through `ctx.sidebarContent`, which answers a pane for the kind it registers; a kind with no provider still lists but cannot be picked. The open pills are remembered per session in browser storage. One package also seats the corner control that puts a session's column in full screen.
+The right sidebar shows a session's content as pills — Files, Browser, Terminal, and Device — and this package owns that selection: which pills a session has open, which one is shown, which kinds have a provider behind them, and whether the column is full screen. Content plugins join through `ctx.sidebarContent`, which answers a pane for the kind it registers; a kind with no provider still lists but cannot be picked. The open pills and their order are remembered per session in browser storage; dragging a pill rearranges them, after a short hold on a touch screen. One package also seats the corner control that puts a session's column in full screen.
 
 ## Table of Contents
 

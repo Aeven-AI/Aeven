@@ -5,13 +5,17 @@
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  Button, IconCloseOutline16, IconEditOutline16, IconLucideCheck, IconLucideCopy, IconLucideGlobe, Modal, Tooltip, writeClipboard,
+  Button, IconCloseOutline16, IconEditOutline16, IconLucideCheck, IconLucideCopy, IconLucideGlobe, IconLucideGlobeX, Modal, Tooltip,
+  writeClipboard,
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import {
   publishProgress, publishSitePage, renameSite, stageSitePage, unpublishSitePage, type KnownSitePage, type PublishedPage, type SitePage,
 } from './app-preview.ts'
 import css from './FilesPane.module.css'
+
+/** The address card around one of its controls, whose ends their tooltips stay within. */
+const addressCard = (control: Element): Element | null => control.closest(`.${css.publishAddressCard}`)
 
 /** What the dialog is doing, or the last thing that went wrong. */
 type Status = 'idle' | 'busy' | 'failed' | 'nameInvalid' | 'nameTaken' | 'needsDesktop' | 'tooLarge' | 'fileTooLarge' | 'tooManyFiles'
@@ -66,7 +70,6 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
   const busy = status === 'busy'
   // Which of the footer's actions is under way; its button shows a spinner in place of its label.
   const [doing, setDoing] = useState<'publish' | 'unpublish' | null>(null)
-  const address = `${site.name}${site.hostSuffix}`
   // How far a publish has come, as the fill behind the address shows it; it only moves forward.
   const [progress, setProgress] = useState(0)
   const [filling, setFilling] = useState(false)
@@ -80,8 +83,6 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
       </span>
     </>
   )
-  /** Whether the pointer is on the published address, which greys the whole card. */
-  const [linkHovered, setLinkHovered] = useState(false)
   useEffect(() => {
     if (doing !== 'publish') return undefined
     let live = true
@@ -208,9 +209,7 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
           <h3 className={css.publishLabel}>{t('publish.address')}</h3>
           <div
             className={css.publishAddressCard}
-            data-editing={editing || undefined}
             data-filling={filling || undefined}
-            data-link-hovered={linkHovered && !editing && published !== null || undefined}
           >
             <span
               className={css.publishProgress}
@@ -252,26 +251,23 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
                       href={published.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title={address}
-                      onMouseEnter={() => { setLinkHovered(true) }}
-                      onMouseLeave={() => { setLinkHovered(false) }}
                     >
                       {shownAddress}
                     </a>
                   )
                   : (
-                    <span className={css.publishLink} title={address}>
+                    <span className={css.publishLink}>
                       {shownAddress}
                     </span>
                   )}
               {!editing && (
                 <>
-                  <Tooltip label={t('publish.editName')} side="bottom" anchor="icon">
+                  <Tooltip label={t('publish.editName')} side="top" boundary={addressCard}>
                     <button type="button" className={css.publishIcon} aria-label={t('publish.editName')} onClick={() => { if (!busy) setEditing(true) }}>
                       <IconEditOutline16 />
                     </button>
                   </Tooltip>
-                  <Tooltip label={copied ? t('publish.copied') : t('publish.copyLink')} side="bottom" anchor="icon">
+                  <Tooltip label={copied ? t('publish.copied') : t('publish.copyLink')} side="top" boundary={addressCard}>
                     <button
                       type="button"
                       className={css.publishIcon}
@@ -299,9 +295,16 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
             : (
               <>
                 {published !== null && (
-                  <Button variant="outline" className={css.publishAction} busy={doing === 'unpublish'} onClick={() => { if (!busy) void unpublish() }}>
-                    {t('publish.unpublish')}
-                  </Button>
+                  <Tooltip label={t('publish.unpublish')} side="top">
+                    <Button
+                      variant="primary"
+                      className={css.publishRemove}
+                      icon={<IconLucideGlobeX />}
+                      aria-label={t('publish.unpublish')}
+                      busy={doing === 'unpublish'}
+                      onClick={() => { if (!busy) void unpublish() }}
+                    />
+                  </Tooltip>
                 )}
                 <Button
                   variant="primary"

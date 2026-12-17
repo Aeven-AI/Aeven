@@ -67,3 +67,18 @@ export function groupByDate(artifacts: readonly Artifact[], now: number): Artifa
 export function withSession(items: readonly Artifact[], sessionId: Artifact['sessionId'], next: readonly Artifact[]): Artifact[] {
   return [...items.filter(item => item.sessionId !== sessionId), ...next].sort((a, b) => datedAt(b) - datedAt(a))
 }
+
+/**
+ * A list's artifacts by conversation, each conversation's in the list's order.
+ * @param items - the list.
+ * @returns each conversation's artifacts.
+ */
+export function bySession(items: readonly Artifact[]): Map<Artifact['sessionId'], Artifact[]> {
+  const sessions = new Map<Artifact['sessionId'], Artifact[]>()
+  for (const item of items) {
+    const own = sessions.get(item.sessionId)
+    if (own === undefined) sessions.set(item.sessionId, [item])
+    else own.push(item)
+  }
+  return sessions
+}

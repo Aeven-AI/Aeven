@@ -194,6 +194,14 @@ export class LocalDeviceHost implements DeviceHost {
     })
   }
 
+  stopHub(): Promise<void> {
+    return this.serialize(async () => {
+      const running = this.running
+      this.running = undefined
+      if (running !== undefined) await this.killHub(running.hub)
+    })
+  }
+
   stopAgent(): Promise<void> {
     return this.serialize(async () => {
       await this.stopAgentDaemon()

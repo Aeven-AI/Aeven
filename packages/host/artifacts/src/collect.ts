@@ -1006,8 +1006,9 @@ const SCAFFOLDER = new RegExp([
  * The pages that may be apps the Session made: when one of the Session's commands started a project, the `index.html`
  * of each folder from a changed file's own folder up to the working directory it was changed in, or up to the
  * `APP_FOLDER_DEPTH` nearest folders below the filesystem's top-level one for a file outside that directory, such as an
- * app made in the Aeven folder; and the `index.html` of a folder whose `package.json` a file tool created. The reader
- * keeps a page only while it is on disk as such a project's page.
+ * app made in the Aeven folder, or for a file logged by its absolute path in a Session without a working directory; and
+ * the `index.html` of a folder whose `package.json` a file tool created. The reader keeps a page only while it is on
+ * disk as such a project's page.
  * @param produced - every file the Session's tools changed.
  * @param ownFrom - the first seq that is the Session's own.
  * @param scaffolded - whether one of the Session's commands started a project.
@@ -1032,9 +1033,9 @@ function appPages(
     const path = comparable(file.path, cwd)
     if (!path.startsWith('/') && !/^[A-Za-z]:\//u.test(path)) continue
     if (file.created && artifactName(path) === 'package.json') add(folderOf(path), file.seq)
-    if (!scaffolded || cwd === undefined) continue
-    const root = comparable(cwd, undefined)
-    if (path.startsWith(`${root}/`)) {
+    if (!scaffolded) continue
+    const root = cwd === undefined ? undefined : comparable(cwd, undefined)
+    if (root !== undefined && path.startsWith(`${root}/`)) {
       if (BUILT_OR_HIDDEN.test(path.slice(root.length + 1))) continue
       for (let folder = folderOf(path); folder.length >= root.length; folder = folderOf(folder)) add(folder, file.seq)
       continue

@@ -799,13 +799,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'projectAt(page: string): Promise<AppProject | undefined>',
         description: 'The project a page is the source page of.',
         parameters: [{ name: 'page', description: 'the absolute path of a page on this machine\'s disk.' }],
-        returns: 'the project, or undefined for a page that is not the `index.html` of a folder whose `package.json` depends on Vite and has a `dev` script.',
+        returns: 'the project, or undefined for a page that is not the `index.html` of a folder whose `package.json` makes it a dev-server project, one of Vite or of Expo.',
       },
       {
         signature: 'lend(project: AppProject): Promise<DevServerLoan | undefined>',
         description: 'Borrow the project\'s dev server, starting it when none runs; the caller releases it once done.',
         parameters: [{ name: 'project', description: 'a project {@link AppProjects.projectAt} answered.' }],
         returns: 'the loan, or undefined on a Host without dev servers or when the server could not start.',
+      },
+      {
+        signature: 'openOnDevice(session: Session, app: string, device: DeviceSession, signal: AbortSignal): Promise<PhoneOpenResult>',
+        description: 'Open a phone app made in a conversation on a device the conversation holds, from the dev server its preview runs on, which keeps running while the device stays open.',
+        parameters: [{ name: 'session', description: 'the conversation.' }, { name: 'app', description: 'the app\'s folder as the model wrote it.' }, { name: 'device', description: 'the conversation\'s open device.' }, { name: 'signal', description: 'stops waiting for the app to open.' }],
+        returns: 'whether the app opened, or why not.',
       },
       {
         signature: 'published(sessionId: SessionId, paths: readonly string[]): boolean',
@@ -832,9 +838,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'keptPage(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<KeptPage | undefined>',
-        description: 'Find a page in the copy another device of the caller\'s account kept of its folder, for a page this Host does not hold, such as one made in a folder of the desktop that file sync does not carry.',
+        description: 'Find a page that has no file at its own path on this Host: in the copy another device of the caller\'s account kept of its folder, such as one made in a folder of the desktop that file sync does not carry, or, for an app with no page file, such as a phone app, in its build.',
         parameters: [{ name: 'sessionId', description: 'the conversation the page belongs to.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'account', description: 'the caller\'s account.' }, { name: 'signal', description: 'aborts the lookup.' }],
-        returns: 'the page\'s size and a reader of its bytes, or undefined when no copy the caller may read holds it.',
+        returns: 'the page\'s size and a reader of its bytes, or undefined when neither a copy the caller may read nor a project held here has it.',
       },
     ],
   },
@@ -8460,7 +8466,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DeviceHost',
-    declaration: 'export interface DeviceHost {\n    readonly id: DeviceHostId;\n    summary(): Promise<DeviceHostSummary>;\n    platformAvailability(platform: DevicePlatform): Promise<DevicePlatformAvailability>;\n    ensureReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostReady>;\n    ensureAgentReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostAgentReady>;\n    current(): DeviceHostReady | undefined;\n    stopAgent(): Promise<void>;\n    stop(): Promise<void>;\n}',
+    declaration: 'export interface DeviceHost {\n    readonly id: DeviceHostId;\n    summary(): Promise<DeviceHostSummary>;\n    platformAvailability(platform: DevicePlatform): Promise<DevicePlatformAvailability>;\n    ensureReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostReady>;\n    ensureAgentReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostAgentReady>;\n    current(): DeviceHostReady | undefined;\n    stopHub(): Promise<void>;\n    stopAgent(): Promise<void>;\n    stop(): Promise<void>;\n}',
   },
   {
     name: 'DeviceHostAgentReady',
@@ -8552,7 +8558,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DevProject',
-    declaration: 'export interface DevProject {\n    readonly root: string;\n    readonly manager: PackageManager;\n    readonly builds: boolean;\n}',
+    declaration: 'export interface DevProject {\n    readonly root: string;\n    readonly manager: PackageManager;\n    readonly kind: DevProjectKind;\n    readonly script: string;\n    readonly builds: boolean;\n}',
+  },
+  {
+    name: 'DevProjectKind',
+    declaration: 'export type DevProjectKind = \'vite\' | \'expo\';',
   },
   {
     name: 'DevServerLoan',
@@ -10097,6 +10107,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PersonProfile',
     declaration: 'export interface PersonProfile {\n    readonly displayName?: string;\n    readonly avatarUrl?: string;\n}',
+  },
+  {
+    name: 'PhoneOpenRefusal',
+    declaration: 'export type PhoneOpenRefusal = \'not-phone-app\' | \'unavailable\' | \'not-started\';',
+  },
+  {
+    name: 'PhoneOpenResult',
+    declaration: 'export type PhoneOpenResult = {\n    readonly kind: \'opened\';\n} | {\n    readonly kind: \'refused\';\n    readonly reason: PhoneOpenRefusal;\n} | {\n    readonly kind: \'failed\';\n    readonly detail: string;\n};',
   },
   {
     name: 'PlatformInvocation',

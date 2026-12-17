@@ -208,6 +208,29 @@ self.addEventListener('fetch', (event) => {
 `
 }
 
+/** The statements that tell the frame's owner the document is parsed; they read `KEY`, the message channel. */
+export const READY_PART = `  const ready =() => { parent.postMessage({ [KEY]: 'ready', path: location.pathname }, '*'); };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', ready, { once: true });
+  else ready();
+`
+
+/** The name of the frame a drawn phone's screen is, by which the page inside it and its sign-in helper know it. */
+export const PHONE_FRAME = 'aeven-phone'
+
+/** The statements that give a phone app the room its frame says the phone takes; they read `KEY`, the message channel. */
+export const PHONE_PART = `  // A phone app's frame draws an island and a home bar over the page and says how much room they take. A browser has
+  // no way to set its safe-area environment values, so the element that react-native-safe-area-context measures them
+  // by gets that room as its padding; it reports the change itself.
+  const phone = new CSSStyleSheet();
+  addEventListener('message', (event) => {
+    const data = event.data;
+    if (event.source !== parent || data === null || typeof data !== 'object' || data[KEY] !== 'insets') return;
+    const room = ['top', 'right', 'bottom', 'left'].map((edge) => Number(data[edge]) + 'px').join(' ');
+    phone.replaceSync('div[style*="safe-area-inset-top"] { padding: ' + room + ' !important; }');
+    if (!document.adoptedStyleSheets.includes(phone)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, phone];
+  });
+`
+
 /**
  * The script every served page runs before its own. It clears the entry document's attempt count and a grant
  * fragment left in the address. In the app's frame it also hides the page's horizontal scrollbar, tells the app
@@ -216,7 +239,8 @@ self.addEventListener('fetch', (event) => {
  * files that are not pages, and to the page already shown, whether named by its file or by its folder's address,
  * behave as written. The page shown is the file the document loaded from, read once: a document loaded at an address
  * that names no page, such as a built app's `/prices`, is the site's `/index.html`, and an app's router changing the
- * address later does not make its own entry page another page.
+ * address later does not make its own entry page another page. A phone app's page also learns from the frame how much
+ * room the phone's island and home bar take.
  * @returns the script's text.
  */
 export function pageScript(): string {
@@ -225,16 +249,14 @@ export function pageScript(): string {
   try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(KEY + ':sent'); } catch (error) { /* Storage refused: the frame's name carried the count. */ }
   if (/^avn-preview-\\d$/.test(window.name)) window.name = '';
   if (location.hash.startsWith(${JSON.stringify(GRANT_FRAGMENT)})) history.replaceState(history.state, '', location.pathname + location.search);
-  if (parent === window) return;
+  // The screen of a phone the page drew itself is no frame of the app's.
+  if (parent === window || window.name === ${JSON.stringify(PHONE_FRAME)}) return;
   // The pane is narrower than most pages: a framed page shows no horizontal scrollbar. The zero-specificity rule
   // yields to any overflow the page sets on its body, and an adopted sheet passes a page's own style-src policy.
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(':where(body) { overflow-x: hidden; }');
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-  const ready =() => { parent.postMessage({ [KEY]: 'ready', path: location.pathname }, '*'); };
-  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', ready, { once: true });
-  else ready();
-  // An app that changes its address without loading a document says so, so the app's path pill follows it.
+${READY_PART}${PHONE_PART}  // An app that changes its address without loading a document says so, so the app's path pill follows it.
   const route = () => { parent.postMessage({ [KEY]: 'route', path: location.pathname }, '*'); };
   for (const name of ['pushState', 'replaceState']) {
     const original = history[name];

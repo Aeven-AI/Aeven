@@ -317,21 +317,23 @@ export function applicationItems(applications: Applications, t: TranslateNS<'sid
  * @param props.ready - whether the Host has said the file opens on its desktop; until then the button shows its
  * spinner and its chevron, and neither half acts.
  * @param props.site - the page on its preview site, when the Host serves one; a browser opens its preview address.
+ * @param props.folder - absolute Host path the file manager shows in place of `path`, for an app with no page file.
  * @returns the button pair and its menu.
  */
-export function OpenWithButton({ path, remote, t, ready, site }: {
+export function OpenWithButton({ path, remote, t, ready, site, folder }: {
   path: string
   remote: ClientRemote
   t: TranslateNS<'sidebarFiles'>
   ready: boolean
   site?: SitePageOf
+  folder?: string
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const applications = useApplications(remote, path, ready)
   const preferred = applications.apps.find(app => app.default) ?? (applications.loading ? savedDefaultOf(path) : undefined)
   const run = (operation: OpenOperation) => {
     setOpen(false)
-    void openOnDesktop(remote, path, operation, site)
+    void openOnDesktop(remote, operation.kind === 'reveal' ? folder ?? path : path, operation, site)
   }
   const label = preferred === undefined ? revealLabel(t) : t('openWith.open', { app: displayName(preferred) })
   return (

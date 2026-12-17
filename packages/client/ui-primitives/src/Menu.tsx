@@ -81,7 +81,8 @@ const SUBMENU_GAP = 10
  * @param props.align - list alignment against the anchor (default 'start').
  * @param props.side - open below (`bottom`, default) or above (`top`) the anchor.
  * @param props.portal - render the list into document.body, fixed-positioned
- * from the anchor rect (repositions on scroll/resize while open). Use when an
+ * from the anchor rect (repositions on scroll/resize while open, and closes
+ * when the anchor's pane is hidden). Use when an
  * ancestor's overflow clipping would crop the in-place list; default false
  * keeps the pure-CSS in-place behavior.
  * @param props.closeOnPointerLeave - close the list once the pointer has left
@@ -135,6 +136,8 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   const placedSubmenuId = submenuMotion.present ? shownSubmenuId : null
   const [submenuPos, setSubmenuPos] = useState<CSSProperties | null>(null)
   const [fixedPos, setFixedPos] = useState<CSSProperties | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
   const { arm: armClose, cancel: cancelClose } = usePointerGrace(onClose)
   // The submenu card is portaled away from its row, so crossing the 10px gap
   // leaves the row: the same grace keeps it open across that gap.
@@ -184,7 +187,18 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
     // First run measures the hidden pre-render (same commit as `open`), so
     // end/top alignment and clamping use real dimensions before anything
     // paints — no visible jump from a zero-size first guess.
-    return observePlacement(place)
+    const stop = observePlacement(place)
+    const root = rootRef.current
+    // Hiding the anchor's pane scrolls and resizes nothing, so the anchor is watched for leaving the screen. An anchor
+    // in a hidden pane has no box, and a list placed from it would sit in the page's corner, so the list closes.
+    const watch = root === null || getAnchorRect !== undefined || typeof IntersectionObserver === 'undefined'
+      ? undefined
+      : new IntersectionObserver(() => { if (root.getClientRects().length === 0) closeRef.current() })
+    if (root !== null) watch?.observe(root)
+    return () => {
+      stop()
+      watch?.disconnect()
+    }
   }, [listMotion.present, portal, align, side, getAnchorRect])
 
   // The submenu card is portaled to the page rather than nested in its row: an

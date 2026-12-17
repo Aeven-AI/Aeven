@@ -58,6 +58,7 @@ import type { User } from '@aeven/identity-user'
 import { brandString } from '@aeven/brand'
 import { assertNever } from '@aeven/util-values'
 import { credentialRef } from '@aeven/credentials'
+import type { DeviceHostId, DeviceId, DeviceSession } from '@aeven/device'
 import { openNativeUrlApplication } from '@aeven/native-command'
 import { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
 import type { Session, SessionId } from '@aeven/session'
@@ -69,18 +70,21 @@ import { BUILD_OUTPUTS, DevServers, LOCKFILES, devProjectOf, type DevProject, ty
 import { SiteDirectory, type DirectoryRefusal, type PreparedFile, type PublishFile, type SiteInvite } from './directory.ts'
 import { SITE_NAME, SiteNames, type AdoptedSite, type SiteRecord } from './names.ts'
 import { PageCopies, type PublishRequest } from './page-copies.ts'
+import { PhoneDevices, type PhoneOpenResult } from './phone-devices.ts'
 import { PublishedCopies } from './published.ts'
-import { pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
+import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
   CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, WORKER_PATH,
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
+import { PHONE_PAGE_VERSION, withPhonePage } from './phone-page.ts'
 
 export { CHANNEL } from './pages.ts'
 export type { DevProject, DevServerLoan } from './dev-server.ts'
+export type { PhoneOpenRefusal, PhoneOpenResult } from './phone-devices.ts'
 
-/** A page that is the `index.html` of a dev-server project on this machine's disk, such as a Vite or TanStack app. */
+/** A page that is the `index.html` of a dev-server project on this machine's disk, such as a Vite, TanStack or Expo app. */
 export interface AppProject {
   /** The project and how its scripts run; its `root` is the page's folder. */
   readonly dev: DevProject
@@ -97,7 +101,7 @@ export interface AppProjects {
    * The project a page is the source page of.
    * @param page - the absolute path of a page on this machine's disk.
    * @returns the project, or undefined for a page that is not the `index.html` of a folder whose `package.json`
-   * depends on Vite and has a `dev` script.
+   * makes it a dev-server project, one of Vite or of Expo.
    */
   projectAt(page: string): Promise<AppProject | undefined>
   /**
@@ -106,6 +110,16 @@ export interface AppProjects {
    * @returns the loan, or undefined on a Host without dev servers or when the server could not start.
    */
   lend(project: AppProject): Promise<DevServerLoan | undefined>
+  /**
+   * Open a phone app made in a conversation on a device the conversation holds, from the dev server its preview runs
+   * on, which keeps running while the device stays open.
+   * @param session - the conversation.
+   * @param app - the app's folder as the model wrote it.
+   * @param device - the conversation's open device.
+   * @param signal - stops waiting for the app to open.
+   * @returns whether the app opened, or why not.
+   */
+  openOnDevice(session: Session, app: string, device: DeviceSession, signal: AbortSignal): Promise<PhoneOpenResult>
   /**
    * Whether a page's site has a published copy, read from the site registry in memory.
    * @param sessionId - the conversation whose workspace holds the page.
@@ -146,22 +160,24 @@ export interface AppProjects {
    */
   shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>
   /**
-   * Find a page in the copy another device of the caller's account kept of its folder, for a page this Host does not
-   * hold, such as one made in a folder of the desktop that file sync does not carry.
+   * Find a page that has no file at its own path on this Host: in the copy another device of the caller's account kept
+   * of its folder, such as one made in a folder of the desktop that file sync does not carry, or, for an app with no
+   * page file, such as a phone app, in its build.
    * @param sessionId - the conversation the page belongs to.
    * @param path - the page's path, relative to the workspace or absolute.
    * @param account - the caller's account.
    * @param signal - aborts the lookup.
-   * @returns the page's size and a reader of its bytes, or undefined when no copy the caller may read holds it.
+   * @returns the page's size and a reader of its bytes, or undefined when neither a copy the caller may read nor a
+   * project held here has it.
    */
   keptPage(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<KeptPage | undefined>
 }
 
-/** A page as a kept copy of its folder holds it. */
+/** A page with no file at its own path, as a kept copy of its folder or its project's build holds it. */
 export interface KeptPage {
-  /** Size in bytes. */
+  /** Size in bytes; 0 for a project held here that has yet to be built. */
   readonly size: number
-  /** Reads the bytes; it throws while they have yet to arrive on this Host. */
+  /** Reads the bytes; it throws while they have yet to arrive on this Host, or while the project is not built. */
   readonly read: () => Promise<Uint8Array>
 }
 
@@ -246,8 +262,8 @@ export interface Config {
   /** Files of a publish sent to the Aeven API at once. */
   readonly uploadConcurrency: number
   /**
-   * Whether a site whose folder holds a Vite project, such as a TanStack one, previews through the project's own
-   * `dev` script and publishes what its `build` script writes. The scripts run as this Host's user, through the
+   * Whether a site whose folder holds a Vite project, such as a TanStack one, or an Expo project previews through the
+   * project's own dev script and publishes what its `build` script writes. The scripts run as this Host's user, through the
    * subprocess service, so only a Host whose workspaces belong to that user turns it on.
    */
   readonly devServers: boolean
@@ -260,6 +276,11 @@ export interface Config {
   /** Most bytes of a dev server's or build's output kept for the log entry of its failure. */
   readonly devServerOutputBytes: number
   /**
+   * How long a phone app may take to open on a simulator or emulator, in milliseconds; the first one on a device
+   * downloads Expo Go to it.
+   */
+  readonly phoneOpenTimeoutMs: number
+  /**
    * Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for
    * the Files pane's Open with menu. Only a Host whose desktop is the reader's own turns it on.
    */
@@ -267,7 +288,7 @@ export interface Config {
   /** Most files read for the addresses the path pill lists: an app's source files, or a plain site's pages. */
   readonly routeScanFiles: number
   /**
-   * Whether a site whose folder holds a Vite project serves what the project's build last wrote, on a Host that runs
+   * Whether a site whose folder holds a Vite or Expo project serves what the project's build last wrote, on a Host that runs
    * no dev server: the first of the build outputs that holds an `index.html`, with that page answering every page
    * request that names no file, and a publish copies it without building. The project's own commands build it, such
    * as the agent's in a sandbox. Exclusive with `devServers`.
@@ -332,6 +353,7 @@ export const Config: z<Config> = z.object({
   devServerIdleMs: z.natural().min(1).default(15_000),
   devServerGraceMs: z.natural().min(1).default(3_000),
   devServerOutputBytes: z.natural().min(1).default(16 * 1024),
+  phoneOpenTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
   openInApplications: z.boolean().default(false),
   routeScanFiles: z.natural().min(1).default(2000),
   serveBuilds: z.boolean().default(false),
@@ -372,11 +394,18 @@ export interface AppPreviewOpened {
    * whose build this Host serves.
    */
   readonly app: boolean
+  /** For a phone app, whether this Host can also open it on a simulator or emulator. Absent for any other site. */
+  readonly phone?: { readonly devices: boolean }
   /**
    * For an app whose build this Host serves, the pages a build writes, relative to the site's folder: a change to one
    * is a new build, which the preview loads.
    */
   readonly builds?: readonly string[]
+  /**
+   * For an app with no page file, such as a phone app, that this Host holds: its folder and its built page, as absolute
+   * paths, which the app opens in other applications in place of the page.
+   */
+  readonly held?: { readonly folder: string; readonly page?: string }
 }
 
 /** What the invitation routes answer: who is invited, and the link that lets an invited reader in. */
@@ -434,6 +463,9 @@ const OPEN_ROUTE = '/api/app-preview'
 
 /** Path of the route that opens a page's preview address in a desktop browser. */
 const OPEN_IN_ROUTE = '/api/app-preview/open-in'
+
+/** Path of the route that opens a phone app on a simulator or emulator. */
+const DEVICE_ROUTE = '/api/app-preview/device'
 
 /** Path of the route that lists a site's addresses, for the path pill. */
 const ROUTES_ROUTE = '/api/app-preview/routes'
@@ -919,6 +951,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
     : undefined
   if (devServers !== undefined) ctx.effect(() => () => devServers.stopAll(), 'app-preview: dev servers')
+  const phones = new PhoneDevices({
+    devices: () => ctx.get('devices'), servers: devServers, openTimeoutMs: config.phoneOpenTimeoutMs,
+  })
+  ctx.effect(() => () => { phones.stopAll() }, 'app-preview: apps on devices')
   /** Each folder's project as its `package.json` last read, by that file's modification time and size. */
   const manifests = new Map<string, { readonly stamp: string; readonly dev: DevProject | undefined }>()
   const exists = (path: string): Promise<boolean> => stat(path).then(entry => entry.isFile(), () => false)
@@ -988,6 +1024,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return { dev: known.dev, built: undefined }
     },
     lend: async project => await devServers?.lend(project.dev),
+    openOnDevice: async (session, app, device, signal) =>
+      await phones.open(device, await projectIn(session.id, folderOf(session, app), signal), signal),
     keepCopy: (sessionId, path, owner, stamp) => {
       const page = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
       if (page === undefined) return
@@ -1000,7 +1038,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const named = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
       if (named === undefined) return undefined
       const { folder, page } = placeOf(await keyedPath(sessionId, named, signal))
-      const file = (await keptListing(sessionId, folder, account))?.get(page)
+      // An app with no page file is shared as the page its build wrote, which a share link builds before it reads this.
+      if (page === 'index.html' && await projectIn(sessionId, folder, signal) !== undefined) {
+        const built = async (): Promise<Awaited<ReturnType<typeof locate>>> => {
+          for (const output of BUILD_OUTPUTS) {
+            const index = await locate(sessionId, within(folder, `${output}/index.html`), signal, false).catch(() => undefined)
+            if (index?.info.type === 'file') return index
+          }
+          return undefined
+        }
+        return {
+          size: (await built())?.info.size ?? 0,
+          read: async () => {
+            const index = await built()
+            if (index === undefined) throw new Error('app-preview: the project is not built')
+            return await ctx.fs.readBytes(index.target, signal, config.maxFileBytes)
+          },
+        }
+      }
+      const kept = await keptListing(sessionId, folder, account)
+      const file = kept?.get(page)
+        ?? (page === 'index.html' ? BUILD_OUTPUTS.map(output => kept?.get(`${output}/index.html`)).find(index => index !== undefined) : undefined)
       return file === undefined ? undefined : { size: file.size, read: () => file.read(signal) }
     },
   } satisfies AppProjects)
@@ -1090,11 +1148,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return page === 'index.html' && await projectIn(sessionId, folder, signal) !== undefined
   }
 
+  /** Where this Host holds an app with no page file, or undefined for one whose folder has its `index.html`. */
+  const heldApp = async (record: SiteRecord, root: string, signal: AbortSignal): Promise<AppPreviewOpened['held']> => {
+    const page = await locate(record.sessionId, within(record.folder, 'index.html'), signal, false).catch(() => undefined)
+    if (page?.info.type === 'file') return undefined
+    const output = await outputOf(record, signal)
+    return { folder: root, ...output === undefined ? {} : { page: join(root, output, 'index.html') } }
+  }
+
   /** What the app needs to frame a page of a site: its address, a fresh grant, its name, its published copy and kind. */
   const openedOf = async (record: SiteRecord, page: string, user: User | undefined, signal: AbortSignal): Promise<AppPreviewOpened> => {
     const origin = originOf(record.name)
     const published = publishedOf(record)
-    const app = await projectOf(record, signal) !== undefined
+    const project = await projectOf(record, signal)
+    const app = project !== undefined
+    const held = project === undefined || page !== 'index.html' ? undefined : await heldApp(record, project.root, signal)
     // A folder's index page is its folder's address, which is also the route a dev server's app starts at.
     const at = page === 'index.html' ? '/' : new URL(addressOf(record.name, page)).pathname
     // A request without a credential reads the published copy this Host serves, so only the entry address is sure
@@ -1109,7 +1177,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       sharing: directory !== undefined && record.owner !== undefined,
       address: `${publicOf(record.name)}/`,
       app,
+      ...project?.kind === 'expo' ? { phone: { devices: phones.available() } } : {},
       ...app && config.serveBuilds ? { builds: BUILD_OUTPUTS.map(output => `${output}/index.html`) } : {},
+      ...held === undefined ? {} : { held },
       ...published === undefined ? {} : { published },
     }
   }
@@ -1162,7 +1232,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex, nofollow',
     'Referrer-Policy': 'no-referrer',
-    ...config.frameAncestors.length === 0 ? {} : { 'Content-Security-Policy': `frame-ancestors ${config.frameAncestors.join(' ')}` },
+    ...config.frameAncestors.length === 0 ? {} : { 'Content-Security-Policy': `frame-ancestors 'self' ${config.frameAncestors.join(' ')}` },
   }
 
   const send = (res: ServerResponse, status: number, headers: Record<string, string>, body?: Uint8Array | string): void => {
@@ -1288,6 +1358,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     res.end()
   }
 
+  /** A page as the preview serves it; a phone app's draws its phone when a browser opens it outside the app. */
+  const previewPage = (html: string, phone: boolean): string => withPageScript(phone ? withPhonePage(html, 'preview') : html)
+
   /** Serve one workspace file of a site to a request that carries the site's credential. */
   const serveFile = async (
     req: IncomingMessage, res: ServerResponse, url: URL, record: SiteRecord, user: User | undefined, output?: string,
@@ -1321,10 +1394,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       // A folder this Host does not hold is served from the copy a device that holds it kept.
       const kept = located === undefined ? await keptFile(sessionId, record.folder, record.owner, requested) : undefined
+      const phone = output !== undefined && mime.lookup(path) === 'text/html'
+        && (await projectOf(record, controller.signal))?.kind === 'expo'
+      const pageTag = phone ? `:page:${PHONE_PAGE_VERSION}` : ':page'
       if (kept !== undefined && kept !== 'directory') {
         const type = mime.lookup(requested) || 'application/octet-stream'
         const isPage = type === 'text/html'
-        const etag = JSON.stringify(`${kept.tag}${isPage ? ':page' : ''}`)
+        const etag = JSON.stringify(`${kept.tag}${isPage ? pageTag : ''}`)
         const headers: Record<string, string> = {
           'Content-Type': mime.contentType(type) || type, 'Cache-Control': 'private, no-cache', ETag: etag,
         }
@@ -1345,7 +1421,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             plain(res, 404, 'not found')
             return
           }
-          const page = Buffer.from(withPageScript(bytes.toString('utf8')), 'utf8')
+          const page = Buffer.from(previewPage(bytes.toString('utf8'), phone), 'utf8')
           send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
         } else {
           await sendFile(req, res, headers, kept.path, kept.size)
@@ -1372,7 +1448,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return
       }
       // The page script is part of a served page, so a page's tag differs from its file's.
-      const etag = JSON.stringify(`${String(info.version)}:${String(info.size ?? '')}${isPage ? ':page' : ''}`)
+      const etag = JSON.stringify(`${String(info.version)}:${String(info.size ?? '')}${isPage ? pageTag : ''}`)
       // A build's content-named file is kept by the browser, so a page loaded again does not wait for it.
       const named = output !== undefined && path === requested && HASHED_ASSET.test(inside ?? '')
       const headers: Record<string, string> = {
@@ -1390,7 +1466,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       const bytes = await ctx.fs.readBytes(target, controller.signal, config.maxFileBytes)
       if (isPage) {
-        const page = Buffer.from(withPageScript(Buffer.from(bytes).toString('utf8')), 'utf8')
+        const page = Buffer.from(previewPage(Buffer.from(bytes).toString('utf8'), phone), 'utf8')
         send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
         return
       }
@@ -1631,7 +1707,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
         const project = projects.get(record.id)
         const runs = project !== undefined && !uninstalled.has(record.id)
-        if (runs && await devServers.forward(record.id, project, req, res, withPageScript, ownHeaders)) return
+        const page = (html: string): string => previewPage(html, project?.kind === 'expo')
+        if (runs && await devServers.forward(record.id, project, req, res, page, ownHeaders)) return
       }
       if (!reads) {
         plain(res, 405, 'method not allowed')
@@ -1767,15 +1844,49 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   }), 'app-preview: /api/app-preview/open-in')
 
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: DEVICE_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      const { hostId, deviceId, platform } = found.body
+      if (typeof hostId !== 'string' || typeof deviceId !== 'string' || (platform !== 'ios' && platform !== 'android')) {
+        return answer(400, { error: 'a device is required' })
+      }
+      const devices = ctx.get('devices')
+      if (devices === undefined) return answer(404, { error: 'unavailable' })
+      const { record } = found
+      let device: DeviceSession
+      try {
+        // Opening the device shows it beside the conversation, where its own start is drawn.
+        device = await devices.open(record.sessionId, {
+          hostId: brandString<DeviceHostId>(hostId), deviceId: brandString<DeviceId>(deviceId), platform,
+        })
+      } catch (error: unknown) {
+        return answer(409, { error: error instanceof Error ? error.message : String(error) })
+      }
+      const opened = await phones.open(device, await projectOf(record, request.signal), request.signal)
+      switch (opened.kind) {
+        case 'opened': return answer(200, {})
+        case 'refused': return answer(409, { error: opened.reason })
+        case 'failed': return answer(409, { error: opened.detail })
+        default: return assertNever(opened)
+      }
+    },
+  }), 'app-preview: /api/app-preview/device')
+
   /**
    * The addresses of a site: for an app that runs on its dev server, the routes its source files declare with a
-   * literal path; else the pages in its folder. Folders whose names start with a dot, the folders
-   * {@link Config.leftOutFolders} names and an app's build outputs are not read, nor more than `routeScanFiles` files.
+   * literal path, or for an Expo app the places of its route files; else the pages in its folder. Folders whose names
+   * start with a dot, the folders {@link Config.leftOutFolders} names and an app's build outputs are not read, nor more
+   * than `routeScanFiles` files.
    */
   const addressesOf = async (record: SiteRecord, signal: AbortSignal): Promise<{ app: boolean; routes: string[] }> => {
     const base = await locate(record.sessionId, record.folder === '' ? '.' : record.folder, signal, false)
     if (base?.info.type !== 'directory') return { app: false, routes: [] }
-    const app = await projectOf(record, signal) !== undefined
+    const kind = (await projectOf(record, signal))?.kind
+    const app = kind !== undefined
     const skipped = new Set([...config.leftOutFolders, ...app ? BUILD_OUTPUTS.map(output => output.split('/')[0] as string) : []])
     const found: string[] = []
     let read = 0
@@ -1786,6 +1897,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const place = prefix === '' ? entry.name : `${prefix}/${entry.name}`
         if (entry.type === 'directory') {
           if (!skipped.has(entry.name)) await walk(entry.target, place)
+        } else if (entry.type === 'file' && kind === 'expo') {
+          read += 1
+          const address = expoAddress(place)
+          if (address !== undefined) found.push(address)
         } else if (entry.type === 'file' && app && ROUTE_SOURCES.test(entry.name)) {
           read += 1
           if ((entry.size ?? 0) <= config.maxFileBytes) {
@@ -2099,9 +2214,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /**
    * Copy a workspace folder into a published copy's folder, leaving out entries whose names start with a dot and
    * `node_modules`, and anything the folder does not itself contain.
+   * @param phone - whether the folder is a phone app's build, whose pages draw the phone on a computer.
    * @throws PublishLimitError when the folder passes the byte or file cap.
    */
-  const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal): Promise<void> => {
+  const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal, phone: boolean): Promise<void> => {
     let files = 0
     let bytes = 0
     const walk = async (folder: FsTarget, into: string): Promise<void> => {
@@ -2117,7 +2233,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           const content = await ctx.fs.readBytes(entry.target, signal, config.maxFileBytes)
           bytes += content.byteLength
           if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
-          await writeFile(join(into, entry.name), content)
+          await writeFile(join(into, entry.name), phone && entry.name.endsWith('.html')
+            ? withPhonePage(Buffer.from(content).toString('utf8'), 'online')
+            : content)
         }
       }
     }
@@ -2192,11 +2310,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const root = ctx.fs.processPath(base)
     const tried = new Set<string>()
+    /**
+     * The places a reference may name. A rooted one in a project's build output also counts from that output, which is
+     * the root the build is served from: Expo writes package images and icon fonts to `dist/assets/node_modules`.
+     */
+    const placesOf = (place: string, reference: string): string[] => {
+      const named = resolveReference(place, reference, maps)
+      const places = named === undefined ? [] : [named]
+      if (!reference.startsWith('/')) return places
+      for (const output of BUILD_OUTPUTS) {
+        const inside = place.startsWith(`${output}/`) ? resolveReference(place.slice(output.length + 1), reference, maps) : undefined
+        if (inside !== undefined) places.push(`${output}/${inside}`)
+      }
+      return places
+    }
     while (pending.length > 0) {
       const { place, text } = pending.pop() as { place: string; text: string }
-      for (const reference of referencesIn(text)) {
-        const wanted = resolveReference(place, reference, maps)
-        if (wanted === undefined || placed.has(wanted) || tried.has(wanted) || !isLeftOut(wanted, leftOut)) continue
+      for (const wanted of referencesIn(text).flatMap(reference => placesOf(place, reference))) {
+        if (placed.has(wanted) || tried.has(wanted) || !isLeftOut(wanted, leftOut)) continue
         tried.add(wanted)
         if (wanted.split('/').some(segment => segment.startsWith('.'))) continue
         const target = await ctx.fs.resolve(join(root, ...wanted.split('/')), { signal }).catch(() => undefined)
@@ -2859,19 +2990,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const primary = record.owner ?? account
       if (directory !== undefined && primary !== undefined) {
         const origin = built === undefined ? undefined : { root: source.target, output: built.output }
-        const sent: PublishSource = {
-          folder: base.target, beside: built === undefined ? await keptListing(sessionId, folder, account ?? primary) : undefined,
-        }
+        const reader = account ?? primary
+        const sent: PublishSource = built === undefined
+          ? { folder: base.target, beside: await keptListing(sessionId, folder, reader) }
+          : await buildSource(record, base.target, built.output, reader, signal)
         let done = await publishLive(record, primary, sent, inside, signal, origin)
         // If another member of a shared project publishes while the original creator has no live token here, retry as the acting member.
         if (done === 'signed-out' && account !== undefined && account !== primary) {
           done = await publishLive(record, account, sent, inside, signal, origin)
         }
         if (typeof done === 'string') return { status: refusalStatus(done), error: done }
-        const digest = builtHere ? await digestIn(source.target, signal) : done.digest
+        // A build is compared by its own files, without those its kept copy and the drawn phone added.
+        const digest = built === undefined ? done.digest : await digestIn(builtHere ? source.target : base.target, signal)
         live = await names.publish(record.name, { page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest } })
       } else {
-        await copies.replace(record.name, root => copyFolder(base.target, root, signal))
+        const phone = built !== undefined && (await projectOf(record, signal))?.kind === 'expo'
+        await copies.replace(record.name, root => copyFolder(base.target, root, signal, phone))
         const digest = await digestIn(builtHere ? source.target : base.target, signal)
         live = await names.publish(record.name, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
       }
@@ -2887,8 +3021,39 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /**
+   * The kept copy's files of a project's build, by their place in it: file sync carries no `node_modules`, and Expo
+   * writes package images and icon fonts to `assets/node_modules` in its build.
+   */
+  const besideBuild = async (record: SiteRecord, output: string, account: string | undefined): Promise<KeptListing | undefined> => {
+    const kept = await keptListing(record.sessionId, record.folder, account)
+    return kept === undefined ? undefined : new Map([...kept]
+      .filter(([place]) => place.startsWith(`${output}/`))
+      .map(([place, file]) => [place.slice(output.length + 1), file]))
+  }
+
   /** What a share link's site is sent from, its entry page, and for a project built here where the build sits. */
   interface ShareSource { readonly source: PublishSource; readonly page: string; readonly origin?: BuildOrigin }
+  /**
+   * A phone app's build as it goes online: its pages draw the phone on a computer, as {@link withPhonePage} states.
+   * @returns the build's files, the pages among them changed and hashed again.
+   */
+  const phoneBuild = async (files: readonly ListedFile[], signal: AbortSignal): Promise<PublishSource> => ({
+    kept: await Promise.all(files.map(async (file) => {
+      if (!file.path.endsWith('.html')) return file
+      const bytes = Buffer.from(withPhonePage(Buffer.from(await file.read(signal)).toString('utf8'), 'online'))
+      return { path: file.path, hash: createHash('sha256').update(bytes).digest('hex'), size: bytes.byteLength, read: () => Promise.resolve(bytes) }
+    })),
+  })
+  /** What a project's build is sent from: its folder, with its kept copy's package files, and for a phone app the phone. */
+  const buildSource = async (
+    record: SiteRecord, built: FsTarget, output: string, account: string | undefined, signal: AbortSignal,
+  ): Promise<PublishSource> => {
+    const beside = await besideBuild(record, output, account)
+    return (await projectOf(record, signal))?.kind === 'expo'
+      ? await phoneBuild(await listFolder(built, signal, beside), signal)
+      : { folder: built, beside }
+  }
   /**
    * What a share link's site is sent from for a page whose folder this Host holds: its project's build, else the
    * folder with the package files its kept copy adds. Runs as the caller.
@@ -2900,7 +3065,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ): Promise<ShareSource | 'build-failed'> => {
     const built = await builtOf(record, signal)
     if (built === 'failed') return 'build-failed'
-    if (built !== undefined) return { source: { folder: built.base.target }, page: 'index.html', origin: { root: folder, output: built.output } }
+    if (built !== undefined) {
+      return {
+        source: await buildSource(record, built.base.target, built.output, account, signal),
+        page: 'index.html',
+        origin: { root: folder, output: built.output },
+      }
+    }
     return { source: { folder, beside: await keptListing(record.sessionId, record.folder, account) }, page }
   }
   /**
@@ -2916,13 +3087,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const kept = await keptListing(sessionId, folder, account)
     if (kept === undefined) return 'not-found'
     const manifest = await kept.get('package.json')?.read(signal)
-    if (manifest === undefined || devProjectOf(Buffer.from(manifest).toString('utf8'), undefined) === undefined) {
-      return kept.has(page) ? { source: { kept: [...kept.values()] }, page } : 'not-found'
-    }
+    const project = manifest === undefined ? undefined : devProjectOf(Buffer.from(manifest).toString('utf8'), undefined)
+    if (project === undefined) return kept.has(page) ? { source: { kept: [...kept.values()] }, page } : 'not-found'
     const output = BUILD_OUTPUTS.find(place => kept.has(`${place}/index.html`))
     if (output === undefined) return 'build-failed'
     const built = [...kept.values()].filter(file => file.path.startsWith(`${output}/`))
-    return { source: { kept: built.map(file => ({ ...file, path: file.path.slice(output.length + 1) })) }, page: 'index.html' }
+      .map(file => ({ ...file, path: file.path.slice(output.length + 1) }))
+    return { source: project.kind === 'expo' ? await phoneBuild(built, signal) : { kept: built }, page: 'index.html' }
   }
 
   /**

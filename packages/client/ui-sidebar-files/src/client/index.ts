@@ -27,6 +27,7 @@ import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
 import { knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
+import type { PhoneDeviceAccess } from './PhoneFrame.tsx'
 import { setShareLinks } from './ShareDialog.tsx'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
@@ -103,8 +104,9 @@ declare module '@deepseek-ai/cordis' {
        * addresses. A Host that serves no site for the page opens nothing.
        * @param sessionId - Session owning the workspace.
        * @param path - Workspace-relative or absolute file path.
+       * @returns whether the Host serves a site for the page.
        */
-      view(sessionId: SessionId, path: string): void
+      view(sessionId: SessionId, path: string): Promise<boolean>
       /**
        * Open a page's preview address in a browser of the Host's desktop, as the Files pane's Open with does.
        * @param sessionId - Session owning the workspace.
@@ -144,7 +146,7 @@ export function apply(ctx: ClientContext): void {
       if (published === true) notePublished(sessionId, path, true)
       prepareSitePage(sessionId, path)
     },
-    view: (sessionId, path) => { openSiteTab(sessionId, path) },
+    view: async (sessionId, path) => await openSiteTab(sessionId, path),
     openIn: async (sessionId, path, application) => await openSiteInApplication(sessionId, path, application),
   })
   // The path of the file the missing-file dialog reports, or undefined while it is closed.
@@ -168,6 +170,21 @@ export function apply(ctx: ClientContext): void {
   })
   ctx.inject(['sidebarContent', 'remote', 'remote.workspaceFiles', 'remote.session'], (scoped) => {
     const remote = scoped.remote
+    // The machine's simulators and emulators, while the Host has device support.
+    let devices: PhoneDeviceAccess | undefined
+    scoped.inject(['remote.device'], (deviceScope) => {
+      deviceScope.effect(() => {
+        const { device } = deviceScope.remote
+        devices = {
+          list: async () => {
+            const answer = await device.list()
+            return answer.ok ? { state: answer.value } : { message: answer.error.message }
+          },
+          setUp: (sessionId) => { scoped.sidebarContent.requestOpen(sessionId, 'device') },
+        }
+        return () => { devices = undefined }
+      }, 'ui-sidebar-files: simulators and emulators')
+    })
     // The path the next new Files pill of a session opens: a file to preview or a folder to expand to.
     const pending = new Map<string, { readonly path: string; readonly type: 'file' | 'directory' }>()
     const openFiles = new Map<string, FilesPill>()
@@ -375,7 +392,7 @@ export function apply(ctx: ClientContext): void {
         setRequested(undefined)
       }, [props.sessionId, requested])
       return createElement(FilesPane, {
-        ...props, t, remote, onFileChange, registerReveal, registerOpen, registerControl,
+        ...props, t, remote, devices, onFileChange, registerReveal, registerOpen, registerControl,
         copyOf: (path: string) => copies.get(`${props.sessionId}\u0000${path}`),
         onMissing: showMissing,
         takeReview: (path: string) => reviews.delete(`${props.sessionId}\u0000${path}`),

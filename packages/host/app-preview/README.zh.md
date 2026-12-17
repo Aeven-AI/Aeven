@@ -46,7 +46,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `origin` | 必填 | 站点地址，`{name}` 处填入站点名。站点名必须是主机的第一个标签，或位于以 `--` 结尾的前缀之后并结束该标签，例如 `https://p--{name}.aeven.app`。站点名都不含 `--`，因此带前缀的主机不会被读作同一域名下另一个站点的公开主机。 |
-| `frameAncestors` | `[]` | 可在框架中嵌入站点的源；为空时任何页面都可以嵌入它。 |
+| `frameAncestors` | `[]` | 除站点自身外，可在框架中嵌入站点的源；为空时任何页面都可以嵌入它。 |
 | `registryFile` | 必填 | 保存每个对话站点名的文件。 |
 | `grantTtlMs` | `60000` | 授权可兑换为凭据的时长。 |
 | `credentialTtlMs` | `43200000` | 凭据可打开其站点的时长。 |
@@ -63,14 +63,15 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `requestPollMs` | `2000` | 保存副本的 Host 查找其所持有文件夹的发布请求的间隔；文件同步报告副本文件夹变化时也会查找。 |
 | `uploadConcurrency` | `8` | 一次发布中同时发送到 Aeven API 的文件数。 |
 | `databaseTimeoutMs` | `90000` | 一次 `app_database` 调用 Aeven API 的时间预算；它覆盖 API 允许应用数据库 owner 运行的最长迁移。 |
-| `devServers` | `false` | 文件夹中含 Vite 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
+| `devServers` | `false` | 文件夹中含 Vite 或 Expo 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
 | `devServerStartTimeoutMs` | `120000` | 开发服务器打印其应答地址之前可用的时长。 |
 | `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长。 |
 | `devServerGraceMs` | `3000` | 停止开发服务器或构建时，SIGTERM 与 SIGKILL 之间的时间。 |
 | `devServerOutputBytes` | `16384` | 开发服务器或构建失败时，为其日志条目保留的输出最多字节数。 |
 | `openInApplications` | `false` | `POST /api/app-preview/open-in` 是否在本 Host 所在桌面的浏览器中打开页面的预览地址，供 Files 窗格的“打开方式”菜单使用。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它。 |
 | `routeScanFiles` | `2000` | 为路径胶囊列出的地址最多读取的文件数：应用的源文件，或普通站点的页面。 |
-| `serveBuilds` | `false` | 在不运行开发服务器的 Host 上，文件夹中含 Vite 项目的站点是否提供项目最近一次构建写出的内容；与 `devServers` 互斥，两者都启用时加载失败。[托管 bundle](../../bundle/hosted-app/README.zh.md) 启用它。 |
+| `phoneOpenTimeoutMs` | `300000` | 手机应用在模拟器上打开最多允许的时间；设备上的第一个应用还会在其中安装 Expo Go。 |
+| `serveBuilds` | `false` | 在不运行开发服务器的 Host 上，文件夹中含 Vite 或 Expo 项目的站点是否提供项目最近一次构建写出的内容；与 `devServers` 互斥，两者都启用时加载失败。[托管 bundle](../../bundle/hosted-app/README.zh.md) 启用它。 |
 | `versionsDir` | 不设置 | 存放每个站点文件夹早期版本的目录，供“早期版本”列出和恢复。不设置时不保留版本。两个 bundle 都设置为 `avnHomePath('app-preview', 'versions')`。 |
 | `maxVersions` | `30` | 每个站点保留的版本数；最旧的先删除。 |
 
@@ -94,7 +95,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 在不持有其文件夹的设备上打开页面
 
-在桌面端制作的页面，即使该桌面已关闭，也能在 Aeven Web 和该账户的其他桌面上打开。开启 `keepCopies` 后，持有页面文件夹的 Host 会把预览它时加载的每个文件存入 `copiesDir/<owner>/`：文件夹中位于 `leftOutFolders` 和点开头条目之外的文件，以及其页面、脚本和样式表引用的 `leftOutFolders` 文件，查找方式与发布相同。`pages/<key>.json` 按文件在文件夹中的位置列出文件，`files/<xx>/<sha256>` 把每个文件的字节保存一次；存储名不含文件自身路径的任何部分，因此文件同步中排除 `node_modules` 或 `build` 的规则对它不起作用。副本在页面于此打开时、Created 列表在此找到该页面时（`appProjects.keepCopy`）、其对话的一轮结束时（`agent/status` `idle`）以及 Files 窗格更改其文件夹中的文件时（`workspace-files/changed`）保存，受 `maxPublishBytes` 和 `maxPublishFiles` 限制；超出的文件夹不保存副本，并只记录一次警告，直到它再次被保存。自上次列出文件夹以来文件系统版本未变的文件沿用其哈希，不再读取。列表记下保存它的设备，即 `sessionHandoff` 的 `device`。`fileSync` 以 id `page-copies-<owner 的哈希>` 共享账户的文件夹，在账户的应用加载时开始。只有当工作区文件服务在某个站点路径上找不到任何内容时，Host 才从副本提供该路径，因此同步时缺少 `node_modules` 的文件夹仍提供自己的文件，并从副本取得包文件。副本只为其所属账户读取。在设置了 `apiUrl` 且不持有该文件夹的 Host 上，副本的所有者也能发布、更新、重命名和取消发布页面的站点。`sessionHandoff` 报告保存副本的设备在线时，那里的发布转交给该设备：Host 写入 `requests/<key>.json`，让文件同步立即发送它，并以 `202` 应答 `{ forwarded: true, device }`，即该设备的名称；之后 `POST /api/app-preview/progress` 在 `forwarded` 中应答状态 `running`、带站点的 `published` 或带错误的 `failed`。写下副本且仍持有该文件夹的设备以该账户身份按文件当前的样子发布它，并把应答写入 `results/<key>.json`；它在文件同步报告副本文件夹变化时以及每隔 `requestPollMs` 查找请求。在 `forwardAckMs` 内未开始的设备失去该请求：作为文件提供的页面随后从副本发布，把副本的文件发送到账户目录；项目以 `desktop-unreachable` 失败。设备不在线时，作为文件提供的页面立即从副本发布，项目以 `409` `{ error: 'desktop-offline', device }` 拒绝，发布对话框据此显示需要打开的设备。取消发布会撤回设备尚未开始的请求，对已开始的请求应答 `409` `publishing`。
+在桌面端制作的页面，即使该桌面已关闭，也能在 Aeven Web 和该账户的其他桌面上打开。开启 `keepCopies` 后，持有页面文件夹的 Host 会把预览它时加载的每个文件存入 `copiesDir/<owner>/`：文件夹中位于 `leftOutFolders` 和点开头条目之外的文件，以及其页面、脚本和样式表引用的 `leftOutFolders` 文件，查找方式与发布相同；构建输出中以根开头的引用还会从该输出算起，Expo 把各包的图片和图标字体放在那里（`dist/assets/node_modules`）。`pages/<key>.json` 按文件在文件夹中的位置列出文件，`files/<xx>/<sha256>` 把每个文件的字节保存一次；存储名不含文件自身路径的任何部分，因此文件同步中排除 `node_modules` 或 `build` 的规则对它不起作用。副本在页面于此打开时、Created 列表在此找到该页面时（`appProjects.keepCopy`）、其对话的一轮结束时（`agent/status` `idle`）以及 Files 窗格更改其文件夹中的文件时（`workspace-files/changed`）保存，受 `maxPublishBytes` 和 `maxPublishFiles` 限制；超出的文件夹不保存副本，并只记录一次警告，直到它再次被保存。自上次列出文件夹以来文件系统版本未变的文件沿用其哈希，不再读取。列表记下保存它的设备，即 `sessionHandoff` 的 `device`。`fileSync` 以 id `page-copies-<owner 的哈希>` 共享账户的文件夹，在账户的应用加载时开始。只有当工作区文件服务在某个站点路径上找不到任何内容时，Host 才从副本提供该路径，因此同步时缺少 `node_modules` 的文件夹仍提供自己的文件，并从副本取得包文件。副本只为其所属账户读取。在设置了 `apiUrl` 且不持有该文件夹的 Host 上，副本的所有者也能发布、更新、重命名和取消发布页面的站点。`sessionHandoff` 报告保存副本的设备在线时，那里的发布转交给该设备：Host 写入 `requests/<key>.json`，让文件同步立即发送它，并以 `202` 应答 `{ forwarded: true, device }`，即该设备的名称；之后 `POST /api/app-preview/progress` 在 `forwarded` 中应答状态 `running`、带站点的 `published` 或带错误的 `failed`。写下副本且仍持有该文件夹的设备以该账户身份按文件当前的样子发布它，并把应答写入 `results/<key>.json`；它在文件同步报告副本文件夹变化时以及每隔 `requestPollMs` 查找请求。在 `forwardAckMs` 内未开始的设备失去该请求：作为文件提供的页面随后从副本发布，把副本的文件发送到账户目录；项目以 `desktop-unreachable` 失败。设备不在线时，作为文件提供的页面立即从副本发布，项目以 `409` `{ error: 'desktop-offline', device }` 拒绝，发布对话框据此显示需要打开的设备。取消发布会撤回设备尚未开始的请求，对已开始的请求应答 `409` `publishing`。
 
 同一文件夹中的 `sites/<key>.json` 保存各文件夹的站点在某台设备上的记录：名称、标识符、已发布副本以及最近一次重命名、发布或取消发布的时间。账户的应用加载时以及页面打开之前，Host 会把自己的站点与存储的站点对齐：只有其他设备记录过的文件夹在此获得那个站点；同一站点的两份记录以较晚的更改为准；同一文件夹的两个不同站点以已发布的为准，否则以较早的为准，另一个被替换，其名称不再分配。共享项目的对话在页面打开、暂存或发布之前，会对齐项目的记录、创建者的记录以及当前操作成员的记录；无论记录属于哪个账户，都与此 Host 为该文件夹保存的记录比较，因此成员未发布的站点绝不会取代已发布的站点；被采纳的站点归对话的创建者所有。因此该账户的每台设备对每个文件夹都显示同一个站点、同一个名称和同一个发布状态。
 
@@ -118,7 +119,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 带开发服务器的项目
 
-启用 `devServers` 时，若站点文件夹中有依赖 `vite` 且含 `dev` 脚本的 `package.json`，例如 Vite、TanStack Router 或 TanStack Start 项目，该站点就不以文件形式提供。包管理器取 `packageManager` 字段指定的那个，否则取按 `pnpm-lock.yaml`、`bun.lock`、`bun.lockb`、`yarn.lock`、`package-lock.json` 顺序找到的第一个锁文件所对应的包管理器，再否则使用 npm。每次导航都会重新读取项目。没有 `index.html` 的项目文件夹（如 TanStack Start 应用）按其文件夹地址所代表的 `index.html` 路径打开、暂存、发布和取消发布；其他不存在的页面一律返回 `404`。
+启用 `devServers` 时，若站点文件夹中有依赖 `vite` 且含 `dev` 脚本的 `package.json`，例如 Vite、TanStack Router 或 TanStack Start 项目，或有依赖 `expo` 与 `react-native-web` 且其 `dev` 或 `start` 脚本运行 `expo start` 的 `package.json`，该站点就不以文件形式提供。包管理器取 `packageManager` 字段指定的那个，否则取按 `pnpm-lock.yaml`、`bun.lock`、`bun.lockb`、`yarn.lock`、`package-lock.json` 顺序找到的第一个锁文件所对应的包管理器，再否则使用 npm。每次导航都会重新读取项目。没有 `index.html` 的项目文件夹（如 TanStack Start 应用）按其文件夹地址所代表的 `index.html` 路径打开、暂存、发布和取消发布；其他不存在的页面一律返回 `404`。
 
 - 第一个带凭据的请求通过子进程服务启动 `dev` 脚本，并追加 `--port <free port> --strictPort --host 127.0.0.1`，然后等待输出打印出回环地址；实际使用的就是该地址，因此丢弃这些参数的脚本仍然可用。启动失败或超过 `devServerStartTimeoutMs` 时，会连同其输出末尾一起记录日志，站点改以文件形式提供。
 - 所有方法的请求都会转发，去掉 `X-Aeven-Preview` 头并带上 `Accept-Encoding: identity`；HTML 应答会加入页面脚本。文件夹的 `index.html` 在该文件夹的地址 `/`（应用起始的路由）打开。
@@ -127,8 +128,9 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 发布会运行 `build` 脚本，并发布 `dist`、`dist/client`、`.output/public`、`build` 中第一个含 `index.html` 的目录，以该文件作为页面。构建失败或没有写出这样的页面时应答 `422` 并记录日志，不发布任何内容。对这类站点，发布对话框不预先发送文件。
 - 本机文件夹缺少页面引用的 `leftOutFolders` 文件时，发布、暂存和分享都从保留的副本中取用，因为账户文件同步不携带 `node_modules`。
 - 发布到目录时，会为每个构建出的文件指明账户同步的项目副本中已存有它的位置：`public/` 下路径和大小相同的文件（Vite 构建会原样复制它），否则是构建输出中的该文件。API 在那里找到大小和哈希与声明一致的文件时直接采用，因此只上传同步文件夹中缺少的文件。
-- 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；仅为一次借用而启动的服务器在释放时停止，正在运行的服务器在有借用未归还期间持续运行。`devServers` 关闭时，`lend` 应答 undefined。`published(sessionId, paths)` 根据内存中的站点注册表应答某页面所在文件夹的站点是否有已发布副本；页面可以以工作区路径、绝对路径或二者同时给出。`shareSite(sessionId, path, account, signal)` 把页面所在文件夹（先按发布的方式构建）发布到一个供共享链接使用的独立站点，并应答 `{ url }`，即页面在该站点的地址；站点的名称和标识由账户、会话和文件夹派生，因此再次共享同一页面会替换该副本。页面自身的站点、记录及其发布状态保持不变，共享站点不保留也不同步任何记录。本 Host 不持有其文件夹的页面，从另一台设备为它保留的副本发布；其中的项目从保留的构建输出发布。`keptPage(sessionId, path, account, signal)` 在账户可以访问其会话时，应答这类页面本身的大小和读取器。Aeven API 没有该账户的登录时应答 `{ refused }` 为 `signed-out`，账户无法读取页面时为 `not-found`，超过 `maxPublishBytes` 或 `maxPublishFiles` 时为 `too-large`，构建失败时为 `build-failed`，没有 `apiUrl` 或 API 以其他原因拒绝时为 `unavailable`。
+- 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；仅为一次借用而启动的服务器在释放时停止，正在运行的服务器在有借用未归还期间持续运行。`devServers` 关闭时，`lend` 应答 undefined。`published(sessionId, paths)` 根据内存中的站点注册表应答某页面所在文件夹的站点是否有已发布副本；页面可以以工作区路径、绝对路径或二者同时给出。`shareSite(sessionId, path, account, signal)` 把页面所在文件夹（先按发布的方式构建）发布到一个供共享链接使用的独立站点，并应答 `{ url }`，即页面在该站点的地址；站点的名称和标识由账户、会话和文件夹派生，因此再次共享同一页面会替换该副本。页面自身的站点、记录及其发布状态保持不变，共享站点不保留也不同步任何记录。本 Host 不持有其文件夹的页面，从另一台设备为它保留的副本发布；其中的项目从保留的构建输出发布。`keptPage(sessionId, path, account, signal)` 在账户可以访问其会话时，应答这类页面本身的大小和读取器；对没有页面文件的应用，则应答其构建写出的页面，首次构建之前大小为 0。Aeven API 没有该账户的登录时应答 `{ refused }` 为 `signed-out`，账户无法读取页面时为 `not-found`，超过 `maxPublishBytes` 或 `maxPublishFiles` 时为 `too-large`，构建失败时为 `build-failed`，没有 `apiUrl` 或 API 以其他原因拒绝时为 `unavailable`。
 - 文件夹中没有 `node_modules` 的项目（例如账户的另一台设备创建的应用）不启动开发服务器：其站点像提供构建结果那样提供该项目最近一次的构建产物，没有构建产物时则把文件夹作为文件提供。每次导航都会重新读取，因此安装依赖包后开发服务器即恢复。
+- 手机应用（Expo 项目）以其开发服务器同时提供的浏览器版本预览。该服务器只应答发往 `localhost` 的请求，因此 Host 以该 `Host` 发送请求；来自站点自身源的请求，其 `Origin` 也同样替换。打开的站点随后带有 `phone: { devices }`，客户端在页面外绘制一部手机，并告知页面刘海与主屏幕指示条占用的空间。`POST /api/app-preview/device` 与 `appProjects.openOnDevice(session, app, device, signal)` 通过开发服务器自身的 `/_expo/open` 在模拟器上打开同一应用，它会在设备上安装 Expo Go。在对话关闭该设备之前，服务器持续运行。其构建的页面在发布和共享时带有一段脚本（[`phone-page.ts`](src/phone-page.ts)），在电脑上绘制同样的手机、深浅色切换和旋转，在手机大小的窗口中只显示应用本身。预览站点的页面也带有它，因此在 Æven 之外的浏览器中打开的应用同样显示手机。对本 Host 持有的没有页面文件的应用，打开的站点以 `held` 给出其文件夹和构建出的页面，客户端用其他应用打开该页面。
 
 ### 提供构建结果的项目
 

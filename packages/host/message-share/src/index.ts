@@ -289,10 +289,13 @@ export class MessageShareService extends TypertRemoteService {
   async createFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageShareLink>> {
     const owner = this.owner()
     if (owner === undefined) return rejected('signed-out')
-    const file = await this.readFile(request, owner, true)
-    if ('ok' in file) return file
+    // Read after the app is put online: a page with no file of its own, such as a phone app's, is read from its build.
+    const found = await this.readFile(request, owner, false)
+    if ('ok' in found) return found
     const site = await this.siteOf(request, owner)
     if (site !== undefined && 'ok' in site) return site
+    const file = await this.readFile(request, owner, true)
+    if ('ok' in file) return file
     const target = { sessionId: request.sessionId, key: file.key, name: file.name, mediaType: file.mediaType, ...site }
     const picture = await this.pictureOf(request, file.copied === true)
     return await this.settle(() => this.api.createFile(owner, target, file.bytes, picture))
@@ -441,7 +444,8 @@ export class MessageShareService extends TypertRemoteService {
     const lookup = mime.lookup(name)
     const mediaType = lookup === false ? 'application/octet-stream' : lookup
     if (located?.info.type !== 'file') {
-      // A page of a folder only another device holds shares from the copy that device kept, as its preview opens here.
+      // A page of a folder only another device holds shares from the copy that device kept, and an app with no page
+      // file from its build, as their previews open here.
       const page = located === undefined ? await this.keptPage(request, owner, signal) : undefined
       if (page !== undefined) {
         if (page.size > this.config.maxFileBytes) return rejected('too-large')
@@ -475,11 +479,12 @@ export class MessageShareService extends TypertRemoteService {
   }
 
   /**
-   * Find a web page in the copy another device of the account kept of its folder, where `appProjects` reads such copies.
+   * Find a web page with no file at its own path, where `appProjects` finds one: in the copy another device of the
+   * account kept of its folder, or in the build of an app with no page file, such as a phone app.
    * @param request - Session and path of the page.
    * @param owner - the signed-in account.
    * @param signal - aborts the lookup.
-   * @returns the page, or undefined for a file of another kind or one no copy the account may read holds.
+   * @returns the page, or undefined for a file of another kind or one found in neither.
    */
   private async keptPage(request: MessageShareFileRequest, owner: string, signal: AbortSignal): Promise<KeptPage | undefined> {
     return isPage(request.path) ? await this.ctx.get('appProjects')?.keptPage(request.sessionId, request.path, owner, signal) : undefined

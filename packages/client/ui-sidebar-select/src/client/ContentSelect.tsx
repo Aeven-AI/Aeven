@@ -5,7 +5,8 @@
  * Every open pane stays mounted and only the shown one is visible, so a browser
  * keeps its page and an explorer its tree while another pill is in front. The
  * set of pills is remembered per session (surfaces.ts); a pane may rename its
- * own pill, as the explorer does for the file it has open.
+ * own pill, as the explorer does for the file it has open. Dragging a pill
+ * rearranges the strip (pillDrag.ts).
  *
  * Full screen lifts the column over the whole frame without moving it in the
  * tree, so no pane remounts; the frame's corner controls, which hold its
@@ -22,9 +23,10 @@ import {
 import type { ContentSelectComponentProps } from './contract/slots.ts'
 import type { SidebarContentRegistry, SidebarSurfaceTab } from './registry.ts'
 import { useFullscreen } from './fullscreen.ts'
+import { usePillDrag } from './pillDrag.ts'
 import { SIDEBAR_CONTENT_KINDS, type SidebarContentKind } from './selection.ts'
 import {
-  closeSurfaces, openSurface, readSurfaces, writeSurfaces, type SidebarSurface, type SurfaceState,
+  closeSurfaces, moveSurface, openSurface, readSurfaces, writeSurfaces, type SidebarSurface, type SurfaceState,
 } from './surfaces.ts'
 import css from './ContentSelect.module.css'
 
@@ -170,6 +172,14 @@ export function ContentSelect(props: ContentSelectComponentProps) {
   }
 
   const strip = useStripScroll(state.active)
+  usePillDrag(strip.element, `${sessionId}\n${state.surfaces.map(surface => surface.id).join('\n')}`, {
+    move: (id, index) => { update(current => moveSurface(current, id, index)) },
+    menu: (surfaceId, x, y) => { setPillMenu({ surfaceId, x, y }) },
+  })
+
+  // Panes keep an order of their own: a browser's page reloads when its element
+  // moves in the document, so rearranging the pills must leave the panes in place.
+  const panes = useMemo(() => [...state.surfaces].sort((a, b) => a.id < b.id ? -1 : 1), [state.surfaces])
 
   // Escape leaves full screen unless something inside already handled it.
   useEffect(() => {
@@ -275,7 +285,7 @@ export function ContentSelect(props: ContentSelectComponentProps) {
       <div className={css.body}>
         {state.surfaces.length === 0
           ? <Launcher t={t} kinds={availableKinds(registry)} onOpen={open} />
-          : state.surfaces.map((surface) => {
+          : panes.map((surface) => {
             const Pane = registry.resolve(surface.kind)
             const active = surface.id === state.active
             return (
@@ -352,7 +362,7 @@ function Launcher({ t, kinds, onOpen }: {
  * the right edge fades while more pills lie past it, and the shown pill
  * scrolls into view.
  * @param active - the shown surface id, re-revealed when it changes.
- * @returns the strip's callback ref and whether the right edge fades.
+ * @returns the strip's element, its callback ref, and which edges fade.
  */
 function useStripScroll(active: string | null) {
   // State, not a ref object: the strip mounts with the first open surface,
@@ -393,5 +403,5 @@ function useStripScroll(active: string | null) {
     measure()
   }, [active, strip, measure])
 
-  return { ref, fadeLeft, fadeRight }
+  return { element: strip, ref, fadeLeft, fadeRight }
 }

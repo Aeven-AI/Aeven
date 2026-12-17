@@ -100,7 +100,7 @@
 .section.skillModal { width: min(800px, 100%); height: min(800px, calc(100vh - 48px)); height: min(800px, calc(100dvh - 48px)); padding: 0; gap: 0; }
 .skillModalHeader { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: var(--dsw-aeven-page-inset) var(--dsw-aeven-page-inset) 0; box-sizing: border-box; }
 .skillModalHeader h2 { margin: 0; font-size: 1rem; line-height: 1.5rem; font-weight: 500 !important; color: var(--dsw-alias-label-primary); }
-.section .skillModalClose { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 0; border: none; border-radius: 28px; background: #000; color: #fff; }
+.section .skillModalClose { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; padding: 0; border: none; border-radius: 15px; background: #000; color: #fff; }
 .section .skillModalClose:hover:enabled { background: #000; }
 .skillModalContent { flex: 1; min-height: 0; padding: var(--dsw-aeven-page-inset); overflow-y: auto; mask-image: linear-gradient(to bottom, transparent 0, #000 var(--dsw-aeven-page-inset), #000 calc(100% - var(--dsw-aeven-page-inset)), transparent 100%); }
 /* Skill content — a skill's page in the Skills tab and the connector tab's skill popup, both carrying this class — reads at the panel's own scale rather than the page's reading rhythm: the page's 16px base reduced by 14/16, with no weight above 500. These rules cover the description and the rendered Markdown, so each surface's own title keeps the page's size, and the engine's tokens carry the scale to its own code and formula chrome. */

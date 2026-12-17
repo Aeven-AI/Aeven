@@ -1,0 +1,140 @@
+/**
+ * Phone apps on the simulators and emulators beside a conversation. An Expo project's one dev server answers the
+ * preview and the devices, so an app opened on a device is the app the preview shows, and an edit reaches both at
+ * once. The dev server itself opens the app: it puts Expo Go on the device when it is missing or too old for the
+ * project, and links the device to its own port.
+ * @module
+ */
+import type { DeviceService, DeviceSession } from '@aeven/device'
+import type { DevProject, DevServerLoan, DevServers } from './dev-server.ts'
+
+/** Why an app is not running on a device. */
+export type PhoneOpenRefusal =
+  /** The folder holds no Expo project. */
+  | 'not-phone-app'
+  /** This Host runs no dev servers, or has no device support. */
+  | 'unavailable'
+  /** The project's dev server did not start, which was reported. */
+  | 'not-started'
+
+/** An app opened on a device, or why it was not: a refusal, or what the dev server said went wrong. */
+export type PhoneOpenResult =
+  | { readonly kind: 'opened' }
+  | { readonly kind: 'refused'; readonly reason: PhoneOpenRefusal }
+  | { readonly kind: 'failed'; readonly detail: string }
+
+/** What {@link PhoneDevices} needs from its plugin. */
+export interface PhoneDevicesOptions {
+  /** The device service, when this Host has one. */
+  readonly devices: () => DeviceService | undefined
+  /** The dev servers, on a Host that runs them. */
+  readonly servers: DevServers | undefined
+  /** How long a dev server may take to open its app on a device, in milliseconds; the first time downloads Expo Go. */
+  readonly openTimeoutMs: number
+}
+
+/** An app a device shows: its dev server on loan until the conversation closes the device. */
+interface Shown {
+  readonly loan: DevServerLoan
+  readonly stop: AbortController
+}
+
+/** Opens phone apps on devices and keeps their dev servers running while the devices stay open. */
+export class PhoneDevices {
+  /** By conversation and device: a device shows one app at a time. */
+  private readonly shown = new Map<string, Shown>()
+
+  /** @param options - the device service, the dev servers and the time an app may take to open. */
+  constructor(private readonly options: PhoneDevicesOptions) {}
+
+  /**
+   * Whether phone apps can run on devices here.
+   * @returns true on a Host with device support and dev servers.
+   */
+  available(): boolean {
+    return this.options.servers !== undefined && this.options.devices() !== undefined
+  }
+
+  /**
+   * Open a phone app on a device the conversation holds, starting the app's dev server when none runs. The dev server
+   * keeps running until the conversation closes the device or opens another app on it.
+   * @param device - the conversation's open device.
+   * @param project - the app's project, or undefined for a folder that holds none.
+   * @param signal - stops waiting for the app to open.
+   * @returns whether the app opened; it then loads its code, which takes a few seconds the first time.
+   */
+  async open(device: DeviceSession, project: DevProject | undefined, signal: AbortSignal): Promise<PhoneOpenResult> {
+    if (project?.kind !== 'expo') return { kind: 'refused', reason: 'not-phone-app' }
+    const devices = this.options.devices()
+    if (devices === undefined || this.options.servers === undefined) return { kind: 'refused', reason: 'unavailable' }
+    const loan = await this.options.servers.lend(project)
+    if (loan === undefined) return { kind: 'refused', reason: 'not-started' }
+    let kept = false
+    try {
+      const response = await fetch(`${loan.origin}/_expo/open?platform=${device.platform}`, {
+        method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(this.options.openTimeoutMs)]),
+      })
+      const answer = await response.json() as { url?: unknown; details?: unknown; error?: unknown }
+      const reason = [answer.details, answer.error].find(text => typeof text === 'string')
+      if (!response.ok || typeof answer.url !== 'string') {
+        return { kind: 'failed', detail: reason ?? `the dev server answered ${String(response.status)}` }
+      }
+      await this.openOnOwn(devices, device, answer.url)
+      this.keep(devices, device, loan)
+      kept = true
+      return { kind: 'opened' }
+    } catch (error: unknown) {
+      signal.throwIfAborted()
+      return { kind: 'failed', detail: error instanceof Error ? error.message : String(error) }
+    } finally {
+      if (!kept) loan.release()
+    }
+  }
+
+  /** Give every dev server back. */
+  stopAll(): void {
+    for (const { stop, loan } of this.shown.values()) {
+      stop.abort()
+      loan.release()
+    }
+    this.shown.clear()
+  }
+
+  /**
+   * Open the app's link on the conversation's own device when more than one of its platform runs: the dev server opens
+   * the first one it finds, which may be another.
+   */
+  private async openOnOwn(devices: DeviceService, device: DeviceSession, url: string): Promise<void> {
+    const running = devices.snapshot().devices
+      .filter(entry => entry.hostId === device.hostId && entry.platform === device.platform && entry.booted)
+    if (running.length < 2) return
+    if (device.platform === 'android') {
+      const port = `tcp:${new URL(url).port}`
+      const { run } = await devices.readiness(device.hostId)
+      await run('adb', ['-s', device.deviceId, 'reverse', port, port])
+    }
+    await devices.action({ hostId: device.hostId, deviceId: device.deviceId, type: 'openUrl', url })
+  }
+
+  /** Hold the dev server until the conversation no longer holds the device. */
+  private keep(devices: DeviceService, device: DeviceSession, loan: DevServerLoan): void {
+    const key = JSON.stringify([device.sessionId, device.hostId, device.deviceId])
+    const stop = new AbortController()
+    const previous = this.shown.get(key)
+    const shown: Shown = { loan, stop }
+    this.shown.set(key, shown)
+    previous?.stop.abort()
+    previous?.loan.release()
+    const follow = async (): Promise<void> => {
+      for await (const { sessions } of devices.watch(stop.signal)) {
+        const open = sessions.some(entry => entry.sessionId === device.sessionId
+          && entry.hostId === device.hostId && entry.deviceId === device.deviceId)
+        if (!open) break
+      }
+    }
+    void follow().finally(() => {
+      loan.release()
+      if (this.shown.get(key) === shown) this.shown.delete(key)
+    })
+  }
+}

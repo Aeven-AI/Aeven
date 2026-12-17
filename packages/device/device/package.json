@@ -59,6 +59,7 @@
     "@aeven/host-webserver": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/settings": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"

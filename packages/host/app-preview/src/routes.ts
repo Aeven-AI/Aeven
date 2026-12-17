@@ -46,6 +46,23 @@ export function routesIn(text: string): string[] {
   return found
 }
 
+/** A source file of Expo Router's routes: one in `app/` or `src/app/` of the project. */
+const EXPO_ROUTE = /^(?:src\/)?app\/(.+)\.[jt]sx?$/
+
+/**
+ * The address an Expo project's source file answers: Expo Router reads routes from the places of the files in its
+ * `app` folder. A folder name in parentheses groups files without appearing in their addresses.
+ * @param place - the file's path inside the project folder, `/`-joined.
+ * @returns the address, or undefined for a layout, an API route, a route with a parameter and any other file.
+ */
+export function expoAddress(place: string): string | undefined {
+  const route = EXPO_ROUTE.exec(place)?.[1]
+  if (route === undefined || /(?:^|\/)[_+]|\+api$|[[\]]|\.(?:ios|android|native|web)$/.test(route)) return undefined
+  const segments = route.split('/').filter(segment => !/^\(.*\)$/.test(segment))
+  if (segments.at(-1) === 'index') segments.pop()
+  return `/${segments.join('/')}`
+}
+
 /**
  * The address of a plain site's page.
  * @param place - the page's path inside the site's folder, `/`-joined.

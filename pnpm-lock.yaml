@@ -5440,6 +5440,9 @@ importers:
       '@aeven/client-ui-slots':
         specifier: workspace:^
         version: link:../ui-slots
+      '@aeven/device':
+        specifier: workspace:^
+        version: link:../../device/device
       '@aeven/experimental-browser-overlay':
         specifier: workspace:^
         version: link:../../experimental/browser-overlay
@@ -7537,6 +7540,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
       '@aeven/settings':
         specifier: workspace:^
         version: link:../../settings/settings
@@ -7571,6 +7577,9 @@ importers:
       '@aeven/device':
         specifier: workspace:^
         version: link:../device
+      '@aeven/host-app-preview':
+        specifier: workspace:^
+        version: link:../../host/app-preview
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm
@@ -9052,6 +9061,9 @@ importers:
       '@aeven/credentials':
         specifier: workspace:^
         version: link:../../credentials/credentials
+      '@aeven/device':
+        specifier: workspace:^
+        version: link:../../device/device
       '@aeven/file-sync':
         specifier: workspace:^
         version: link:../../sync/file-sync
@@ -12523,6 +12535,9 @@ importers:
       '@aeven/fs-local':
         specifier: workspace:^
         version: link:../../fs/fs-local
+      '@aeven/host-app-preview':
+        specifier: workspace:^
+        version: link:../../host/app-preview
       '@aeven/jobs':
         specifier: workspace:^
         version: link:../../jobs/jobs

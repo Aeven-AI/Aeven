@@ -58,6 +58,7 @@ import {
   type PublishedPage, type SitePage,
   type SiteRoutes,
 } from './app-preview.ts'
+import { PhoneFrame, type PhoneDeviceAccess } from './PhoneFrame.tsx'
 import { PublishDialog } from './PublishDialog.tsx'
 import { ShareDialog, useShareLinks } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
@@ -101,6 +102,8 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
   readonly registerControl?: ((control: ExplorerPaneControl) => () => void) | undefined
   readonly t: TranslateNS<'sidebarFiles'>
   readonly remote: ClientRemote
+  /** The machine's simulators and emulators, for a phone app's preview; absent on a Host without device support. */
+  readonly devices?: PhoneDeviceAccess | undefined
   /**
    * The stored copy another surface named for a file, which an image, video, or audio file plays from instead of
    * the workspace path, such as a file another device wrote.
@@ -323,7 +326,7 @@ function fromTextField(event: ReactKeyboardEvent): boolean {
  */
 export function FilesPane({
   sessionId, surfaceId, visible, setTab, t, remote, requestedFile, opening, requestedFolder, registerReveal, registerOpen,
-  registerControl, onFileChange, copyOf, onMissing, takeReview, openInNewTab,
+  registerControl, onFileChange, copyOf, onMissing, takeReview, openInNewTab, devices,
 }: FilesPaneProps): ReactNode {
   const session = sessionId as SessionId
   const [memory, setMemory] = useState<ExplorerMemory>(() => recall(sessionId, surfaceId))
@@ -1239,6 +1242,7 @@ export function FilesPane({
               canDock={dockRoom}
               htmlView={memory.htmlView}
               remote={remote}
+              devices={devices}
               sessionId={sessionId}
               t={t}
               // A file outside the workspace has no tree of its own folders to keep its path above; its folders
@@ -2130,7 +2134,7 @@ function PaneImage({ src, alt, loadingLabel }: { src: string | undefined; alt: s
 
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
-  path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, sessionId, t,
+  path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, devices, sessionId, t,
   onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, site, onNavigate, onBuilds,
 }: {
   path: string
@@ -2151,6 +2155,8 @@ function FileView({
   canDock: boolean
   htmlView: 'preview' | 'source'
   remote: ClientRemote
+  /** See {@link FilesPaneProps.devices}. */
+  devices: PhoneDeviceAccess | undefined
   sessionId: string
   t: TranslateNS<'sidebarFiles'>
   onReveal: (path: string) => void
@@ -2431,9 +2437,12 @@ function FileView({
   // and says when this browser cannot run it. Only the site's own origin, from this frame, is answered.
   // The site's actions show with the rest of the row, before the Host has answered for this page.
   const siteActions = isHtml && !isFilm && (sitePage === 'pending' ? mayServeSites() : sitePage !== null)
-  // Any file on this device shares as a public link where the message share plugin runs; a file that exists only as its
-  // stored copy has nothing here to read.
-  const shareable = shareLinks !== undefined && !isFilm && onDevice !== false
+  // Any file on this device shares as a public link where the message share plugin runs, and any page the Host serves,
+  // which may have no file here: a phone app's is its build. A file that exists only as its stored copy has nothing
+  // here to read.
+  const shareable = shareLinks !== undefined && !isFilm && (onDevice !== false || liveSite !== null)
+  // An app with no page file opens elsewhere as its built page, and the file manager shows its folder.
+  const held = onDevice === false ? liveSite?.held : undefined
   const shareButton = (
     <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
       <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
@@ -2814,12 +2823,13 @@ function FileView({
         {/* An app's Share sits beside Publish; any other file's comes first. */}
         {shareable && !siteActions && shareButton}
         {/* One split button from the first render: it waits with its spinner until the Host has said where the file opens. */}
-        {(!nativeKnown || (canOpenNative && onDevice !== false)) && (
+        {(!nativeKnown || (canOpenNative && (onDevice !== false || held !== undefined))) && (
           <OpenWithButton
-            path={nativePath}
+            path={held === undefined ? nativePath : held.page ?? held.folder}
             remote={remote}
             t={t}
-            ready={nativeKnown && onDevice === true}
+            ready={nativeKnown && (onDevice === true || held !== undefined)}
+            {...held === undefined ? {} : { folder: held.folder }}
             {...liveSite === null ? {} : { site: { sessionId, path } }}
           />
         )}
@@ -2832,7 +2842,7 @@ function FileView({
               aria-label={t('file.openInBrowser')}
               disabled={page === null && liveSite === null}
               onClick={() => {
-                if (liveSite !== null) openSiteTab(sessionId, path)
+                if (liveSite !== null) void openSiteTab(sessionId, path)
                 else if (page !== null) openPreviewTab(page.html, path, page.token, name, readAsset)
               }}
             >
@@ -2900,7 +2910,20 @@ function FileView({
           ? <div className={clsx(css.note, css.fileNote)} hidden={!showPreview}>{content.message}</div>
           : (
             <div className={css.previewStage} hidden={!showPreview}>
-              {liveSite !== null && (
+              {liveSite?.phone !== undefined && (
+                <PhoneFrame
+                  site={liveSite}
+                  title={name}
+                  frame={frame}
+                  setFrame={setFrame}
+                  loaded={pageLoaded}
+                  devices={liveSite.phone.devices ? devices : undefined}
+                  sessionId={sessionId}
+                  path={path}
+                  t={t}
+                />
+              )}
+              {liveSite !== null && liveSite.phone === undefined && (
                 // The site's page says when it is ready; its first load may be the site's entry document.
                 <iframe
                   ref={setFrame}

@@ -31,7 +31,7 @@ case "$COMMAND" in
     dir=$PWD
     while [ "$dir" != / ] && [ ! -f "$dir/package.json" ]; do dir=$(dirname "$dir"); done
     case "$(readlink "$dir/node_modules" 2>/dev/null || true)" in
-      */app-template/*/node_modules)
+      */app-template/*/node_modules|*/phone-template/*/node_modules)
         echo "$NAME: this app uses the packages Æven installed for every app, and no others can be added here." >&2
         echo "$NAME: build it with aeven-build; an app that needs other packages is built in Æven Desktop." >&2
         exit 1 ;;

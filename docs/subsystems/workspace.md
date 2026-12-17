@@ -211,7 +211,7 @@ The projects of pages on this machine's disk, and whether a page's site is publi
  * The project a page is the source page of.
  * @param page - the absolute path of a page on this machine's disk.
  * @returns the project, or undefined for a page that is not the `index.html` of a folder whose `package.json`
- * depends on Vite and has a `dev` script.
+ * makes it a dev-server project, one of Vite or of Expo.
  */
 projectAt(page: string): Promise<AppProject | undefined>
 
@@ -221,6 +221,17 @@ projectAt(page: string): Promise<AppProject | undefined>
  * @returns the loan, or undefined on a Host without dev servers or when the server could not start.
  */
 lend(project: AppProject): Promise<DevServerLoan | undefined>
+
+/**
+ * Open a phone app made in a conversation on a device the conversation holds, from the dev server its preview runs
+ * on, which keeps running while the device stays open.
+ * @param session - the conversation.
+ * @param app - the app's folder as the model wrote it.
+ * @param device - the conversation's open device.
+ * @param signal - stops waiting for the app to open.
+ * @returns whether the app opened, or why not.
+ */
+openOnDevice(session: Session, app: string, device: DeviceSession, signal: AbortSignal): Promise<PhoneOpenResult>
 
 /**
  * Whether a page's site has a published copy, read from the site registry in memory.
@@ -266,18 +277,20 @@ keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: 
 shareSite(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<SharedSiteResult>
 
 /**
- * Find a page in the copy another device of the caller's account kept of its folder, for a page this Host does not
- * hold, such as one made in a folder of the desktop that file sync does not carry.
+ * Find a page that has no file at its own path on this Host: in the copy another device of the caller's account kept
+ * of its folder, such as one made in a folder of the desktop that file sync does not carry, or, for an app with no
+ * page file, such as a phone app, in its build.
  * @param sessionId - the conversation the page belongs to.
  * @param path - the page's path, relative to the workspace or absolute.
  * @param account - the caller's account.
  * @param signal - aborts the lookup.
- * @returns the page's size and a reader of its bytes, or undefined when no copy the caller may read holds it.
+ * @returns the page's size and a reader of its bytes, or undefined when neither a copy the caller may read nor a
+ * project held here has it.
  */
 keptPage(sessionId: SessionId, path: string, account: string, signal: AbortSignal): Promise<KeptPage | undefined>
 ```
 
-Types: [SessionId](core.md)
+Types: [Session](session.md) · [SessionId](core.md)
 
 Source: [`packages/host/app-preview/src/index.ts`](../../packages/host/app-preview/src/index.ts)
 

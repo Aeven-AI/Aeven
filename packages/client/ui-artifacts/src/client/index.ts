@@ -251,14 +251,19 @@ export function apply(ctx: Context): void {
     resolveWorkspacePath(
       ctx.sessions.list.getSnapshot().byId[artifact.sessionId]?.cwd ?? await workspaceRootOf(artifact.sessionId), artifact.path,
     )
-  /** Open a file on this device in its own application, as the Files pane's Open does. */
+  /**
+   * Open a file on this device in its own application, as the Files pane's Open does. An app with no page file, such
+   * as a phone app, is on this device only as its folder, so its preview site opens instead.
+   */
   const openOnDesktop = async (artifact: Artifact): Promise<void> => {
     const remote = sessionRemote()
     if (remote === undefined) return
     const result = await remote.openWorkspacePath({ path: await desktopPathOf(artifact) })
     if (result.ok) return
-    if (result.error.code === 'session/path-missing') files?.showMissing(artifact.path)
-    else console.warn(`ui-artifacts: the Host refused to open ${artifact.path}: ${result.error.message}`)
+    if (result.error.code === 'session/path-missing') {
+      if (artifact.kind === 'page' && await sitePages?.view(artifact.sessionId, artifact.path) === true) return
+      files?.showMissing(artifact.path)
+    } else console.warn(`ui-artifacts: the Host refused to open ${artifact.path}: ${result.error.message}`)
   }
   /**
    * Open a page's preview site in its default browser on this device, as the Files pane's Open does, so the site
@@ -298,7 +303,7 @@ export function apply(ctx: Context): void {
         const pages = sitePages
         if (pages === undefined) return undefined
         if (opensPaths) return artifact.missing === true ? undefined : () => { void viewOnDesktop(artifact, pages) }
-        return () => { pages.view(artifact.sessionId, artifact.path) }
+        return () => { void pages.view(artifact.sessionId, artifact.path) }
       }
       if (opensPaths) {
         // A desktop opens only a file it holds; a stored copy alone has nowhere to open there.

@@ -40,11 +40,18 @@ export interface KnownSitePage {
    * whose build the Host serves.
    */
   readonly app: boolean
+  /** For a phone app, whether the Host can also open it on a simulator or emulator. Absent for any other site. */
+  readonly phone?: { readonly devices: boolean }
   /**
    * For an app whose build the Host serves, the pages a build writes, relative to the site's folder: a change to one
    * is a new build, which the preview loads.
    */
   readonly builds?: readonly string[]
+  /**
+   * For an app with no page file, such as a phone app, that the Host holds: its folder and its built page, as absolute
+   * Host paths, which other applications open in place of the page.
+   */
+  readonly held?: { readonly folder: string; readonly page?: string }
 }
 
 /** A page of a preview site the reader may open, as the Host answers for it. */
@@ -73,12 +80,16 @@ function knownPageOf(value: unknown): KnownSitePage | undefined {
   if (typeof page?.origin !== 'string' || typeof page.url !== 'string'
     || typeof page.name !== 'string' || typeof page.hostSuffix !== 'string' || typeof page.address !== 'string') return undefined
   const published = publishedOf(page.published)
+  const phone = page.phone as { devices?: unknown } | null | undefined
+  const held = page.held as { folder?: unknown; page?: unknown } | null | undefined
   const builds = Array.isArray(page.builds) ? page.builds.filter((build): build is string => typeof build === 'string') : []
   return {
     origin: page.origin, url: page.url, name: page.name, hostSuffix: page.hostSuffix, address: page.address,
     sharing: page.sharing === true,
     app: page.app === true,
+    ...phone === null || typeof phone !== 'object' ? {} : { phone: { devices: phone.devices === true } },
     ...builds.length === 0 ? {} : { builds },
+    ...typeof held?.folder === 'string' ? { held: { folder: held.folder, ...typeof held.page === 'string' ? { page: held.page } : {} } } : {},
     ...published === undefined ? {} : { published },
   }
 }
@@ -158,6 +169,31 @@ async function post(
     body: JSON.stringify({ sessionId, path, ...fields }),
     ...signal === undefined ? {} : { signal },
   })
+}
+
+/**
+ * Open a phone app on a simulator or emulator, which is started when it is off and shown in the conversation's device
+ * pane. The app runs there from the dev server of its preview.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ * @param device - the device.
+ * @returns undefined once the app is open, or why it is not, empty when the Host gave no reason.
+ */
+export async function openOnDevice(
+  sessionId: string, path: string, device: { readonly hostId: string; readonly id: string; readonly platform: string },
+): Promise<string | undefined> {
+  try {
+    const response = await post('api/app-preview/device', sessionId, path, undefined, {
+      hostId: device.hostId, deviceId: device.id, platform: device.platform,
+    })
+    if (response.ok) return undefined
+    const { error } = await response.json() as { error?: unknown }
+    // A refusal's code says nothing to the reader; a device's or dev server's own message does.
+    return typeof error === 'string' && error.includes(' ') ? error : ''
+  } catch {
+    // An unreachable Host, or an answer that is not JSON.
+    return ''
+  }
 }
 
 /** A publish that needs the computer holding the page's folder, named when the Host knows its name. */
@@ -790,19 +826,19 @@ const GRANT_FRAGMENT = '#__aeven_grant='
  * then goes to that opener once the Host has answered.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's path.
+ * @returns whether the Host serves a site for the page.
  */
-export function openSiteTab(sessionId: string, path: string): void {
+export async function openSiteTab(sessionId: string, path: string): Promise<boolean> {
   const opened = window.open('', '_blank')
-  if (opened === null) {
-    // A browser that refuses the tab, such as one blocking pop-ups, refuses this one too and leaves the page alone.
-    void openSitePage(sessionId, path, new AbortController().signal).then((page) => {
-      if (page !== undefined) window.open(`${page.url}${GRANT_FRAGMENT}${page.grant}`, '_blank', 'noopener,noreferrer')
-    })
-    return
+  if (opened !== null) opened.opener = null
+  const page = await openSitePage(sessionId, path, new AbortController().signal)
+  if (page === undefined) {
+    opened?.close()
+    return false
   }
-  opened.opener = null
-  void openSitePage(sessionId, path, new AbortController().signal).then((page) => {
-    if (page === undefined) opened.close()
-    else opened.location.replace(`${page.url}${GRANT_FRAGMENT}${page.grant}`)
-  })
+  const address = `${page.url}${GRANT_FRAGMENT}${page.grant}`
+  // A browser that refuses the tab, such as one blocking pop-ups, refuses this one too and leaves the page alone.
+  if (opened === null) window.open(address, '_blank', 'noopener,noreferrer')
+  else opened.location.replace(address)
+  return true
 }

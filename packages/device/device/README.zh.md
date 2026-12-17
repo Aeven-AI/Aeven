@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-当宿主需要提供模拟器与模拟机时编排本服务，并为每台运行它们的机器加入一个宿主提供方。它读取 `device` 设置命名空间中的三个授权开关；当 `webServer` 与 `connection` 存在时，它在 `hubMount` 上挂载 hub 代理，使任何浏览器都不直接与 hub 对话。`Config` 提供 `hubMount`、请求／启动／截图截止时间、可选的 `stateDir` 以及授权默认值；`registerHost` 是像 `device-local` 这样的提供方加入的方式，`agentTarget` 则把模型的 agent-device 启动器指向某台设备。
+当宿主需要提供模拟器与模拟机时编排本服务，并为每台运行它们的机器加入一个宿主提供方。它读取 `device` 设置命名空间中的三个授权开关；当 `webServer` 与 `connection` 存在时，它在 `hubMount` 上挂载 hub 代理，使任何浏览器都不直接与 hub 对话。`Config` 提供 `hubMount`、请求／启动／截图截止时间、检查已打开模拟器的间隔 `simulatorCheckMs`、可选的 `stateDir` 以及授权默认值；`registerHost` 是像 `device-local` 这样的提供方加入的方式，`agentTarget` 则把模型的 agent-device 启动器指向某台设备。
 
 -----
 
@@ -58,6 +58,7 @@ Indirectly, through avn-tool-device: the model's `device_*` calls invoke this se
 - **授权为整个服务设闸**——设备支持关闭时，读取返回已禁用状态且不启动任何 hub；模型访问关闭时，模型打开的设备的会话无法存在。
 - **设备比打开它的会话更长久**——关闭某会话的设备会话只是断开它，只有显式关闭请求才会关闭设备。
 - **失败的宿主是状态而非异常**——发现与启动失败连同原因一并写入状态，`retryHost` 是唯一的重试入口。
+- **重启过的模拟器会更换 hub**——在 Aeven 之外重启模拟器后，hub 仍保留旧连接，因此本服务比较已打开模拟器的启动时间，并在其变化时启动新的 hub；其他已打开的设备也会重新连接。
 - **其他账户的会话会被隐去**——调用方会收到本机的设备，但只收到自己的设备会话与启动中的会话。
 
 <a id="dev-note"></a>

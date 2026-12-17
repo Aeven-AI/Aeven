@@ -111,8 +111,8 @@
   --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   /* Center line of the close button (see `.close`): the header's 24px top
-     padding plus half its 28px box. The nav title centres on the same line. */
-  --avn-settings-close-center: calc(var(--dsw-aeven-page-inset) + 14px);
+     padding plus half its 30px box. The nav title centres on the same line. */
+  --avn-settings-close-center: calc(var(--dsw-aeven-page-inset) + 15px);
 }
 
 /* Dark: the settings surface carries no white primary button. Rebinding the pair
@@ -265,7 +265,7 @@
 .headerEnd[data-page-open] { flex: 1; margin-left: 0; }
 .actions[data-page-open] { flex: 1; margin-left: 0; justify-content: flex-start; }
 
-/* Close button (figma .Icon_container 501:29982): 28x28, r28, 14px glyph, the
+/* Close button: 30x30, r15, 14px glyph, the
    header row's last item. Its box takes the header's 24px top and right
    padding, which puts its centre on `--avn-settings-close-center` — the line
    the nav title centres on too. The disc is black and the glyph white on both
@@ -275,11 +275,11 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: none;
-  border-radius: 28px;
+  border-radius: 15px;
   background: var(--dsw-static-neutral-1000);
   cursor: pointer;
   color: var(--dsw-static-neutral-00);
@@ -421,29 +421,12 @@
     display: contents;
   }
 
-  /* The avatar's box: 30x30 (40x40 on a phone, below), centred in the band,
-     the page inset from the right edge. */
+  /* The close button, centred in the band, the page inset from the right edge. */
   .headerEnd {
     grid-area: header;
     align-self: center;
     align-items: center;
     padding: 0 var(--dsw-aeven-page-inset) 0 0;
-  }
-
-  .close {
-    width: 30px;
-    height: 30px;
-    border-radius: 30px;
-  }
-
-  /* At the phone breakpoint the avatar grows to a 40px circle
-     (ui-account-aeven AccountMenu.module.css), and the close button with it. */
-  @media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
-    .close {
-      width: 40px;
-      height: 40px;
-      border-radius: 20px;
-    }
   }
 
   .groupTabs {

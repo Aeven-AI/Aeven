@@ -16,6 +16,7 @@ import z from '@deepseek-ai/schemastery'
 import { avnHomePath } from '@aeven/home-paths'
 import type { SessionId } from '@aeven/session/types'
 import type {} from '@aeven/session'
+import type {} from '@aeven/session-persistence'
 import type { User } from '@aeven/identity-user'
 import type {} from '@aeven/settings'
 import type { SettingsScope } from '@aeven/settings'
@@ -26,6 +27,7 @@ import type { DeviceHost, DeviceHostAgentReady, DeviceHostPhase, DeviceHostReady
 import { installHubProxy } from './hub-proxy.ts'
 import { bootFailureReason, hubAction, hubListDevices, hubScreenshot, vendorPrefix } from './hub.ts'
 import { LOCAL_DEVICE_HOST_ID } from './local-host-id.ts'
+import { readSimulatorStarts } from './simulators.ts'
 import type {
   DeviceActionRequest, DeviceCloseRequest, DeviceConfigureRequest, DeviceDetail, DeviceHostId,
   DeviceHostState, DeviceId, DeviceOpenRequest, DevicePlatform, DeviceServiceState,
@@ -64,6 +66,8 @@ export interface Config extends DeviceConsent {
   bootTimeoutMs: number
   /** Screenshot deadline, in ms. */
   screenshotTimeoutMs: number
+  /** How often an open simulator is checked for having been restarted outside Aeven, in ms. */
+  simulatorCheckMs: number
   /** Where agent-device endpoint files and the launcher live. Omit for `<AVN_HOME>/runtime/device`. */
   stateDir?: string
 }
@@ -96,8 +100,17 @@ export interface DeviceScreenshot {
   readonly png: Uint8Array
 }
 
+/** The hub and the simulator start one simulator's stream belongs to. */
+interface SimulatorAttachment {
+  readonly hostId: DeviceHostId
+  readonly hubOrigin: string
+  readonly startedAt: string
+}
+
 const hostError = (hostId: string, message: string, cause?: unknown) =>
   new RemoteError('device/host-unavailable', message, { hostId }, cause === undefined ? undefined : { cause })
+
+const attachmentKey = (hostId: string, udid: string): string => `${hostId}\u0000${udid}`
 
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message : String(error)
 
@@ -111,6 +124,7 @@ export class DeviceService extends TypertRemoteService {
     requestTimeoutMs: z.number().step(1).min(1).default(15_000),
     bootTimeoutMs: z.number().step(1).min(1).default(180_000),
     screenshotTimeoutMs: z.number().step(1).min(1).default(20_000),
+    simulatorCheckMs: z.number().step(1).min(1).default(3_000),
     stateDir: z.string(),
   })
 
@@ -125,6 +139,15 @@ export class DeviceService extends TypertRemoteService {
   private state: DeviceServiceState
   /** Serializes host start, consent changes, and session commits, as t3code's lifecycle lock does. */
   private lifecycle: Promise<unknown> = Promise.resolve()
+  /** Owners of the Sessions devices were opened for, since a Session read from storage is not live. */
+  private readonly owners = new Map<SessionId, string>()
+  /** The hub and the simulator start each open simulator's stream belongs to, by host and simulator. */
+  private readonly attachments = new Map<string, SimulatorAttachment>()
+  /** Serializes attaching, so an open and a check never restart the hub twice for one simulator. */
+  private attaching: Promise<unknown> = Promise.resolve()
+  /** The pending check of the open simulators, while one is due. */
+  private simulatorCheck: ReturnType<typeof setTimeout> | undefined
+  private disposed = false
 
   /**
    * @param ctx - owning context.
@@ -164,6 +187,8 @@ export class DeviceService extends TypertRemoteService {
     // The hub is reachable from a browser only through this proxy.
     ctx.inject(['webServer', 'connection'], (webCtx) => { installHubProxy(webCtx, this) })
     ctx.effect(() => () => {
+      this.disposed = true
+      clearTimeout(this.simulatorCheck)
       this.listeners.clear()
       return Promise.allSettled([...this.hosts.values()].map(host => host.stop())).then(() => undefined)
     }, 'devices.hosts')
@@ -257,7 +282,9 @@ export class DeviceService extends TypertRemoteService {
     const identity = this.ctx.get('identityUsers')
     if (identity === undefined) return state
     const sessions = this.ctx.get('sessions')
-    const visible = (sessionId: SessionId): boolean => identity.mayAccess(sessions?.get(sessionId)?.header.owner, caller)
+    const visible = (sessionId: SessionId): boolean => (
+      identity.mayAccess(sessions?.get(sessionId)?.header.owner ?? this.owners.get(sessionId), caller)
+    )
     return {
       ...state,
       sessions: state.sessions.filter(entry => visible(entry.sessionId)),
@@ -335,18 +362,21 @@ export class DeviceService extends TypertRemoteService {
     return await this.list()
   }
 
-  /* jscpd:ignore-start -- mirrors @aeven/api-job-controller's caller-session fence for its own requests */
   /**
-   * Refuse a request that names a Session the caller does not own.
+   * Refuse a request that names a Session the caller does not own. A Session the reader opened but has not written to
+   * since the Host started is not live, so its owner is read from its stored header.
    * @param sessionId - the Session the device is opened for.
    */
-  private requireCallerSession(sessionId: SessionId): void {
-    const owner = this.ctx.get('sessions')?.get(sessionId)?.header.owner
-    if (this.ctx.get('identityUsers')?.mayAccess(owner) === false) {
+  private async requireCallerSession(sessionId: SessionId): Promise<void> {
+    const identity = this.ctx.get('identityUsers')
+    if (identity === undefined) return
+    const header = this.ctx.get('sessions')?.get(sessionId)?.header
+      ?? (await this.ctx.get('sessionPersistence')?.snapshot(sessionId))?.header
+    if (!identity.mayAccess(header?.owner)) {
       throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     }
+    if (header?.owner !== undefined) this.owners.set(sessionId, header.owner)
   }
-  /* jscpd:ignore-end */
 
   /**
    * Open a device for a session, booting it unless the request says not to.
@@ -356,7 +386,7 @@ export class DeviceService extends TypertRemoteService {
    */
   @Remote
   async open(sessionId: SessionId, request: DeviceOpenRequest): Promise<DeviceSession> {
-    this.requireCallerSession(sessionId)
+    await this.requireCallerSession(sessionId)
     const host = this.resolveHost(request.hostId)
     const availability = await host.platformAvailability(request.platform)
     if (!availability.available) {
@@ -364,7 +394,7 @@ export class DeviceService extends TypertRemoteService {
         `${request.platform} devices are unavailable on host ${host.id}: ${availability.reason ?? 'toolchain missing'}`,
         { hostId: host.id, platform: request.platform })
     }
-    const ready = await this.readiness(host.id)
+    let ready = await this.readiness(host.id)
     let device = this.findDevice(await this.refresh(ready), host.id, request.deviceId)
     if (device === undefined) throw this.notFound(host.id, request.deviceId)
     if (!device.booted && request.boot !== false) {
@@ -373,7 +403,7 @@ export class DeviceService extends TypertRemoteService {
       this.publish(state => ({ ...state, booting: [...state.booting.filter(entry => !matches(entry)), booting] }))
       let bootedId: string
       try {
-        bootedId = await this.boot(ready, device)
+        ({ ready, id: bootedId } = await this.boot(ready, device))
       } finally {
         this.publish(state => ({ ...state, booting: state.booting.filter(entry => !matches(entry)) }))
       }
@@ -382,7 +412,7 @@ export class DeviceService extends TypertRemoteService {
       if (device === undefined) throw this.notFound(host.id, bootedId)
     } else if (device.platform === 'ios' && device.booted) {
       // A simulator booted outside Aeven has no serve-sim helper attached yet.
-      await this.attachIosStream(ready, device.id)
+      ready = await this.attachIosStream(ready, device.id)
     }
     const opened = device
     return await this.serialize(() => {
@@ -410,7 +440,7 @@ export class DeviceService extends TypertRemoteService {
    */
   @Remote
   async close(sessionId: SessionId, request: DeviceCloseRequest): Promise<void> {
-    this.requireCallerSession(sessionId)
+    await this.requireCallerSession(sessionId)
     const closing = this.state.sessions.filter(session => session.sessionId === sessionId
       && (request.hostId === undefined || session.hostId === request.hostId)
       && (request.deviceId === undefined || session.deviceId === request.deviceId))
@@ -601,6 +631,68 @@ export class DeviceService extends TypertRemoteService {
   private publish(update: (state: DeviceServiceState) => DeviceServiceState): void {
     this.state = { ...update(this.state), revision: this.state.revision + 1 }
     for (const listener of this.listeners) listener(this.state)
+    this.scheduleSimulatorCheck()
+  }
+
+  private openSimulators(): DeviceSession[] {
+    return this.state.sessions.filter(session => session.platform === 'ios')
+  }
+
+  /** Keep checking the open simulators while a session holds one; nothing runs otherwise. */
+  private scheduleSimulatorCheck(): void {
+    if (this.disposed || this.simulatorCheck !== undefined || this.openSimulators().length === 0) return
+    this.simulatorCheck = setTimeout(() => {
+      void this.checkSimulators().catch((error: unknown) => {
+        this.ctx.logger.warn('an open simulator could not be reconnected: %s', errorMessage(error))
+      }).finally(() => {
+        this.simulatorCheck = undefined
+        this.scheduleSimulatorCheck()
+      })
+    }, this.config.simulatorCheckMs)
+  }
+
+  /**
+   * Follow simulators that were stopped or restarted outside Aeven. An open one
+   * that stopped, or whose stream belongs to an earlier start, is published as
+   * not running; it is published as running again once its new stream is attached.
+   */
+  private async checkSimulators(): Promise<void> {
+    for (const hostId of new Set(this.openSimulators().map(session => session.hostId))) {
+      const host = this.hosts.get(hostId)?.current()
+      if (host === undefined) continue
+      const starts = await readSimulatorStarts(host)
+      if (starts === undefined) continue
+      const open = this.openSimulators().filter(session => session.hostId === hostId)
+      const attachedTo = (udid: string): SimulatorAttachment | undefined => this.attachments.get(attachmentKey(hostId, udid))
+      for (const { deviceId } of open) {
+        const startedAt = starts.get(deviceId)
+        const attached = attachedTo(deviceId)
+        if (startedAt === undefined || (attached !== undefined && attached.startedAt !== startedAt)) this.setBooted(hostId, deviceId, false)
+      }
+      let ready: DeviceReadiness = { hostId, ...host }
+      for (const { sessionId, deviceId } of open) {
+        const startedAt = starts.get(deviceId)
+        if (startedAt === undefined) continue
+        const attached = attachedTo(deviceId)
+        if (attached?.startedAt !== startedAt || attached.hubOrigin !== ready.hubOrigin) {
+          const device = this.findDevice(this.state, hostId, deviceId)
+          const booting = device?.booted === false ? { ...device, sessionId } : undefined
+          if (booting !== undefined) this.publish(state => ({ ...state, booting: [...state.booting, booting] }))
+          try {
+            ready = await this.attachIosStream(ready, deviceId)
+          } finally {
+            if (booting !== undefined) this.publish(state => ({ ...state, booting: state.booting.filter(entry => entry !== booting) }))
+          }
+        }
+        this.setBooted(hostId, deviceId, true)
+      }
+    }
+  }
+
+  private setBooted(hostId: DeviceHostId, deviceId: DeviceId, booted: boolean): void {
+    const device = this.findDevice(this.state, hostId, deviceId)
+    if (device === undefined || device.booted === booted) return
+    this.publish(state => ({ ...state, devices: state.devices.map(entry => entry === device ? { ...device, booted } : entry) }))
   }
 
   private setPhase(hostId: DeviceHostId, phase: DeviceHostPhase, detail: string | undefined): void {
@@ -679,9 +771,10 @@ export class DeviceService extends TypertRemoteService {
   /**
    * Boot through the hub so its list and its streaming helper both see the
    * device come up. An AVD changes id when it boots (AVD name to emulator
-   * serial), so the returned id is authoritative.
+   * serial), so the returned id is authoritative; the returned host is the one
+   * whose hub streams the device.
    */
-  private async boot(ready: DeviceReadiness, device: DeviceSummary): Promise<string> {
+  private async boot(ready: DeviceReadiness, device: DeviceSummary): Promise<{ ready: DeviceReadiness; id: string }> {
     const result = await hubAction(ready.hubOrigin, '/api/devices/boot',
       { platform: device.platform, id: device.id, name: device.name }, 'boot', this.config.bootTimeoutMs)
     if (!result.ok) {
@@ -693,16 +786,49 @@ export class DeviceService extends TypertRemoteService {
       }[reason]
       throw new RemoteError('device/boot-failed', `${device.name} failed to boot: ${explanation}`, { deviceId: device.id, reason })
     }
-    if (device.platform === 'ios') await this.attachIosStream(ready, device.id)
-    return result.serial ?? result.id ?? device.id
+    return {
+      ready: device.platform === 'ios' ? await this.attachIosStream(ready, device.id) : ready,
+      id: result.serial ?? result.id ?? device.id,
+    }
   }
 
-  /** Booting alone attaches no serve-sim helper; the grid start does both and is idempotent. */
-  private async attachIosStream(ready: DeviceReadiness, udid: string): Promise<void> {
-    const result = await hubAction(ready.hubOrigin, `${vendorPrefix('ios')}/grid/api/start`, { udid }, 'attach stream', this.config.bootTimeoutMs)
-    if (!result.ok) {
-      throw new RemoteError('device/operation-failed', `Device attach stream failed: ${result.error ?? 'the hub refused.'}`, { operation: 'attach stream' })
+  /**
+   * Attach the hub's streaming helper to a running simulator; booting alone
+   * attaches none, and the grid start is idempotent. A hub still holding an
+   * earlier start's connection to this simulator is replaced first, since it
+   * offers no way to drop that connection while the simulator runs; open
+   * screens reconnect to the new hub by themselves.
+   * @param ready - the host as the caller knows it.
+   * @param udid - the simulator.
+   * @returns the host whose hub streams the simulator.
+   */
+  private attachIosStream(ready: DeviceReadiness, udid: string): Promise<DeviceReadiness> {
+    const attach = async (): Promise<DeviceReadiness> => {
+      const key = attachmentKey(ready.hostId, udid)
+      // A connection made while the simulator is still starting never receives a frame.
+      await ready.run('xcrun', ['simctl', 'bootstatus', udid], { timeoutMs: this.config.bootTimeoutMs })
+      const startedAt = (await readSimulatorStarts(ready))?.get(udid)
+      let current = await this.readiness(ready.hostId)
+      const attached = this.attachments.get(key)
+      if (attached !== undefined && startedAt !== undefined
+        && attached.hubOrigin === current.hubOrigin && attached.startedAt !== startedAt) {
+        this.ctx.logger.info('simulator %s was restarted; replacing the device hub that holds its old connection', udid)
+        for (const [entry, attachment] of this.attachments) {
+          if (attachment.hostId === ready.hostId) this.attachments.delete(entry)
+        }
+        await this.hosts.get(ready.hostId)?.stopHub()
+        current = await this.readiness(ready.hostId)
+      }
+      const result = await hubAction(current.hubOrigin, `${vendorPrefix('ios')}/grid/api/start`, { udid }, 'attach stream', this.config.bootTimeoutMs)
+      if (!result.ok) {
+        throw new RemoteError('device/operation-failed', `Device attach stream failed: ${result.error ?? 'the hub refused.'}`, { operation: 'attach stream' })
+      }
+      if (startedAt !== undefined) this.attachments.set(key, { hostId: ready.hostId, hubOrigin: current.hubOrigin, startedAt })
+      return current
     }
+    const next = this.attaching.then(attach, attach)
+    this.attaching = next.catch(() => undefined)
+    return next
   }
 
   private async shutdownDevice(hostId: DeviceHostId, deviceId: DeviceId, platform: DevicePlatform): Promise<void> {
@@ -720,6 +846,7 @@ export class DeviceService extends TypertRemoteService {
       // accepted only when the hub confirms the simulator is off.
       try {
         await post(`${vendorPrefix('ios')}/grid/api/shutdown`, { udid: deviceId })
+        this.attachments.delete(attachmentKey(hostId, deviceId))
       } catch (error) {
         const { devices } = await this.fetchDevices(ready)
         if (devices.find(device => device.id === deviceId)?.booted !== false) throw error

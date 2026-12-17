@@ -55,6 +55,7 @@ These limits define what the host does and what it refuses to do.
 - **No invariant companion** — No invariant companion is published because the host owns one supervised child per tool and reports readiness only through the device host contract, which the device service records and publishes, so the plugin keeps no state of its own that a separate observer could compare with that record.
 - **Installs happen on demand and need the registry** — the pinned hub and agent versions come from npm the first time device support is enabled, and a failure to install is reported as the host's state instead of being retried silently.
 - **Availability is probed, not provisioned** — a missing Xcode or Android SDK marks that platform unavailable with its reason rather than failing the host.
+- **`stopHub` ends only the hub** — simulators, emulators, and the agent daemon keep running, and the next `ensureReady` starts a fresh hub on another port.
 - **The hub is restarted after a crash** — the service reports the restart, so a stream breaks and reconnects instead of the host failing permanently.
 
 <a id="dev-note"></a>

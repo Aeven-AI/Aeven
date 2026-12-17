@@ -1,0 +1,179 @@
+/* A phone app's preview (PhoneFrame.tsx): the phone in the room above, its bar below. */
+.stage {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  padding-bottom: 16px;
+}
+
+.room {
+  position: relative;
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-height: 0;
+}
+
+/* An iPhone 16 Pro: a 402×874 screen, a 9px black bezel and a 3px metal edge. It keeps this size, and the room sets
+   --phone-scale to fit it. */
+.phone {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  box-sizing: border-box;
+  width: 426px;
+  height: 898px;
+  padding: 12px;
+  border-radius: 74px;
+  background: #000;
+  box-shadow:
+    inset 0 0 0 1px #8e8e93,
+    inset 0 0 0 2px #e5e5ea,
+    inset 0 0 0 3px #aeaeb2,
+    0 12px 32px rgba(0, 0, 0, 0.12);
+  transform: translate(-50%, -50%) scale(var(--phone-scale, 1));
+}
+
+.phone[data-turned] {
+  width: 898px;
+  height: 426px;
+}
+
+.screen {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 62px;
+}
+
+.island {
+  position: absolute;
+  top: 26px;
+  left: 50%;
+  width: 126px;
+  height: 37px;
+  border-radius: 19px;
+  background: #000;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.phone[data-turned] .island {
+  top: 50%;
+  left: 26px;
+  width: 37px;
+  height: 126px;
+  transform: translateY(-50%);
+}
+
+.homeBar {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  width: 139px;
+  height: 5px;
+  border-radius: 3px;
+  background: #1c1c1e;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.homeBar[data-dark] {
+  background: #f2f2f7;
+}
+
+.phone[data-turned] .homeBar {
+  width: 234px;
+}
+
+/* The side buttons stand 3px out of the metal edge: action and volume on the left, power on the right. A phone turned
+   to its left holds them along the bottom and the top. */
+.keys {
+  position: absolute;
+  top: 183px;
+  left: -3px;
+  width: 4px;
+  height: 34px;
+  border-radius: 2px 0 0 2px;
+  background: #aeaeb2;
+  box-shadow:
+    0 72px #aeaeb2,
+    0 106px #aeaeb2,
+    0 158px #aeaeb2,
+    0 192px #aeaeb2;
+}
+
+.phone[data-turned] .keys {
+  top: auto;
+  bottom: -3px;
+  left: 183px;
+  width: 34px;
+  height: 4px;
+  border-radius: 0 0 2px 2px;
+  box-shadow:
+    72px 0 #aeaeb2,
+    106px 0 #aeaeb2,
+    158px 0 #aeaeb2,
+    192px 0 #aeaeb2;
+}
+
+.keys::after {
+  position: absolute;
+  top: 97px;
+  left: 428px;
+  width: 4px;
+  height: 108px;
+  border-radius: 0 2px 2px 0;
+  background: #aeaeb2;
+  content: '';
+}
+
+.phone[data-turned] .keys::after {
+  top: -428px;
+  left: 97px;
+  width: 108px;
+  height: 4px;
+  border-radius: 2px 2px 0 0;
+}
+
+.bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 40px;
+  margin-top: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--dsw-alias-border-secondary);
+  border-radius: 20px;
+  background: var(--dsw-alias-bg-base);
+}
+
+.bar .control:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.rule {
+  flex: none;
+  width: 1px;
+  height: 16px;
+  background: var(--dsw-alias-border-secondary);
+}
+
+/* A device's row: its name in full, its system version as a menu row's description at the end. */
+.device {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.version {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+}

@@ -266,7 +266,6 @@ export class JobController extends TypertRemoteService {
     return jobs
   }
 
-  /* jscpd:ignore-start -- mirrors @aeven/device's caller-session fence for its own requests */
   /**
    * Refuse a request that names a Session the caller does not own; it reads as absent.
    * @param sessionId - the Session the request acts as.
@@ -279,7 +278,6 @@ export class JobController extends TypertRemoteService {
       throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     }
   }
-  /* jscpd:ignore-end */
 }
 
 export default JobController

@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Expo
+.expo/
+.cache/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native projects, which `expo prebuild` writes
+/ios
+/android
+
+# Keys
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+.DS_Store
+npm-debug.*

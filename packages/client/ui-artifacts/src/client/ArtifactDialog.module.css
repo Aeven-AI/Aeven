@@ -137,11 +137,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: none;
-  border-radius: 32px;
+  border-radius: 15px;
   background: var(--dsw-static-neutral-1000);
   color: var(--dsw-static-neutral-00);
   cursor: pointer;
@@ -184,7 +184,6 @@
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: flex-end;
   gap: 12px;
   padding: 16px var(--im-pad) var(--im-pad);
   border-top: 1px solid var(--dsw-alias-border-l1);
@@ -201,13 +200,23 @@
   pointer-events: none;
 }
 
-.action {
-  flex: none;
-  min-width: 112px;
+/* Every action is black with white ink on either theme's card, as the close disc is, so none carries a hover state. */
+.foot .action,
+.foot .share,
+.foot .action:hover:not(:disabled) {
+  border: none;
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
 }
 
-/* Share: a round outlined button as tall as the actions beside it. */
-.share {
+/* The two labelled actions share the row's width equally on either side of Share. */
+.foot .action {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Share: a circle as tall as the actions beside it. */
+.foot .share {
   flex: none;
   width: var(--dsw-aeven-control-size);
   padding: 0;

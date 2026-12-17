@@ -1,8 +1,9 @@
 /**
  * Projects a preview runs through their own dev server, such as a Vite or TanStack project whose page is source the
- * browser cannot run as it is on disk. A site whose folder holds such a project starts the project's `dev` script
- * when its preview loads, passes the preview's requests and live-reload connection through to it, and stops it once
- * no preview is connected; a publish runs the project's `build` script and publishes what it writes.
+ * browser cannot run as it is on disk, or an Expo project, whose one dev server answers the browser, the iOS
+ * Simulator and the Android Emulator. A site whose folder holds such a project starts the project's dev script when
+ * its preview loads, passes the preview's requests and live-reload connection through to it, and stops it once no
+ * preview is connected; a publish runs the project's `build` script and publishes what it writes.
  * @module
  */
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -13,12 +14,19 @@ import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 /** A package manager a project names by its `packageManager` field or its lockfile. */
 export type PackageManager = 'pnpm' | 'npm' | 'yarn' | 'bun'
 
+/** What a project's dev server is: Vite's, for a website or web app, or Expo's, for a phone app. */
+export type DevProjectKind = 'vite' | 'expo'
+
 /** A project folder the preview runs through its dev server. */
 export interface DevProject {
   /** The project folder, as a process opens it. */
   readonly root: string
   /** The package manager that runs its scripts. */
   readonly manager: PackageManager
+  /** What its dev server is. */
+  readonly kind: DevProjectKind
+  /** The `package.json` script that starts its dev server. */
+  readonly script: string
   /** Whether its `package.json` has a `build` script, which a publish runs. */
   readonly builds: boolean
 }
@@ -31,12 +39,17 @@ export const LOCKFILES: ReadonlyArray<readonly [string, PackageManager]> = [
 /** Folders a build writes its site to, by the frameworks that write them, each holding an `index.html`. */
 export const BUILD_OUTPUTS: readonly string[] = ['dist', 'dist/client', '.output/public', 'build']
 
+/** The scripts an Expo project starts its dev server with, in the order they are looked for; Expo's starters name it `start`. */
+const EXPO_SCRIPTS: readonly string[] = ['dev', 'start']
+
 /**
  * Read whether a folder's `package.json` makes it a dev-server project: one that depends on Vite and has a `dev`
- * script.
+ * script, or one that depends on Expo and `react-native-web`, without which it has no web page to preview, and has a
+ * script that runs `expo start`.
  * @param manifest - the text of the folder's `package.json`.
  * @param lockfile - the first of {@link LOCKFILES} the folder holds, if any.
- * @returns the package manager and whether it builds, or undefined for a folder the preview serves as files.
+ * @returns the package manager, the dev server's kind and script, and whether it builds, or undefined for a folder the
+ * preview serves as files.
  */
 export function devProjectOf(manifest: string, lockfile: PackageManager | undefined): Omit<DevProject, 'root'> | undefined {
   let parsed: unknown
@@ -48,11 +61,23 @@ export function devProjectOf(manifest: string, lockfile: PackageManager | undefi
   }
   if (parsed === null || typeof parsed !== 'object') return undefined
   const { scripts, dependencies, devDependencies, packageManager } = parsed as Record<string, unknown>
-  const scriptOf = (key: string): boolean => typeof (scripts as Record<string, unknown> | null | undefined)?.[key] === 'string'
-  const depends = (list: unknown): boolean => list !== null && typeof list === 'object' && 'vite' in list
-  if (!scriptOf('dev') || !(depends(dependencies) || depends(devDependencies))) return undefined
+  const scriptOf = (key: string): string | undefined => {
+    const script = (scripts as Record<string, unknown> | null | undefined)?.[key]
+    return typeof script === 'string' ? script : undefined
+  }
+  const depends = (name: string): boolean => [dependencies, devDependencies]
+    .some(list => list !== null && typeof list === 'object' && name in list)
+  const expo = depends('expo') && depends('react-native-web')
+    ? EXPO_SCRIPTS.find(key => /\bexpo start\b/.test(scriptOf(key) ?? ''))
+    : undefined
+  if (expo === undefined && (scriptOf('dev') === undefined || !depends('vite'))) return undefined
   const named = typeof packageManager === 'string' ? /^(pnpm|npm|yarn|bun)@/.exec(packageManager)?.[1] as PackageManager | undefined : undefined
-  return { manager: named ?? lockfile ?? 'npm', builds: scriptOf('build') }
+  return {
+    manager: named ?? lockfile ?? 'npm',
+    kind: expo === undefined ? 'vite' : 'expo',
+    script: expo ?? 'dev',
+    builds: scriptOf('build') !== undefined,
+  }
 }
 
 /**
@@ -85,6 +110,31 @@ export function listeningIn(line: string): { readonly host: string; readonly por
   return { host: host === '0.0.0.0' ? '127.0.0.1' : host === '[::1]' ? '::1' : host, port: Number(match[2]) }
 }
 
+/** Arguments that put a dev server on one loopback port. Expo moves to no other port, so it has no flag to forbid it. */
+const LISTEN_ARGS: Readonly<Record<DevProjectKind, (port: string) => readonly string[]>> = {
+  vite: port => ['--port', port, '--strictPort', '--host', '127.0.0.1'],
+  expo: port => ['--port', port, '--localhost'],
+}
+
+/**
+ * The `host` and `origin` a dev server on a loopback port is asked with. Expo refuses a request that names another
+ * host, so it is asked by its own address, and the preview site's own origin becomes the server's; any other origin
+ * stays as it is, for the server to refuse. Vite takes a preview's headers as they are.
+ * @param kind - what the dev server is.
+ * @param port - where it listens.
+ * @param headers - the preview's request headers.
+ * @returns the headers to replace, by lower-case name.
+ */
+export function localHeaders(
+  kind: DevProjectKind, port: number, headers: Pick<IncomingHttpHeaders, 'host' | 'origin'>,
+): Readonly<Record<string, string>> {
+  if (kind !== 'expo') return {}
+  const local = `localhost:${String(port)}`
+  const { host, origin } = headers
+  const own = host !== undefined && (origin === `http://${host}` || origin === `https://${host}`)
+  return { host: local, ...own ? { origin: `http://${local}` } : {} }
+}
+
 /** Request headers that describe one connection, not the request, and are not passed on. */
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'])
 
@@ -108,6 +158,8 @@ export interface DevServersOptions {
 
 /** One running dev server. */
 interface Running {
+  /** What it is, which decides the headers it is asked with. */
+  readonly kind: DevProjectKind
   /** Its process, once spawned. */
   readonly handle: SubprocessHandle | undefined
   /** Where it listens, once it printed its address. */
@@ -187,6 +239,7 @@ export class DevServers {
     for (const [key, value] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(key) && !dropped.has(key)) headers[key] = value
     // An answer the page script is added to must be readable as it is.
     headers['accept-encoding'] = 'identity'
+    Object.assign(headers, localHeaders(project.kind, where.port, req.headers))
     await new Promise<void>((resolve) => {
       const upstream = httpRequest({ host: where.host, port: where.port, method: req.method, path: req.url, headers }, (answer) => {
         const type = answer.headers['content-type'] ?? ''
@@ -240,9 +293,10 @@ export class DevServers {
     if (where === undefined || this.running.get(root) !== server) return false
     const upstream = connect(where.port, where.host)
     const lines = [`${req.method ?? 'GET'} ${req.url ?? '/'} HTTP/1.1`]
+    const local = localHeaders(server.kind, where.port, req.headers)
     for (let at = 0; at < req.rawHeaders.length; at += 2) {
       const key = req.rawHeaders[at] as string
-      if (!dropped.has(key.toLowerCase())) lines.push(`${key}: ${req.rawHeaders[at + 1] as string}`)
+      if (!dropped.has(key.toLowerCase())) lines.push(`${key}: ${local[key.toLowerCase()] ?? req.rawHeaders[at + 1] ?? ''}`)
     }
     upstream.write(`${lines.join('\r\n')}\r\n\r\n`)
     if (head.byteLength > 0) upstream.write(head)
@@ -309,7 +363,7 @@ export class DevServers {
         stdio: { stdin: 'ignore', stdout: { maxBytes: this.options.outputBytes }, stderr: { maxBytes: this.options.outputBytes } },
         graceMs: this.options.graceMs,
         signal,
-        env: { NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production' },
+        env: { NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production', EXPO_NO_TELEMETRY: '1' },
       })
     } catch (error: unknown) {
       this.options.report(`app-preview: the build of ${project.root} did not start: ${String(error)}`)
@@ -334,6 +388,7 @@ export class DevServers {
     const slot: { handle: SubprocessHandle | undefined } = { handle: undefined }
     const listening = this.launch(project, slot)
     const server: Running = {
+      kind: project.kind,
       get handle() { return slot.handle },
       listening,
       sockets: new Set(),
@@ -350,7 +405,7 @@ export class DevServers {
   }
 
   /**
-   * Start a project's `dev` script on a free loopback port and wait until it prints the address it answers at.
+   * Start a project's dev script on a free loopback port and wait until it prints the address it answers at.
    * @param project - the project.
    * @param slot - receives the process once it is spawned.
    * @returns where the dev server listens; rejects, with the process stopped and the failure reported, when it
@@ -360,12 +415,12 @@ export class DevServers {
     const program = await this.options.resolve(project.manager)
     const port = await freePort()
     const started = this.options.spawn({
-      argv: [program, ...scriptArgv(project.manager, 'dev', ['--port', String(port), '--strictPort', '--host', '127.0.0.1']).slice(1)],
+      argv: [program, ...scriptArgv(project.manager, project.script, LISTEN_ARGS[project.kind](String(port))).slice(1)],
       cwd: project.root,
       stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
       graceMs: this.options.graceMs,
-      // A dev server that would open a browser tab of its own opens none.
-      env: { NO_COLOR: '1', FORCE_COLOR: '0', BROWSER: 'none' },
+      // A dev server that would open a browser tab of its own opens none, and Expo reports no use of it.
+      env: { NO_COLOR: '1', FORCE_COLOR: '0', BROWSER: 'none', EXPO_NO_TELEMETRY: '1' },
     })
     slot.handle = started
     return await new Promise<{ host: string; port: number }>((resolve, reject) => {

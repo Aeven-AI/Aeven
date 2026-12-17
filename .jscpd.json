@@ -7,7 +7,8 @@
   "ignore": [
     "**/tests/**",
     "**/tsdown.config.ts",
-    "packages/client/hypermarkdown/src/**"
+    "packages/client/hypermarkdown/src/**",
+    "packages/preset/agent-presets/presets/aeven/skills/web-apps/database/aeven-db.expo.ts"
   ],
   "ignorePattern": [
     "(?s)/\\* jscpd:ignore-start \\*/.*?/\\* jscpd:ignore-end \\*/"

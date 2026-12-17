@@ -128,6 +128,17 @@
      title would otherwise belong to the band, which takes the pointer from the page and drops the hover that shows
      the close button. */
   -webkit-app-region: no-drag;
+  /* A finger holds a pill to drag it, which must not start a text selection or the iOS callout. */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* A dragged pill passes over its neighbours, so it takes the panel's own fill to cover their titles. */
+.pill[data-lifted] {
+  position: relative;
+  z-index: 1;
+  background: var(--dsw-specific-sidebar-fill);
 }
 
 /* An unselected pill states its title at half strength and keeps its glyph at
@@ -138,7 +149,8 @@
   opacity: 0.5;
 }
 
-.pill[data-active] .pillTitle {
+.pill[data-active] .pillTitle,
+.pill[data-lifted] .pillTitle {
   opacity: 1;
 }
 

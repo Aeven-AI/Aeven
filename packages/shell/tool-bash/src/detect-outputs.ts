@@ -251,6 +251,11 @@ export interface AppBuildWatchOptions {
   buildOutputs: readonly string[]
   /** Whether a folder outside the workspace may be read; false where readers must not learn about other folders. */
   outsideWorkspace: boolean
+  /**
+   * Whether a page that is no file stands for a running app, as in a TanStack Start or Expo project.
+   * @param page - the absolute path of a folder's missing `index.html`.
+   */
+  runsAt: (page: string) => Promise<boolean>
   signal: AbortSignal
 }
 
@@ -266,9 +271,9 @@ export interface AppBuildWatch {
 
 /**
  * Start watching for the apps a command builds. An app folder is a folder the command works in, its starting directory
- * or one it changes into, that holds an `index.html`; the command built it when the `index.html` inside one of the
- * folder's build outputs is new or changed afterwards. The app's own `index.html` then stands for the app, so a
- * command that changes only the app's sources and builds still names the page the reader opens.
+ * or one it changes into, that holds an `index.html` or a project that runs without one; the command built it when the
+ * `index.html` inside one of the folder's build outputs is new or changed afterwards. The app's own `index.html` then
+ * stands for the app, so a command that changes only the app's sources and builds still names the page the reader opens.
  * @param options - the command, its folders, and the build output folders.
  * @returns the watch, or undefined when no build output is configured or no folder is an app.
  */
@@ -286,7 +291,7 @@ export async function watchAppBuilds(options: AppBuildWatchOptions): Promise<App
     try {
       page = await fs.resolve(resolvePath(directory, 'index.html'), { signal })
       if (!options.outsideWorkspace && !fs.contains(workspace, page)) continue
-      if (await version(page, signal) === undefined) continue
+      if (await version(page, signal) === undefined && !await options.runsAt(resolvePath(directory, 'index.html'))) continue
       for (const output of buildOutputs) {
         const target = await fs.resolve(resolvePath(directory, output, 'index.html'), { signal })
         builds.push({ target, before: await version(target, signal) })
