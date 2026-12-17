@@ -2838,7 +2838,7 @@ function FileView({
               aria-label={t('file.openInBrowser')}
               disabled={page === null && liveSite === null}
               onClick={() => {
-                if (liveSite !== null) openSiteTab(sessionId, path)
+                if (liveSite !== null) void openSiteTab(sessionId, path)
                 else if (page !== null) openPreviewTab(page.html, path, page.token, name, readAsset)
               }}
             >

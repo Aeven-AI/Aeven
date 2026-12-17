@@ -511,7 +511,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     produced?: ProducedWatch,
   ): JobId => {
     const settled = async (started: ShellProcess): Promise<JobOutcome> => {
-      const outcome = processOutcome(started)
+      const outcome = processOutcome(started, escalationModes)
       if (produced === undefined) return outcome
       let files: readonly JobProducedFile[]
       try {

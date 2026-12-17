@@ -138,9 +138,11 @@ export class PreviewBrowser {
         await tab.setViewport({ width: picture.width * 2, height: picture.height * 2, deviceScaleFactor: 0.5 })
         tab.setDefaultTimeout(timeoutMs)
         if (page.kind === 'file') {
-          // Served over loopback rather than opened as a file, so the page's JavaScript modules run.
+          // Served over loopback rather than opened as a file, so the page's JavaScript modules run. An `index.html` is
+          // opened at its folder's address, the one an app's own router knows as its home page.
           const folder = await this.serverOf(dirname(page.path))
-          await tab.goto(`${folder.origin}/${encodeURIComponent(basename(page.path))}`, { waitUntil: 'load', timeout: timeoutMs })
+          const name = basename(page.path)
+          await tab.goto(`${folder.origin}/${name === 'index.html' ? '' : encodeURIComponent(name)}`, { waitUntil: 'load', timeout: timeoutMs })
         } else if (page.kind === 'url') {
           await tab.goto(page.url, { waitUntil: 'load', timeout: timeoutMs })
         } else {

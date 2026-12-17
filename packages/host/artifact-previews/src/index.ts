@@ -179,7 +179,7 @@ function citesCopy(events: readonly SessionEvent[], attachmentId: string): boole
 const COPY_KINDS: ReadonlySet<PreviewKind> = new Set(['image', 'pdf', 'office', 'text', 'video'])
 
 /** Bumped when a renderer changes what it draws, so every cached picture of that kind is drawn again. */
-const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 2, page: 7, text: 1, video: 2 }
+const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 2, page: 8, text: 1, video: 2 }
 
 /**
  * This Host names no program that draws a kind of file. The file may well have a picture, which a Host that names the

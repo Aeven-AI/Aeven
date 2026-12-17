@@ -2262,11 +2262,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const root = ctx.fs.processPath(base)
     const tried = new Set<string>()
+    /**
+     * The places a reference may name. A rooted one in a project's build output also counts from that output, which is
+     * the root the build is served from: Expo writes package images and icon fonts to `dist/assets/node_modules`.
+     */
+    const placesOf = (place: string, reference: string): string[] => {
+      const named = resolveReference(place, reference, maps)
+      const places = named === undefined ? [] : [named]
+      if (!reference.startsWith('/')) return places
+      for (const output of BUILD_OUTPUTS) {
+        const inside = place.startsWith(`${output}/`) ? resolveReference(place.slice(output.length + 1), reference, maps) : undefined
+        if (inside !== undefined) places.push(`${output}/${inside}`)
+      }
+      return places
+    }
     while (pending.length > 0) {
       const { place, text } = pending.pop() as { place: string; text: string }
-      for (const reference of referencesIn(text)) {
-        const wanted = resolveReference(place, reference, maps)
-        if (wanted === undefined || placed.has(wanted) || tried.has(wanted) || !isLeftOut(wanted, leftOut)) continue
+      for (const wanted of referencesIn(text).flatMap(reference => placesOf(place, reference))) {
+        if (placed.has(wanted) || tried.has(wanted) || !isLeftOut(wanted, leftOut)) continue
         tried.add(wanted)
         if (wanted.split('/').some(segment => segment.startsWith('.'))) continue
         const target = await ctx.fs.resolve(join(root, ...wanted.split('/')), { signal }).catch(() => undefined)

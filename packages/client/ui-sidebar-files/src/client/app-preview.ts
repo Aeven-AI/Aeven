@@ -819,19 +819,19 @@ const GRANT_FRAGMENT = '#__aeven_grant='
  * then goes to that opener once the Host has answered.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's path.
+ * @returns whether the Host serves a site for the page.
  */
-export function openSiteTab(sessionId: string, path: string): void {
+export async function openSiteTab(sessionId: string, path: string): Promise<boolean> {
   const opened = window.open('', '_blank')
-  if (opened === null) {
-    // A browser that refuses the tab, such as one blocking pop-ups, refuses this one too and leaves the page alone.
-    void openSitePage(sessionId, path, new AbortController().signal).then((page) => {
-      if (page !== undefined) window.open(`${page.url}${GRANT_FRAGMENT}${page.grant}`, '_blank', 'noopener,noreferrer')
-    })
-    return
+  if (opened !== null) opened.opener = null
+  const page = await openSitePage(sessionId, path, new AbortController().signal)
+  if (page === undefined) {
+    opened?.close()
+    return false
   }
-  opened.opener = null
-  void openSitePage(sessionId, path, new AbortController().signal).then((page) => {
-    if (page === undefined) opened.close()
-    else opened.location.replace(`${page.url}${GRANT_FRAGMENT}${page.grant}`)
-  })
+  const address = `${page.url}${GRANT_FRAGMENT}${page.grant}`
+  // A browser that refuses the tab, such as one blocking pop-ups, refuses this one too and leaves the page alone.
+  if (opened === null) window.open(address, '_blank', 'noopener,noreferrer')
+  else opened.location.replace(address)
+  return true
 }

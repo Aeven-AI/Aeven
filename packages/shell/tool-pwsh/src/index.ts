@@ -318,7 +318,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         proc = started
         return {
           cancel: () => void started.kill(),
-          done: started.done.then(() => processOutcome(started)),
+          done: started.done.then(() => processOutcome(started, escalationModes)),
         }
       },
     })

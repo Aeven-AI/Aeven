@@ -104,8 +104,9 @@ declare module '@deepseek-ai/cordis' {
        * addresses. A Host that serves no site for the page opens nothing.
        * @param sessionId - Session owning the workspace.
        * @param path - Workspace-relative or absolute file path.
+       * @returns whether the Host serves a site for the page.
        */
-      view(sessionId: SessionId, path: string): void
+      view(sessionId: SessionId, path: string): Promise<boolean>
       /**
        * Open a page's preview address in a browser of the Host's desktop, as the Files pane's Open with does.
        * @param sessionId - Session owning the workspace.
@@ -145,7 +146,7 @@ export function apply(ctx: ClientContext): void {
       if (published === true) notePublished(sessionId, path, true)
       prepareSitePage(sessionId, path)
     },
-    view: (sessionId, path) => { openSiteTab(sessionId, path) },
+    view: async (sessionId, path) => await openSiteTab(sessionId, path),
     openIn: async (sessionId, path, application) => await openSiteInApplication(sessionId, path, application),
   })
   // The path of the file the missing-file dialog reports, or undefined while it is closed.

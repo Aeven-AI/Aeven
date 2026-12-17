@@ -89,7 +89,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 21
+const CACHE_VERSION = 22
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -1431,16 +1431,19 @@ export class ArtifactsService extends TypertRemoteService {
         // A path this device cannot resolve or read, such as another device's home folder, is not here.
       }
       // An app with no page file of its own, such as a TanStack Start project, is listed by the page its folder's
-      // address stands for, with its `package.json` as the file whose version the card follows.
-      if (version === undefined && project === true && await madeHere(item.path)) {
+      // address stands for, with its `package.json` as the file whose version the card follows. That holds however the
+      // log names the page, also when only a reply does.
+      if (version === undefined && item.kind === 'page' && artifactName(item.path) === 'index.html' && await madeHere(item.path)) {
         const manifest = await locate(join(dirname(item.path), 'package.json')).catch(() => undefined)
         if (manifest !== undefined) {
           const thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited).catch(() => undefined)
           const published = this.ctx.get('appProjects')?.published(header.id, [item.path])
           const publishedUrl = this.ctx.get('appProjects')?.publishedUrl?.(header.id, [item.path])
+          const manifestVersion = `${String(manifest.info.version)}:${String(manifest.info.size ?? '')}`
+          this.ctx.get('appProjects')?.keepCopy(header.id, item.path, header.owner, `${manifestVersion}:${String(item.edited ?? '')}`)
           return {
             ...item,
-            version: `${String(manifest.info.version)}:${String(manifest.info.size ?? '')}`,
+            version: manifestVersion,
             ...published === undefined ? {} : { published },
             ...publishedUrl === undefined ? {} : { publishedUrl },
             ...thumb === undefined ? {} : { thumb },

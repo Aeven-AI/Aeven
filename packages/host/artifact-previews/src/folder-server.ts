@@ -58,7 +58,7 @@ export interface FolderServer {
 }
 
 /**
- * Serve one folder until closed.
+ * Serve one folder until closed, with its `index.html` at `/`.
  * @param folder - absolute folder path.
  * @returns the running server.
  */
@@ -108,7 +108,7 @@ export async function serveFolder(folder: string): Promise<FolderServer> {
         }
       }
       try {
-        const file = await realpath(join(root, relative))
+        const file = await realpath(join(root, relative === '/' ? 'index.html' : relative))
         if (file !== root && !file.startsWith(`${root}${sep}`)) throw new Error('outside the folder')
         const info = await stat(file)
         if (!info.isFile()) throw new Error('not a file')

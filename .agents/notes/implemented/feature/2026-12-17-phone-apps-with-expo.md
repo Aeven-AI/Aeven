@@ -17,6 +17,9 @@ The web-apps skill gains an `expo` template, a guide read only for phone apps (`
 - **Devices through Expo Go.** `POST /_expo/open` installs Expo Go and opens the app on the first running device of a platform. When several run, the Host opens the link on the conversation's own device instead. A loan keeps the dev server running until the conversation closes the device.
 - **Sign-in returns to Expo Go on the same machine.** The helper sends people back to `exp://127.0.0.1:<port>/--/`, and the Aeven API accepts `exp:` for loopback addresses only, as it does `http:`. The helper builds that address itself, because `Linking.createURL` in Expo Go 58.0.7 for Android answers the app's own scheme, which Expo Go does not open.
 - **Cards for projects without an `index.html`.** `tool-bash` asks `appProjects` whether a folder runs without that file, so a build of an Expo or TanStack Start app also ends in an app card.
+- **Created lists the same projects.** A phone app's page is found from the absolute path of any file the Session wrote in it, also in a chat without a working directory, and stays listed while its folder is such a project. Its picture is taken at the site's `/`, since Expo Router answers `/index.html` with its not-found page, and View opens the preview site when no page file exists to open.
+- **The web client gets the whole build.** Folder sync leaves out every `node_modules`, and Expo puts package images and icon fonts in `dist/assets/node_modules`. The kept copy of a page therefore resolves rooted references against the build output they come from and carries those files.
+- **A blocked background command says how to ask.** Installing the template writes outside the workspace and runs in the background, so a background job's result carries the same sandbox denial and permission lines as a foreground one.
 
 ## Alternatives considered
 
