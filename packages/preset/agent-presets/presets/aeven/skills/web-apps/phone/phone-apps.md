@@ -16,7 +16,7 @@ Your commands run in Æven's cloud. This guide applies there too, with these dif
 1. On the person's own computer, create the app with `node "$SKILL/scripts/new-app.mjs" expo <folder>`, with the folder named after the app. Its packages are installed. The first one on a computer takes about half a minute, later ones a few seconds. Before your first change, tell the person in one sentence what you are making: a phone app for iPhone and Android, made with Expo.
 2. Show it by calling `sidebar_files` with action `open` and `<folder>/index.html`. No such file exists; that path stands for the running app. The Files view shows it in a phone, runs the project's dev server, and follows every saved edit. Never start `expo start` yourself.
 3. `app.json` holds the name people see under the icon (`name`). Set it to the app's real name. Keep `slug` and `scheme`.
-4. An app made in Æven's cloud arrives on the computer without its `node_modules`, and the preview shows its last build until they are there. Run `npm install` in its folder before you change it or open it on a simulator.
+4. An app made in Æven's cloud arrives on the computer without its `node_modules`, and the preview shows its last build until they are there. Run `npm install` in its folder before you change it. Opening it on a simulator or emulator installs them too.
 
 ## Build
 

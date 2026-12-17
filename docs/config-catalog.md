@@ -2178,6 +2178,11 @@ export interface Config {
   readonly devServers: boolean
   /** How long a dev server may take to print the address it answers at, in milliseconds. */
   readonly devServerStartTimeoutMs: number
+  /**
+   * How long installing a phone app's packages may take, in milliseconds, when it opens on a device and its folder
+   * holds none, such as an app made on another device.
+   */
+  readonly installTimeoutMs: number
   /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
   readonly devServerIdleMs: number
   /** How long a stopped dev server or build has between SIGTERM and SIGKILL, in milliseconds. */

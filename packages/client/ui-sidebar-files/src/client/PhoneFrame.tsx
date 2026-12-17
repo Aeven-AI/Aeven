@@ -31,7 +31,12 @@ const INSETS = {
 /** The simulators and emulators beside a conversation, for the phone preview's device menu. */
 export interface PhoneDeviceAccess {
   /**
-   * Read the machine's simulators and emulators.
+   * The machine's simulators and emulators as last read, which the menu opens with while {@link list} reads them again.
+   * @returns the last device state, or undefined before the first read.
+   */
+  readonly known: () => DeviceServiceState | undefined
+  /**
+   * Read the machine's simulators and emulators, and remember them. Callers at the same moment share one read.
    * @returns the device state, or why it could not be read.
    */
   readonly list: () => Promise<{ readonly state: DeviceServiceState } | { readonly message: string }>
@@ -40,6 +45,16 @@ export interface PhoneDeviceAccess {
    * @param sessionId - the conversation beside which it opens.
    */
   readonly setUp: (sessionId: string) => void
+}
+
+/** Whether the machine's devices can be offered: device support is on and was set up. */
+function offered(state: DeviceServiceState): boolean {
+  return state.status !== 'disabled' && state.onboardingCompleted
+}
+
+/** The machine's devices in the menu's order, simulators first. */
+function ordered(state: DeviceServiceState): DeviceSummary[] {
+  return [...state.devices].sort((left, right) => right.platform.localeCompare(left.platform))
 }
 
 /**
@@ -68,7 +83,7 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
 }): ReactNode {
   const [dark, setDark] = useState(false)
   const [turned, setTurned] = useState(false)
-  // The devices the open menu lists; the menu opens once they are read, so it is placed at its full height.
+  // The devices the open menu lists: those last read at once, then those the machine answers now.
   const [choice, setChoice] = useState<readonly DeviceSummary[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -104,14 +119,27 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
     return () => { window.removeEventListener('message', onMessage) }
   }, [frame, loaded, site.origin, turned])
 
+  // Read ahead of the first click, so the menu has the devices by then.
+  useEffect(() => {
+    if (devices !== undefined && devices.known() === undefined) void devices.list()
+  }, [devices])
+
   const choose = async (): Promise<void> => {
     if (devices === undefined) return
+    const known = devices.known()
+    if (known !== undefined && offered(known) && known.devices.length > 0) {
+      setChoice(ordered(known))
+      const answer = await devices.list()
+      // A menu closed meanwhile stays closed, and a failed read leaves what was known.
+      if ('state' in answer && offered(answer.state)) setChoice(open => open === null ? null : ordered(answer.state))
+      return
+    }
     setBusy(true)
     const answer = await devices.list()
     setBusy(false)
     if ('message' in answer) setProblem(answer.message)
-    else if (answer.state.status === 'disabled' || !answer.state.onboardingCompleted) devices.setUp(sessionId)
-    else setChoice([...answer.state.devices].sort((left, right) => right.platform.localeCompare(left.platform)))
+    else if (!offered(answer.state)) devices.setUp(sessionId)
+    else setChoice(ordered(answer.state))
   }
   const run = async (device: DeviceSummary): Promise<void> => {
     setChoice(null)
@@ -162,7 +190,7 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
                 if (device !== undefined) void run(device)
               }}
               anchor={(
-                <Tooltip label={t('phone.device')} side="top" anchor="icon" disabled={choice !== null}>
+                <Tooltip label={t('phone.device')} side="top" disabled={choice !== null}>
                   <button
                     type="button"
                     className={clsx(files.iconButton, css.control)}
@@ -181,12 +209,12 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
             <span className={css.rule} aria-hidden />
           </>
         )}
-        <Tooltip label={themeLabel} side="top" anchor="icon">
+        <Tooltip label={themeLabel} side="top">
           <button type="button" className={clsx(files.iconButton, css.control)} aria-label={themeLabel} onClick={() => { setDark(on => !on) }}>
             {dark ? <IconLucideSun /> : <IconLucideMoon />}
           </button>
         </Tooltip>
-        <Tooltip label={t('phone.rotate')} side="top" anchor="icon">
+        <Tooltip label={t('phone.rotate')} side="top">
           <button type="button" className={clsx(files.iconButton, css.control)} aria-label={t('phone.rotate')} onClick={() => { setTurned(on => !on) }}>
             <IconLucideRotateCcw />
           </button>

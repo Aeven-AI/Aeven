@@ -5,7 +5,8 @@
   flex-direction: column;
   align-items: center;
   min-height: 0;
-  padding-bottom: 16px;
+  /* Level with the composer's round buttons: the page inset under its card, then the card's own 16px. */
+  padding-bottom: calc(var(--dsw-aeven-page-inset) + 16px);
 }
 
 .room {
@@ -138,28 +139,59 @@
   border-radius: 2px 2px 0 0;
 }
 
+/* The composer's Liquid Glass (InputBar.module.css `.add`) as one clear pill: its buttons touch, and only their ink
+   changes under the pointer. */
 .bar {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 4px;
-  box-sizing: border-box;
-  height: 40px;
+  height: var(--dsw-aeven-control-size);
   margin-top: 16px;
-  padding: 0 5px;
-  border: 1px solid var(--dsw-alias-border-secondary);
-  border-radius: 20px;
-  background: var(--dsw-alias-bg-base);
+  border-radius: var(--dsw-aeven-radius-control);
+  background: transparent;
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  backdrop-filter: blur(12px) saturate(180%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 0.5px 0.5px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.04);
+}
+
+:global(body[data-ds-dark-theme]) .bar {
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 18%),
+    inset 0 -1px 0 0 rgb(255 255 255 / 18%),
+    0 0 0 0 #ffffff1a,
+    0 2px 6px #0000004d;
+}
+
+.bar .control,
+.bar .control:hover:not(:disabled) {
+  width: var(--dsw-aeven-control-size);
+  height: var(--dsw-aeven-control-size);
+  border-radius: var(--dsw-aeven-radius-control);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  transition: opacity 150ms ease;
 }
 
 .bar .control:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
+  opacity: 0.5;
 }
 
+.bar .control svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* The line takes its 1px back, so the buttons on its two sides touch. */
 .rule {
   flex: none;
   width: 1px;
   height: 16px;
+  margin-right: -1px;
   background: var(--dsw-alias-border-secondary);
 }
 

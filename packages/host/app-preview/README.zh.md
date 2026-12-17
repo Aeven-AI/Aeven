@@ -65,6 +65,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `databaseTimeoutMs` | `90000` | 一次 `app_database` 调用 Aeven API 的时间预算；它覆盖 API 允许应用数据库 owner 运行的最长迁移。 |
 | `devServers` | `false` | 文件夹中含 Vite 或 Expo 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
 | `devServerStartTimeoutMs` | `120000` | 开发服务器打印其应答地址之前可用的时长。 |
+| `installTimeoutMs` | `300000` | 手机应用在设备上打开且其文件夹没有依赖包时，安装依赖包可用的时长。 |
 | `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长。 |
 | `devServerGraceMs` | `3000` | 停止开发服务器或构建时，SIGTERM 与 SIGKILL 之间的时间。 |
 | `devServerOutputBytes` | `16384` | 开发服务器或构建失败时，为其日志条目保留的输出最多字节数。 |
@@ -129,7 +130,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 本机文件夹缺少页面引用的 `leftOutFolders` 文件时，发布、暂存和分享都从保留的副本中取用，因为账户文件同步不携带 `node_modules`。
 - 发布到目录时，会为每个构建出的文件指明账户同步的项目副本中已存有它的位置：`public/` 下路径和大小相同的文件（Vite 构建会原样复制它），否则是构建输出中的该文件。API 在那里找到大小和哈希与声明一致的文件时直接采用，因此只上传同步文件夹中缺少的文件。
 - 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；仅为一次借用而启动的服务器在释放时停止，正在运行的服务器在有借用未归还期间持续运行。`devServers` 关闭时，`lend` 应答 undefined。`published(sessionId, paths)` 根据内存中的站点注册表应答某页面所在文件夹的站点是否有已发布副本；页面可以以工作区路径、绝对路径或二者同时给出。`shareSite(sessionId, path, account, signal)` 把页面所在文件夹（先按发布的方式构建）发布到一个供共享链接使用的独立站点，并应答 `{ url }`，即页面在该站点的地址；站点的名称和标识由账户、会话和文件夹派生，因此再次共享同一页面会替换该副本。页面自身的站点、记录及其发布状态保持不变，共享站点不保留也不同步任何记录。本 Host 不持有其文件夹的页面，从另一台设备为它保留的副本发布；其中的项目从保留的构建输出发布。`keptPage(sessionId, path, account, signal)` 在账户可以访问其会话时，应答这类页面本身的大小和读取器；对没有页面文件的应用，则应答其构建写出的页面，首次构建之前大小为 0。Aeven API 没有该账户的登录时应答 `{ refused }` 为 `signed-out`，账户无法读取页面时为 `not-found`，超过 `maxPublishBytes` 或 `maxPublishFiles` 时为 `too-large`，构建失败时为 `build-failed`，没有 `apiUrl` 或 API 以其他原因拒绝时为 `unavailable`。
-- 文件夹中没有 `node_modules` 的项目（例如账户的另一台设备创建的应用）不启动开发服务器：其站点像提供构建结果那样提供该项目最近一次的构建产物，没有构建产物时则把文件夹作为文件提供。每次导航都会重新读取，因此安装依赖包后开发服务器即恢复。
+- 文件夹中没有 `node_modules` 的项目（例如账户的另一台设备创建的应用）不启动开发服务器：其站点像提供构建结果那样提供该项目最近一次的构建产物，没有构建产物时则把文件夹作为文件提供。每次导航都会重新读取，因此安装依赖包后开发服务器即恢复。在设备上打开这样的手机应用（`POST /api/app-preview/device`、`appProjects.openOnDevice`）时，会先用项目的包管理器在 `installTimeoutMs` 内安装依赖包；该路由在打开设备之前完成安装。同时到达的调用方共用一次安装，失败的安装会记录日志，且不留下 `node_modules`。
 - 手机应用（Expo 项目）以其开发服务器同时提供的浏览器版本预览。该服务器只应答发往 `localhost` 的请求，因此 Host 以该 `Host` 发送请求；来自站点自身源的请求，其 `Origin` 也同样替换。打开的站点随后带有 `phone: { devices }`，客户端在页面外绘制一部手机，并告知页面刘海与主屏幕指示条占用的空间。`POST /api/app-preview/device` 与 `appProjects.openOnDevice(session, app, device, signal)` 通过开发服务器自身的 `/_expo/open` 在模拟器上打开同一应用，它会在设备上安装 Expo Go。在对话关闭该设备之前，服务器持续运行。其构建的页面在发布和共享时带有一段脚本（[`phone-page.ts`](src/phone-page.ts)），在电脑上绘制同样的手机、深浅色切换和旋转，在手机大小的窗口中只显示应用本身。预览站点的页面也带有它，因此在 Æven 之外的浏览器中打开的应用同样显示手机。对本 Host 持有的没有页面文件的应用，打开的站点以 `held` 给出其文件夹和构建出的页面，客户端用其他应用打开该页面。
 
 ### 提供构建结果的项目

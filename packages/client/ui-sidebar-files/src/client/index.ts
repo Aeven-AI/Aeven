@@ -27,6 +27,7 @@ import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
 import { knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
+import type { DeviceServiceState } from '@aeven/device/types'
 import type { PhoneDeviceAccess } from './PhoneFrame.tsx'
 import { setShareLinks } from './ShareDialog.tsx'
 
@@ -175,11 +176,17 @@ export function apply(ctx: ClientContext): void {
     scoped.inject(['remote.device'], (deviceScope) => {
       deviceScope.effect(() => {
         const { device } = deviceScope.remote
+        let known: DeviceServiceState | undefined
+        let reading: ReturnType<PhoneDeviceAccess['list']> | undefined
+        const read: PhoneDeviceAccess['list'] = async () => {
+          const answer = await device.list()
+          if (!answer.ok) return { message: answer.error.message }
+          known = answer.value
+          return { state: known }
+        }
         devices = {
-          list: async () => {
-            const answer = await device.list()
-            return answer.ok ? { state: answer.value } : { message: answer.error.message }
-          },
+          known: () => known,
+          list: async () => await (reading ??= read().finally(() => { reading = undefined })),
           setUp: (sessionId) => { scoped.sidebarContent.requestOpen(sessionId, 'device') },
         }
         return () => { devices = undefined }

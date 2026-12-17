@@ -6,8 +6,10 @@
  * preview is connected; a publish runs the project's `build` script and publishes what it writes.
  * @module
  */
+import { rm, stat } from 'node:fs/promises'
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
 import { connect, createServer } from 'node:net'
+import { join } from 'node:path'
 import type { Duplex, Readable } from 'node:stream'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 
@@ -92,6 +94,15 @@ export function scriptArgv(manager: PackageManager, script: string, extra: reado
   return manager === 'npm' ? ['npm', 'run', script, ...extra.length === 0 ? [] : ['--', ...extra]] : [manager, 'run', script, ...extra]
 }
 
+/**
+ * The command that installs a project's packages from its lockfile's versions.
+ * @param manager - the project's package manager.
+ * @returns the argv, with the bare package manager name first.
+ */
+export function installArgv(manager: PackageManager): string[] {
+  return manager === 'npm' ? ['npm', 'install', '--no-audit', '--no-fund', '--prefer-offline'] : [manager, 'install']
+}
+
 /** Terminal colour and cursor sequences, which a script's output may hold despite `NO_COLOR`. */
 const ESCAPES = /\u001b\[[0-9;?]*[A-Za-z]/g
 
@@ -146,13 +157,15 @@ export interface DevServersOptions {
   readonly resolve: (command: string) => Promise<string>
   /** How long a dev server may take to print its address, in milliseconds. */
   readonly startTimeoutMs: number
+  /** How long installing a project's packages may take, in milliseconds. */
+  readonly installTimeoutMs: number
   /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
   readonly idleMs: number
   /** How long a stopped process tree has between SIGTERM and SIGKILL, in milliseconds. */
   readonly graceMs: number
   /** Most bytes of a script's output kept for the report of a failure. */
   readonly outputBytes: number
-  /** Report a dev server that failed to start or a build that failed, with the end of its output. */
+  /** Report a dev server that failed to start, or an install or a build that failed, with the end of its output. */
   readonly report: (message: string) => void
 }
 
@@ -206,6 +219,10 @@ export class DevServers {
   private readonly running = new Map<string, Running>()
   /** Each site's project folder, as its last forwarded request named it, for its live-reload connections. */
   private readonly roots = new Map<string, string>()
+  /** Running installs by project folder, which every caller of the same project waits for. */
+  private readonly installs = new Map<string, Promise<boolean>>()
+  /** Ends the installs when the preview stops. */
+  private readonly closing = new AbortController()
 
   /** @param options - process capability, timing and reporting. */
   constructor(private readonly options: DevServersOptions) {}
@@ -349,36 +366,75 @@ export class DevServers {
   }
 
   /**
+   * Install a project's packages when its folder holds no `node_modules`, such as an app made on another device, which
+   * file sync brings without them. The install goes on when the caller stops waiting, so the next one finds it done.
+   * @param project - the project.
+   * @returns true when the packages are there; false when the install failed, which was reported and leaves no
+   * `node_modules` behind.
+   */
+  async install(project: DevProject): Promise<boolean> {
+    const current = this.installs.get(project.root)
+    if (current !== undefined) return await current
+    const packages = join(project.root, 'node_modules')
+    const run = async (): Promise<boolean> => {
+      if (await stat(packages).then(() => true, () => false)) return true
+      const signal = AbortSignal.any([this.closing.signal, AbortSignal.timeout(this.options.installTimeoutMs)])
+      if (await this.complete(project, installArgv(project.manager), 'install', { NO_COLOR: '1', FORCE_COLOR: '0' }, signal)) return true
+      // A part of the packages would read as an installed project.
+      await rm(packages, { recursive: true, force: true })
+      return false
+    }
+    const installing = run().finally(() => { this.installs.delete(project.root) })
+    this.installs.set(project.root, installing)
+    return await installing
+  }
+
+  /**
    * Run a project's `build` script to completion.
    * @param project - the project.
    * @param signal - stops the build.
    * @returns true when the script exited with status 0.
    */
   async build(project: DevProject, signal: AbortSignal): Promise<boolean> {
+    return await this.complete(project, scriptArgv(project.manager, 'build', []), 'build', {
+      NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production', EXPO_NO_TELEMETRY: '1',
+    }, signal)
+  }
+
+  /**
+   * Run one command of a project's package manager to completion.
+   * @param argv - the command, with the bare package manager name first.
+   * @param what - names the command in the report of a failure.
+   * @returns true when it exited with status 0; any other end was reported.
+   */
+  private async complete(
+    project: DevProject, argv: readonly string[], what: string, env: Readonly<Record<string, string>>, signal: AbortSignal,
+  ): Promise<boolean> {
     let handle: SubprocessHandle
     try {
       handle = this.options.spawn({
-        argv: [await this.options.resolve(project.manager), ...scriptArgv(project.manager, 'build', []).slice(1)],
+        argv: [await this.options.resolve(project.manager), ...argv.slice(1)],
         cwd: project.root,
         stdio: { stdin: 'ignore', stdout: { maxBytes: this.options.outputBytes }, stderr: { maxBytes: this.options.outputBytes } },
         graceMs: this.options.graceMs,
         signal,
-        env: { NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production', EXPO_NO_TELEMETRY: '1' },
+        env,
       })
     } catch (error: unknown) {
-      this.options.report(`app-preview: the build of ${project.root} did not start: ${String(error)}`)
+      this.options.report(`app-preview: the ${what} of ${project.root} did not start: ${String(error)}`)
       return false
     }
     const outcome = await handle.done.catch(() => undefined)
     if (outcome?.exitCode === 0) return true
     const tail = `${handle.collected.stdout?.readFrom(0).text ?? ''}${handle.collected.stderr?.readFrom(0).text ?? ''}`
-    this.options.report(`app-preview: the build of ${project.root} failed:\n${tail.replace(ESCAPES, '')}`)
+    this.options.report(`app-preview: the ${what} of ${project.root} failed:\n${tail.replace(ESCAPES, '')}`)
     return false
   }
 
-  /** Stop every dev server, and wait until their process trees are gone. */
+  /** Stop every dev server and install, and wait until their process trees are gone. */
   async stopAll(): Promise<void> {
-    await Promise.all([...this.running.keys()].map(async (root) => { await this.stop(root) }))
+    this.closing.abort()
+    await Promise.all([...this.installs.values(), ...[...this.running.keys()].map(async (root) => { await this.stop(root) })])
   }
 
   /** The project's running dev server, started now when none runs. */

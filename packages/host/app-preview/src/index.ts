@@ -269,6 +269,11 @@ export interface Config {
   readonly devServers: boolean
   /** How long a dev server may take to print the address it answers at, in milliseconds. */
   readonly devServerStartTimeoutMs: number
+  /**
+   * How long installing a phone app's packages may take, in milliseconds, when it opens on a device and its folder
+   * holds none, such as an app made on another device.
+   */
+  readonly installTimeoutMs: number
   /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
   readonly devServerIdleMs: number
   /** How long a stopped dev server or build has between SIGTERM and SIGKILL, in milliseconds. */
@@ -350,6 +355,7 @@ export const Config: z<Config> = z.object({
   uploadConcurrency: z.natural().min(1).default(8),
   devServers: z.boolean().default(false),
   devServerStartTimeoutMs: z.natural().min(1).default(120_000),
+  installTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
   devServerIdleMs: z.natural().min(1).default(15_000),
   devServerGraceMs: z.natural().min(1).default(3_000),
   devServerOutputBytes: z.natural().min(1).default(16 * 1024),
@@ -944,6 +950,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       spawn: spec => processes().spawn(spec),
       resolve: command => processes().resolveExecutable(command),
       startTimeoutMs: config.devServerStartTimeoutMs,
+      installTimeoutMs: config.installTimeoutMs,
       idleMs: config.devServerIdleMs,
       graceMs: config.devServerGraceMs,
       outputBytes: config.devServerOutputBytes,
@@ -1857,6 +1864,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const devices = ctx.get('devices')
       if (devices === undefined) return answer(404, { error: 'unavailable' })
       const { record } = found
+      const project = await projectOf(record, request.signal)
+      // Before the device shows, so the wait for missing packages is the preview's own rather than an idle home screen.
+      const refusal = await phones.prepare(project)
+      if (refusal !== undefined) return answer(409, { error: refusal })
+      request.signal.throwIfAborted()
       let device: DeviceSession
       try {
         // Opening the device shows it beside the conversation, where its own start is drawn.
@@ -1866,7 +1878,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       } catch (error: unknown) {
         return answer(409, { error: error instanceof Error ? error.message : String(error) })
       }
-      const opened = await phones.open(device, await projectOf(record, request.signal), request.signal)
+      const opened = await phones.open(device, project, request.signal)
       switch (opened.kind) {
         case 'opened': return answer(200, {})
         case 'refused': return answer(409, { error: opened.reason })

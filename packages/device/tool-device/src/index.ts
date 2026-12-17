@@ -70,6 +70,7 @@ const EXPO_GO: Readonly<Record<DevicePlatform, string>> = { ios: 'host.exp.Expon
 const APP_REFUSALS: Readonly<Record<PhoneOpenRefusal, string>> = {
   'not-phone-app': 'that folder holds no phone app made with Expo: name the folder with its package.json.',
   unavailable: 'phone apps cannot run on devices here.',
+  'not-installed': 'its packages could not be installed. Run `npm install` in its folder to see the error.',
   'not-started': 'its dev server did not start. Check that its packages are installed and run its dev script to see the error.',
 }
 

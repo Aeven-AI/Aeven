@@ -10110,7 +10110,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PhoneOpenRefusal',
-    declaration: 'export type PhoneOpenRefusal = \'not-phone-app\' | \'unavailable\' | \'not-started\';',
+    declaration: 'export type PhoneOpenRefusal = \'not-phone-app\' | \'unavailable\' | \'not-installed\' | \'not-started\';',
   },
   {
     name: 'PhoneOpenResult',
