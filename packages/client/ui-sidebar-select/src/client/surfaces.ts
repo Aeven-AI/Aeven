@@ -128,3 +128,17 @@ export function closeSurfaces(state: SurfaceState, close: ReadonlySet<string>): 
   const before = state.surfaces.slice(0, index).reverse().find(surface => !close.has(surface.id))
   return { surfaces, active: (after ?? before)?.id ?? null }
 }
+
+/**
+ * Move a pill to another position; the shown pill stays shown.
+ * @param state - the current set.
+ * @param id - the pill to move.
+ * @param index - its position once moved.
+ * @returns the reordered set, or the same one when the pill is not open.
+ */
+export function moveSurface(state: SurfaceState, id: string, index: number): SurfaceState {
+  const moving = state.surfaces.find(surface => surface.id === id)
+  if (moving === undefined) return state
+  const rest = state.surfaces.filter(surface => surface.id !== id)
+  return { ...state, surfaces: [...rest.slice(0, index), moving, ...rest.slice(index)] }
+}
