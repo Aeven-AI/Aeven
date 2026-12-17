@@ -157,8 +157,6 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       } else {
         /* v8 ignore next 2 -- the ref is attached before the layout effect runs and the listeners die with it. */
         r = rootRef.current?.getBoundingClientRect() ?? null
-        // An anchor in a pane that is not shown has no box, and a list placed from it would sit in the page's corner.
-        if (rootRef.current?.getClientRects().length === 0) { closeRef.current(); return }
       }
       if (r === null) return
       const MARGIN = 12
@@ -191,10 +189,11 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
     // paints — no visible jump from a zero-size first guess.
     const stop = observePlacement(place)
     const root = rootRef.current
-    // Hiding the anchor's pane scrolls and resizes nothing, so the anchor is watched for leaving the screen.
+    // Hiding the anchor's pane scrolls and resizes nothing, so the anchor is watched for leaving the screen. An anchor
+    // in a hidden pane has no box, and a list placed from it would sit in the page's corner, so the list closes.
     const watch = root === null || getAnchorRect !== undefined || typeof IntersectionObserver === 'undefined'
       ? undefined
-      : new IntersectionObserver(place)
+      : new IntersectionObserver(() => { if (root.getClientRects().length === 0) closeRef.current() })
     if (root !== null) watch?.observe(root)
     return () => {
       stop()
