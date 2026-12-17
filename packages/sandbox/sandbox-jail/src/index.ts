@@ -106,6 +106,12 @@ declare module '@deepseek-ai/cordis' {
      */
     'sandbox-jail/usage'(usage: { account: string; cpuSeconds: number }): void
     /**
+     * Ask the provider to emit `sandbox-jail/usage` now for the CPU time it has not reported. Synchronous, so a
+     * listener that stops before the provider receives the usage while it still listens.
+     * @mode emit
+     */
+    'sandbox-jail/report-usage'(): void
+    /**
      * Ask whether an account may start a confined command. A listener returns the reason it may not, which the
      * caller reads as the `SANDBOX_UNAVAILABLE` message; no answer admits the command. Synchronous, because
      * confinement is: an answer that needs I/O comes from the listener's own cache.
@@ -491,6 +497,7 @@ export class JailSandboxProvider extends SandboxProvider {
           ctx.emit('sandbox-jail/usage', { account, cpuSeconds: (usec - previous) / 1_000_000 })
         }
       }
+      ctx.on('sandbox-jail/report-usage', report)
       ctx.effect(() => {
         const timer = setInterval(report, config.usageIntervalMs as number)
         return () => {

@@ -27,4 +27,4 @@ Cloud work is billed on top of inference, from the same credit: the plan allowan
 
 ## Consequences
 
-Remote turns that run on the user's desktop are not cloud work and are not metered. Queued reports live in memory, so a Host restart loses at most one interval of CPU seconds.
+Remote turns that run on the user's desktop are not cloud work and are not metered. Reports the API has not taken survive a Host restart ([decision](../bug-fix/2026-12-17-cloud-usage-survives-restarts.md)).

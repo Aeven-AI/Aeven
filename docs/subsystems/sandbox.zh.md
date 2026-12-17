@@ -348,6 +348,23 @@ Ask for the disk limit of an account folder, which a command's quota step applie
 
 Source: [`packages/sandbox/sandbox-jail/src/index.ts`](../../packages/sandbox/sandbox-jail/src/index.ts)
 
+<a id="sandbox-jailreport-usage--emit"></a>
+
+#### `sandbox-jail/report-usage` — emit
+
+Ask the provider to emit `sandbox-jail/usage` now for the CPU time it has not reported. Synchronous, so a listener that stops before the provider receives the usage while it still listens.
+
+```ts cordis-catalog
+/**
+ * Ask the provider to emit `sandbox-jail/usage` now for the CPU time it has not reported. Synchronous, so a
+ * listener that stops before the provider receives the usage while it still listens.
+ * @mode emit
+ */
+'sandbox-jail/report-usage'(): void
+```
+
+Source: [`packages/sandbox/sandbox-jail/src/index.ts`](../../packages/sandbox/sandbox-jail/src/index.ts)
+
 <a id="sandbox-jailusage--emit"></a>
 
 #### `sandbox-jail/usage` — emit

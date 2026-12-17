@@ -131,7 +131,7 @@ For a root under `.projects/<project id>`, the account is the one the calling se
 
 bubblewrap starts each call in a new session, so a command cannot inject input into a terminal it shares with the Host. A call whose policy sets `ownTerminal` runs on a terminal allocated for it alone, such as a sidebar terminal's shell; it keeps that terminal as its controlling terminal, so Ctrl-C and Ctrl-Z signal its foreground job and the shell has job control, and the terminal reaches only the jailed shell itself.
 
-Before it wraps the call, `confine()` dispatches the synchronous `sandbox-jail/admit` bail event with the account; a returned reason refuses the call. With cgroups configured, the provider reads `usage_usec` from `cpu.stat` of every account group it created in this Host lifetime every `usageIntervalMs`, and once more when it stops, and emits `sandbox-jail/usage` with the CPU seconds an account used since its previous report. [`@aeven/cloud-meter`](../../host/cloud-meter/README.md) listens to both.
+Before it wraps the call, `confine()` dispatches the synchronous `sandbox-jail/admit` bail event with the account; a returned reason refuses the call. With cgroups configured, the provider reads `usage_usec` from `cpu.stat` of every account group it created in this Host lifetime every `usageIntervalMs`, and once more when it stops, and emits `sandbox-jail/usage` with the CPU seconds an account used since its previous report. It emits the same report at once when another plugin emits `sandbox-jail/report-usage`. [`@aeven/cloud-meter`](../../host/cloud-meter/README.md) listens to the first two and emits the third.
 
 ### Host files
 
