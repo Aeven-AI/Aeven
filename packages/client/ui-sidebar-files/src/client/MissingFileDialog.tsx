@@ -37,7 +37,7 @@ export function MissingFileDialog({ useMissing, close, t }: MissingFileDialogPro
       closeLabel={t('missing.close')}
       title={t('missing.title')}
       description={t('missing.body', { name })}
-      footer={<Button variant="outline" onClick={close}>{t('missing.close')}</Button>}
+      footer={<Button variant="primary" onClick={close}>{t('missing.close')}</Button>}
     />
   )
 }

@@ -1487,6 +1487,15 @@ export const IconLucideGlobeCheck = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** lucide `globe-x`: take a published site offline. */
+export const IconLucideGlobeX = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="m16 3 5 5" />
+    <path d="M2 12h20A10 10 0 1 1 12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 4-10" />
+    <path d="m21 3-5 5" />
+  </LucideSvg>
+)
+
 /** lucide `square-terminal`: the terminal surface. */
 export const IconLucideSquareTerminal = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>
