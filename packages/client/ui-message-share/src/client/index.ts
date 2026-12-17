@@ -86,6 +86,11 @@ export function apply(ctx: ClientContext): void {
     FileShareDialog: fileShareDialog((sessionId, path, copy) => ({
       share: async () => outcome(await ctx.remote.messageShare.createFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
       preview: async () => outcome(await ctx.remote.messageShare.previewFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
+      existing: async () => {
+        const file = { sessionId, path, ...copy === undefined ? {} : { copy } }
+        const found = outcome(await ctx.remote.messageShare.fileLinks({ files: [file] }))
+        return found.ok ? { ok: true, value: found.value.links[0]?.link ?? null } : found
+      },
       list,
       remove,
       removeAll,
@@ -103,6 +108,10 @@ export function apply(ctx: ClientContext): void {
       hooks: { includePrompt: includePrompt.enabled },
       share: async messageId => outcome(await ctx.remote.messageShare.create({ sessionId, messageId })),
       preview: async messageId => outcome(await ctx.remote.messageShare.preview({ sessionId, messageId })),
+      existing: async (messageId) => {
+        const found = outcome(await ctx.remote.messageShare.messageLink({ sessionId, messageId }))
+        return found.ok ? { ok: true, value: found.value.link } : found
+      },
       list,
       remove,
       removeAll,

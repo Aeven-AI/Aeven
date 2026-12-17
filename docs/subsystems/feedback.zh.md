@@ -287,6 +287,13 @@ Remote service behind the share button and the link manager. It reads persisted 
 @Remote('preview') async preview(request: MessageShareCreateRequest): Promise<MessageShareResult<MessageSharePreview>>
 
 /**
+ * Find the link one assistant message already has, so the share dialog opens on it.
+ * @param request - Session and message.
+ * @returns the message's link, or null when it has none, or why the lookup was refused.
+ */
+@Remote('messageLink') async messageLink(request: MessageShareCreateRequest): Promise<MessageShareResult<MessageShareMessageLinkValue>>
+
+/**
  * Publish one file of a conversation's workspace, or refresh the snapshot behind the link the file already has.
  * The file is read as the acting user, under the read rule of the workspace-file route.
  * @param request - Session and path of the file.

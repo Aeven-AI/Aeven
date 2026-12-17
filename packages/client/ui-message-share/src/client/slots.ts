@@ -39,6 +39,11 @@ export interface MessageShareInjected {
    */
   preview: (messageId: MessageId) => Promise<ShareOutcome<MessageSharePreview>>
   /**
+   * Find the link the message already has; null when it has none.
+   * @param messageId - the finalized assistant message.
+   */
+  existing: (messageId: MessageId) => Promise<ShareOutcome<MessageShareLink | null>>
+  /**
    * Read one page of the signed-in account's links, newest first.
    * @param cursor - the previous page's cursor; absent for the first page.
    */

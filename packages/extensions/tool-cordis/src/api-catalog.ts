@@ -2993,6 +2993,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the PNG, or why it was refused.',
       },
       {
+        signature: '@Remote(\'messageLink\') async messageLink(request: MessageShareCreateRequest): Promise<MessageShareResult<MessageShareMessageLinkValue>>',
+        description: 'Find the link one assistant message already has, so the share dialog opens on it.',
+        parameters: [{ name: 'request', description: 'Session and message.' }],
+        returns: 'the message\'s link, or null when it has none, or why the lookup was refused.',
+      },
+      {
         signature: '@Remote(\'createFile\') async createFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageShareLink>>',
         description: 'Publish one file of a conversation\'s workspace, or refresh the snapshot behind the link the file already has. The file is read as the acting user, under the read rule of the workspace-file route.',
         parameters: [{ name: 'request', description: 'Session and path of the file.' }],
@@ -9828,7 +9834,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MessageShareLink',
-    declaration: 'export interface MessageShareLink {\n    readonly shareId: MessageShareId;\n    readonly url: string;\n    readonly kind: \'message\' | \'file\';\n    readonly title: string;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly file?: MessageShareFile;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
+    declaration: 'export interface MessageShareLink {\n    readonly shareId: MessageShareId;\n    readonly url: string;\n    readonly card?: string;\n    readonly kind: \'message\' | \'file\';\n    readonly title: string;\n    readonly sessionId: SessionId;\n    readonly messageId: MessageId;\n    readonly file?: MessageShareFile;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n}',
   },
   {
     name: 'MessageShareListRequest',
@@ -9837,6 +9843,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MessageShareListValue',
     declaration: 'export interface MessageShareListValue {\n    readonly items: readonly MessageShareLink[];\n    readonly nextCursor: MessageShareCursor | null;\n}',
+  },
+  {
+    name: 'MessageShareMessageLinkValue',
+    declaration: 'export interface MessageShareMessageLinkValue {\n    readonly link: MessageShareLink | null;\n}',
   },
   {
     name: 'MessageSharePreview',

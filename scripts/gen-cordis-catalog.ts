@@ -923,6 +923,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MessageShareFileRequest: 'package-owned type is documented in packages/host/message-share/src/types.ts',
   MessageShareFileLinksRequest: 'package-owned type is documented in packages/host/message-share/src/types.ts',
   MessageShareFileLinksValue: 'package-owned type is documented in packages/host/message-share/src/types.ts',
+  MessageShareMessageLinkValue: 'package-owned type is documented in packages/host/message-share/src/types.ts',
   MessageShareLink: 'package-owned type is documented in packages/host/message-share/src/types.ts',
   MessageShareListRequest: 'package-owned type is documented in packages/host/message-share/src/types.ts',
   MessageShareListValue: 'package-owned type is documented in packages/host/message-share/src/types.ts',

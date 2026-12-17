@@ -39,14 +39,14 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL` and `works
 | `imageMaxPixels` | `2560000` | Pixel budget an image content block is scaled down to before it is sent. |
 | `imageTargetBytes` | `409600` | Encoded size an image content block is compressed toward before it is sent. |
 | `maxFileBytes` | `67108864` | Largest file one file link carries; a larger file is refused as `too-large`. Must not exceed the API's `shares.maxFileBytes`. |
-| `maxLookupFiles` | `500` | Files one `fileLinks` call names to the API at a time. Must not exceed the API's `shares.maxLookupFiles`. |
+| `maxLookupFiles` | `500` | Files one `fileLinks` call names to the API at a time. Must not exceed the API's `shares.maxLookupFiles`, which also bounds a message lookup. |
 | `siteTimeoutMs` | `600000` | How long `createFile` waits for `appProjects` to build and upload the running copy of an HTML page before it answers `unavailable`. |
 
 ### Remote methods
 
 | Method | Request | Value |
 | --- | --- | --- |
-| `create` | `{ sessionId, messageId }` | The link: `shareId`, `url`, `title`, `sessionId`, `messageId`, `createdAt`, `updatedAt` |
+| `create` | `{ sessionId, messageId }` | The link: `shareId`, `url`, `card` (the stored card's URL, when the API names it), `title`, `sessionId`, `messageId`, `createdAt`, `updatedAt` |
 | `list` | `{ cursor? }` | `{ items, nextCursor }`, newest first; `nextCursor` is `null` on the last page |
 | `delete` | `{ shareId }` | `{ removed: true }` |
 | `deleteAll` | none | `{ removed }`, the number of links deleted |
@@ -54,6 +54,7 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL` and `works
 | `createFile` | `{ sessionId, path, copy? }` | The link to a copy of one workspace file, with `kind: 'file'` and `file: { name, mediaType, size }` |
 | `previewFile` | `{ sessionId, path }` | The card the file's link unfurls with, as `preview` draws a message's |
 | `fileLinks` | `{ files: [{ sessionId, path }] }` | `{ links: [{ sessionId, path, link }] }` for the named files that already have a link |
+| `messageLink` | `{ sessionId, messageId }` | `{ link }`: the message's link, or `null` when it has none, through `POST /api/shares/lookup` |
 
 Every method answers `{ ok: true, value }` or `{ ok: false, error: { code } }`, where `code` is `signed-out`, `session-not-found`, `target-not-found`, `too-large`, `share-limit`, `not-found`, or `unavailable`.
 

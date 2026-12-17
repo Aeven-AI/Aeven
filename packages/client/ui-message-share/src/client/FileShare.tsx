@@ -18,6 +18,8 @@ export interface FileShareVerbs {
   readonly share: () => Promise<ShareOutcome<MessageShareLink>>
   /** Draw the card the file's link will unfurl with; nothing is published. */
   readonly preview: () => Promise<ShareOutcome<MessageSharePreview>>
+  /** Find the link the file already has; null when it has none. */
+  readonly existing: () => Promise<ShareOutcome<MessageShareLink | null>>
   readonly list: MessageShareInjected['list']
   readonly remove: MessageShareInjected['remove']
   readonly removeAll: MessageShareInjected['removeAll']
@@ -44,6 +46,8 @@ export function FileShare({ verbs, onClose, t }: FileShareProps): ReactNode {
         open={!managing}
         share={verbs.share}
         preview={verbs.preview}
+        existing={verbs.existing}
+        remove={verbs.remove}
         title={t('file.title')}
         description={t('file.description')}
         failureText={code => code === 'target-not-found' || code === 'too-large' ? t(`file.error.${code}`) : t(`error.${code}`)}

@@ -1,13 +1,17 @@
 /**
  * The share dialog: what publishing does, a thumbnail of the card the link
- * unfurls with, the link once it exists, and the Create link and Manage
- * actions. A message and a workspace file share through it alike.
+ * unfurls with, the link once it exists with its delete action, and the Create
+ * link and Manage actions. A dialog opened on something already shared shows its
+ * link and the card stored for it. A message and a workspace file share through
+ * it alike.
  * @module @aeven/client-ui-message-share/client/ShareDialog
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Input, IconLinkOutline16, IconLucideLink, Modal, Spinner, writeClipboard } from '@aeven/client-ui-primitives'
-import type { MessageShareFailureCode, MessageShareLink, MessageSharePreview } from '@aeven/host-message-share/types'
+import {
+  Button, Input, IconLinkOutline16, IconLucideLink, IconLucideList, IconLucideTrash, Modal, Spinner, Tooltip, writeClipboard,
+} from '@aeven/client-ui-primitives'
+import type { MessageShareDeleteValue, MessageShareFailureCode, MessageShareId, MessageShareLink, MessageSharePreview } from '@aeven/host-message-share/types'
 import type { MessageShareActionProps, ShareOutcome } from './slots.ts'
 import { ShareThumb } from './ShareThumb.tsx'
 import css from './ShareAction.module.css'
@@ -22,6 +26,10 @@ export interface ShareDialogProps {
   readonly share: () => Promise<ShareOutcome<MessageShareLink>>
   /** Draws the card the link will unfurl with, for the thumbnail. */
   readonly preview: () => Promise<ShareOutcome<MessageSharePreview>>
+  /** Finds the link what the dialog shares already has; null when it has none. */
+  readonly existing: () => Promise<ShareOutcome<MessageShareLink | null>>
+  /** Deletes a link. */
+  readonly remove: (shareId: MessageShareId) => Promise<ShareOutcome<MessageShareDeleteValue>>
   /** The dialog's title. */
   readonly title: string
   /** What the link makes public. */
@@ -50,29 +58,47 @@ async function deliver(link: MessageShareLink): Promise<boolean> {
 
 /**
  * The share dialog.
- * @param props - the share and preview verbs, the copy, and the close and manage callbacks.
+ * @param props - the share, preview, lookup and delete verbs, the copy, and the close and manage callbacks.
  * @returns the dialog, or null while closed.
  */
-export function ShareDialog({ open, preview, share, title, description, failureText, onClose, onManage, t }: ShareDialogProps) {
+export function ShareDialog({
+  open, preview, share, existing, remove, title, description, failureText, onClose, onManage, t,
+}: ShareDialogProps) {
   const [link, setLink] = useState<MessageShareLink | null>(null)
+  // The stored card of the link the dialog opened on: undefined while looking, null when there is none.
+  const [card, setCard] = useState<string | null | undefined>(undefined)
+  const [deleting, setDeleting] = useState(false)
   const [pending, setPending] = useState(false)
   const [copied, setCopied] = useState(false)
   const [failure, setFailure] = useState<MessageShareFailureCode | null>(null)
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const alive = useRef(true)
+  // The lookup is read when the dialog opens, so a new function identity on a re-render looks nothing up again.
+  const existingRef = useRef(existing)
+  existingRef.current = existing
 
   useEffect(() => () => {
     alive.current = false
     if (copiedTimer.current !== null) clearTimeout(copiedTimer.current)
   }, [])
 
-  // Each opening starts over: sharing again refreshes the link's snapshot.
+  // Each opening starts over from the link the Host finds; a link created meanwhile stays.
   useEffect(() => {
     if (!open) return
     setLink(null)
+    setCard(undefined)
+    setDeleting(false)
     setPending(false)
     setCopied(false)
     setFailure(null)
+    let current = true
+    void existingRef.current().then((result) => {
+      if (!current || !alive.current) return
+      const found = result.ok ? result.value : null
+      setLink(previous => previous ?? found)
+      setCard(found?.card ?? null)
+    })
+    return () => { current = false }
   }, [open])
 
   const handOver = useCallback(async (current: MessageShareLink) => {
@@ -103,6 +129,20 @@ export function ShareDialog({ open, preview, share, title, description, failureT
     await handOver(result.value)
   }, [handOver, link, share])
 
+  const onDelete = useCallback(async () => {
+    if (link === null) return
+    setDeleting(true)
+    const result = await remove(link.shareId)
+    if (!alive.current) return
+    setDeleting(false)
+    if (!result.ok) {
+      setFailure(result.code)
+      return
+    }
+    setLink(null)
+    setCopied(false)
+  }, [link, remove])
+
   const label = copied ? 'dialog.copied' : link === null ? 'dialog.share' : 'dialog.copy'
 
   return (
@@ -117,7 +157,11 @@ export function ShareDialog({ open, preview, share, title, description, failureT
         width="min(480px, 100%)"
         footer={(
           <>
-            <Button variant="outline" onClick={onManage}>{t('dialog.manage')}</Button>
+            <Tooltip label={t('dialog.manage')} side="top">
+              <button type="button" className={css.manageButton} aria-label={t('dialog.manage')} onClick={onManage}>
+                <IconLucideList />
+              </button>
+            </Tooltip>
             <Button
               variant="primary"
               className={css.createButton ?? ''}
@@ -135,17 +179,30 @@ export function ShareDialog({ open, preview, share, title, description, failureT
           </>
         )}
       >
-        <ShareThumb open={open} load={preview} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
+        <ShareThumb open={open} card={card} load={preview} label={t('dialog.preview')} loadingLabel={t('dialog.previewLoading')} />
         <p className={css.description}>{description}</p>
         {link !== null && (
-          <Input
-            className={css.linkField ?? ''}
-            icon={<IconLinkOutline16 />}
-            readOnly
-            value={link.url}
-            aria-label={t('dialog.link')}
-            onFocus={(event) => { event.currentTarget.select() }}
-          />
+          <div className={css.linkRow}>
+            <Input
+              className={css.linkField ?? ''}
+              icon={<IconLinkOutline16 />}
+              readOnly
+              value={link.url}
+              aria-label={t('dialog.link')}
+              onFocus={(event) => { event.currentTarget.select() }}
+            />
+            <Tooltip label={t('manage.delete')} side="bottom">
+              <button
+                type="button"
+                className={css.deleteButton}
+                aria-label={t('manage.delete')}
+                aria-busy={deleting || undefined}
+                onClick={() => { if (!deleting) void onDelete() }}
+              >
+                {deleting ? <Spinner /> : <IconLucideTrash />}
+              </button>
+            </Tooltip>
+          </div>
         )}
       </Modal>
       {open && failure !== null && (

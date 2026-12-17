@@ -19,6 +19,11 @@ export interface MessageShareLink {
   readonly shareId: MessageShareId
   /** Public URL anyone holding it can open. */
   readonly url: string
+  /**
+   * Public URL of the card the link unfurls with, as the API stored it for the link's current snapshot; absent from
+   * an API that names none.
+   */
+  readonly card?: string
   /** What the link shows: one assistant message, or one file of a conversation's workspace. */
   readonly kind: 'message' | 'file'
   /** Title shown on the public page and in the link list: the opening of the response, or the file's name. */
@@ -85,6 +90,12 @@ export interface MessageShareFileLink {
 /** The requested files that already have a link; a file without one is left out. */
 export interface MessageShareFileLinksValue {
   readonly links: readonly MessageShareFileLink[]
+}
+
+/** One assistant message's existing link. */
+export interface MessageShareMessageLinkValue {
+  /** The message's link, or null when the message has none. */
+  readonly link: MessageShareLink | null
 }
 
 /** The card a message's or file's link unfurls with, drawn before the link exists. */
