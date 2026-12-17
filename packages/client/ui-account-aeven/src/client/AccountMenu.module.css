@@ -204,7 +204,6 @@
   display: flex;
   justify-content: center;
   padding: 8px 0;
-  color: var(--dsw-alias-label-secondary);
 }
 
 /* The workspace rename dialog's error line. */
