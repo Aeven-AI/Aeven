@@ -22,6 +22,7 @@ The web-apps skill gains an `expo` template, a guide read only for phone apps (`
 - **A blocked background command says how to ask.** Installing the template writes outside the workspace and runs in the background, so a background job's result carries the same sandbox denial and permission lines as a foreground one.
 - **The app shows the same phone online.** An app with no page file is published and shared as its build. Published files are static, with no script from a Host, so the pages of a phone app's build carry one as they are sent: on a computer it draws the phone, the switch between light and dark and the turn, around a frame of the same address; in a window the size of a phone the app runs alone. One page thus serves a published app, a share link's page and an invited reader, with nothing for the Aeven API to draw. Sign-in leaves from the outer page, since Æven's page opens in no frame, and the inner page finishes it from the address and the storage both share.
 - **Share and Open with work without a page file.** Share shows for any page the Host serves. The preview's answer names the folder and the built page of an app with no page file, so other applications open that page and the file manager shows the folder.
+- **The cloud makes phone apps from the same template.** `install-phone-template.sh` installs the skill's Expo template read-only in the sandbox image, `aeven-new-app --phone` starts an app from it, and `aeven-build` exports its browser version, which the preview shows in the phone. The bundler's cache stays in the app's `.cache/expo`, which file sync leaves out, because `/tmp` is empty in each command; the second build then takes about 1 s instead of 6. All processes together peak at 850 MB, within an account's 2 GB.
 - **Any browser shows the phone.** The preview site's pages carry the drawn phone as well, so an address opened from Æven in another browser looks as it does inside.
 - **An installed app signs in through its own scheme.** Expo Go's address means nothing once the app is installed, so the helper then returns to `aeven-<database key>:`, which the Aeven API accepts for that database alone. `app.json` lists the scheme.
 - **Each device has a pill of its own.** A Device pill shows the list until a device is chosen in it and that device from then on. A device the model opens goes to the pill already showing it, else to a pill on its list, else to a new one.
@@ -38,7 +39,7 @@ The web-apps skill gains an `expo` template, a guide read only for phone apps (`
 
 ## Consequences
 
-- Hosted Aeven has no simulators and installs no packages, so phone apps are made in Æven Desktop; the skill says so there. The web client shows such an app's last build.
+- Hosted Aeven has no simulators and installs no other packages; the skill says so there. An app made there opens on a simulator in Æven Desktop.
 - `node_modules` of a phone app takes about 590 MB, cloned from the installed template where the file system clones.
 - Publishing puts the browser version online. Installing on a phone and the app stores are not covered.
 - Replacing the hub also interrupts the other open devices for about two seconds; their screens reconnect.

@@ -9,11 +9,11 @@ Run `command -v aeven-new-app` first: its answer decides how the app is made. `$
 
 ## Phone apps
 
-When the person asks for a mobile, iPhone or Android app, or something to carry on a phone such as a tracker, not a website, read `$SKILL/phone/phone-apps.md` and follow it. Where `aeven-new-app` exists, phone apps cannot be made: say so, and offer the phone app in Æven Desktop or a web app for phone screens here. When it is unclear, ask once with `ask_user_question`: a phone app, or a website that also works on phones.
+When the person asks for a mobile, iPhone or Android app, or something to carry on a phone such as a tracker, not a website, read `$SKILL/phone/phone-apps.md` and follow it. It covers Æven's cloud as well. When it is unclear, ask once with `ask_user_question`: a phone app, or a website that also works on phones.
 
 ## When `aeven-new-app` exists
 
-Your commands run in Æven's cloud, where every app starts from one shared React + Vite + TypeScript + Tailwind CSS template.
+Your commands run in Æven's cloud, where every web app starts from one shared React + Vite + TypeScript + Tailwind CSS template.
 
 1. Run `aeven-new-app <folder>` inside the conversation's folder. It copies the starting app; never copy, link or edit its `node_modules`. The other folders there are the person's other work: start from the template, and read, copy or change one of them only when the person names it.
    Before your first change, tell the person in one sentence what you are making it with: a React app on Vite, with TanStack Router for its pages.

@@ -2,11 +2,21 @@
 
 How to make an app for iPhone and Android with Expo and React Native. One project runs on both, and in a browser for the preview. `$SKILL` is the web-apps skill's directory. The rules of `SKILL.md` about folders, about people who do not code, and about publishing apply here too.
 
+## When `aeven-new-app` exists
+
+Your commands run in Æven's cloud. This guide applies there too, with these differences:
+
+1. Create the app with `aeven-new-app --phone <folder>` inside the conversation's folder. When it answers that phone apps cannot be made here yet, say so, and offer the phone app in Æven Desktop or a web app for phone screens here. Never copy, link or edit its `node_modules`.
+2. Use only the packages in the app's `package.json`. No other can be installed: when the app truly needs one, tell the person it can be built in Æven Desktop.
+3. Run `npm run check` and then `aeven-build` in the app's folder after every change, instead of `npm run build`, and fix what they report before you reply. The preview shows the last build and reloads after each one, so build before you open it the first time.
+4. The cloud has no simulators or emulators. The preview in the drawn phone is the browser version; say so when the person asks how something behaves that a browser shows differently. They can try that in Æven Desktop, which opens the same app.
+
 ## Start
 
-1. Create the app with `node "$SKILL/scripts/new-app.mjs" expo <folder>`, with the folder named after the app. Its packages are installed. The first one on a computer takes about half a minute, later ones a few seconds. Before your first change, tell the person in one sentence what you are making: a phone app for iPhone and Android, made with Expo.
+1. On the person's own computer, create the app with `node "$SKILL/scripts/new-app.mjs" expo <folder>`, with the folder named after the app. Its packages are installed. The first one on a computer takes about half a minute, later ones a few seconds. Before your first change, tell the person in one sentence what you are making: a phone app for iPhone and Android, made with Expo.
 2. Show it by calling `sidebar_files` with action `open` and `<folder>/index.html`. No such file exists; that path stands for the running app. The Files view shows it in a phone, runs the project's dev server, and follows every saved edit. Never start `expo start` yourself.
 3. `app.json` holds the name people see under the icon (`name`). Set it to the app's real name. Keep `slug` and `scheme`.
+4. An app made in Æven's cloud arrives on the computer without its `node_modules`, and the preview shows its last build until they are there. Run `npm install` in its folder before you change it or open it on a simulator.
 
 ## Build
 
