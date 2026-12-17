@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-17-share-dialogs-open-on-what-the-page-knows.md
-2026-12-17-share-dialogs-open-on-what-the-page-knows.md: 225a97851f7c7fd5d7374b0da725078e5664f6e0
-2026-12-17-share-dialogs-open-on-what-the-page-knows.zh.md: d0ed330cb7a09cbb24e3ffb1f6c58585391d047f
+2026-12-17-share-dialogs-open-on-what-the-page-knows.md: 6cf709cfa40fdf8a2f8241cdae4e8e9db382f04e
+2026-12-17-share-dialogs-open-on-what-the-page-knows.zh.md: 9f293f6b62e213f9c642b0f9c450072162d9433f

@@ -16,6 +16,10 @@ The message share plugin keeps the last answer about each message's and file's l
 
 The link manager shows a shared file by the picture its Created card shows. A listed link names its file only by a hash of its workspace path, so the Created page registers the files that have pictures through `shareLinks.registerPictures`, and the Host's file lookup, the one the badges use, says which link is whose. A shared message, and a file without a picture, shows its link card cropped to its text, on the disc's grey.
 
+## Consequences
+
+A dialog can open on a link deleted on another device and show it until the Host's answer arrives a moment later. The thumbnails of the link manager follow the Created list this browser holds; one that holds none reads the list once. A file outside the Created list, such as a source file shared from the Files pane, keeps its cropped link card.
+
 ## Alternatives considered
 
 **Draw the card of every file whose popup opens.** It would remove the remaining wait for a file without a link, but it sends the file's picture and name to the Aeven API for files the reader never shares. Drawing starts when the reader reaches for Share instead.

@@ -7,26 +7,15 @@
 import { useCallback, useMemo, useState, type ComponentType, type ReactNode } from 'react'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type { SessionId } from '@aeven/session/types'
-import type { MessageShareFileLinksValue, MessageShareFileRequest, MessageShareLink, MessageSharePreview } from '@aeven/host-message-share/types'
+import type { MessageShareFileLinksValue, MessageShareFileRequest } from '@aeven/host-message-share/types'
 import type { MessageShareInjected, ShareOutcome } from './slots.ts'
 import { ManageLinksDialog } from './ManageLinksDialog.tsx'
-import { ShareDialog } from './ShareDialog.tsx'
+import { ShareDialog, type ShareDialogProps } from './ShareDialog.tsx'
 
-/** The link verbs of one file. */
-export interface FileShareVerbs {
-  /** Publish the file, or refresh the link it already has. */
-  readonly share: () => Promise<ShareOutcome<MessageShareLink>>
-  /** Draw the card the file's link will unfurl with; nothing is published. */
-  readonly preview: () => Promise<ShareOutcome<MessageSharePreview>>
-  /** The card last drawn for the file in this page, shown while it is drawn again; undefined when none was. */
-  readonly drawn: () => MessageSharePreview | undefined
-  /** The link this page last saw on the file: null when it had none, undefined when nothing asked yet. */
-  readonly known: () => MessageShareLink | null | undefined
-  /** Find the link the file already has; null when it has none. */
-  readonly existing: () => Promise<ShareOutcome<MessageShareLink | null>>
+/** The link verbs of one file: the share dialog's, and the link manager's. */
+export type FileShareVerbs = Pick<ShareDialogProps, 'share' | 'preview' | 'drawn' | 'known' | 'existing' | 'remove'> & {
   readonly list: MessageShareInjected['list']
   readonly thumbnails: MessageShareInjected['thumbnails']
-  readonly remove: MessageShareInjected['remove']
 }
 
 /** Props of {@link FileShare}. */
