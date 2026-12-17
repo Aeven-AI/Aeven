@@ -970,6 +970,8 @@
       config:
         apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
         accountsRoot: !!js "process.env.AVN_HOSTED_SANDBOX === '1' ? avnHomePath('sandbox', 'accounts') : undefined"
+        # Work already done is billed after a restart too.
+        queueFile: !!js avnHomePath('cloud-meter', 'queue.json')
         # The refresh token the connection stores per account keeps reports and
         # quotes accepted after the account's last page has closed; the access token
         # a page publishes expires two hours after its last renewal.

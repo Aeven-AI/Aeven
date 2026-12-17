@@ -9231,6 +9231,9 @@ importers:
 
   packages/host/cloud-meter:
     dependencies:
+      '@aeven/atomic-write':
+        specifier: workspace:^
+        version: link:../../util/atomic-write
       '@aeven/concurrency':
         specifier: workspace:^
         version: link:../../util/concurrency

@@ -10,24 +10,27 @@
  * - **turn**: each turn on a provider outside `billedProviders`, whose inference the Aeven API never sees.
  *
  * Reports are queued per owner and sent every `flushIntervalMs`; each keeps the id it was queued with, so a report
- * resent after a failed request is charged once. An owner the API reports as unfunded starts no confined command
- * (`sandbox-jail/admit`) and no turn on an unbilled provider until a later quote says otherwise.
+ * resent after a failed request is charged once. With `queueFile`, unsent reports survive a Host restart. An owner the
+ * API reports as unfunded, or as signed out, starts no confined command (`sandbox-jail/admit`) and no turn on an
+ * unbilled provider until a later quote says otherwise.
  *
  * The same quote carries the owner's folder limit, the storage its plan includes or the larger limit of a grace period
  * after a downgrade, which this plugin answers to `sandbox-jail/disk-limit` so the jail's quota step applies it.
  *
  * Each request presents the owner's credentials in `credentialRefs` order and moves to the next one when the API answers
- * 401, so a stored refresh token keeps reports flowing after the browser's two-hour access token has expired.
+ * 401, so a stored refresh token keeps reports flowing after the browser's two-hour access token has expired. Reports
+ * of an owner whose every credential is refused wait until the owner's credentials change.
  *
  * @module @aeven/cloud-meter
  */
 
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readdir } from 'node:fs/promises'
+import { readdir, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
+import { writeFileAtomic } from '@aeven/atomic-write'
 import { mapConcurrent } from '@aeven/concurrency'
 import z from '@deepseek-ai/schemastery'
 import { credentialRef } from '@aeven/credentials'
@@ -63,6 +66,13 @@ export interface Config {
   billedProviders?: string[]
   /** Most reports kept per owner while the API is unreachable; older reports are dropped first. */
   maxQueuedPerOwner?: number
+  /**
+   * File that keeps the unsent reports across Host restarts, written whenever they change and read at start. Omitted,
+   * they live in memory, and a restart loses those the API has not taken.
+   */
+  queueFile?: string
+  /** Milliseconds before reports go out again under credentials the API refused; changed credentials send at once. */
+  refusedRetryMs?: number
   /** Most owners whose reports are sent, or whose folders are measured, at once. */
   accountConcurrency?: number
 }
@@ -77,6 +87,8 @@ export const Config: z<Config> = z.object({
   storageIntervalMs: z.natural().min(60_000).default(86_400_000),
   billedProviders: z.array(z.string()).default([AEVEN_PROVIDER]),
   maxQueuedPerOwner: z.natural().min(1).default(10_000),
+  queueFile: z.string(),
+  refusedRetryMs: z.natural().min(1000).default(3_600_000),
   accountConcurrency: z.natural().min(1).default(8),
 })
 
@@ -97,7 +109,16 @@ const REQUEST_TIMEOUT_MS = 10_000
 /** Milliseconds after start before the first storage measurement, so it does not compete with Host startup. */
 const FIRST_STORAGE_DELAY_MS = 60_000
 
-/** What a refused owner reads, as the confined command's or the turn's failure. */
+/** Version of the `queueFile` document; a file stating another is set aside unread. */
+const QUEUE_VERSION = 1
+
+/** The `reason` field of an API refusal that says the account has no signed-in session left. */
+const SIGNED_OUT = 'signed_out'
+
+/** What a signed-out owner's bot or scheduled run reads, as the confined command's or the turn's failure. */
+const SIGNED_OUT_MESSAGE = 'This account is signed out of Æven, so Æven Cloud cannot run this. Sign in again to continue.'
+
+/** What an unfunded owner reads, as the confined command's or the turn's failure. */
 const UNFUNDED_MESSAGE = 'This account\'s Aeven credit is used up, so Aeven Cloud cannot run this. Add credit or upgrade the plan in Settings, Account, to continue.'
 
 const run = promisify(execFile)
@@ -140,6 +161,50 @@ function diskLimitOf(storage: unknown): DiskLimit | undefined {
 }
 
 /**
+ * Check one report read from `queueFile`.
+ * @param value - an entry of the file's JSON.
+ * @returns whether it is a report this plugin can send.
+ */
+function isCharge(value: unknown): value is Charge {
+  if (value === null || typeof value !== 'object') return false
+  const { id, kind, quantity, day } = value as Record<string, unknown>
+  if (typeof id !== 'string' || typeof quantity !== 'number' || !(quantity > 0)) return false
+  return kind === 'sandbox' || kind === 'turn' || (kind === 'storage' && typeof day === 'string')
+}
+
+/**
+ * Read the reports a previous Host left in `queueFile`.
+ * @param filename - the file.
+ * @returns the reports per owner, empty when there is no file.
+ * @throws when the file cannot be read or is not a document of {@link QUEUE_VERSION}.
+ */
+async function readQueue(filename: string): Promise<Map<string, Charge[]>> {
+  let text: string
+  try {
+    text = await readFile(filename, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Map()
+    throw error
+  }
+  const document = JSON.parse(text) as { version?: unknown; owners?: unknown } | null
+  if (document?.version !== QUEUE_VERSION || document.owners === null || typeof document.owners !== 'object') {
+    throw new Error(`not a version ${QUEUE_VERSION} report queue`)
+  }
+  const entries = Object.entries(document.owners as Record<string, unknown>)
+  return new Map(entries.map(([owner, list]) => [owner, (Array.isArray(list) ? list : []).filter(isCharge)]))
+}
+
+/**
+ * The `reason` of an API refusal.
+ * @param response - a response that is not ok; its body is consumed.
+ * @returns the reason, or undefined when the body states none.
+ */
+async function reasonOf(response: Response): Promise<string | undefined> {
+  const body = await response.json().catch(() => undefined) as { reason?: unknown } | null | undefined
+  return typeof body?.reason === 'string' ? body.reason : undefined
+}
+
+/**
  * The text of a caught failure.
  * @param error - what was thrown.
  * @returns its message, or its string form when it is not an `Error`.
@@ -152,8 +217,9 @@ function messageOf(error: unknown): string {
  * Meter cloud work and gate new work on the owner's funding.
  * @param ctx - the plugin context.
  * @param config - validated {@link Config}.
+ * @returns settles once the reports a previous Host left in `queueFile` are queued again.
  */
-export function apply(ctx: Context, config: Config): void {
+export async function apply(ctx: Context, config: Config): Promise<void> {
   const logger = ctx.logger('cloud-meter')
   const apiUrl = config.apiUrl.replace(/\/+$/u, '')
   const refs = (config.credentialRefs as string[]).map(ref => credentialRef(ref))
@@ -164,10 +230,34 @@ export function apply(ctx: Context, config: Config): void {
   const sandboxSeconds = new Map<string, number>()
   /** Reports per owner awaiting a successful send, each with its final id. */
   const queued = new Map<string, Charge[]>()
-  /** The latest funding answer per owner, with the folder limit when the API stated one. */
-  const quotes = new Map<string, { funded: boolean; at: number; disk?: DiskLimit }>()
-  const quoting = new Map<string, Promise<boolean>>()
+  /** The latest answer per owner: why new work is refused, if it is, and the folder limit when the API stated one. */
+  const quotes = new Map<string, { refusal?: string; at: number; disk?: DiskLimit }>()
+  const quoting = new Map<string, Promise<string | undefined>>()
+  /** Owners whose every credential the API refused: those credentials, and when. */
+  const refused = new Map<string, { bearers: string; at: number }>()
   let flushing: Promise<void> | undefined
+
+  const queueFile = config.queueFile
+  /** The text `queueFile` holds, so an unchanged queue writes nothing. */
+  let saved = ''
+  let saving = Promise.resolve()
+  let stopped = false
+  /** Write the waiting reports to `queueFile`, after any write in progress. */
+  const save = (): Promise<void> => {
+    if (queueFile === undefined || stopped) return Promise.resolve()
+    saving = saving.then(async () => {
+      const waiting = [...queued].filter(([, list]) => list.length > 0)
+      const text = JSON.stringify({ version: QUEUE_VERSION, owners: Object.fromEntries(waiting) })
+      if (text === saved) return
+      try {
+        await writeFileAtomic(queueFile, text, { mode: 0o600, dirMode: 0o700 })
+        saved = text
+      } catch (error) {
+        logger.error(`cannot keep the unsent cloud usage reports in ${queueFile}: ${messageOf(error)}`)
+      }
+    })
+    return saving
+  }
 
   const enqueue = (owner: string, charge: Charge) => {
     const list = queued.get(owner) ?? []
@@ -202,46 +292,53 @@ export function apply(ctx: Context, config: Config): void {
    * @param bearers - the owner's credential values, from {@link tokens}; at least one.
    * @param path - the API path to request.
    * @param init - the method, body, and headers, without the authorization header.
-   * @returns the first response that is not 401, or the last 401.
+   * @returns the first response that is not 401; otherwise a 401, one that says the account is signed out if any does.
    */
   const callApi = async (bearers: string[], path: string, init: Pick<RequestInit, 'method' | 'body'> & { headers?: Record<string, string> }): Promise<Response> => {
-    let response: Response | undefined
+    let refusal: Response | undefined
+    let signedOut = false
     for (const bearer of bearers) {
-      response = await fetch(`${apiUrl}${path}`, {
+      const response = await fetch(`${apiUrl}${path}`, {
         ...init,
         headers: { ...init.headers, authorization: `Bearer ${bearer}` },
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
       if (response.status !== 401) return response
-      await response.body?.cancel()
+      signedOut ||= await reasonOf(response) === SIGNED_OUT
+      refusal = response
     }
-    // `tokens` returned at least one value, so the loop ran.
-    return response as Response
+    // `tokens` returned at least one value, so the loop ran. Each refusal's body was read above, so restate the reason.
+    return Response.json(signedOut ? { reason: SIGNED_OUT } : {}, { status: (refusal as Response).status })
   }
 
-  /** Ask the API whether an owner may start cloud work; an unreachable API admits it. */
-  const quote = (owner: string): Promise<boolean> => {
+  /** Remember an answer of the API, keeping the folder limit of the last one that stated it. */
+  const answer = (owner: string, refusal: string | undefined, disk = quotes.get(owner)?.disk) => {
+    quotes.set(owner, { at: Date.now(), ...refusal === undefined ? {} : { refusal }, ...disk === undefined ? {} : { disk } })
+  }
+
+  /** Ask the API why an owner may not start cloud work; undefined admits it, as an unreachable API does. */
+  const quote = (owner: string): Promise<string | undefined> => {
     const cached = quotes.get(owner)
-    if (cached !== undefined && Date.now() - cached.at < (config.quoteTtlMs as number)) return Promise.resolve(cached.funded)
+    if (cached !== undefined && Date.now() - cached.at < (config.quoteTtlMs as number)) return Promise.resolve(cached.refusal)
     const pending = quoting.get(owner)
     if (pending !== undefined) return pending
     const request = (async () => {
       try {
         const bearers = await tokens(owner)
-        if (bearers.length === 0) return true
+        if (bearers.length === 0) return undefined
         const response = await callApi(bearers, '/api/cloud/meter', {})
         if (!response.ok) {
-          await response.body?.cancel()
-          return cached?.funded ?? true
+          if (await reasonOf(response) !== SIGNED_OUT) return cached?.refusal
+          answer(owner, SIGNED_OUT_MESSAGE)
+          return SIGNED_OUT_MESSAGE
         }
         const body = await response.json() as { funded?: unknown; storage?: unknown }
-        const funded = body.funded !== false
-        const disk = diskLimitOf(body.storage) ?? cached?.disk
-        quotes.set(owner, { funded, at: Date.now(), ...disk === undefined ? {} : { disk } })
-        return funded
+        const refusal = body.funded === false ? UNFUNDED_MESSAGE : undefined
+        answer(owner, refusal, diskLimitOf(body.storage))
+        return refusal
       } catch (error) {
         logger.warn(`cannot quote cloud funding for ${owner}: ${messageOf(error)}`)
-        return cached?.funded ?? true
+        return cached?.refusal
       } finally {
         quoting.delete(owner)
       }
@@ -262,10 +359,13 @@ export function apply(ctx: Context, config: Config): void {
     list.splice(0, list.length, ...left)
   }
 
-  /** Send one owner's queued reports, keeping them when the API does not answer. */
+  /** Send one owner's queued reports, keeping those the API does not take. */
   const send = async (owner: string, list: Charge[]) => {
     const bearers = await tokens(owner)
     if (bearers.length === 0) return
+    const presented = bearers.join('\n')
+    const refusal = refused.get(owner)
+    if (refusal?.bearers === presented && Date.now() - refusal.at < (config.refusedRetryMs as number)) return
     while (list.length > 0) {
       const batch = list.slice(0, BATCH_LIMIT)
       let response: Response
@@ -285,23 +385,44 @@ export function apply(ctx: Context, config: Config): void {
         settle(list, batch)
         continue
       }
+      if (response.status === 401 || response.status === 403) {
+        // The same credentials are refused again every time, so the reports wait for others: `refused` is keyed on them.
+        if (refusal?.bearers !== presented) logger.warn(`cloud usage reports of ${owner} wait until the account signs in again: the Aeven API answered ${response.status}`)
+        refused.set(owner, { bearers: presented, at: Date.now() })
+        return
+      }
       if (!response.ok) {
         logger.warn(`cloud usage reports of ${owner} wait: the Aeven API answered ${response.status}`)
         return
       }
-      const body = await response.json() as { funded?: unknown }
-      const disk = quotes.get(owner)?.disk
-      quotes.set(owner, { funded: body.funded !== false, at: Date.now(), ...disk === undefined ? {} : { disk } })
-      settle(list, batch)
+      refused.delete(owner)
+      const body = await response.json() as { funded?: unknown; charges?: unknown }
+      answer(owner, body.funded === false ? UNFUNDED_MESSAGE : undefined)
+      // One result per report, in order. A `failed` one was not charged, so it stays queued under its id.
+      const results = Array.isArray(body.charges) ? body.charges as ({ outcome?: unknown } | null)[] : []
+      const failed = new Set(batch.filter((_, index) => results[index]?.outcome === 'failed'))
+      settle(list, batch.filter(charge => !failed.has(charge)))
+      if (failed.size > 0) {
+        logger.warn(`${failed.size} cloud usage reports of ${owner} wait: the Aeven API could not charge them`)
+        return
+      }
     }
     // Reports queued while this send ran were pushed onto `list` and sent by the loop above.
     queued.delete(owner)
   }
 
+  /** Queue the CPU seconds used so far; the jail answers the event synchronously with those it has not reported. */
+  const collect = () => {
+    ctx.emit('sandbox-jail/report-usage')
+    for (const [owner, seconds] of sandboxSeconds) enqueue(owner, { id: `sandbox:${randomUUID()}`, kind: 'sandbox', quantity: seconds })
+    sandboxSeconds.clear()
+  }
+
   const flush = (): Promise<void> => {
     flushing ??= (async () => {
-      for (const [owner, seconds] of sandboxSeconds) enqueue(owner, { id: `sandbox:${randomUUID()}`, kind: 'sandbox', quantity: seconds })
-      sandboxSeconds.clear()
+      collect()
+      // Before sending, so a Host stopped meanwhile resends them; the API charges each id once.
+      await save()
       await mapConcurrent([...queued], accounts, async ([owner, list]) => {
         try {
           await send(owner, list)
@@ -310,6 +431,7 @@ export function apply(ctx: Context, config: Config): void {
           logger.warn(`cannot report cloud usage of ${owner}: ${messageOf(error)}`)
         }
       })
+      await save()
     })().finally(() => { flushing = undefined })
     return flushing
   }
@@ -328,8 +450,11 @@ export function apply(ctx: Context, config: Config): void {
       try {
         // POSIX `-k`: the disk space the folder takes, in KiB.
         const bytes = await folderKiB(join(root, owner)) * 1024
+        const waiting = queued.get(owner) ?? []
         // One report per day: the API bills the first it receives, so a later measurement adds nothing.
-        if (!(bytes > 0) || queued.get(owner)?.some(charge => charge.id === `storage:${day}`) === true) return
+        if (!(bytes > 0) || waiting.some(charge => charge.id === `storage:${day}`)) return
+        // The API reads only an account's latest measurement, so a signed-out account keeps one, not one per day.
+        settle(waiting, waiting.filter(charge => charge.kind === 'storage'))
         enqueue(owner, { id: `storage:${day}`, kind: 'storage', day, quantity: bytes })
       } catch (error) {
         logger.warn(`cannot measure the folder of ${owner}: ${messageOf(error)}`)
@@ -344,7 +469,13 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('sandbox-jail/admit', (account) => {
     // Confinement is synchronous, so this answers from the last quote and refreshes a stale one for the next command.
     void quote(account)
-    return quotes.get(account)?.funded === false ? UNFUNDED_MESSAGE : undefined
+    return quotes.get(account)?.refusal
+  })
+
+  ctx.on('credentials/session-updated', (_ref, account) => {
+    // A sign-in or a renewed session: ask again rather than answer from what the previous credentials were told.
+    refused.delete(account)
+    if (quotes.get(account)?.refusal === SIGNED_OUT_MESSAGE) quotes.delete(account)
   })
 
   ctx.on('sandbox-jail/disk-limit', (account) => {
@@ -359,17 +490,39 @@ export function apply(ctx: Context, config: Config): void {
     const owner = agent.session.actor()
     // Once per turn, on its first request, and only for an owned session on a provider the API does not bill.
     if (step !== 1 || owner === undefined || billed.has(config.provider)) return config
-    if (!await quote(owner)) throw new Error(UNFUNDED_MESSAGE)
+    const refusal = await quote(owner)
+    if (refusal !== undefined) throw new Error(refusal)
     enqueue(owner, { id: `turn:${agent.session.id}:${turn}`, kind: 'turn', quantity: 1 })
     return config
   })
 
+  if (queueFile !== undefined) {
+    try {
+      for (const [owner, list] of await readQueue(queueFile)) queued.set(owner, [...list, ...queued.get(owner) ?? []])
+    } catch (error) {
+      const aside = `${queueFile}.unreadable-${Date.now()}`
+      logger.error(`cannot read the unsent cloud usage reports in ${queueFile}; keeping the file as ${aside}: ${messageOf(error)}`)
+      await rename(queueFile, aside)
+    }
+  }
+
   ctx.effect(() => {
     const timer = setInterval(() => { void flush() }, config.flushIntervalMs as number)
     timer.unref()
-    return () => {
+    return async () => {
       clearInterval(timer)
-      void flush()
+      // Before the first await: the jail and this plugin's own listener stop in the same turn of the event loop.
+      collect()
+      if (queueFile !== undefined) {
+        // The next start sends them, so stopping never waits on the API. A send still running must not write the file
+        // again: by then it may be the next instance's. What that send delivered is resent and charged once.
+        await save()
+        stopped = true
+        return
+      }
+      // A running send may already have passed the owners `collect` added to, so another follows it.
+      await flushing
+      await flush()
     }
   }, 'cloud-meter reports')
 

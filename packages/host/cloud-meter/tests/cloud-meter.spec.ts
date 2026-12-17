@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -54,7 +54,10 @@ async function setup(config: Partial<Config> = {}, tokens: (owner: string | unde
   const usage = (account: string, cpuSeconds: number) => {
     (ctx.emit as unknown as (name: string, payload: unknown) => void)('sandbox-jail/usage', { account, cpuSeconds })
   }
-  return { ctx, fiber, request, admit, usage }
+  const signIn = (account: string) => {
+    (ctx.emit as unknown as (name: string, ref: string, user: string) => void)('credentials/session-updated', 'AEVEN_TOKEN', account)
+  }
+  return { ctx, fiber, request, admit, usage, signIn }
 }
 
 /** Collect the plugin's log lines of one level. */
@@ -243,9 +246,10 @@ describe('cloud-meter reports', () => {
     await vi.advanceTimersByTimeAsync(0)
 
     usage('alice', 2)
-    await fiber.dispose()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(calls).toHaveLength(2)
+    const stopped = fiber.dispose()
+    await vi.waitFor(() => { expect(calls).toHaveLength(2) })
+    release()
+    await stopped
   })
 })
 
@@ -277,6 +281,37 @@ describe('cloud-meter shutdown', () => {
     expect(calls.map(call => call.authorization)).toEqual(['Bearer token-alice'])
   })
 
+  it('bills the CPU seconds the jail reports as it stops, mounted before the meter as on the Host', async () => {
+    const calls = api(() => ({ status: 200, body: { funded: true } }))
+    const ctx = new Context()
+    ctx.provide('credentials', { resolve: () => Promise.resolve({ value: 'token-alice' }) })
+    const host = ctx.plugin({
+      name: 'host',
+      apply: async (inner: Context) => {
+        // What sandbox-jail does with an account's `cpu.stat`: report what is unreported when asked and as it stops.
+        await inner.plugin({
+          name: 'jail-under-test',
+          apply: (jail: Context) => {
+            let unreported = 0.5
+            const report = () => {
+              if (unreported > 0) jail.emit('sandbox-jail/usage', { account: 'alice', cpuSeconds: unreported })
+              unreported = 0
+            }
+            jail.on('sandbox-jail/report-usage', report)
+            jail.effect(() => report)
+          },
+        })
+        await inner.plugin(cloudMeter, { apiUrl: 'https://api.test' })
+      },
+    })
+    await host
+
+    await host.dispose()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(calls.flatMap(call => charges(call))).toEqual([expect.objectContaining({ kind: 'sandbox', quantity: 0.5 })])
+  })
+
   it('logs a send that throws instead of rejecting the flush', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ status: 200, ok: true, json: () => Promise.reject(new Error('bad json')) })))
     const { ctx, fiber, usage } = await setup()
@@ -296,6 +331,177 @@ describe('cloud-meter shutdown', () => {
 
     await vi.advanceTimersByTimeAsync(60_000)
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('cloud-meter signed-out accounts', () => {
+  const signedOut = { status: 401, body: { error: 'sign in again', code: 'authentication_error', reason: 'signed_out' } }
+
+  it('sends refused reports again only once the account signs in again, or after refusedRetryMs', async () => {
+    let answer: { status: number; body?: unknown } = signedOut
+    const calls = api(() => answer)
+    const auth = { token: 'old' }
+    const { ctx, request, signIn } = await setup({ refusedRetryMs: 600_000 }, () => Promise.resolve({ value: auth.token }))
+    const warnings = logLines(ctx, 'warn')
+    await request('alice', AEVEN_PROVIDER)
+    ;(ctx.emit as unknown as (name: string, payload: unknown) => void)('sandbox-jail/usage', { account: 'alice', cpuSeconds: 2 })
+
+    for (let minute = 0; minute < 9; minute++) await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toHaveLength(1)
+    for (let minute = 0; minute < 3; minute++) await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toHaveLength(2)
+    expect(warnings.filter(line => line.includes('wait until the account signs in again'))).toHaveLength(1)
+
+    answer = { status: 200, body: { funded: true } }
+    auth.token = 'new'
+    signIn('alice')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls.map(call => call.authorization)).toEqual(['Bearer old', 'Bearer old', 'Bearer new'])
+    // The same report under the same id, so it is charged once.
+    expect(charges(calls[2] as Call)).toEqual(charges(calls[0] as Call))
+  })
+
+  it('starts no jailed command and no unbilled turn for a signed-out account until it signs in again', async () => {
+    let answer: { status: number; body?: unknown } = signedOut
+    api(() => answer)
+    const { admit, request, signIn } = await setup({ credentialRefs: ['AEVEN_REFRESH_TOKEN', 'AEVEN_TOKEN'] })
+
+    await expect(request('alice', 'byok')).rejects.toThrow(/signed out of Æven/u)
+    expect(admit('alice')).toMatch(/signed out of Æven/u)
+
+    answer = { status: 200, body: { funded: true } }
+    signIn('alice')
+    expect(admit('alice')).toBeUndefined()
+    await expect(request('alice', 'byok')).resolves.toMatchObject({ provider: 'byok' })
+  })
+
+  it('finds the signed-out reason whichever credential is refused with it', async () => {
+    const answers = [{ status: 401, body: 'not json' }, signedOut, signedOut, { status: 401 }]
+    api(() => answers.shift() as { status: number })
+    let read = 0
+    const { request } = await setup(
+      { credentialRefs: ['AEVEN_REFRESH_TOKEN', 'AEVEN_TOKEN'], quoteTtlMs: 1000 },
+      owner => Promise.resolve({ value: `${owner}-${read++}` }),
+    )
+    await expect(request('alice', 'byok')).rejects.toThrow(/signed out/u)
+    await vi.advanceTimersByTimeAsync(1000)
+    await expect(request('alice', 'byok')).rejects.toThrow(/signed out/u)
+  })
+
+  it('admits work when a credential merely expired', async () => {
+    api(() => ({ status: 401, body: { code: 'authentication_error' } }))
+    const { request } = await setup()
+    await expect(request('alice', 'byok')).resolves.toMatchObject({ provider: 'byok' })
+  })
+})
+
+describe('cloud-meter reports the API could not charge', () => {
+  it('keeps exactly the reports answered as failed and resends them under the same id', async () => {
+    let posts = 0
+    const calls = api((call) => {
+      if (call.method === 'GET') return { status: 200, body: { funded: true } }
+      posts += 1
+      return { status: 200, body: { funded: true, charges: posts === 1 ? [{ outcome: 'paid' }, { outcome: 'failed' }, null] : [{ outcome: 'paid' }] } }
+    })
+    const { request } = await setup()
+    for (let turn = 1; turn <= 3; turn++) await request('alice', 'byok', 1, turn)
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(calls.filter(call => call.method === 'POST').map(call => charges(call).map(charge => (charge as { id: string }).id)))
+      .toEqual([['turn:session-1:1', 'turn:session-1:2', 'turn:session-1:3'], ['turn:session-1:2']])
+  })
+})
+
+describe('cloud-meter queue file', () => {
+  const file = () => join(mkdtempSync(join(tmpdir(), 'avn-cloud-meter-queue-')), 'cloud-meter', 'queue.json')
+
+  it('sends after a restart what the API had not taken, under the same ids', async () => {
+    const queueFile = file()
+    const down = api(() => ({ throws: new Error('offline') }))
+    const first = await setup({ queueFile })
+    first.usage('alice', 2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.waitFor(() => { expect(down).toHaveLength(1) })
+    first.usage('alice', 3)
+    await first.fiber.dispose()
+    const queuedIds = (JSON.parse(readFileSync(queueFile, 'utf8')) as { owners: { alice: { id: string }[] } }).owners.alice.map(charge => charge.id)
+    expect(queuedIds).toHaveLength(2)
+
+    const up = api(() => ({ status: 200, body: { funded: true } }))
+    const second = await setup({ queueFile })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.waitFor(() => { expect(up).toHaveLength(1) })
+    expect(charges(up[0] as Call)).toEqual([
+      { id: queuedIds[0], kind: 'sandbox', quantity: 2 },
+      { id: queuedIds[1], kind: 'sandbox', quantity: 3 },
+    ])
+    await vi.waitFor(() => { expect(readFileSync(queueFile, 'utf8')).toBe('{"version":1,"owners":{}}') })
+    await second.fiber.dispose()
+    expect(JSON.parse(readFileSync(queueFile, 'utf8'))).toEqual({ version: 1, owners: {} })
+  })
+
+  it('stops without waiting for an API that does not answer, and keeps what that send had not finished', async () => {
+    const queueFile = file()
+    let release: () => void = () => {}
+    const fetch = vi.fn(() => new Promise<Response>((resolve) => { release = () => { resolve(new Response('{"funded":true}')) } }))
+    vi.stubGlobal('fetch', fetch)
+    const { fiber, usage } = await setup({ queueFile })
+    usage('alice', 1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.waitFor(() => { expect(fetch).toHaveBeenCalledOnce() })
+    await fiber.dispose()
+    const kept = readFileSync(queueFile, 'utf8')
+    expect(kept).toContain('"quantity":1')
+
+    // The send ends after the stop: the file may be another instance's by now, so it is left alone.
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(readFileSync(queueFile, 'utf8')).toBe(kept)
+  })
+
+  it('sets an unreadable file aside, loudly, and starts with an empty queue', async () => {
+    for (const text of ['not json', '{"version":9,"owners":{}}', 'null', '{"version":1,"owners":null}']) {
+      const queueFile = file()
+      mkdirSync(join(queueFile, '..'), { recursive: true })
+      writeFileSync(queueFile, text)
+      const calls = api(() => ({ status: 200, body: { funded: true } }))
+      const { fiber } = await setup({ queueFile })
+      expect(existsSync(queueFile)).toBe(false)
+      expect(readdirSync(join(queueFile, '..')).filter(name => name.startsWith('queue.json.unreadable-'))).toHaveLength(1)
+      await fiber.dispose()
+      expect(calls).toHaveLength(0)
+    }
+  })
+
+  it('leaves out entries that are not reports', async () => {
+    const queueFile = file()
+    mkdirSync(join(queueFile, '..'), { recursive: true })
+    const good = [{ id: 'turn:s:1', kind: 'turn', quantity: 1 }, { id: 'storage:2026-12-17', kind: 'storage', day: '2026-12-17', quantity: 5 }]
+    const bad = [null, 7, { kind: 'turn', quantity: 1 }, { id: 'a', kind: 'turn' }, { id: 'a', kind: 'other', quantity: 1 }, { id: 'a', kind: 'storage', quantity: 1 }]
+    writeFileSync(queueFile, JSON.stringify({ version: 1, owners: { alice: [...bad, ...good], bob: 'x' } }))
+    const calls = api(() => ({ status: 200, body: { funded: true } }))
+    await setup({ queueFile })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.waitFor(() => { expect(calls.map(call => charges(call))).toEqual([good]) })
+  })
+
+  it('says so when it cannot write the file, and still sends', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'avn-cloud-meter-queue-'))
+    writeFileSync(join(directory, 'occupied'), '')
+    const calls = api(() => ({ status: 200, body: { funded: true } }))
+    const { ctx, fiber, usage } = await setup({ queueFile: join(directory, 'queue') })
+    const errors = logLines(ctx, 'error')
+    mkdirSync(join(directory, 'queue'))
+    writeFileSync(join(directory, 'queue', 'x'), '')
+    usage('alice', 1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.waitFor(() => { expect(calls).toHaveLength(1) })
+    await fiber.dispose()
+    expect(errors.some(line => line.includes('cannot keep the unsent cloud usage reports'))).toBe(true)
   })
 })
 

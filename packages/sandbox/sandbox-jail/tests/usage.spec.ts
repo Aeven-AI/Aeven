@@ -122,6 +122,17 @@ describe('sandbox-jail usage reports and admission', () => {
     expect(usage).toEqual([{ account: 'alice', cpuSeconds: 2 }, { account: 'alice', cpuSeconds: 0.5 }])
   })
 
+  it('reports what an account used so far when asked, and only once', async () => {
+    const { usage, confine, group } = await setup()
+    confine()
+    writeCpu(group, 1_500_000)
+
+    ctx?.emit('sandbox-jail/report-usage')
+    ctx?.emit('sandbox-jail/report-usage')
+    await stop()
+    expect(usage).toEqual([{ account: 'alice', cpuSeconds: 1.5 }])
+  })
+
   it('confines a command no admit listener refuses, and refuses one with the listener\'s reason', async () => {
     const { confine } = await setup()
     expect(confine().argv.length).toBeGreaterThan(1)

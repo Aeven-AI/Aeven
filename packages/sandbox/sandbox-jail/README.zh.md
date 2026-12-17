@@ -131,7 +131,7 @@ launcher 无法强制执行 Landlock、bubblewrap 无法创建监狱的命名空
 
 bubblewrap 在新会话中启动每次调用，使命令无法向它与 Host 共用的终端注入输入。策略设置了 `ownTerminal` 的调用运行在专为它分配的终端上，例如侧边栏终端的 shell；它把该终端保留为控制终端，因此 Ctrl-C 与 Ctrl-Z 向其前台作业发送信号，shell 具备作业控制，而该终端只通向被监禁的 shell 自身。
 
-包装调用之前，`confine()` 携带账户分发同步的 `sandbox-jail/admit` bail 事件；返回原因即拒绝该调用。配置了 cgroup 时，提供方每隔 `usageIntervalMs` 读取本次 Host 生命周期内创建的每个账户组 `cpu.stat` 中的 `usage_usec`，停止时再读一次，并发出 `sandbox-jail/usage`，携带该账户自上次报告以来使用的 CPU 秒数。[`@aeven/cloud-meter`](../../host/cloud-meter/README.zh.md) 监听这两个事件。
+包装调用之前，`confine()` 携带账户分发同步的 `sandbox-jail/admit` bail 事件；返回原因即拒绝该调用。配置了 cgroup 时，提供方每隔 `usageIntervalMs` 读取本次 Host 生命周期内创建的每个账户组 `cpu.stat` 中的 `usage_usec`，停止时再读一次，并发出 `sandbox-jail/usage`，携带该账户自上次报告以来使用的 CPU 秒数。其他插件发出 `sandbox-jail/report-usage` 时，它立即发出同样的报告。[`@aeven/cloud-meter`](../../host/cloud-meter/README.zh.md) 监听前两个事件并发出第三个。
 
 ### 主机文件
 

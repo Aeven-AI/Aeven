@@ -6923,6 +6923,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'account', description: 'the account path segment, which is the owner of the account\'s sessions.' }],
   },
   {
+    name: 'sandbox-jail/report-usage',
+    mode: 'emit',
+    signature: '\'sandbox-jail/report-usage\'(): void',
+    summary: 'Ask the provider to emit `sandbox-jail/usage` now for the CPU time it has not reported.',
+    description: 'Ask the provider to emit `sandbox-jail/usage` now for the CPU time it has not reported. Synchronous, so a listener that stops before the provider receives the usage while it still listens.',
+    parameters: [],
+  },
+  {
     name: 'sandbox-jail/usage',
     mode: 'emit',
     signature: '\'sandbox-jail/usage\'(usage: { account: string; cpuSeconds: number }): void',
