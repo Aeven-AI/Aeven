@@ -26,6 +26,7 @@ The web-apps skill gains an `expo` template, a guide read only for phone apps (`
 - **An installed app signs in through its own scheme.** Expo Go's address means nothing once the app is installed, so the helper then returns to `aeven-<database key>:`, which the Aeven API accepts for that database alone. `app.json` lists the scheme.
 - **Each device has a pill of its own.** A Device pill shows the list until a device is chosen in it and that device from then on. A device the model opens goes to the pill already showing it, else to a pill on its list, else to a new one.
 - **A simulator restarted outside Æven comes back by itself.** The device hub keeps its capture and touch connection to a simulator for as long as the hub runs, also when Xcode or `simctl` restarted that simulator; its picture then freezes and touches are lost. While a simulator is open the device service compares its start time every three seconds, and replaces the hub once the simulator has started completely.
+- **A tap shows at once.** The iPhone stream's second encoder does not state that its pictures are in display order, so the decoder held 14 of them back. A still screen sends five pictures a second, and a tap took 590 to 800 ms to show. The pane writes that statement into the stream's header before decoding; the same taps then took 117 to 135 ms.
 - **Devices open in a stored chat.** The owner of a Session that is not live is read from its stored header, so a device opens right after the Host restarted.
 
 ## Alternatives considered
