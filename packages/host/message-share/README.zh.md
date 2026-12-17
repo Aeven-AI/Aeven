@@ -39,14 +39,14 @@ kind: "package-reference"
 | `imageMaxPixels` | `2560000` | 图片内容块发送前缩放到的像素预算。 |
 | `imageTargetBytes` | `409600` | 图片内容块发送前压缩趋近的编码大小。 |
 | `maxFileBytes` | `67108864` | 一个文件链接携带的文件上限；更大的文件以 `too-large` 拒绝。不得超过 API 的 `shares.maxFileBytes`。 |
-| `maxLookupFiles` | `500` | 一次 `fileLinks` 调用每批向 API 列出的文件数。不得超过 API 的 `shares.maxLookupFiles`。 |
+| `maxLookupFiles` | `500` | 一次 `fileLinks` 调用每批向 API 列出的文件数。不得超过 API 的 `shares.maxLookupFiles`，后者也限定消息查找。 |
 | `siteTimeoutMs` | `600000` | `createFile` 等待 `appProjects` 构建并上传 HTML 页面运行副本的时长，超时则应答 `unavailable`。 |
 
 ### Remote 方法
 
 | 方法 | 请求 | 值 |
 | --- | --- | --- |
-| `create` | `{ sessionId, messageId }` | 链接：`shareId`、`url`、`title`、`sessionId`、`messageId`、`createdAt`、`updatedAt` |
+| `create` | `{ sessionId, messageId }` | 链接：`shareId`、`url`、`card`（API 给出时为存储卡片的 URL）、`title`、`sessionId`、`messageId`、`createdAt`、`updatedAt` |
 | `list` | `{ cursor? }` | `{ items, nextCursor }`，最新的在前；最后一页的 `nextCursor` 为 `null` |
 | `delete` | `{ shareId }` | `{ removed: true }` |
 | `deleteAll` | 无 | `{ removed }`，删除的链接数 |
@@ -54,6 +54,7 @@ kind: "package-reference"
 | `createFile` | `{ sessionId, path, copy? }` | 指向某个工作区文件副本的链接，带 `kind: 'file'` 和 `file: { name, mediaType, size }` |
 | `previewFile` | `{ sessionId, path }` | 该文件链接展开时显示的卡片，与 `preview` 为消息绘制的相同 |
 | `fileLinks` | `{ files: [{ sessionId, path }] }` | 所列文件中已有链接者的 `{ links: [{ sessionId, path, link }] }` |
+| `messageLink` | `{ sessionId, messageId }` | `{ link }`：该消息的链接，没有时为 `null`，经由 `POST /api/shares/lookup` |
 
 每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`session-not-found`、`target-not-found`、`too-large`、`share-limit`、`not-found` 或 `unavailable`。
 

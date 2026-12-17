@@ -18,6 +18,7 @@ import type {
 const linkSchema = z.object({
   shareId: z.string().min(1).transform(value => value as MessageShareId),
   url: z.url(),
+  card: z.url().optional(),
   // An API without file links names no kind; every link it holds shows a message.
   kind: z.enum(['message', 'file']).default('message'),
   title: z.string(),
@@ -26,7 +27,7 @@ const linkSchema = z.object({
   file: z.object({ name: z.string(), mediaType: z.string(), size: z.number() }).optional(),
   createdAt: z.number(),
   updatedAt: z.number(),
-}).transform(({ file, ...link }) => file === undefined ? link : { ...link, file })
+}).transform(({ file, card, ...link }) => ({ ...link, ...card === undefined ? {} : { card }, ...file === undefined ? {} : { file } }))
 
 const listSchema = z.object({
   items: z.array(linkSchema),
@@ -150,6 +151,19 @@ export class ShareApi {
     files: readonly { readonly sessionId: SessionId; readonly key: string }[],
   ): Promise<readonly MessageShareLink[]> {
     return lookupSchema.parse(await this.call(owner, 'POST', '/api/shares/files/lookup', { files })).items
+  }
+
+  /**
+   * Find the account's links of the named assistant messages.
+   * @param owner - the signed-in account.
+   * @param messages - Session and id of each message, at most the API's `shares.maxLookupFiles`.
+   * @returns the links that exist; a message without one is left out.
+   */
+  async lookupMessages(
+    owner: string,
+    messages: readonly { readonly sessionId: SessionId; readonly messageId: MessageId }[],
+  ): Promise<readonly MessageShareLink[]> {
+    return lookupSchema.parse(await this.call(owner, 'POST', '/api/shares/lookup', { messages })).items
   }
 
   /**

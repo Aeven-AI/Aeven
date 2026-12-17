@@ -131,9 +131,57 @@
   height: 16px;
 }
 
-.linkField {
-  width: 100%;
+/* The link, and beside it the black disc that deletes it. */
+.linkRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin-top: 12px;
+}
+
+.linkField {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Delete link and Manage: discs the height of the link field and the footer
+   buttons. Delete is black with white ink, Manage white with black ink and the
+   outline button's border, on either theme. */
+.deleteButton,
+.manageButton {
+  --avn-spinner-size: 16px;
+  --avn-spinner-color: currentColor;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--dsw-aeven-control-size);
+  height: var(--dsw-aeven-control-size);
+  padding: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.deleteButton {
+  border: none;
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
+}
+
+.deleteButton[aria-busy='true'] {
+  cursor: progress;
+}
+
+.manageButton {
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-static-neutral-00);
+  color: var(--dsw-static-neutral-1000);
+}
+
+.deleteButton svg,
+.manageButton svg {
+  width: 16px;
+  height: 16px;
 }
 
 

@@ -41,6 +41,7 @@ import type {
   MessageShareFileLink,
   MessageShareFileLinksRequest,
   MessageShareFileLinksValue,
+  MessageShareMessageLinkValue,
   MessageShareFileRequest,
   MessageShareLink,
   MessageShareListRequest,
@@ -256,6 +257,21 @@ export class MessageShareService extends TypertRemoteService {
       mediaType: 'image/png' as const,
       data: Buffer.from(await this.api.card(located.owner, request, text)).toString('base64'),
     }))
+  }
+
+  /**
+   * Find the link one assistant message already has, so the share dialog opens on it.
+   * @param request - Session and message.
+   * @returns the message's link, or null when it has none, or why the lookup was refused.
+   */
+  @Remote('messageLink')
+  async messageLink(request: MessageShareCreateRequest): Promise<MessageShareResult<MessageShareMessageLinkValue>> {
+    const located = await this.locate(request)
+    if ('ok' in located) return located
+    return await this.settle(async () => {
+      const [link] = await this.api.lookupMessages(located.owner, [{ sessionId: request.sessionId, messageId: request.messageId }])
+      return Object.freeze({ link: link ?? null })
+    })
   }
 
   /**

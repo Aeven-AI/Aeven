@@ -17,12 +17,15 @@ import css from './ShareAction.module.css'
  * @param props - the owner's message identity, the injected link verbs, and the copy.
  * @returns the share button, with the share dialog or the link manager open above the page.
  */
-export function ShareAction({ messageId, share, preview, list, remove, removeAll, useIncludePrompt, t }: MessageShareActionProps) {
+export function ShareAction({
+  messageId, share, preview, existing, list, remove, removeAll, useIncludePrompt, t,
+}: MessageShareActionProps) {
   const includePrompt = useIncludePrompt(value => value)
   const [dialog, setDialog] = useState<'share' | 'manage' | null>(null)
   const close = useCallback(() => { setDialog(null) }, [])
   const shareMessage = useCallback(async () => await share(messageId), [messageId, share])
   const sharePreview = useCallback(async () => await preview(messageId), [messageId, preview])
+  const shareExisting = useCallback(async () => await existing(messageId), [existing, messageId])
 
   return (
     <>
@@ -41,6 +44,8 @@ export function ShareAction({ messageId, share, preview, list, remove, removeAll
         open={dialog === 'share'}
         preview={sharePreview}
         share={shareMessage}
+        existing={shareExisting}
+        remove={remove}
         title={t('dialog.title')}
         description={t(includePrompt ? 'dialog.descriptionWithPrompt' : 'dialog.description')}
         failureText={code => t(`error.${code}`)}
