@@ -53,12 +53,12 @@
   height: 30px;
   /* The search is a label: clear the global label spacing so it centres with the buttons. */
   margin: 0;
-  padding: 0 3px 0 12px;
+  padding: 0 2px 0 11px;
   box-sizing: border-box;
+  /* Outlined in the primary ink on the pane's own fill, as the open file's address and Open with pills are. */
+  border: 1px solid var(--dsw-alias-label-primary);
   border-radius: 15px;
-  /* The theme's well: #f2f2f2 under black ink in the light theme, a dark well
-     under light ink in the dark one. */
-  background: var(--dsw-alias-bg-base);
+  background: transparent;
   color: var(--dsw-alias-label-primary);
 }
 
@@ -385,7 +385,7 @@
 }
 
 /* An HTML file's path pill: the page's path from its site folder, editable, in the browser pane's address field
-   metrics (30px pill, 0.875rem text). */
+   metrics (30px pill, 0.875rem text), outlined in the primary ink on the bar's own fill like Open with beside it. */
 /* The address list's wrapper takes the pill's place in the bar. */
 .siteRoutes {
   display: flex;
@@ -398,15 +398,12 @@
   display: flex;
   flex: 1 1 auto;
   align-items: center;
+  box-sizing: border-box;
   min-width: 0;
   height: 30px;
+  border: 1px solid var(--dsw-alias-label-primary);
   border-radius: 15px;
-  background: var(--dsw-alias-interactive-bg-hover);
-  transition: background-color 150ms ease;
-}
-
-.sitePath:focus-within {
-  background: var(--dsw-alias-interactive-bg-active);
+  background: transparent;
 }
 
 .sitePathInput {
@@ -431,7 +428,7 @@
   justify-content: center;
   width: 24px;
   height: 24px;
-  margin-left: 3px;
+  margin-left: 2px;
   padding: 0;
   border: none;
   border-radius: 12px;
@@ -464,7 +461,7 @@
 /* The index page's name covers its address `/`, which shows under the pointer and while typing. */
 .siteHome {
   position: absolute;
-  inset: 0 34px;
+  inset: 0 33px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -743,15 +740,17 @@
   margin: 12px auto;
 }
 
-/* The open file's "Open with" split button: a pill on the search field's well
-   under the primary ink, including on hover. */
+/* The open file's "Open with" split button: a pill outlined in the primary ink on the bar's own fill, under that
+   ink, including on hover. */
 .openWith {
   display: flex;
   flex: none;
+  box-sizing: border-box;
   align-items: center;
   height: 30px;
+  border: 1px solid var(--dsw-alias-label-primary);
   border-radius: 15px;
-  background: var(--dsw-alias-bg-base);
+  background: transparent;
   color: var(--dsw-alias-label-primary);
 }
 
@@ -760,7 +759,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 30px;
+  height: 28px;
   padding: 0;
   border: none;
   background: transparent;
@@ -776,14 +775,14 @@
 }
 
 .openWithMain {
-  width: 32px;
-  padding-left: 4px;
+  width: 31px;
+  padding-left: 3px;
   border-radius: 15px 0 0 15px;
 }
 
 .openWithMore {
-  width: 20px;
-  padding-right: 4px;
+  width: 19px;
+  padding-right: 3px;
   border-radius: 0 15px 15px 0;
 }
 

@@ -27,9 +27,10 @@
   width: min(560px, 100%);
 }
 
+/* Two equal halves: half the card's 920px is the stage's 460px height, so the example shows square. */
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   width: 100%;
   min-height: 0;
 }
@@ -116,6 +117,14 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+}
+
+/* Beside an example the column takes the stage's height and adds none of its own, so a long one scrolls and the
+   example stays square. */
+.layout[data-art='single'] .detail,
+.layout[data-art='pair'] .detail {
+  height: 0;
+  min-height: 100%;
 }
 
 /* The title row stays put; only the body below it scrolls. */
@@ -238,7 +247,7 @@
   color: var(--dsw-alias-label-primary);
   font-family: var(--dsw-font-family);
   font-size: 0.875rem;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1.375rem;
 }
 
@@ -395,47 +404,33 @@
   flex: 1 1 100%;
 }
 
-/* Below the two-column floor the card turns on its side: the image takes the
-   full width as the first band, the column follows it, and the card keeps the
-   window's height rather than the image's. */
+/* A window short of the card's full width: an example and its column stay two equal halves, the halves narrow with the
+   card, and the column's own copy may make the card taller than the square. The template popup, which shares this
+   shell, stacks here instead. */
 @media (max-width: 1024px) {
   .dialog[role='dialog'] {
-    width: min(680px, 100%);
     height: auto;
     max-height: calc(100vh - 32px);
     max-height: calc(100dvh - 32px);
   }
 
-  .layout {
+  .layout:not([data-art]) {
     display: flex;
     flex-direction: column;
     height: auto;
-    min-height: 0;
   }
 
+  /* Half the card's width, which is the window less the mask's 24px each side: square, and taller with the column. */
   .stage {
-    flex: none;
-    width: 100%;
-    min-height: 0;
-    max-height: 42vh;
-    max-height: 42dvh;
-    aspect-ratio: 16 / 10;
+    min-height: min(460px, calc(50vw - 24px));
   }
 
-  .detail {
+  .detail,
+  .layout[data-art='single'] .detail,
+  .layout[data-art='pair'] .detail {
     flex: 1 1 auto;
+    height: auto;
     min-height: 0;
-  }
-
-  /* Stacked, the example spans the card, so its close disc rides the example's
-     own upper-right corner, one inset from the top and from the right: the
-     same right edge as the action button below. Side by side, the control
-     stays in the title row where every other popup puts it. */
-  .dialog.media .close {
-    position: absolute;
-    top: var(--im-pad);
-    right: var(--im-pad);
-    z-index: 3;
   }
 }
 
@@ -449,6 +444,31 @@
     --im-block: 16px;
     width: calc(100% + 16px);
     margin-inline: -8px;
+  }
+
+  /* No room for two halves: the image takes the full width as the first band and the column follows it. */
+  .layout {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .stage {
+    flex: none;
+    width: 100%;
+    min-height: 0;
+    max-height: 42vh;
+    max-height: 42dvh;
+    aspect-ratio: 16 / 10;
+  }
+
+  /* Stacked, the example spans the card, so its close disc rides the example's own upper-right corner, one inset from
+     the top and from the right: the same right edge as the action button below. Side by side, the control stays in the
+     title row where every other popup puts it. */
+  .dialog.media .close {
+    position: absolute;
+    top: var(--im-pad);
+    right: var(--im-pad);
+    z-index: 3;
   }
 
   .artLabel {
