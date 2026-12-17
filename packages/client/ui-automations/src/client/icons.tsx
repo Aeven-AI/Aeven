@@ -3,6 +3,7 @@
 /** Glyph props: the tile's class sizes the icon. */
 interface GlyphProps { className?: string }
 
+/* jscpd:ignore-start -- the same glyph as ui-primitives' IconLucideSun, drawn here at the tiles' own stroke width */
 /** lucide `sun`: morning sun. */
 export const IconSun = ({ className }: GlyphProps) => (
   <svg aria-hidden="true" className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" xmlns="http://www.w3.org/2000/svg">
@@ -17,6 +18,7 @@ export const IconSun = ({ className }: GlyphProps) => (
     <path d="m19.07 4.93-1.41 1.41" />
   </svg>
 )
+/* jscpd:ignore-end */
 
 /** lucide `inbox`: inbox tray. */
 export const IconInbox = ({ className }: GlyphProps) => (

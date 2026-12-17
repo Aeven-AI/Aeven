@@ -9,11 +9,11 @@ Run `command -v aeven-new-app` first: its answer decides how the app is made. `$
 
 ## Phone apps
 
-When the person asks for a mobile app, an iPhone or Android app, or something made for a phone, such as a tracker they carry along, and not for a website, make a phone app: read `$SKILL/phone/phone-apps.md` and follow it. Where `aeven-new-app` exists, phone apps cannot be made: say so, and offer the two ways on, the phone app in Æven Desktop or a web app made for phone screens here. When it is unclear which they want, ask once with `ask_user_question`: a phone app, or a website that also works on phones.
+When the person asks for a mobile, iPhone or Android app, or something to carry on a phone such as a tracker, not a website, read `$SKILL/phone/phone-apps.md` and follow it. Where `aeven-new-app` exists, phone apps cannot be made: say so, and offer the phone app in Æven Desktop or a web app for phone screens here. When it is unclear, ask once with `ask_user_question`: a phone app, or a website that also works on phones.
 
 ## When `aeven-new-app` exists
 
-Your commands run in Æven's cloud, where every app starts from one shared React + Vite + TypeScript + Tailwind CSS template and builds in a fraction of a second.
+Your commands run in Æven's cloud, where every app starts from one shared React + Vite + TypeScript + Tailwind CSS template.
 
 1. Run `aeven-new-app <folder>` inside the conversation's folder. It copies the starting app; never copy, link or edit its `node_modules`. The other folders there are the person's other work: start from the template, and read, copy or change one of them only when the person names it.
    Before your first change, tell the person in one sentence what you are making it with: a React app on Vite, with TanStack Router for its pages.
@@ -24,17 +24,17 @@ Your commands run in Æven's cloud, where every app starts from one shared React
 6. After every change, run `aeven-build` in the app's folder and fix every error it prints before you reply. A good build prints only its `aeven-build: built dist/` line. When a build passes but the page misbehaves, `npm run check` lists type errors.
 7. Show the app by calling `sidebar_files` with action `open` and the path of its `index.html`: it runs beside the conversation, and the view reloads after each build.
 8. When the app needs photographs and the person has not said where they come from, ask them once, before you make any, with `ask_user_question`: stock photos or generated pictures. Use only what they chose: stock photos, such as Pexels photos from `images.pexels.com`, downloaded into `public/`, or `generate_image`, stopping after one failure.
-9. The app has no server of its own: keep data in the browser, such as `localStorage`, fetch it from public HTTPS APIs in the page, or give it a cloud database as described below.
+9. The app has no server of its own: keep data in the browser, such as `localStorage`, fetch it from public HTTPS APIs in the page, or give it the cloud database below.
 
 ## Otherwise
 
 Your commands run on the person's own computer. Make the app in a new folder of the session workspace; the folders already there are the person's other work, which you read, copy or change only when they name one. When that workspace holds another project's own code, such as a repository, make it in a new folder of the Aeven folder the runtime context names instead. Anywhere else on the computer, each file you read or write asks the person first.
 
-Create the app with `node "$SKILL/scripts/new-app.mjs" vite <folder>`: a React + TypeScript app on Vite, with its packages already installed. Add any other package it needs with `npm install`. Then show it by calling `sidebar_files` with action `open` and the path of its `index.html`: the Files view beside the conversation runs the project's own dev server, with live reload. Do not start the dev server yourself. The browser tools (`preview_*`) open web addresses, not this file.
+Create the app with `node "$SKILL/scripts/new-app.mjs" vite <folder>`: a React + TypeScript app on Vite, with its packages installed. Add others with `npm install`. Show it by calling `sidebar_files` with action `open` and the path of its `index.html`: the Files view runs the project's dev server, with live reload; never start it yourself. The browser tools (`preview_*`) open web addresses, not this file.
 
-Before you reply after changing the app, run its build (`npm run build`) and fix what it reports. Æven's web app and the person's other devices have no dev server for this project and show its last build.
+Before you reply after changing the app, run its build (`npm run build`) and fix what it reports: Æven's web app and the person's other devices show its last build.
 
-For a TanStack Start app, create it with `node "$SKILL/scripts/new-app.mjs" tanstack-start <folder>`. It has no `index.html`; open `<folder>/index.html` with `sidebar_files` all the same, because that path stands for the running app. A published app, Æven's web app and the person's other devices show static files, so its `vite.config.ts` sets `spa: { enabled: true, prerender: { outputPath: '/index.html' } }` in the `tanstackStart()` options, which makes the build write an `index.html`. Remove that setting only when the person asks for an app that renders on the server.
+For a TanStack Start app, create it with `node "$SKILL/scripts/new-app.mjs" tanstack-start <folder>`. It has no `index.html`; open `<folder>/index.html` with `sidebar_files` all the same: it stands for the running app. Keep `spa` in its `vite.config.ts`, which makes the build write the `index.html` that a published app, Æven's web app and the person's other devices show, unless the person asks for an app that renders on the server.
 
 ## Working for someone who does not code
 
