@@ -16,7 +16,6 @@ import { isRunningInExpoGo } from 'expo'
 import Constants from 'expo-constants'
 import * as Crypto from 'expo-crypto'
 import { fetch as streamingFetch } from 'expo/fetch'
-import * as Linking from 'expo-linking'
 import * as SecureStore from 'expo-secure-store'
 import * as WebBrowser from 'expo-web-browser'
 import { Platform } from 'react-native'
@@ -148,9 +147,10 @@ async function finish(pending: PendingSignIn, query: URLSearchParams): Promise<v
 /** The address Æven sends the person back to: the page in a browser, else the app. */
 function returnAddress(): string {
   if (Platform.OS === 'web') return `${location.origin}${location.pathname}`
-  // `Linking.createURL` answers the app's own scheme in Expo Go on Android, which Expo Go does not open.
+  // `Linking.createURL` would answer the app's own scheme in Expo Go on Android, which Expo Go does not open.
   if (isRunningInExpoGo()) return `exp://${Constants.expoConfig?.hostUri ?? ''}/--/`
-  return Linking.createURL('/')
+  // The app installed on a phone: Æven takes this scheme, the app's own id, for this app alone. `app.json` lists it.
+  return `aeven-${DB_KEY}:///`
 }
 
 /**

@@ -1,14 +1,14 @@
 /**
  * One device surface of the right sidebar, ported from t3code's DevicePanel.
  *
- * A pill shows the device list until a device is opened, then that device's
- * live screen. The Host records which session looks at which device, so a
- * device the model opens with `device_open` appears in an open pane of that
- * session. Closing the pill leaves the device running; the control row's
- * power button shuts it down.
+ * A pill shows the device list until a device is opened in it, then that
+ * device's live screen, so each open device has a pill of its own (tabs.ts).
+ * The Host records which session looks at which device, so a device the model
+ * opens with `device_open` appears in a pill of that session. Closing the pill
+ * leaves the device running; the control row's power button shuts it down.
  */
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   IconLucideChevronRight, IconLucideRefreshCw, IconLucideSettings2, IconLucideSmartphone, IconLucideX, Modal, Spinner, StateDot,
 } from '@aeven/client-ui-primitives'
@@ -22,18 +22,14 @@ import { DeviceTools } from './DeviceTools.tsx'
 import { deviceHubAccess } from './hub-access.ts'
 import { ChevronLeft, CirclePlay, Home, List, Power, RotateCcw, Square } from './icons.tsx'
 import type { DeviceClient } from './state.ts'
+import type { DeviceTabs } from './tabs.ts'
 import css from './DevicePane.module.css'
 
 /** What the plugin hands every device pane beyond the column's props. */
 export interface DevicePaneProps extends SidebarContentPaneProps {
   readonly t: DeviceTranslate
   readonly client: DeviceClient
-}
-
-/** A device's address within the state. */
-interface DeviceKey {
-  readonly hostId: string
-  readonly deviceId: string
+  readonly tabs: DeviceTabs
 }
 
 /** Stage width at which the tools drawer docks beside the screen instead of floating over it. */
@@ -65,49 +61,17 @@ function useMinWidth(ref: { readonly current: HTMLElement | null }, minWidth: nu
   return wide
 }
 
-const sameDevice = (a: DeviceKey, b: { readonly hostId: string; readonly id: string }): boolean =>
-  a.hostId === b.hostId && a.deviceId === b.id
-
-/** Key prefix for the device a pill shows; one record per pill. */
-const TARGET_PREFIX = 'avn.sidebar-device.target'
-
-function readTarget(sessionId: string, surfaceId: string): DeviceKey | undefined {
-  try {
-    const raw = localStorage.getItem(`${TARGET_PREFIX}.${sessionId}.${surfaceId}`)
-    const parsed: unknown = raw === null ? undefined : JSON.parse(raw)
-    if (typeof parsed !== 'object' || parsed === null) return undefined
-    const { hostId, deviceId } = parsed as Record<string, unknown>
-    return typeof hostId === 'string' && typeof deviceId === 'string' ? { hostId, deviceId } : undefined
-  } catch {
-    // Storage unavailable or the record unparsable: the pill opens on its list.
-    return undefined
-  }
-}
-
-function writeTarget(sessionId: string, surfaceId: string, target: DeviceKey | undefined): void {
-  try {
-    const key = `${TARGET_PREFIX}.${sessionId}.${surfaceId}`
-    if (target === undefined) localStorage.removeItem(key)
-    else localStorage.setItem(key, JSON.stringify(target))
-  } catch {
-    // Same unavailable storage as readTarget: the choice holds for this mount.
-  }
-}
-
 /**
  * Render one device surface.
  * @param props - the column's pane props plus the plugin's copy and device client.
  * @returns the pane.
  */
-export function DevicePane({ sessionId, surfaceId, active, setTab, closeSurface, t, client }: DevicePaneProps): ReactNode {
+export function DevicePane({ sessionId, surfaceId, active, setTab, closeSurface, t, client, tabs }: DevicePaneProps): ReactNode {
   const state = useSyncExternalStore(client.subscribe, client.getSnapshot)
   const failure = useSyncExternalStore(client.subscribe, client.getFailure)
   const loaded = state.revision >= 0
-  const [target, setTargetState] = useState<DeviceKey | undefined>(() => readTarget(sessionId, surfaceId))
-  const setTarget = useCallback((next: DeviceKey | undefined) => {
-    setTargetState(next)
-    writeTarget(sessionId, surfaceId, next)
-  }, [sessionId, surfaceId])
+  const target = useSyncExternalStore(tabs.subscribe, () => tabs.shown(sessionId, surfaceId))
+  useLayoutEffect(() => { tabs.join(sessionId, surfaceId) }, [sessionId, surfaceId, tabs])
   const [pending, setPending] = useState<DeviceSummary | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [handle, setHandle] = useState<DeviceStreamHandle | null>(null)
@@ -121,22 +85,20 @@ export function DevicePane({ sessionId, surfaceId, active, setTab, closeSurface,
   const disabled = state.status === 'disabled'
 
   const sessions = useMemo(() => state.sessions.filter(session => session.sessionId === sessionId), [state.sessions, sessionId])
-  const activeSession = target === undefined
+  const activeSession = target === undefined || target === null
     ? undefined
     : sessions.find(session => session.hostId === target.hostId && session.deviceId === target.deviceId)
+  // A device stopped outside Aeven leaves its pill on the list until it runs again.
   const activeDevice = activeSession === undefined
     ? undefined
-    : state.devices.find(device => sameDevice({ hostId: activeSession.hostId, deviceId: activeSession.deviceId }, device))
+    : state.devices.find(device => device.booted && device.hostId === activeSession.hostId && device.id === activeSession.deviceId)
 
-  // A device the model opens for this session takes over the pane.
-  const newest = sessions.reduce<(typeof sessions)[number] | undefined>(
-    (latest, session) => latest === undefined || session.openedAt > latest.openedAt ? session : latest, undefined)
-  const seen = useRef<string | undefined>(undefined)
+  // A pill restored after the Host restarted names a device no longer open here; it is on its list like any other.
+  const ended = target !== undefined && target !== null && activeSession === undefined
   useEffect(() => {
-    if (newest === undefined || newest.openedAt === seen.current) return
-    seen.current = newest.openedAt
-    if (pending === undefined) setTarget({ hostId: newest.hostId, deviceId: newest.deviceId })
-  }, [newest, pending, setTarget])
+    if (loaded && ended) tabs.show(sessionId, surfaceId, null)
+    // Read once, when the first state arrives: later endings reach the pills through the plugin's own subscription.
+  }, [loaded])
 
   // Opening the pane never grants permission to install or start helpers.
   useEffect(() => {
@@ -160,27 +122,34 @@ export function DevicePane({ sessionId, surfaceId, active, setTab, closeSurface,
 
   const select = async (device: DeviceSummary): Promise<void> => {
     setError(undefined)
+    // A device already open in another pill is shown there, and this pill's list has served its purpose.
+    const holder = tabs.holder(sessionId, { hostId: device.hostId, deviceId: device.id }, surfaceId)
+    if (holder !== undefined && sessions.some(session => session.hostId === device.hostId && session.deviceId === device.id)) {
+      tabs.reveal(sessionId, holder)
+      closeSurface()
+      return
+    }
     setPending(device)
-    const result = await client.open(sessionId as SessionId, { hostId: device.hostId, deviceId: device.id, platform: device.platform })
+    const request = { hostId: device.hostId, deviceId: device.id, platform: device.platform }
+    const answered = tabs.request(sessionId, surfaceId, { ...request, name: device.name })
+    const result = await client.open(sessionId as SessionId, request)
+    answered()
     setPending(undefined)
     if (!result.ok) setError(result.message)
-    else {
-      seen.current = result.value.openedAt
-      setTarget({ hostId: result.value.hostId, deviceId: result.value.deviceId })
-    }
+    else tabs.show(sessionId, surfaceId, { hostId: result.value.hostId, deviceId: result.value.deviceId })
   }
 
-  const closeActive = async (powerOff: boolean): Promise<void> => {
+  const powerOff = async (): Promise<void> => {
     if (activeSession === undefined) return
     setError(undefined)
     setToolsOpen(false)
     const result = await client.close(sessionId as SessionId, {
       hostId: activeSession.hostId,
       deviceId: activeSession.deviceId,
-      shutdown: powerOff,
+      shutdown: true,
     })
     if (!result.ok) setError(result.message)
-    else setTarget(undefined)
+    else tabs.show(sessionId, surfaceId, null)
   }
 
   if (loaded && (!state.onboardingCompleted || disabled)) {
@@ -220,8 +189,8 @@ export function DevicePane({ sessionId, surfaceId, active, setTab, closeSurface,
                 )
                 : <IconButton label={t('rotate')} disabled={handle?.inputConnected !== true} onClick={() => { handle?.rotate() }}><RotateCcw /></IconButton>}
               <IconButton label={t('tools')} pressed={toolsOpen} onClick={() => { setToolsOpen(open => !open) }}><IconLucideSettings2 /></IconButton>
-              <IconButton label={t('devices')} onClick={() => { void closeActive(false) }}><List /></IconButton>
-              <IconButton label={t('powerOff')} danger onClick={() => { void closeActive(true) }}><Power /></IconButton>
+              <IconButton label={t('devices')} onClick={() => { tabs.showList(sessionId) }}><List /></IconButton>
+              <IconButton label={t('powerOff')} danger onClick={() => { void powerOff() }}><Power /></IconButton>
             </>
           )
           : loaded && !hostBusy && pending === undefined && (

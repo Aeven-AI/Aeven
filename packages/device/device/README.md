@@ -24,7 +24,7 @@ This service owns which session is looking at which simulator or emulator, so th
 <a id="use-this-package"></a>
 ## Use this package
 
-Compose it in a host that should offer simulators and emulators, and add one host provider per machine that runs them. It reads the `device` settings namespace for its three consent switches and, when `webServer` and `connection` are present, mounts the hub proxy at `hubMount` so no browser talks to the hub directly. `Config` supplies `hubMount`, the request, boot, and screenshot deadlines, an optional `stateDir`, and the consent defaults; `registerHost` is how a provider such as `device-local` joins, and `agentTarget` is what points the model's agent-device launcher at one device.
+Compose it in a host that should offer simulators and emulators, and add one host provider per machine that runs them. It reads the `device` settings namespace for its three consent switches and, when `webServer` and `connection` are present, mounts the hub proxy at `hubMount` so no browser talks to the hub directly. `Config` supplies `hubMount`, the request, boot, and screenshot deadlines, the `simulatorCheckMs` interval at which an open simulator is checked, an optional `stateDir`, and the consent defaults; `registerHost` is how a provider such as `device-local` joins, and `agentTarget` is what points the model's agent-device launcher at one device.
 
 -----
 
@@ -56,6 +56,7 @@ These limits define what the service owns and what it leaves to a host.
 - **Consent gates the whole service** — with device support off, reads answer the disabled state and no hub starts; with model access off, a device the model opened cannot exist.
 - **A device outlives the session that opened it** — closing a session's device session detaches it, and only an explicit shutdown powers the device off.
 - **A failing host is state, not an exception** — discovery and start failures are reported inside the state with their reason, and `retryHost` is the only retry.
+- **A restarted simulator replaces the hub** — the hub keeps its connection to a simulator across a restart made outside Aeven, so the service compares the start times of open simulators and starts a fresh hub when one changed; the other open devices reconnect as well.
 - **Another account's sessions are withheld** — a caller receives the machine's devices but only its own device and booting sessions.
 
 <a id="dev-note"></a>

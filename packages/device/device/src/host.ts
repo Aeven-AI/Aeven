@@ -81,6 +81,8 @@ export interface DeviceHost {
   ensureAgentReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostAgentReady>
   /** The running host, without starting anything. */
   current(): DeviceHostReady | undefined
+  /** Stop the streaming hub only; the next {@link ensureReady} starts a fresh one. Devices keep running. */
+  stopHub(): Promise<void>
   /** Stop agent-device only; the hub keeps streaming. */
   stopAgent(): Promise<void>
   /** Stop every helper. Devices keep running: the user owns those. */

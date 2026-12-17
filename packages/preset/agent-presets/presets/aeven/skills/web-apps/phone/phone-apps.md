@@ -35,7 +35,7 @@ The simulator and emulator have no real camera, and Expo Go gets no push message
 
 Follow `$SKILL/database/backend.md` with these differences:
 
-1. `<folder>/.env` already holds lines that start with `EXPO_PUBLIC_`. Write the three lines `app_database` answers above them, and keep them: the app reads its values through them.
+1. `<folder>/.env` already holds lines that start with `EXPO_PUBLIC_`. Write the three lines `app_database` answers above them, and keep them: the app reads its values through them. Then write `"scheme": ["app", "aeven-<key>"]` in `app.json`, with the value of `VITE_AEVEN_DB_KEY` as `<key>`, so that a sign-in finds its way back to the app once it is installed on a phone.
 2. Copy `$SKILL/database/aeven-db.expo.ts` to `<folder>/src/lib/aeven-db.ts` instead of `aeven-db.ts`. Its packages are installed.
 3. People sign in with `signIn()`, which shows Æven's sign-in page over the app and answers who signed in, or null when they closed it. Build the app's own welcome screen with one button that calls it, such as "Continue with Æven". Sign-in by a mailed link (`sendSignInLink`) and confirming a row from a mail (`confirmFromLink`) are for web apps only.
 4. Call `finishSignIn()` once when the app starts, in `src/app/_layout.tsx`, and draw the first screen after it answers.

@@ -17,7 +17,7 @@ import type {} from '@aeven/client-ui-conversation/client'
 import type { Artifact, ArtifactCursor, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
 import type { ShareLinks } from '@aeven/client-ui-message-share/client'
 import { ArtifactDialog, type MarkdownSource } from './ArtifactDialog.tsx'
-import { groupByDate, withSession, type ArtifactGroup } from './groups.ts'
+import { bySession, groupByDate, withSession, type ArtifactGroup } from './groups.ts'
 import type { PictureOutcome } from './kept.ts'
 import { usePictureTurn } from './slots.ts'
 import type {} from './locales.ts'
@@ -310,7 +310,8 @@ export function ArtifactsPage({
     // Read through a call: a check before an await does not hold after it.
     const isCancelled = (): boolean => cancelled
     setFailed(false)
-    // With a list already on screen, the fresh read runs behind it and replaces it once complete.
+    // With a list already on screen, the fresh read runs behind it: each page replaces its own conversations there, so
+    // new work shows with the first page, and the complete list replaces it at the end.
     const refreshing = lastList.read() !== undefined
     if (!refreshing) setLoaded({ items: [], scanned: 0, total: 0, done: false })
     // A change notice is shown at once, and laid over the read in progress, which may have read that conversation
@@ -331,6 +332,17 @@ export function ArtifactsPage({
           return
         }
         items.push(...page.items)
+        if (refreshing && page.nextCursor !== null) {
+          const fresh = bySession(page.items)
+          setLoaded((value) => {
+            const before = bySession(value.items)
+            const differs = [...fresh].filter(([id, next]) => (
+              !changed.has(id) && JSON.stringify(next) !== JSON.stringify(before.get(id))
+            ))
+            if (differs.length === 0) return value
+            return { ...value, items: differs.reduce((all, [id, next]) => withSession(all, id, next), value.items) }
+          })
+        }
         // Older sessions may carry newly edited files, so merged pages stay ordered newest-first by artifact date.
         items.sort((a, b) => (b.edited ?? b.createdAt) - (a.edited ?? a.createdAt))
         const done = page.nextCursor === null

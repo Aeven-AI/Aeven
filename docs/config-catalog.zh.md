@@ -1335,6 +1335,8 @@ export interface Config extends DeviceConsent {
   bootTimeoutMs: number
   /** Screenshot deadline, in ms. */
   screenshotTimeoutMs: number
+  /** How often an open simulator is checked for having been restarted outside Aeven, in ms. */
+  simulatorCheckMs: number
   /** Where agent-device endpoint files and the launcher live. Omit for `<AVN_HOME>/runtime/device`. */
   stateDir?: string
 }

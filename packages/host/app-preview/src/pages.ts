@@ -214,6 +214,9 @@ export const READY_PART = `  const ready =() => { parent.postMessage({ [KEY]: 'r
   else ready();
 `
 
+/** The name of the frame a drawn phone's screen is, by which the page inside it and its sign-in helper know it. */
+export const PHONE_FRAME = 'aeven-phone'
+
 /** The statements that give a phone app the room its frame says the phone takes; they read `KEY`, the message channel. */
 export const PHONE_PART = `  // A phone app's frame draws an island and a home bar over the page and says how much room they take. A browser has
   // no way to set its safe-area environment values, so the element that react-native-safe-area-context measures them
@@ -246,7 +249,8 @@ export function pageScript(): string {
   try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(KEY + ':sent'); } catch (error) { /* Storage refused: the frame's name carried the count. */ }
   if (/^avn-preview-\\d$/.test(window.name)) window.name = '';
   if (location.hash.startsWith(${JSON.stringify(GRANT_FRAGMENT)})) history.replaceState(history.state, '', location.pathname + location.search);
-  if (parent === window) return;
+  // The screen of a phone the page drew itself is no frame of the app's.
+  if (parent === window || window.name === ${JSON.stringify(PHONE_FRAME)}) return;
   // The pane is narrower than most pages: a framed page shows no horizontal scrollbar. The zero-specificity rule
   // yields to any overflow the page sets on its body, and an adopted sheet passes a page's own style-src policy.
   const sheet = new CSSStyleSheet();

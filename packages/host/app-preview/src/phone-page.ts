@@ -1,13 +1,12 @@
 /**
- * The script a published or shared phone app's pages carry. On a computer it draws the app in the phone the preview
- * shows, over the switch between light and dark and the turn; on a phone the app runs alone. The published files are
- * static, so the page does this itself, and a share link's page, which frames the site, shows the same phone.
+ * The script a phone app's pages carry, published, shared, or opened from the preview in a browser. On a computer it
+ * draws the app in the phone the preview shows, over the switch between light and dark and the turn; on a phone the
+ * app runs alone. Published files are static, so the page does this itself, and a share link's page, which frames the
+ * site, shows the same phone.
  * @module
  */
-import { READY_PART, PHONE_PART, CHANNEL } from './pages.ts'
-
-/** The name of the frame the drawn phone's screen is, by which the page inside it and its sign-in helper know it. */
-export const PHONE_FRAME = 'aeven-phone'
+import { createHash } from 'node:crypto'
+import { READY_PART, PHONE_FRAME, PHONE_PART, CHANNEL } from './pages.ts'
 
 /** The windows that show the app alone: those the size of a phone, upright or turned. */
 const PHONE_SIZED = '(max-width: 640px), (max-height: 500px)'
@@ -74,8 +73,10 @@ const literal = (value: unknown): string => JSON.stringify(value).replace(/</g, 
  * The script. In the drawn phone's screen it runs the app and takes the phone's insets. In a window of its own the
  * size of a phone it does nothing. Elsewhere it draws the phone with the same address on its screen: the parser is still at the
  * script, so what follows, the app's own scripts included, is written off as the text of a hidden element.
+ * @param place - `online` for published files, which a share link's page frames and which draw the phone there too;
+ * `preview` for the preview site, whose frame is the app's own and has the phone around it already.
  */
-const SCRIPT = `(() => {
+const scriptFor = (place: PhonePlace): string => `(() => {
   const KEY = ${literal(CHANNEL)};
   const MARK = ${literal(PHONE_FRAME)};
   if (window.name === MARK && parent !== window) {
@@ -87,7 +88,7 @@ const SCRIPT = `(() => {
     }
 ${READY_PART}${PHONE_PART}    return;
   }
-  // A framed page may run this before its frame has a size, so it draws the phone, which its styles drop in a small frame.
+${place === 'preview' ? '  if (parent !== window) return;\n' : ''}  // A framed page may run this before its frame has a size, so it draws the phone, which its styles drop in a small frame.
   if (parent === window && matchMedia(${literal(PHONE_SIZED)}).matches) return;
   document.write('<style>' + ${literal(STYLE)} + '</style><body>' + ${literal(MARKUP)} + '<plaintext hidden>');
   const stage = document.querySelector('.ap-stage');
@@ -142,14 +143,23 @@ ${READY_PART}${PHONE_PART}    return;
   screen.src = address.href;
 })();`
 
+/** Where a page that draws its phone is served: see {@link scriptFor}. */
+export type PhonePlace = 'online' | 'preview'
+
+const SCRIPTS: Readonly<Record<PhonePlace, string>> = { online: scriptFor('online'), preview: scriptFor('preview') }
+
+/** Version of the preview's script, part of a served page's tag, so a browser drops a page with another one. */
+export const PHONE_PAGE_VERSION = createHash('sha256').update(SCRIPTS.preview).digest('base64url').slice(0, 8)
+
 /**
- * Add the phone to a built phone app's page as it goes online.
- * @param html - the built document.
+ * Add the phone to a phone app's page.
+ * @param html - the app's document.
+ * @param place - where the page is served.
  * @returns the document with the script at the end of its head, after its title and icon and before the app's own
  * scripts in its body; a document without a head end gets it first.
  */
-export function withPhonePage(html: string): string {
-  const element = `<script>${SCRIPT}</script>`
+export function withPhonePage(html: string, place: PhonePlace): string {
+  const element = `<script>${SCRIPTS[place]}</script>`
   const end = /<\/head\s*>/i.exec(html)
   return end === null ? element + html : html.slice(0, end.index) + element + html.slice(end.index)
 }

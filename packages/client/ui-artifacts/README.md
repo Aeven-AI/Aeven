@@ -51,7 +51,7 @@ A card tries picture addresses in order (`pictures.ts`). Every kind asks first f
 
 A Motion film is a `video`. One whose call stored a page is listed `pending`, with no copy: its card posts the Session and call to `/api/motion/film-video` once per page visit, and the Host's change notice replaces the card when the video is stored.
 
-The browser keeps one record per signed-in account in `localStorage` under `aeven.created.<userId>` (`local` without a sign-in): the last complete list and up to 4,000 picture outcomes (which address loaded and the card's colour), written at most once per 500 ms. A reloaded page paints kept cards from the browser cache and replaces them when the fresh read completes. A card whose picture had no source that loaded is kept as such: the next visit shows its paper card at once, with no spinner, and asks its sources once more behind it.
+The browser keeps one record per signed-in account in `localStorage` under `aeven.created.<userId>` (`local` without a sign-in): the last complete list and up to 4,000 picture outcomes (which address loaded and the card's colour), written at most once per 500 ms. A reloaded page paints kept cards from the browser cache; each page of the fresh read replaces its own conversations' cards, so new work shows with the first page, and the complete list replaces the rest. A card whose picture had no source that loaded is kept as such: the next visit shows its paper card at once, with no spinner, and asks its sources once more behind it.
 
 | File | Holds |
 |---|---|

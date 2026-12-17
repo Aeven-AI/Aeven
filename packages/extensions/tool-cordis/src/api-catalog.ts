@@ -8466,7 +8466,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DeviceHost',
-    declaration: 'export interface DeviceHost {\n    readonly id: DeviceHostId;\n    summary(): Promise<DeviceHostSummary>;\n    platformAvailability(platform: DevicePlatform): Promise<DevicePlatformAvailability>;\n    ensureReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostReady>;\n    ensureAgentReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostAgentReady>;\n    current(): DeviceHostReady | undefined;\n    stopAgent(): Promise<void>;\n    stop(): Promise<void>;\n}',
+    declaration: 'export interface DeviceHost {\n    readonly id: DeviceHostId;\n    summary(): Promise<DeviceHostSummary>;\n    platformAvailability(platform: DevicePlatform): Promise<DevicePlatformAvailability>;\n    ensureReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostReady>;\n    ensureAgentReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostAgentReady>;\n    current(): DeviceHostReady | undefined;\n    stopHub(): Promise<void>;\n    stopAgent(): Promise<void>;\n    stop(): Promise<void>;\n}',
   },
   {
     name: 'DeviceHostAgentReady',

@@ -78,7 +78,7 @@ import {
   CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, WORKER_PATH,
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
-import { withPhonePage } from './phone-page.ts'
+import { PHONE_PAGE_VERSION, withPhonePage } from './phone-page.ts'
 
 export { CHANNEL } from './pages.ts'
 export type { DevProject, DevServerLoan } from './dev-server.ts'
@@ -1232,7 +1232,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     'X-Content-Type-Options': 'nosniff',
     'X-Robots-Tag': 'noindex, nofollow',
     'Referrer-Policy': 'no-referrer',
-    ...config.frameAncestors.length === 0 ? {} : { 'Content-Security-Policy': `frame-ancestors ${config.frameAncestors.join(' ')}` },
+    ...config.frameAncestors.length === 0 ? {} : { 'Content-Security-Policy': `frame-ancestors 'self' ${config.frameAncestors.join(' ')}` },
   }
 
   const send = (res: ServerResponse, status: number, headers: Record<string, string>, body?: Uint8Array | string): void => {
@@ -1358,6 +1358,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     res.end()
   }
 
+  /** A page as the preview serves it; a phone app's draws its phone when a browser opens it outside the app. */
+  const previewPage = (html: string, phone: boolean): string => withPageScript(phone ? withPhonePage(html, 'preview') : html)
+
   /** Serve one workspace file of a site to a request that carries the site's credential. */
   const serveFile = async (
     req: IncomingMessage, res: ServerResponse, url: URL, record: SiteRecord, user: User | undefined, output?: string,
@@ -1391,10 +1394,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       // A folder this Host does not hold is served from the copy a device that holds it kept.
       const kept = located === undefined ? await keptFile(sessionId, record.folder, record.owner, requested) : undefined
+      const phone = output !== undefined && mime.lookup(path) === 'text/html'
+        && (await projectOf(record, controller.signal))?.kind === 'expo'
+      const pageTag = phone ? `:page:${PHONE_PAGE_VERSION}` : ':page'
       if (kept !== undefined && kept !== 'directory') {
         const type = mime.lookup(requested) || 'application/octet-stream'
         const isPage = type === 'text/html'
-        const etag = JSON.stringify(`${kept.tag}${isPage ? ':page' : ''}`)
+        const etag = JSON.stringify(`${kept.tag}${isPage ? pageTag : ''}`)
         const headers: Record<string, string> = {
           'Content-Type': mime.contentType(type) || type, 'Cache-Control': 'private, no-cache', ETag: etag,
         }
@@ -1415,7 +1421,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             plain(res, 404, 'not found')
             return
           }
-          const page = Buffer.from(withPageScript(bytes.toString('utf8')), 'utf8')
+          const page = Buffer.from(previewPage(bytes.toString('utf8'), phone), 'utf8')
           send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
         } else {
           await sendFile(req, res, headers, kept.path, kept.size)
@@ -1442,7 +1448,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return
       }
       // The page script is part of a served page, so a page's tag differs from its file's.
-      const etag = JSON.stringify(`${String(info.version)}:${String(info.size ?? '')}${isPage ? ':page' : ''}`)
+      const etag = JSON.stringify(`${String(info.version)}:${String(info.size ?? '')}${isPage ? pageTag : ''}`)
       // A build's content-named file is kept by the browser, so a page loaded again does not wait for it.
       const named = output !== undefined && path === requested && HASHED_ASSET.test(inside ?? '')
       const headers: Record<string, string> = {
@@ -1460,7 +1466,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       const bytes = await ctx.fs.readBytes(target, controller.signal, config.maxFileBytes)
       if (isPage) {
-        const page = Buffer.from(withPageScript(Buffer.from(bytes).toString('utf8')), 'utf8')
+        const page = Buffer.from(previewPage(Buffer.from(bytes).toString('utf8'), phone), 'utf8')
         send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
         return
       }
@@ -1701,7 +1707,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
         const project = projects.get(record.id)
         const runs = project !== undefined && !uninstalled.has(record.id)
-        if (runs && await devServers.forward(record.id, project, req, res, withPageScript, ownHeaders)) return
+        const page = (html: string): string => previewPage(html, project?.kind === 'expo')
+        if (runs && await devServers.forward(record.id, project, req, res, page, ownHeaders)) return
       }
       if (!reads) {
         plain(res, 405, 'method not allowed')
@@ -2227,7 +2234,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           bytes += content.byteLength
           if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
           await writeFile(join(into, entry.name), phone && entry.name.endsWith('.html')
-            ? withPhonePage(Buffer.from(content).toString('utf8'))
+            ? withPhonePage(Buffer.from(content).toString('utf8'), 'online')
             : content)
         }
       }
@@ -3034,7 +3041,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const phoneBuild = async (files: readonly ListedFile[], signal: AbortSignal): Promise<PublishSource> => ({
     kept: await Promise.all(files.map(async (file) => {
       if (!file.path.endsWith('.html')) return file
-      const bytes = Buffer.from(withPhonePage(Buffer.from(await file.read(signal)).toString('utf8')))
+      const bytes = Buffer.from(withPhonePage(Buffer.from(await file.read(signal)).toString('utf8'), 'online'))
       return { path: file.path, hash: createHash('sha256').update(bytes).digest('hex'), size: bytes.byteLength, read: () => Promise.resolve(bytes) }
     })),
   })
