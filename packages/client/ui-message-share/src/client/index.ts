@@ -9,7 +9,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@aeven/api-remotes/client'
-import type { MessageSharePreview, MessageShareResult } from '@aeven/host-message-share/types'
+import type { MessageShareLink, MessageSharePreview, MessageShareResult } from '@aeven/host-message-share/types'
 // Type-only: pulls the generated Remote API and ctx.remote merge through the Client assembly boundary.
 import type {} from '@aeven/api-remotes/client'
 // Type-only: pulls the ui-conversation SlotMap merge (the assistant-actions entry).
@@ -28,6 +28,7 @@ import { IncludePromptRow, type IncludePromptRowInjected } from './IncludePrompt
 import { IncludePromptPolicy, MESSAGE_SHARE_SETTINGS_NAMESPACE, type MessageShareSettings } from './include-prompt.ts'
 import type { MessageShareInjected, ShareOutcome } from './slots.ts'
 import { DrawnCards } from './drawn-cards.ts'
+import { ownerTitled } from './link-title.ts'
 import { en, es, zh } from './locales.ts'
 
 export type { MessageShareActionProps, MessageShareInjected, ShareOutcome } from './slots.ts'
@@ -47,8 +48,8 @@ const NS = 'share'
 /** Preview cards kept for reopening the share dialog: each is a 1200×800 PNG of a few hundred kilobytes. */
 const DRAWN_CARDS_KEPT = 16
 
-/** Required services: the slot registry, the Remote namespace, the copy, and the account's settings. */
-export const inject = ['slots', 'remote', 'remote.messageShare', 'locale', 'settingsScope']
+/** Required services: the slot registry, the Remote namespace, the copy, the account's settings, and its conversations. */
+export const inject = ['slots', 'remote', 'remote.messageShare', 'locale', 'settingsScope', 'sessions']
 
 /**
  * Fold the carrier result and the Host's business result into one outcome;
@@ -83,7 +84,12 @@ export function apply(ctx: ClientContext): void {
     }),
   }, IncludePromptRow))
 
-  const list: MessageShareInjected['list'] = async cursor => outcome(await ctx.remote.messageShare.list(cursor === undefined ? {} : { cursor }))
+  const titled = (link: MessageShareLink): MessageShareLink =>
+    ownerTitled(link, ctx.sessions.list.getSnapshot().byId[link.sessionId]?.title)
+  const list: MessageShareInjected['list'] = async (cursor) => {
+    const page = outcome(await ctx.remote.messageShare.list(cursor === undefined ? {} : { cursor }))
+    return page.ok ? { ok: true, value: { ...page.value, items: page.value.items.map(titled) } } : page
+  }
   const remove: MessageShareInjected['remove'] = async shareId => outcome(await ctx.remote.messageShare.delete({ shareId }))
   const removeAll: MessageShareInjected['removeAll'] = async () => outcome(await ctx.remote.messageShare.deleteAll())
   const drawnCards = new DrawnCards(DRAWN_CARDS_KEPT)

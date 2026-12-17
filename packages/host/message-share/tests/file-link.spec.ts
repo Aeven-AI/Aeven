@@ -71,7 +71,7 @@ async function api(): Promise<{
  */
 async function mount(
   files: Record<string, string>, apiUrl: string, maxFileBytes = 1024, maxLookupFiles = 500,
-  apps?: { shareSite: (...args: unknown[]) => Promise<unknown> },
+  apps?: { shareSite: (...args: unknown[]) => Promise<unknown>; keptPage?: (...args: unknown[]) => Promise<unknown> },
   stored: { events: unknown[]; copies: Record<string, string> } = { events: [], copies: {} },
 ) {
   const ctx = new Context()
@@ -90,6 +90,7 @@ async function mount(
   ctx.provide('identityUsers', { actingUser: () => ({ id: 'owner' }), mayReach: () => true, historyStart: () => 0 } as never)
   ctx.provide('workspaceFiles', {
     locateFile: async (_sessionId: string, path: string) => {
+      if (path.startsWith('/outside/')) throw new Error('refused')
       const text = files[relative(path)]
       return text === undefined ? undefined : { target: relative(path), info: { type: 'file', size: Buffer.byteLength(text) } }
     },
@@ -187,5 +188,40 @@ describe('file links', () => {
     expect(server.uploads).toHaveLength(2)
     expect(server.uploads[1]?.query.has('site')).toBe(false)
     expect(shareSite).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares a page only another device holds from the copy that device kept, and finds its link again', async () => {
+    const server = await api()
+    const page = '/outside/water/index.html'
+    const shareSite = vi.fn(async () => ({ url: 'https://swater.aeven.app/' }))
+    const keptPage = vi.fn(async (...args: unknown[]) => (args[1] === page
+      ? { size: 5, read: async () => new TextEncoder().encode('<p>wa') }
+      : undefined))
+    const service = await mount({}, server.url, 1024, 500, { shareSite, keptPage })
+    const sessionId = SessionId('chat')
+
+    const shared = await service.createFile({ sessionId, path: page })
+    expect(shared).toMatchObject({ ok: true, value: { file: { name: 'index.html', mediaType: 'text/html', size: 5 } } })
+    expect(server.uploads[0]).toMatchObject({ type: 'text/html', body: '<p>wa' })
+    expect(server.uploads[0]?.query.get('site')).toBe('https://swater.aeven.app/')
+    expect(keptPage).toHaveBeenCalledWith(sessionId, page, 'owner', expect.any(AbortSignal))
+
+    const found = await service.fileLinks({ files: [{ sessionId, path: page }, { sessionId, path: '/outside/gone.html' }] })
+    expect(found).toMatchObject({ ok: true, value: { links: [{ path: page, link: { url: 'https://aeven.test/s/abcdefghijklmnopqrstuv' } }] } })
+    expect(server.lookups).toEqual([[{ sessionId: 'chat', key: server.uploads[0]?.query.get('key') }]])
+    await expect(service.createFile({ sessionId, path: '/outside/gone.html' })).resolves.toEqual({ ok: false, error: { code: 'target-not-found' } })
+  })
+
+  it('refuses a kept page past maxFileBytes, and one whose bytes have yet to arrive, without calling the API', async () => {
+    const server = await api()
+    const keptPage = async (...args: unknown[]) => ({
+      size: args[1] === '/outside/big.html' ? 2000 : 5, read: async () => { throw new Error('yet to arrive') },
+    })
+    const service = await mount({}, server.url, 1024, 500, { shareSite: async () => ({ url: 'https://s.aeven.app/' }), keptPage })
+    const sessionId = SessionId('chat')
+
+    await expect(service.createFile({ sessionId, path: '/outside/big.html' })).resolves.toEqual({ ok: false, error: { code: 'too-large' } })
+    await expect(service.createFile({ sessionId, path: '/outside/late.html' })).resolves.toEqual({ ok: false, error: { code: 'unavailable' } })
+    expect(server.uploads).toEqual([])
   })
 })

@@ -11,7 +11,7 @@
  */
 
 import type {} from '@aeven/api-workspace-files'
-import type {} from '@aeven/host-app-preview'
+import type { KeptPage } from '@aeven/host-app-preview'
 import type {} from '@aeven/host-artifact-previews'
 import type { AttachmentId } from '@aeven/attachment'
 import { brandString } from '@aeven/brand'
@@ -123,6 +123,11 @@ const MessageShareSettingsSchema: s<MessageShareSettings> = s.object({
 /** Key of a workspace file's link: the same file shares under the same link again. */
 function fileKey(workspacePath: string): string {
   return `file:${createHash('sha256').update(workspacePath).digest('hex').slice(0, 40)}`
+}
+
+/** Whether a path names a web page, whose link shows the page's app running. */
+function isPage(path: string): boolean {
+  return /\.html?$/i.test(path)
 }
 
 /** Build a frozen refusal. */
@@ -284,7 +289,7 @@ export class MessageShareService extends TypertRemoteService {
   async createFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageShareLink>> {
     const owner = this.owner()
     if (owner === undefined) return rejected('signed-out')
-    const file = await this.readFile(request, true)
+    const file = await this.readFile(request, owner, true)
     if ('ok' in file) return file
     const site = await this.siteOf(request, owner)
     if (site !== undefined && 'ok' in site) return site
@@ -302,7 +307,7 @@ export class MessageShareService extends TypertRemoteService {
   async previewFile(request: MessageShareFileRequest): Promise<MessageShareResult<MessageSharePreview>> {
     const owner = this.owner()
     if (owner === undefined) return rejected('signed-out')
-    const file = await this.readFile(request, false)
+    const file = await this.readFile(request, owner, false)
     if ('ok' in file) return file
     const picture = await this.pictureOf(request, file.copied === true)
     const target = { sessionId: request.sessionId, key: file.key, name: file.name }
@@ -332,8 +337,10 @@ export class MessageShareService extends TypertRemoteService {
       try {
         return [{ file, key: fileKey(await files.workspacePath(file.sessionId, file.path, signal) ?? file.path) }, ...copy]
       } catch {
-        // An absent or foreign Session, or a refused path, has no workspace key; the lookup still asks for its copy.
-        return copy
+        // An absent or foreign Session, or a refused path, has no workspace key. A page only another device holds is
+        // keyed as readFile keys it; for anything else the lookup still asks for its stored copy.
+        const page = await this.keptPage(file, owner, signal).catch(() => undefined)
+        return page === undefined ? copy : [{ file, key: fileKey(file.path) }, ...copy]
       }
     }))).flat()
     return await this.settle(async () => {
@@ -410,32 +417,45 @@ export class MessageShareService extends TypertRemoteService {
   /**
    * Find one file of a Session's workspace as the acting user, and read it when asked.
    * @param request - Session and path of the file.
+   * @param owner - the signed-in account.
    * @param read - whether to read its bytes; a preview needs only its name and key.
    * @returns the file, or the refusal when the workspace route is absent, the path holds no file, or it is too large.
    */
-  private async readFile(request: MessageShareFileRequest, read: boolean): Promise<SharedFile | MessageShareRejected> {
+  private async readFile(request: MessageShareFileRequest, owner: string, read: boolean): Promise<SharedFile | MessageShareRejected> {
     const files = this.ctx.get('workspaceFiles')
     const fs = this.ctx.get('fs')
     if (files === undefined || fs === undefined) return rejected('unavailable')
     const signal = AbortSignal.timeout(this.config.timeoutMs)
     let located: Awaited<ReturnType<typeof files.locateFile>>
     let keyed: string | undefined
+    let absent: MessageShareFailureCode = 'target-not-found'
     try {
       located = await files.locateFile(request.sessionId, request.path, signal, false)
       keyed = await files.workspacePath(request.sessionId, request.path, signal)
     } catch (error) {
       const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined
-      if (code === 'session/not-found') return rejected('session-not-found')
+      if (code === 'session/not-found') absent = 'session-not-found'
       located = undefined
     }
     const name = request.path.split('/').filter(part => part !== '').pop() ?? request.path
     const lookup = mime.lookup(name)
+    const mediaType = lookup === false ? 'application/octet-stream' : lookup
     if (located?.info.type !== 'file') {
-      if (request.copy === undefined) return rejected('target-not-found')
+      // A page of a folder only another device holds shares from the copy that device kept, as its preview opens here.
+      const page = located === undefined ? await this.keptPage(request, owner, signal) : undefined
+      if (page !== undefined) {
+        if (page.size > this.config.maxFileBytes) return rejected('too-large')
+        const key = fileKey(keyed ?? request.path)
+        if (!read) return { key, name, mediaType, bytes: new Uint8Array() }
+        // The copy's list can arrive before its bytes; the caller shares the page again once they have.
+        const bytes = await page.read().catch(() => undefined)
+        return bytes === undefined ? rejected('unavailable') : { key, name, mediaType, bytes }
+      }
+      if (request.copy === undefined || absent === 'session-not-found') return rejected(absent)
       const copied = await this.readCopy(request.sessionId, request.copy, read, signal)
       if (copied === 'not-found' || copied === 'too-large') return rejected(copied === 'not-found' ? 'target-not-found' : 'too-large')
       // A stored copy never changes, so its content address keys the link wherever the Session named the file.
-      return { key: fileKey(`copy:${request.copy}`), name, mediaType: lookup === false ? 'application/octet-stream' : lookup, bytes: copied, copied: true }
+      return { key: fileKey(`copy:${request.copy}`), name, mediaType, bytes: copied, copied: true }
     }
     if ((located.info.size ?? 0) > this.config.maxFileBytes) return rejected('too-large')
     let bytes: Uint8Array = new Uint8Array()
@@ -449,9 +469,20 @@ export class MessageShareService extends TypertRemoteService {
       // The workspace names a file one way however the caller spelled its path, so sharing it again refreshes one link.
       key: fileKey(keyed ?? request.path),
       name,
-      mediaType: lookup === false ? 'application/octet-stream' : lookup,
+      mediaType,
       bytes,
     }
+  }
+
+  /**
+   * Find a web page in the copy another device of the account kept of its folder, where `appProjects` reads such copies.
+   * @param request - Session and path of the page.
+   * @param owner - the signed-in account.
+   * @param signal - aborts the lookup.
+   * @returns the page, or undefined for a file of another kind or one no copy the account may read holds.
+   */
+  private async keptPage(request: MessageShareFileRequest, owner: string, signal: AbortSignal): Promise<KeptPage | undefined> {
+    return isPage(request.path) ? await this.ctx.get('appProjects')?.keptPage(request.sessionId, request.path, owner, signal) : undefined
   }
 
   /**
@@ -492,7 +523,7 @@ export class MessageShareService extends TypertRemoteService {
     request: MessageShareFileRequest, owner: string,
   ): Promise<{ readonly site: string } | MessageShareRejected | undefined> {
     const apps = this.ctx.get('appProjects')
-    if (apps === undefined || !/\.html?$/i.test(request.path)) return undefined
+    if (apps === undefined || !isPage(request.path)) return undefined
     const online = await apps.shareSite(request.sessionId, request.path, owner, AbortSignal.timeout(this.config.siteTimeoutMs))
     if ('url' in online) return { site: online.url }
     switch (online.refused) {

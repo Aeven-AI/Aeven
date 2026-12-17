@@ -2,7 +2,8 @@
 /**
  * The share dialog opens on what was already shared: it shows the existing link and the card stored for it without
  * drawing a new one, and its delete disc removes the link. Something not yet shared draws its card and shows no link;
- * a card drawn earlier in the page shows at once while it is drawn again.
+ * a card drawn earlier in the page shows at once while it is drawn again. The link manager shows each link's card,
+ * title, whether a chat or something created is shared, and its date.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -11,6 +12,8 @@ import type { MessageId } from '@aeven/api-remotes/client'
 import type { SessionId } from '@aeven/session/types'
 import type { MessageSharePreview } from '@aeven/host-message-share/types'
 import { DrawnCards } from '../src/client/drawn-cards.ts'
+import { ownerTitled } from '../src/client/link-title.ts'
+import { ManageLinksDialog } from '../src/client/ManageLinksDialog.tsx'
 import { ShareDialog } from '../src/client/ShareDialog.tsx'
 import { en } from '../src/client/locales.ts'
 
@@ -110,6 +113,43 @@ describe('the share dialog', () => {
 
     await waitFor(() => { expect(verbs.preview).toHaveBeenCalled() })
     expect(screen.getByAltText(en['dialog.preview']).getAttribute('src')).toBe('data:image/png;base64,ZWFybGllcg==')
+  })
+})
+
+describe('the link manager', () => {
+  it('shows every link with its card, its title, and what it shares', async () => {
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
+    const file: MessageShareLink = {
+      ...link, shareId: 'file-link' as MessageShareId, url: 'https://aeven.test/s/file-link', card: 'https://aeven.test/s/file-link/og-v1.png',
+      kind: 'file', title: 'Water World',
+    }
+    const { card: _, ...bare } = { ...link, shareId: 'old-link' as MessageShareId, url: 'https://aeven.test/s/old-link', title: 'Older' }
+    render(
+      <ManageLinksDialog
+        open
+        list={async () => ({ ok: true, value: { items: [link, file, bare], nextCursor: null } })}
+        remove={vi.fn()}
+        removeAll={vi.fn()}
+        onClose={() => {}}
+        t={t}
+      />,
+    )
+
+    await screen.findByText('Water World')
+    const row = (url: string) => document.querySelector(`a[href="${url}"]`)
+    expect(row(link.url)?.querySelector('img')?.getAttribute('src')).toBe(link.card)
+    expect(row(link.url)?.textContent).toMatch(/^The planChat · ./u)
+    expect(row(file.url)?.querySelector('img')?.getAttribute('src')).toBe(file.card)
+    expect(row(file.url)?.textContent).toMatch(/^Water WorldCreated · ./u)
+    expect(row(bare.url)?.querySelector('img')).toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('names a shared response after its conversation, and a shared file as the link is stored', () => {
+    expect(ownerTitled(link, 'Trip to Lisbon').title).toBe('Trip to Lisbon')
+    expect(ownerTitled(link, undefined)).toBe(link)
+    const file: MessageShareLink = { ...link, kind: 'file', title: 'cv.docx' }
+    expect(ownerTitled(file, 'Trip to Lisbon')).toBe(file)
   })
 })
 

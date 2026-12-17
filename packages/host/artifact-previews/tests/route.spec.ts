@@ -97,6 +97,9 @@ describe('preview route', () => {
     expect(idOf(elsewhere)).toBe(id)
     expect(elsewhere.headers.get('cache-control')).toBe('private, no-cache')
     expect(await host.thumbs.known(SESSION as never, path)).toBe(id)
+    // A share link's card takes the picture through the service, which answers the same one.
+    expect(await host.thumbs.picture(SESSION as never, path, host.locate as never)).toEqual(new Uint8Array(await elsewhere.arrayBuffer()))
+    expect(await host.thumbs.picture(SESSION as never, join(path, '..', 'other.png'), host.locate as never)).toBeUndefined()
     expect((await host.ask(join(path, '..', 'other.png'))).status).toBe(204)
     expect(await host.thumbs.known(SESSION as never, join(path, '..', 'other.png'))).toBeUndefined()
   })

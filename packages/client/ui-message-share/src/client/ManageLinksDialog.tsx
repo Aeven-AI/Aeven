@@ -1,6 +1,7 @@
 /**
  * The link manager: every link the signed-in account created, newest
- * first, loaded a page at a time as the list scrolls, each deletable on its
+ * first, each with its card as a round picture, its title, what it shares, and
+ * its date; loaded a page at a time as the list scrolls, each deletable on its
  * own, and a confirmed action that deletes them all.
  * @module @aeven/client-ui-message-share/client/ManageLinksDialog
  */
@@ -162,8 +163,15 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
           {items.map(item => (
             <div key={item.shareId} className={css.row} data-removing={removing.has(item.shareId) || undefined}>
               <a className={css.rowMain} href={item.url} target="_blank" rel="noopener noreferrer">
-                <span className={css.rowTitle}>{item.title}</span>
-                <span className={css.rowDate}>{formatDate(item.updatedAt)}</span>
+                <span className={css.rowPicture}>
+                  {item.card !== undefined && (
+                    <img src={item.card} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true }} />
+                  )}
+                </span>
+                <span className={css.rowText}>
+                  <span className={css.rowTitle}>{item.title}</span>
+                  <span className={css.rowDate}>{t(`manage.kind.${item.kind}`)} · {formatDate(item.updatedAt)}</span>
+                </span>
               </a>
               <span className={css.rowActions}>
                 <Tooltip label={t('manage.open')} side="bottom">

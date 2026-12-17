@@ -78,13 +78,14 @@ export interface ArtifactThumbs {
     edited?: number,
   ): Promise<string | undefined>
   /**
-   * The picture of a file on this device, drawn now when no picture is stored for its version. The picture is the
-   * card's: `width` by `height` WebP, or a page's or text's screenshot of that size.
+   * The picture of a file, drawn now when the file is on this device and no picture is stored for its version; for
+   * one not here, the picture another device of the account last stored for it. The picture is the card's: `width` by
+   * `height` WebP, or a page's or text's screenshot of that size. The caller checks that the reader may reach the Session.
    * @param sessionId - the Session that made the file.
    * @param path - the file's path as the Session or its workspace names it.
    * @param locate - finds a path of that Session on this device.
-   * @returns the WebP bytes, or undefined for a file of a kind no renderer draws, one not here, one larger than
-   * `maxSourceBytes`, or one whose drawing gave no picture or failed.
+   * @returns the WebP bytes, or undefined for a file of a kind no renderer draws, one neither here nor drawn by
+   * another device, one larger than `maxSourceBytes`, or one whose drawing gave no picture or failed.
    */
   picture(
     sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>,
@@ -912,7 +913,8 @@ export function apply(ctx: Context, config: Config): void {
     },
     picture: async (sessionId, path, locate) => {
       const subject = await subjectOf(sessionId, path, locate)
-      if (subject === undefined) return undefined
+      // A file not on this device has the picture another device drew of it, as its card shows.
+      if (subject === undefined) return (await knownPicture(await scopeForSession(sessionId), sessionId, path))?.image
       const bounded = !(subject.kind === 'page' && await onDisk(subject.target))
       if (bounded && subject.info.size !== undefined && subject.info.size > config.maxSourceBytes) return undefined
       const owner = await scopeForSession(sessionId)
