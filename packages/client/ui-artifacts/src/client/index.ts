@@ -13,12 +13,12 @@ import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/api-session-controller/client'
 import type {} from '@aeven/api-remotes/client'
-import type { Artifact } from '@aeven/host-artifacts/types'
+import type { Artifact, ArtifactCursor } from '@aeven/host-artifacts/types'
 import type { ClientRemote } from '@aeven/api-remotes/client'
 import type {} from '@aeven/api-workspace-files/remote'
 import { resolveWorkspacePath } from '@aeven/util-workspace-path'
 import { hostFetch, videoPlayerLabels } from '@aeven/client-ui-primitives'
-import { ArtifactsPage, resetQuickSearch, type ArtifactsPageInjected, type Pill } from './ArtifactsPage.tsx'
+import { ArtifactsPage, resetQuickSearch, shareRequest, type ArtifactsPageInjected, type Pill } from './ArtifactsPage.tsx'
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
 import { readKept, shortKey, writeKeptSoon } from './kept.ts'
@@ -388,6 +388,24 @@ export function apply(ctx: Context): void {
       })
     },
   }
+  // The link manager shows a shared file as its card here does. A browser that holds no list yet reads it.
+  const everyArtifact = async (): Promise<readonly Artifact[]> => {
+    if (kept !== undefined) return kept
+    const items: Artifact[] = []
+    let cursor: ArtifactCursor | undefined
+    do {
+      const result = await page.list(cursor)
+      if (result === null) break
+      items.push(...result.items)
+      cursor = result.nextCursor ?? undefined
+    } while (cursor !== undefined)
+    return items
+  }
+  ctx.inject(['shareLinks'], (scoped: Context) => {
+    scoped.effect(() => scoped.shareLinks.registerPictures(async sessionIds => (await everyArtifact())
+      .filter(artifact => sessionIds.has(artifact.sessionId))
+      .map(artifact => ({ file: shareRequest(artifact), urls: previewUrls(artifact) }))), 'ui-artifacts: shared file thumbnails')
+  })
   // The sidebar row always leads to the plain page: it clears a search, even when the page is already open.
   const row: ArtifactsRowInjected = {
     href: ARTIFACTS_PATH,

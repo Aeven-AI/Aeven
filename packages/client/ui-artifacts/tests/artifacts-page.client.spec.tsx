@@ -154,7 +154,7 @@ describe('shared files', () => {
       },
     }))
     const FileShareDialog = ({ onClose }: { onClose: () => void }) => <button type="button" onClick={onClose}>Done sharing</button>
-    return { fileLinks, FileShareDialog }
+    return { fileLinks, FileShareDialog, prepare: vi.fn(async () => {}) }
   }
   const badge = (name: string) => within(screen.getByRole('link', { name: `Open ${name}` })).queryByRole('button', { name: 'View' })
 

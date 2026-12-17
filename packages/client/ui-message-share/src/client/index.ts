@@ -9,7 +9,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { RemoteResult } from '@aeven/api-remotes/client'
-import type { MessageShareLink, MessageSharePreview, MessageShareResult } from '@aeven/host-message-share/types'
+import type { MessageShareFileRequest, MessageShareId, MessageShareLink, MessageSharePreview, MessageShareResult } from '@aeven/host-message-share/types'
 // Type-only: pulls the generated Remote API and ctx.remote merge through the Client assembly boundary.
 import type {} from '@aeven/api-remotes/client'
 // Type-only: pulls the ui-conversation SlotMap merge (the assistant-actions entry).
@@ -23,16 +23,18 @@ import type {} from '@aeven/client-ui-session/client'
 // Type-only: pulls the ctx.settingsScope Context merge and the settings.general.item slot.
 import type {} from '@aeven/client-ui-settings/client'
 import { ShareAction } from './ShareAction.tsx'
-import { fileShareDialog, type ShareLinks } from './FileShare.tsx'
+import { fileShareDialog, type FilePictures, type ShareLinks } from './FileShare.tsx'
 import { IncludePromptRow, type IncludePromptRowInjected } from './IncludePromptRow.tsx'
 import { IncludePromptPolicy, MESSAGE_SHARE_SETTINGS_NAMESPACE, type MessageShareSettings } from './include-prompt.ts'
 import type { MessageShareInjected, ShareOutcome } from './slots.ts'
 import { DrawnCards } from './drawn-cards.ts'
+import { KnownLinks } from './known-links.ts'
 import { ownerTitled } from './link-title.ts'
 import { en, es, zh } from './locales.ts'
 
 export type { MessageShareActionProps, MessageShareInjected, ShareOutcome } from './slots.ts'
-export type { FileShareDialogProps, ShareLinks } from './FileShare.tsx'
+export type { FilePictures, FileShareDialogProps, PicturedFile, ShareLinks } from './FileShare.tsx'
+export type { MessageShareFileRequest } from '@aeven/host-message-share/types'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -90,8 +92,16 @@ export function apply(ctx: ClientContext): void {
     const page = outcome(await ctx.remote.messageShare.list(cursor === undefined ? {} : { cursor }))
     return page.ok ? { ok: true, value: { ...page.value, items: page.value.items.map(titled) } } : page
   }
-  const remove: MessageShareInjected['remove'] = async shareId => outcome(await ctx.remote.messageShare.delete({ shareId }))
-  const removeAll: MessageShareInjected['removeAll'] = async () => outcome(await ctx.remote.messageShare.deleteAll())
+  const knownLinks = new KnownLinks()
+  const known = <L extends MessageShareLink | null>(key: string, link: ShareOutcome<L>): ShareOutcome<L> => {
+    if (link.ok) knownLinks.keep(key, link.value)
+    return link
+  }
+  const remove: MessageShareInjected['remove'] = async (shareId) => {
+    const removed = outcome(await ctx.remote.messageShare.delete({ shareId }))
+    if (removed.ok) knownLinks.removed(shareId)
+    return removed
+  }
   const drawnCards = new DrawnCards(DRAWN_CARDS_KEPT)
   const kept = (key: string, card: ShareOutcome<MessageSharePreview>): ShareOutcome<MessageSharePreview> => {
     if (card.ok) drawnCards.keep(key, card.value)
@@ -99,24 +109,89 @@ export function apply(ctx: ClientContext): void {
   }
   const fileKey = (sessionId: string, path: string, copy: string | undefined): string => JSON.stringify(['file', sessionId, path, copy ?? null])
   const messageKey = (sessionId: string, messageId: string): string => JSON.stringify(['message', sessionId, messageId])
+  // Which file each link shares, by `fileKey` without its copy: a listed link names its file only by a hash.
+  const linkedFiles = new Map<MessageShareId, string>()
+  const linked = (file: MessageShareFileRequest, link: ShareOutcome<MessageShareLink>): ShareOutcome<MessageShareLink> => {
+    if (link.ok) linkedFiles.set(link.value.shareId, fileKey(file.sessionId, file.path, undefined))
+    return link
+  }
+  const fileLinks: ShareLinks['fileLinks'] = async (files) => {
+    const found = outcome(await ctx.remote.messageShare.fileLinks({ files }))
+    if (found.ok) {
+      const links = new Map(found.value.links.map(({ sessionId, path, link }) => [fileKey(sessionId, path, undefined), link]))
+      for (const file of files) {
+        const link = links.get(fileKey(file.sessionId, file.path, undefined)) ?? null
+        knownLinks.keep(fileKey(file.sessionId, file.path, file.copy), link)
+        if (link !== null) linked(file, { ok: true, value: link })
+      }
+    }
+    return found
+  }
+  let filePictures: FilePictures | undefined
+  const thumbnails: MessageShareInjected['thumbnails'] = async (links, show) => {
+    const shared = links.filter(link => link.kind === 'file')
+    if (shared.length === 0) return
+    const pictured = await filePictures?.(new Set(shared.map(link => link.sessionId))) ?? []
+    const urls = new Map(pictured.map(({ file, urls }) => [fileKey(file.sessionId, file.path, undefined), urls]))
+    const urlsOf = (link: MessageShareLink): readonly string[] => urls.get(linkedFiles.get(link.shareId) ?? '') ?? []
+    const unplaced = shared.filter(link => !linkedFiles.has(link.shareId))
+    show(new Map(shared.filter(link => !unplaced.includes(link)).map(link => [link.shareId, urlsOf(link)])))
+    if (unplaced.length === 0) return
+    const sessions = new Set(unplaced.map(link => link.sessionId))
+    const asked = pictured.filter(({ file }) => sessions.has(file.sessionId)).map(({ file }) => file)
+    if (asked.length > 0) await fileLinks(asked)
+    show(new Map(unplaced.map(link => [link.shareId, urlsOf(link)])))
+  }
+  const existingFile = async (file: MessageShareFileRequest): Promise<ShareOutcome<MessageShareLink | null>> => {
+    const found = await fileLinks([file])
+    return found.ok ? { ok: true, value: found.value.links[0]?.link ?? null } : found
+  }
+  // A dialog opened while its file's card is being drawn waits for that drawing instead of asking for a second one.
+  const drawing = new Map<string, Promise<ShareOutcome<MessageSharePreview>>>()
+  const drawFile = async (file: MessageShareFileRequest): Promise<ShareOutcome<MessageSharePreview>> => {
+    const key = fileKey(file.sessionId, file.path, file.copy)
+    const running = drawing.get(key)
+    if (running !== undefined) return await running
+    const drawn = ctx.remote.messageShare.previewFile(file).then(card => kept(key, outcome(card))).finally(() => { drawing.delete(key) })
+    drawing.set(key, drawn)
+    return await drawn
+  }
+  // The stored card loaded ahead of its dialog, held so the browser keeps it decoded.
+  let ahead: HTMLImageElement | undefined
   ctx.provide('shareLinks', {
-    FileShareDialog: fileShareDialog((sessionId, path, copy) => ({
-      share: async () => outcome(await ctx.remote.messageShare.createFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
-      preview: async () => kept(
-        fileKey(sessionId, path, copy),
-        outcome(await ctx.remote.messageShare.previewFile({ sessionId, path, ...copy === undefined ? {} : { copy } })),
-      ),
-      drawn: () => drawnCards.last(fileKey(sessionId, path, copy)),
-      existing: async () => {
-        const file = { sessionId, path, ...copy === undefined ? {} : { copy } }
-        const found = outcome(await ctx.remote.messageShare.fileLinks({ files: [file] }))
-        return found.ok ? { ok: true, value: found.value.links[0]?.link ?? null } : found
-      },
-      list,
-      remove,
-      removeAll,
-    }), ctx.locale.bind(NS)),
-    fileLinks: async files => outcome(await ctx.remote.messageShare.fileLinks({ files })),
+    FileShareDialog: fileShareDialog((sessionId, path, copy) => {
+      const file = { sessionId, path, ...copy === undefined ? {} : { copy } }
+      const key = fileKey(sessionId, path, copy)
+      return {
+        share: async () => linked(file, known(key, outcome(await ctx.remote.messageShare.createFile(file)))),
+        preview: async () => await drawFile(file),
+        drawn: () => drawnCards.last(key),
+        known: () => knownLinks.get(key),
+        existing: async () => await existingFile(file),
+        list,
+        thumbnails,
+        remove,
+      }
+    }, ctx.locale.bind(NS)),
+    fileLinks,
+    registerPictures: (pictures) => {
+      filePictures = pictures
+      return () => { if (filePictures === pictures) filePictures = undefined }
+    },
+    prepare: async (file, draw) => {
+      const key = fileKey(file.sessionId, file.path, file.copy)
+      let link = knownLinks.get(key)
+      if (link === undefined) {
+        const found = await existingFile(file)
+        if (!found.ok) return
+        link = found.value
+      }
+      if (link?.card !== undefined) {
+        if (ahead?.src === link.card) return
+        ahead = new Image()
+        ahead.src = link.card
+      } else if (draw && drawnCards.last(key) === undefined) await drawFile(file)
+    },
   })
 
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
@@ -127,19 +202,23 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     inject: (sessionId): MessageShareInjected => ({
       hooks: { includePrompt: includePrompt.enabled },
-      share: async messageId => outcome(await ctx.remote.messageShare.create({ sessionId, messageId })),
+      share: async messageId => known(
+        messageKey(sessionId, messageId),
+        outcome(await ctx.remote.messageShare.create({ sessionId, messageId })),
+      ),
       preview: async messageId => kept(
         messageKey(sessionId, messageId),
         outcome(await ctx.remote.messageShare.preview({ sessionId, messageId })),
       ),
       drawn: messageId => drawnCards.last(messageKey(sessionId, messageId)),
+      known: messageId => knownLinks.get(messageKey(sessionId, messageId)),
       existing: async (messageId) => {
         const found = outcome(await ctx.remote.messageShare.messageLink({ sessionId, messageId }))
-        return found.ok ? { ok: true, value: found.value.link } : found
+        return known(messageKey(sessionId, messageId), found.ok ? { ok: true, value: found.value.link } : found)
       },
       list,
+      thumbnails,
       remove,
-      removeAll,
     }),
   }, ShareAction))
 }

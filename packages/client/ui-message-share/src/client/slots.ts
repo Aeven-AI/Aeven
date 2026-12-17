@@ -11,7 +11,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slo
 import type {} from '@aeven/client-ui-conversation/client'
 import type { MessageId } from '@aeven/api-remotes/client'
 import type {
-  MessageShareCursor, MessageShareDeleteAllValue, MessageShareDeleteValue, MessageShareFailureCode,
+  MessageShareCursor, MessageShareDeleteValue, MessageShareFailureCode,
   MessageShareId, MessageShareLink, MessageShareListValue, MessageSharePreview,
 } from '@aeven/host-message-share/types'
 // Type-only: pulls this package's LocaleNamespaceMap merge (the 'share' seat).
@@ -45,6 +45,12 @@ export interface MessageShareInjected {
    */
   drawn: (messageId: MessageId) => MessageSharePreview | undefined
   /**
+   * The link this page last saw on the message, shown while {@link existing} asks again.
+   * @param messageId - the finalized assistant message.
+   * @returns the link, null when it had none, or undefined when nothing asked yet.
+   */
+  known: (messageId: MessageId) => MessageShareLink | null | undefined
+  /**
    * Find the link the message already has; null when it has none.
    * @param messageId - the finalized assistant message.
    */
@@ -55,12 +61,19 @@ export interface MessageShareInjected {
    */
   list: (cursor?: MessageShareCursor) => Promise<ShareOutcome<MessageShareListValue>>
   /**
+   * Find the shared files' own thumbnails, the pictures their Created cards show.
+   * @param links - the links to find them for.
+   * @param show - takes each file link's picture addresses, in the order to try them, empty for a file without one:
+   * first those of the files this page knows, then those the Host had to place. A message's link is left out.
+   */
+  thumbnails: (
+    links: readonly MessageShareLink[], show: (found: ReadonlyMap<MessageShareId, readonly string[]>) => void,
+  ) => Promise<void>
+  /**
    * Delete one link.
    * @param shareId - the link to delete.
    */
   remove: (shareId: MessageShareId) => Promise<ShareOutcome<MessageShareDeleteValue>>
-  /** Delete every link of the signed-in account. */
-  removeAll: () => Promise<ShareOutcome<MessageShareDeleteAllValue>>
 }
 
 /** Full props of one assistant-message share entry. */

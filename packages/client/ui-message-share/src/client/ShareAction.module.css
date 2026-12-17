@@ -79,10 +79,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* The dialogs' black actions (Create link, Delete all links): black with white
-   ink on either theme, like the card's close disc. */
-.solidButton,
-.solidButton:hover:not(:disabled),
+/* Create link: black with white ink on either theme, like the card's close disc. */
 .createButton,
 .createButton:hover:not(:disabled) {
   background: var(--dsw-static-neutral-1000);
@@ -139,14 +136,43 @@
   margin-top: 12px;
 }
 
-.linkField {
+/* The link: a pill outlined in its own ink that opens it. The hover rule outranks the sign-in sheet's `a:hover`. */
+.linkPill,
+.linkPill:hover {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
   min-width: 0;
+  height: var(--dsw-aeven-control-size);
+  padding: 0 14px;
+  border: 1px solid var(--dsw-alias-label-primary);
+  border-radius: var(--dsw-aeven-radius-control);
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  text-decoration: none;
 }
 
-/* Delete link and Manage: discs the height of the link field and the footer
-   buttons. Delete is black with white ink, Manage white with black ink and the
-   outline button's border, on either theme. */
+.linkPill:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.linkPill > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.linkPill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Delete link and Manage: discs the height of the link pill and the footer
+   buttons, black with white ink on either theme. */
 .deleteButton,
 .manageButton {
   --avn-spinner-size: 16px;
@@ -158,24 +184,15 @@
   width: var(--dsw-aeven-control-size);
   height: var(--dsw-aeven-control-size);
   padding: 0;
-  border-radius: 50%;
-  cursor: pointer;
-}
-
-.deleteButton {
   border: none;
+  border-radius: 50%;
   background: var(--dsw-static-neutral-1000);
   color: var(--dsw-static-neutral-00);
+  cursor: pointer;
 }
 
 .deleteButton[aria-busy='true'] {
   cursor: progress;
-}
-
-.manageButton {
-  border: 1px solid var(--dsw-alias-border-l3);
-  background: var(--dsw-static-neutral-00);
-  color: var(--dsw-static-neutral-1000);
 }
 
 .deleteButton svg,
@@ -278,6 +295,8 @@
 
 /* The link's card cropped to a circle, on the sheet the dialog's thumbnail loads on. */
 .rowPicture {
+  /* Holds the link card's blending inside the disc. */
+  isolation: isolate;
   flex: none;
   width: 60px;
   height: 60px;
@@ -293,8 +312,16 @@
   object-fit: cover;
 }
 
-.rowPicture img[hidden] {
-  display: none;
+/* A link card is 1200px wide with its text from (250, 180) on a white sheet over a coloured ground: at a fifth of its
+   size the disc shows that text alone, and the sheet takes the disc's grey. */
+.rowPicture[data-card] img {
+  width: 240px;
+  max-width: none;
+  /* Stated rather than taken from the image: one without a height yet lies outside the disc and would never load. */
+  height: 160px;
+  object-position: 0 0;
+  margin: -36px 0 0 -50px;
+  mix-blend-mode: darken;
 }
 
 .rowText {
@@ -371,10 +398,4 @@
 .sentinel {
   flex: none;
   height: 1px;
-}
-
-.dangerFill,
-.dangerFill:hover:not(:disabled) {
-  background: var(--dsw-alias-state-error-primary);
-  color: #fff;
 }

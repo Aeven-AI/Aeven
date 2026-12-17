@@ -20,11 +20,13 @@ export interface FileShareVerbs {
   readonly preview: () => Promise<ShareOutcome<MessageSharePreview>>
   /** The card last drawn for the file in this page, shown while it is drawn again; undefined when none was. */
   readonly drawn: () => MessageSharePreview | undefined
+  /** The link this page last saw on the file: null when it had none, undefined when nothing asked yet. */
+  readonly known: () => MessageShareLink | null | undefined
   /** Find the link the file already has; null when it has none. */
   readonly existing: () => Promise<ShareOutcome<MessageShareLink | null>>
   readonly list: MessageShareInjected['list']
+  readonly thumbnails: MessageShareInjected['thumbnails']
   readonly remove: MessageShareInjected['remove']
-  readonly removeAll: MessageShareInjected['removeAll']
 }
 
 /** Props of {@link FileShare}. */
@@ -49,6 +51,7 @@ export function FileShare({ verbs, onClose, t }: FileShareProps): ReactNode {
         share={verbs.share}
         preview={verbs.preview}
         drawn={verbs.drawn}
+        known={verbs.known}
         existing={verbs.existing}
         remove={verbs.remove}
         title={t('file.title')}
@@ -58,7 +61,9 @@ export function FileShare({ verbs, onClose, t }: FileShareProps): ReactNode {
         onManage={() => { setManaging(true) }}
         t={t}
       />
-      <ManageLinksDialog open={managing} list={verbs.list} remove={verbs.remove} removeAll={verbs.removeAll} onClose={close} t={t} />
+      <ManageLinksDialog
+        open={managing} list={verbs.list} thumbnails={verbs.thumbnails} remove={verbs.remove} onClose={close} t={t}
+      />
     </>
   )
 }
@@ -74,6 +79,20 @@ export interface FileShareDialogProps {
   readonly onClose: () => void
 }
 
+/** One file with a thumbnail of its own. */
+export interface PicturedFile {
+  readonly file: MessageShareFileRequest
+  /** Addresses of its picture, in the order to try them. */
+  readonly urls: readonly string[]
+}
+
+/**
+ * Lists the files of some Sessions that have thumbnails.
+ * @param sessionIds - the Sessions.
+ * @returns their files.
+ */
+export type FilePictures = (sessionIds: ReadonlySet<SessionId>) => Promise<readonly PicturedFile[]>
+
 /** What another plugin needs to share a workspace file through a public link, as a message is shared. */
 export interface ShareLinks {
   /** The open share dialog of one workspace file. */
@@ -84,6 +103,19 @@ export interface ShareLinks {
    * @returns the files that have one, with their links; a file without a link is left out.
    */
   readonly fileLinks: (files: readonly MessageShareFileRequest[]) => Promise<ShareOutcome<MessageShareFileLinksValue>>
+  /**
+   * Get a file's share dialog ready before it opens: load the stored card of the link it has.
+   * @param file - the file.
+   * @param draw - also have the Aeven API draw the card of a file without a link, which sends it the file's picture
+   * and name; for when the reader reaches for the share action.
+   */
+  readonly prepare: (file: MessageShareFileRequest, draw: boolean) => Promise<void>
+  /**
+   * Give the link manager the thumbnails of shared files; without them a file link shows its link card.
+   * @param pictures - lists the files that have thumbnails.
+   * @returns the disposer.
+   */
+  readonly registerPictures: (pictures: FilePictures) => () => void
 }
 
 /**

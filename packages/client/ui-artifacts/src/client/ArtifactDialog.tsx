@@ -33,17 +33,19 @@ export interface MarkdownSource {
  * @param props.markdown - a Markdown document's text source; absent shows the picture.
  * @param props.openFile - open the file itself; absent hides that action.
  * @param props.onShare - open the file's share dialog; absent hides that action.
+ * @param props.onShareNear - the pointer or the focus reached the share action, ahead of a press.
  * @param props.t - the Artifacts translator.
  * @param props.onConversation - open the conversation with the file beside it.
  * @param props.onClose - dismiss the popup.
  * @returns the popup.
  */
-export function ArtifactDialog({ artifact, picture, markdown, openFile, onShare, t, onConversation, onClose }: {
+export function ArtifactDialog({ artifact, picture, markdown, openFile, onShare, onShareNear, t, onConversation, onClose }: {
   artifact: Artifact
   picture: string | undefined
   markdown: MarkdownSource | undefined
   openFile: (() => void) | undefined
   onShare: (() => void) | undefined
+  onShareNear: () => void
   t: PropsLocale<'artifacts'>['t']
   onConversation: () => void
   onClose: () => void
@@ -100,7 +102,7 @@ export function ArtifactDialog({ artifact, picture, markdown, openFile, onShare,
             )}
             {onShare !== undefined && (
               <Tooltip label={t('dialog.share')} side="top" anchor="icon">
-                <Button variant="outline" className={css.share} icon={<IconLucideShare2 />} aria-label={t('dialog.share')} onClick={onShare} />
+                <Button variant="outline" className={css.share} icon={<IconLucideShare2 />} aria-label={t('dialog.share')} onPointerEnter={onShareNear} onFocus={onShareNear} onClick={onShare} />
               </Tooltip>
             )}
             <Button variant="primary" className={css.action} onClick={() => { onClose(); onConversation() }}>{t('dialog.conversation')}</Button>

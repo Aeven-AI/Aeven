@@ -351,7 +351,10 @@ describe('the grant a preview site\'s frame asks for', () => {
 describe('an HTML file in the Files pane', () => {
   it('shows its path from the site folder in a pill, the homepage as /, with reload, the view toggle, the options and Share beside it', async () => {
     // Share shows where the message share plugin offers public links.
-    setShareLinks({ FileShareDialog: () => null, fileLinks: async () => ({ ok: true, value: { links: [] } }) })
+    setShareLinks({
+      FileShareDialog: () => null, fileLinks: async () => ({ ok: true, value: { links: [] } }),
+      prepare: async () => {}, registerPictures: () => () => {},
+    })
     onTestFinished(() => { setShareLinks(undefined) })
     mount()
     expect(await screen.findByLabelText('Page path')).toHaveProperty('value', '/')
