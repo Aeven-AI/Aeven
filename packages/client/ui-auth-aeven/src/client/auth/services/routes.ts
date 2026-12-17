@@ -38,6 +38,23 @@ export function isAppAuthorizeRoute(pathname: string): boolean {
   return pathname.replace(/\/+$/, '') === APP_AUTHORIZE_ROUTE
 }
 
+/** The address an invitation mail links to, followed by the invitation's id. */
+export const INVITE_ROUTE = '/invite'
+
+/** An invitation's id as the Aeven API assigns it. */
+const INVITATION_ID = /^[0-9a-f]{32}$/
+
+/**
+ * The invitation a path names.
+ * @param pathname - the path to test.
+ * @returns the invitation's id for `/invite/<id>`, with or without a trailing slash, else undefined.
+ */
+export function invitationOf(pathname: string): string | undefined {
+  if (!pathname.startsWith(`${INVITE_ROUTE}/`)) return undefined
+  const id = pathname.slice(INVITE_ROUTE.length + 1).replace(/\/+$/, '')
+  return INVITATION_ID.test(id) ? id : undefined
+}
+
 /** The prefixes the Host must resolve to the application index. */
 export const AUTH_ROUTE_PREFIXES = ['/sign-in', '/sign-up', '/oauth-result'] as const
 

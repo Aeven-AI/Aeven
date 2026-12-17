@@ -237,6 +237,13 @@ declare module '@deepseek-ai/cordis' {
      */
     'sync/reset'(owner: string): void
     /**
+     * The relay reports that the account's shared projects changed in a way its devices should act on now, as when a
+     * member who joined needs the project key sealed. Consumers read the projects again.
+     * @mode emit
+     * @param owner - the account.
+     */
+    'sync/projects'(owner: string): void
+    /**
      * A shared project's sync status changed on this device.
      * @mode emit
      * @param scope - the project's sync scope, as {@link Sync.joinProject} returns it.

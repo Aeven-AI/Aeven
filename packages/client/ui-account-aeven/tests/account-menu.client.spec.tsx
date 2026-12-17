@@ -289,6 +289,7 @@ describe('Aeven account menu', () => {
         }),
         decline: vi.fn(async (): Promise<AccountNotificationFailure | undefined> => undefined),
         open: vi.fn(),
+        joined: vi.fn(),
         follow: vi.fn(() => () => {}),
         ...overrides,
       }
@@ -301,6 +302,19 @@ describe('Aeven account menu', () => {
       fireEvent.click(screen.getByLabelText('trigger.aria'))
       const rows = screen.getAllByRole('menuitem').map(row => row.textContent)
       expect(rows).toEqual([expect.stringContaining('Ollie'), 'settings', 'language', 'notifications2', 'logout'])
+    })
+
+    it.each(['workspace', 'chat'] as const)('follows an accepted invitation to its %s', async (projectKind) => {
+      const ops = operations({ items: [notice('a', 'offer', false, 'invite', projectKind)], unread: 1 }, {
+        accept: vi.fn(async () => ({ projectId: 'p1' })),
+      })
+      render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      fireEvent.click(screen.getByText('notifications'))
+      fireEvent.click(await screen.findByRole('button', { name: 'notifications.accept' }))
+      await waitFor(() => { expect(ops.joined).toHaveBeenCalledWith('p1', 'Project a', 'Sam') })
+      expect(ops.open).not.toHaveBeenCalled()
     })
 
     it('reads the list again each time it changes elsewhere, and stops following when it unmounts', async () => {

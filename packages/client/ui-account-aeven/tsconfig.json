@@ -9,16 +9,19 @@
   ],
   "references": [
     {
+      "path": "../../../vendor/cordis"
+    },
+    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {
       "path": "../../api/session-controller/tsconfig.client.json"
     },
     {
-      "path": "../../host/project-offer"
+      "path": "../../api/workspace-controller/tsconfig.client.json"
     },
     {
-      "path": "../../../vendor/cordis"
+      "path": "../../host/project-offer"
     },
     {
       "path": "../locale"

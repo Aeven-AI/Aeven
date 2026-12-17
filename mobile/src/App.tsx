@@ -25,11 +25,8 @@ import {
 import { APP_ORIGIN, DEEP_LINK_SCHEME } from './config'
 import { isSignInAddress, runProviderSignIn } from './provider-sign-in'
 import { useBrowserLayer } from './browser'
-import { answerPushRegister, openSessionScript, pushTokenScript, tappedSession } from './push'
+import { answerPushRegister, openTargetScript, pushTokenScript, SESSION_ID, tappedTarget, targetPath } from './push'
 import { trace } from './trace'
-
-/** A conversation id as the Host mints them. */
-const SESSION_ID = /^[0-9A-Za-z_-]{8,64}$/u
 
 /** Schemes the WebView loads itself whatever the origin: documents the page makes, not places it goes. */
 const INLINE_SCHEMES: ReadonlySet<string> = new Set(['about:', 'blob:', 'data:'])
@@ -74,13 +71,13 @@ export function App(): ReactElement {
     return () => { subscription.remove() }
   }, [])
 
-  // A tapped notification opens its chat: in the loaded page when there is one, else as the address the app starts on.
+  // A tapped notification opens its chat or invitation: in the loaded page when there is one, else as the address the app starts on.
   useEffect(() => {
     const open = (response: Notifications.NotificationResponse | null): void => {
-      const sessionId = response === null ? undefined : tappedSession(response)
-      if (sessionId === undefined || !SESSION_ID.test(sessionId)) return
-      if (page.current === undefined) setAddress(`${APP_ORIGIN}/c/${sessionId}`)
-      else web.current?.injectJavaScript(openSessionScript(sessionId))
+      const target = response === null ? undefined : tappedTarget(response)
+      if (target === undefined) return
+      if (page.current === undefined) setAddress(`${APP_ORIGIN}${targetPath(target)}`)
+      else web.current?.injectJavaScript(openTargetScript(target))
     }
     open(Notifications.getLastNotificationResponse())
     const subscription = Notifications.addNotificationResponseReceivedListener(open)

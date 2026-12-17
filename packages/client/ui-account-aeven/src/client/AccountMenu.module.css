@@ -38,15 +38,17 @@
   }
 }
 
-/* The band's disc is #222 with the letter in white; the one inside the popup
-   sits on the popup's own surface and takes the deeper #111. */
+/* The band's disc is #222 with the letter in white; the ones inside the
+   popup and the invitation dialog sit on those surfaces and take the deeper
+   #111. */
 .trigger :global(.avatar .image-container .image.image),
 .trigger :global(.avatar .image-container .initial.initial) {
   background-color: #222222;
 }
 
 .popover :global(.avatar .image-container .image.image),
-.popover :global(.avatar .image-container .initial.initial) {
+.popover :global(.avatar .image-container .initial.initial),
+.invitation :global(.avatar .image-container .initial.initial) {
   background-color: #111111;
 }
 
@@ -170,6 +172,39 @@
   color: var(--dsw-alias-label-tertiary);
   font-size: 0.75rem;
   line-height: 1rem;
+}
+
+/* Who invited the reader, beside what the invitation dialog says. The dialog spaces its body for a form under the
+   title; the negative margin brings this text to a description's distance. */
+.invitation {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: -14px;
+}
+
+.invitation :global(.avatar.avatar) {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+}
+
+.invitationText {
+  min-width: 0;
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+/* The invitation dialog's progress, centred under its title. */
+.invitationProgress {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0;
+  color: var(--dsw-alias-label-secondary);
 }
 
 /* The workspace rename dialog's error line. */

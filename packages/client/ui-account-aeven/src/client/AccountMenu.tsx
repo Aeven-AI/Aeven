@@ -149,9 +149,12 @@ export interface AccountNotifications {
   /**
    * Accept a copy sent to the reader; it lands as a new workspace, opened on the chat the Host started in it.
    * @param offerId - the offer.
-   * @returns why it was not accepted, or the chat to open when the Host started one.
+   * @returns why it was not accepted, or the chat to open when the Host started one, or the shared project the reader
+   * is a member of now.
    */
-  accept: (offerId: string) => Promise<{ readonly failure: AccountNotificationFailure } | { readonly sessionId?: string }>
+  accept: (offerId: string) => Promise<
+    { readonly failure: AccountNotificationFailure } | { readonly sessionId?: string } | { readonly projectId: string }
+  >
   /**
    * Decline a copy sent to the reader.
    * @param offerId - the offer.
@@ -163,6 +166,13 @@ export interface AccountNotifications {
    * @param sessionId - the chat.
    */
   open: (sessionId: string) => void
+  /**
+   * Open the shared workspace or chat of an invitation the reader accepted, once it is here.
+   * @param projectId - its project.
+   * @param title - its title.
+   * @param from - who invited the reader.
+   */
+  joined: (projectId: string, title: string, from: string) => void
   /**
    * Follow changes to the list made elsewhere: an offer to or from the reader, or a change to a shared project the
    * reader belongs to, on any device or by another account.
@@ -346,8 +356,9 @@ export function AccountMenu({
   }, [noticeList, notices])
   const closeNotices = useCallback(() => { setNoticesOpen(false) }, [])
 
-  const answer = useCallback((offerId: string, accept: boolean) => {
+  const answer = useCallback((item: AccountOfferNotification, accept: boolean) => {
     if (notices === undefined) return
+    const { offerId } = item
     setAnswering(offerId)
     setAnswerFailure(undefined)
     const answered = accept
@@ -360,6 +371,10 @@ export function AccountMenu({
       if ('sessionId' in outcome) {
         closeNotices()
         notices.open(outcome.sessionId)
+      }
+      if ('projectId' in outcome && item.offerKind === 'invite') {
+        closeNotices()
+        notices.joined(outcome.projectId, item.title, item.from)
       }
     })
   }, [notices, readNotices, closeNotices])
@@ -585,7 +600,7 @@ export function AccountMenu({
                 )}
                 {item.kind === 'offer' && (
                   <span className={css.noticeActions}>
-                    <Button variant="outline" size="sm" disabled={answering !== undefined} onClick={() => { answer(item.offerId, false) }}>
+                    <Button variant="outline" size="sm" disabled={answering !== undefined} onClick={() => { answer(item, false) }}>
                       {t('notifications.decline')}
                     </Button>
                     <Button
@@ -593,7 +608,7 @@ export function AccountMenu({
                       size="sm"
                       disabled={answering !== undefined && answering !== item.offerId}
                       busy={answering === item.offerId}
-                      onClick={() => { answer(item.offerId, true) }}
+                      onClick={() => { answer(item, true) }}
                     >
                       {t('notifications.accept')}
                     </Button>

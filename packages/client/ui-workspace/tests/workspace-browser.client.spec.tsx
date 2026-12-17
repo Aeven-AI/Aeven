@@ -1564,6 +1564,21 @@ describe('WorkspaceBrowser', () => {
         await waitFor(() => { expect(together.invite).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: wid('alpha') }, 'next@example.com', 'admin', 'p1') })
       })
 
+      it('says an invitation was sent again when its address is invited once more', async () => {
+        const invites = [{ offerId: 'i1', email: 'next@example.com', role: 'member' }]
+        const project: ReturnType<typeof owned> = { ...owned(), invites: invites as never[] }
+        const together = { ...togetherWith(project), invite: vi.fn(() => Promise.resolve(project)) }
+        mount({ useWorkspaces: hook(workspaceState([shared])), canSendCopy: () => true, together })
+        await waitFor(() => { expect(together.load).toHaveBeenCalled() })
+        fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: '共同协作' }))
+        expect(screen.getByText('已邀请')).toBeTruthy()
+        fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: 'Next@Example.com' } })
+        fireEvent.click(screen.getByRole('button', { name: '邀请' }))
+        expect(await screen.findByText('已再次发送邀请')).toBeTruthy()
+        expect(screen.queryByText('已邀请')).toBeNull()
+      })
+
       it.each(['admin', 'member'] as const)('offers an %s no Transfer', async (role) => {
         const together = togetherWith(owned(role))
         mount({ useWorkspaces: hook(workspaceState([shared])), canSendCopy: () => true, together })

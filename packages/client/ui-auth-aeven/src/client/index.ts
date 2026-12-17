@@ -15,7 +15,7 @@ export { mountAppAuthorizeScreen, mountAuthScreen, mountNameScreen, mountRestore
 export { NameCheck, type NameCheckProps } from './auth/views/NameCheck.tsx'
 export { AppAuthorize, type AppAuthorizeProps } from './auth/views/AppAuthorize.tsx'
 export { RestoreAccount, type RestoreAccountProps } from './auth/views/RestoreAccount.tsx'
-export { APP_AUTHORIZE_ROUTE, AUTH_ROUTES, AUTH_ROUTE_PREFIXES, isAppAuthorizeRoute, isAuthRoute, navigateRoute } from './auth/services/routes.ts'
+export { APP_AUTHORIZE_ROUTE, AUTH_ROUTES, AUTH_ROUTE_PREFIXES, INVITE_ROUTE, invitationOf, isAppAuthorizeRoute, isAuthRoute, navigateRoute } from './auth/services/routes.ts'
 export {
   cachedProfile, forgetCachedProfile, session, storage,
   type AevenProfile, type UserConfig,
@@ -24,6 +24,7 @@ export { currentBearer } from './auth/services/tokens.ts'
 export { authLocale } from './locales.ts'
 export { onAccountLocale, onAccountNotifications, onSessionEnded } from './auth/services/watch.ts'
 export { signOut, getProfile, AevenApiError } from './auth/services/api.ts'
+export { loadSignInInvitation, settleInvitationReturn, type Invitation, type InvitationProjectKind, type OpenInvitation, type SettledInvitation } from './auth/services/invitation.ts'
 export { publishReader, publishedReader, type AevenReader } from './auth/services/reader.ts'
 export type { PasskeyUnlock } from './auth/services/passkey-unlock.ts'
 // Exported from the entry the boot kernel loads, so `beforeinstallprompt` is captured from the first moment.
@@ -153,15 +154,16 @@ export async function restoreSession(): Promise<AuthGateResult> {
  * Send an unauthenticated reader to the sign-in screen, remembering where they
  * were so they return there afterwards.
  * @param address - the path they asked for, with its query string, which the app sign-in page reads its request from.
+ * @param create - open the screen that creates an account instead, as for an invited address without one.
  */
-export function requireSignIn(address: string): void {
+export function requireSignIn(address: string, create = false): void {
   // An authentication path is where they already are; recording it as the
   // destination would return them to the sign-in screen after signing in.
   const pathname = address.split('?')[0] ?? address
   if (!isAuthRoute(pathname) && pathname !== AUTH_ROUTES.home) {
     storage.setItem('authReferrer', address)
   }
-  navigateRoute(AUTH_ROUTES.signIn)
+  navigateRoute(create ? AUTH_ROUTES.signUp : AUTH_ROUTES.signIn)
 }
 
 /** The transport seam the connection plugin reads before it builds its caller. */

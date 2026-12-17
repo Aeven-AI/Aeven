@@ -144,7 +144,7 @@ export interface ProjectMember {
   readonly userId: ProjectMemberId
   /** The member's display name, or address when it has none. */
   readonly name: string
-  /** Absolute URL of the member's picture, or `null` while it has none. */
+  /** Stored path of the member's picture, which the page's media origin serves, or `null` while it has none. */
   readonly image: string | null
   readonly role: ProjectRole
 }
@@ -160,6 +160,8 @@ export interface SharedProject {
    * the caller's own copy, also after the project changed owners.
    */
   readonly linkedWorkspaceId: WorkspaceId | null
+  /** The shared chat of a project that shares one, null until it arrived on this Host and for a shared workspace. */
+  readonly sessionId: SessionId | null
   /** What the project shares. */
   readonly kind: ProjectKind
   /** The caller's role. */

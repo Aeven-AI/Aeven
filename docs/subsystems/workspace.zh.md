@@ -484,14 +484,15 @@ Remote service behind Send a copy and Transfer in the workspace menu and the Not
 
 /**
  * Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an
- * admin members.
+ * admin members. Inviting an address again that has not answered sends its open invitation once more.
  * @param request - the project, the address and the role.
  * @returns the invitation, or why it was refused.
  */
 @Remote('invite') async invite(request: ProjectInviteRequest): Promise<ProjectOfferResult<ProjectInviteValue>>
 
 /**
- * The caller's shared projects. Reading them also seals each project's key to members who lack it, joins the sync
+ * The caller's shared projects. Reading them also seals each project's key to members who lack it and
+ * to the accounts the caller's open invitations are for, so a project opens there on accept, joins the sync
  * scope of each project whose key this device holds, and leaves those the caller is no longer a member of.
  * @returns the projects, or why they could not be read.
  */

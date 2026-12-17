@@ -106,6 +106,17 @@ export function mediaUrl(): string | undefined {
 }
 
 /**
+ * The absolute URL of an account's picture.
+ * @param path - the path the API stores the picture under, or its absolute URL.
+ * @returns the URL, or undefined for a path when this deployment names no media origin.
+ */
+export function pictureUrl(path: string): string | undefined {
+  if (/^https?:/.test(path)) return path
+  const media = mediaUrl()
+  return media === undefined ? undefined : `${media}${path}`
+}
+
+/**
  * The help center's origin, which hosts the Terms of Service and Privacy Policy.
  * @returns the origin, or undefined when this deployment names no help center.
  */

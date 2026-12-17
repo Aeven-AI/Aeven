@@ -8,9 +8,10 @@
  * @module
  */
 
-import { helpCenterUrl, mediaUrl, webUrl } from './config.ts'
+import { helpCenterUrl, pictureUrl, webUrl } from './config.ts'
 import { account, cloud, cloudResponse, mfa, removeAvatar, setDisplayName, setLocale as storeLocale, signOut, uploadAvatar } from './api.ts'
 import { session } from './session.ts'
+import { readInvitation, type Invitation } from './invitation.ts'
 import { tellFileCache } from './file-cache.ts'
 import { takePendingAuthLocale } from '../../locales.ts'
 import { onAccountLocale, onAccountNotifications } from './watch.ts'
@@ -58,6 +59,18 @@ export interface AevenReader {
    * @returns the unlock, or undefined when the sign-in prepared none.
    */
   readonly takePasskeyUnlock?: () => PasskeyUnlock | undefined
+  /**
+   * Read an invitation by the id its mail link carries.
+   * @param offerId - the id.
+   * @returns the invitation, or undefined when none has the id; rejects when the API cannot be reached.
+   */
+  readonly invitation: (offerId: string) => Promise<Invitation | undefined>
+  /**
+   * The absolute URL of another account's picture, as the members of a shared project carry it.
+   * @param path - the stored path.
+   * @returns the URL, or undefined when this deployment names no media origin.
+   */
+  readonly pictureUrl: (path: string) => string | undefined
   /** End the Aeven session; the caller decides where the reader goes next. */
   readonly signOut: () => Promise<void>
   /**
@@ -181,6 +194,8 @@ export function publishReader(): void {
     onLocale: onAccountLocale,
     onNotifications: onAccountNotifications,
     ...signedInThisPage ? { signedInThisPage: true as const, takePasskeyUnlock } : {},
+    invitation: offerId => readInvitation(offerId),
+    pictureUrl,
     signOut,
     setDisplayName: async (displayName: string) => {
       const stored = await setDisplayName(displayName)
@@ -212,8 +227,7 @@ export function publishReader(): void {
  */
 function imageUrlOf(): string | undefined {
   const path = session.profile?.avatar?.url
-  const media = mediaUrl()
-  return path === undefined || media === undefined ? undefined : `${media}${path}`
+  return path === undefined ? undefined : pictureUrl(path)
 }
 
 /**

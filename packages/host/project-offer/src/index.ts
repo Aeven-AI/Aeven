@@ -490,6 +490,7 @@ export class ProjectOfferService extends TypertRemoteService {
     await this.loadKnown()
     this.ctx.on('sync/project-status', (scope) => { void this.mirrorLogged(scope) })
     this.ctx.on('sync/status', (owner) => { this.startProjects(owner) })
+    this.ctx.on('sync/projects', (owner) => { this.syncProjectsLogged(owner) })
     // A restarted Host holds no access token until one of the account's pages publishes it, which may follow the
     // account's sync coming online.
     this.ctx.on('credentials/session-updated', (ref, owner) => { if (ref === this.ref) this.startProjects(owner) })
@@ -697,7 +698,7 @@ export class ProjectOfferService extends TypertRemoteService {
 
   /**
    * Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an
-   * admin members.
+   * admin members. Inviting an address again that has not answered sends its open invitation once more.
    * @param request - the project, the address and the role.
    * @returns the invitation, or why it was refused.
    */
@@ -713,7 +714,8 @@ export class ProjectOfferService extends TypertRemoteService {
   }
 
   /**
-   * The caller's shared projects. Reading them also seals each project's key to members who lack it, joins the sync
+   * The caller's shared projects. Reading them also seals each project's key to members who lack it and
+   * to the accounts the caller's open invitations are for, so a project opens there on accept, joins the sync
    * scope of each project whose key this device holds, and leaves those the caller is no longer a member of.
    * @returns the projects, or why they could not be read.
    */
@@ -1463,7 +1465,7 @@ export class ProjectOfferService extends TypertRemoteService {
     const joined = new Set<string>()
     const scopes = new Map<string, string>()
     // Each project's requests are its own, so a read works on several projects at once.
-    const projects = await mapConcurrent(listed, this.config.projectConcurrency, async (project): Promise<Omit<SharedProject, 'linkedWorkspaceId'>> => {
+    const projects = await mapConcurrent(listed, this.config.projectConcurrency, async (project): Promise<Omit<SharedProject, 'linkedWorkspaceId' | 'sessionId'>> => {
       this.learnProject(project)
       const key = keys === undefined ? undefined : this.openProjectKey(project, keys)
       if (key !== undefined) {
@@ -1476,6 +1478,12 @@ export class ProjectOfferService extends TypertRemoteService {
           const seal = { userId: member.userId, keyId: project.keyId, key: this.sealProjectKey(member.publicKey, key) }
           // A member who replaced their key since the list was read is sealed to on the next read.
           await this.api.sealProject(owner, project.projectId, seal).catch(() => undefined)
+        })
+        await mapConcurrent(project.invites, this.config.projectConcurrency, async (invite) => {
+          if (invite.publicKey === null) return
+          const seal = { keyId: project.keyId, key: this.sealProjectKey(invite.publicKey, key) }
+          // An invitation answered or cancelled since the list was read needs no key; any other is sealed on the next read.
+          await this.api.sealInvite(owner, invite.offerId, seal).catch(() => undefined)
         })
       }
       return {
@@ -1544,7 +1552,11 @@ export class ProjectOfferService extends TypertRemoteService {
       if (workspace?.kind !== 'folder' || workspace.path === undefined || workspace.owner !== owner) continue
       await this.linkSitesLogged(owner, project, workspace.path, false)
     }
-    return projects.map(project => ({ ...project, linkedWorkspaceId: (workspaces.get(project.projectId) ?? null) as WorkspaceId | null }))
+    return projects.map((project) => {
+      const linkedWorkspaceId = (workspaces.get(project.projectId) ?? null) as WorkspaceId | null
+      const workspace = project.kind === 'chat' && linkedWorkspaceId !== null ? this.ctx.workspaceRegistry.get(linkedWorkspaceId) : undefined
+      return { ...project, linkedWorkspaceId, sessionId: workspace?.sessionIds[0] ?? null }
+    })
   }
 
   /** {@link linkSites}, reporting a failure instead of throwing it. */
@@ -1609,8 +1621,17 @@ export class ProjectOfferService extends TypertRemoteService {
   private startProjects(owner: string): void {
     if (this.started.has(owner) || this.ctx.sync.status(owner).state !== 'online') return
     this.started.add(owner)
+    this.syncProjectsLogged(owner, () => { this.started.delete(owner) })
+  }
+
+  /**
+   * Read an account's shared projects in the background, reporting a failure instead of throwing it.
+   * @param owner - the account.
+   * @param failed - told that the read failed.
+   */
+  private syncProjectsLogged(owner: string, failed?: () => void): void {
     this.syncProjects(owner).catch((error: unknown) => {
-      this.started.delete(owner)
+      failed?.()
       // An account without a credential on this Host has no projects to read here.
       if (error instanceof OfferApiError && error.code === 'signed-out') return
       this.ctx.logger('project-offer').warn(`shared projects could not be read: ${error instanceof Error ? error.message : String(error)}`)

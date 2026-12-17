@@ -16,6 +16,7 @@ import * as utility from '../services/utility.ts'
 import * as oauth from '../services/oauth.ts'
 import { preparePasskeyUnlock } from '../services/passkey-unlock.ts'
 import { storage } from '../services/session.ts'
+import { signInInvitation } from '../services/invitation.ts'
 import { t } from '../../locales.ts'
 
 // The screen is carried over as it stands, so the service objects it reaches
@@ -167,6 +168,54 @@ function LegalFooter(): React.JSX.Element {
   )
 }
 
+/**
+ * A line of copy with its values in place.
+ * @param line - the copy, with each value as `{name}`.
+ * @param values - the values by name.
+ * @returns the line.
+ */
+function filled(line: string, values: Readonly<Record<string, string>>): string {
+  return line.replace(/\{(\w+)\}/g, (slot, key: string) => values[key] ?? slot)
+}
+
+/** Most characters of a workspace's or chat's title a heading shows, so the form below stays on a phone's screen. */
+const HEADING_TITLE_LENGTH = 48
+
+/**
+ * A title as a heading shows it.
+ * @param title - the whole title.
+ * @returns it, ending in an ellipsis where it is too long.
+ */
+function headingTitle(title: string): string {
+  const letters = Array.from(title)
+  return letters.length <= HEADING_TITLE_LENGTH ? title : `${letters.slice(0, HEADING_TITLE_LENGTH - 1).join('').trimEnd()}…`
+}
+
+/**
+ * A screen's heading. A reader who followed an invitation reads who invited them to what, and the address to sign in or
+ * sign up with, in its place.
+ * @param props.title - the screen's own title.
+ * @returns the heading.
+ */
+function FormTitle({ title }: { readonly title: string | undefined }): React.JSX.Element {
+  const [pictureFailed, setPictureFailed] = useState(false)
+  const invitation = signInInvitation()
+  if (invitation === undefined) return <span className="form-title">{title}</span>
+  const { from, email } = invitation
+  const creating = window.location.pathname.startsWith(ROUTE_CONFIG.signUp.path)
+  return (
+    <div className="form-invitation">
+      {from.imageUrl === undefined || pictureFailed
+        ? <span className="form-invitation-picture" aria-hidden="true">{Array.from(from.name.trim())[0]?.toUpperCase()}</span>
+        : <img className="form-invitation-picture" src={from.imageUrl} alt="" draggable={false} onError={() => { setPictureFailed(true) }} />}
+      <span className="form-title">
+        {filled(t(invitation.projectKind === 'chat' ? 'invite.chat' : 'invite.workspace'), { name: from.name, title: headingTitle(invitation.title) })}
+      </span>
+      <span className="form-invitation-note">{filled(t(creating ? 'invite.signUp' : 'invite.signIn'), { email })}</span>
+    </div>
+  )
+}
+
 export function Authenticate(props: AuthenticateProps): React.JSX.Element {
   // Identifies this screen's event listeners so unmount removes its own.
   const guidRef = useRef<string | null>(null)
@@ -175,7 +224,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
 
   const emailInput = useRef<InputHandle>(null)
   /** The email the passkey screen held when the reader switched to the password screen, which starts with it. */
-  const carriedEmail = useRef('')
+  const carriedEmail = useRef(signInInvitation()?.email ?? '')
   const verifyInput = useRef<InputHandle>(null)
   const passwordInput = useRef<InputHandle>(null)
   const passwordConfirmInput = useRef<InputHandle>(null)
@@ -969,7 +1018,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
     return (
       <div className="form-container">
         <form className="form">
-          <span className="form-title">{headerTxt}</span>
+          <FormTitle title={headerTxt} />
           <div className="action-container">
             <div className="button-container">
               <Button
@@ -1105,7 +1154,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
     return (
       <div className="form-container">
         <form className="form">
-          <span className="form-title">{headerTxt}</span>
+          <FormTitle title={headerTxt} />
           <div className="signin-container">
             <div className="input-items">
               <div className="input-item">
@@ -1224,7 +1273,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
     return (
       <div className="form-container">
         <form className="form">
-          <span className="form-title">{headerTxt}</span>
+          <FormTitle title={headerTxt} />
           <div className="register-container">
             <div className="input-items">
               <div className="input-item">
@@ -1238,7 +1287,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
                     type={'text'}
                     cssClass={'input-text large square'}
                     placeholder={''}
-                    defaultValue={''}
+                    defaultValue={carriedEmail.current}
                     autoCapitalize={'none'}
                     autoCorrect={'off'}
                     spellCheck={false}
@@ -1624,7 +1673,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
                   type={'text'}
                   cssClass={'input-text large square'}
                   placeholder={''}
-                  defaultValue={storageService.getItem('email') ?? ''}
+                  defaultValue={signInInvitation()?.email ?? storageService.getItem('email') ?? ''}
                   autoCapitalize={'none'}
                   autoCorrect={'off'}
                   spellCheck={false}

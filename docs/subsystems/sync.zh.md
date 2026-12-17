@@ -748,6 +748,24 @@ A shared project's sync status changed on this device.
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
 
+<a id="syncprojects--emit"></a>
+
+#### `sync/projects` — emit
+
+The relay reports that the account's shared projects changed in a way its devices should act on now, as when a member who joined needs the project key sealed. Consumers read the projects again.
+
+```ts cordis-catalog
+/**
+ * The relay reports that the account's shared projects changed in a way its devices should act on now, as when a
+ * member who joined needs the project key sealed. Consumers read the projects again.
+ * @mode emit
+ * @param owner - the account.
+ */
+'sync/projects'(owner: string): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
 <a id="syncreset--emit"></a>
 
 #### `sync/reset` — emit

@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { matchAuthRoute } from '../src/client/auth/route-match.ts'
-import { isAuthRoute, navigateRoute, AUTH_ROUTES } from '../src/client/auth/services/routes.ts'
+import { invitationOf, isAuthRoute, navigateRoute, AUTH_ROUTES } from '../src/client/auth/services/routes.ts'
 import { isEmail, isValidPassword } from '../src/client/auth/services/utility.ts'
 
 describe('matchAuthRoute', () => {
@@ -38,6 +38,15 @@ describe('matchAuthRoute', () => {
     for (const path of ['/', '/c/abc', '/oauth-result', '/settings', '/sign-in-elsewhere']) {
       expect(matchAuthRoute(path)).toBeUndefined()
     }
+  })
+})
+
+describe('invitationOf', () => {
+  it('reads the id of an invitation link, and nothing else', () => {
+    const id = '0123456789abcdef0123456789abcdef'
+    expect(invitationOf(`/invite/${id}`)).toBe(id)
+    expect(invitationOf(`/invite/${id}/`)).toBe(id)
+    for (const path of ['/invite', '/invite/', '/invite/short', `/invite/${id}/more`, `/c/${id}`]) expect(invitationOf(path)).toBeUndefined()
   })
 })
 
