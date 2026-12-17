@@ -1,6 +1,6 @@
 /* The saved-recordings modal, in the headless Aeven dialog (ui-primitives Modal supplies the mask,
    card surface, radius, and shadow). The header copies the dialog's own and the Settings detail
-   header: 22px top, 24px sides, black 28px discs with 14px white glyphs. Text is 14px except the
+   header: 22px top, 24px sides, black 30px discs with 14px white glyphs. Text is 14px except the
    16px/500 headings; colors are theme tokens. A recording's actions wear the composer's glass disc. */
 
 .card {
@@ -17,7 +17,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 28px;
+  min-height: 30px;
   padding: 22px 24px 12px;
 }
 
@@ -36,11 +36,11 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: none;
-  border-radius: 28px;
+  border-radius: 15px;
   background: var(--dsw-static-neutral-1000);
   color: var(--dsw-static-neutral-00);
   cursor: pointer;

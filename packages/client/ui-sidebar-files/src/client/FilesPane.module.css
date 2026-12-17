@@ -970,11 +970,11 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: none;
-  border-radius: 28px;
+  border-radius: 15px;
   background: var(--dsw-static-neutral-1000);
   color: var(--dsw-static-neutral-00);
   cursor: pointer;

@@ -61,11 +61,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: none;
-  border-radius: 32px;
+  border-radius: 15px;
   background: var(--dsw-static-neutral-1000);
   color: var(--dsw-static-neutral-00);
   cursor: pointer;

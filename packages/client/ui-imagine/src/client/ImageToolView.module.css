@@ -166,11 +166,11 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: 15px;
   background: var(--dsw-alias-label-primary);
   color: var(--dsw-alias-bg-layer-2);
   cursor: pointer;
