@@ -3684,6 +3684,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Download a shared conversation before it is opened or continued locally.',
         parameters: [{ name: 'owner', description: 'account.' }, { name: 'sessionId', description: 'conversation to read.' }, { name: 'signal', description: 'cancellation of the opening operation.' }, { name: 'current', description: 'also wait while a copy already stored here imports what other devices published since, for an operation that copies the whole log; without it such a copy returns at once and imports in the background.' }],
         returns: 'when its published event prefix is stored locally, or with `current` its whole published history.',
+        throws: ['with `current`, when this device cannot hear what the account\'s other devices published, as while offline.'],
       },
       {
         signature: 'abstract shared(owner: string, sessionId: SessionId): boolean',
@@ -7712,7 +7713,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Artifact',
-    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly copied?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n    readonly publishedUrl?: string | undefined;\n    readonly project?: true | undefined;\n}',
+    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly copied?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n    readonly publishedUrl?: string | undefined;\n    readonly project?: true | undefined;\n    readonly app?: true | undefined;\n}',
   },
   {
     name: 'ArtifactCursor',
@@ -11936,7 +11937,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SyncStatus',
-    declaration: 'export interface SyncStatus {\n    state: SyncState;\n    catchingUp?: boolean;\n    error?: \'upload\' | \'download\' | \'sign-in\';\n    protection?: SyncProtection;\n    device?: DeviceId;\n    pending: number;\n    queued: number;\n}',
+    declaration: 'export interface SyncStatus {\n    state: SyncState;\n    documents?: true;\n    catchingUp?: boolean;\n    error?: \'upload\' | \'download\' | \'sign-in\';\n    protection?: SyncProtection;\n    device?: DeviceId;\n    pending: number;\n    queued: number;\n}',
   },
   {
     name: 'SyncStreamBatch',

@@ -35,7 +35,7 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs 
 | `credentialRef` | `AEVEN_TOKEN` | Credential holding each user's Aeven access token. |
 | `timeoutMs` | `60000` | Budget for one API call that carries no blob. |
 | `blobTimeoutMs` | `600000` | Budget for one blob upload or download. |
-| `excludes` | `.git`, `node_modules`, `.venv`, build caches, Syncthing's `.stfolder`, `.stversions` and `.stignore`, and similar | File and folder names a copy leaves out wherever they appear. |
+| `excludes` | `.git`, `node_modules`, `.venv`, build caches, Syncthing's `.stfolder`, `.stversions` and `.stignore`, and similar | File and folder names a copy leaves out wherever they appear. File sync's conflict copies are always left out. |
 | `chunkBytes` | `33554432` | Largest plaintext chunk of one blob; with its encryption overhead it must fit the API's `offers.maxBlobBytes`. |
 | `maxBytes` | `2147483648` | Largest project a copy carries; at most the API's `offers.maxBundleBytes`. |
 | `folder` | `Projects` | Folder under the recipient's Aeven folder that accepted copies are placed in. |

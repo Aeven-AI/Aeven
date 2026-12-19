@@ -77,7 +77,7 @@ A session joins the project of the directory it runs in: create a session in a p
 
 Hide a session from the grouping when it should stop appearing there: it disappears from the visible list, while its session, history, and place in the project stay intact. Remove a project when it is no longer needed: it leaves the list, and its folder, files, and session histories are never touched — those sessions are archived. Adding the same directory again afterwards starts a fresh project without the old sessions.
 
-Move a session or a project to the Trash when the user deletes it: `trashSession(id)` and `trashWorkspace(id)` take it out of every list but the Trash while its history, folder, and place stay, and `restoreSession(id)` and `restoreWorkspace(id)` put it back. After `trashDays` (14 by default) the registry deletes a trashed project as `delete(id)` does and announces trashed sessions on `workspace/trash-expired`, whose Consumer erases them; the check runs at start and every `trashSweepMs`.
+Move a session or a project to the Trash when the user deletes it: `trashSession(id)` and `trashWorkspace(id)` take it out of every list but the Trash while its history, folder, and place stay, and `restoreSession(id)` and `restoreWorkspace(id)` put it back. After `trashDays` (14 by default) the registry deletes a trashed project as `delete(id)` does and announces trashed sessions on `workspace/trash-expired`, whose Consumer erases them; the check runs at start and every `trashSweepMs`. Items of an account that syncs wait until this device is connected and has caught up, since another device may have restored one meanwhile.
 
 -----
 

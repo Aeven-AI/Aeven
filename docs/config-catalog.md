@@ -5274,6 +5274,11 @@ export interface Config extends SessionSyncTuning {
    * conversation there can run on them here. A device that is always on itself publishes none.
    */
   publishedRoutes: string[]
+  /**
+   * File keeping the erasures and moves made here while their account does not sync on this device, until it does;
+   * `session-sync/waiting-erasures.json` in the AVN home by default.
+   */
+  waitingErasuresFile?: string
 }
 
 /** Tuning the plugin configures. */
@@ -7816,6 +7821,11 @@ export interface Config {
   completeDirectory: string
   /** Longest a read waits for a file that is still arriving from another device. */
   readWaitMs: number
+  /**
+   * Longest a read waits for the newer version of a file that is here, and a command that reads the whole tree for the
+   * changes of a folder whose first download finished before.
+   */
+  staleWaitMs: number
   /** Interval between checks for a file a read waits for. */
   readPollMs: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
@@ -7832,10 +7842,13 @@ export interface Config {
   conflictTextMaxBytes: number
   /** Most conflicting files whose two versions are read at once for the compare view. */
   conflictReadConcurrency: number
+  /** Grace a stopped command that resolves a conflict gets before it is killed. */
+  stopGraceMs: number
   /**
    * For a Host serving many accounts, the absolute directory holding each account's managed folder: every folder
    * workspace of the account then lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` unasked, and
-   * conflicts show no file text and are resolved on another device. Omitted, workspaces land under `root`.
+   * conflicts show no file text and are resolved by a command in the account's jail, which needs the `sandbox` and
+   * `subprocess` capabilities. Omitted, workspaces land under `root`.
    */
   managedRoot?: string
 }

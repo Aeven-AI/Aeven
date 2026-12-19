@@ -50,7 +50,7 @@ wire 值是按 `seq` 严格递增、按 `turn` 不减的完整条目数组（整
 
 `turnDeliverables` 的 wire 值列出每个产出过文件的轮次，按首次结算顺序给出 `{ turn, produced }` 条目。每个文件来自一次成功的 `write`、`edit` 或修改型 `str_replace_editor` 调用，来自 Claude Code 的一次成功的 `Write`、`Edit` 或 `MultiEdit` 调用或 Antigravity 的一次成功的 `write_file` 或 `edit_file` 调用（使用此类模型的对话以这些名称记录它们），或来自命令结果声明的、或后台任务完成通知列出的 `producedFiles`（后者归入最新开始的轮次），或来自结果未声明 `producedFiles` 的成功 `bash` 调用的命令文本中经重定向与 `tee` 写入的文件（标记为 `shell`，属于推测），读取它们的是聊天 `deliverables` Definition 所用的同一组 `./client` 读取函数。一次修改多个文件、中途失败的 `edit` 会计入其错误中报告为已编辑的文件。有两类条目是该轮次应用预览的候选，而不是更改，由 `isFileChange` 区分：`opened` 是一次成功的 `sidebar_files` 调用打开的网页，`built` 是命令写出但未提到的网页。文件按轮次以路径和声明方式折叠：`seq` 为首次结算，仅当每次修改都记录了行数时，wire 值才包含累加的行数，最新的存储副本优先。`session/rewind` 会丢弃在其目标处或之后首次结算的文件。等待结果的调用只留在 Host 状态中，不发布任何内容。
 
-显式 HTML 选择按结算顺序单独记录，以便回退时移除后续选择。每条路径以最后一次显式 `appEntry` 为准。指定预览页的轮次仅交付这些页面作为应用。
+显式 HTML 选择按结算顺序单独记录，以便回退时移除后续选择。每条路径以最后一次显式 `appEntry` 为准。指定预览页的轮次仅交付这些页面作为应用。`previewPage` 给出应用卡片为某轮次的文件打开的页面；聊天与 [Created 列表](../../host/artifacts/README.zh.md)共用它，因此两处打开同一个页面。
 
 ### 失败与恢复
 
