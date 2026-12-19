@@ -91,6 +91,10 @@ export class MemorySyncDevice {
   lan = false
   /** Whether the relay serves this device; false models a local network with no server reachable. */
   relay = true
+  /** Whether this device still receives what the others wrote while it was away. */
+  catchingUp = false
+  /** Whether it holds the account's key while `disabled`, so documents open and their changes wait. */
+  keyHeld = false
   private readonly docs = new Map<string, Y.Doc>()
   private readonly local = new Map<string, string>()
   private readonly outbox: Array<{ name: string; update: Uint8Array }> = []
@@ -170,7 +174,8 @@ export class MemorySyncDevice {
         if (!joined(owner)) return { state: 'starting', pending: 0, queued: 0 }
         const state: SyncState = this.relay ? this.state : 'offline'
         const status: SyncStatus = { state, pending: this.outbox.length, queued: this.outbox.length }
-        return state === 'disabled' ? status : { ...status, device: this.deviceIn(owner) as DeviceId }
+        if (state === 'disabled') return this.keyHeld ? { ...status, documents: true } : status
+        return { ...status, device: this.deviceIn(owner) as DeviceId, ...this.catchingUp ? { catchingUp: true } : {} }
       },
       joinProject: (projectId: string, member: string, _key: Uint8Array): string => {
         const members = this.projects.get(projectId) ?? new Set<string>()

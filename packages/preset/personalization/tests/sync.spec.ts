@@ -31,12 +31,73 @@ describe('personalization sync', () => {
     const a = home(network.device())
     const b = home(network.device())
     await b.sync.attach(OWNER)
-    const changed = a.store.update(OWNER, { voice: 'warm', notes: 'Call me Olivier.' })
-    await a.sync.publish(OWNER, changed.state)
+    a.store.update(OWNER, { voice: 'warm', notes: 'Call me Olivier.' })
+    await a.sync.publish(OWNER, ['voice', 'notes'])
     await vi.waitFor(() => { expect(b.store.read(OWNER)).toMatchObject({ voice: 'warm', notes: 'Call me Olivier.' }) })
-    const fromB = b.store.update(OWNER, { masterPrompt: 'Be brief.' })
-    await b.sync.publish(OWNER, fromB.state)
+    b.store.update(OWNER, { masterPrompt: 'Be brief.' })
+    await b.sync.publish(OWNER, ['masterPrompt'])
     await vi.waitFor(() => { expect(a.store.read(OWNER)).toMatchObject({ voice: 'warm', masterPrompt: 'Be brief.' }) })
+  })
+
+  it('leaves the fields the person did not change alone on a device that has not received them yet', async () => {
+    const network = new MemorySyncNetwork()
+    // A second desktop signs in, and the person picks a voice before the account's data arrived.
+    const joining = network.device('offline')
+    const a = home(network.device())
+    a.store.update(OWNER, { notes: 'Call me Olivier.', masterPrompt: 'Be brief.' })
+    await a.sync.attach(OWNER)
+    const b = home(joining)
+    b.store.update(OWNER, { voice: 'warm' })
+    await b.sync.publish(OWNER, ['voice'])
+    joining.setState('online')
+    for (const other of [a, b]) {
+      await vi.waitFor(() => {
+        expect(other.store.read(OWNER)).toMatchObject({ voice: 'warm', notes: 'Call me Olivier.', masterPrompt: 'Be brief.' })
+      })
+    }
+  })
+
+  it('keeps the later of two changes devices made while apart, whichever device reconnects', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      for (let round = 0; round < 8; round += 1) {
+        const network = new MemorySyncNetwork()
+        const devices = [network.device(), network.device()] as const
+        const [a, b] = devices.map(home) as [ReturnType<typeof home>, ReturnType<typeof home>]
+        await a.sync.attach(OWNER)
+        await b.sync.attach(OWNER)
+        a.store.update(OWNER, { notes: 'first' })
+        await a.sync.publish(OWNER, ['notes'])
+        for (const device of devices) device.setState('offline')
+        vi.setSystemTime(Date.now() + 60_000)
+        a.store.update(OWNER, { notes: 'earlier' })
+        await a.sync.publish(OWNER, ['notes'])
+        vi.setSystemTime(Date.now() + 60_000)
+        b.store.update(OWNER, { notes: 'later' })
+        await b.sync.publish(OWNER, ['notes'])
+        for (const device of devices) device.setState('online')
+        expect([a.store.read(OWNER).notes, b.store.read(OWNER).notes]).toEqual(['later', 'later'])
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a change made while sync was off, over a restart', async () => {
+    const network = new MemorySyncNetwork()
+    const other = home(network.device())
+    other.store.update(OWNER, { notes: 'old' })
+    await other.sync.attach(OWNER)
+    const device = network.device('starting')
+    const before = home(device)
+    before.store.update(OWNER, { notes: 'new' })
+    await before.sync.publish(OWNER, ['notes'])
+    const after = home(device)
+    after.store.update(OWNER, { notes: 'new' })
+    device.state = 'online'
+    await after.sync.attach(OWNER)
+    expect(after.store.read(OWNER).notes).toBe('new')
+    await vi.waitFor(() => { expect(other.store.read(OWNER).notes).toBe('new') })
   })
 
   it('seeds an empty document only from a caught-up device whose person changed something', async () => {

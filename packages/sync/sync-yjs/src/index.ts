@@ -23,7 +23,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import { accountHomePath, avnHomePath, ACCOUNTS_DIR_NAME } from '@aeven/home-paths'
 import {
-  Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus,
+  opensDocuments, Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus,
   type SyncStreamBatch,
 } from '@aeven/sync'
 import type { DeviceId, OpaqueId } from '@aeven/sync-vault'
@@ -872,7 +872,8 @@ export default class YjsSync extends Sync {
 
   /** @inheritdoc */
   async openDocument(owner: string, name: string): Promise<SyncDocument> {
-    const vault = this.readyVault(owner)
+    const vault = this.accounts.get(owner)?.vault
+    if (vault === undefined || !opensDocuments(vault.status())) throw new Error('this device does not sync the account')
     await vault.settleDocument(name)
     return vault.openDocument(name)
   }

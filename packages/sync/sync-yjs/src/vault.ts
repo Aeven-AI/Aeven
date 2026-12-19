@@ -340,8 +340,12 @@ export class AccountVault {
     return this.store.enabled() ? this.store.accountKey() : undefined
   }
 
+  /**
+   * The account key this device holds, whether or not it syncs now: while the user has sync off, documents still open
+   * and take changes, which are stored here and wait in the outbox.
+   */
   private requireKey(): Uint8Array {
-    const key = this.key()
+    const key = this.store.accountKey()
     if (key === undefined) throw new Error('this device does not sync the account')
     return key
   }
@@ -363,13 +367,16 @@ export class AccountVault {
   }
 
   /**
-   * Turn syncing on or off for this device. Turning it off keeps the local copy; turning it on again resumes
-   * from where the device stopped.
+   * Turn syncing on or off for this device. Turning it off keeps the local copy, whose documents still open and take
+   * changes; turning it on again resumes from where the device stopped and sends those changes.
    * @param enabled - whether this device syncs the account.
    */
   setEnabled(enabled: boolean): void {
     this.store.setEnabled(enabled)
-    if (!enabled) this.connection?.close()
+    if (!enabled) {
+      this.relay = undefined
+      this.connection?.close()
+    }
     this.setState(!enabled ? 'disabled' : this.store.accountKey() === undefined ? 'starting' : 'offline')
   }
 
@@ -382,6 +389,7 @@ export class AccountVault {
     this.queued = pending === 0 ? 0 : Math.max(this.queued, pending)
     return {
       state: this.state, device: this.device, pending, queued: this.queued,
+      ...this.state === 'disabled' && this.store.accountKey() !== undefined ? { documents: true } : {},
       ...this.catchingUp !== undefined || this.applying !== undefined ? { catchingUp: true } : {},
       ...this.error === undefined ? {} : { error: this.error },
       ...this.protection === undefined ? {} : { protection: this.protection },
@@ -1203,7 +1211,7 @@ export class AccountVault {
 
   private sendLan(frame: Uint8Array): void {
     const sender = this.lanSender
-    if (sender === undefined || !sender.hasPeers()) return
+    if (sender === undefined || !this.ready() || !sender.hasPeers()) return
     for (const part of prepareFrame(frame, this.requireKey(), publishFrameLimit(this.tuning.publishBytes))) sender.send(part)
   }
 

@@ -363,6 +363,7 @@ export default class SyncthingFileSync extends FileSync {
     await mkdir(folder.path, { recursive: true })
     this.demand()
     await this.write(async (running) => {
+      await this.startOverIfReplaced(running, folder)
       await this.applyFolder(running, folder)
       await this.refreshStatus(running, folder.id)
     })
@@ -652,11 +653,26 @@ export default class SyncthingFileSync extends FileSync {
     }
     await this.applyDevices(running)
     for (const folder of this.folders.values()) {
+      await this.startOverIfReplaced(running, folder)
       await this.applyFolder(running, folder)
       await this.refreshStatus(running, folder.id)
     }
     this.unapplied = false
     clearTimeout(this.reapplyTimer)
+  }
+
+  /**
+   * Remove a configured folder that now has another directory, or whose directory was emptied or made again, so the
+   * next configuration starts it over. Syncthing marks a directory once and refuses one without the mark, so the
+   * folder would otherwise stay stopped for good. Nothing is deleted on either side: a folder that starts over has no
+   * record of files to miss, and receives what it lacks.
+   */
+  private async startOverIfReplaced(running: Running, folder: FileSyncFolder): Promise<void> {
+    const configured = (await running.rest.folders()).find(candidate => candidate.id === folder.id)
+    if (configured === undefined) return
+    const marked = await stat(join(folder.path, FOLDER_MARKER)).then(() => true, (error: unknown) => (error as NodeJS.ErrnoException).code !== 'ENOENT')
+    if (configured.path === folder.path && (marked || !await directoryExists(folder.path))) return
+    await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(folder.id)}`)
   }
 
   private async removeFolder(running: Running, id: FileSyncFolderId): Promise<void> {
@@ -871,8 +887,11 @@ function wantedFromPeers(info: unknown): boolean {
   return local === null || local === undefined || local.deleted === true || JSON.stringify(local.version) !== JSON.stringify(global.version)
 }
 
+/** The directory Syncthing makes in a folder when it first takes it, and requires on every later start. */
+const FOLDER_MARKER = '.stfolder'
+
 /** Directories Syncthing keeps in every folder for itself, which never sync. */
-const SYNCTHING_DIRECTORIES = ['.stversions', '.stfolder']
+const SYNCTHING_DIRECTORIES = ['.stversions', FOLDER_MARKER]
 
 /**
  * Directories a Host keeps in an account's folder for itself, which never sync whatever the user's ignore patterns

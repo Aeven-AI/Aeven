@@ -511,3 +511,58 @@ describe('a shared project\'s sessions', () => {
     expect(registry.archivedSessionIds).toEqual([SessionId('private'), SessionId('last')])
   })
 })
+
+describe('the Trash of a device that was away', () => {
+  const FIFTEEN_DAYS = 15 * 86_400_000
+
+  it('does not delete a workspace another device restored, and deletes one that stayed in the Trash', async () => {
+    const network = new MemorySyncNetwork()
+    const phone = await device(network.device())
+    const pool = new MemoryMediaPool()
+    const laptopSync = network.device()
+    const laptop = await device(laptopSync, [], false, [], {}, pool)
+    const restored = await phone.create(await folder('restored'), 'Restored', OWNER)
+    const gone = await phone.create(await folder('gone'), 'Gone', OWNER)
+    await phone.trashWorkspace(restored.id)
+    await phone.trashWorkspace(gone.id)
+    const onLaptop = (id: WorkspaceId) => laptop.list().find(workspace => workspace.id === id)
+    await until(() => onLaptop(restored.id)?.trashedAt !== undefined && onLaptop(gone.id)?.trashedAt !== undefined ? true : undefined, 'both in the Trash')
+    laptopSync.setState('offline')
+    await phone.restoreWorkspace(restored.id)
+
+    // The laptop starts again after the days ran out, at first without a connection.
+    const real = Date.now
+    Date.now = () => real() + FIFTEEN_DAYS
+    try {
+      const started = await device(laptopSync, [], false, [], {}, pool)
+      const sweep = () => (started as unknown as { sweepTrash: () => Promise<void> }).sweepTrash()
+      await sweep()
+      expect(titles(started)).toEqual(expect.arrayContaining(['Restored', 'Gone']))
+      laptopSync.catchingUp = true
+      laptopSync.setState('online')
+      await sweep()
+      expect(titles(started)).toContain('Gone')
+      laptopSync.catchingUp = false
+      await sweep()
+      await until(() => titles(started).includes('Gone') ? undefined : true, 'the expired workspace gone')
+      expect(started.list().find(workspace => workspace.id === restored.id)?.trashedAt).toBeUndefined()
+      expect(titles(phone)).toContain('Restored')
+    } finally {
+      Date.now = real
+    }
+  })
+
+  it('restores an item another device with a clock ahead of this one moved to the Trash', async () => {
+    const network = new MemorySyncNetwork()
+    const desktop = await device(network.device())
+    const phone = await device(network.device())
+    const workspace = await desktop.create(await folder('ahead'), 'Ahead', OWNER)
+    await until(() => titles(phone).includes('Ahead') ? true : undefined, 'the workspace on the phone')
+    const real = Date.now
+    Date.now = () => real() + 300_000
+    await desktop.trashWorkspace(workspace.id).finally(() => { Date.now = real })
+    await until(() => phone.list().find(entry => entry.id === workspace.id)?.trashedAt, 'the Trash on the phone')
+    await phone.restoreWorkspace(workspace.id)
+    await until(() => desktop.list().find(entry => entry.id === workspace.id)?.trashedAt === undefined ? true : undefined, 'the restore on the desktop')
+  })
+})

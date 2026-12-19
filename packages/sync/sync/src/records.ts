@@ -6,6 +6,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import type { SyncDocument } from './index.ts'
+import { opensDocuments } from './status.ts'
 
 /** One record as the document holds it; without a value it was removed. */
 interface RecordEntry<T> {
@@ -37,6 +38,45 @@ export interface AccountRecordsOptions<T> {
    */
   readonly apply: (owner: string, key: string, value: T | undefined) => void | Promise<void>
 }
+
+/**
+ * A time for a write that replaces one made at `previous`: now, or just after `previous` when the clock of the device
+ * that wrote it is ahead of this one's, so a write made after seeing another always counts as the later one.
+ * @param previous - when the replaced state was written, in milliseconds since the Unix epoch; absent for a first write.
+ * @returns milliseconds since the Unix epoch.
+ */
+export function laterThan(previous: number | undefined): number {
+  return Math.max(Date.now(), (previous ?? 0) + 1)
+}
+
+/**
+ * Put back the later of two entries written at the same time on two devices. A Yjs map keeps one of them by writer id,
+ * whichever was written later; the device whose entry lost writes it again when it carries the later time, and the
+ * rewrite, made after both, reaches every device. Call it in the map's observer, before storing the changed entries.
+ * @param event - another device's change.
+ * @param timeOf - when an entry was written, in milliseconds since the Unix epoch, or undefined when it does not say.
+ */
+export function keepLaterWrites<T>(event: YMapEvent<T>, timeOf: (entry: T) => number | undefined): void {
+  const restored = new Map<string, T>()
+  for (const [key, change] of event.changes.keys) {
+    if (change.action !== 'update') continue
+    const before = change.oldValue as T | undefined
+    const after = event.target.get(key)
+    if (before === undefined || before === null || after === undefined || after === null) continue
+    const [earlier, later] = [timeOf(after), timeOf(before)]
+    if (earlier !== undefined && later !== undefined && later > earlier) restored.set(key, before)
+  }
+  if (restored.size === 0) return
+  const write = (): void => { for (const [key, entry] of restored) event.target.set(key, entry) }
+  if (event.target.doc === null) write()
+  else event.target.doc.transact(write, KEPT_LATER)
+}
+
+/** Origin of the transaction that writes a later entry again. */
+const KEPT_LATER = Symbol('sync-kept-later')
+
+/** Device-local value that names a document's records written while the document could not open. */
+const waitingKey = (document: string): string => `${document}/waiting`
 
 /**
  * Mirror between one kind of locally stored records and each account's synced document. Construct it once in the
@@ -76,9 +116,11 @@ export class AccountRecords<T> {
    */
   changed(owner: string, key: string): void {
     this.ctx.emit('sync/changed', owner, this.options.kind)
-    const waiting = this.waiting.get(owner) ?? new Set<string>()
-    waiting.add(key)
-    this.waiting.set(owner, waiting)
+    const waiting = this.waitingOf(owner)
+    if (!waiting.has(key)) {
+      waiting.add(key)
+      this.keepWaiting(owner)
+    }
     void this.attach(owner).then((handle) => {
       if (handle !== undefined) this.flush(owner, handle)
     })
@@ -93,13 +135,14 @@ export class AccountRecords<T> {
     const existing = this.open.get(owner)
     if (existing !== undefined) return existing
     const sync = this.ctx.get('sync')
-    const state = sync?.status(owner).state
-    if (sync === undefined || state === undefined || state === 'disabled' || state === 'starting') return Promise.resolve(undefined)
+    if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, this.options.document).then(async (handle) => {
       const map = this.mapOf(handle)
       this.flush(owner, handle)
       map.observe((event: YMapEvent<RecordEntry<T>>, transaction: Transaction) => {
-        if (!transaction.local) void this.take(owner, map, [...event.keysChanged])
+        if (transaction.local) return
+        keepLaterWrites(event, entry => entry.changedAt)
+        void this.take(owner, map, [...event.keysChanged])
       })
       await this.take(owner, map, [...map.keys()])
       for (const [key, value] of this.options.local(owner)) {
@@ -115,15 +158,39 @@ export class AccountRecords<T> {
     return opening
   }
 
+  /** The account's waiting keys, with those an earlier run of this Host left. */
+  private waitingOf(owner: string): Set<string> {
+    let waiting = this.waiting.get(owner)
+    if (waiting === undefined) {
+      waiting = new Set()
+      try {
+        const stored: unknown = JSON.parse(this.ctx.get('sync')?.localValue(owner, waitingKey(this.options.document)) ?? '[]')
+        if (Array.isArray(stored)) for (const key of stored) if (typeof key === 'string') waiting.add(key)
+      } catch {
+        // Sync holds nothing for the account yet, so no earlier run left a key.
+      }
+      this.waiting.set(owner, waiting)
+    }
+    return waiting
+  }
+
+  /** Remember the waiting keys across a restart, since the document may not open before one. */
+  private keepWaiting(owner: string): void {
+    try {
+      this.ctx.get('sync')?.setLocalValue(owner, waitingKey(this.options.document), JSON.stringify([...this.waitingOf(owner)]))
+    } catch {
+      // Sync holds nothing for the account yet; the keys stay in memory until it does.
+    }
+  }
+
   private mapOf(handle: SyncDocument): YMap<RecordEntry<T>> {
     return handle.doc.getMap<RecordEntry<T>>(MAP)
   }
 
   /** Write the waiting keys' local state into the document, where it differs. */
   private flush(owner: string, handle: SyncDocument): void {
-    const keys = this.waiting.get(owner)
-    if (keys === undefined) return
-    this.waiting.delete(owner)
+    const keys = [...this.waitingOf(owner)]
+    if (keys.length === 0) return
     const map = this.mapOf(handle)
     const local = this.options.local(owner)
     handle.doc.transact(() => {
@@ -131,9 +198,11 @@ export class AccountRecords<T> {
         const value = local.get(key)
         const entry = map.get(key)
         if (entry === undefined ? value === undefined : same(entry.value, value)) continue
-        map.set(key, { ...value === undefined ? {} : { value }, changedAt: Date.now() })
+        map.set(key, { ...value === undefined ? {} : { value }, changedAt: laterThan(entry?.changedAt) })
       }
     })
+    this.waitingOf(owner).clear()
+    this.keepWaiting(owner)
   }
 
   /** Store the document's state of these records where it differs from the local one. */
@@ -143,7 +212,7 @@ export class AccountRecords<T> {
       for (const key of keys) {
         const entry = map.get(key)
         // A local write not published yet is newer than what the document held.
-        if (entry === undefined || this.waiting.get(owner)?.has(key) === true) continue
+        if (entry === undefined || this.waitingOf(owner).has(key)) continue
         if (same(this.options.local(owner).get(key), entry.value)) continue
         try {
           await this.options.apply(owner, key, entry.value)

@@ -6,6 +6,7 @@
  */
 import { isAbsolute } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
+import { laterThan } from '@aeven/sync'
 import z from '@deepseek-ai/schemastery'
 import { randomUUID } from 'node:crypto'
 import { capabilityName, CapabilityStore, supportingPath } from './store.ts'
@@ -133,7 +134,7 @@ export default class Capabilities extends Service {
     return this.serialize(owner, name, async () => {
       const existing = await this.store.record(owner, name)
       const work = existing?.origin ?? (options.origin === undefined ? undefined : redactedOrigin(options.origin))
-      const now = Date.now()
+      const now = laterThan(existing?.updatedAt)
       await this.store.write(owner, {
         name,
         description: oneLine(redactSecrets(draft.description)),
@@ -171,7 +172,7 @@ export default class Capabilities extends Service {
       const current = await this.require(owner, name)
       const occurrences = current.content.split(edit.oldString).length - 1
       if (occurrences !== 1) throw new Error(`the passage to replace must occur exactly once in ${name}; found ${occurrences}`)
-      const now = Date.now()
+      const now = laterThan(current.updatedAt)
       await this.store.write(owner, {
         ...record(current),
         revision: current.revision + 1,
@@ -197,7 +198,7 @@ export default class Capabilities extends Service {
     return this.serialize(owner, capabilityName(name), async () => {
       const current = await this.require(owner, name)
       await this.store.writeFile(owner, name, file, redactSecrets(content))
-      const now = Date.now()
+      const now = laterThan(current.updatedAt)
       await this.store.write(owner, {
         ...record(current),
         revision: current.revision + 1,
@@ -221,7 +222,7 @@ export default class Capabilities extends Service {
   setStatus(owner: string, name: string, status: CapabilityStatus, sessionId: string | undefined): Promise<Capability> {
     return this.serialize(owner, capabilityName(name), async () => {
       const current = await this.require(owner, name)
-      const now = Date.now()
+      const now = laterThan(current.updatedAt)
       await this.store.write(owner, {
         ...record(current),
         status,
@@ -278,7 +279,7 @@ export default class Capabilities extends Service {
       const current = await this.require(owner, name)
       const kept = await this.store.version(owner, name, revision)
       if (kept === undefined) throw new Error(`no kept revision ${revision} of ${name}`)
-      const now = Date.now()
+      const now = laterThan(current.updatedAt)
       await this.store.write(owner, {
         ...record(current),
         revision: current.revision + 1,
@@ -339,7 +340,7 @@ export default class Capabilities extends Service {
     const settled = supported.status === current.status
       && (supported.trustedRevision ?? current.trustedRevision) === current.trustedRevision
     if (settled) return current
-    const now = Date.now()
+    const now = laterThan(current.updatedAt)
     await this.store.write(owner, {
       ...record(current),
       status: supported.status,

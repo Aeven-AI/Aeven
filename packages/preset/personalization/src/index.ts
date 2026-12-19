@@ -159,7 +159,8 @@ export default class PersonalizationController extends TypertRemoteService {
   @Remote
   update(update: PersonalizationUpdate): PersonalizationChange {
     const owner = this.owner()
-    return this.change(this.store.update(owner, update), owner)
+    const fields = (['voice', 'notes', 'masterPrompt'] as const).filter(field => update[field] !== undefined)
+    return this.change(this.store.update(owner, update), owner, fields)
   }
 
   /**
@@ -169,12 +170,14 @@ export default class PersonalizationController extends TypertRemoteService {
   @Remote
   resetMasterPrompt(): PersonalizationChange {
     const owner = this.owner()
-    return this.change(this.store.resetMasterPrompt(owner), owner)
+    return this.change(this.store.resetMasterPrompt(owner), owner, ['masterPrompt'])
   }
 
-  private change(stored: StoredChange, owner: string): PersonalizationChange {
+  private change(stored: StoredChange, owner: string, fields: ReadonlyArray<'voice' | 'notes' | 'masterPrompt'>): PersonalizationChange {
     if (stored.changed) {
-      void this.synced.publish(owner, stored.state)
+      this.synced.publish(owner, fields).catch((error: unknown) => {
+        this.ctx.logger('personalization').warn(`personalization: publishing a change failed: ${String(error)}`)
+      })
       this.ctx.emit('sync/changed', owner, 'personalization')
     }
     return {
