@@ -1221,6 +1221,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       const paths = new Set<string>()
       newest: for (const entry of [...state.turns].reverse()) {
         for (const file of [...entry.produced].reverse()) {
+          if (file.opened === true || file.built === true) continue
           // A declared output is recorded relative to the workspace root; a file tool's path to the directory it ran in.
           paths.add(isAbsolute(file.path) ? file.path : resolvePath(file.declared === true ? root : cwd, file.path))
           if (paths.size >= this.config.historyTurnFiles) break newest

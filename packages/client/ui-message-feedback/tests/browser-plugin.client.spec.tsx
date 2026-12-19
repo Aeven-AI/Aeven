@@ -36,6 +36,8 @@ const seeded: MessageFeedbackItem = {
 async function bench() {
   const ctx = new Context()
   const calls: { method: string; request: unknown }[] = []
+  /** The plugin's listeners of events the Host sends this account's pages. */
+  const listeners = new Map<string, (...args: unknown[]) => void>()
   // The generated face wraps every business result in the carrier envelope.
   const carried = <T,>(value: T) => Promise.resolve({ ok: true as const, value })
   const messageFeedback = {
@@ -56,6 +58,11 @@ async function bench() {
     constructor(serviceCtx: Context) {
       super(serviceCtx, 'remote')
     }
+
+    $on(event: string, listener: (...args: never[]) => void): () => void {
+      listeners.set(event, listener as (...args: unknown[]) => void)
+      return () => { listeners.delete(event) }
+    }
   }
   new RemoteService(ctx)
   ctx.provide('remote.messageFeedback', messageFeedback)
@@ -70,6 +77,7 @@ async function bench() {
     ctx,
     fiber,
     calls,
+    send: (event: string, ...args: unknown[]) => { listeners.get(event)?.(...args) },
     entry: () => {
       const entry = ctx.slots.entries('conversation.chat.assistant-actions')[0]
       if (entry === undefined) return undefined
@@ -177,6 +185,22 @@ describe('ui-message-feedback browser plugin', () => {
     const reads = b.calls.filter(call => call.method === 'list')
     expect(reads).toHaveLength(before + 1)
     expect(reads.at(-1)?.request).toEqual({ sessionId: 'warm' })
+  })
+
+  it('refreshes Sessions already read when a rating was given on another device, and for no other kind of change', async () => {
+    const b = await bench()
+    await b.fiber.await()
+    await b.entry()!.inject!(sid('warm')).ensure()
+    const reads = () => b.calls.filter(call => call.method === 'list').length
+    const before = reads()
+
+    b.send('sync/changed', 'owner', 'personalization')
+    await Promise.resolve()
+    expect(reads()).toBe(before)
+
+    b.send('sync/changed', 'owner', 'feedback')
+    await Promise.resolve()
+    expect(reads()).toBe(before + 1)
   })
 
   it('withdraws the registration and disposes controllers with the plugin fiber', async () => {

@@ -40,7 +40,8 @@ declare module '@deepseek-ai/cordis' {
       /**
        * Open a file of a conversation in its Files sidebar, and keep the file in the conversation's address while a
        * Files pill shows it, so a reload or a copied address opens it again.
-       * @param link - the conversation, the file's path, and its stored copy when it has one.
+       * @param link - the conversation, the file's path, its stored copy when it has one, and `view: 'source'` to open an
+       * app's page as its code.
        */
       open(link: ArtifactLink): void
     }
@@ -163,7 +164,8 @@ export function apply(ctx: Context): void {
   const forget = (): void => {
     const current = linked
     linked = undefined
-    if (current !== undefined && typeof location !== 'undefined' && location.hash === artifactFragment(current.link)) {
+    if (current !== undefined && typeof location !== 'undefined'
+      && linkedArtifact(location.pathname, location.hash)?.path === current.link.path) {
       writeFragment('')
     }
   }
@@ -175,8 +177,10 @@ export function apply(ctx: Context): void {
     // An address written before the file had a stored copy names none; the kept list knows the copy stored since.
     const { attachmentId } = withKnownCopy(current.link, kept)
     const copy = attachmentId === undefined ? undefined : attachmentUrl({ sessionId }, attachmentId)
-    // A file the sidebar has no viewer for, and one the missing-file dialog reported, leaves no fragment behind.
-    void files.open(sessionId, path, copy).then((opened) => { if (opened !== 'shown' && linked === current) forget() })
+    // A file the sidebar has no viewer for, and one the missing-file dialog reported, leaves no fragment behind. An
+    // app's page the address names as code opens as its code.
+    const opening = current.link.view === 'source' ? files.source(sessionId, path) : files.open(sessionId, path, copy)
+    void opening.then((opened) => { if (opened !== 'shown' && linked === current) forget() })
   }
   // A linked page's preview site is asked for at once, while the conversation and its Files pane still load.
   let sitePages: Context['sitePages'] | undefined
@@ -184,7 +188,7 @@ export function apply(ctx: Context): void {
     if (linked?.opening === true) sitePages?.prepare(linked.link.sessionId, linked.link.path, linked.published)
   }
   const follow = (link: ArtifactLink, published?: boolean): void => {
-    const target = { sessionId: link.sessionId, path: link.path, attachmentId: link.attachmentId }
+    const target = { sessionId: link.sessionId, path: link.path, attachmentId: link.attachmentId, view: link.view }
     linked = { link: target, opening: true, shown: false, published }
     prepareLinked()
     openLinked()
@@ -198,10 +202,13 @@ export function apply(ctx: Context): void {
   const track = (): void => {
     const current = linked
     if (current === undefined || files === undefined) return
-    if (files.shows(current.link.sessionId, current.link.path)) {
+    const view = files.view(current.link.sessionId, current.link.path)
+    if (view !== undefined) {
       current.shown = true
+      // The address says how the page shows, so a reload opens it the same way.
+      const shown = { ...current.link, view: view === 'source' ? 'source' as const : undefined }
       if (typeof location !== 'undefined' && location.pathname === conversationPath(current.link.sessionId)) {
-        writeFragment(artifactFragment(current.link))
+        writeFragment(artifactFragment(shown))
       }
     } else if (current.shown) {
       forget()

@@ -70,6 +70,13 @@ function fieldOf(value: unknown, key: string): unknown {
   return typeof value === 'object' && value !== null ? Reflect.get(value, key) : undefined
 }
 
+/** The audience an event names itself, as the account and shared project its subject belongs to. */
+function reachOf(value: unknown): RemoteEventAudience {
+  const owner = fieldOf(value, 'owner')
+  const project = fieldOf(value, 'project')
+  return { owner: typeof owner === 'string' ? owner : undefined, ...typeof project === 'string' ? { project } : {} }
+}
+
 /** Create the sole queue and listener set consumed by the registered Gateway. */
 function remoteEventSource(ctx: Context): TypertRemoteEventSource {
   return (signal) => {
@@ -87,11 +94,18 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
       audiences.set(id, value)
     }
     const audienceOf = (event: string, args: readonly unknown[]): RemoteEventAudience | undefined => {
-      if ((event === 'sync/status' || event === 'sync/devices' || event === 'api-session/reach') && typeof args[0] === 'string') {
+      if ((event === 'sync/status' || event === 'sync/changed' || event === 'sync/devices' || event === 'api-session/reach') && typeof args[0] === 'string') {
         return { owner: args[0] }
       }
       // A Session's artifacts as one account may read them go to that account only.
       if (event === 'artifacts/change' && typeof args[2] === 'string') return { owner: args[2] }
+      // The conversation need not be in memory: another device of the account may have published its app.
+      if (event === 'app-preview/published') return reachOf(args[2])
+      // A removed Session is gone from memory, and may never have been in it; the event names who could see it.
+      if (event === 'api-session/removed' && args[1] !== undefined) {
+        audiences.delete(args[0] as string)
+        return reachOf(args[1])
+      }
       const sessionId = NOTIFICATION_SESSION[event]?.(args)
       if (typeof sessionId !== 'string') return undefined
       const existing = audiences.get(sessionId)

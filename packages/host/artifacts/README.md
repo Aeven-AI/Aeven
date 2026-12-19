@@ -43,6 +43,7 @@ The service requires `sessionPersistence` and `identityUsers`. When present it a
 | --- | --- | --- |
 | `readsPerPage` | 20 | Session logs one `list` call reads at most; Sessions whose list is already kept do not count. |
 | `backgroundScanMs` | 0 | How often every account whose Sessions this Host stores is scanned in the background, each as that account, so its card pictures are drawn and its present files recorded without anyone opening the page; 0 scans only on request. One pass runs at a time, one account after another, lists the stored Sessions once for every account and page, and reads only Session logs that changed. The hosted and desktop bundles set 30 minutes. |
+| `followDelayMs` | 2,000 | How long another device's changes to one conversation, or to the files it holds, must pause before this Host reads them for the list, so a turn running elsewhere is read once at its end. |
 | `cacheFile` | absent | JSON file the derived lists and each account's last complete answer are kept in across restarts; absent, they are kept in memory only. |
 | `titleChars` | 65,536 | Characters of a page's opening searched for its `<title>`. |
 | `searchFile` | absent | SQLite database of the search index; absent, the index lives in memory and is rebuilt after a restart. |
@@ -90,7 +91,7 @@ Each failure costs one round and is logged at debug level under `artifacts`. A l
 
 ### Derived lists and paging
 
-`collectArtifacts` folds one Session log into its artifacts. `list` keeps each Session's result by stored revision, in memory and in `cacheFile` (written through a temporary name, one write at a time), and forgets Sessions gone from storage while keeping other accounts' entries. A page stops after `readsPerPage` log reads, so a cold scan answers its first cards while older logs are still unread and a warm scan answers in one call. The last complete answer for each account is kept in memory and in `cacheFile`: a later first-page call, also the first after a restart, returns it at once, a scan of every page runs again behind it, and each Session whose artifacts differ is announced with `artifacts/change`. The background and refresh scans read page after page, yielding the event loop between pages, and record the files this device holds once the last page is read. Presence checks run beside the scan, 25 Sessions at a time with the event loop yielded between batches, and each folder is checked once for a skill source.
+`collectArtifacts` folds one Session log into its artifacts. `list` keeps each Session's result by stored revision, in memory and in `cacheFile` (written through a temporary name, one write at a time), and forgets Sessions gone from storage while keeping other accounts' entries. A page stops after `readsPerPage` log reads, so a cold scan answers its first cards while older logs are still unread and a warm scan answers in one call. The last complete answer for each account is kept in memory and in `cacheFile`: a later first-page call, also the first after a restart, returns it at once, a scan of every page runs again behind it, and each Session whose artifacts differ is announced with `artifacts/change`. Three changes made elsewhere are announced without a visit: an app published, renamed or unpublished (`app-preview/published`) at once, and a conversation another device wrote (`session-handoff/imported`) and the files another device holds (`artifact-previews/present`) once they paused for `followDelayMs`. The background and refresh scans read page after page, yielding the event loop between pages, and record the files this device holds once the last page is read. Presence checks run beside the scan, 25 Sessions at a time with the event loop yielded between batches, and each folder is checked once for a skill source.
 
 ### The search index
 
@@ -143,7 +144,7 @@ None; this package neither assembles nor sends a provider request.
 - **A missing page has no copy to show** — its stored copy lacks the folder it loads from, so a page deleted or moved on this device disappears from the list even when the log stored it.
 - **A file deleted on another device stays listed here** — this device cannot tell a deleted file from one it never held, so the card stays as long as its picture does.
 - **The first list call after a Host start is not answered from memory** — the kept answers are not written to disk.
-- **The live feed covers this Host's running Sessions** — a change made elsewhere, such as on another device, appears at the next `list` call.
+- **A deletion on another device is announced late** — the files another device holds are announced when its record arrives, which it writes after a scan or a turn, so a file deleted there outside Aeven stays listed until that device's next scan.
 - **Search can lag new work** — Sessions are indexed only after their log is stored, and without `searchFile` every restart rebuilds the index, during which searches answer `complete: false`.
 
 <a id="dev-note"></a>

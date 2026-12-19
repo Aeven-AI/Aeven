@@ -89,6 +89,11 @@ function keyOf(sessionId: SessionId, folder: string): string {
   return `${sessionId}\n${folder}`
 }
 
+/** What of a site a reader of its conversation sees: nothing while unpublished, else its copy, address and name. */
+function publicState(record: SiteRecord | undefined): string {
+  return record?.published === undefined ? '' : JSON.stringify([record.name, record.published.at, record.published.url ?? null])
+}
+
 /** The registry of site names, read from and written to one file. */
 export class SiteNames {
   private readonly byName = new Map<string, SiteRecord>()
@@ -100,8 +105,14 @@ export class SiteNames {
   /**
    * @param file - absolute path of the registry file.
    * @param changed - told each record after it is stored, such as to share it with the account's other devices.
+   * @param shown - told a record whose conversation now has other published sites, names or addresses: the record as
+   * stored, or as it was for a site that is gone.
    */
-  constructor(private readonly file: string, private readonly changed?: (record: SiteRecord) => void) {}
+  constructor(
+    private readonly file: string,
+    private readonly changed?: (record: SiteRecord) => void,
+    private readonly shown?: (record: SiteRecord) => void,
+  ) {}
 
   /**
    * Read the registry file.
@@ -358,7 +369,12 @@ export class SiteNames {
     }
     if (moved.length === 0 && !dropped) return moved
     await this.save()
-    for (const record of moved) this.changed?.(record)
+    for (const record of moved) {
+      this.changed?.(record)
+      if (record.published === undefined) continue
+      this.shown?.({ ...record, sessionId: from })
+      this.shown?.(record)
+    }
     return moved
   }
 
@@ -374,6 +390,7 @@ export class SiteNames {
     this.byFolder.delete(keyOf(known.sessionId, known.folder))
     this.released.add(name)
     await this.save()
+    if (known.published !== undefined) this.shown?.(known)
     return known
   }
 
@@ -415,10 +432,12 @@ export class SiteNames {
 
   /** Store a record under its name and folder, and write the file. */
   private async put(record: SiteRecord): Promise<SiteRecord> {
+    const before = this.byFolder.get(keyOf(record.sessionId, record.folder))
     this.byName.set(record.name, record)
     this.byFolder.set(keyOf(record.sessionId, record.folder), record)
     await this.save()
     this.changed?.(record)
+    if (publicState(before) !== publicState(record)) this.shown?.(record)
     return record
   }
 

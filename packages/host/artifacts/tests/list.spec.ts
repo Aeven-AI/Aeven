@@ -15,6 +15,7 @@ import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
 import type { Session, SessionEvent } from '@aeven/session'
 import ArtifactsService, { type Artifact, type Config } from '@aeven/host-artifacts'
 import type { PresentFile } from '@aeven/host-artifact-previews'
+import type {} from '@aeven/host-app-preview/types'
 
 const contexts: Context[] = []
 const folders: string[] = []
@@ -66,6 +67,7 @@ async function mount(
   const listSnapshots = vi.fn(async () => sessions.map(stored => ({ header: header(stored), revision: `r${String(stored.session.snapshotEvents().length)}` })))
   ctx.provide('sessionPersistence', {
     listSnapshots,
+    snapshot: async (id: string) => (await listSnapshots()).find(entry => entry.header.id === id),
     inspect: async (id: string) => {
       const stored = sessions.find(entry => entry.session.header.id === id) as Stored
       return { meta: header(stored), inheritedEventCount: SessionLogOffset(0), events: stored.session.snapshotEvents() }
@@ -118,6 +120,44 @@ async function mount(
 }
 
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
+
+describe('what another device did reaches an open page', () => {
+  it('announces an app published or unpublished elsewhere, without a visit', async () => {
+    const page = '/work/live/index.html'
+    const publishedPages = new Set<string>()
+    const { ctx, listAs, changes } = await mount([await made('s1', 1000, [page], 'account-1')], new Set([page]), new Set(), undefined, {}, publishedPages)
+    expect((await listAs('account-1')).items[0]?.published).toBe(false)
+
+    publishedPages.add(page)
+    ctx.emit('app-preview/published', SessionId('s1'), ['work/live'], { owner: 'account-1' })
+    expect(changes.map(([id, items]) => [id, items.map(item => item.published)])).toEqual([['s1', [true]]])
+
+    publishedPages.clear()
+    ctx.emit('app-preview/published', SessionId('s1'), [], { owner: 'account-1' })
+    expect(changes.at(-1)?.[1].map(item => item.published)).toEqual([false])
+  })
+
+  it('announces what a conversation that ran elsewhere made, once its messages pause', async () => {
+    const sessions = [await made('s1', 1000, ['/work/a.md'], 'account-1')]
+    const { ctx, listAs, changes } = await mount(sessions, new Set(['/work/a.md', '/work/b.md']), new Set(), undefined, { followDelayMs: 20 })
+    await listAs('account-1')
+    sessions.unshift(await made('s2', 2000, ['/work/b.md'], 'account-1'))
+    ctx.emit('session-handoff/imported', 'account-1', SessionId('s2'))
+    ctx.emit('session-handoff/imported', 'account-1', SessionId('s2'))
+    await vi.waitFor(() => { expect(changes.map(([id, items]) => [id, items.map(item => item.path)])).toEqual([['s2', ['/work/b.md']]]) })
+    expect((await listAs('account-1')).items.map(item => item.path)).toEqual(['/work/b.md', '/work/a.md'])
+  })
+
+  it('announces the files another device now holds when its record arrives', async () => {
+    const others = new Map<string, PresentFile>([['s1\0/remote/kept.md', { sessionId: 's1', path: '/remote/kept.md' }]])
+    const { ctx, listAs, changes } = await mount(
+      [await made('s1', 1000, ['/remote/kept.md', '/remote/later.md'], 'account-1')], new Set(), new Set(), others, { followDelayMs: 20 })
+    expect((await listAs('account-1')).items.map(item => item.path)).toEqual(['/remote/kept.md'])
+    others.set('s1\0/remote/later.md', { sessionId: 's1', path: '/remote/later.md' })
+    ctx.emit('artifact-previews/present', 'account-1')
+    await vi.waitFor(() => { expect(changes.at(-1)?.[1].map(item => item.path).sort()).toEqual(['/remote/kept.md', '/remote/later.md']) })
+  })
+})
 
 describe('artifacts list', () => {
   it('gives a file here its picture id, leaves out one gone from this device, and lists another device\'s with or without a picture', async () => {

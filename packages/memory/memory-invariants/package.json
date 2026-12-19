@@ -36,9 +36,18 @@
     "@deepseek-ai/schemastery": "workspace:^"
   },
   "peerDependencies": {
+    "@aeven/host-account-data": "workspace:^",
+    "@aeven/sync": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
+  "peerDependenciesMeta": {
+    "@aeven/host-account-data": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@aeven/host-account-data": "workspace:^",
+    "@aeven/sync": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   }
 }

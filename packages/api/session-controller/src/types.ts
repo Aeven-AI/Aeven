@@ -64,6 +64,13 @@ declare module '@aeven/session/types' {
   }
 }
 
+/** Who may see a Session: the account it belongs to and, for a shared project's chat, the project. */
+export interface SessionReach {
+  /** Absent on a Host that authenticates nobody. */
+  readonly owner?: string
+  readonly project?: string
+}
+
 /** Persisted hints used to summarize a cold Session. */
 export interface SessionListMetadata {
   /** Whether the folded prefix contains no turn. */
@@ -978,8 +985,10 @@ declare module '@deepseek-ai/cordis' {
      * A Session left the live Host registry.
      * @mode emit
      * @param sessionId - removed Session identity.
+     * @param reach - the account and shared project the Session belonged to, since nothing on this Host names them
+     * once it is gone.
      */
-    'api-session/removed'(sessionId: SessionId): void
+    'api-session/removed'(sessionId: SessionId, reach: SessionReach): void
     /**
      * Which Sessions an account may see changed without any of them changing, as when it joined, left or changed role in
      * a shared project; its Clients read their Session list again. Delivered to that account only.

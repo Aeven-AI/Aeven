@@ -52,6 +52,7 @@
     "@aeven/motion-hyperframes": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
+    "@aeven/sync": "workspace:^",
     "@aeven/timeout": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
@@ -63,6 +64,9 @@
       "optional": true
     },
     "@aeven/motion-hyperframes": {
+      "optional": true
+    },
+    "@aeven/sync": {
       "optional": true
     }
   },
@@ -78,6 +82,7 @@
     "@aeven/motion-hyperframes": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
+    "@aeven/sync": "workspace:^",
     "@aeven/timeout": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^"

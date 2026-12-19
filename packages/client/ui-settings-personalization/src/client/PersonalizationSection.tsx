@@ -1,5 +1,5 @@
 /** The Personalization settings page: the voice as one row of options, notes in the person's own words, and their own master prompt. */
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { PersonalizationChange, PersonalizationUpdate, PersonalizationView, PersonalizationVoice } from '@aeven/api-remotes/client'
 import { Button, IconQuestionOutline14, LoadingBlock, Modal, SectionHeader } from '@aeven/client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
@@ -16,6 +16,12 @@ export interface PersonalizationSectionInjected {
   update: (update: PersonalizationUpdate) => Promise<PersonalizationChange>
   /** Put the shipped master prompt back in charge. */
   resetMasterPrompt: () => Promise<PersonalizationChange>
+  /**
+   * Follow changes of the preferences made outside this page: on another device, or on another page of this one.
+   * @param listener - called after each change.
+   * @returns disposer removing the listener.
+   */
+  onChange: (listener: () => void) => () => void
 }
 
 /** Full component props assembled by the slot renderer. */
@@ -34,7 +40,7 @@ const VOICES: readonly PersonalizationVoice[] = ['automatic', 'warm', 'direct', 
  * @param props - composed Settings slot props.
  * @returns the section.
  */
-export function PersonalizationSection({ read, cachedView, update, resetMasterPrompt, t }: PersonalizationSectionProps) {
+export function PersonalizationSection({ read, cachedView, update, resetMasterPrompt, onChange, t }: PersonalizationSectionProps) {
   // The page's own cache answers first, so a revisit paints the view it read
   // last and revalidates behind it instead of showing the spinner again.
   const [load, setLoad] = useState<Load>(() => {
@@ -63,6 +69,21 @@ export function PersonalizationSection({ read, cachedView, update, resetMasterPr
   }, [read, adopt])
 
   useEffect(() => { refresh() }, [refresh])
+
+  // A change made elsewhere shows at once; a text being edited here stays as typed.
+  const shown = useRef<PersonalizationView>(undefined)
+  shown.current = load.status === 'ready' ? load.view : undefined
+  useEffect(() => onChange(() => {
+    read().then((view) => {
+      const before = shown.current
+      if (before === undefined) return
+      setLoad({ status: 'ready', view })
+      setNotes(current => current.trim() === before.notes ? view.notes : current)
+      setMaster(current => current.trim() === before.effectiveMasterPrompt.trim() ? view.effectiveMasterPrompt : current)
+    }, () => {
+      // The page keeps the preferences it shows; its next visit reads them again.
+    })
+  }), [onChange, read])
 
   /** Voice saves on the choice itself; the notes and master prompt drafts stay as typed. */
   const commitVoice = (voice: PersonalizationVoice) => {

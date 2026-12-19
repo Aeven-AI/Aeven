@@ -6,7 +6,7 @@
  * @module @aeven/file-sync-syncthing
  */
 import { randomBytes } from 'node:crypto'
-import { mkdir, readdir, rename, rm } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createServer } from 'node:net'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -209,6 +209,8 @@ export default class SyncthingFileSync extends FileSync {
   private restartTimer: NodeJS.Timeout | undefined
   /** Folders shared through {@link share}, by id. */
   private readonly folders = new Map<FileSyncFolderId, FileSyncFolder>()
+  /** Folders {@link unshare} ended whose removal Syncthing has yet to take. */
+  private readonly ended = new Set<FileSyncFolderId>()
   /** Each account's peers, as {@link setPeers} last listed them. */
   private readonly peers = new Map<string, readonly FileSyncPeerId[]>()
   private readonly statuses = new Map<FileSyncFolderId, FileSyncFolderStatus>()
@@ -356,6 +358,7 @@ export default class SyncthingFileSync extends FileSync {
     const known = this.folders.get(folder.id)
     if (!this.unapplied && known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
+    this.ended.delete(folder.id)
     await mkdir(folder.path, { recursive: true })
     this.demand()
     await this.write(async (running) => {
@@ -370,8 +373,9 @@ export default class SyncthingFileSync extends FileSync {
     // A folder whose removal failed is gone from the map already; applying everything again removes it.
     if (!known && !this.unapplied) return
     this.statuses.delete(id)
+    if (known) this.ended.add(id)
     await this.write(async (running) => {
-      if (known) await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(id)}`)
+      if (this.ended.has(id)) await this.removeFolder(running, id)
     })
     this.notifyFolder(id)
   }
@@ -594,9 +598,9 @@ export default class SyncthingFileSync extends FileSync {
   }
 
   /**
-   * Apply the process options, then this run's peers and folders. Devices and folders a previous run configured
-   * but no current account lists are removed, so a device taken off the account while the Host was stopped is not
-   * trusted again.
+   * Apply the process options, then this run's peers and folders. Devices a previous run configured but no current
+   * account lists are removed, so a device taken off the account while the Host was stopped is not trusted again;
+   * folders nothing has shared yet in this run are paused ({@link applyAll}).
    */
   private async configure(running: Running): Promise<void> {
     await running.rest.request('PATCH', '/rest/config/options', {
@@ -622,13 +626,18 @@ export default class SyncthingFileSync extends FileSync {
     await this.applyAll(running)
   }
 
-  /** Make Syncthing's devices and folders exactly what the maps list, removing the ones no account lists. */
+  /**
+   * Make Syncthing's devices and folders what the maps list. A folder an earlier run shared and this one has not yet
+   * shared is paused instead of removed: Syncthing forgets a removed folder's file versions, so sharing it again would
+   * turn every file either side changed meanwhile into a conflict, and the older change could win. Its Consumer
+   * resumes it by sharing it. A folder that was unshared, or whose directory is gone, is removed.
+   */
   private async applyAll(running: Running): Promise<void> {
     for (const folder of await running.rest.folders()) {
       const id = brandString<FileSyncFolderId>(folder.id)
-      if (folder.label.startsWith(LABEL_PREFIX) && !this.folders.has(id)) {
-        await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(folder.id)}`)
-      }
+      if (!folder.label.startsWith(LABEL_PREFIX) || this.folders.has(id)) continue
+      if (this.ended.has(id) || !await directoryExists(folder.path)) await this.removeFolder(running, id)
+      else if (!folder.paused) await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, { paused: true })
     }
     await this.applyDevices(running)
     for (const folder of this.folders.values()) {
@@ -637,6 +646,11 @@ export default class SyncthingFileSync extends FileSync {
     }
     this.unapplied = false
     clearTimeout(this.reapplyTimer)
+  }
+
+  private async removeFolder(running: Running, id: FileSyncFolderId): Promise<void> {
+    await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(id)}`)
+    this.ended.delete(id)
   }
 
   /** Make the configured devices exactly this device plus every account's listed peers. */
@@ -819,6 +833,11 @@ export default class SyncthingFileSync extends FileSync {
     clearTimeout(this.restartTimer)
     this.restartTimer = setTimeout(() => { void this.start() }, delay)
   }
+}
+
+/** Whether a directory exists; one that cannot be read counts as existing, so its folder is kept. */
+async function directoryExists(path: string): Promise<boolean> {
+  return stat(path).then(entry => entry.isDirectory(), (error: unknown) => (error as NodeJS.ErrnoException).code !== 'ENOENT')
 }
 
 /** Whether two optional peer restrictions name the same peers. */

@@ -82,6 +82,42 @@ describe('listing named Sessions', () => {
   })
 })
 
+describe('a Session another device erased', () => {
+  it('leaves the account\'s lists although this device never stored it', async () => {
+    const { ctx, remote } = await harness()
+    try {
+      let held = [{
+        header: { id: SessionId('remote'), owner: 'account', version: 0, createdAt: 1, isSeeded: false, replica: true },
+        next: 3, updatedAt: 3,
+      }]
+      ctx.provide('identityUsers', { actingUser: () => ({ id: 'account' }), mayReach: () => true, mayAccess: () => true } as never)
+      ctx.provide('sessionHandoff', {
+        catalog: () => held,
+        isErased: () => held.length === 0,
+        runnerOf: () => undefined,
+        homeOf: () => undefined,
+        endChange: () => Promise.resolve(),
+        placementOf: () => undefined,
+        moveTo: () => Promise.resolve(),
+      } as never)
+      // Listing installs the controllers.
+      await remote.list({})
+      const removed: unknown[] = []
+      ctx.on('api-session/removed', (...args) => { removed.push(args) })
+      const settled = () => new Promise<void>((resolve) => { setImmediate(() => { setImmediate(resolve) }) })
+      ctx.emit('session-handoff/catalog', 'account')
+      await settled()
+      expect(removed).toEqual([])
+      held = []
+      ctx.emit('session-handoff/catalog', 'account')
+      await settled()
+      expect(removed).toEqual([['remote', { owner: 'account' }]])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('summary blank = conversation not started', () => {
   it('lists shared conversation metadata before its body exists on this device', async () => {
     const { ctx, remote } = await harness()

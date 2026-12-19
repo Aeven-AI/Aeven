@@ -1,6 +1,6 @@
 /**
  * An artifact's own address: its conversation, `/c/<uuid>`, with the file and its stored copy named in the hashbang
- * fragment, as `#!file=…&copy=…`.
+ * fragment, as `#!file=…&copy=…`, and `&view=source` while an app's page shows as its code.
  * Opened on its own, such as in a new tab, the conversation loads from the address and the Artifacts plugin
  * opens the named file in the right sidebar; the address keeps the fragment while the file is on show, so a reload
  * opens it again.
@@ -12,12 +12,16 @@ export interface ArtifactLink {
   readonly sessionId: Artifact['sessionId']
   readonly path: string
   readonly attachmentId?: string | undefined
+  /** `source` for an app's page shown as its code; absent for the page running, or any other file. */
+  readonly view?: 'source' | undefined
 }
 
 /** The address part that names the file an artifact link opens. */
 const FILE_PARAM = 'file'
 /** The address part that names that file's stored copy. */
 const STORED_FILE_PARAM = 'copy'
+/** The address part that names how an app's page shows. */
+const VIEW_PARAM = 'view'
 
 /**
  * A conversation's address, as `/c/<uuid>`: the Host mints chat ids as `session-<uuid>`, which the address
@@ -37,6 +41,7 @@ export function conversationPath(sessionId: string): string {
 export function artifactFragment(artifact: ArtifactLink): string {
   const fragment = new URLSearchParams({ [FILE_PARAM]: artifact.path })
   if (artifact.attachmentId !== undefined) fragment.set(STORED_FILE_PARAM, artifact.attachmentId)
+  if (artifact.view !== undefined) fragment.set(VIEW_PARAM, artifact.view)
   return `#!${fragment.toString()}`
 }
 
@@ -53,7 +58,8 @@ export function artifactHref(artifact: ArtifactLink): string {
  * The conversation and file an artifact link names, from an address.
  * @param pathname - the address's path.
  * @param hash - the address's fragment, with its `#!`; any other fragment names no artifact.
- * @returns the conversation's id, the file's path and its stored copy, or undefined when the address names no artifact.
+ * @returns the conversation's id, the file's path, its stored copy and view, or undefined when the address names no
+ * artifact.
  */
 export function linkedArtifact(pathname: string, hash: string): ArtifactLink | undefined {
   if (!hash.startsWith('#!')) return undefined
@@ -63,7 +69,11 @@ export function linkedArtifact(pathname: string, hash: string): ArtifactLink | u
   if (path === null || path === '' || match === null) return undefined
   const sessionId = (match[1] === undefined ? `session-${match[2] ?? ''}` : match[2] ?? '') as Artifact['sessionId']
   const attachmentId = fragment.get(STORED_FILE_PARAM)
-  return { sessionId, path, ...attachmentId === null ? {} : { attachmentId } }
+  return {
+    sessionId, path,
+    ...attachmentId === null ? {} : { attachmentId },
+    ...fragment.get(VIEW_PARAM) === 'source' ? { view: 'source' as const } : {},
+  }
 }
 
 /**

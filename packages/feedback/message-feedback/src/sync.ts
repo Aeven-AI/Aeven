@@ -22,7 +22,7 @@ export interface SyncedFeedback {
 }
 
 /** Applies another device's feedback change locally. */
-export type FeedbackApply = (sessionId: SessionId, messageId: string, entry: SyncedFeedback) => void
+export type FeedbackApply = (owner: string, sessionId: SessionId, messageId: string, entry: SyncedFeedback) => void
 
 /** Map key of one message's feedback. */
 function keyOf(sessionId: string, messageId: string): string {
@@ -58,9 +58,9 @@ export class FeedbackSync {
     if (sync === undefined || state === 'disabled' || state === 'starting') return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
       const map = handle.doc.getMap<SyncedFeedback>('messages')
-      this.take(map, map.keys())
+      this.take(owner, map, map.keys())
       map.observe((event: YMapEvent<SyncedFeedback>, transaction: Transaction) => {
-        if (!transaction.local) this.take(map, event.keysChanged)
+        if (!transaction.local) this.take(owner, map, event.keysChanged)
       })
       return handle
     }, (error: unknown) => {
@@ -73,12 +73,12 @@ export class FeedbackSync {
   }
   /* jscpd:ignore-end */
 
-  private take(map: YMap<SyncedFeedback>, keys: Iterable<string>): void {
+  private take(owner: string, map: YMap<SyncedFeedback>, keys: Iterable<string>): void {
     for (const key of keys) {
       const entry = map.get(key)
       const split = key.indexOf('\n')
       if (entry === undefined || split <= 0) continue
-      this.apply(key.slice(0, split) as SessionId, key.slice(split + 1), entry)
+      this.apply(owner, key.slice(0, split) as SessionId, key.slice(split + 1), entry)
     }
   }
 

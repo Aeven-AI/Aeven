@@ -1180,6 +1180,9 @@ importers:
       '@aeven/host-account-integrations':
         specifier: workspace:^
         version: link:../../host/account-integrations
+      '@aeven/host-app-preview':
+        specifier: workspace:^
+        version: link:../../host/app-preview
       '@aeven/host-artifacts':
         specifier: workspace:^
         version: link:../../host/artifacts
@@ -8957,6 +8960,9 @@ importers:
       '@aeven/storage-domain':
         specifier: workspace:^
         version: link:../../storage/storage-domain
+      '@aeven/sync':
+        specifier: workspace:^
+        version: link:../../sync/sync
       '@aeven/tools':
         specifier: workspace:^
         version: link:../../core/tools
@@ -9091,6 +9097,9 @@ importers:
       '@aeven/subprocess':
         specifier: workspace:^
         version: link:../../subprocess/subprocess
+      '@aeven/sync':
+        specifier: workspace:^
+        version: link:../../sync/sync
       '@aeven/tools':
         specifier: workspace:^
         version: link:../../core/tools
@@ -9106,6 +9115,9 @@ importers:
       '@types/mime-types':
         specifier: ^3.0.1
         version: 3.0.1
+      yjs:
+        specifier: 13.6.33
+        version: 13.6.33
 
   packages/host/artifact-previews:
     dependencies:
@@ -9164,6 +9176,9 @@ importers:
       '@aeven/session-persistence':
         specifier: workspace:^
         version: link:../../session/session-persistence
+      '@aeven/sync':
+        specifier: workspace:^
+        version: link:../../sync/sync
       '@aeven/timeout':
         specifier: workspace:^
         version: link:../../util/timeout
@@ -10963,6 +10978,12 @@ importers:
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
     devDependencies:
+      '@aeven/host-account-data':
+        specifier: workspace:^
+        version: link:../../host/account-data
+      '@aeven/sync':
+        specifier: workspace:^
+        version: link:../../sync/sync
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis

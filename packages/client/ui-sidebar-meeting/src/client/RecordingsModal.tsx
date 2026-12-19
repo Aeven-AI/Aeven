@@ -6,7 +6,7 @@
  * it, or delete it. A deletion asks first in the standard Aeven confirmation dialog.
  */
 import type { ReactNode } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   AudioPlayer, Button, IconCloseOutline16, IconLucideArrowLeft, IconLucideCheck, IconLucideCopy, IconLucideTrash, Modal, Spinner,
   Tooltip,
@@ -80,6 +80,7 @@ export function RecordingsModal({ t, library, open, onClose, addToChat, onRemove
 
 /** The account's recordings, newest first, one title per line. */
 function List({ t, library, onOpen }: { t: MeetingTranslate; library: RecordingLibrary; onOpen: (id: RecordingId) => void }): ReactNode {
+  const version = useSyncExternalStore(library.subscribe, library.getSnapshot)
   const [items, setItems] = useState<readonly RecordingSummary[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -89,7 +90,7 @@ function List({ t, library, onOpen }: { t: MeetingTranslate; library: RecordingL
       (failure: unknown) => { if (live) setError(failure instanceof Error ? failure.message : String(failure)) },
     )
     return () => { live = false }
-  }, [library])
+  }, [library, version])
 
   if (error !== null) return <div className={css.body}><p className={css.error}>{t('recordings.failed', { message: error })}</p></div>
   if (items === null) return <div className={css.body}><div className={css.loading}><Spinner /></div></div>

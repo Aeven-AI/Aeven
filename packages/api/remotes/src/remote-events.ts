@@ -7,6 +7,7 @@
  */
 
 import type {} from '@aeven/api-session-controller/remote-events'
+import type {} from '@aeven/host-app-preview/types'
 import type {} from '@aeven/host-artifacts/types'
 import type {} from '@aeven/skill'
 import type {} from '@aeven/sync'
@@ -21,6 +22,7 @@ import type { TypertForwardableEventEntry } from '@aeven/typert-protocol'
  */
 export const API_REMOTE_FORWARDED_EVENTS = [
   { event: 'agent-preset/selected', mode: 'emit' },
+  { event: 'app-preview/published', mode: 'emit' },
   { event: 'artifacts/change', mode: 'emit' },
   { event: 'approval/request', mode: 'waterfall' },
   { event: 'browser/automation', mode: 'waterfall' },
@@ -45,6 +47,7 @@ export const API_REMOTE_FORWARDED_EVENTS = [
   { event: 'settings/document-updated', mode: 'emit' },
   { event: 'skills/change', mode: 'emit' },
   { event: 'sync/devices', mode: 'emit' },
+  { event: 'sync/changed', mode: 'emit' },
   { event: 'sync/status', mode: 'emit' },
   { event: 'terminal/present', mode: 'waterfall' },
   { event: 'terminal/show', mode: 'waterfall' },

@@ -29,7 +29,7 @@ export type SyncthingEvent = z.infer<typeof eventSchema>
 
 const eventsSchema = z.array(eventSchema)
 
-const folderConfigSchema = z.object({ id: z.string(), label: z.string() })
+const folderConfigSchema = z.object({ id: z.string(), label: z.string(), path: z.string(), paused: z.boolean().default(false) })
 const deviceConfigSchema = z.object({ deviceID: z.string(), name: z.string() })
 
 const connectionsSchema = z.object({ connections: z.record(z.string(), z.object({ connected: z.boolean() })) })
@@ -110,7 +110,7 @@ export class SyncthingRest {
 
   /**
    * List configured folders.
-   * @returns their ids and labels.
+   * @returns their ids, labels, directories, and whether each is paused.
    */
   async folders(): Promise<FolderConfig[]> {
     return z.array(folderConfigSchema).parse(await this.request('GET', '/rest/config/folders'))

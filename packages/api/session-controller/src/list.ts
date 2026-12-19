@@ -22,8 +22,20 @@ import {
 } from './types.ts'
 import type {
   FileIntake, SessionListMetadata, SessionProjectionHints, SessionProjectionValues, SessionSearchItem,
-  SessionSearchValue, SessionSummary,
+  SessionReach, SessionSearchValue, SessionSummary,
 } from './types.ts'
+
+/**
+ * Who may see a Session, for an event about a Session this Host may hold no more.
+ * @param header - the Session's account and shared project.
+ * @returns the reach.
+ */
+export function reachOf(header: { readonly owner?: string | undefined; readonly project?: string | undefined }): SessionReach {
+  return {
+    ...header.owner === undefined ? {} : { owner: header.owner },
+    ...header.project === undefined ? {} : { project: header.project },
+  }
+}
 
 /**
  * One cold Session awaiting its list summary, with the exact inherited cut when

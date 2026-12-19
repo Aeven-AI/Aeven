@@ -123,6 +123,37 @@ describe('Remote event Host source', () => {
     }
   })
 
+  it('delivers a removed Session to its owner\'s pages from the reach the event carries', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    try {
+      // The Session is gone from every store by now, so nothing but the event names its owner.
+      emitRaw(ctx, 'api-session/removed', ['erased', { owner: 'account' }])
+      expect((await iterator.next()).value).toMatchObject({ event: 'api-session/removed', audience: { owner: 'account' } })
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('delivers changed account records and published sites to the account they belong to', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    try {
+      emitRaw(ctx, 'sync/changed', ['account', 'skills'])
+      expect((await iterator.next()).value).toMatchObject({ event: 'sync/changed', args: ['account', 'skills'], audience: { owner: 'account' } })
+      emitRaw(ctx, 'app-preview/published', ['chat', ['site'], { owner: 'account' }])
+      expect((await iterator.next()).value).toMatchObject({ event: 'app-preview/published', audience: { owner: 'account' } })
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('delivers a Session\'s artifacts as one account may read them to that account only', async () => {
     const { ctx, gateway } = await setup()
     const abort = new AbortController()

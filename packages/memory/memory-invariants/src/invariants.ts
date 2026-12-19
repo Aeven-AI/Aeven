@@ -134,8 +134,13 @@ export class InvariantStore implements MemoryInvariants {
   /**
    * @param root - absolute directory holding the per-owner documents.
    * @param maxChars - bound on the rendered content, framing included.
+   * @param written - told which statements a change wrote or dropped, after it was stored.
    */
-  constructor(private readonly root: string, private readonly maxChars: number) {}
+  constructor(
+    private readonly root: string,
+    private readonly maxChars: number,
+    private readonly written: (owner: string, ids: readonly InvariantId[]) => void = () => {},
+  ) {}
 
   /**
    * The block for one owner, or the empty string when they have none.
@@ -204,6 +209,33 @@ export class InvariantStore implements MemoryInvariants {
     return this.commit(owner, next)
   }
 
+  /**
+   * Store one statement as another device of the owner holds it, or drop one it dropped. The statement is stored even
+   * when the owner's devices together hold more than the block fits: the block then renders the first that fit, and the
+   * owner decides what to drop. A statement with the same text under another id is the same fact confirmed on two
+   * devices; the one whose id sorts first stays on both.
+   * @param owner - the signed-in account id.
+   * @param id - identifier of the statement.
+   * @param entry - the statement, or undefined for one that was dropped.
+   */
+  apply(owner: string, id: InvariantId, entry: Invariant | undefined): void {
+    const standing = this.state(owner).entries
+    const index = standing.findIndex(candidate => candidate.id === id)
+    if (entry === undefined) {
+      if (index !== -1) this.write(owner, standing.filter(candidate => candidate.id !== id))
+      return
+    }
+    if (standing.some(candidate => candidate.text === entry.text && candidate.id < id)) return
+    const next = standing.filter(candidate => candidate.id === id || candidate.text !== entry.text)
+    const place = next.findIndex(candidate => candidate.id === id)
+    if (place !== -1) next[place] = entry
+    else {
+      const older = next.findIndex(candidate => candidate.confirmedAt < entry.confirmedAt)
+      next.splice(older === -1 ? next.length : older, 0, entry)
+    }
+    this.write(owner, next)
+  }
+
   private view(state: { entries: readonly Invariant[]; content: string }): InvariantsView {
     return {
       entries: state.entries,
@@ -225,6 +257,18 @@ export class InvariantStore implements MemoryInvariants {
     if (renderedLines(content) < entries.length) {
       return refused(this.read(owner), entries.length === 1 ? 'too-long' : 'full')
     }
+    const before = this.state(owner).entries
+    const view = this.write(owner, entries)
+    const kept = new Set(entries)
+    const had = new Set(before)
+    const moved = [...before.filter(entry => !kept.has(entry)), ...entries.filter(entry => !had.has(entry))]
+    this.written(owner, [...new Set(moved.map(entry => entry.id))])
+    return { changed: true, view }
+  }
+
+  /** Replace the owner's document and what is cached of it. */
+  private write(owner: string, entries: readonly Invariant[]): InvariantsView {
+    const content = renderInvariants(entries, this.maxChars)
     const path = invariantsPath(this.root, owner)
     mkdirSync(dirname(path), { recursive: true })
     const document: StoredInvariants = { version: INVARIANTS_VERSION, entries }
@@ -236,7 +280,7 @@ export class InvariantStore implements MemoryInvariants {
     const stat = statSync(path, { bigint: true })
     const next = { size: stat.size, mtime: stat.mtimeNs, entries, content }
     this.cached.set(owner, next)
-    return { changed: true, view: this.view(next) }
+    return this.view(next)
   }
 
   /** The owner's entries and content, re-read only when the document on disk moved. */
