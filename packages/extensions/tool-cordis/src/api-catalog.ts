@@ -8895,7 +8895,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FileSyncFolder',
-    declaration: 'export interface FileSyncFolder {\n    id: FileSyncFolderId;\n    owner: string;\n    path: string;\n    peers?: readonly FileSyncPeerId[];\n    derived?: boolean;\n}',
+    declaration: 'export interface FileSyncFolder {\n    id: FileSyncFolderId;\n    owner: string;\n    path: string;\n    peers?: readonly FileSyncPeerId[];\n    derived?: boolean;\n    exact?: boolean;\n}',
   },
   {
     name: 'FileSyncFolderId',
