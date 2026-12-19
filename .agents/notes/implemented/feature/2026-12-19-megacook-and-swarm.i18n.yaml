@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-19-megacook-and-swarm.md
-2026-12-19-megacook-and-swarm.md: a4f97486e5c199b68dc77409fd9476acdc774a9f
-2026-12-19-megacook-and-swarm.zh.md: 39adf48e4f57550d80b888f575d1d7b31face054
+2026-12-19-megacook-and-swarm.md: 3f38c15ad7c2904471bd214d86c302a87e103137
+2026-12-19-megacook-and-swarm.zh.md: ea6f0d0f437488e5282fa3877ad759bf6cf90817

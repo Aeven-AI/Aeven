@@ -168,7 +168,7 @@
   padding: 16px;
   border: 0;
   /* The Aeven menu surface: a translucent white plate with a 4px backdrop blur
-     and the two inset highlights. The radius is the balloon's own — the menu's
+     and a shadow without an outline. The radius is the balloon's own — the menu's
      30px rounds a two-line card into a lozenge. */
   border-radius: 20px;
   backdrop-filter: blur(4px);
@@ -236,10 +236,7 @@
 
 :global(body[data-ds-dark-theme]) .preview {
   background: var(--dsw-tint-menu);
-  box-shadow:
-    inset 1px 1px 0 0 var(--dsw-specific-popup-highlight),
-    inset 0 0 1px 1px var(--dsw-specific-popup-highlight),
-    var(--dsw-elevation-prominent);
+  box-shadow: var(--dsw-elevation-prominent);
 }
 
 @keyframes avn-turn-preview-enter {

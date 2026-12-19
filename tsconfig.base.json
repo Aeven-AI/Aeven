@@ -384,7 +384,6 @@
       "@aeven/code-runtime-worker-thread": ["./packages/code-runtime/code-runtime-worker-thread/src"],
       "@aeven/command-compact": ["./packages/compaction/command-compact/src"],
       "@aeven/command-feedback": ["./packages/feedback/command-feedback/src"],
-      "@aeven/command-goal/megacook": ["./packages/goal/command-goal/src/megacook.ts"],
       "@aeven/command-goal": ["./packages/goal/command-goal/src"],
       "@aeven/commands": ["./packages/interaction/commands/src"],
       "@aeven/commands/invariant": ["./packages/interaction/commands/src/invariant.ts"],

@@ -3110,6 +3110,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Record a changed preset, then update each changed knob through its own setter. Selecting the effective preset again appends nothing.',
         parameters: [{ name: 'session', description: 'the session the switch belongs to.' }, { name: 'name', description: 'the preset to switch to; unknown names throw.' }],
       },
+      {
+        signature: 'select(agent: Agent, name: string): void',
+        description: 'Switch a live Agent\'s Session to a preset, as `/permission <preset>` does: the changed preset is recorded and each changed knob is updated, the approval policy through the live Agent.',
+        parameters: [{ name: 'agent', description: 'the live Agent whose Session switches.' }, { name: 'name', description: 'the preset to switch to; unknown names throw.' }],
+      },
     ],
   },
   {
@@ -3452,6 +3457,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Select one Session-local model after explicitly resuming the Session.',
         parameters: [{ name: 'request', description: 'Session identity and requested model selection.' }],
         returns: 'the normalized selection installed for the Session.',
+      },
+      {
+        signature: 'modelSelectionOf(agent: Agent): ModelSelection',
+        description: 'Read the model selection a live Agent\'s next request uses.',
+        parameters: [{ name: 'agent', description: 'live Agent whose selection to read.' }],
+        returns: 'the selected provider, model, and reasoning effort.',
+      },
+      {
+        signature: 'selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<ModelSelection>',
+        description: 'Install one reasoning effort on a live Agent\'s current provider and model, recorded in its Session like a picked selection but not saved as this device\'s default for new conversations.',
+        parameters: [{ name: 'agent', description: 'live Agent that owns the selection.' }, { name: 'effort', description: 'adapter-owned effort the current model offers.' }],
+        returns: 'the installed selection.',
+        throws: ['when the current model does not offer `effort`.'],
       },
       {
         signature: '@Remote(\'modelCatalog\') async modelCatalog(): Promise<ModelCatalog>',

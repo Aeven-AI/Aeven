@@ -1,6 +1,6 @@
 /** Session Remote owner: cold reads, explicit Agent commands, and live control state. */
 
-import type { Agent, ModelSelection as AgentModelSelection } from '@aeven/agent'
+import type { Agent } from '@aeven/agent'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, errorChain, messageSender } from '@aeven/llm'
@@ -40,6 +40,7 @@ import { SessionSkillCatalog } from './skill-catalog.ts'
 import type {
   SessionDismissInputRequest,
   ModelCatalog,
+  ModelSelection,
   SessionAttachmentRequest,
   SessionAttachmentValue,
   SessionCancelRequest,
@@ -553,7 +554,7 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
    * @param agent - live Agent whose selection to read.
    * @returns the selected provider, model, and reasoning effort.
    */
-  modelSelectionOf(agent: Agent): AgentModelSelection {
+  modelSelectionOf(agent: Agent): ModelSelection {
     return { ...this.agents.selectionFor(agent).current }
   }
 
@@ -565,7 +566,7 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
    * @returns the installed selection.
    * @throws when the current model does not offer `effort`.
    */
-  selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<AgentModelSelection> {
+  selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<ModelSelection> {
     return this.commands.selectReasoningEffort(agent, effort)
   }
 

@@ -18,7 +18,8 @@ import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
   IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideBees, IconLucideCamera, IconLucideChefHat,
-  Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, Tooltip, holdScreenAwake, lastPressWasTouch,
+  Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, RiskConfirmation, Tooltip, holdScreenAwake,
+  lastPressWasTouch,
 } from '@aeven/client-ui-primitives'
 import type { MenuEntry } from '@aeven/client-ui-primitives'
 // Type-only: the `plan` projection key merge (the TodoDock posture — the
@@ -139,6 +140,9 @@ export const InputBar = memo(function InputBar({
   const [activity, setActivity] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
   const [cameraOpen, setCameraOpen] = useState(false)
+  // Megacook switches the conversation to full access, so the menu entry asks first, like the Full access option.
+  const [megacookConfirm, setMegacookConfirm] = useState(false)
+  const [megacookAcknowledged, setMegacookAcknowledged] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const addSelection = useRef<ReturnType<NonNullable<typeof keyboard>['caretSpan']> | null>(null)
   // Composer failures (machine error notices, intake rejections, command and
@@ -551,8 +555,22 @@ export const InputBar = memo(function InputBar({
       setCameraOpen(true)
       return
     }
+    if (id === 'megacook') {
+      setMegacookAcknowledged(false)
+      setMegacookConfirm(true)
+      return
+    }
+    runAddCommand(id)
+  }
+
+  const runAddCommand = (id: string): void => {
     if (sessionId === undefined || invokeCommand === undefined || addSelection.current === null) return
     reportCommand(invokeCommand(id, addSelection.current))
+  }
+
+  const closeMegacookConfirm = (): void => {
+    setMegacookAcknowledged(false)
+    setMegacookConfirm(false)
   }
 
   // The no-session Workspace trigger: the resident editable div acts as the
@@ -629,6 +647,23 @@ export const InputBar = memo(function InputBar({
           footer={<Button variant="primary" className={css.failureAction} onClick={dismissFailure}>{t('error.dismiss')}</Button>}
         />
       )}
+      <RiskConfirmation
+        open={megacookConfirm}
+        title={t('megacook.confirm.title')}
+        description={t('megacook.confirm.description')}
+        acknowledgeLabel={t('access.confirm.acknowledge')}
+        cancelLabel={t('access.confirm.cancel')}
+        closeLabel={t('error.close')}
+        confirmLabel={t('megacook.confirm.start')}
+        acknowledged={megacookAcknowledged}
+        onAcknowledgedChange={setMegacookAcknowledged}
+        onCancel={closeMegacookConfirm}
+        onConfirm={() => {
+          if (!megacookAcknowledged) return
+          closeMegacookConfirm()
+          runAddCommand('megacook')
+        }}
+      />
       {notice?.level === 'info' && (
         <div className={css.notice} role="status">
           {notice.text}
