@@ -885,6 +885,25 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  native/squarespace-mcp:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.30.0
+        version: 1.32.2(zod@4.6.7)
+      zod:
+        specifier: ^4.4.3
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.0
+        version: 22.20.7
+      tsx:
+        specifier: ^4.22.4
+        version: 4.23.15
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   native/telegram-mcp:
     dependencies:
       '@modelcontextprotocol/sdk':
@@ -9010,6 +9029,9 @@ importers:
       '@aeven/shopify-mcp':
         specifier: workspace:^
         version: link:../../../native/shopify-mcp
+      '@aeven/squarespace-mcp':
+        specifier: workspace:^
+        version: link:../../../native/squarespace-mcp
       '@aeven/telegram-mcp':
         specifier: workspace:^
         version: link:../../../native/telegram-mcp

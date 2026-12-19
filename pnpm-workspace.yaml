@@ -20,6 +20,8 @@ packages:
   - native/discord-mcp
   # The Shopify connector server serves one store's Admin GraphQL API under native/shopify-mcp.
   - native/shopify-mcp
+  # The Squarespace connector server serves one site's commerce APIs under native/squarespace-mcp.
+  - native/squarespace-mcp
   # The Ghost connector server serves one site's Admin API under native/ghost-mcp.
   - native/ghost-mcp
   # Product assemblies over the package tier; apps/cli owns the `avn` bin.

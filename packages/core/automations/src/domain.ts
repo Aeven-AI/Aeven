@@ -33,7 +33,7 @@ const runOn = z.enum(['auto', 'cloud', 'device'])
 const automationId = text.transform(value => brandString<AutomationId>(value))
 /** Connector ids a bot may be bound to. */
 export const CONNECTOR_IDS = [
-  'email', 'gmail', 'google-drive', 'google-calendar', 'google-tasks', 'google-contacts', 'google-meet', 'github', 'notion', 'vercel', 'atlassian', 'monday', 'stripe', 'salesforce', 'shopify', 'ghost', 'slack', 'discord', 'telegram', 'whatsapp',
+  'email', 'gmail', 'google-drive', 'google-calendar', 'google-tasks', 'google-contacts', 'google-meet', 'github', 'notion', 'vercel', 'atlassian', 'monday', 'stripe', 'salesforce', 'shopify', 'squarespace', 'ghost', 'slack', 'discord', 'telegram', 'whatsapp',
   'microsoft-365', 'outlook', 'outlook-calendar', 'onedrive', 'sharepoint', 'teams', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'azure-devops', 'oracle', 'mcp',
   'granola', 'fireflies', 'circleback', 'dropbox', 'airtable', 'linear', 'clickup', 'todoist', 'figma', 'canva', 'miro', 'gamma',
   'webflow', 'wordpress-com', 'cloudinary', 'higgsfield', 'comfy-cloud', 'memelord', 'attio', 'apollo', 'close-crm', 'intercom',

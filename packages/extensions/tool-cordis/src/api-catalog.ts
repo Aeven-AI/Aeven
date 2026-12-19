@@ -8204,7 +8204,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConnectorProvider',
-    declaration: 'export type ConnectorProvider = \'email\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'ghost\' | \'slack\' | \'discord\' | \'telegram\' | \'whatsapp\' | \'microsoft-365\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'mcp\' | \'granola\' | \'fireflies\' | \'circleback\' | \'dropbox\' | \'airtable\' | \'linear\' | \'clickup\' | \'todoist\' | \'figma\' | \'canva\' | \'miro\' | \'gamma\' | \'webflow\' | \'wordpress-com\' | \'cloudinary\' | \'higgsfield\' | \'comfy-cloud\' | \'memelord\' | \'attio\' | \'apollo\' | \'close-crm\' | \'intercom\' | \'pylon\' | \'plain\' | \'klaviyo\' | \'customer-io\' | \'semrush\' | \'ahrefs\' | \'ashby\' | \'indeed\' | \'paypal\' | \'square\' | \'cashfree-payments\' | \'ramp\' | \'twelve-data\' | \'google-maps\' | \'context-seven\' | \'deepwiki\' | \'microsoft-learn\' | \'aws-knowledge\' | \'twilio-docs\' | \'gitlab\' | \'asana\' | \'box\' | \'neon\' | \'netlify\' | \'railway\' | \'prisma-postgres\' | \'sentry\' | \'datadog\' | \'grafana\' | \'better-stack\' | \'globalping\' | \'circleci\' | \'buildkite\' | \'postman\' | \'semgrep\' | \'mintlify\' | \'hugging-face\' | \'resend\' | \'posthog\' | \'amplitude\' | \'mixpanel\' | \'statsig\' | \'clickhouse\' | \'motherduck\' | \'algolia\';',
+    declaration: 'export type ConnectorProvider = \'email\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'squarespace\' | \'ghost\' | \'slack\' | \'discord\' | \'telegram\' | \'whatsapp\' | \'microsoft-365\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'mcp\' | \'granola\' | \'fireflies\' | \'circleback\' | \'dropbox\' | \'airtable\' | \'linear\' | \'clickup\' | \'todoist\' | \'figma\' | \'canva\' | \'miro\' | \'gamma\' | \'webflow\' | \'wordpress-com\' | \'cloudinary\' | \'higgsfield\' | \'comfy-cloud\' | \'memelord\' | \'attio\' | \'apollo\' | \'close-crm\' | \'intercom\' | \'pylon\' | \'plain\' | \'klaviyo\' | \'customer-io\' | \'semrush\' | \'ahrefs\' | \'ashby\' | \'indeed\' | \'paypal\' | \'square\' | \'cashfree-payments\' | \'ramp\' | \'twelve-data\' | \'google-maps\' | \'context-seven\' | \'deepwiki\' | \'microsoft-learn\' | \'aws-knowledge\' | \'twilio-docs\' | \'gitlab\' | \'asana\' | \'box\' | \'neon\' | \'netlify\' | \'railway\' | \'prisma-postgres\' | \'sentry\' | \'datadog\' | \'grafana\' | \'better-stack\' | \'globalping\' | \'circleci\' | \'buildkite\' | \'postman\' | \'semgrep\' | \'mintlify\' | \'hugging-face\' | \'resend\' | \'posthog\' | \'amplitude\' | \'mixpanel\' | \'statsig\' | \'clickhouse\' | \'motherduck\' | \'algolia\';',
   },
   {
     name: 'ConnectorProviderView',
@@ -10088,7 +10088,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PersonalConnectorView',
-    declaration: 'export interface PersonalConnectorView {\n    id: ConnectorId;\n    provider: ConnectorProvider;\n    name: string;\n    enabled: boolean;\n    connected: boolean;\n    endpoint?: string;\n    email?: EmailConnectorSettings;\n    microsoft?: MicrosoftConnectorSettings;\n    whatsapp?: WhatsAppConnectorSettings;\n    telegram?: TelegramConnectorSettings;\n    discord?: DiscordConnectorSettings;\n    slack?: SlackConnectorSettings;\n    salesforce?: SalesforceConnectorSettings;\n    shopify?: ShopifyConnectorSettings;\n    ghost?: GhostConnectorSettings;\n}',
+    declaration: 'export interface PersonalConnectorView {\n    id: ConnectorId;\n    provider: ConnectorProvider;\n    name: string;\n    enabled: boolean;\n    connected: boolean;\n    endpoint?: string;\n    email?: EmailConnectorSettings;\n    microsoft?: MicrosoftConnectorSettings;\n    whatsapp?: WhatsAppConnectorSettings;\n    telegram?: TelegramConnectorSettings;\n    discord?: DiscordConnectorSettings;\n    slack?: SlackConnectorSettings;\n    salesforce?: SalesforceConnectorSettings;\n    shopify?: ShopifyConnectorSettings;\n    squarespace?: SquarespaceConnectorSettings;\n    ghost?: GhostConnectorSettings;\n}',
   },
   {
     name: 'Personalization',
@@ -11625,6 +11625,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SpillSource',
     declaration: 'export interface SpillSource {\n    toolName: string;\n    callId: ToolCallId;\n    label: string;\n}',
+  },
+  {
+    name: 'SquarespaceConnectorSettings',
+    declaration: 'export interface SquarespaceConnectorSettings {\n    siteId: string;\n    title: string;\n    url: string;\n}',
   },
   {
     name: 'StorageBackend',
