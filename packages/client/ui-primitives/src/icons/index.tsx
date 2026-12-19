@@ -1733,6 +1733,33 @@ export const IconLucideArrowRight = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** lucide `chef-hat`: run a goal with every setting at its highest (Megacook). */
+export const IconLucideChefHat = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="M10 11v5" />
+    <path d="M14 11v5" />
+    <path d="M6 12.65c0-.457-.316-.844-.727-1.041A4 4 0 0 1 7.52 4.034a1.53 1.53 0 0 0 1.367-.547 4 4 0 0 1 6.225 0 1.53 1.53 0 0 0 1.367.547 4 4 0 0 1 2.248 7.575c-.411.197-.727.584-.727 1.04V19a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z" />
+    <path d="M6 16h12" />
+  </LucideSvg>
+)
+
+/** Two bees drawn on the lucide grid and stroke: split a job across a team of agents (Swarm). */
+export const IconLucideBees = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <ellipse cx="8.5" cy="16" rx="5.5" ry="3.8" />
+    <path d="M7.5 12.3v7.4" />
+    <path d="M10.5 12.4v7.2" />
+    <ellipse cx="7" cy="9.6" rx="1.8" ry="2.8" transform="rotate(-25 7 9.6)" />
+    <ellipse cx="11" cy="9.6" rx="1.8" ry="2.8" transform="rotate(25 11 9.6)" />
+    <path d="M3 16H1.75" />
+    <ellipse cx="19" cy="7" rx="3.6" ry="2.5" />
+    <path d="M19.1 4.5v5" />
+    <ellipse cx="17.9" cy="3.1" rx="1.1" ry="1.7" transform="rotate(-25 17.9 3.1)" />
+    <ellipse cx="20.3" cy="3.1" rx="1.1" ry="1.7" transform="rotate(25 20.3 3.1)" />
+    <path d="M15.4 7h-0.8" />
+  </LucideSvg>
+)
+
 /** lucide `camera`: capture a screenshot. */
 export const IconLucideCamera = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>

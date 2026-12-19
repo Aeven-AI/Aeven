@@ -138,6 +138,30 @@
 - id: command-goal
   name: '@aeven/command-goal'
 
+# /megacook arms a goal the model works with the `megacook` skill, after
+# turning reasoning effort, the permission preset and the round cap to the
+# highest settings below.
+- id: command-megacook
+  name: '@aeven/command-goal/megacook'
+  config:
+    directive: Use the megacook skill.
+    reasoningEfforts: [max, xhigh, high]
+    permissionPreset: danger-full-access
+    maxGoalRounds: 1024
+
+# /swarm hands one job to the model, which runs it with the `swarm` skill.
+- id: command-swarm
+  name: '@aeven/commands/prompt'
+  config:
+    name: swarm
+    description: run one job with a team of agents working in parallel
+    hint: <job>
+    label: Swarm
+    prompt: |-
+      Use the swarm skill for this job:
+
+      {input}
+
 - id: tool-goal
   name: '@aeven/tool-goal'
 

@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideCamera, IconPaperPlaneOutline16,
+  IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideBees, IconLucideCamera, IconLucideChefHat,
   Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, Tooltip, holdScreenAwake, lastPressWasTouch,
 } from '@aeven/client-ui-primitives'
 import type { MenuEntry } from '@aeven/client-ui-primitives'
@@ -536,7 +536,8 @@ export const InputBar = memo(function InputBar({
     { id: 'camera', label: t('add.camera'), icon: <IconLucideCamera className={css.addIcon} />, disabled: addImages === undefined },
     { id: 'goal', label: t('add.goal'), icon: <IconGoalOutline16 className={css.addIcon} /> },
     { id: 'plan', label: t('add.plan'), icon: <IconListPenOutline16 className={css.addIcon} /> },
-    { id: 'feedback', label: t('add.feedback'), icon: <IconPaperPlaneOutline16 className={css.addIcon} /> },
+    { id: 'swarm', label: t('add.swarm'), icon: <IconLucideBees className={css.addIcon} /> },
+    { id: 'megacook', label: t('add.megacook'), icon: <IconLucideChefHat className={css.addIcon} /> },
   ]
 
   const selectAddItem = (id: string): void => {

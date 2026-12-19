@@ -57,6 +57,24 @@ A plain registration is global. A command-producing plugin mounted beneath an ag
 
 A command may declare `input.images` to accept composer image attachments. The executor enforces the declaration: images sent to a non-declaring command, an absent attachment store, or an over-limit batch each settle as an error before the handler runs. Admitted images reach the handler as frozen ordered `ImageBlock`s on `invocation.attachments`, and the handler owns their model-visible use — the registry never schedules them itself.
 
+### Prompt commands
+
+The separately loaded `@aeven/commands/prompt` plugin registers one command per composition row that hands its input to the model: an invocation queues one follow-up turn whose text is `prompt` with the typed input in place of `{input}`, after any attached images. The turn's source is a plugin notice labeled `<label>: <first input line>`, so the transcript shows a short row instead of the full prompt. Empty input returns `Usage: /<name> <hint>` and queues nothing. Every field is required, and a `prompt` without exactly one `{input}` fails at load. The `aeven` preset registers `/swarm` this way:
+
+```yaml
+- id: command-swarm
+  name: '@aeven/commands/prompt'
+  config:
+    name: swarm
+    description: run one job with a team of agents working in parallel
+    hint: <job>
+    label: Swarm
+    prompt: |-
+      Use the swarm skill for this job:
+
+      {input}
+```
+
 ### Dispatching from an adapter
 
 An interactive adapter calls `execute(agent, line, images, signal)` with the exact receiving agent (clients reach it through the Session Controller's `session.command`, which first routes the line to the device that writes the Session), the full command line, and the submission's images. It returns the settled `CommandExecution` — the normalized result plus its lifecycle `commandId` — or `undefined` for invalid syntax or an unknown name. `list(agent)` and `find(agent, name)` serve discovery after agent-scoped shadowing.
@@ -82,6 +100,7 @@ The observable behavior is covered in [Use this package](#use-this-package); thi
 | [`src/index.ts`](src/index.ts) | `CommandRuntime` service: registration, scoping, dispatch, lifecycle events |
 | [`src/types.ts`](src/types.ts) | Command definition, descriptor, execution, and result types |
 | [`src/brand.ts`](src/brand.ts) | `CommandId` brand for lifecycle pairing ids |
+| [`src/prompt.ts`](src/prompt.ts) | Prompt-command plugin: one configured command that queues a model turn |
 | [`src/invariant.ts`](src/invariant.ts) | Invariant companion pairing `command/run` with `command/done` per session log |
 
 ### Lifecycle events
@@ -119,7 +138,7 @@ Read these pages when the package-level contract is not enough. They move from t
 
 #### What the model sees
 
-The registry itself submits nothing. Known slash commands execute in the UI command plane, and their `CommandResult` text is not submitted as a user message. Unknown slash-command input is rejected by shipped adapters instead of becoming a model prompt. A command producer may explicitly use the receiving `Agent`; for example, [`avn-plan-mode`](../../plan/plan-mode/README.md#model-and-human-interactions) submits the optional message in `/plan [message]` after selecting plan mode. Image attachments follow the same rule: the executor only admits them into durable attachment objects, and a declaring producer decides whether and how they become model-visible message content.
+The registry itself submits nothing. Known slash commands execute in the UI command plane, and their `CommandResult` text is not submitted as a user message, except that a prompt command from `@aeven/commands/prompt` queues its configured prompt, with the input in place of `{input}`, as the next user turn. Unknown slash-command input is rejected by shipped adapters instead of becoming a model prompt. A command producer may explicitly use the receiving `Agent`; for example, [`avn-plan-mode`](../../plan/plan-mode/README.md#model-and-human-interactions) submits the optional message in `/plan [message]` after selecting plan mode. Image attachments follow the same rule: the executor only admits them into durable attachment objects, and a declaring producer decides whether and how they become model-visible message content.
 
 #### Token effect
 
