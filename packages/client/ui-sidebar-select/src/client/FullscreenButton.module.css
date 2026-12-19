@@ -30,6 +30,62 @@
     visibility 0s linear var(--dsw-aeven-rightbar-transition-duration);
 }
 
+/* While the column holds no pill, this control stands first in the empty
+   launcher's top row, its glyph centred on the launcher rows' glyph column
+   one page inset in from the column's leading edge; the column's own toggle
+   keeps the corner. The dock is laid out against the frame's right edge, so
+   the column's width places it, and it slides with the column's edge as the
+   column opens and closes, on the column's own transition. The launcher starts
+   one row lower to leave the room (ContentSelect.module.css). */
+.toggle[data-launcher] {
+  position: absolute;
+  right: calc(var(--avn-frame-rightbar-width, 0px) - var(--dsw-aeven-page-inset) - 30px + 6px);
+  /* The launcher's own motion (ui-sidebar-right SidebarRightRoot.module.css
+     `.visible .sideContent`): it travels with the column's edge, and fades up
+     over half again the slide's duration once 40% of the slide is done. */
+  transition:
+    right var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing),
+    opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 1.5) ease-in-out
+      calc(var(--dsw-aeven-rightbar-transition-duration) * 0.4),
+    visibility 0s linear 0s;
+}
+
+/* Folding, as the launcher folds (`.sideContent`): gone in half the theme's
+   fast duration on an ease-out while it travels with the column's edge. */
+.toggle[data-launcher][data-hidden] {
+  transition:
+    right var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing),
+    opacity calc(var(--ds-transition-duration-fast) / 2) ease-out 0s,
+    visibility 0s linear calc(var(--ds-transition-duration-fast) / 2);
+}
+
+/* A width drag and a session switch move the column without its transition
+   (ui-layout AppFrame.module.css), and the launcher drops its own for them. */
+:global([data-dragging]) .toggle[data-launcher],
+:global([data-switching]) .toggle[data-launcher] {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle[data-launcher] {
+    transition: none;
+  }
+}
+
+/* In full screen the column spans the window, so the control is placed from
+   the window's left edge; on the macOS desktop shell it starts past the window
+   controls' gutter, as the full screen strip does (ContentSelect.module.css).
+   The column does not animate into full screen, and neither does this. */
+.toggle[data-launcher][aria-pressed='true'] {
+  position: fixed;
+  right: auto;
+  left: calc(var(--dsw-aeven-page-inset) - 6px);
+}
+
+:global(html[data-avn-traffic-lights]) .toggle[data-launcher][aria-pressed='true'] {
+  left: calc(var(--dsw-aeven-window-controls-gutter) + var(--dsw-aeven-page-inset) - 6px);
+}
+
 /* Smaller than the panel glyph beside it: the diagonal arrows reach the
    corners of their box and read larger than a framed glyph of equal size. */
 .icon {

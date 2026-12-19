@@ -29,6 +29,8 @@ async function mount(extra: Record<string, unknown> = {}, services: Record<strin
   const work = await scratch()
   /** Paths the workspace file service finds; a path removed from here is a file not on this device. */
   const here = new Set<string>()
+  const listeners = new Map<string, (...args: string[]) => void>()
+  const emitted: unknown[][] = []
   let route: { fetch: (request: Request) => Promise<Response> } | undefined
   let thumbs: ArtifactThumbs | undefined
   const locate = async (path: string) => {
@@ -37,7 +39,8 @@ async function mount(extra: Record<string, unknown> = {}, services: Record<strin
   }
   const ctx = {
     effect: (start: () => unknown) => { start() },
-    on: () => () => {},
+    on: (event: string, listener: (...args: string[]) => void) => { listeners.set(event, listener); return () => {} },
+    emit: (event: string, ...args: unknown[]) => { emitted.push([event, ...args]) },
     logger: () => ({ debug: () => {}, warn: () => {} }),
     get: (name: string) => services[name] ?? (name === 'identityUsers' ? { actingUser: () => ({ id: OWNER }), mayAccess: () => true, mayReach: () => true } : undefined),
     provide: (_name: string, value: ArtifactThumbs) => { thumbs = value },
@@ -60,7 +63,8 @@ async function mount(extra: Record<string, unknown> = {}, services: Record<strin
     here.add(path)
     return path
   }
-  return { cacheDir, here, locate, ask, file, thumbs: thumbs as unknown as ArtifactThumbs }
+  const send = (event: string, ...args: string[]): void => { listeners.get(event)?.(...args) }
+  return { cacheDir, here, locate, ask, file, thumbs: thumbs as unknown as ArtifactThumbs, send, emitted }
 }
 
 const picture = async (): Promise<Uint8Array> =>
@@ -291,5 +295,32 @@ describe('the caller\'s account', () => {
 
     const anonymous = await mount({}, { identityUsers: { actingUser: () => undefined, mayAccess: () => false, mayReach: () => false } })
     expect((await anonymous.ask('/unused', { account: '1' })).status).toBe(401)
+  })
+})
+
+describe('what the account\'s other devices hold', () => {
+  it('shares the account\'s folder once sync serves it, and says when another device recorded other files', async () => {
+    let state = 'starting'
+    const share = vi.fn(async (_folder: { id: string; owner: string; path: string }) => {})
+    const host = await mount({}, { sync: { status: () => ({ state }) }, fileSync: { share } })
+    host.send('sync/status', OWNER)
+    expect(share).not.toHaveBeenCalled()
+    state = 'online'
+    host.send('sync/status', OWNER)
+    await vi.waitFor(() => { expect(share).toHaveBeenCalledOnce() })
+
+    const { id, path } = share.mock.calls[0]![0]
+    await mkdir(join(path, 'present'), { recursive: true })
+    const settle = () => new Promise<void>((resolve) => { setTimeout(resolve, 50) })
+    // The first reading after a start is what later ones are compared with.
+    host.send('file-sync/folder', id)
+    await settle()
+    expect(host.emitted).toEqual([])
+    await writeFile(join(path, 'present', 'other-device.json'), '{}')
+    host.send('file-sync/folder', id)
+    await vi.waitFor(() => { expect(host.emitted).toEqual([['artifact-previews/present', OWNER]]) })
+    host.send('file-sync/folder', id)
+    await settle()
+    expect(host.emitted).toHaveLength(1)
   })
 })

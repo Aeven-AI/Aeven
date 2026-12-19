@@ -7,14 +7,17 @@
  * @module @aeven/client-ui-message-share/client/ShareDialog
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Button, Input, IconLinkOutline16, IconLucideLink, IconLucideList, IconLucideTrash, Modal, Spinner, Tooltip, writeClipboard,
+  Button, IconLucideLink, IconLucideList, IconLucideTrash, Modal, Spinner, Tooltip, writeClipboard,
 } from '@aeven/client-ui-primitives'
 import type { MessageShareDeleteValue, MessageShareFailureCode, MessageShareId, MessageShareLink, MessageSharePreview } from '@aeven/host-message-share/types'
 import type { MessageShareActionProps, ShareOutcome } from './slots.ts'
 import { ShareThumb } from './ShareThumb.tsx'
 import css from './ShareAction.module.css'
+
+/** The row that holds the link and its delete action, whose ends their tooltips stay within. */
+const linkRow = (control: Element): Element | null => control.closest(`.${css.linkRow}`)
 
 /** How long the button reads "Copied" after a copy. */
 const COPIED_MS = 1500
@@ -28,6 +31,8 @@ export interface ShareDialogProps {
   readonly preview: () => Promise<ShareOutcome<MessageSharePreview>>
   /** The card last drawn in this page, shown while the card is drawn again; undefined when none was. */
   readonly drawn: () => MessageSharePreview | undefined
+  /** The link this page last saw on what the dialog shares: null when it had none, undefined when nothing asked yet. */
+  readonly known: () => MessageShareLink | null | undefined
   /** Finds the link what the dialog shares already has; null when it has none. */
   readonly existing: () => Promise<ShareOutcome<MessageShareLink | null>>
   /** Deletes a link. */
@@ -60,11 +65,12 @@ async function deliver(link: MessageShareLink): Promise<boolean> {
 
 /**
  * The share dialog.
- * @param props - the share, preview, last drawn card, lookup and delete verbs, the copy, and the close and manage callbacks.
+ * @param props - the share, preview, last drawn card, last known link, lookup and delete verbs, the copy, and the close and
+ * manage callbacks.
  * @returns the dialog, or null while closed.
  */
 export function ShareDialog({
-  open, preview, drawn, share, existing, remove, title, description, failureText, onClose, onManage, t,
+  open, preview, drawn, share, known, existing, remove, title, description, failureText, onClose, onManage, t,
 }: ShareDialogProps) {
   const [link, setLink] = useState<MessageShareLink | null>(null)
   // The stored card of the link the dialog opened on: undefined while looking, null when there is none.
@@ -78,17 +84,21 @@ export function ShareDialog({
   // The lookup is read when the dialog opens, so a new function identity on a re-render looks nothing up again.
   const existingRef = useRef(existing)
   existingRef.current = existing
+  const knownRef = useRef(known)
+  knownRef.current = known
 
   useEffect(() => () => {
     alive.current = false
     if (copiedTimer.current !== null) clearTimeout(copiedTimer.current)
   }, [])
 
-  // Each opening starts over from the link the Host finds; a link created meanwhile stays.
-  useEffect(() => {
+  // Each opening starts from the link this page last saw, before the first paint, and takes over what the Host finds;
+  // a link created or deleted meanwhile stays as the reader left it.
+  useLayoutEffect(() => {
     if (!open) return
-    setLink(null)
-    setCard(undefined)
+    const seen = knownRef.current()
+    setLink(seen ?? null)
+    setCard(seen === undefined ? undefined : seen?.card ?? null)
     setDeleting(false)
     setPending(false)
     setCopied(false)
@@ -96,8 +106,9 @@ export function ShareDialog({
     let current = true
     void existingRef.current().then((result) => {
       if (!current || !alive.current) return
+      if (!result.ok && seen !== undefined) return
       const found = result.ok ? result.value : null
-      setLink(previous => previous ?? found)
+      setLink(previous => previous === (seen ?? null) ? found : previous)
       setCard(found?.card ?? null)
     })
     return () => { current = false }
@@ -185,19 +196,17 @@ export function ShareDialog({
         <p className={css.description}>{description}</p>
         {link !== null && (
           <div className={css.linkRow}>
-            <Input
-              className={css.linkField ?? ''}
-              icon={<IconLinkOutline16 />}
-              readOnly
-              value={link.url}
-              aria-label={t('dialog.link')}
-              onFocus={(event) => { event.currentTarget.select() }}
-            />
-            <Tooltip label={t('manage.delete')} side="bottom">
+            <Tooltip label={t('manage.open')} side="top" boundary={linkRow}>
+              <a className={css.linkPill} href={link.url} target="_blank" rel="noopener noreferrer" aria-label={t('manage.open')}>
+                <IconLucideLink />
+                <span>{link.url}</span>
+              </a>
+            </Tooltip>
+            <Tooltip label={t('dialog.stop')} side="top" boundary={linkRow}>
               <button
                 type="button"
                 className={css.deleteButton}
-                aria-label={t('manage.delete')}
+                aria-label={t('dialog.stop')}
                 aria-busy={deleting || undefined}
                 onClick={() => { if (!deleting) void onDelete() }}
               >

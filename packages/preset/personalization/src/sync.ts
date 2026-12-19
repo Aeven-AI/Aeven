@@ -56,13 +56,13 @@ export class PersonalizationSync {
       try {
         const map = handle.doc.getMap<unknown>('preferences')
         const synced = this.preferences(map)
-        if (synced !== undefined) this.store.apply(owner, synced)
+        if (synced !== undefined) this.take(owner, synced)
         else if (sync.status(owner).state === 'online' && this.customized(owner)) this.write(map, this.store.read(owner))
         map.observe((_event: YMapEvent<unknown>, transaction: Transaction) => {
           if (transaction.local) return
           const next = this.preferences(map)
           try {
-            if (next !== undefined) this.store.apply(owner, next)
+            if (next !== undefined) this.take(owner, next)
           } catch (error) {
             this.warn(`personalization: storing preferences another device changed failed: ${error instanceof Error ? error.message : String(error)}`)
           }
@@ -90,6 +90,11 @@ export class PersonalizationSync {
   async publish(owner: string, preferences: Personalization): Promise<void> {
     const handle = await this.attach(owner)
     if (handle !== undefined) this.write(handle.doc.getMap<unknown>('preferences'), preferences)
+  }
+
+  /** Store what another device wrote, and have the account's open pages read it. */
+  private take(owner: string, preferences: Personalization): void {
+    if (this.store.apply(owner, preferences)) this.ctx.emit('sync/changed', owner, 'personalization')
   }
 
   private customized(owner: string): boolean {

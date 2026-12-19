@@ -5,14 +5,15 @@
  */
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import {
-  appEntries, basename, declaredOutputs, filmFolder, isRecord, mutationCalls, noticeOutputs, pathValue, resultText, settledMutation,
-  sharedImages, storedCopies, withoutFilmSources,
+  appEntries, appliedCalls, basename, declaredOutputs, filmFolder, isFileChange, isRecord, mutationCalls, noticeOutputs, pathValue,
+  resultText, settledMutation, sharedImages, storedCopies, withoutFilmSources,
   type FilmFolder, type LineCounts, type MutationCall, type ProducedPath, type TurnDeliverables,
 } from '@aeven/session-turn-outline/client'
 import type { ProducedImages, TurnTailOwnerProps } from '@aeven/client-ui-chat/client'
 import type { ConversationNodeDefinition } from '@aeven/client-ui-conversation/client'
 import type { ImageAttachmentRef } from '@aeven/attachment'
 import { fileKindOf, type MarkdownFileMentions } from '@aeven/client-ui-primitives'
+import { previewPage } from './preview-page.ts'
 
 export { basename }
 
@@ -86,10 +87,14 @@ const WEB_PAGE = /\.html?$/i
  * Files produced by one Turn data value, each path's mutations folded into
  * one entry: created when the first mutation created it, with line counts
  * summed while every mutation recorded them. A Turn whose commands declared
- * output files lists those outputs together with any web page a file tool
- * wrote, so source files such as a resume's `cv.json` stay out while a built
- * site's `index.html` is not hidden by downloaded assets or reference pages.
+ * output files other than web pages lists those outputs together with any web
+ * page a file tool wrote, so source files such as a resume's `cv.json` stay out
+ * while a built site's `index.html` is not hidden by downloaded assets or
+ * reference pages. A Turn whose commands declared only an app's page, such as a
+ * phone app's `index.html`, keeps every file it wrote: those are the app's code.
  * A motion film's own files are left out too: the film card shows the film.
+ * The page {@link previewPage} finds becomes the Turn's explicit preview; pages
+ * recorded only as candidates for it are no files of the Turn.
  * @param data - engine-published Deliverables data for one Turn.
  * @param seq - closing Assistant seq; later Tool settlements are excluded.
  * @returns Produced files in first-seen order; empty when the turn wrote nothing.
@@ -100,8 +105,13 @@ export function producedFilesForClosing(
 ): readonly ProducedFile[] {
   if (data === undefined) return []
   const folders = (data.films ?? []).filter(film => film.seq <= seq).map(film => film.folder)
-  const settled = withoutFilmSources(data.produced.filter(produced => produced.seq <= seq), folders)
-  const hasDeclared = settled.some(produced => produced.declared === true)
+  const recorded = withoutFilmSources(data.produced.filter(produced => produced.seq <= seq), folders)
+  const preview = previewPage(recorded)
+  const changes = recorded.filter(isFileChange)
+  const settled = withShellWritesInApps(preview === undefined || changes.some(file => file.path === preview.path)
+    ? changes
+    : [...changes, { ...preview, declared: true as const }])
+  const hasDeclared = settled.some(produced => produced.declared === true && !WEB_PAGE.test(produced.path))
   const chosen = hasDeclared
     ? settled.filter(produced => produced.declared === true || WEB_PAGE.test(produced.path))
     : settled
@@ -113,7 +123,7 @@ export function producedFilesForClosing(
       files.set(produced.path, {
         path: produced.path, created: produced.created, counts: produced.counts, attachmentId: produced.attachmentId, image: produced.image,
         declared: produced.declared,
-        appEntry: entries.get(produced.path),
+        appEntry: produced.path === preview?.path ? true : entries.get(produced.path),
       })
       continue
     }
@@ -132,6 +142,37 @@ export function producedFilesForClosing(
   return [...files.values()].map(file => file.image !== undefined || file.attachmentId === undefined
     ? file
     : { ...file, image: data.images?.get(file.attachmentId) })
+}
+
+/**
+ * Keep a shell command's guessed writes only inside the folder of a web page the Turn produced, as an app's changed
+ * files: elsewhere a redirection is as likely a log as a deliverable.
+ * @param produced - the Turn's settled paths.
+ * @returns the paths without guessed writes outside every app folder.
+ */
+function withShellWritesInApps<T extends { readonly path: string; readonly shell?: true | undefined }>(produced: readonly T[]): T[] {
+  const folders = produced
+    .filter(file => file.shell !== true && WEB_PAGE.test(file.path))
+    .map(file => file.path.slice(0, Math.max(file.path.lastIndexOf('/'), 0)))
+  return produced.filter(file => file.shell !== true || folders.some(folder => insideFolder(file.path, folder)))
+}
+
+/**
+ * Whether a path lies in a folder, where a relative path counts when the folder ends with the path's leading folders,
+ * as a command's path relative to the workspace does inside an app folder recorded with its full path.
+ * @param path - the path, absolute or relative.
+ * @param folder - the folder, absolute or relative; empty for the workspace root.
+ * @returns true when the path is inside the folder.
+ */
+function insideFolder(path: string, folder: string): boolean {
+  if (folder === '' || path.startsWith(`${folder}/`)) return true
+  if (path.startsWith('/')) return false
+  const parts = path.split('/')
+  for (let count = 1; count < parts.length; count += 1) {
+    const leading = parts.slice(0, count).join('/')
+    if (folder === leading || folder.endsWith(`/${leading}`)) return true
+  }
+  return false
 }
 
 /**
@@ -204,16 +245,16 @@ export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesStat
     }
     if (match.event.type !== 'tool/result') return context.state
     const result = match.event.data.message.content[0]
-    if (result.isError === true) return context.state
+    const callId = String(match.event.data.message.source.callId)
+    const text = resultText(result.content)
+    const calls = appliedCalls(context.state.calls.get(callId) ?? [], text, result.isError === true)
+    if (result.isError === true && calls.length === 0) return context.state
     const { seq, data: { meta } } = match.event
     const shared = sharedImages(result.content)
     const state = shared.size === 0 ? context.state : { ...context.state, images: new Map([...context.state.images ?? [], ...shared]) }
     const declared = declaredOutputs(seq, meta, result.content)
     if (declared !== undefined) return { ...state, produced: [...state.produced, ...declared] }
-    const callId = String(match.event.data.message.source.callId)
-    const calls = state.calls.get(callId)
-    if (calls === undefined || calls.length === 0) return state
-    const text = resultText(result.content)
+    if (calls.length === 0) return state
     const produced = calls.map(call => ({ seq, path: call.path, ...settledMutation(call, text, meta) }))
     return { ...state, produced: [...state.produced, ...produced] }
   },

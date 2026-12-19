@@ -34,6 +34,13 @@ export interface MemorySectionInjected {
    * @param onStage - told when the upload moves from preparing the file to sending it.
    */
   importFile: (file: File, onStage: (stage: ImportUploadStage) => void) => Promise<void>
+  /**
+   * Follow memories, procedures, or standing facts changed outside this page, such as on another device.
+   * @param kind - `memory` for memories and procedures, `facts` for standing facts.
+   * @param listener - called once after changes that arrive together.
+   * @returns disposer removing the listener.
+   */
+  onChange: (kind: 'memory' | 'facts', listener: () => void) => () => void
 }
 
 /** Full component props assembled by the slot renderer. */
@@ -194,7 +201,7 @@ function hasMore(pageLength: number, next: number, total: number): boolean {
 }
 
 function Memories({
-  t, tab, close, memories, editMemory, forgetMemory, openConversation, addInvariant, reportLoading,
+  t, tab, close, memories, editMemory, forgetMemory, openConversation, addInvariant, onChange, reportLoading,
 }: MemorySectionProps & { readonly tab: MemoriesTab; readonly reportLoading: (loading: boolean) => void }) {
   const [query, setQuery] = useState('')
   const [state, setState] = useState<Load<MemoryList>>({ status: 'loading' })
@@ -236,6 +243,31 @@ function Memories({
       if (current === generation.current) setState({ status: 'error' })
     }
   }, [fetchPage])
+
+  // Memories changed elsewhere replace the list in place, as far as it was read, without its loading state.
+  const read = useRef(0)
+  read.current = state.status === 'ready' && state.value.available ? state.value.items.length : 0
+  useEffect(() => onChange('memory', () => {
+    const current = generation.current
+    const reread = async (): Promise<void> => {
+      const items: ManagedMemory[] = []
+      let more = true
+      let total = 0
+      while (more && items.length < Math.max(read.current, 1)) {
+        const page = await fetchPage(items.length)
+        if (current !== generation.current || !page.available) return
+        items.push(...page.memories)
+        total = page.total
+        more = hasMore(page.memories.length, items.length, total)
+      }
+      setState(previous => previous.status === 'ready'
+        ? { status: 'ready', value: { available: true, items, total, next: items.length, more } }
+        : previous)
+    }
+    reread().catch(() => {
+      // The list stays as it was read; the next change or visit reads it again.
+    })
+  }), [onChange, fetchPage])
 
   const loadMore = (list: MemoryList) => {
     const current = generation.current
@@ -492,7 +524,7 @@ function MemoryCard({ t, memory, now, open, onToggle, editMemory, forgetMemory, 
   )
 }
 
-function Facts({ t, invariants, addInvariant, editInvariant, removeInvariant, reportLoading }: MemorySectionProps & {
+function Facts({ t, invariants, addInvariant, editInvariant, removeInvariant, onChange, reportLoading }: MemorySectionProps & {
   readonly reportLoading: (loading: boolean) => void
 }) {
   const composerId = useId()
@@ -517,6 +549,12 @@ function Facts({ t, invariants, addInvariant, editInvariant, removeInvariant, re
   }, [invariants])
 
   useEffect(() => { void load() }, [load])
+
+  useEffect(() => onChange('facts', () => {
+    invariants().then((value) => { setState({ status: 'ready', value }) }, () => {
+      // The facts stay as they were read; the next change or visit reads them again.
+    })
+  }), [onChange, invariants])
 
   useEffect(() => { reportLoading(state.status === 'loading') }, [state.status, reportLoading])
 
@@ -743,7 +781,7 @@ function Failure({ t, onRetry }: { readonly t: Translate; readonly onRetry: () =
 }
 
 function Procedures(props: MemorySectionProps & { readonly reportLoading: (loading: boolean) => void }) {
-  const { t, procedures, reportLoading } = props
+  const { t, procedures, onChange, reportLoading } = props
   const [state, setState] = useState<Load<ManagedProceduresPage>>({ status: 'loading' })
   const [query, setQuery] = useState('')
   const [openId, setOpenId] = useState<MemoryItemId | undefined>()
@@ -759,6 +797,12 @@ function Procedures(props: MemorySectionProps & { readonly reportLoading: (loadi
   }, [procedures])
 
   useEffect(() => { void load() }, [load])
+
+  useEffect(() => onChange('memory', () => {
+    procedures().then((value) => { setState({ status: 'ready', value }) }, () => {
+      // The procedures stay as they were read; the next change or visit reads them again.
+    })
+  }), [onChange, procedures])
 
   useEffect(() => { reportLoading(state.status === 'loading') }, [state.status, reportLoading])
 

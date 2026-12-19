@@ -57,9 +57,10 @@
   }
 }
 
+/* Two equal halves: half the card's 920px is the stage's 460px height, so the picture shows square. */
 .layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 380px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   width: 100%;
   min-height: 0;
 }
@@ -223,20 +224,33 @@
   border-radius: 50%;
 }
 
-/* Below the two-column floor the picture takes the full width as the first band and the column follows it. */
+/* A window short of the card's full width: the picture and its column stay two equal halves and narrow with the card. */
 @media (max-width: 1024px) {
   .dialog[role='dialog'] {
-    width: min(680px, 100%);
     height: auto;
     max-height: calc(100vh - 32px);
     max-height: calc(100dvh - 32px);
   }
 
+  /* Half the card's width, which is the window less the mask's 24px each side: square, and taller with the column. */
+  .stage {
+    min-height: min(460px, calc(50vw - 24px));
+  }
+}
+
+/* Phone width: the product's phone inset inside the card, and the card 16px off the window's edges. */
+@media (max-width: 640px) {
+  .dialog[role='dialog'] {
+    --im-pad: 16px;
+    --im-block: 16px;
+    width: calc(100% + 16px);
+    margin-inline: -8px;
+  }
+
+  /* No room for two halves: the picture takes the full width as the first band and the column follows it. */
   .layout {
     display: flex;
     flex-direction: column;
-    height: auto;
-    min-height: 0;
   }
 
   .stage {
@@ -250,7 +264,6 @@
 
   .detail {
     flex: 1 1 auto;
-    min-height: 0;
   }
 
   /* Stacked, the close disc rides the picture's upper-right corner. */
@@ -259,15 +272,5 @@
     top: var(--im-pad);
     right: var(--im-pad);
     z-index: 3;
-  }
-}
-
-/* Phone width: the product's phone inset inside the card, and the card 16px off the window's edges. */
-@media (max-width: 640px) {
-  .dialog[role='dialog'] {
-    --im-pad: 16px;
-    --im-block: 16px;
-    width: calc(100% + 16px);
-    margin-inline: -8px;
   }
 }

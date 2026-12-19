@@ -173,7 +173,10 @@ export default class PersonalizationController extends TypertRemoteService {
   }
 
   private change(stored: StoredChange, owner: string): PersonalizationChange {
-    if (stored.changed) void this.synced.publish(owner, stored.state)
+    if (stored.changed) {
+      void this.synced.publish(owner, stored.state)
+      this.ctx.emit('sync/changed', owner, 'personalization')
+    }
     return {
       changed: stored.changed,
       ...stored.reason === undefined ? {} : { reason: stored.reason },

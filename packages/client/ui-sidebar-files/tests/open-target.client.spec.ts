@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { openTarget, type FilesPill } from '../src/client/open-target.ts'
 
 const pill = (sessionId: string, surfaceId: string, path: string | null): FilesPill =>
-  ({ sessionId, surfaceId, path, root: '/work/repo' })
+  ({ sessionId, surfaceId, path, root: '/work/repo', view: 'page', app: null })
 
 describe('openTarget', () => {
   it('brings forward the pill already showing the file, by its resolved path', () => {

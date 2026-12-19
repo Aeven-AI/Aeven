@@ -14,6 +14,8 @@ export type PhoneOpenRefusal =
   | 'not-phone-app'
   /** This Host runs no dev servers, or has no device support. */
   | 'unavailable'
+  /** The packages the project's folder lacks could not be installed, which was reported. */
+  | 'not-installed'
   /** The project's dev server did not start, which was reported. */
   | 'not-started'
 
@@ -56,6 +58,18 @@ export class PhoneDevices {
   }
 
   /**
+   * Make a phone app ready to open on a device, installing the packages its folder lacks, such as those of an app made
+   * in the cloud.
+   * @param project - the app's project, or undefined for a folder that holds none.
+   * @returns undefined once it can open, or why it cannot.
+   */
+  async prepare(project: DevProject | undefined): Promise<PhoneOpenRefusal | undefined> {
+    if (project?.kind !== 'expo') return 'not-phone-app'
+    if (this.options.devices() === undefined || this.options.servers === undefined) return 'unavailable'
+    return await this.options.servers.install(project) ? undefined : 'not-installed'
+  }
+
+  /**
    * Open a phone app on a device the conversation holds, starting the app's dev server when none runs. The dev server
    * keeps running until the conversation closes the device or opens another app on it.
    * @param device - the conversation's open device.
@@ -67,6 +81,8 @@ export class PhoneDevices {
     if (project?.kind !== 'expo') return { kind: 'refused', reason: 'not-phone-app' }
     const devices = this.options.devices()
     if (devices === undefined || this.options.servers === undefined) return { kind: 'refused', reason: 'unavailable' }
+    if (!await this.options.servers.install(project)) return { kind: 'refused', reason: 'not-installed' }
+    signal.throwIfAborted()
     const loan = await this.options.servers.lend(project)
     if (loan === undefined) return { kind: 'refused', reason: 'not-started' }
     let kept = false

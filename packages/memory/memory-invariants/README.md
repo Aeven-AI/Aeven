@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`avn-memory-invariants` owns the document of statements the user confirmed as always true: one JSON file per account under `$AVN_HOME/memory/invariants/`, read as one bounded block that leads every request of that account. It publishes `ctx.memoryInvariants` for its consumers — `@aeven/memory-context`, which renders the block in each session's system prompt, and `@aeven/api-memory-manager`, which is the Settings → Memory surface that writes it.
+`avn-memory-invariants` owns the document of statements the user confirmed as always true: one JSON file per account under `$AVN_HOME/memory/invariants/`, read as one bounded block that leads every request of that account. It publishes `ctx.memoryInvariants` for its consumers — `@aeven/memory-context`, which renders the block in each session's system prompt, and `@aeven/api-memory-manager`, which is the Settings → Memory surface that writes it. Where `ctx.sync` runs, the statements are the same on every device of the account, and they are part of the account's data export and erasure.
 
 Recall is a lookup, and a lookup can return nothing. This document is the floor beneath it: the statements that must never be missing are present without being retrieved. It is deliberately bounded, because its block is paid for on every request, and deliberately user-promoted — only the management surface writes it, so a memory the model invented cannot become a permanent part of every prompt. The block is context, not authority: it is advisory in the same way a recalled memory is, and it is never an enforcement point, so a rule that must bind an action belongs to a guard.
 
@@ -81,6 +81,7 @@ Prefix-stable while the document does not change, because the block is part of t
 - **No provenance and no drift check** — an invariant holds its text and when the user confirmed it, not the memory that suggested it. Correcting that memory leaves the statement standing until the user edits it, and nothing compares it against later recall; the guidance resolves the conflict by preferring the statement.
 - **No reordering** — the block renders newest first, so a statement's position follows when it was last confirmed rather than how much it matters.
 - **One writer per document** — the file is replaced whole, so two writers to one owner's document would race.
+- **The bound is enforced per device** — statements confirmed on two devices while apart are all kept, and may exceed `maxChars` together; the block then renders the newest that fit until the user drops one.
 
 ### Dev Note
 

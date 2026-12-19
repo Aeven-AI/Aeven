@@ -7,7 +7,7 @@
 
 import { homedir } from 'node:os'
 import type { SessionEvent, SessionHeader, SessionLogOffset } from '@aeven/session'
-import { appEntries, turnDeliverablesProjectionDefinition } from '@aeven/session-turn-outline'
+import { appEntries, isFileChange, turnDeliverablesProjectionDefinition } from '@aeven/session-turn-outline'
 import type { Artifact, ArtifactId, ArtifactKind } from './types.ts'
 
 /** File extensions that count as artifacts, by kind. Source code and configuration files are deliberately absent. */
@@ -709,9 +709,11 @@ export function collectArtifacts(
   // beside a skill source the Session wrote, which its render command may not declare.
   const pages = new Map<string, { readonly seq: number }>()
   const excludedPages = new Set<string>()
-  for (const turn of state.turns) {
-    const entries = appEntries(turn.produced)
-    for (const file of turn.produced) {
+  // A page a Turn only opened, or a command wrote without naming it, is a preview candidate of the chat's app card.
+  const changes = state.turns.map(turn => turn.produced.filter(isFileChange))
+  for (const produced of changes) {
+    const entries = appEntries(produced)
+    for (const file of produced) {
       const entry = entries.get(file.path)
       if (file.seq >= ownFrom && entry !== undefined) {
         const path = comparable(file.path, cwdAt(file.seq))
@@ -780,7 +782,8 @@ export function collectArtifacts(
   }
   // An app the Session made is listed by its folder's `index.html`, which a scaffolder writes and no file tool creates.
   const listedPages = new Set([...byPath.values()].map(item => comparable(item.path, header.cwd)))
-  const candidates = appPages(state.turns.flatMap(turn => turn.produced), ownFrom, scaffolded, cwdAt)
+  // A path guessed from a command's text proves no folder of an app.
+  const candidates = appPages(changes.flat().filter(file => file.shell !== true), ownFrom, scaffolded, cwdAt)
   // A page the Session showed is its app's page even when only commands wrote the app's files.
   if (scaffolded) {
     for (const { seq, path } of openedPages) {
@@ -871,7 +874,7 @@ export function collectArtifacts(
   const apps = withoutSourcePages(listed, header.cwd)
   // A folder's `index.html` may be an app whose other files the Session edits; its card picture follows those edits.
   // A build page follows the edits of the app whose build wrote it.
-  const edits = state.turns.flatMap(turn => turn.produced.map(file => ({
+  const edits = changes.flatMap(produced => produced.map(file => ({
     path: comparable(file.path, cwdAt(file.seq)),
     time: times.get(file.seq),
   })))

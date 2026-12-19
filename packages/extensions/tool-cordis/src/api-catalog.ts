@@ -6677,10 +6677,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'api-session/removed',
     mode: 'emit',
-    signature: '\'api-session/removed\'(sessionId: SessionId): void',
+    signature: '\'api-session/removed\'(sessionId: SessionId, reach: SessionReach): void',
     summary: 'A Session left the live Host registry.',
     description: 'A Session left the live Host registry.',
-    parameters: [{ name: 'sessionId', description: 'removed Session identity.' }],
+    parameters: [{ name: 'sessionId', description: 'removed Session identity.' }, { name: 'reach', description: 'the account and shared project the Session belonged to, since nothing on this Host names them once it is gone.' }],
   },
   {
     name: 'api-session/status',
@@ -6691,12 +6691,28 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'running', description: 'whether the Agent is running.' }],
   },
   {
+    name: 'app-preview/published',
+    mode: 'emit',
+    signature: '\'app-preview/published\'(sessionId: SessionId, folders: readonly string[], reach: PublishedSitesReach): void',
+    summary: 'A conversation\'s sites were published, updated, renamed or unpublished, on this Host or on another device of the account or shared project.',
+    description: 'A conversation\'s sites were published, updated, renamed or unpublished, on this Host or on another device of the account or shared project.',
+    parameters: [{ name: 'sessionId', description: 'the conversation.' }, { name: 'folders', description: 'the folders whose sites are published now, as the site registry states them.' }, { name: 'reach', description: 'the account and shared project the conversation belongs to.' }],
+  },
+  {
     name: 'approval/request',
     mode: 'waterfall',
     signature: '\'approval/request\'( this: Scoped<Agent>, req: ApprovalRequestEvent, next: () => Promise<ApprovalAnswer>, ): Promise<ApprovalAnswer>',
     summary: 'Ask composed answerers for one decision.',
     description: 'Ask composed answerers for one decision. Return an outcome to claim the request or call `next()` to delegate. Scope-filtered dispatch (`@aeven/scope`): agent-scoped listeners receive only that agent.',
     parameters: [{ name: 'req', description: 'pending approval request.' }],
+  },
+  {
+    name: 'artifact-previews/present',
+    mode: 'emit',
+    signature: '\'artifact-previews/present\'(bucket: string): void',
+    summary: 'Another device of an account or shared project recorded other files it holds, as ArtifactThumbs.presentElsewhere answers them.',
+    description: 'Another device of an account or shared project recorded other files it holds, as ArtifactThumbs.presentElsewhere answers them.',
+    parameters: [{ name: 'bucket', description: 'the account\'s id, or `project-<id>` for a shared project.' }],
   },
   {
     name: 'artifacts/change',
@@ -7145,6 +7161,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'A provider established a published child.',
     description: 'A provider established a published child. For in-process providers, `ctx.agents.get(info.id)` resolves during this notification. Scope-filtered dispatch keys the carrier by the delegating parent, so a parent-scoped listener observes only its own delegations. Paired with `subagent/end`.',
     parameters: [{ name: 'info', description: 'the provider and published child identity.' }],
+  },
+  {
+    name: 'sync/changed',
+    mode: 'emit',
+    signature: '\'sync/changed\'(owner: string, kind: string): void',
+    summary: 'Something the account keeps the same on its devices was stored on this Host, written here or by another device; an open page showing it reads it again.',
+    description: 'Something the account keeps the same on its devices was stored on this Host, written here or by another device; an open page showing it reads it again. Every Consumer that synchronizes what a page shows emits this after storing it, unless an event of its own already tells the page. Delivered to that account\'s pages only.',
+    parameters: [{ name: 'owner', description: 'the account whose data changed.' }, { name: 'kind', description: 'what changed, as its Consumer names it: `personalization`, `memory`, `facts`, `recordings`, `feedback`.' }],
   },
   {
     name: 'sync/devices',
@@ -9236,7 +9260,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobProducedFile',
-    declaration: 'export interface JobProducedFile {\n    readonly path: string;\n    readonly created: boolean;\n}',
+    declaration: 'export interface JobProducedFile {\n    readonly path: string;\n    readonly created: boolean;\n    readonly built?: true;\n}',
   },
   {
     name: 'JobRead',
@@ -10128,7 +10152,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PhoneOpenRefusal',
-    declaration: 'export type PhoneOpenRefusal = \'not-phone-app\' | \'unavailable\' | \'not-started\';',
+    declaration: 'export type PhoneOpenRefusal = \'not-phone-app\' | \'unavailable\' | \'not-installed\' | \'not-started\';',
   },
   {
     name: 'PhoneOpenResult',
@@ -10421,6 +10445,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PtcDispatchLog',
     declaration: 'export interface PtcDispatchLog {\n    readonly exec: ToolExecution;\n    readonly agent?: Agent;\n    readonly subCallId: ToolCallId;\n    readonly name: string;\n    readonly isError: boolean;\n    readonly content: ContentBlock[];\n}',
+  },
+  {
+    name: 'PublishedSitesReach',
+    declaration: 'export interface PublishedSitesReach {\n    readonly owner?: string;\n    readonly project?: string;\n}',
   },
   {
     name: 'Reachable',
@@ -11101,6 +11129,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionRawArtifact',
     declaration: 'export interface SessionRawArtifact extends SessionStorageMetadata {\n    readonly filename: string;\n    readonly content: string;\n}',
+  },
+  {
+    name: 'SessionReach',
+    declaration: 'export interface SessionReach {\n    readonly owner?: string;\n    readonly project?: string;\n}',
   },
   {
     name: 'SessionRecord',

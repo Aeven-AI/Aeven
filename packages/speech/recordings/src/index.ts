@@ -311,6 +311,7 @@ export class Recordings extends Service {
     const entries = await this.load(owner)
     entries.set(entry.id, entry)
     await this.persist(owner)
+    this.ctx.emit('sync/changed', owner, 'recordings')
     const handle = await this.attach(owner)
     handle?.doc.getMap<Entry>(MAP).set(entry.id, entry)
   }
@@ -357,7 +358,10 @@ export class Recordings extends Service {
           if (remote === undefined || local.changedAt > remote.changedAt) map.set(id, local)
         }
       })
-      if (changed) await this.persist(owner)
+      if (changed) {
+        await this.persist(owner)
+        this.ctx.emit('sync/changed', owner, 'recordings')
+      }
       map.observe((event: YMapEvent<Entry>, transaction: Transaction) => {
         if (!transaction.local) void this.take(owner, map, event.keysChanged)
       })
@@ -384,7 +388,10 @@ export class Recordings extends Service {
       changed = true
       if (isTombstone(remote)) await rm(await this.audioPath(owner, remote.id), { force: true })
     }
-    if (changed) await this.persist(owner)
+    if (changed) {
+      await this.persist(owner)
+      this.ctx.emit('sync/changed', owner, 'recordings')
+    }
   }
 
   /**

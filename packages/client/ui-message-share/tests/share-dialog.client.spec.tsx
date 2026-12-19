@@ -6,12 +6,13 @@
  * title, whether a chat or something created is shared, and its date.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { MessageShareId, MessageShareLink } from '@aeven/host-message-share/types'
 import type { MessageId } from '@aeven/api-remotes/client'
 import type { SessionId } from '@aeven/session/types'
 import type { MessageSharePreview } from '@aeven/host-message-share/types'
 import { DrawnCards } from '../src/client/drawn-cards.ts'
+import { KnownLinks } from '../src/client/known-links.ts'
 import { ownerTitled } from '../src/client/link-title.ts'
 import { ManageLinksDialog } from '../src/client/ManageLinksDialog.tsx'
 import { ShareDialog } from '../src/client/ShareDialog.tsx'
@@ -48,6 +49,7 @@ function open(found: MessageShareLink | null, last?: MessageSharePreview, overri
     share: vi.fn(async () => ({ ok: true as const, value: link })),
     preview: vi.fn(async () => ({ ok: true as const, value: { mediaType: 'image/png' as const, data: 'ZHJhd24=' } })),
     drawn: vi.fn(() => last),
+    known: vi.fn((): MessageShareLink | null | undefined => undefined),
     existing: vi.fn(async () => ({ ok: true as const, value: found })),
     remove: vi.fn(async () => ({ ok: true as const, value: { removed: true as const } })),
     ...overrides,
@@ -71,16 +73,38 @@ describe('the share dialog', () => {
   it('shows an existing link with its stored card, and deletes it from its disc', async () => {
     const verbs = open(link)
 
-    const field = await screen.findByLabelText(en['dialog.link'])
-    expect((field as HTMLInputElement).value).toBe(link.url)
+    const pill = await screen.findByRole('link', { name: en['manage.open'] })
+    expect(pill.getAttribute('href')).toBe(link.url)
+    expect(pill.textContent).toBe(link.url)
     expect(screen.getByAltText(en['dialog.preview']).getAttribute('src')).toBe(link.card)
     expect(verbs.preview).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: en['dialog.copy'] })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: en['manage.delete'] }))
-    await waitFor(() => { expect(screen.queryByLabelText(en['dialog.link'])).toBeNull() })
+    fireEvent.click(screen.getByRole('button', { name: en['dialog.stop'] }))
+    await waitFor(() => { expect(screen.queryByRole('link')).toBeNull() })
     expect(verbs.remove).toHaveBeenCalledWith(link.shareId)
     expect(screen.getByRole('button', { name: en['dialog.share'] })).toBeTruthy()
+  })
+
+  it('opens on the link the page already knows, and takes over what the Host then finds', async () => {
+    const lookup = deferred<{ ok: true; value: MessageShareLink | null }>()
+    open(null, undefined, { known: () => link, existing: vi.fn(async () => await lookup.promise) })
+
+    expect(screen.getByRole('link', { name: en['manage.open'] }).getAttribute('href')).toBe(link.url)
+    expect(screen.getByAltText(en['dialog.preview']).getAttribute('src')).toBe(link.card)
+    lookup.settle({ ok: true, value: null })
+    await waitFor(() => { expect(screen.queryByRole('link')).toBeNull() })
+  })
+
+  it('keeps a link deleted before the Host answers deleted', async () => {
+    const lookup = deferred<{ ok: true; value: MessageShareLink | null }>()
+    const verbs = open(null, undefined, { known: () => link, existing: vi.fn(async () => await lookup.promise) })
+
+    fireEvent.click(screen.getByRole('button', { name: en['dialog.stop'] }))
+    await waitFor(() => { expect(screen.queryByRole('link')).toBeNull() })
+    expect(verbs.remove).toHaveBeenCalledWith(link.shareId)
+    await act(async () => { lookup.settle({ ok: true, value: link }) })
+    expect(screen.queryByRole('link')).toBeNull()
   })
 
   it('draws the card of something not yet shared, and shows no link', async () => {
@@ -88,7 +112,7 @@ describe('the share dialog', () => {
 
     await waitFor(() => { expect(screen.getByAltText(en['dialog.preview']).getAttribute('src')).toBe('data:image/png;base64,ZHJhd24=') })
     expect(verbs.preview).toHaveBeenCalledTimes(1)
-    expect(screen.queryByLabelText(en['dialog.link'])).toBeNull()
+    expect(screen.queryByRole('link')).toBeNull()
     expect(screen.getByRole('button', { name: en['dialog.manage'] })).toBeTruthy()
   })
 
@@ -117,28 +141,35 @@ describe('the share dialog', () => {
 })
 
 describe('the link manager', () => {
-  it('shows every link with its card, its title, and what it shares', async () => {
+  it('shows every link with its picture, its title, and what it shares, a file by its own thumbnail', async () => {
     vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
     const file: MessageShareLink = {
       ...link, shareId: 'file-link' as MessageShareId, url: 'https://aeven.test/s/file-link', card: 'https://aeven.test/s/file-link/og-v1.png',
       kind: 'file', title: 'Water World',
     }
+    const plain: MessageShareLink = {
+      ...file, shareId: 'plain-link' as MessageShareId, url: 'https://aeven.test/s/plain-link', card: 'https://aeven.test/s/plain-link/og-v1.png',
+    }
     const { card: _, ...bare } = { ...link, shareId: 'old-link' as MessageShareId, url: 'https://aeven.test/s/old-link', title: 'Older' }
     render(
       <ManageLinksDialog
         open
-        list={async () => ({ ok: true, value: { items: [link, file, bare], nextCursor: null } })}
+        list={async () => ({ ok: true, value: { items: [link, file, plain, bare], nextCursor: null } })}
+        thumbnails={async (_links, show) => { show(new Map([[file.shareId, ['https://aeven.test/thumb.webp']], [plain.shareId, []]])) }}
         remove={vi.fn()}
-        removeAll={vi.fn()}
         onClose={() => {}}
         t={t}
       />,
     )
 
-    await screen.findByText('Water World')
+    await screen.findAllByText('Water World')
     const row = (url: string) => document.querySelector(`a[href="${url}"]`)
     expect(row(link.url)?.querySelector('img')?.getAttribute('src')).toBe(link.card)
     expect(row(link.url)?.textContent).toMatch(/^The planChat · ./u)
+    await waitFor(() => { expect(row(file.url)?.querySelector('img')?.getAttribute('src')).toBe('https://aeven.test/thumb.webp') })
+    expect(row(plain.url)?.querySelector('img')?.getAttribute('src')).toBe(plain.card)
+    const thumbnail = row(file.url)?.querySelector('img')
+    if (thumbnail != null) fireEvent.error(thumbnail)
     expect(row(file.url)?.querySelector('img')?.getAttribute('src')).toBe(file.card)
     expect(row(file.url)?.textContent).toMatch(/^Water WorldCreated · ./u)
     expect(row(bare.url)?.querySelector('img')).toBeNull()
@@ -150,6 +181,20 @@ describe('the link manager', () => {
     expect(ownerTitled(link, undefined)).toBe(link)
     const file: MessageShareLink = { ...link, kind: 'file', title: 'cv.docx' }
     expect(ownerTitled(file, 'Trip to Lisbon')).toBe(file)
+  })
+})
+
+describe('the known links', () => {
+  it('turns a deleted link into none, and leaves an item nothing asked about unknown', () => {
+    const links = new KnownLinks()
+    const other: MessageShareLink = { ...link, shareId: 'other' as MessageShareId }
+    links.keep('a', link)
+    links.keep('b', other)
+    links.removed(link.shareId)
+
+    expect(links.get('a')).toBeNull()
+    expect(links.get('b')).toBe(other)
+    expect(links.get('c')).toBeUndefined()
   })
 })
 

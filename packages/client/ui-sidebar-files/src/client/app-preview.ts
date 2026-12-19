@@ -483,6 +483,37 @@ export function notePublished(sessionId: string, path: string, published: boolea
   savePublishedFolders()
 }
 
+/** Called with a conversation whose published sites changed, or with undefined when any conversation's may have. */
+type PublishedListener = (sessionId: string | undefined) => void
+
+const publishedListeners = new Set<PublishedListener>()
+
+/**
+ * Follow changes of published sites the Host reports, such as a publish on another device of the account.
+ * @param listener - called after the known published sites are updated.
+ * @returns the disposer that stops the calls.
+ */
+export function watchPublished(listener: PublishedListener): () => void {
+  publishedListeners.add(listener)
+  return () => { publishedListeners.delete(listener) }
+}
+
+/**
+ * Take the Host's current list of a conversation's published sites, in place of what was known of them.
+ * @param sessionId - the conversation.
+ * @param folders - the folders whose sites are published, as the Host files them.
+ */
+export function takePublishedSites(sessionId: string, folders: readonly string[]): void {
+  publishedFolders().set(sessionId, new Set(folders))
+  savePublishedFolders()
+  for (const listener of publishedListeners) listener(sessionId)
+}
+
+/** Have every open page ask the Host again: the connection was lost, so reports of changes may have been missed. */
+export function recheckPublished(): void {
+  for (const listener of publishedListeners) listener(undefined)
+}
+
 /**
  * Whether a page's site actions can show before the Host has answered for that page.
  * @returns false once the Host has said it serves no sites.

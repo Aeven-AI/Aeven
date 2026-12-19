@@ -7,7 +7,7 @@
  * @module @aeven/client-ui-message-share/client/ShareThumb
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Spinner } from '@aeven/client-ui-primitives'
 import type { MessageSharePreview } from '@aeven/host-message-share/types'
 import type { ShareOutcome } from './slots.ts'
@@ -59,7 +59,8 @@ export function ShareThumb({ open, card, load, lastDrawn, label, loadingLabel }:
   const lastDrawnRef = useRef(lastDrawn)
   lastDrawnRef.current = lastDrawn
 
-  useEffect(() => {
+  // Both run before the first paint, so a card already at hand never shows the loading sheet.
+  useLayoutEffect(() => {
     if (!open) return
     const last = lastDrawnRef.current()
     setSource(last === undefined ? null : dataUrl(last))
@@ -68,7 +69,7 @@ export function ShareThumb({ open, card, load, lastDrawn, label, loadingLabel }:
     setDrawn(false)
   }, [open])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || card === undefined) return
     if (card !== null && !drawn) {
       setSource(card)
@@ -86,11 +87,18 @@ export function ShareThumb({ open, card, load, lastDrawn, label, loadingLabel }:
     return () => { current = false }
   }, [open, card, drawn])
 
+  // An image the browser already holds is complete as soon as it has its source, before any load event.
+  const image = useRef<HTMLImageElement>(null)
+  useLayoutEffect(() => {
+    if (image.current !== null && image.current.complete && image.current.naturalWidth > 0) setReady(true)
+  }, [open, source])
+
   if (failed) return null
   return (
     <div className={css.thumb} data-ready={ready || undefined}>
       {source !== null && (
         <img
+          ref={image}
           className={css.thumbImage}
           src={source}
           alt={label}

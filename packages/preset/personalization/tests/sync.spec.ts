@@ -20,7 +20,7 @@ function home(device: MemorySyncDevice): { store: PersonalizationStore; sync: Pe
   const root = mkdtempSync(join(tmpdir(), 'personalization-sync-'))
   const store = new PersonalizationStore(root, 1500, 20000)
   const warn = vi.fn()
-  const sync = new PersonalizationSync({ get: () => device.asSync() } as never, store, warn)
+  const sync = new PersonalizationSync({ get: () => device.asSync(), emit: () => {} } as never, store, warn)
   cleanups.push(() => { rmSync(root, { recursive: true, force: true }) }, () => sync.dispose())
   return { store, sync, warn }
 }

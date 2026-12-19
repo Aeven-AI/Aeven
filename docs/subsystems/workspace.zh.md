@@ -1326,6 +1326,54 @@ Types: [SessionId](core.zh.md)
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
 
+<a id="app-preview-events"></a>
+
+### `app-preview/*` events
+
+<a id="app-previewpublished--emit"></a>
+
+#### `app-preview/published` — emit
+
+A conversation's sites were published, updated, renamed or unpublished, on this Host or on another device of the account or shared project.
+
+```ts cordis-catalog
+/**
+ * A conversation's sites were published, updated, renamed or unpublished, on this Host or on another device of
+ * the account or shared project.
+ * @mode emit
+ * @param sessionId - the conversation.
+ * @param folders - the folders whose sites are published now, as the site registry states them.
+ * @param reach - the account and shared project the conversation belongs to.
+ */
+'app-preview/published'(sessionId: SessionId, folders: readonly string[], reach: PublishedSitesReach): void
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/host/app-preview/src/types.ts`](../../packages/host/app-preview/src/types.ts)
+
+<a id="artifact-previews-events"></a>
+
+### `artifact-previews/*` events
+
+<a id="artifact-previewspresent--emit"></a>
+
+#### `artifact-previews/present` — emit
+
+Another device of an account or shared project recorded other files it holds, as ArtifactThumbs.presentElsewhere answers them.
+
+```ts cordis-catalog
+/**
+ * Another device of an account or shared project recorded other files it holds, as {@link ArtifactThumbs.presentElsewhere}
+ * answers them.
+ * @mode emit
+ * @param bucket - the account's id, or `project-<id>` for a shared project.
+ */
+'artifact-previews/present'(bucket: string): void
+```
+
+Source: [`packages/host/artifact-previews/src/index.ts`](../../packages/host/artifact-previews/src/index.ts)
+
 <a id="artifacts-events"></a>
 
 ### `artifacts/*` events

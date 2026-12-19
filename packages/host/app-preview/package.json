@@ -18,11 +18,16 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
   "files": [
     "lib/index.js",
+    "lib/types/**/*.js",
     "lib/types/**/*.d.ts"
   ],
   "license": "Apache-2.0",
@@ -54,7 +59,8 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/session-handoff": "workspace:^",
-    "@aeven/device": "workspace:^"
+    "@aeven/device": "workspace:^",
+    "@aeven/sync": "workspace:^"
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
@@ -79,7 +85,9 @@
     "@types/mime-types": "^3.0.1",
     "@aeven/file-sync": "workspace:^",
     "@aeven/session-handoff": "workspace:^",
-    "@aeven/device": "workspace:^"
+    "@aeven/device": "workspace:^",
+    "@aeven/sync": "workspace:^",
+    "yjs": "13.6.33"
   },
   "peerDependenciesMeta": {
     "@aeven/file-sync": {
@@ -89,6 +97,9 @@
       "optional": true
     },
     "@aeven/device": {
+      "optional": true
+    },
+    "@aeven/sync": {
       "optional": true
     }
   }

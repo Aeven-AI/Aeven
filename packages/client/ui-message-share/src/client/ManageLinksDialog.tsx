@@ -1,8 +1,9 @@
 /**
  * The link manager: every link the signed-in account created, newest
- * first, each with its card as a round picture, its title, what it shares, and
- * its date; loaded a page at a time as the list scrolls, each deletable on its
- * own, and a confirmed action that deletes them all.
+ * first, each with a round picture, its title, what it shares, and its date; a
+ * shared file shows its own thumbnail, a shared message the text of its link
+ * card. The list loads a page at a time as it scrolls; each link is deletable on
+ * its own.
  * @module @aeven/client-ui-message-share/client/ManageLinksDialog
  */
 
@@ -18,11 +19,17 @@ import css from './ShareAction.module.css'
 export interface ManageLinksDialogProps {
   readonly open: boolean
   readonly list: MessageShareInjected['list']
+  readonly thumbnails: MessageShareInjected['thumbnails']
   readonly remove: MessageShareInjected['remove']
-  readonly removeAll: MessageShareInjected['removeAll']
   readonly onClose: () => void
   readonly t: MessageShareActionProps['t']
 }
+
+/** The thumbnails of a shared message. */
+const NO_THUMBNAILS: readonly string[] = []
+
+/** One link's row, whose ends its actions' tooltips stay within. */
+const linkRow = (control: Element): Element | null => control.closest(`.${css.row}`)
 
 /** Where paging stands: more pages exist after `cursor`, or the list is complete. */
 type Paging = { readonly kind: 'more'; readonly cursor: MessageShareCursor | undefined } | { readonly kind: 'done' }
@@ -37,22 +44,46 @@ function formatDate(time: number): string {
 }
 
 /**
+ * A link's round picture: the first address that loads, or the plain disc when none does.
+ * @param props.thumbnails - the shared file's own thumbnails, in the order to try them; undefined while they are still
+ * being found.
+ * @param props.card - the link card, tried last and cropped to its text.
+ * @returns the picture.
+ */
+function LinkPicture({ thumbnails, card }: { readonly thumbnails: readonly string[] | undefined; readonly card: string | undefined }) {
+  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
+  const url = thumbnails === undefined
+    ? undefined
+    : [...thumbnails, ...card === undefined ? [] : [card]].find(candidate => !failed.has(candidate))
+  return (
+    <span className={css.rowPicture} data-card={(url !== undefined && url === card) || undefined}>
+      {url !== undefined && (
+        <img
+          key={url} src={url} alt="" loading="lazy" decoding="async"
+          onError={() => { setFailed(current => new Set(current).add(url)) }}
+        />
+      )}
+    </span>
+  )
+}
+
+/**
  * The link manager dialog.
  * @param props - the link verbs and the close callback.
- * @returns the dialog and its delete-all confirmation, or null while closed.
+ * @returns the dialog, or null while closed.
  */
-export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }: ManageLinksDialogProps) {
+export function ManageLinksDialog({ open, list, thumbnails, remove, onClose, t }: ManageLinksDialogProps) {
   const [items, setItems] = useState<readonly MessageShareLink[]>([])
+  // The thumbnails found so far; a link without an entry is still being looked up.
+  const [found, setFound] = useState<ReadonlyMap<MessageShareId, readonly string[]>>(new Map())
   const [paging, setPaging] = useState<Paging>({ kind: 'more', cursor: undefined })
   const [loading, setLoading] = useState(false)
   const [failure, setFailure] = useState<MessageShareFailureCode | null>(null)
   const [removing, setRemoving] = useState<ReadonlySet<MessageShareId>>(new Set())
-  const [confirming, setConfirming] = useState(false)
-  const [clearing, setClearing] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const loadingRef = useRef(false)
-  // Bumped by each opening and by delete-all, so a page that arrives afterwards is dropped.
+  // Bumped by each opening, so a page that arrives afterwards is dropped.
   const generation = useRef(0)
   const alive = useRef(true)
   useEffect(() => () => { alive.current = false }, [])
@@ -73,7 +104,9 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
     setFailure(null)
     setItems(current => [...current, ...result.value.items.filter(item => !current.some(known => known.shareId === item.shareId))])
     setPaging(result.value.nextCursor === null ? { kind: 'done' } : { kind: 'more', cursor: result.value.nextCursor })
-  }, [list])
+    await thumbnails(result.value.items, (pictures) => { setFound(current => new Map([...current, ...pictures])) })
+  }, [list, thumbnails])
+
 
   // Each opening reads the list afresh.
   useEffect(() => {
@@ -83,8 +116,6 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
     setItems([])
     setFailure(null)
     setRemoving(new Set())
-    setConfirming(false)
-    setClearing(false)
     setLoading(false)
     const first: Paging = { kind: 'more', cursor: undefined }
     setPaging(first)
@@ -119,23 +150,6 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
     setItems(current => current.filter(item => item.shareId !== shareId))
   }, [remove])
 
-  const onRemoveAll = useCallback(async () => {
-    setClearing(true)
-    const result = await removeAll()
-    if (!alive.current) return
-    setClearing(false)
-    setConfirming(false)
-    if (!result.ok) {
-      setFailure(result.code)
-      return
-    }
-    generation.current += 1
-    loadingRef.current = false
-    setLoading(false)
-    setItems([])
-    setPaging({ kind: 'done' })
-  }, [removeAll])
-
   const empty = items.length === 0 && paging.kind === 'done' && failure === null
 
   return (
@@ -143,47 +157,33 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
       <Modal
         open={open}
         // Escape reaches every stacked dialog's listener in one keydown; only the topmost closes.
-        onClose={() => { if (!confirming && failure === null) onClose() }}
+        onClose={() => { if (failure === null) onClose() }}
         title={t('manage.title')}
         closeLabel={t('manage.close')}
         width="min(520px, 100%)"
-        footer={(
-          <Button
-            variant="primary"
-            className={css.solidButton ?? ''}
-            disabled={items.length === 0}
-            aria-busy={clearing || undefined}
-            onClick={() => { if (!clearing) setConfirming(true) }}
-          >
-            {t('manage.deleteAll')}
-          </Button>
-        )}
       >
         <div ref={scrollRef} className={css.list} data-pending={(loading && items.length === 0) || undefined}>
           {items.map(item => (
             <div key={item.shareId} className={css.row} data-removing={removing.has(item.shareId) || undefined}>
               <a className={css.rowMain} href={item.url} target="_blank" rel="noopener noreferrer">
-                <span className={css.rowPicture}>
-                  {item.card !== undefined && (
-                    <img src={item.card} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.hidden = true }} />
-                  )}
-                </span>
+                {/* A message's card shows at once; a file's only once it is known to have no thumbnail. */}
+                <LinkPicture thumbnails={item.kind === 'file' ? found.get(item.shareId) : NO_THUMBNAILS} card={item.card} />
                 <span className={css.rowText}>
                   <span className={css.rowTitle}>{item.title}</span>
                   <span className={css.rowDate}>{t(`manage.kind.${item.kind}`)} · {formatDate(item.updatedAt)}</span>
                 </span>
               </a>
               <span className={css.rowActions}>
-                <Tooltip label={t('manage.open')} side="bottom">
+                <Tooltip label={t('manage.open')} side="top" boundary={linkRow}>
                   <a className={css.iconButton} href={item.url} target="_blank" rel="noopener noreferrer" aria-label={t('manage.open')}>
                     <IconLucideExternalLink />
                   </a>
                 </Tooltip>
-                <Tooltip label={t('manage.delete')} side="bottom">
+                <Tooltip label={t('dialog.stop')} side="top" boundary={linkRow}>
                   <button
                     type="button"
                     className={css.iconButton}
-                    aria-label={t('manage.delete')}
+                    aria-label={t('dialog.stop')}
                     aria-busy={removing.has(item.shareId) || undefined}
                     onClick={() => { if (!removing.has(item.shareId)) void onRemove(item.shareId) }}
                   >
@@ -198,20 +198,6 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
           <div ref={sentinelRef} className={css.sentinel} aria-hidden="true" />
         </div>
       </Modal>
-      <Modal
-        open={open && confirming}
-        onClose={() => { if (!clearing && failure === null) setConfirming(false) }}
-        title={t('confirm.title')}
-        closeLabel={t('confirm.cancel')}
-        description={t('confirm.description')}
-        width="min(440px, 100%)"
-        footer={(
-          <>
-            <Button variant="outline" autoFocus aria-busy={clearing || undefined} onClick={() => { if (!clearing) setConfirming(false) }}>{t('confirm.cancel')}</Button>
-            <Button variant="primary" className={css.dangerFill} aria-busy={clearing || undefined} onClick={() => { if (!clearing) void onRemoveAll() }}>{t('confirm.delete')}</Button>
-          </>
-        )}
-      />
       {open && failure !== null && (
         <Modal
           open

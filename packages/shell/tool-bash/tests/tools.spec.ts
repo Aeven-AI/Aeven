@@ -121,7 +121,7 @@ describe('undeclared generated documents', () => {
     }
   })
 
-  it('records an app\'s page when a command changes its sources and builds it, and not when the build page stays', async () => {
+  it('records an app\'s page when a command changes its sources and builds it, and only the source when the build page stays', async () => {
     const ctx = await setup()
     // The folders a command works in are never watched below a temporary folder, so this app sits beside the spec.
     const root = mkdtempSync(join(import.meta.dirname, 'detected-app-'))
@@ -133,9 +133,14 @@ describe('undeclared generated documents', () => {
         description: 'Restyle and build', workdir: root,
         command: 'cd salon && printf css > src/styles.css && mkdir -p dist && printf built > dist/index.htm"l"',
       })
-      expect((built.meta as { producedFiles: unknown[] }).producedFiles).toEqual([{ path: join(root, 'salon', 'index.html'), created: false }])
+      expect((built.meta as { producedFiles: unknown[] }).producedFiles).toEqual([
+        { path: join(root, 'salon', 'index.html'), created: false },
+        { path: join(root, 'salon', 'src', 'styles.css'), created: true, source: true },
+      ])
       const edited = await call(ctx, 'bash', { description: 'Edit only', workdir: root, command: 'cd salon && printf more > src/styles.css' })
-      expect(edited.meta).toBeUndefined()
+      expect((edited.meta as { producedFiles: unknown[] }).producedFiles).toEqual([
+        { path: join(root, 'salon', 'src', 'styles.css'), created: false, source: true },
+      ])
     } finally {
       await fsFiber.dispose()
       rmSync(root, { recursive: true, force: true })
@@ -155,7 +160,10 @@ describe('undeclared generated documents', () => {
         description: 'Restyle and build', workdir: project,
         command: `cd ${join(project, 'salon')} && printf css > src/styles.css && mkdir -p dist && printf built > dist/index.htm"l"`,
       })
-      expect((built.meta as { producedFiles: unknown[] }).producedFiles).toEqual([{ path: join(project, 'salon', 'index.html'), created: false }])
+      expect((built.meta as { producedFiles: unknown[] }).producedFiles).toEqual([
+        { path: join(project, 'salon', 'index.html'), created: false },
+        { path: join(project, 'salon', 'src', 'styles.css'), created: true, source: true },
+      ])
       // A hidden folder inside the workspace still holds nothing to record.
       mkdirSync(join(project, '.cache', 'site'), { recursive: true })
       writeFileSync(join(project, '.cache', 'site', 'index.html'), 'page')

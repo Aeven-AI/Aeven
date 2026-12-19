@@ -28,7 +28,7 @@
   cursor: pointer;
 }
 
-/* The panel glyph: a CSS-sized panel at its own 18px grapheme. */
+/* The left sidebar's three-line fold glyph at its own 18px grapheme. */
 .toggleIcon {
   width: 18px;
   height: 18px;

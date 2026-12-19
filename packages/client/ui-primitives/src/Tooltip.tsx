@@ -81,6 +81,15 @@ function iconAnchorRect(reference: Element, side: TooltipSide): DOMRect {
 }
 
 /**
+ * The nearest ancestor a column marks as the end of its controls' bubbles.
+ * @param reference - the tooltip's anchor.
+ * @returns the marked ancestor, or null when none is marked.
+ */
+function markedBoundary(reference: Element): Element | null {
+  return reference.closest('[data-tooltip-boundary]')
+}
+
+/**
  * Attach a hover tooltip to an anchor element. The whole anchor triggers it,
  * and the bubble is placed against the anchor's own box — never against a
  * glyph inside it: an anchor's padding is part of its control, and measuring
@@ -95,7 +104,8 @@ function iconAnchorRect(reference: Element, side: TooltipSide): DOMRect {
  * @param props.anchor - `'icon'` places the bubble against a glyph-sized mark centred on the control's glyph; `'box'`
  * (default) places it against the whole anchor.
  * @param props.boundary - resolves the element the bubble stays inside, flush with its
- * edges (e.g. a chat column); omitted or null keeps the viewport clamp at the page inset.
+ * edges (e.g. a chat column); omitted, the nearest ancestor marked `data-tooltip-boundary` is that element, and
+ * without one, or when it resolves null, the viewport clamp at the page inset holds.
  * @param props.disabled - suppress the bubble while true, hiding one already open; the
  * anchor renders identically so toggling never remounts it.
  * @param props.children - a single anchor element; its own ref (callback or object) keeps receiving the element.
@@ -126,7 +136,7 @@ export function Tooltip({ label, side = 'right', anchor = 'box', boundary, disab
       touch={false}
       placementRect={anchor === 'icon' ? reference => iconAnchorRect(reference, side) : undefined}
       overflowPadding={anchor === 'icon' ? iconGutter : pageInset}
-      overflowBoundary={boundary}
+      overflowBoundary={boundary ?? markedBoundary}
     >
       {children}
     </TippyTooltip>

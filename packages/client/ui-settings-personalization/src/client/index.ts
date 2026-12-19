@@ -49,6 +49,13 @@ export function apply(ctx: ClientContext): void {
   // One cached view, owned here: a revisit paints the view the page read last
   // and re-reads behind it. A write moves that view, so it drops the entry.
   const cache = createReadCache()
+  const listeners = new Set<() => void>()
+  const changed = (): void => {
+    cache.invalidate()
+    for (const listener of listeners) listener()
+  }
+  ctx.remote.$on('sync/changed', (_owner, kind) => { if (kind === 'personalization') changed() })
+  ctx.on('connection/reset', changed)
   const operations: PersonalizationSectionInjected = {
     read: () => cache.read('view', () => value(remote.get())),
     cachedView: () => cache.peek<PersonalizationView>('view'),
@@ -61,6 +68,10 @@ export function apply(ctx: ClientContext): void {
       const change = await value(remote.resetMasterPrompt())
       cache.invalidate()
       return change
+    },
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => { listeners.delete(listener) }
     },
   }
 

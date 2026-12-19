@@ -51,6 +51,7 @@ import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/client-connection'
 import type { FileSyncFolderId } from '@aeven/file-sync'
 import type {} from '@aeven/session-handoff'
+import type {} from '@aeven/sync'
 import type { FsTarget } from '@aeven/fs'
 import type {} from '@aeven/host-webserver'
 import type { SubprocessRuntime } from '@aeven/subprocess'
@@ -72,6 +73,8 @@ import { SITE_NAME, SiteNames, type AdoptedSite, type SiteRecord } from './names
 import { PageCopies, type PublishRequest } from './page-copies.ts'
 import { PhoneDevices, type PhoneOpenResult } from './phone-devices.ts'
 import { PublishedCopies } from './published.ts'
+import { SiteDocuments } from './site-documents.ts'
+import type {} from './types.ts'
 import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
@@ -269,6 +272,11 @@ export interface Config {
   readonly devServers: boolean
   /** How long a dev server may take to print the address it answers at, in milliseconds. */
   readonly devServerStartTimeoutMs: number
+  /**
+   * How long installing a phone app's packages may take, in milliseconds, when it opens on a device and its folder
+   * holds none, such as an app made on another device.
+   */
+  readonly installTimeoutMs: number
   /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
   readonly devServerIdleMs: number
   /** How long a stopped dev server or build has between SIGTERM and SIGKILL, in milliseconds. */
@@ -350,6 +358,7 @@ export const Config: z<Config> = z.object({
   uploadConcurrency: z.natural().min(1).default(8),
   devServers: z.boolean().default(false),
   devServerStartTimeoutMs: z.natural().min(1).default(120_000),
+  installTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
   devServerIdleMs: z.natural().min(1).default(15_000),
   devServerGraceMs: z.natural().min(1).default(3_000),
   devServerOutputBytes: z.natural().min(1).default(16 * 1024),
@@ -727,7 +736,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (bucket !== undefined) await syncSites(bucket)
       if (record.owner !== undefined && bucket !== record.owner) await syncSites(record.owner)
     })())
-  })
+  }, (record) => { detach(announcePublished(record)) })
   await names.load()
   const copies = new PublishedCopies(config.publishDir)
   const pageCopies = config.copiesDir === undefined ? undefined : new PageCopies(config.copiesDir)
@@ -744,6 +753,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const project = live ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header.project
     return project !== undefined ? `project-${project}` : fallback
   }
+
+  /** Tell open pages and the Created list which of a conversation's sites are published now. */
+  const announcePublished = async ({ sessionId, owner }: SiteRecord): Promise<void> => {
+    const bucket = await siteBucketFor(sessionId, undefined)
+    ctx.emit('app-preview/published', sessionId,
+      names.ofSession(sessionId).filter(record => record.published !== undefined).map(record => record.folder),
+      { ...owner === undefined ? {} : { owner }, ...bucket === undefined ? {} : { project: bucket.slice('project-'.length) } })
+  }
+  /** The site records other devices share through account sync; a change of theirs is settled as it arrives. */
+  const documents = new SiteDocuments(ctx, (scope) => { detach(syncSites(scope)) })
+  ctx.effect(() => () => documents.dispose(), 'app-preview: synced site records')
 
   /**
    * Share an account's or shared project's kept copies with its peers, where file sync runs; tried again on the next
@@ -782,7 +802,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /** Each account's settling of its sites while it runs, and whether a change asked for another once it ends. */
   const settling = new Map<string, { readonly done: Promise<void>; again: boolean }>()
   /** Whether a synced record from another device should replace a local record of the same folder. */
-  const preferRemote = (local: SiteRecord, other: AdoptedSite): boolean => {
+  const preferRemote = (local: AdoptedSite, other: AdoptedSite): boolean => {
     if (other.id === local.id) return (other.changedAt ?? 0) > (local.changedAt ?? 0)
     if ((other.published === undefined) !== (local.published === undefined)) return other.published !== undefined
     return other.createdAt !== local.createdAt ? other.createdAt < local.createdAt : other.id < local.id
@@ -822,8 +842,28 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const settle = async (): Promise<void> => {
       await shareCopies(owner)
-      const stored = await store.sites(owner)
+      const files = await store.sites(owner)
+      const shared = await documents.read(owner)
+      // A site removed on another device stays removed, unless the folder was given a site again since.
+      const removed = (key: string, site: AdoptedSite): boolean =>
+        (shared?.removed.get(key) ?? 0) >= (site.changedAt ?? site.createdAt)
+      const stored = new Map<string, AdoptedSite>()
+      for (const [key, site] of [...files, ...shared?.sites ?? []]) {
+        const known = stored.get(key)
+        if (!removed(key, site) && (known === undefined || preferRemote(known, site))) stored.set(key, site)
+      }
       const written: string[] = []
+      // What stands is stored wherever it is missing or an earlier record is, never over one that is as good: two
+      // devices that each kept their own record would otherwise answer each other's writes without end.
+      const keep = async (key: string, site: AdoptedSite): Promise<void> => {
+        const file = files.get(key)
+        if (file === undefined || preferRemote(file, site)) {
+          await store.keepSite(owner, site)
+          written.push(`sites/${key}.json`)
+        }
+        const entry = shared?.sites.get(key)
+        if (shared !== undefined && (entry === undefined || preferRemote(entry, site))) await documents.keep(owner, site)
+      }
       const locals: SiteRecord[] = []
       if (owner.startsWith('project-')) {
         const projectId = owner.slice('project-'.length)
@@ -837,26 +877,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       for (const local of locals) {
         const key = PageCopies.keyOf(local.sessionId, local.folder)
+        // Its conversation's erase removes the record here too; until then it is not shared again.
+        if (removed(key, local)) continue
         const other = stored.get(key)
         stored.delete(key)
         if (other !== undefined && preferRemote(local, other)) await names.adopt(other, await adoptedOwner(owner, local, other))
-        else if (other === undefined || other.id !== local.id || (other.changedAt ?? 0) < (local.changedAt ?? 0)) {
-          await store.keepSite(owner, local)
-          written.push(`sites/${key}.json`)
-        }
+        await keep(key, other !== undefined && preferRemote(local, other) ? other : local)
       }
-      for (const other of stored.values()) {
+      for (const [key, other] of stored) {
         // A site of a shared conversation can be recorded here under another account, such as the project's creator;
         // the two records settle as one folder's do, so a member's unpublished copy never displaces a published site.
         const existing = names.known(other.sessionId, other.folder)
-        if (existing !== undefined && !preferRemote(existing, other)) {
-          if (other.id !== existing.id || (other.changedAt ?? 0) < (existing.changedAt ?? 0)) {
-            await store.keepSite(owner, existing)
-            written.push(`sites/${PageCopies.keyOf(existing.sessionId, existing.folder)}.json`)
-          }
-          continue
-        }
-        await names.adopt(other, await adoptedOwner(owner, existing, other))
+        const stands = existing === undefined || preferRemote(existing, other)
+        if (stands) await names.adopt(other, await adoptedOwner(owner, existing, other))
+        await keep(key, stands ? other : existing)
       }
       if (written.length > 0) await sendCopies(owner, written)
     }
@@ -871,6 +905,36 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     settling.set(owner, entry)
     return entry.done
   }
+  /**
+   * Take part in the sites and kept copies of an account or shared project as soon as sync serves it, so a site
+   * another device publishes is recorded here before anyone opens the app.
+   * @param scope - the sync scope, which is also the bucket its records are kept under.
+   */
+  const joinScope = (scope: string): void => {
+    if (pageCopies === undefined || documents.has(scope) || !documents.served(scope)) return
+    detach(syncSites(scope))
+    detach(versionsStoreFor(scope))
+  }
+  /** Settle a scope whose documents started over: its records are shared again under the new key. */
+  const rejoinScope = (scope: string): void => { detach(documents.close(scope).then(() => { joinScope(scope) })) }
+  ctx.on('sync/status', joinScope)
+  ctx.on('sync/project-status', joinScope)
+  ctx.on('sync/reset', rejoinScope)
+  ctx.on('sync/project-reset', rejoinScope)
+  ctx.on('sync/project-left', scope => documents.close(scope))
+  /** Each account's stored site files as last settled, by {@link PageCopies.sitesStamp}. */
+  const settledFiles = new Map<string, number>()
+  // A device of an earlier version shares its sites only as files of the kept copies.
+  ctx.on('file-sync/folder', (folder) => {
+    const owner = copiesOwners.get(folder)
+    if (owner === undefined || pageCopies === undefined) return
+    detach(pageCopies.sitesStamp(owner).then(async (stamp) => {
+      if (stamp === undefined || settledFiles.get(owner) === stamp) return
+      settledFiles.set(owner, stamp)
+      await syncSites(owner)
+    }))
+  })
+
   /**
    * Settle every sync bucket that may hold a site record for `sessionId` (its shared project, its creator, and the
    * acting account) so every caller sees the latest published state and digest before reading or mutating a site.
@@ -944,6 +1008,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       spawn: spec => processes().spawn(spec),
       resolve: command => processes().resolveExecutable(command),
       startTimeoutMs: config.devServerStartTimeoutMs,
+      installTimeoutMs: config.installTimeoutMs,
       idleMs: config.devServerIdleMs,
       graceMs: config.devServerGraceMs,
       outputBytes: config.devServerOutputBytes,
@@ -1562,6 +1627,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return folders.length === 0 ? undefined : folders
   })
 
+  /** Tell the devices that share a site, through its owner's account or its shared project, that the folder has none. */
+  const forgetShared = async ({ sessionId, folder, owner }: SiteRecord): Promise<void> => {
+    const bucket = await siteBucketFor(sessionId, owner)
+    for (const scope of new Set([bucket, owner])) {
+      if (scope !== undefined) await documents.forget(scope, PageCopies.keyOf(sessionId, folder))
+    }
+  }
+
   /**
    * Remove an unpublished site with its conversation: its database, its name in the account directory, its record
    * here and what is kept of it for the account's other devices. The device that asked for the erase tells the Aeven
@@ -1578,6 +1651,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
     }
     await names.remove(record.name)
+    await forgetShared(record)
     if (record.owner !== undefined) await pageCopies?.forget(record.owner, PageCopies.keyOf(record.sessionId, record.folder))
   }
   /**
@@ -1598,6 +1672,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const changed = await pageCopies.move(record.owner, PageCopies.keyOf(from, record.folder), PageCopies.keyOf(to, record.folder))
       await sendCopies(record.owner, changed)
     }
+    for (const record of names.ofSession(from)) await forgetShared(record)
     await names.moveSession(from, to)
   }
   // A published site stays public until its owner unpublishes it.
@@ -1857,6 +1932,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const devices = ctx.get('devices')
       if (devices === undefined) return answer(404, { error: 'unavailable' })
       const { record } = found
+      const project = await projectOf(record, request.signal)
+      // Before the device shows, so the wait for missing packages is the preview's own rather than an idle home screen.
+      const refusal = await phones.prepare(project)
+      if (refusal !== undefined) return answer(409, { error: refusal })
+      request.signal.throwIfAborted()
       let device: DeviceSession
       try {
         // Opening the device shows it beside the conversation, where its own start is drawn.
@@ -1866,7 +1946,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       } catch (error: unknown) {
         return answer(409, { error: error instanceof Error ? error.message : String(error) })
       }
-      const opened = await phones.open(device, await projectOf(record, request.signal), request.signal)
+      const opened = await phones.open(device, project, request.signal)
       switch (opened.kind) {
         case 'opened': return answer(200, {})
         case 'refused': return answer(409, { error: opened.reason })
@@ -3579,4 +3659,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       })
     })
   }
+
+  // Sync may have started serving an account before this plugin loaded; its other accounts join on their status.
+  for (const owner of new Set(names.all().map(record => record.owner))) if (owner !== undefined) joinScope(owner)
 }

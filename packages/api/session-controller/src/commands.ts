@@ -37,6 +37,7 @@ import {
   inspectApiSession,
 } from './agent.ts'
 import { servedDefault } from './catalog.ts'
+import { reachOf } from './list.ts'
 import { currentTurn, remoteQueued, remoteRunning, remoteTurn } from './control.ts'
 import type {
   SessionAttachmentRequest,
@@ -902,6 +903,7 @@ export class SessionCommandController {
       }
     }
     const observed = await this.observeSource(request, 'move')
+    const reach = reachOf(observed.header)
     const movedId = brandString<SessionId>(`session-${randomUUID()}`)
     {
       using source = observed
@@ -945,7 +947,7 @@ export class SessionCommandController {
       // Erased rather than deleted, so account sync removes the source from the account's other devices; without it
       // their copies, and the account's sessions index, bring the source back beside the moved copy.
       if (!await this.persistence().erase(request.sessionId, 'local', movedId)) {
-        this.ctx.emit('api-session/removed', request.sessionId)
+        this.ctx.emit('api-session/removed', request.sessionId, reach)
       }
       // The erased listeners forget these too; awaiting them here has the reply follow the updated Workspace.
       await this.ctx.get('sessionProjectionCache')?.forget(request.sessionId)
@@ -1081,6 +1083,7 @@ export class SessionCommandController {
    */
   private async erase(sessionId: SessionId): Promise<void> {
     const live = this.ctx.agents.get(sessionId)
+    const reach = reachOf(live?.session.header ?? { owner: this.ctx.get('identityUsers')?.actingUser()?.id })
     if (live !== undefined) {
       if (live.status === 'running') live.cancel({ kind: 'user' })
       await this.ctx.get('subagents')?.drainContinuableDescendants([live])
@@ -1097,7 +1100,7 @@ export class SessionCommandController {
     }
     try {
       // A live Session that never wrote its first event has no log; its removal is announced here instead.
-      if (!await this.persistence().erase(sessionId, 'local')) this.ctx.emit('api-session/removed', sessionId)
+      if (!await this.persistence().erase(sessionId, 'local')) this.ctx.emit('api-session/removed', sessionId, reach)
     } catch (error) {
       throw new RemoteError('gateway/internal', `session "${sessionId}" could not be deleted: ${String(error)}`, {})
     }

@@ -1,7 +1,8 @@
 /**
- * A phone app's preview: the app's page in a drawn phone, scaled to the pane, over a bar that opens the app on a
- * simulator or emulator, switches the page between light and dark, and turns the phone. The page is told the room
- * the phone's island and home bar take, which a phone app keeps its content clear of.
+ * A phone app's preview: the app's page in a drawn phone, scaled to the pane and standing on its bottom edge, with
+ * controls in the pane's address pill that open the app on a simulator or emulator, switch the page between light
+ * and dark, and turn the phone. The page is told the room the phone's island and home bar take, which a phone app
+ * keeps its content clear of.
  * @module
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -31,7 +32,12 @@ const INSETS = {
 /** The simulators and emulators beside a conversation, for the phone preview's device menu. */
 export interface PhoneDeviceAccess {
   /**
-   * Read the machine's simulators and emulators.
+   * The machine's simulators and emulators as last read, which the menu opens with while {@link list} reads them again.
+   * @returns the last device state, or undefined before the first read.
+   */
+  readonly known: () => DeviceServiceState | undefined
+  /**
+   * Read the machine's simulators and emulators, and remember them. Callers at the same moment share one read.
    * @returns the device state, or why it could not be read.
    */
   readonly list: () => Promise<{ readonly state: DeviceServiceState } | { readonly message: string }>
@@ -42,6 +48,146 @@ export interface PhoneDeviceAccess {
   readonly setUp: (sessionId: string) => void
 }
 
+/** Whether the machine's devices can be offered: device support is on and was set up. */
+function offered(state: DeviceServiceState): boolean {
+  return state.status !== 'disabled' && state.onboardingCompleted
+}
+
+/** The machine's devices in the menu's order, simulators first. */
+function ordered(state: DeviceServiceState): DeviceSummary[] {
+  return [...state.devices].sort((left, right) => right.platform.localeCompare(left.platform))
+}
+
+/** A phone preview's appearance and controls, which the pane draws in its address pill. */
+export interface PhoneControls {
+  /** Whether the page shows in dark appearance. */
+  readonly dark: boolean
+  /** Whether the phone is turned on its side. */
+  readonly turned: boolean
+  /** The controls: simulator or emulator, appearance, and the turn control that ends the pill. */
+  readonly tools: ReactNode
+  /** The dialog that reports a failed open on a device, when one is up. */
+  readonly dialog: ReactNode
+}
+
+/**
+ * The phone preview's appearance and its controls.
+ * @param props.devices - the machine's devices; absent, the controls offer none.
+ * @param props.sessionId - the conversation whose workspace holds the app.
+ * @param props.path - the app's page as the pane opened it.
+ * @param props.t - namespace-bound translate.
+ * @returns the appearance the phone draws and the controls that change it.
+ */
+export function usePhoneControls({ devices, sessionId, path, t }: {
+  readonly devices: PhoneDeviceAccess | undefined
+  readonly sessionId: string
+  readonly path: string
+  readonly t: TranslateNS<'sidebarFiles'>
+}): PhoneControls {
+  const [dark, setDark] = useState(false)
+  const [turned, setTurned] = useState(false)
+  // The devices the open menu lists: those last read at once, then those the machine answers now.
+  const [choice, setChoice] = useState<readonly DeviceSummary[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+
+  // Read ahead of the first click, so the menu has the devices by then.
+  useEffect(() => {
+    if (devices !== undefined && devices.known() === undefined) void devices.list()
+  }, [devices])
+
+  const choose = async (): Promise<void> => {
+    if (devices === undefined) return
+    const known = devices.known()
+    if (known !== undefined && offered(known) && known.devices.length > 0) {
+      setChoice(ordered(known))
+      const answer = await devices.list()
+      // A menu closed meanwhile stays closed, and a failed read leaves what was known.
+      if ('state' in answer && offered(answer.state)) setChoice(open => open === null ? null : ordered(answer.state))
+      return
+    }
+    setBusy(true)
+    const answer = await devices.list()
+    setBusy(false)
+    if ('message' in answer) setProblem(answer.message)
+    else if (!offered(answer.state)) devices.setUp(sessionId)
+    else setChoice(ordered(answer.state))
+  }
+  const run = async (device: DeviceSummary): Promise<void> => {
+    setChoice(null)
+    setBusy(true)
+    const failure = await openOnDevice(sessionId, path, device)
+    setBusy(false)
+    if (failure !== undefined) setProblem(failure === '' ? t('publish.failed') : failure)
+  }
+  const items: MenuEntry[] = choice === null || choice.length === 0
+    ? [{ id: 'none', label: t('phone.noDevices'), disabled: true }]
+    : choice.map(device => ({
+      id: `${device.hostId}\u0000${device.id}`,
+      // The name and version are one label, so the menu grows to the longest name; a menu row cuts a name beside a description.
+      label: <span className={css.device}>{device.name}<span className={css.version}>{device.version}</span></span>,
+      icon: <IconLucideSmartphone />,
+    }))
+  const themeLabel = dark ? t('phone.light') : t('phone.dark')
+
+  const tools = (
+    <>
+      {devices !== undefined && (
+        <Menu
+          open={choice !== null}
+          portal
+          side="bottom"
+          onClose={() => { setChoice(null) }}
+          items={items}
+          onSelect={(id) => {
+            const device = choice?.find(entry => `${entry.hostId}\u0000${entry.id}` === id)
+            if (device !== undefined) void run(device)
+          }}
+          anchor={(
+            <Tooltip label={t('phone.device')} side="bottom" anchor="icon" disabled={choice !== null}>
+              <button
+                type="button"
+                className={clsx(files.siteReload, css.control)}
+                aria-label={t('phone.device')}
+                aria-haspopup="menu"
+                aria-expanded={choice !== null}
+                aria-busy={busy || undefined}
+                disabled={busy}
+                onClick={() => { if (choice === null) void choose(); else setChoice(null) }}
+              >
+                {busy ? <Spinner /> : <IconLucideTabletSmartphone />}
+              </button>
+            </Tooltip>
+          )}
+        />
+      )}
+      <Tooltip label={themeLabel} side="bottom" anchor="icon">
+        <button type="button" className={clsx(files.siteReload, css.control)} aria-label={themeLabel}
+          onClick={() => { setDark(on => !on) }}>
+          {dark ? <IconLucideSun /> : <IconLucideMoon />}
+        </button>
+      </Tooltip>
+      <Tooltip label={t('phone.rotate')} side="bottom" anchor="icon">
+        <button type="button" className={clsx(files.siteReload, css.control, css.turn)} aria-label={t('phone.rotate')}
+          onClick={() => { setTurned(on => !on) }}>
+          <IconLucideRotateCcw />
+        </button>
+      </Tooltip>
+    </>
+  )
+  const dialog = problem === null ? null : (
+    <Modal
+      open
+      onClose={() => { setProblem(null) }}
+      closeLabel={t('publish.close')}
+      title={t('publish.failedTitle')}
+      description={problem}
+      footer={<Button variant="primary" onClick={() => { setProblem(null) }}>{t('publish.dismiss')}</Button>}
+    />
+  )
+  return { dark, turned, tools, dialog }
+}
+
 /**
  * Draw a phone app's page in a phone.
  * @param props.site - the app's page on its preview site.
@@ -49,29 +195,18 @@ export interface PhoneDeviceAccess {
  * @param props.frame - the mounted frame, once the pane holds it.
  * @param props.setFrame - receives the mounted frame.
  * @param props.loaded - whether the page has said it is ready, after which it hears how much room the phone takes.
- * @param props.devices - the machine's devices; absent, the bar offers none.
- * @param props.sessionId - the conversation whose workspace holds the app.
- * @param props.path - the app's page as the pane opened it.
- * @param props.t - namespace-bound translate.
- * @returns the phone and its bar.
+ * @param props.controls - the appearance the pane's controls set, and their dialog.
+ * @returns the phone.
  */
-export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sessionId, path, t }: {
+export function PhoneFrame({ site, title, frame, setFrame, loaded, controls }: {
   readonly site: KnownSitePage
   readonly title: string
   readonly frame: HTMLIFrameElement | null
   readonly setFrame: (frame: HTMLIFrameElement | null) => void
   readonly loaded: boolean
-  readonly devices: PhoneDeviceAccess | undefined
-  readonly sessionId: string
-  readonly path: string
-  readonly t: TranslateNS<'sidebarFiles'>
+  readonly controls: PhoneControls
 }): ReactNode {
-  const [dark, setDark] = useState(false)
-  const [turned, setTurned] = useState(false)
-  // The devices the open menu lists; the menu opens once they are read, so it is placed at its full height.
-  const [choice, setChoice] = useState<readonly DeviceSummary[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [problem, setProblem] = useState<string | null>(null)
+  const { dark, turned } = controls
   const room = useRef<HTMLDivElement | null>(null)
 
   // The phone keeps its own size, so the app lays out as on the device, and is drawn smaller where the pane is.
@@ -104,32 +239,6 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
     return () => { window.removeEventListener('message', onMessage) }
   }, [frame, loaded, site.origin, turned])
 
-  const choose = async (): Promise<void> => {
-    if (devices === undefined) return
-    setBusy(true)
-    const answer = await devices.list()
-    setBusy(false)
-    if ('message' in answer) setProblem(answer.message)
-    else if (answer.state.status === 'disabled' || !answer.state.onboardingCompleted) devices.setUp(sessionId)
-    else setChoice([...answer.state.devices].sort((left, right) => right.platform.localeCompare(left.platform)))
-  }
-  const run = async (device: DeviceSummary): Promise<void> => {
-    setChoice(null)
-    setBusy(true)
-    const failure = await openOnDevice(sessionId, path, device)
-    setBusy(false)
-    if (failure !== undefined) setProblem(failure === '' ? t('publish.failed') : failure)
-  }
-  const items: MenuEntry[] = choice === null || choice.length === 0
-    ? [{ id: 'none', label: t('phone.noDevices'), disabled: true }]
-    : choice.map(device => ({
-      id: `${device.hostId}\u0000${device.id}`,
-      // The name and version are one label, so the menu grows to the longest name; a menu row cuts a name beside a description.
-      label: <span className={css.device}>{device.name}<span className={css.version}>{device.version}</span></span>,
-      icon: <IconLucideSmartphone />,
-    }))
-  const themeLabel = dark ? t('phone.light') : t('phone.dark')
-
   return (
     <div className={css.stage}>
       <div ref={room} className={css.room}>
@@ -148,60 +257,7 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
           <span className={css.homeBar} data-dark={dark || undefined} aria-hidden />
         </div>
       </div>
-      <div className={css.bar}>
-        {devices !== undefined && (
-          <>
-            <Menu
-              open={choice !== null}
-              portal
-              side="top"
-              onClose={() => { setChoice(null) }}
-              items={items}
-              onSelect={(id) => {
-                const device = choice?.find(entry => `${entry.hostId}\u0000${entry.id}` === id)
-                if (device !== undefined) void run(device)
-              }}
-              anchor={(
-                <Tooltip label={t('phone.device')} side="top" anchor="icon" disabled={choice !== null}>
-                  <button
-                    type="button"
-                    className={clsx(files.iconButton, css.control)}
-                    aria-label={t('phone.device')}
-                    aria-haspopup="menu"
-                    aria-expanded={choice !== null}
-                    aria-busy={busy || undefined}
-                    disabled={busy}
-                    onClick={() => { if (choice === null) void choose(); else setChoice(null) }}
-                  >
-                    {busy ? <Spinner /> : <IconLucideTabletSmartphone />}
-                  </button>
-                </Tooltip>
-              )}
-            />
-            <span className={css.rule} aria-hidden />
-          </>
-        )}
-        <Tooltip label={themeLabel} side="top" anchor="icon">
-          <button type="button" className={clsx(files.iconButton, css.control)} aria-label={themeLabel} onClick={() => { setDark(on => !on) }}>
-            {dark ? <IconLucideSun /> : <IconLucideMoon />}
-          </button>
-        </Tooltip>
-        <Tooltip label={t('phone.rotate')} side="top" anchor="icon">
-          <button type="button" className={clsx(files.iconButton, css.control)} aria-label={t('phone.rotate')} onClick={() => { setTurned(on => !on) }}>
-            <IconLucideRotateCcw />
-          </button>
-        </Tooltip>
-      </div>
-      {problem !== null && (
-        <Modal
-          open
-          onClose={() => { setProblem(null) }}
-          closeLabel={t('publish.close')}
-          title={t('publish.failedTitle')}
-          description={problem}
-          footer={<Button variant="primary" onClick={() => { setProblem(null) }}>{t('publish.dismiss')}</Button>}
-        />
-      )}
+      {controls.dialog}
     </div>
   )
 }

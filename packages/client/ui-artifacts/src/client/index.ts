@@ -13,12 +13,12 @@ import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/api-session-controller/client'
 import type {} from '@aeven/api-remotes/client'
-import type { Artifact } from '@aeven/host-artifacts/types'
+import type { Artifact, ArtifactCursor } from '@aeven/host-artifacts/types'
 import type { ClientRemote } from '@aeven/api-remotes/client'
 import type {} from '@aeven/api-workspace-files/remote'
 import { resolveWorkspacePath } from '@aeven/util-workspace-path'
 import { hostFetch, videoPlayerLabels } from '@aeven/client-ui-primitives'
-import { ArtifactsPage, resetQuickSearch, type ArtifactsPageInjected, type Pill } from './ArtifactsPage.tsx'
+import { ArtifactsPage, resetQuickSearch, shareRequest, type ArtifactsPageInjected, type Pill } from './ArtifactsPage.tsx'
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
 import { readKept, shortKey, writeKeptSoon } from './kept.ts'
@@ -40,7 +40,8 @@ declare module '@deepseek-ai/cordis' {
       /**
        * Open a file of a conversation in its Files sidebar, and keep the file in the conversation's address while a
        * Files pill shows it, so a reload or a copied address opens it again.
-       * @param link - the conversation, the file's path, and its stored copy when it has one.
+       * @param link - the conversation, the file's path, its stored copy when it has one, and `view: 'source'` to open an
+       * app's page as its code.
        */
       open(link: ArtifactLink): void
     }
@@ -163,7 +164,8 @@ export function apply(ctx: Context): void {
   const forget = (): void => {
     const current = linked
     linked = undefined
-    if (current !== undefined && typeof location !== 'undefined' && location.hash === artifactFragment(current.link)) {
+    if (current !== undefined && typeof location !== 'undefined'
+      && linkedArtifact(location.pathname, location.hash)?.path === current.link.path) {
       writeFragment('')
     }
   }
@@ -175,8 +177,10 @@ export function apply(ctx: Context): void {
     // An address written before the file had a stored copy names none; the kept list knows the copy stored since.
     const { attachmentId } = withKnownCopy(current.link, kept)
     const copy = attachmentId === undefined ? undefined : attachmentUrl({ sessionId }, attachmentId)
-    // A file the sidebar has no viewer for, and one the missing-file dialog reported, leaves no fragment behind.
-    void files.open(sessionId, path, copy).then((opened) => { if (opened !== 'shown' && linked === current) forget() })
+    // A file the sidebar has no viewer for, and one the missing-file dialog reported, leaves no fragment behind. An
+    // app's page the address names as code opens as its code.
+    const opening = current.link.view === 'source' ? files.source(sessionId, path) : files.open(sessionId, path, copy)
+    void opening.then((opened) => { if (opened !== 'shown' && linked === current) forget() })
   }
   // A linked page's preview site is asked for at once, while the conversation and its Files pane still load.
   let sitePages: Context['sitePages'] | undefined
@@ -184,7 +188,7 @@ export function apply(ctx: Context): void {
     if (linked?.opening === true) sitePages?.prepare(linked.link.sessionId, linked.link.path, linked.published)
   }
   const follow = (link: ArtifactLink, published?: boolean): void => {
-    const target = { sessionId: link.sessionId, path: link.path, attachmentId: link.attachmentId }
+    const target = { sessionId: link.sessionId, path: link.path, attachmentId: link.attachmentId, view: link.view }
     linked = { link: target, opening: true, shown: false, published }
     prepareLinked()
     openLinked()
@@ -198,10 +202,13 @@ export function apply(ctx: Context): void {
   const track = (): void => {
     const current = linked
     if (current === undefined || files === undefined) return
-    if (files.shows(current.link.sessionId, current.link.path)) {
+    const view = files.view(current.link.sessionId, current.link.path)
+    if (view !== undefined) {
       current.shown = true
+      // The address says how the page shows, so a reload opens it the same way.
+      const shown = { ...current.link, view: view === 'source' ? 'source' as const : undefined }
       if (typeof location !== 'undefined' && location.pathname === conversationPath(current.link.sessionId)) {
-        writeFragment(artifactFragment(current.link))
+        writeFragment(artifactFragment(shown))
       }
     } else if (current.shown) {
       forget()
@@ -388,6 +395,24 @@ export function apply(ctx: Context): void {
       })
     },
   }
+  // The link manager shows a shared file as its card here does. A browser that holds no list yet reads it.
+  const everyArtifact = async (): Promise<readonly Artifact[]> => {
+    if (kept !== undefined) return kept
+    const items: Artifact[] = []
+    let cursor: ArtifactCursor | undefined
+    do {
+      const result = await page.list(cursor)
+      if (result === null) break
+      items.push(...result.items)
+      cursor = result.nextCursor ?? undefined
+    } while (cursor !== undefined)
+    return items
+  }
+  ctx.inject(['shareLinks'], (scoped: Context) => {
+    scoped.effect(() => scoped.shareLinks.registerPictures(async sessionIds => (await everyArtifact())
+      .filter(artifact => sessionIds.has(artifact.sessionId))
+      .map(artifact => ({ file: shareRequest(artifact), urls: previewUrls(artifact) }))), 'ui-artifacts: shared file thumbnails')
+  })
   // The sidebar row always leads to the plain page: it clears a search, even when the page is already open.
   const row: ArtifactsRowInjected = {
     href: ARTIFACTS_PATH,

@@ -191,7 +191,7 @@ export class MessageFeedbackService extends TypertRemoteService {
     this.maxNoteBytes = resolveMaxNoteBytes(config.maxNoteBytes)
     this.synced = new FeedbackSync(
       ctx,
-      (sessionId, messageId, entry) => { void this.applySynced(sessionId, messageId, entry) },
+      (owner, sessionId, messageId, entry) => { void this.applySynced(owner, sessionId, messageId, entry) },
       (message) => { ctx.logger('message-feedback').warn(message) },
     )
   }
@@ -244,12 +244,13 @@ export class MessageFeedbackService extends TypertRemoteService {
 
   /**
    * Apply another device's feedback change when it is newer than what this device holds.
+   * @param owner - the account whose device changed it.
    * @param sessionId - the Session.
    * @param messageId - the rated message.
    * @param entry - the synced item or its removal.
    * @returns when the change is stored or found older.
    */
-  private applySynced(sessionId: SessionId, messageId: string, entry: SyncedFeedback): Promise<void> {
+  private applySynced(owner: string, sessionId: SessionId, messageId: string, entry: SyncedFeedback): Promise<void> {
     return this.enqueue(sessionId, async () => {
       const table = this.requireTable()
       const stored = table.get(sessionId)
@@ -265,6 +266,7 @@ export class MessageFeedbackService extends TypertRemoteService {
       const nextItems = entry.item === undefined ? rest : [...rest, entry.item]
       await table.put(sessionId, rowSnapshot({ createdAt: entry.sessionCreatedAt }, nextItems))
       this.announce({ sessionId, messageId: messageId as MessageFeedbackItem['messageId'], ...entry.item === undefined ? {} : { item: snapshotItem(entry.item) } })
+      this.ctx.emit('sync/changed', owner, 'feedback')
     }).catch((error: unknown) => {
       this.ctx.logger('message-feedback').warn(`applying synced feedback failed: ${String(error)}`)
     })
@@ -397,7 +399,9 @@ export class MessageFeedbackService extends TypertRemoteService {
 
   /** Publish a committed change to the account the Session belongs to. */
   private publish(header: SessionHeader, messageId: string, entry: SyncedFeedback): void {
-    if (header.owner !== undefined) void this.synced.publish(header.owner, header.id, messageId, entry)
+    if (header.owner === undefined) return
+    void this.synced.publish(header.owner, header.id, messageId, entry)
+    this.ctx.emit('sync/changed', header.owner, 'feedback')
   }
 
   /** Notify observers of one committed change; an observer failure never fails the write. */

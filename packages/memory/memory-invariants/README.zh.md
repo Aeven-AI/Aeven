@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`avn-memory-invariants` 拥有用户确认永远成立的陈述文档：每个账户一个 JSON 文件，位于 `$AVN_HOME/memory/invariants/` 下，被读成一块有界文本，领起该账户的每个请求。它为其消费方发布 `ctx.memoryInvariants`——`@aeven/memory-context` 在每个会话的系统提示词中渲染该块，`@aeven/api-memory-manager` 则是写入它的 Settings → Memory 界面。
+`avn-memory-invariants` 拥有用户确认永远成立的陈述文档：每个账户一个 JSON 文件，位于 `$AVN_HOME/memory/invariants/` 下，被读成一块有界文本，领起该账户的每个请求。它为其消费方发布 `ctx.memoryInvariants`——`@aeven/memory-context` 在每个会话的系统提示词中渲染该块，`@aeven/api-memory-manager` 则是写入它的 Settings → Memory 界面。在运行 `ctx.sync` 的地方，这些陈述在账户的每台设备上都相同，并且属于账户的数据导出与抹除范围。
 
 召回是一次查找，而查找可能什么都返回不了。这份文档是查找之下的底线：那些绝不能缺失的陈述无需检索就已存在。它有意是有界的，因为它的块要在每个请求上付费；也有意只由用户提升，因为只有管理界面写入它，因此模型编造的一条记忆无法成为每个提示词中永久的一部分。该块是上下文，不是权威：它与被召回的的记忆一样只作建议，而且永远不是执行点，因此必须约束某个动作的规则属于 guard。
 
@@ -84,6 +84,7 @@ The user confirmed every statement inside `<invariants>` as always true for thei
 - **没有出处，也没有漂移检查** —— 一条不变量保存文本与用户确认它的时间，而不保存提出它的那条记忆。纠正那条记忆后，该陈述会一直存在直到用户编辑它，也没有任何东西把它与后来的召回比较；指引通过优先采用该陈述来化解冲突。
 - **不能重排** —— 块按最新在前渲染，因此一条陈述的位置取决于它最后一次被确认的时间，而不是它有多重要。
 - **每份文档一个写入者** —— 文件被整体替换，因此两个写入者操作同一个所有者的文档会产生竞态。
+- **上限按设备执行** —— 两台设备在未连接期间各自确认的陈述都会保留，合计可能超过 `maxChars`；该块随后渲染放得下的最新陈述，直到用户删除其中一条。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -45,6 +45,7 @@ function mount(overrides: {
   const resetMasterPrompt = overrides.resetMasterPrompt
     ?? vi.fn(async () => ({ changed: true, view: { ...view, masterPrompt: '', effectiveMasterPrompt: 'You are Aeven.', customMasterPrompt: false } }))
   const read = overrides.read ?? vi.fn(async () => view)
+  let changed = (): void => {}
   const props: PersonalizationSectionProps = {
     ...kit,
     close: vi.fn(),
@@ -53,11 +54,12 @@ function mount(overrides: {
     t,
     read,
     cachedView: () => undefined,
+    onChange: (listener) => { changed = listener; return () => { changed = () => {} } },
     update,
     resetMasterPrompt,
   }
   render(<PersonalizationSection {...props} />)
-  return { view, update, resetMasterPrompt, read }
+  return { view, update, resetMasterPrompt, read, changed: () => { changed() } }
 }
 
 describe('PersonalizationSection', () => {
@@ -72,6 +74,23 @@ describe('PersonalizationSection', () => {
     expect(screen.getByText(en['voice.automatic.description'])).toBeTruthy()
     // Only the chosen voice explains itself; the others are names on one track.
     expect(screen.queryByText(en['voice.warm.description'])).toBeNull()
+  })
+
+  it('shows preferences changed on another device, and keeps a text being edited here', async () => {
+    let held: PersonalizationView = { ...VIEW }
+    const { changed } = mount({ read: vi.fn(async () => held) })
+    await screen.findByRole('radiogroup', { name: en.voice })
+    const [notes] = screen.getAllByRole<HTMLTextAreaElement>('textbox')
+    held = { ...VIEW, voice: 'warm', notes: 'From the phone' }
+    changed()
+    await waitFor(() => { expect(notes!.value).toBe('From the phone') })
+    expect(screen.getByRole('radio', { name: en['voice.warm'] }).getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.change(notes!, { target: { value: 'Typed here' } })
+    held = { ...held, voice: 'direct', notes: 'From the phone again' }
+    changed()
+    await waitFor(() => { expect(screen.getByRole('radio', { name: en['voice.direct'] }).getAttribute('aria-checked')).toBe('true') })
+    expect(notes!.value).toBe('Typed here')
   })
 
   it('saves a voice on the choice itself', async () => {

@@ -186,3 +186,29 @@ describe('a moved conversation', () => {
     expect(reloaded.find('alpha-draft')).toBeUndefined()
   })
 })
+
+describe('announced records', () => {
+  it('announces what changes a published site and nothing else', async () => {
+    const shown: string[] = []
+    const names = new SiteNames(await registryPath(), undefined, (record) => { shown.push(`${record.name}:${String(record.published !== undefined)}`) })
+    await names.load()
+    const { name } = await names.of(brandString<SessionId>('session-a'), 'site', 'owner-a')
+    expect(shown).toEqual([])
+    await names.publish(name, { page: 'index.html', at: 3 })
+    await names.publish(name, undefined)
+    expect(shown).toEqual([`${name}:true`, `${name}:false`])
+    await names.remove(name)
+    expect(shown).toHaveLength(2)
+  })
+
+  it('announces a site another device published as it is recorded here', async () => {
+    const shown: string[] = []
+    const names = new SiteNames(await registryPath(), undefined, (record) => { shown.push(record.name) })
+    await names.load()
+    await names.adopt({
+      name: 'salmon-run', id: 'site-1', sessionId: brandString<SessionId>('session-a'), folder: 'site', createdAt: 1, changedAt: 2,
+      published: { page: 'index.html', at: 2 },
+    }, 'owner-a')
+    expect(shown).toEqual(['salmon-run'])
+  })
+})

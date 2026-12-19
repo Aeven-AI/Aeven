@@ -26,6 +26,7 @@ import type {} from '@aeven/agent-presets/types'
 import type {} from '@aeven/agent-presets'
 import type {} from '@aeven/skill-catalog'
 import { isSkillName, type SkillCandidate } from '@aeven/skill'
+import { AccountRecords } from '@aeven/sync'
 import type { MailAccount, MailAccountId, MailError, MailSecret } from '@aeven/mail'
 import type {} from '@aeven/sandbox-jail'
 import * as mcp from '@aeven/mcp-client'
@@ -244,6 +245,11 @@ const skillSchema = z.object({
     && path.split('/').every(part => part !== '' && part !== '.' && part !== '..')), z.string()), revision: z.uuid(),
   setup: z.object({ state: z.enum(['installing', 'ready', 'failed']), detail: z.string().optional() }).optional(),
 })
+/** An imported skill as the account's devices share it; its switch travels as a {@link SkillPreference}. */
+const sharedSkillSchema = skillSchema.omit({ owner: true, enabled: true, setup: true })
+const skillPreferenceSchema = z.object({ enabled: z.boolean(), modelInvocable: z.boolean().optional() })
+/** The account's own choices for one skill name. */
+type SkillPreference = z.infer<typeof skillPreferenceSchema>
 /** Provider names the model's tool index shows beside each connector's own name. */
 const providerTitles: Record<ConnectorProvider, string> = {
   github: 'GitHub', notion: 'Notion', vercel: 'Vercel', atlassian: 'Atlassian', monday: 'Monday', stripe: 'Stripe', salesforce: 'Salesforce', shopify: 'Shopify', squarespace: 'Squarespace', ghost: 'Ghost', 'microsoft-365': 'Microsoft 365', gmail: 'Gmail', 'google-drive': 'Google Drive', 'google-calendar': 'Google Calendar', outlook: 'Outlook mail',
@@ -334,8 +340,7 @@ const connectorSchema = z.object({
 // release, or retired since) stays on disk for that build and is left out here instead of failing boot.
 const domainSpec = defineDomain({ name: 'account_integrations', version: 0, invalidRecords: 'skip', tables: {
   skills: domainTable<string, z.infer<typeof skillSchema>>(skillSchema),
-  skill_preferences: domainTable<string, { enabled: boolean; modelInvocable?: boolean | undefined }>(
-    z.object({ enabled: z.boolean(), modelInvocable: z.boolean().optional() })),
+  skill_preferences: domainTable<string, SkillPreference>(skillPreferenceSchema),
   connectors: domainTable<ConnectorId, z.infer<typeof connectorSchema>>(connectorSchema),
 } })
 const createSchema = z.object({
@@ -739,6 +744,10 @@ export default class AccountIntegrations extends TypertRemoteService {
   /** Install progress the runtime last reported, merged onto the reverse-engineering entry of the view. */
   private skillSetup: SkillSetup | undefined
   private invalidateSkills: () => void = () => {}
+  /** The account's imported skills, the same on its devices. */
+  private sharedSkills: AccountRecords<z.infer<typeof sharedSkillSchema>> | undefined
+  /** The account's switches for skills of any source, the same on its devices. */
+  private sharedPreferences: AccountRecords<SkillPreference> | undefined
   private readonly connected = new Set<ConnectorId>()
   private readonly consents = new Map<string, PendingConsent>()
   /** The next background settlement of pending consents; undefined while none is pending. */
@@ -824,6 +833,7 @@ export default class AccountIntegrations extends TypertRemoteService {
   async [Service.init](): Promise<void> {
     this.domain = await this.ctx.storageDomain.open(domainSpec)
     this.ctx.effect(() => () => this.domain.close(), 'account-integrations: storage')
+    this.shareSkills()
     // The account's skills, skill choices, and connected services are part of its data export, and go when a purged
     // account is erased; their files live in the account home, which the account-data home source covers.
     this.ctx.inject(['accountData'], (scoped) => {
@@ -1440,6 +1450,7 @@ export default class AccountIntegrations extends TypertRemoteService {
         modelInvocable: skill.modelInvocable, userInvocable: skill.userInvocable,
         resources: Object.fromEntries([...skill.files].map(([path, bytes]) => [path, Buffer.from(bytes).toString('base64')])), revision: randomUUID(),
       })
+      this.sharedSkills?.changed(owner, skill.name)
       result.imported.push(skill.name)
       if (bundle.missing !== undefined && bundle.missing.length > 0) {
         result.incomplete.push({ name: skill.name, missing: [...bundle.missing] })
@@ -1448,6 +1459,46 @@ export default class AccountIntegrations extends TypertRemoteService {
     }
     if (result.imported.length > 0) this.invalidateSkills()
     return result
+  }
+
+  /**
+   * Keep each account's imported skills and skill switches the same on its devices. Connected services stay out: their
+   * grants and daemons belong to the device that holds them.
+   */
+  private shareSkills(): void {
+    const owned = <V>(owner: string, entries: Iterable<[string, V]>): [string, V][] => {
+      const prefix = `${accountDirectory(owner)}:`
+      return [...entries].flatMap(([key, value]) => key.startsWith(prefix) ? [[key.slice(prefix.length), value] as [string, V]] : [])
+    }
+    const skills = this.domain.table('skills')
+    const preferences = this.domain.table('skill_preferences')
+    this.sharedPreferences = new AccountRecords<SkillPreference>(this.ctx, {
+      document: 'skills/preferences',
+      kind: 'skills',
+      local: owner => new Map(owned(owner, preferences.entries())),
+      apply: async (owner, name, value) => {
+        const key = `${accountDirectory(owner)}:${name}`
+        if (value === undefined) await preferences.delete(key)
+        else {
+          const preference = skillPreferenceSchema.parse(value)
+          await preferences.put(key, preference)
+          if (skills.get(key) !== undefined) await skills.update(key, skill => ({ ...skill, enabled: preference.enabled }))
+        }
+        this.invalidateSkills()
+      },
+    })
+    this.sharedSkills = new AccountRecords<z.infer<typeof sharedSkillSchema>>(this.ctx, {
+      document: 'skills/library',
+      kind: 'skills',
+      local: owner => new Map(owned(owner, skills.entries())
+        .map(([name, { owner: _owner, enabled: _enabled, setup: _setup, ...skill }]) => [name, skill])),
+      apply: async (owner, name, value) => {
+        const key = `${accountDirectory(owner)}:${name}`
+        if (value === undefined) await skills.delete(key)
+        else await skills.put(key, { ...sharedSkillSchema.parse(value), owner, enabled: preferences.get(key)?.enabled !== false })
+        this.invalidateSkills()
+      },
+    })
   }
 
   /**
@@ -1508,11 +1559,13 @@ export default class AccountIntegrations extends TypertRemoteService {
   @Remote
   async setSkillEnabled(name: string, enabled: boolean): Promise<void> {
     if (!(await this.list()).skills.some(skill => skill.name === name)) throw new Error('skill is not in the account library')
-    const key = `${accountDirectory(this.owner())}:${name}`
+    const owner = this.owner()
+    const key = `${accountDirectory(owner)}:${name}`
     await this.domain.table('skill_preferences').put(key, { ...this.domain.table('skill_preferences').get(key), enabled })
     if (this.domain.table('skills').get(key) !== undefined) {
       await this.domain.table('skills').update(key, skill => ({ ...skill, enabled }))
     }
+    this.sharedPreferences?.changed(owner, name)
     this.invalidateSkills()
     this.prepareReverseEngineering(name, enabled)
   }
@@ -1534,12 +1587,14 @@ export default class AccountIntegrations extends TypertRemoteService {
    */
   @Remote
   async setSkillModelInvocable(name: string, modelInvocable: boolean): Promise<void> {
-    const key = `${accountDirectory(this.owner())}:${name}`
+    const owner = this.owner()
+    const key = `${accountDirectory(owner)}:${name}`
     const skill = this.domain.table('skills').get(key)
     if (skill === undefined) throw new Error('skill is not in the account library')
     const preference = this.domain.table('skill_preferences').get(key)
     if ((preference?.modelInvocable ?? skill.modelInvocable) === modelInvocable) return
     await this.domain.table('skill_preferences').put(key, { enabled: preference?.enabled ?? skill.enabled, modelInvocable })
+    this.sharedPreferences?.changed(owner, name)
     this.invalidateSkills()
   }
 
@@ -1551,9 +1606,12 @@ export default class AccountIntegrations extends TypertRemoteService {
    */
   @Remote
   async removeSkill(name: string): Promise<void> {
-    const key = `${accountDirectory(this.owner())}:${name}`
+    const owner = this.owner()
+    const key = `${accountDirectory(owner)}:${name}`
     await this.domain.table('skills').delete(key)
     await this.domain.table('skill_preferences').delete(key)
+    this.sharedSkills?.changed(owner, name)
+    this.sharedPreferences?.changed(owner, name)
     this.invalidateSkills()
   }
 

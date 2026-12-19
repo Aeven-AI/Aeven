@@ -34,6 +34,7 @@ import type {} from '@aeven/identity-user'
 import type {} from '@aeven/session-persistence'
 import type { FileSyncFolderId } from '@aeven/file-sync'
 import type { FsInfo, FsTarget } from '@aeven/fs'
+import type {} from '@aeven/sync'
 import type { AppProject, DevServerLoan } from '@aeven/host-app-preview'
 import { brandString } from '@aeven/brand'
 import { readableEvents, type SessionEvent, type SessionId } from '@aeven/session'
@@ -148,6 +149,15 @@ declare module '@deepseek-ai/cordis' {
     /** Ids of the card pictures of the files Aeven made. */
     artifactThumbs: ArtifactThumbs
   }
+  interface Events {
+    /**
+     * Another device of an account or shared project recorded other files it holds, as {@link ArtifactThumbs.presentElsewhere}
+     * answers them.
+     * @mode emit
+     * @param bucket - the account's id, or `project-<id>` for a shared project.
+     */
+    'artifact-previews/present'(bucket: string): void
+  }
 }
 
 /** A picture id: the leading 40 hex characters of a SHA-256 digest. */
@@ -173,6 +183,21 @@ function citesCopy(events: readonly SessionEvent[], attachmentId: string): boole
     return JSON.stringify(event.data.meta ?? null).includes(attachmentId)
       || JSON.stringify(event.data.message.content).includes(attachmentId)
   })
+}
+
+/**
+ * What tells one state of the other devices' present records from the next.
+ * @param directory - the folder holding one record per device.
+ * @param own - this device's record, which is left out.
+ * @returns the records' names, sizes and times; empty where no other device recorded anything.
+ */
+async function presentStamp(directory: string, own: string): Promise<string> {
+  const names = (await readdir(directory).catch(() => [] as string[])).filter(name => name !== own && name.endsWith('.json')).sort()
+  const stamps = await Promise.all(names.map(async (name) => {
+    const entry = await stat(join(directory, name)).catch(() => undefined)
+    return entry === undefined ? name : `${name}:${String(entry.mtimeMs)}:${String(entry.size)}`
+  }))
+  return stamps.join('|')
 }
 
 /** Kinds a stored copy is drawn for: whole files. A page's copy lacks the folder it loads its parts from. */
@@ -361,22 +386,48 @@ export function apply(ctx: Context, config: Config): void {
     return project !== undefined && OWNER_NAME.test(`project-${project}`) ? `project-${project}` : ownerOf()
   }
   const folderOf = (owner: string): string => join(config.cacheDir, 'shared', owner)
+  /** This device's record file name, the same on every run, unique to this machine and cache directory. */
+  const deviceRecord = `${previewKey([hostname(), config.cacheDir]).slice(0, 16)}.json`
   const stores = new Map<string, PreviewCache>()
   /** Accounts whose folder file sync already shares. */
   const shared = new Set<string>()
+  const folderIdOf = (owner: string): FileSyncFolderId => brandString<FileSyncFolderId>(`thumbs-${previewKey([owner]).slice(0, 20)}`)
+  /** The account or shared project of each folder shared here. */
+  const sharedFolders = new Map<FileSyncFolderId, string>()
   /** Share an account's pictures with its other devices, where file sync runs; tried again on the next use after a failure. */
   const share = async (owner: string): Promise<void> => {
     const fileSync = ctx.get('fileSync')
-    if (fileSync === undefined || owner === 'local' || shared.has(owner)) return
+    if (fileSync === undefined || owner === 'local' || !OWNER_NAME.test(owner) || shared.has(owner)) return
     shared.add(owner)
+    sharedFolders.set(folderIdOf(owner), owner)
     try {
       await mkdir(folderOf(owner), { recursive: true })
-      await fileSync.share({ id: brandString<FileSyncFolderId>(`thumbs-${previewKey([owner]).slice(0, 20)}`), owner, path: folderOf(owner) })
+      await fileSync.share({ id: folderIdOf(owner), owner, path: folderOf(owner) })
     } catch (error) {
       shared.delete(owner)
       logger.warn('sharing the card pictures failed: %s', error instanceof Error ? error.message : String(error))
     }
   }
+  // Shared as soon as sync serves the account or project, so its pictures and the files its other devices hold arrive
+  // before anyone opens a page that shows them.
+  ctx.on('sync/status', (owner) => {
+    const state = ctx.get('sync')?.status(owner).state
+    if (state !== undefined && state !== 'disabled' && state !== 'starting') void share(owner)
+  })
+  ctx.on('sync/project-status', (scope) => { void share(scope) })
+  /** The state of the other devices' records of each account, as last announced. */
+  const presentStamps = new Map<string, string>()
+  ctx.on('file-sync/folder', (folder) => {
+    const owner = sharedFolders.get(folder)
+    if (owner === undefined) return
+    void presentStamp(join(folderOf(owner), 'present'), deviceRecord).then((stamp) => {
+      const before = presentStamps.get(owner)
+      if (before === stamp) return
+      presentStamps.set(owner, stamp)
+      // The first reading after a start only sets what later ones compare with: the lists are read anew anyway.
+      if (before !== undefined) ctx.emit('artifact-previews/present', owner)
+    })
+  })
   /** An account's pictures. The "no picture" markers stay outside the shared folder: they record what this device could not draw. */
   const storeOf = (owner: string): PreviewCache => {
     let store = stores.get(owner)
@@ -796,8 +847,6 @@ export function apply(ctx: Context, config: Config): void {
     waiting.set(key, { id: subject.id, timer })
   }
 
-  /** This device's record file name, the same on every run, unique to this machine and cache directory. */
-  const deviceRecord = `${previewKey([hostname(), config.cacheDir]).slice(0, 16)}.json`
   /** What this run last wrote to each account's record, so an unchanged list is not written again. */
   const published = new Map<string, string>()
 
@@ -964,8 +1013,11 @@ export function apply(ctx: Context, config: Config): void {
       const byBucket = new Map<string, PresentFile[]>()
       const fallback = ownerOf()
       byBucket.set(fallback, [])
+      const buckets = new Map<string, Promise<string>>()
       for (const file of files) {
-        const bucket = await scopeForSession(brandString<SessionId>(file.sessionId))
+        const known = buckets.get(file.sessionId) ?? scopeForSession(brandString<SessionId>(file.sessionId))
+        buckets.set(file.sessionId, known)
+        const bucket = await known
         const list = byBucket.get(bucket) ?? []
         list.push(file)
         byBucket.set(bucket, list)

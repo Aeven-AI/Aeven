@@ -29,10 +29,11 @@ import type {
   WorkspaceClippedLine, WorkspaceFileVersion, WorkspaceHistoryEntry, WorkspaceSearchHit,
 } from '@aeven/api-workspace-files/types'
 import {
-  Button, extensionOf, fileGlyph, fileKindOf, ImageLightbox,
-  IconLucideArrowDownToLine, IconLucideCheck, IconLucideCodeXml, IconLucideFolder, IconLucideFolderOpen, IconLucideGlobe,
-  IconLucideHistory, IconLucideMenu, IconLucideList, IconLucideRefreshCw, IconLucideSearch, IconLucideShare2, IconLucideTvMinimalPlay,
-  IconLucideX, MarkdownText, Menu,
+  Button, extensionOf, fileGlyph, fileKindOf, ImageLightbox, IconLucideAppWindowMac, IconLucideArrowDownToLine,
+  IconLucideCheck, IconLucideCode, IconLucideFile, IconLucideFolder, IconLucideFolderOpen, IconLucideGlobe,
+  IconLucideHistory, IconLucideList, IconLucideListIndentDecrease, IconLucideListIndentIncrease,
+  IconLucideRefreshCw, IconLucideSearch, IconLucideShare2, IconLucideTablet, IconLucideTvMinimalPlay, IconLucideX,
+  MarkdownText, Menu,
   Modal, Spinner, Tooltip,
   VideoPlayer, videoPlayerLabels, writeClipboard,
   type ImageLightboxLabels, type MarkdownLabels, type MenuEntry,
@@ -42,12 +43,13 @@ import { randomUUID } from '@aeven/util-crypto'
 import { resolveWorkspacePath } from '@aeven/util-workspace-path'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import {
-  ancestorsOf, forgotten, isBelow, recall, remember, renamed, saveHtmlView, saveSourceLayout, savedSourceLayout, type ExplorerMemory,
+  ancestorsOf, forgotten, isBelow, recall, remember, renamed, saveSourceLayout, savedSourceLayout, type ExplorerMemory,
   type SourceLayout,
 } from './memory.ts'
 import { middleTruncate, nameProblem } from './names.ts'
 import {
-  applicationItems, canPreviewFile, downloadWorkspaceFile, openOnDesktop, operationOf, OpenWithButton, revealLabel, saveCopy,
+  applicationItems, canPreviewFile, carriedOpensPaths, downloadWorkspaceFile, openOnDesktop, operationOf, OpenWithButton,
+  revealLabel, saveCopy,
   useApplications, workspaceFileUrl,
 } from './open-with.tsx'
 import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
@@ -56,23 +58,24 @@ import {
   downloadSiteSource, openSitePage, openSiteTab, restoreSiteVersion, sitePagePath, siteRoutes, siteVersionChanges, siteVersions,
   type SiteVersion, type SiteVersionChange,
   type PublishedPage, type SitePage,
-  type SiteRoutes,
+  type SiteRoutes, watchPublished,
 } from './app-preview.ts'
-import { PhoneFrame, type PhoneDeviceAccess } from './PhoneFrame.tsx'
+import { PhoneFrame, usePhoneControls, type PhoneDeviceAccess } from './PhoneFrame.tsx'
 import { PublishDialog } from './PublishDialog.tsx'
 import { ShareDialog, useShareLinks } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
 import { splitLongLines, type SplitText } from './long-lines.ts'
 import { pageOf, siteOf, sitePath } from './site-path.ts'
 import { desktopSourceMenu, sourceMenuRows, switchedLayout, type SourceMenuRow } from './source-menu.ts'
+import { useBarPlaces } from './bar-places.ts'
 import { createAutosave, type Autosave, type SaveOutcome, type SaveState } from './autosave.ts'
 import { paneStatus, playerOf, type ExplorerPaneControl } from './explorer.ts'
 import css from './FilesPane.module.css'
 
 /** What the plugin hands every Files pane beyond the column's props. */
 export interface FilesPaneProps extends SidebarContentPaneProps {
-  /** Report the current file and workspace root to the sidebar opener. */
-  readonly onFileChange?: ((path: string | null, root: string | null) => void) | undefined
+  /** Report the current file, workspace root and how an app shows to the sidebar opener. */
+  readonly onFileChange?: ((path: string | null, root: string | null, shown: ShownView) => void) | undefined
   /** Workspace-relative or absolute file requested by another client surface. */
   readonly requestedFile?: { readonly path: string } | undefined
   /**
@@ -122,6 +125,14 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
    * @returns whether a review was waiting for it.
    */
   readonly takeReview?: ((path: string) => boolean) | undefined
+  /**
+   * Consume an app's source view asked for a page, such as from its app card.
+   * @param path - the page as the pane opened it.
+   * @returns whether the source view was waiting for it.
+   */
+  readonly takeSource?: ((path: string) => boolean) | undefined
+  /** Changes whenever a source view is asked for, so a pane already showing the page takes the request. */
+  readonly sourceAsk?: number | undefined
   /**
    * Open a file in a new Files tab of this session.
    * @param path - the file, workspace-relative.
@@ -326,7 +337,7 @@ function fromTextField(event: ReactKeyboardEvent): boolean {
  */
 export function FilesPane({
   sessionId, surfaceId, visible, setTab, t, remote, requestedFile, opening, requestedFolder, registerReveal, registerOpen,
-  registerControl, onFileChange, copyOf, onMissing, takeReview, openInNewTab, devices,
+  registerControl, onFileChange, copyOf, onMissing, takeReview, takeSource, sourceAsk, openInNewTab, devices,
 }: FilesPaneProps): ReactNode {
   const session = sessionId as SessionId
   const [memory, setMemory] = useState<ExplorerMemory>(() => recall(sessionId, surfaceId))
@@ -344,18 +355,21 @@ export function FilesPane({
   const rootRef = useRef(root)
   rootRef.current = root
   const treeBaseRef = useRef('')
+  // An HTML file reports the view it shows; any other file of a phone app this browser has shown is that app's code.
+  const shownView: ShownView['view'] = memory.htmlView === 'source' ? 'source' : 'page'
+  const shownApp = memory.openFile === null || /\.html?$/i.test(memory.openFile) ? null : phoneAppPage(sessionId, memory.openFile)
   useEffect(() => {
-    onFileChange?.(memory.openFile, root)
-  }, [memory.openFile, root, onFileChange])
+    onFileChange?.(memory.openFile, root, { view: shownView, app: shownApp })
+  }, [memory.openFile, root, onFileChange, shownApp, shownView])
 
   const [folders, setFolders] = useState<ReadonlyMap<string, Folder>>(new Map())
   const foldersRef = useRef(folders)
   foldersRef.current = folders
   const [focus, setFocus] = useState<string | null>(null)
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null)
-  const [canOpenNative, setCanOpenNative] = useState(false)
-  // Whether the Host has said if it can open files on a desktop; until then the file bar shows neither way to open one.
-  const [nativeKnown, setNativeKnown] = useState(false)
+  const [canOpenNative, setCanOpenNative] = useState(() => carriedOpensPaths() === true)
+  // Whether the Host has said if it can open files on a desktop, which the index page carries; without it the pane asks.
+  const [nativeKnown, setNativeKnown] = useState(() => carriedOpensPaths() !== undefined)
   const [access, setAccess] = useState<WorkspaceFilesAccess | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [fileVersion, setFileVersion] = useState(0)
@@ -568,7 +582,8 @@ export function FilesPane({
 
   const openFile = useCallback((path: string) => {
     const before = memoryRef.current
-    update(current => ({ ...current, openFile: path, browse: null }))
+    // A page always opens running: the source toggle holds for the file it was pressed on.
+    update(current => ({ ...current, openFile: path, browse: null, htmlView: 'preview' }))
     setFocus(path)
     // The viewer opens at once; a file it cannot show then goes back to where it was and opens elsewhere.
     // A file with a stored copy is shown from that copy when its path holds nothing here.
@@ -584,11 +599,6 @@ export function FilesPane({
       else downloadWorkspaceFile(sessionId, absolutePath(root, path))
     })
   }, [canOpenNative, copyOf, onMissing, remote, root, session, sessionId, update])
-
-  useEffect(() => {
-    if (requestedFile !== undefined) openFile(requestedFile.path)
-  }, [requestedFile, openFile])
-  useEffect(() => registerOpen?.(openFile), [registerOpen, openFile])
 
   // The site an HTML file belongs to: the folder of the page the reader opened. Another page reached from the path
   // pill or a link in the page keeps the site, so the pill keeps showing paths from the same folder.
@@ -614,6 +624,18 @@ export function FilesPane({
     setFocus(path)
   }, [reload, treeBase, update])
 
+  // A file opened from outside the pane, such as a row of a turn's files, shows with the tree docked beside it where
+  // the pane has room, its row focused.
+  const openWithTree = useCallback((path: string) => {
+    openFile(path)
+    update(current => ({ ...current, treeVisible: true }))
+    reveal(path, 'file')
+  }, [openFile, reveal, update])
+  useEffect(() => {
+    if (requestedFile !== undefined) openWithTree(requestedFile.path)
+  }, [requestedFile, openWithTree])
+  useEffect(() => registerOpen?.(openWithTree), [registerOpen, openWithTree])
+
   useEffect(() => {
     if (requestedFolder !== undefined) reveal(requestedFolder.path, 'directory')
   }, [requestedFolder, reveal])
@@ -632,12 +654,16 @@ export function FilesPane({
     return true
   }, [openFile, remote, session])
 
-  // The pill names the open file and keeps the Files glyph; a dot after the name marks edits not yet on disk.
+  // The pill names the open file beside a file glyph; a dot after the name marks edits not yet on disk. A page
+  // shown running names its app instead, beside a tablet glyph for a phone app and a window glyph for a web app.
   const [unsaved, setUnsaved] = useState(false)
+  const [appTab, setAppTab] = useState<AppTab | null>(null)
   useEffect(() => {
     if (memory.openFile === null) setTab(undefined)
-    else setTab({ title: unsaved ? `${basename(memory.openFile)} •` : basename(memory.openFile) })
-  }, [memory.openFile, setTab, unsaved])
+    else if (appTab !== null) {
+      setTab({ title: appTab.name, icon: appTab.phone ? <IconLucideTablet /> : <IconLucideAppWindowMac /> })
+    } else setTab({ title: unsaved ? `${basename(memory.openFile)} •` : basename(memory.openFile), icon: <IconLucideFile /> })
+  }, [appTab, memory.openFile, setTab, unsaved])
   useEffect(() => () => { setTab(undefined) }, [setTab])
 
   const rows = useMemo(
@@ -1253,17 +1279,19 @@ export function FilesPane({
                 else browseFolder(folder, trail)
               }}
               onToggleTree={() => { update(current => ({ ...current, treeVisible: !current.treeVisible })) }}
-              onHtmlView={(htmlView) => {
-                saveHtmlView(htmlView)
-                update(current => ({ ...current, htmlView }))
-              }}
+              onHtmlView={(htmlView) => { update(current => ({ ...current, htmlView })) }}
               onRefresh={() => { setFileVersion(version => version + 1) }}
               onClose={() => { update(current => ({ ...current, openFile: null })) }}
               onUnsaved={setUnsaved}
               site={site}
               onNavigate={navigate}
               onBuilds={watchBuilds}
+              onAppCode={openWithTree}
+              onAppPreview={openFile}
+              onAppTab={setAppTab}
               takeReview={takeReview}
+              takeSource={takeSource}
+              sourceAsk={sourceAsk ?? 0}
             />
           </div>
         )}
@@ -2107,6 +2135,51 @@ function folderOfPath(path: string): string {
   return path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')))
 }
 
+/** How a pane shows its file, as it reports it to the sidebar opener. */
+export interface ShownView {
+  /** How an HTML file shows: running as its page, or as its source. */
+  readonly view: 'page' | 'source'
+  /** The page of the phone app whose code the open file is, or null. */
+  readonly app: string | null
+}
+
+/** The app a pane's pill names while its page shows running. */
+interface AppTab {
+  /** The app's name. */
+  readonly name: string
+  /** Whether it is a phone app rather than a web app. */
+  readonly phone: boolean
+}
+
+/** A name with its first letter in upper case. */
+function capitalised(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+/**
+ * Where a phone app's main file may be, relative to its folder, in the order its code view looks: the Expo Router
+ * home screen, inside a tab group or not, then the app's root file.
+ */
+const PHONE_MAIN_FILES = [
+  'src/app/index.tsx', 'src/app/(tabs)/index.tsx', 'app/index.tsx', 'app/(tabs)/index.tsx', 'App.tsx',
+  'src/app/_layout.tsx', 'app/_layout.tsx',
+] as const
+
+/**
+ * The page of the phone app a file belongs to, when this browser has shown that app: the nearest folder above the
+ * file whose `index.html` the Host served as a phone app.
+ * @param sessionId - the conversation whose sites are looked up.
+ * @param path - the file's path.
+ * @returns the app's page path, or null for a file of no known phone app.
+ */
+function phoneAppPage(sessionId: string, path: string): string | null {
+  for (let folder = folderOfPath(path); folder !== ''; folder = folderOfPath(folder)) {
+    const page = `${folder}/index.html`
+    if (knownSitePage(sessionId, page)?.phone !== undefined) return page
+  }
+  return knownSitePage(sessionId, 'index.html')?.phone !== undefined && path !== 'index.html' ? 'index.html' : null
+}
+
 /**
  * The open image file, with a rounded well and the loading mark in its place until the browser has the image.
  * @param props - the image URL, undefined while the workspace root it resolves against is unknown, its alternative
@@ -2135,7 +2208,8 @@ function PaneImage({ src, alt, loadingLabel }: { src: string | undefined; alt: s
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
   path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, devices, sessionId, t,
-  onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, site, onNavigate, onBuilds,
+  onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, takeSource, sourceAsk, site, onNavigate,
+  onBuilds, onAppCode, onAppPreview, onAppTab,
 }: {
   path: string
   /** Bumped whenever the file may have changed, which reloads it in place. */
@@ -2168,6 +2242,10 @@ function FileView({
   onUnsaved: (unsaved: boolean) => void
   /** Consume a review asked for this file; see {@link FilesPaneProps.takeReview}. */
   takeReview: ((path: string) => boolean) | undefined
+  /** Consume a source view asked for this page; see {@link FilesPaneProps.takeSource}. */
+  takeSource: ((path: string) => boolean) | undefined
+  /** See {@link FilesPaneProps.sourceAsk}. */
+  sourceAsk: number
   /** The folder of the site an HTML file belongs to, which its path pill shows paths from. */
   site: string
   /**
@@ -2181,6 +2259,21 @@ function FileView({
    * @param pages - their paths; empty for none.
    */
   onBuilds: (pages: readonly string[]) => void
+  /**
+   * Show a phone app's code: open its main file with the folder tree beside it, as a web page's source shows.
+   * @param path - the main file's path.
+   */
+  onAppCode: (path: string) => void
+  /**
+   * Show a phone app running again, from one of its files.
+   * @param page - the app's page path, `<folder>/index.html`.
+   */
+  onAppPreview: (page: string) => void
+  /**
+   * Name the app the view shows running, for the pane's pill.
+   * @param app - the app, or null while no page shows running.
+   */
+  onAppTab: (app: AppTab | null) => void
 }) {
   const name = basename(path)
   const kind = fileKindOf(name)
@@ -2261,6 +2354,58 @@ function FileView({
   const sourceless = isHtml && content.status === 'error' && liveSite !== null
   const showPreview = isHtml && (htmlView === 'preview' || sourceless) && !(isFilm && filmMissing)
   const showFilm = showPreview && isFilm && root !== null
+  // A phone app has no page file: its code is its folder's files, and the switch opens its main file, the first of
+  // the home screen's usual places the folder holds. One whose folder is not on this device has no code to show.
+  const phoneFolder = isHtml && liveSite?.phone !== undefined ? folderOfPath(path) : null
+  // Undefined until the folder has been looked through.
+  const [foundMain, setPhoneMain] = useState<string | null | undefined>(undefined)
+  const phoneMain = phoneFolder === null ? null : foundMain
+  useEffect(() => {
+    if (phoneFolder === null) return undefined
+    const controller = new AbortController()
+    void (async () => {
+      for (const place of PHONE_MAIN_FILES) {
+        const candidate = phoneFolder === '' ? place : `${phoneFolder}/${place}`
+        const result = await remote.workspaceFiles.read(sessionId as SessionId, candidate, controller.signal)
+        if (controller.signal.aborted) return
+        if (result.ok) {
+          setPhoneMain(candidate)
+          return
+        }
+      }
+      setPhoneMain(null)
+    })().catch(() => undefined)
+    return () => { controller.abort() }
+  }, [phoneFolder, remote, sessionId])
+  // The app's name is its folder's, capitalised as its app card shows it: a phone app's folder, a web page's site. An app
+  // at the workspace root takes its site's name, and a page outside any site its file's name.
+  const appName = !showPreview || isFilm ? null
+    : capitalised(basename(phoneFolder ?? site) || (liveSite?.name ?? name.replace(/\.html?$/i, '')))
+  const phoneApp = phoneFolder !== null
+  useEffect(() => {
+    onAppTab(appName === null ? null : { name: appName, phone: phoneApp })
+    return () => { onAppTab(null) }
+  }, [appName, onAppTab, phoneApp])
+  // A source view asked for the page, as from its app card, waits until the view knows whether the page is a phone
+  // app: a phone app opens its main file, and any other page shows its source.
+  const [sourceAsked, setSourceAsked] = useState(false)
+  useEffect(() => {
+    if (takeSource?.(path) === true) setSourceAsked(true)
+  }, [path, sourceAsk, takeSource])
+  useEffect(() => {
+    if (!sourceAsked || !isHtml) return
+    if (phoneFolder !== null) {
+      if (typeof phoneMain !== 'string') return
+      setSourceAsked(false)
+      onAppCode(phoneMain)
+      return
+    }
+    if (sitePage === 'pending' && liveSite === null) return
+    setSourceAsked(false)
+    onHtmlView('source')
+  }, [isHtml, liveSite, onAppCode, onHtmlView, phoneFolder, phoneMain, sitePage, sourceAsked])
+  // A file of a phone app this browser has shown switches back to the app running, as a page's source does.
+  const phonePage = useMemo(() => isHtml ? null : phoneAppPage(sessionId, path), [isHtml, path, sessionId])
   // The rendered page is built the first time it is shown and then kept, hidden while the source shows, so switching
   // between the two views never builds it again; a new file or a reload builds it afresh.
   const [pageWanted, setPageWanted] = useState(showPreview)
@@ -2386,6 +2531,18 @@ function FileView({
     })
   }, [isFilm, isHtml, path, sessionId, sitePage, takePublished])
   useEffect(() => () => { askedAgain.current?.abort() }, [path, sessionId])
+  // The Host reports a publish, rename or unpublish on any device as it learns of it; a report that arrives while the
+  // page's first answer is on its way is followed up once that answer, which may be older, is here.
+  const [reported, setReported] = useState(0)
+  const followed = useRef(0)
+  useEffect(() => watchPublished((changed) => {
+    if (changed === undefined || changed === sessionId) setReported(count => count + 1)
+  }), [sessionId])
+  useEffect(() => {
+    if (sitePage === 'pending' || followed.current === reported) return
+    followed.current = reported
+    askAgain()
+  }, [askAgain, reported, sitePage])
   useEffect(() => {
     const onFocus = (): void => { askAgain() }
     const onVisible = (): void => { if (document.visibilityState === 'visible') askAgain() }
@@ -2440,10 +2597,21 @@ function FileView({
   // Any file on this device shares as a public link where the message share plugin runs, and any page the Host serves,
   // which may have no file here: a phone app's is its build. A file that exists only as its stored copy has nothing
   // here to read.
-  const shareable = shareLinks !== undefined && !isFilm && (onDevice !== false || liveSite !== null)
+  const shareable = shareLinks !== undefined && !isFilm
+    && (onDevice !== false || liveSite !== null || (sitePage === 'pending' && siteActions))
   // An app with no page file opens elsewhere as its built page, and the file manager shows its folder.
   const held = onDevice === false ? liveSite?.held : undefined
-  const shareButton = (
+  // No answer of the Host moves the bar's controls: each keeps its place while the file stays open.
+  const places = useBarPlaces(`${sessionId}\u0000${path}`, {
+    view: isHtml ? !sourceless || phoneMain !== null : phonePage !== null,
+    openWith: !nativeKnown || (canOpenNative && (onDevice !== false || held !== undefined)),
+    // A Host without a desktop, such as hosted Web, opens a page in a tab of the reader's browser instead.
+    browser: nativeKnown && !canOpenNative && isHtml && !isFilm,
+    share: shareable,
+    publish: siteActions,
+  }, nativeKnown && onDevice !== undefined && (media || content.status !== 'loading')
+    && (!isHtml || isFilm || sitePage !== 'pending') && (!sourceless || phoneMain !== undefined))
+  const shareButton = places.share === 'none' ? null : places.share === 'held' ? <span className={css.heldPlace} aria-hidden /> : (
     <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
       <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
         <IconLucideShare2 />
@@ -2601,7 +2769,8 @@ function FileView({
   // Restore. A review asked for this file opens it on the version kept before the agent's latest change.
   const [historyDialog, setHistoryDialog] = useState<{ readonly prefer: 'latest' | 'agent' } | null>(null)
   const [versionsOpen, setVersionsOpen] = useState(false)
-  // Close, Reload, Download, the tree toggle and Earlier versions sit in one menu under the bar's options button.
+  // Close, Reload, the tree toggle, Download and Earlier versions sit, in that order, in one menu under the bar's
+  // options button.
   const [optionsOpen, setOptionsOpen] = useState(false)
   const reviewed = useRef(false)
   useEffect(() => {
@@ -2655,7 +2824,14 @@ function FileView({
   const nativePath = devicePath ?? absolute
 
   // An HTML file's three views: the running page, the source with the folder tree beside it, and the source alone.
-  const previewLabel = showPreview ? t('file.source') : t('file.preview')
+  const viewLabel = phonePage === null && (showPreview || sourceless) ? t('file.source') : t('file.preview')
+  // Both words lie on one another, so the button is as wide as the longer one and a publish moves nothing beside it.
+  const publishLabel = (
+    <span className={css.publishLabel}>
+      <span aria-hidden={shownPublished || undefined}>{t('publish.publish')}</span>
+      <span aria-hidden={!shownPublished || undefined}>{t('publish.published')}</span>
+    </span>
+  )
   // The site's own index page reads "Homepage", and its address `/` shows under the pointer and while typing.
   const app = liveSite?.app === true
   const home = app ? (route ?? '/') === '/' : sitePath(site, path) === '/index.html'
@@ -2689,7 +2865,73 @@ function FileView({
   }
   // Each reload turns the pill's refresh icon once more, a full turn eased out.
   const [reloads, setReloads] = useState(0)
+  // A phone app's controls stand in the address pill; the phone draws what they set.
+  const phone = liveSite?.phone !== undefined
+  const phoneControls = usePhoneControls({ devices: liveSite?.phone?.devices === true ? devices : undefined, sessionId, path, t })
   useEffect(() => { setTyped(shownPath) }, [shownPath])
+  // The options menu, drawn as a list glyph, sits after Share on every file.
+  const optionsMenu = (
+    <Menu
+      open={optionsOpen}
+      portal
+      align="end"
+      onClose={() => { setOptionsOpen(false) }}
+      items={[
+        { id: 'close', label: t('file.close'), icon: <IconLucideX /> },
+        // A page reloads from its path pill's refresh button instead.
+        ...media || isHtml ? [] : [{ id: 'reload', label: t('file.refresh'), icon: <IconLucideRefreshCw /> }],
+        ...canDock && !showPreview ? [{
+          id: 'tree',
+          label: treeVisible ? t('tree.hide') : t('tree.show'),
+          icon: treeVisible ? <IconLucideListIndentDecrease /> : <IconLucideListIndentIncrease />,
+        }] : [],
+        // An app's page stands for the whole app, so its menu saves the app's source rather than the one file.
+        app
+          ? { id: 'source', label: t('file.downloadSource'), icon: <IconLucideArrowDownToLine /> }
+          : {
+            id: 'download',
+            label: t('file.downloadFile'),
+            icon: <IconLucideArrowDownToLine />,
+            ...(onDevice === false ? copy === undefined : root === null) ? { disabled: true } : {},
+          },
+        // An app's page lists the earlier versions of the whole app, which a turn's commands change without the file tools.
+        ...app
+          ? [{ id: 'versions', label: t('history.open'), icon: <IconLucideHistory /> }]
+          : showCode && doc !== undefined ? [{ id: 'history', label: t('history.open'), icon: <IconLucideHistory /> }] : [],
+      ]}
+      onSelect={(id) => {
+        setOptionsOpen(false)
+        if (id === 'close') onClose()
+        else if (id === 'reload') onRefresh()
+        else if (id === 'tree') onToggleTree()
+        else if (id === 'history') setHistoryDialog({ prefer: 'latest' })
+        else if (id === 'versions') setVersionsOpen(true)
+        else if (id === 'download') {
+          if (onDevice === false && copy !== undefined) saveCopy(copy, name)
+          else downloadWorkspaceFile(sessionId, nativePath)
+        } else if (id === 'source') {
+          void downloadSiteSource(sessionId, path).then((saved) => {
+            if (!saved) console.error(`ui-sidebar-files: the Host refused the source of ${path}`)
+          }, (error: unknown) => { console.error('ui-sidebar-files: downloading the source failed', error) })
+        }
+      }}
+      anchor={(
+        // The open menu replaces the bubble, which would otherwise cover its first item.
+        <Tooltip label={t('file.options')} side="bottom" anchor="icon" disabled={optionsOpen}>
+          <button
+            type="button"
+            className={clsx(css.iconButton, css.lightButton)}
+            aria-label={t('file.options')}
+            aria-haspopup="menu"
+            aria-expanded={optionsOpen}
+            onClick={() => { setOptionsOpen(open => !open) }}
+          >
+            <IconLucideList />
+          </button>
+        </Tooltip>
+      )}
+    />
+  )
   return (
     <div className={css.file} data-file-view={view}>
       <div className={css.fileBar}>
@@ -2724,8 +2966,10 @@ function FileView({
                       </span>
                     </button>
                   </Tooltip>
-                  {home && <span className={css.siteHome} aria-hidden>{t('view.homepage')}</span>}
-                  <input
+                  {/* A phone app has no addresses to type: its controls take the pill instead. */}
+                  {phone && <span className={css.sitePhoneTools}>{phoneControls.tools}</span>}
+                  {!phone && home && <span className={css.siteHome} aria-hidden>{t('view.homepage')}</span>}
+                  {!phone && <input
                     className={css.sitePathInput}
                     value={typed}
                     aria-label={t('view.path')}
@@ -2738,7 +2982,7 @@ function FileView({
                     onKeyDown={(event) => {
                       if (event.key === 'Escape') { setRoutesOpen(false); setTyped(shownPath); event.currentTarget.blur() }
                     }}
-                  />
+                  />}
                 </form>
               )}
             />
@@ -2751,79 +2995,29 @@ function FileView({
             onFolder={onReveal}
           />
         )}
-        {isHtml && !sourceless && (
-          // Shows the view a press switches to: the rendered page from the source, the source from the page.
-          <Tooltip label={previewLabel} side="bottom" anchor="icon">
+        {/* Shows the view a press switches to: the rendered page from the source, the source from the page. */}
+        {places.view === 'shown' && (
+          <Tooltip label={viewLabel} side="bottom" anchor="icon">
             <button
               type="button"
               className={clsx(css.iconButton, css.lightButton)}
-              aria-label={previewLabel}
-              onClick={() => { onHtmlView(showPreview ? 'source' : 'preview') }}
+              aria-label={viewLabel}
+              onClick={() => {
+                if (phonePage !== null) onAppPreview(phonePage)
+                else if (!sourceless) onHtmlView(showPreview ? 'source' : 'preview')
+                else if (typeof phoneMain === 'string') onAppCode(phoneMain)
+              }}
             >
-              {showPreview ? <IconLucideCodeXml /> : <IconLucideTvMinimalPlay />}
+              {viewLabel === t('file.source') ? <IconLucideCode /> : <IconLucideTvMinimalPlay />}
             </button>
           </Tooltip>
         )}
-        <Menu
-          open={optionsOpen}
-          portal
-          align="end"
-          onClose={() => { setOptionsOpen(false) }}
-          items={[
-            { id: 'close', label: t('file.close'), icon: <IconLucideX /> },
-            // A page reloads from its path pill's refresh button instead.
-            ...media || isHtml ? [] : [{ id: 'reload', label: t('file.refresh'), icon: <IconLucideRefreshCw /> }],
-            // An app's page stands for the whole app, so its menu saves the app's source rather than the one file.
-            app
-              ? { id: 'source', label: t('file.downloadSource'), icon: <IconLucideArrowDownToLine /> }
-              : {
-                id: 'download',
-                label: t('file.downloadFile'),
-                icon: <IconLucideArrowDownToLine />,
-                ...(onDevice === false ? copy === undefined : root === null) ? { disabled: true } : {},
-              },
-            // An app's page lists the earlier versions of the whole app, which a turn's commands change without the file tools.
-            ...app
-              ? [{ id: 'versions', label: t('history.open'), icon: <IconLucideHistory /> }]
-              : showCode && doc !== undefined ? [{ id: 'history', label: t('history.open'), icon: <IconLucideHistory /> }] : [],
-            ...canDock && !showPreview ? [{ id: 'tree', label: treeVisible ? t('tree.hide') : t('tree.show'), icon: <IconLucideList /> }] : [],
-          ]}
-          onSelect={(id) => {
-            setOptionsOpen(false)
-            if (id === 'close') onClose()
-            else if (id === 'reload') onRefresh()
-            else if (id === 'tree') onToggleTree()
-            else if (id === 'history') setHistoryDialog({ prefer: 'latest' })
-            else if (id === 'versions') setVersionsOpen(true)
-            else if (id === 'download') {
-              if (onDevice === false && copy !== undefined) saveCopy(copy, name)
-              else downloadWorkspaceFile(sessionId, nativePath)
-            } else if (id === 'source') {
-              void downloadSiteSource(sessionId, path).then((saved) => {
-                if (!saved) console.error(`ui-sidebar-files: the Host refused the source of ${path}`)
-              }, (error: unknown) => { console.error('ui-sidebar-files: downloading the source failed', error) })
-            }
-          }}
-          anchor={(
-            // The open menu replaces the bubble, which would otherwise cover its first item.
-            <Tooltip label={t('file.options')} side="bottom" anchor="icon" disabled={optionsOpen}>
-              <button
-                type="button"
-                className={clsx(css.iconButton, css.lightButton)}
-                aria-label={t('file.options')}
-                aria-haspopup="menu"
-                aria-expanded={optionsOpen}
-                onClick={() => { setOptionsOpen(open => !open) }}
-              >
-                <IconLucideMenu />
-              </button>
-            </Tooltip>
-          )}
-        />
-        {/* An app's Share sits beside Publish; any other file's comes first. */}
-        {shareable && !siteActions && shareButton}
+        {places.view === 'held' && <span className={css.heldPlace} aria-hidden />}
+        {/* A page's Share and options sit beside Publish; any other file's come first. */}
+        {!isHtml && shareButton}
+        {!isHtml && optionsMenu}
         {/* One split button from the first render: it waits with its spinner until the Host has said where the file opens. */}
-        {(!nativeKnown || (canOpenNative && (onDevice !== false || held !== undefined))) && (
+        {places.openWith === 'shown' && (
           <OpenWithButton
             path={held === undefined ? nativePath : held.page ?? held.folder}
             remote={remote}
@@ -2833,8 +3027,9 @@ function FileView({
             {...liveSite === null ? {} : { site: { sessionId, path } }}
           />
         )}
-        {/* A Host without a desktop, such as hosted Web, opens the rendered page in a tab of the reader's browser. */}
-        {nativeKnown && !canOpenNative && showPreview && !isFilm && (
+        {/* With the browser's own control known, Open with was never this file's, and its place goes to that control. */}
+        {places.openWith === 'held' && places.browser === 'none' && <span className={css.heldOpenWith} aria-hidden />}
+        {places.browser === 'shown' && (
           <Tooltip label={t('file.openInBrowser')} side="bottom" anchor="icon">
             <button
               type="button"
@@ -2850,6 +3045,7 @@ function FileView({
             </button>
           </Tooltip>
         )}
+        {places.browser === 'held' && <span className={css.heldPlace} aria-hidden />}
         {/* Where the Host serves the file's folder as a site of its own, its owner can invite people to it. */}
         {shareOpen && <ShareDialog sessionId={sessionId} path={path} onClose={() => { setShareOpen(false) }} />}
         {versionsOpen && (
@@ -2879,15 +3075,17 @@ function FileView({
             onClose={() => { setPublishOpen(false) }}
           />
         )}
-        {siteActions && (
-          <>
-            {shareable && shareButton}
-            <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
-              <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true); askAgain() }}>
-                {shownPublished ? t('publish.published') : t('publish.publish')}
-              </Button>
-            </Tooltip>
-          </>
+        {isHtml && shareButton}
+        {isHtml && optionsMenu}
+        {places.publish === 'shown' && (
+          <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
+            <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true); askAgain() }}>
+              {publishLabel}
+            </Button>
+          </Tooltip>
+        )}
+        {places.publish === 'held' && (
+          <Button variant="primary" size="sm" className={clsx(css.publish, css.heldControl)} aria-hidden disabled>{publishLabel}</Button>
         )}
       </div>
       {showFilm && (
@@ -2917,10 +3115,7 @@ function FileView({
                   frame={frame}
                   setFrame={setFrame}
                   loaded={pageLoaded}
-                  devices={liveSite.phone.devices ? devices : undefined}
-                  sessionId={sessionId}
-                  path={path}
-                  t={t}
+                  controls={phoneControls}
                 />
               )}
               {liveSite !== null && liveSite.phone === undefined && (

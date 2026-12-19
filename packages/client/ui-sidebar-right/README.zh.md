@@ -39,7 +39,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-`apply` 注册 `sidebarRight` 语言命名空间，把 `SidebarRightRoot` 注册到框架的 `rightbar` 座位并在其下声明 `sidebar.right.body` 子槽位，同时把一个开关注入 `conversation.navigation.utilities`，order 为 90，位于账户头像的 order 100 之前。注入钩子会为会话作用域的座位收到会话 id 并闭包捕获它，因此面板自己的控件切换的正是该座位所属的会话。
+`apply` 注册 `sidebarRight` 语言命名空间，把 `SidebarRightRoot` 注册到框架的 `rightbar` 座位并在其下声明 `sidebar.right.body` 子槽位，同时把一个开关注入框架的 `shell.corner`，order 为 90，位于账户头像的 order 100 之前。该开关使用左侧栏的三线折叠图标。注入钩子会为会话作用域的座位收到会话 id 并闭包捕获它，因此面板自己的控件切换的正是该座位所属的会话。
 
 几何由框架持有。`SidebarRightRoot` 不声明自己的宽度：它读取 `--avn-frame-rightbar-width`（ui-layout 从其 store 写入的自定义属性），并在 `.visible` 时据此解出展开宽度；因此拖动只是一次纯 CSS 写入，永不使文本记录的样式失效。折叠是唯一的 `.visible` 状态，所以外壳不重新定位也不重新挂载任何东西，面板会继续绘制自己的表面，即使主体尚无占位方。
 

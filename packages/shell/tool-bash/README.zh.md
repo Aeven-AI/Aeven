@@ -51,7 +51,7 @@ kind: "package-reference"
 | `detectOutputExtensions` | PDF、办公、iWork、图片、HTML、音频、视频 | 未声明 `output_files` 的前台命令会检查的文档扩展名（不含点）；为空则关闭该检查 |
 | `detectDocumentExtensions` | PDF、Office、iWork、ePub | 不带点的扩展名；即使命令文本未提到，该检查也会在命令工作的文件夹中关注这些类型；为空时关闭这一部分 |
 | `detectOutputMaxEntries` | `5000` | 该检查在命令前后最多访问的条目数 |
-| `detectAppBuildOutputs` | `dist`、`build` | 相对于应用文件夹的文件夹，构建会把 `index.html` 写入其中；命令在含有 `index.html` 的文件夹中，或在没有该文件但 `ctx.appProjects` 可运行的项目（如 TanStack Start 或 Expo 应用）中工作，并使其中某个构建页面新建或变化时，会把该文件夹自身的 `index.html` 记录为已修改，不保存副本；为空则关闭此检查 |
+| `detectAppBuildOutputs` | `dist`、`build` | 相对于应用文件夹的文件夹，构建会把 `index.html` 写入其中；命令在含有 `index.html` 的文件夹中，或在没有该文件但 `ctx.appProjects` 可运行的项目（如 TanStack Start 或 Expo 应用）中工作，并使其中某个构建页面新建或变化时，会把该文件夹自身的 `index.html` 记录为已修改，不保存副本；这类命令在该文件夹中（隐藏文件夹、`node_modules` 与这些构建文件夹除外）新建或修改的文件会以 `source: true` 记录为应用的源文件，同样不保存副本，因此应用卡片会把它们列入已更改的文件；为空则关闭此检查 |
 | `copyOutputFiles` | `false` | 将生成的每个 `output_files` 文件（含图片）（无论是否在工作区内）复制一份存为附件，只记录在其 `producedFiles` 条目上，供账户的其他设备打开；调用处不展示，模型看到的结果不变。需要 `ctx.attachments`，使用单次调用和单个对话的上限，不能与 `shareOutputFiles` 同时启用 |
 | `escalationSkillScripts` | `[]` | 无需询问即可按请求提升沙箱权限运行的技能脚本：`{ skill, script, finalArgs }`。只有完全符合 `[cd <dir> && ] node <script> <arg> <arg> <final>` 的命令才符合条件：各个记号为普通或双引号字符串（不含 `$`、反引号或反斜杠），脚本解析为来源为 `custom` 或 `bundled` 的技能资源目录中的该文件，且最后一个参数在允许范围内；其他任何权限提升仍会询问。桌面组合列出了简历和演示文稿导出器的 Pages 与 Keynote 转换 |
 | `shareMaxFiles` | `10` | 单次调用最多共享的生成文件数 |
@@ -70,7 +70,7 @@ kind: "package-reference"
 
 对于 HTML 输出，将 `app_entry` 设为最终预览路径，并在 `reference_files` 中列出参考页或源页面。每条路径必须与 `output_files` 中的条目完全一致，且两者不能重叠。只有经验证的新建或修改文件才会在结果中携带 `appEntry`。
 
-未声明 `output_files` 的前台命令，会被视为声明了它新建或修改的每个受关注类型的文件。受关注的位置有两处。会话工作区按广度优先列出，最多 `detectOutputMaxEntries` 个条目，跳过隐藏目录和 `node_modules`，关注命令文本提到的 `detectOutputExtensions` 扩展名。命令工作的文件夹——它的 `workdir`、命令中每个 `cd` 进入的目录，以及命令以受关注扩展名提到的每个路径所在的文件夹（展开 `~`、`$HOME` 和 `$PWD`）——只列出一层，关注这些提到的扩展名以及所有 `detectDocumentExtensions` 扩展名。这些文件夹在工作区之外也计入，但 `shareOutputFiles` 除外，因为其读者不得了解 Host 的其他文件夹；系统临时文件夹和工作区内隐藏文件夹下的文件夹从不关注，而本身位于隐藏文件夹下的工作区（如共享项目的文件夹）照常关注。未提到的非文档类型文件（例如为检查 PDF 而渲染的页面预览）不计入。这覆盖了模型在会话旁的项目文件夹中把 `letter.html` 打印成 `letter.pdf`，或导出脚本在 `deck.html` 旁写出 `deck.pptx`，却没有列出输出的情况：它们进入 `producedFiles`，并像声明的文件一样被存储，因此已创建文件块显示它们，而不是文件工具写出的 HTML。检测保留自动转入后台：通过 `run_in_background` 或因超过 `detachAfterMs` 而交给后台作业的命令同样受到监视，命令退出后，其作业的结果列出它写出的文件，只有路径，不存副本。没有生成受关注文件的命令，结果保持不变。
+未声明 `output_files` 的前台命令，会被视为声明了它新建或修改的每个受关注类型的文件。受关注的位置有两处。会话工作区按广度优先列出，最多 `detectOutputMaxEntries` 个条目，跳过隐藏目录和 `node_modules`，关注命令文本提到的 `detectOutputExtensions` 扩展名。命令工作的文件夹——它的 `workdir`、命令中每个 `cd` 进入的目录，以及命令以受关注扩展名提到的每个路径所在的文件夹（展开 `~`、`$HOME` 和 `$PWD`）——只列出一层，关注这些提到的扩展名以及所有 `detectDocumentExtensions` 扩展名。这些文件夹在工作区之外也计入，但 `shareOutputFiles` 除外，因为其读者不得了解 Host 的其他文件夹；系统临时文件夹和工作区内隐藏文件夹下的文件夹从不关注，而本身位于隐藏文件夹下的工作区（如共享项目的文件夹）照常关注。未提到的非文档类型文件（例如为检查 PDF 而渲染的页面预览）不计入。这覆盖了模型在会话旁的项目文件夹中把 `letter.html` 打印成 `letter.pdf`，或导出脚本在 `deck.html` 旁写出 `deck.pptx`，却没有列出输出的情况：它们进入 `producedFiles`，并像声明的文件一样被存储，因此已创建文件块显示它们，而不是文件工具写出的 HTML。命令直接在其 `workdir` 或所进入的目录中新建或修改的网页，以及该目录不是应用时其中某个 `detectAppBuildOutputs` 文件夹的 `index.html`，在命令既未提到它也未写出文档时，会以 `built: true` 记录，不存副本，因此由自身脚本从 `src/` 构建 `game.html` 的项目仍能指明其页面；读者只用它来选择应用卡片的预览。检测保留自动转入后台：通过 `run_in_background` 或因超过 `detachAfterMs` 而交给后台作业的命令同样受到监视，命令退出后，其作业的结果列出它写出的文件，只有路径，不存副本。没有生成受关注文件的命令，结果保持不变。
 
 ### 后台运行长时间命令
 

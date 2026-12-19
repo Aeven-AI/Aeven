@@ -298,7 +298,8 @@ export function gatesForMode(selected: Mode): Gate[] {
 /**
  * The client-surface and dispatcher gates both static aggregates carry, in the
  * one order they run in: the browser packages' own rules, the app's localized
- * copy, its CSS baseline, and the proxy-aware dispatchers.
+ * copy, its CSS baseline, the proxy-aware dispatchers, and how account data
+ * reaches other devices and open pages.
  * @returns the shared gates, in run order.
  */
 function clientSurfaceGates(): Gate[] {
@@ -311,6 +312,7 @@ function clientSurfaceGates(): Gate[] {
     pnpmScript('client-type-scale', 'verify-client-type-scale', { label: 'client type scale' }),
     pnpmScript('css-baseline', 'verify-css-baseline', { label: 'client CSS baseline' }),
     pnpmScript('no-bare-dispatcher', 'verify-no-bare-dispatcher', { label: 'proxy-aware dispatchers' }),
+    pnpmScript('account-sync', 'verify-account-sync', { label: 'account data sync' }),
   ]
 }
 

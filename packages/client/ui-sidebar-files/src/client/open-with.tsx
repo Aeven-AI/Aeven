@@ -189,6 +189,19 @@ export function revealLabel(t: TranslateNS<'sidebarFiles'>): string {
 /** Page global in which the Host writes each file extension's saved default application. */
 const DEFAULT_APPLICATIONS_GLOBAL = '__AVN_DEFAULT_APPLICATIONS__'
 
+/** Page global in which the Host writes whether it opens paths on a desktop. */
+const OPENS_PATHS_GLOBAL = '__AVN_OPENS_PATHS__'
+
+/**
+ * Whether the Host opens paths on a desktop, as the index page carried it, so the file bar shows its way to open a
+ * file from the first render.
+ * @returns the Host's answer, or undefined for a page that carried none.
+ */
+export function carriedOpensPaths(): boolean | undefined {
+  const carried: unknown = (globalThis as Record<string, unknown>)[OPENS_PATHS_GLOBAL]
+  return typeof carried === 'boolean' ? carried : undefined
+}
+
 /** Default application per extension: the Host's saved set as the page carried it, then every later listing. */
 let savedDefaults: Map<string, SessionWorkspacePathApplication> | undefined
 

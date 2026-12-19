@@ -1,7 +1,7 @@
 /**
  * The browser side of saved recordings: saves a finished recording through the speech Remote
  * (audio first, in chunks, then the transcript), and lists, reads, renames, and deletes them. Panes
- * subscribe to learn when the list changed through this library.
+ * subscribe to learn when the list changed, through this library or on another device.
  */
 import type {
   RecordingAudioAppend, RecordingAudioChunk, RecordingAudioRead, RecordingId, RecordingRef, RecordingRename, RecordingSave,
@@ -38,15 +38,15 @@ function value<T>(result: RemoteResult<T>): T {
 /** Saved recordings for the signed-in account. */
 export class RecordingLibrary {
   private readonly listeners = new Set<() => void>()
-  /** Bumped after every change made through this library. */
+  /** Bumped after every change. */
   version = 0
 
   /** @param calls - the speech Remote calls. */
   constructor(private readonly calls: RecordingCalls) {}
 
   /**
-   * Observe changes made through this library.
-   * @param listener - called after every change made through this library.
+   * Observe changes of the recordings.
+   * @param listener - called after every change.
    * @returns disposer removing the listener.
    */
   subscribe = (listener: () => void): (() => void) => {
@@ -136,7 +136,8 @@ export class RecordingLibrary {
     this.changed()
   }
 
-  private changed(): void {
+  /** Tell subscribers that the account's recordings changed, through this library or outside it. */
+  changed(): void {
     this.version += 1
     for (const listener of this.listeners) listener()
   }

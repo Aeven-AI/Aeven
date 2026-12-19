@@ -115,6 +115,12 @@ export function apply(ctx: ClientContext): void {
           links.open({ sessionId, path: page.path, ...page.attachmentId === undefined ? {} : { attachmentId: page.attachmentId } })
           return true
         },
+        // An app's code opens through the address as its page does, so a reload opens the code again.
+        sourceApp: (page: ProducedFile) => {
+          const links = ctx.get('artifactLinks')
+          if (links === undefined) void ctx.sidebarFiles.source(sessionId, page.path)
+          else links.open({ sessionId, path: page.path, view: 'source' })
+        },
         fileUrl: (path: string, download?: boolean) => ctx.sidebarFiles.fileUrl(sessionId, path, download),
         attachmentUrl: (attachmentId: string, download?: boolean) => attachmentUrl(sessionId, attachmentId, download),
         isLoopback: ctx.remote.$host.isLoopback,

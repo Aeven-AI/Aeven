@@ -30,7 +30,7 @@ import { SessionMediaReferences } from './media-references.ts'
 import { registerFileReadRoute, registerFileUploadRoutes, registerImageReadRoute } from './file-uploads.ts'
 import { credentialRef } from '@aeven/credentials'
 import type {} from '@aeven/credentials'
-import { ApiSessionList } from './list.ts'
+import { ApiSessionList, reachOf } from './list.ts'
 import { buildModelCatalog, withDesktopModels } from './catalog.ts'
 import {
   buildImageModelCatalog, buildVideoModelCatalog, type ImageModelCatalog, type VideoModelCatalog,
@@ -269,12 +269,21 @@ export class SessionController extends TypertRemoteService {
         this.catalogPending.delete(owner)
         const sent = this.catalogSent.get(owner) ?? new Map<SessionId, string>()
         this.catalogSent.set(owner, sent)
+        const listed = new Set<SessionId>()
         for (const summary of this.listState.sharedFor(owner)) {
+          listed.add(summary.sessionId)
           if (ctx.sessions.get(summary.sessionId) !== undefined) continue
           const serialized = JSON.stringify(summary)
           if (sent.get(summary.sessionId) === serialized) continue
           sent.set(summary.sessionId, serialized)
           ctx.emit('api-session/added', summary, owner)
+        }
+        // A Session another device erased before this one stored it has no log here whose erasure would announce it.
+        const handoff = ctx.get('sessionHandoff')
+        for (const sessionId of sent.keys()) {
+          if (listed.has(sessionId) || ctx.sessions.get(sessionId) !== undefined || handoff?.isErased(owner, sessionId) !== true) continue
+          sent.delete(sessionId)
+          ctx.emit('api-session/removed', sessionId, { owner })
         }
       }))
     })
@@ -380,10 +389,10 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
       void updating.finally(() => { this.promotions.delete(updating) })
     })
     ctx.on('session/disposed', (session) => {
-      if (!this.releasing.has(session.id)) ctx.emit('api-session/removed', session.id)
+      if (!this.releasing.has(session.id)) ctx.emit('api-session/removed', session.id, reachOf(session.header))
     })
     // An erase here or on another device of the account takes the Session out of every list.
-    ctx.on('session-persistence/erased', (header) => { ctx.emit('api-session/removed', header.id) })
+    ctx.on('session-persistence/erased', (header) => { ctx.emit('api-session/removed', header.id, reachOf(header)) })
     ctx.on('workspace/trash-expired', (sessionIds) => { void this.commands.eraseExpired(sessionIds) })
     // A member taken out of a shared project gets no `api-session/removed`, whose audience it no longer is, and one let
     // in gets no `api-session/added` for chats that were there before; each reads its list again instead.

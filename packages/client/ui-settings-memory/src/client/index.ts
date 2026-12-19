@@ -23,6 +23,9 @@ declare module '@aeven/client-ui-slots' {
 /** Dictionary namespace owned by this plugin. */
 export const NS = 'settings.memory'
 
+/** Changes of a device that catches up arrive table by table; the page reads once after the last of them. */
+const SETTLE_MS = 400
+
 /** Services required by the Settings registration and the generated Remote face. */
 export const inject = ['slots', 'locale', 'remote', 'remote.memoryManager', 'sessions']
 
@@ -47,7 +50,24 @@ export function apply(ctx: ClientContext): void {
 
   const t = ctx.locale.bind(NS)
   const remote = ctx.remote.memoryManager
+  const listeners = { memory: new Set<() => void>(), facts: new Set<() => void>() }
+  const pending = new Map<keyof typeof listeners, ReturnType<typeof setTimeout>>()
+  const changed = (kind: keyof typeof listeners): void => {
+    if (listeners[kind].size === 0) return
+    clearTimeout(pending.get(kind))
+    pending.set(kind, setTimeout(() => {
+      pending.delete(kind)
+      for (const listener of listeners[kind]) listener()
+    }, SETTLE_MS))
+  }
+  ctx.remote.$on('sync/changed', (_owner, kind) => { if (kind === 'memory' || kind === 'facts') changed(kind) })
+  ctx.on('connection/reset', () => { changed('memory'); changed('facts') })
+  ctx.effect(() => () => { for (const timer of pending.values()) clearTimeout(timer) }, 'ui-settings-memory: pending reads')
   const operations: MemorySectionInjected = {
+    onChange: (kind, listener) => {
+      listeners[kind].add(listener)
+      return () => { listeners[kind].delete(listener) }
+    },
     memories: request => value(remote.memories(request)),
     editMemory: (id, summary) => value(remote.editMemory(id, summary)),
     forgetMemory: id => value(remote.forgetMemory(id)),

@@ -642,6 +642,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const created = new MemorySyncMirror(owner, dbFile, sync, config.embedding.model, config.sync, warn, (table) => {
       // Another device's person memories may differ from the listing profile reads serve.
       if (table === 'traces') memory.personFactsChanged(owner)
+      ctx.emit('sync/changed', owner, 'memory')
     })
     mirrors.set(owner, created)
     try {

@@ -9,11 +9,15 @@
  *
  * @module @aeven/memory-invariants
  */
+import { readdir, rm } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { InvariantStore } from './invariants.ts'
-import type { MemoryInvariants } from './types.ts'
+import { InvariantStore, invariantsPath } from './invariants.ts'
+import type {} from '@aeven/host-account-data'
+import { AccountRecords } from '@aeven/sync'
+import { brandString } from '@aeven/brand'
+import type { Invariant, InvariantId, MemoryInvariants } from './types.ts'
 
 export type * from './types.ts'
 
@@ -26,7 +30,7 @@ declare module '@deepseek-ai/cordis' {
 
 export const name = 'memory-invariants'
 
-/** Reads the owner's document from disk and holds no service of its own. */
+/** Reads the owner's document from disk; `ctx.sync` is optional and, where it runs, keeps it the same on every device. */
 export const inject: string[] = []
 
 /** Provider configuration. */
@@ -55,7 +59,27 @@ export const Config: z<Config> = z.object({
  */
 export function apply(ctx: Context, config: Config): void {
   if (!isAbsolute(config.root)) throw new Error(`memory-invariants root must be absolute: ${config.root}`)
-  const store = new InvariantStore(config.root, config.maxChars)
+  const store: InvariantStore = new InvariantStore(config.root, config.maxChars, (owner, ids) => {
+    for (const id of ids) records.changed(owner, id)
+  })
+  // Every device of an account renders the same statements, so a fact confirmed on one reaches the requests of all.
+  const records = new AccountRecords<Invariant>(ctx, {
+    document: 'memory/facts',
+    kind: 'facts',
+    local: owner => new Map(store.read(owner).entries.map(entry => [entry.id, entry])),
+    apply: (owner, id, entry) => { store.apply(owner, brandString<InvariantId>(id), entry) },
+  })
+  // Each account's statements are part of its data export, and go when a purged account is erased.
+  ctx.inject(['accountData'], (scoped) => {
+    scoped.effect(() => scoped.accountData.register({
+      name: 'standing facts',
+      owners: async () => (await readdir(config.root).catch(() => [] as string[]))
+        .filter(file => file.endsWith('.json'))
+        .map(file => decodeURIComponent(file.slice(0, -'.json'.length))),
+      export: async (owner, out) => { await out.file('standing-facts.json', invariantsPath(config.root, owner)) },
+      erase: async (owner) => { await rm(invariantsPath(config.root, owner), { force: true }) },
+    }), 'memory-invariants: account data')
+  })
   ctx.effect(() => ctx.provide('memoryInvariants', store), 'memory-invariants.service')
   ctx.logger(name).info('invariants ready (root=%s, maxChars=%d)', config.root, config.maxChars)
 }

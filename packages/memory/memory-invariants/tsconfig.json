@@ -9,6 +9,12 @@
   ],
   "references": [
     {
+      "path": "../../host/account-data"
+    },
+    {
+      "path": "../../sync/sync"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

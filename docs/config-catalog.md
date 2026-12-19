@@ -2194,6 +2194,11 @@ export interface Config {
   readonly devServers: boolean
   /** How long a dev server may take to print the address it answers at, in milliseconds. */
   readonly devServerStartTimeoutMs: number
+  /**
+   * How long installing a phone app's packages may take, in milliseconds, when it opens on a device and its folder
+   * holds none, such as an app made on another device.
+   */
+  readonly installTimeoutMs: number
   /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
   readonly devServerIdleMs: number
   /** How long a stopped dev server or build has between SIGTERM and SIGKILL, in milliseconds. */
@@ -2355,6 +2360,11 @@ export interface Config {
    * anyone opening the page; 0 scans only when the page asks.
    */
   readonly backgroundScanMs: number
+  /**
+   * How long another device's changes to one conversation, or to the files it holds, must pause before this Host reads
+   * them for the list, in milliseconds. A turn running elsewhere arrives in many parts; the list follows its end.
+   */
+  readonly followDelayMs: number
   /** File the derived lists and each account's last complete answer are kept in across restarts; absent, they are kept in memory only. */
   readonly cacheFile?: string
   /** Characters of a page's opening searched for its `<title>`, which names its card. */
@@ -6515,6 +6525,11 @@ export interface Config {
    * empty turns the check off). A foreground command that declares no `output_files` and works in a folder holding
    * an `index.html` is checked for them: when one is new or changed afterwards, the folder's own `index.html` is
    * recorded as changed, without a stored copy, so a command that edits an app's sources and builds it names the app.
+   * The files the command creates or changes in that folder, outside hidden folders, `node_modules`, and these build
+   * folders, are recorded as the app's sources, also without stored copies.
+   * A web page the command creates or changes directly in a folder it works in, or as the `index.html` of a build
+   * output there, is recorded with `built: true` when the command neither names it nor writes a document, so an app
+   * whose own script builds its page elsewhere than in its sources still names that page.
    */
   detectAppBuildOutputs?: string[]
 }

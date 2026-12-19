@@ -441,7 +441,8 @@
         # on one of them moves here and runs on this device.
         publishedRoutes: [claude-code, copilot-oauth]
 
-    # Account-level settings (theme, language, default models) on every device of the account.
+    # The settings an owner declares with `reach: 'account'`, such as the file-sync ignore patterns, on every device of
+    # the account. Appearance, language and default models stay on each device.
     - id: settings-sync
       name: '@aeven/settings-sync'
 

@@ -203,6 +203,15 @@ declare module '@deepseek-ai/cordis' {
      */
     'sync/devices'(owner: string): void
     /**
+     * Something the account keeps the same on its devices was stored on this Host, written here or by another device;
+     * an open page showing it reads it again. Every Consumer that synchronizes what a page shows emits this after
+     * storing it, unless an event of its own already tells the page. Delivered to that account's pages only.
+     * @mode emit
+     * @param owner - the account whose data changed.
+     * @param kind - what changed, as its Consumer names it: `personalization`, `memory`, `facts`, `recordings`, `feedback`.
+     */
+    'sync/changed'(owner: string, kind: string): void
+    /**
      * The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and
      * the marks that this device is present or runs a turn; the machine does not wait for them.
      * @mode emit
@@ -614,5 +623,7 @@ export abstract class Sync extends Service {
 
 export default Sync
 
+export { AccountRecords } from './records.ts'
+export type { AccountRecordsOptions } from './records.ts'
 export { LeaseHolder } from './lease.ts'
 export type { LeaseHolderOptions, LeaseHolderTiming } from './lease.ts'

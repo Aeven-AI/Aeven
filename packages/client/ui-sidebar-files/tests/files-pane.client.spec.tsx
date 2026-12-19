@@ -108,10 +108,9 @@ function mount(props: Partial<FilesPaneProps> = {}, history?: readonly unknown[]
   return { setTab, openInNewTab, reads, redraw }
 }
 
-/** Show the docked tree from the open file's options menu. */
-async function openTree(): Promise<void> {
-  fireEvent.click(await screen.findByRole('button', { name: 'More options' }))
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Show file tree' }))
+/** Switch a page, which opens running, to its source, where the tree docks beside it. */
+async function showSource(): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name: 'Show the source' }))
 }
 
 /** The labels of the open file's bar, in order. */
@@ -330,7 +329,6 @@ describe('the grant a preview site\'s frame asks for', () => {
     let answer: (response: Response) => void = () => {}
     Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => new Promise<Response>((resolve) => { answer = resolve }) } })
     const { redraw } = mount({ sessionId: PUBLISHED_SESSION })
-    fireEvent.click(await screen.findByRole('button', { name: 'Show the rendered page' }))
     const frame = await waitFor(() => {
       const found = document.querySelector<HTMLIFrameElement>('iframe[src="https://calm-otter-sings.aeven.test/index.html"]')
       if (found === null) throw new Error('no site frame yet')
@@ -348,23 +346,81 @@ describe('the grant a preview site\'s frame asks for', () => {
   })
 })
 
+describe('the places of the file bar\'s controls', () => {
+  /** The bar's children by what each is: its label, or `(empty)` for a place kept for a control the file does not have. */
+  const places = (): string[] => barLabels().map((label, index) => {
+    const child = document.querySelector('[data-file-view] > div')?.children[index]
+    return child?.getAttribute('aria-hidden') === 'true' ? '(empty)' : label || (child?.querySelector('span > span:not([aria-hidden])')?.textContent ?? '')
+  })
+  /** Answer the site requests with a status once told to. */
+  function heldAnswer(): (response: Response) => void {
+    let answer: (response: Response) => void = () => {}
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => new Promise<Response>((resolve) => { answer = resolve }) } })
+    return (response) => { answer(response) }
+  }
+  const noSite = (): Response => new Response('{}', { status: 404, headers: { 'Content-Type': 'application/json' } })
+
+  it('stay put when the Host answers that it serves no site for the page, and start without Publish next time', async () => {
+    Object.assign(globalThis, { __AVN_OPENS_PATHS__: false })
+    onTestFinished(() => { delete (globalThis as { __AVN_OPENS_PATHS__?: unknown }).__AVN_OPENS_PATHS__ })
+    const answer = heldAnswer()
+    const sessionId = 'session-no-site'
+    mount({ sessionId })
+    const options = await screen.findByRole('button', { name: 'More options' })
+    expect(places()).toEqual(['Reload page', 'Show the source', 'Open in browser', 'More options', 'Publish'])
+    answer(noSite())
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull() })
+    expect(places()).toEqual(['Reload page', 'Show the source', 'Open in browser', 'More options', '(empty)'])
+    // The very same button, so a press that began before the answer still lands.
+    expect(screen.getByRole('button', { name: 'More options' })).toBe(options)
+    await waitFor(() => { expect(document.querySelector('[data-file-view="page"]')).not.toBeNull() })
+    cleanup()
+
+    siteHost()
+    mount({ sessionId })
+    expect(await screen.findByRole('button', { name: 'More options' })).toBeTruthy()
+    expect(places()).toEqual(['Reload page', 'Show the source', 'Open in browser', 'More options'])
+  })
+
+  it('stay put when the view switches between the page and its source', async () => {
+    siteHost(sitePage(false))
+    mount()
+    await screen.findByRole('button', { name: 'Publish' })
+    const before = places().length
+    await showSource()
+    expect(await screen.findByRole('button', { name: 'Show the rendered page' })).toBeTruthy()
+    expect(places()).toHaveLength(before)
+  })
+
+  it('keep the width of the Publish button when the site is published, as both words lie in it', async () => {
+    siteHost(sitePage(true))
+    mount()
+    const button = await screen.findByRole('button', { name: 'Published' })
+    expect([...button.querySelectorAll('span > span')].map(word => word.textContent)).toEqual(['Publish', 'Published'])
+  })
+})
+
 describe('an HTML file in the Files pane', () => {
   it('shows its path from the site folder in a pill, the homepage as /, with reload, the view toggle, the options and Share beside it', async () => {
     // Share shows where the message share plugin offers public links.
-    setShareLinks({ FileShareDialog: () => null, fileLinks: async () => ({ ok: true, value: { links: [] } }) })
+    setShareLinks({
+      FileShareDialog: () => null, fileLinks: async () => ({ ok: true, value: { links: [] } }),
+      prepare: async () => {}, registerPictures: () => () => {},
+    })
     onTestFinished(() => { setShareLinks(undefined) })
     mount()
     expect(await screen.findByLabelText('Page path')).toHaveProperty('value', '/')
-    expect(barLabels().slice(0, 4)).toEqual(['Reload page', 'Show the rendered page', 'More options', 'Share'])
+    expect(barLabels().slice(0, 5)).toEqual(['Reload page', 'Show the source', 'Open in browser', 'Share', 'More options'])
   })
 
-  it('offers Close file, Download file, Earlier versions and Show file tree, in that order, under the options button', async () => {
+  it('offers Close file, Hide file tree, Download file and Earlier versions, in that order, under the options button of a source', async () => {
     mount()
+    await showSource()
     fireEvent.click(await screen.findByRole('button', { name: 'More options' }))
     expect((await screen.findAllByRole('menuitem')).map(item => item.textContent))
-      .toEqual(['Close file', 'Download file', 'Earlier versions', 'Show file tree'])
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Show file tree' }))
-    await waitFor(() => { expect(document.querySelector('[data-docked]')).not.toBeNull() })
+      .toEqual(['Close file', 'Hide file tree', 'Download file', 'Earlier versions'])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Hide file tree' }))
+    await waitFor(() => { expect(document.querySelector('[data-docked]')).toBeNull() })
   })
 
   it('opens another page of the site from a typed path, and leaves the pane alone for a page that does not exist', async () => {
@@ -377,12 +433,13 @@ describe('an HTML file in the Files pane', () => {
     fireEvent.change(pill, { target: { value: '/about.html' } })
     fireEvent.submit(pill.closest('form') as HTMLFormElement)
     await waitFor(() => { expect(screen.getByLabelText('Page path')).toHaveProperty('value', '/about.html') })
-    expect(setTab).toHaveBeenLastCalledWith({ title: 'about.html' })
+    // The site stays the one running, so the tab keeps its name.
+    expect(setTab).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Site' }))
   })
 
   it('docks the tree on the file\'s left, opened on the file\'s folder', async () => {
     mount()
-    await openTree()
+    await showSource()
     const split = document.querySelector('[data-docked]') as HTMLElement
     await waitFor(() => { expect(split.querySelector('[data-path="site/index.html"]')).not.toBeNull() })
     // The tree comes first in the split, so it sits on the file's left.
@@ -394,7 +451,7 @@ describe('an HTML file in the Files pane', () => {
 
   it('hides the tree and its toggle while the page shows, and brings them back with the source', async () => {
     mount()
-    await openTree()
+    await showSource()
     expect(document.querySelector('[data-docked]')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Show the rendered page' }))
     await waitFor(() => { expect(document.querySelector('[data-docked]')).toBeNull() })
@@ -407,7 +464,7 @@ describe('an HTML file in the Files pane', () => {
 
   it('offers Open in new tab below Open with for a file, and hands the file to a new tab', async () => {
     const { openInNewTab } = mount()
-    await openTree()
+    await showSource()
     const row = await waitFor(() => {
       const found = document.querySelector('[data-path="site/about.html"]')
       expect(found).not.toBeNull()
@@ -423,7 +480,7 @@ describe('an HTML file in the Files pane', () => {
 
   it('docks a tree of the app\'s own folder for a page outside the workspace, with the page in it', async () => {
     mount({ requestedFile: { path: '/apps/vase/index.html' } })
-    await openTree()
+    await showSource()
     const split = document.querySelector('[data-docked]') as HTMLElement
     await waitFor(() => { expect(split.querySelector('[data-path="/apps/vase/index.html"]')).not.toBeNull() })
     expect(split.querySelector('[data-path="site"]')).toBeNull()

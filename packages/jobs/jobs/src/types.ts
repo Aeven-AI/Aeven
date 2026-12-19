@@ -41,6 +41,8 @@ export interface JobProducedFile {
   readonly path: string
   /** Whether the job created the file rather than changing it. */
   readonly created: boolean
+  /** True for a web page the job's command wrote without naming it, which may be the page of an app it built. */
+  readonly built?: true
 }
 
 /** One incremental read from a {@link JobOutputSource}. */

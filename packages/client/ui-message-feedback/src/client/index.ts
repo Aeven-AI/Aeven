@@ -56,11 +56,14 @@ export function apply(ctx: ClientContext): void {
 
   // A reconnect can only invalidate what was already read; a cold Session
   // stays cold until something asks for it.
-  ctx.on('connection/reset', () => {
+  const resync = (): void => {
     for (const controller of controllers.values()) {
       if (controller.getSnapshot().status !== 'cold') void controller.resync()
     }
-  })
+  }
+  ctx.on('connection/reset', resync)
+  // A rating given on another device, or on another page of this one.
+  ctx.remote.$on('sync/changed', (_owner, kind) => { if (kind === 'feedback') resync() })
 
   ctx.slots.inject('conversation.chat.assistant-actions', () => {
     const dispose = ctx.slots.register({

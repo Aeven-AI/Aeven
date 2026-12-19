@@ -624,6 +624,26 @@ Source: [`packages/sync/file-sync/src/index.ts`](../../packages/sync/file-sync/s
 
 ### `sync/*` events
 
+<a id="syncchanged--emit"></a>
+
+#### `sync/changed` — emit
+
+Something the account keeps the same on its devices was stored on this Host, written here or by another device; an open page showing it reads it again. Every Consumer that synchronizes what a page shows emits this after storing it, unless an event of its own already tells the page. Delivered to that account's pages only.
+
+```ts cordis-catalog
+/**
+ * Something the account keeps the same on its devices was stored on this Host, written here or by another device;
+ * an open page showing it reads it again. Every Consumer that synchronizes what a page shows emits this after
+ * storing it, unless an event of its own already tells the page. Delivered to that account's pages only.
+ * @mode emit
+ * @param owner - the account whose data changed.
+ * @param kind - what changed, as its Consumer names it: `personalization`, `memory`, `facts`, `recordings`, `feedback`.
+ */
+'sync/changed'(owner: string, kind: string): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
 <a id="syncdevices--emit"></a>
 
 #### `sync/devices` — emit

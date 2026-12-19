@@ -1533,8 +1533,10 @@ A Session left the live Host registry.
  * A Session left the live Host registry.
  * @mode emit
  * @param sessionId - removed Session identity.
+ * @param reach - the account and shared project the Session belonged to, since nothing on this Host names them
+ * once it is gone.
  */
-'api-session/removed'(sessionId: SessionId): void
+'api-session/removed'(sessionId: SessionId, reach: SessionReach): void
 ```
 
 Types: [SessionId](core.zh.md)

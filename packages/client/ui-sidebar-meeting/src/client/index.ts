@@ -92,6 +92,8 @@ export function apply(ctx: ClientContext): void {
       recordingRename: async request => await speech.recordingRename(request),
       recordingDelete: async request => await speech.recordingDelete(request),
     })
+    scoped.remote.$on('sync/changed', (_owner, kind) => { if (kind === 'recordings') library.changed() })
+    scoped.on('connection/reset', () => { library.changed() })
     // A finished recording reaches here only with transcribed speech (see MeetingRecorder.stop).
     const persist = async (recording: RecorderSnapshot, audio: Blob | undefined): Promise<RecordingId> => {
       const startedAt = recording.startedAt ?? Date.now()

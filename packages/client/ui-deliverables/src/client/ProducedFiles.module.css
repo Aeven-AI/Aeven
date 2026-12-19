@@ -84,17 +84,31 @@
 }
 
 /* A Turn that made a site or app: the file tables' card and floating header, its
-   title pill holding the app's name; below it two black 30px pills side by side.
-   Details opens the Turn's file rows above the pills, without their own headers. */
+   title pill holding the app's name; below it the Preview and Details glass circles.
+   Details opens the Turn's file rows above the circles, without their own headers. */
 
 .appHeading {
   min-width: 0;
   flex-shrink: 1;
 }
 
-/* The app's name starts with a capital: ::first-letter needs a block, and two classes outrank the later `.heading > .title`. */
+/* The app's name starts with a capital: ::first-letter needs a block, and two classes outrank the later `.heading > .title`.
+   It reads at the code, table and message blocks' title size. */
 .heading.appHeading > .title {
   display: block;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+/* The name opens the app's preview, as the Preview circle does, so it is a button drawn as the text it was. */
+.heading.appHeading > button.title {
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
 .heading.appHeading > .title::first-letter {
@@ -106,41 +120,79 @@
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-  /* 16px below the pills, not the file tables' 30px: the pills end the card. */
+  /* 16px below the circles, not the file tables' 30px: the circles end the card. */
   padding: 0 16px 16px;
 }
 
-/* The pills share the row equally up to 100px each, and fill the row equally with no cap on a small screen;
-   past the cap, they stay at the start and the extra width is left after them. */
+/* Preview and Source code sit at the row's start, Show in Finder at its end. */
 .appActions {
   display: flex;
   justify-content: flex-start;
   gap: 8px;
 }
 
-/* Both pills black with white text; in dark mode a grey a step above the card, with white text. */
-.appButton {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 100px;
+/* A 30px macOS Liquid Glass disc, as the composer's attach and send circles wear: a translucent fill shading from a
+   faint grey top to a lighter centre, lit by a bright inner rim, closed by a hairline and lifted by a soft shadow.
+   The app card's Changed files button in its header wears the same disc, pinned or not. */
+.appButton,
+.header .iconButton.glassAction,
+.header[data-scroll] .iconButton.glassAction {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
   height: 30px;
-  border: 0;
+  padding: 0;
+  border: none;
   border-radius: 15px;
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
-}
-
-.appButton:hover:not(:disabled) {
-  background: var(--dsw-alias-button-primary-hover);
-}
-
-:global(body[data-ds-dark-theme]) .appButton {
-  background: var(--dsw-alias-button-floating-fill);
+  background:
+    radial-gradient(ellipse 70% 70% at 50% 58%, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.028) 0%, rgba(0, 0, 0, 0.012) 100%),
+    rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  backdrop-filter: blur(12px) saturate(180%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 0.5px 0.5px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.04);
   color: var(--dsw-alias-label-primary);
+  cursor: pointer;
 }
 
-:global(body[data-ds-dark-theme]) .appButton:hover:not(:disabled) {
-  background: var(--dsw-alias-button-floating-hover);
+:global(body[data-ds-dark-theme]) .appButton,
+:global(body[data-ds-dark-theme]) .header .iconButton.glassAction {
+  background:
+    radial-gradient(70% 70% at 50% 58%, rgb(255 255 255 / 2%) 0%, #fff0 100%),
+    linear-gradient(#ffffff1a 0%, #ffffff0d 100%),
+    rgb(0 0 0 / 5%);
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 18%),
+    inset 0 -1px 0 0 rgb(255 255 255 / 18%),
+    0 0 0 0 #ffffff1a,
+    0 2px 6px #0000004d;
+}
+
+.appEnd {
+  margin-left: auto;
+}
+
+.appButton > svg,
+.header .iconButton.glassAction > svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* At the header's right end, 16px in from the card's edge as Preview is from its left. */
+.header .iconButton.glassAction,
+.header[data-scroll] .iconButton.glassAction {
+  margin: 0 8px 0 auto;
+}
+
+.header .iconButton.glassAction,
+.header .iconButton.glassAction:hover {
+  color: var(--dsw-alias-label-primary);
 }
 
 /* One column for the edited and the created files' rows, so the two lists meet
@@ -553,10 +605,6 @@
 @media (max-width: 640px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .appButton {
-    max-width: none;
   }
 }
 

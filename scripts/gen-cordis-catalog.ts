@@ -275,6 +275,8 @@ export const EVENT_SCOPE_PAGE: Record<string, string> = {
   'webserver': 'web-server.md',
   'workflow': 'workflow.md',
   'workspace-files': 'workspace.md',
+  'app-preview': 'workspace.md',
+  'artifact-previews': 'workspace.md',
   'artifacts': 'workspace.md',
 }
 
@@ -1059,7 +1061,9 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   RecordingRename: 'package-owned type is documented in packages/speech/api-speech-to-text/src/types.ts',
   DiarizationState: 'package-owned type is documented in packages/speech/speaker-diarization/src/types.ts',
   SpeakerSegment: 'package-owned type is documented in packages/speech/speaker-diarization/src/types.ts',
+  PublishedSitesReach: 'package-owned type is documented in packages/host/app-preview/src/types.ts',
   RecordingId: 'package-owned type is documented in packages/speech/recordings/src/types.ts',
+  SessionReach: 'package-owned type is documented in packages/api/session-controller/src/types.ts',
   RecordingSummary: 'package-owned type is documented in packages/speech/recordings/src/types.ts',
   SavedRecording: 'package-owned type is documented in packages/speech/recordings/src/types.ts',
   MessageSharePreview: 'package-owned type is documented in packages/host/message-share/src/types.ts',

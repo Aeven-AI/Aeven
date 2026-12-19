@@ -18,7 +18,7 @@ import css from './ShareAction.module.css'
  * @returns the share button, with the share dialog or the link manager open above the page.
  */
 export function ShareAction({
-  messageId, share, preview, drawn, existing, list, remove, removeAll, useIncludePrompt, t,
+  messageId, share, preview, drawn, known, existing, list, thumbnails, remove, useIncludePrompt, t,
 }: MessageShareActionProps) {
   const includePrompt = useIncludePrompt(value => value)
   const [dialog, setDialog] = useState<'share' | 'manage' | null>(null)
@@ -26,6 +26,7 @@ export function ShareAction({
   const shareMessage = useCallback(async () => await share(messageId), [messageId, share])
   const sharePreview = useCallback(async () => await preview(messageId), [messageId, preview])
   const shareDrawn = useCallback(() => drawn(messageId), [drawn, messageId])
+  const shareKnown = useCallback(() => known(messageId), [known, messageId])
   const shareExisting = useCallback(async () => await existing(messageId), [existing, messageId])
 
   return (
@@ -46,6 +47,7 @@ export function ShareAction({
         preview={sharePreview}
         drawn={shareDrawn}
         share={shareMessage}
+        known={shareKnown}
         existing={shareExisting}
         remove={remove}
         title={t('dialog.title')}
@@ -55,7 +57,9 @@ export function ShareAction({
         onManage={() => { setDialog('manage') }}
         t={t}
       />
-      <ManageLinksDialog open={dialog === 'manage'} list={list} remove={remove} removeAll={removeAll} onClose={close} t={t} />
+      <ManageLinksDialog
+        open={dialog === 'manage'} list={list} thumbnails={thumbnails} remove={remove} onClose={close} t={t}
+      />
     </>
   )
 }

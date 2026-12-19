@@ -7,13 +7,14 @@
 import { useEffect } from 'react'
 import { IconLucideMaximize2, IconLucideMinimize2, Tooltip } from '@aeven/client-ui-primitives'
 import type { FullscreenButtonComponentProps } from './contract/slots.ts'
-import { useFullscreen } from './fullscreen.ts'
+import { useFullscreen, useLauncher } from './fullscreen.ts'
 import css from './FullscreenButton.module.css'
 
 /** The corner's full screen toggle (see module doc). */
 export function FullscreenButton({ useSessions, rightbarCollapsed, fullscreen, t }: FullscreenButtonComponentProps) {
   const sessionId = useSessions(s => s.current)
   const active = useFullscreen(fullscreen, sessionId)
+  const launcher = useLauncher(fullscreen, sessionId)
   useEffect(() => {
     if (rightbarCollapsed && active) fullscreen.set(null)
   }, [active, fullscreen, rightbarCollapsed])
@@ -24,6 +25,7 @@ export function FullscreenButton({ useSessions, rightbarCollapsed, fullscreen, t
       <button
         type="button"
         className={css.toggle}
+        data-launcher={launcher || undefined}
         data-hidden={rightbarCollapsed || undefined}
         aria-hidden={rightbarCollapsed || undefined}
         tabIndex={rightbarCollapsed ? -1 : undefined}

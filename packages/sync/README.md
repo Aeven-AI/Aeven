@@ -48,11 +48,17 @@ Account sync keeps an account's data the same on every device signed in to it. E
 | Memory | SQLite triggers record every write to the replicated MemOS tables; rows travel in shard documents (`memory/<table>/<id prefix>`), are upserted on the other devices, and a delete wins over a concurrent edit. Vectors travel tagged with their embedding model and are applied only on a device that runs the same model. |
 | Conversations | The device writing a session publishes its events as compressed stream batches and lists it in the `sessions/index` document; other devices import them through session persistence with their original `seq`. That device holds the session's runner lease, and a device without it forwards prompts, approvals, and cancels to the holder, which applies them as input of its own; on one local network the batches travel between the two directly as well. A conversation whose latest turn ran on an always-on device, such as Aeven Cloud, stays there: another device forwards a new turn's input instead of taking the conversation, and runs it only when that device does not pick it up within the input grace. Sessions created within the backfill window before a device first publishes are included. |
 | Preferences | Each account's personalization lives in the `personalization` document, merged per field. |
+| Standing facts | The statements the user confirmed as always true are entries of the `memory/facts` document; the entry written last wins. |
+| Skills | Imported skills are entries of `skills/library`, and the account's switches for skills of any source are entries of `skills/preferences`. |
+| Published apps | Each app folder's name, address and published state is an entry of `app-preview/sites`, in the account's scope or the shared project's, so a publish shows on the other devices without waiting for files. |
+| Message feedback and recordings | Ratings are entries of `feedback`, and recording transcripts are entries of `recordings`; recording audio travels in the Aeven folder. |
 | Device names | The `devices` document maps each device id to the name it gave itself. |
 | Workspace files | A folder workspace's files travel peer to peer through Syncthing on the desktop app, outside the relay; the `file-sync/peers` and `file-sync/folders` documents carry each device's transport id and each workspace's folder id, size, and location hint. A repository workspace travels through Git instead: `workspace-git/repository-holders` carries its remote without credentials, branch, location hint, size, and holders, and `workspace-git/env/<workspace id>` its ignored environment files. |
 | The Aeven folder | The files Aeven makes for the user (`~/Documents/Aeven` on the desktop app) travel through Syncthing as one folder per account, to every desktop, the encrypted file cloud copy, and, while it holds the account key, Aeven Cloud, which serves them to Aeven Web; `aeven-folder/paths` carries each device's folder path so a path one device wrote opens on another. |
 
-Credentials, provider keys, connector tokens, device settings, caches, indexes, and logs stay on the device.
+Credentials, provider keys, connector tokens, device settings, caches, indexes, and logs stay on the device. [`scripts/account-stores.ts`](../../scripts/account-stores.ts) states for every store of account data how it reaches the account's other devices and its open pages, and `verify-account-sync` fails for a store it does not describe.
+
+A page that is already open shows another device's change without a reload: the package that stores the change emits `sync/changed` with the account and a kind, such as `facts` or `recordings`, or an event of its own, and the page reads that data again.
 
 <a id="devices-and-keys"></a>
 ## Devices and keys

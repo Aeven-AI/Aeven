@@ -15,7 +15,7 @@ import {
 } from '@aeven/client-ui-primitives'
 import type {} from '@aeven/client-ui-conversation/client'
 import type { Artifact, ArtifactCursor, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
-import type { ShareLinks } from '@aeven/client-ui-message-share/client'
+import type { MessageShareFileRequest, ShareLinks } from '@aeven/client-ui-message-share/client'
 import { ArtifactDialog, type MarkdownSource } from './ArtifactDialog.tsx'
 import { bySession, groupByDate, withSession, type ArtifactGroup } from './groups.ts'
 import type { PictureOutcome } from './kept.ts'
@@ -486,6 +486,11 @@ export function ArtifactsPage({
     // A Markdown document is read in its popup, which offers only its chat.
     return { ...opened, markdown, openFile: markdown === undefined ? openFile(artifact) : undefined }
   }, [opened, originalUrl, openFile, readText, markdownLabels])
+  // A shared file's link card loads with its popup, so the share dialog over it opens complete.
+  const popupArtifact = popup?.artifact
+  useEffect(() => {
+    if (popupArtifact !== undefined) void links?.prepare(shareRequest(popupArtifact), false)
+  }, [popupArtifact, links])
   const more = limit < shown.length
   const monthName = useMemo(() => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }), [])
   const groupTitle = useCallback(
@@ -700,6 +705,7 @@ export function ArtifactsPage({
         <ArtifactDialog
           artifact={popup.artifact} picture={popup.picture} markdown={popup.markdown} openFile={popup.openFile} t={t}
           onShare={links === undefined ? undefined : () => { setSharing(popup.artifact) }}
+          onShareNear={() => { void links?.prepare(shareRequest(popup.artifact), true) }}
           // Escape reaches the share dialog's listener and this one in one keydown; while sharing, only that one closes.
           onConversation={() => { open(popup.artifact) }} onClose={() => { if (sharing === undefined) close() }}
         />
@@ -717,6 +723,16 @@ export function ArtifactsPage({
 /** One file's key among the page's public links: its Session and path. */
 function fileOf(artifact: Artifact): string {
   return `${artifact.sessionId}\n${artifact.path}`
+}
+
+/**
+ * One file as the share service asks for it. A stored copy is named too, since a file shared from its copy is keyed
+ * by it.
+ * @param artifact - the file's artifact.
+ * @returns the request.
+ */
+export function shareRequest({ sessionId, path, attachmentId }: Artifact): MessageShareFileRequest {
+  return { sessionId, path, ...attachmentId === undefined ? {} : { copy: attachmentId } }
 }
 
 /**
@@ -742,11 +758,7 @@ function useSharedLinks(links: ShareLinks | undefined, drawn: readonly Artifact[
     const files = drawn.filter(item => !(item.kind === 'page' && item.publishedUrl !== undefined) && !checked.current.has(fileOf(item)))
     if (files.length === 0) return
     for (const item of files) checked.current.add(fileOf(item))
-    // A stored copy is named too, since a file shared from its copy is keyed by it.
-    const asked = files.map(({ sessionId, path, attachmentId }) => ({
-      sessionId, path, ...attachmentId === undefined ? {} : { copy: attachmentId },
-    }))
-    void links.fileLinks(asked).then((result) => {
+    void links.fileLinks(files.map(shareRequest)).then((result) => {
       if (!result.ok) {
         // The next drawn batch asks again.
         for (const item of files) checked.current.delete(fileOf(item))

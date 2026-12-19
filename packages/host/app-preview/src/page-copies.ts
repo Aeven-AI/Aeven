@@ -167,19 +167,13 @@ function listedIn(text: string): Listed | undefined {
 }
 
 /**
- * Parse a stored site.
- * @param text - the site file's text.
- * @returns the site, or undefined for text that is not a site this version wrote.
+ * Read a stored site.
+ * @param value - the stored value, parsed.
+ * @returns the site, or undefined for a value that is not a site.
  */
-function siteIn(text: string): AdoptedSite | undefined {
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch {
-    return undefined
-  }
-  const site = value as { version?: unknown } & { [K in keyof AdoptedSite]?: unknown } | null
-  if (typeof site !== 'object' || site === null || site.version !== 1) return undefined
+export function siteIn(value: unknown): AdoptedSite | undefined {
+  const site = value as { [K in keyof AdoptedSite]?: unknown } | null | undefined
+  if (typeof site !== 'object' || site === null) return undefined
   const stated: unknown = site.published
   const published = stated === undefined || stated === null
     ? undefined
@@ -204,14 +198,38 @@ function siteIn(text: string): AdoptedSite | undefined {
   }
 }
 
-/** The text a site is stored as; two records of one state of a site give the same text. */
-function siteText(site: AdoptedSite): string {
-  return JSON.stringify({
-    version: 1, name: site.name, id: site.id, sessionId: site.sessionId, folder: site.folder, createdAt: site.createdAt,
-    ...site.published === undefined ? {} : { published: site.published },
+/**
+ * Parse a stored site file.
+ * @param text - the file's text.
+ * @returns the site, or undefined for text that is not a site this version wrote.
+ */
+function siteFileIn(text: string): AdoptedSite | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  return (value as { version?: unknown } | null)?.version === 1 ? siteIn(value) : undefined
+}
+
+/**
+ * The fields of a site its other devices need, without what only this Host records, such as who is invited.
+ * @param site - the site, or a Host's whole record of it.
+ * @returns the site's shared fields alone.
+ */
+export function plainSite(site: AdoptedSite): AdoptedSite {
+  return {
+    name: site.name, id: site.id, sessionId: site.sessionId, folder: site.folder, createdAt: site.createdAt,
+    ...site.published === undefined ? {} : { published: { ...site.published } },
     ...site.claimed === undefined ? {} : { claimed: site.claimed },
     ...site.changedAt === undefined ? {} : { changedAt: site.changedAt },
-  })
+  }
+}
+
+/** The text a site is stored as; two records of one state of a site give the same text. */
+function siteText(site: AdoptedSite): string {
+  return JSON.stringify({ version: 1, ...plainSite(site) })
 }
 
 /** The kept copies under one directory. */
@@ -447,10 +465,20 @@ export class PageCopies {
     if (root === undefined) return found
     for (const name of await readdir(join(root, 'sites')).catch(() => [])) {
       const key = /^([0-9a-f]{40})\.json$/.exec(name)?.[1]
-      const site = key === undefined ? undefined : siteIn(await readFile(join(root, 'sites', name), 'utf8').catch(() => ''))
+      const site = key === undefined ? undefined : siteFileIn(await readFile(join(root, 'sites', name), 'utf8').catch(() => ''))
       if (key !== undefined && site !== undefined && PageCopies.keyOf(site.sessionId, site.folder) === key) found.set(key, site)
     }
     return found
+  }
+
+  /**
+   * A value that changes whenever a site file of the account is stored or removed, read without reading the files.
+   * @param owner - the account.
+   * @returns the sites folder's modification time, or undefined while none is stored.
+   */
+  async sitesStamp(owner: string): Promise<number | undefined> {
+    const root = this.folderOf(owner)
+    return root === undefined ? undefined : stat(join(root, 'sites')).then(entry => entry.mtimeMs, () => undefined)
   }
 
   /** A folder's list as stored now, read again only when its file changed. */
