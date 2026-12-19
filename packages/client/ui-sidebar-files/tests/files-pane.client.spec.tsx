@@ -291,6 +291,18 @@ describe('a site another device of the account changed', () => {
     expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
   })
 
+  it('shows the app once its files arrive, for a page the Host could not open at first', async () => {
+    let arrived = false
+    const answered = new Response(JSON.stringify(sitePage(false)), { headers: { 'Content-Type': 'application/json' } })
+    const fetch = () => Promise.resolve(arrived ? answered.clone() : new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } }))
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+    mount()
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull() })
+    arrived = true
+    fireEvent.focus(window)
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+  })
+
   it('shows the site unpublished by the other device once the tab is shown again', async () => {
     const host = changingHost()
     host.set(sitePage(true))

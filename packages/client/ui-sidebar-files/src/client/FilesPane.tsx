@@ -65,7 +65,7 @@ import { PublishDialog } from './PublishDialog.tsx'
 import { ShareDialog, useShareLinks } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
 import { splitLongLines, type SplitText } from './long-lines.ts'
-import { pageOf, siteOf, sitePath } from './site-path.ts'
+import { loadedBySite, pageOf, siteOf, sitePath } from './site-path.ts'
 import { desktopSourceMenu, sourceMenuRows, switchedLayout, type SourceMenuRow } from './source-menu.ts'
 import { useBarPlaces } from './bar-places.ts'
 import { createAutosave, type Autosave, type SaveOutcome, type SaveState } from './autosave.ts'
@@ -375,8 +375,11 @@ export function FilesPane({
   const [fileVersion, setFileVersion] = useState(0)
   /** The pages a build of the open app writes, resolved against the workspace root: a change to one reloads it. */
   const buildsRef = useRef<ReadonlySet<string>>(new Set())
-  const watchBuilds = useCallback((pages: readonly string[]) => {
+  /** The folder of the open page when its site is plain files, resolved like `buildsRef`: a change to what it loads reloads it. */
+  const siteFolderRef = useRef<string | null>(null)
+  const watchBuilds = useCallback((pages: readonly string[], siteFolder: string | null) => {
     buildsRef.current = new Set(pages.map(page => resolveWorkspacePath(rootRef.current ?? undefined, page)))
+    siteFolderRef.current = siteFolder === null ? null : resolveWorkspacePath(rootRef.current ?? undefined, siteFolder)
   }, [])
   const [editing, setEditing] = useState<Editing | null>(null)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
@@ -513,7 +516,8 @@ export function FilesPane({
         // relative to the workspace root, so both resolve against the root before they are compared.
         const base = rootRef.current ?? undefined
         const changed = resolveWorkspacePath(base, change.path)
-        if (open !== null && (changed === resolveWorkspacePath(base, open) || buildsRef.current.has(changed))) {
+        const shown = buildsRef.current.has(changed) || loadedBySite(changed, siteFolderRef.current)
+        if (open !== null && (shown || changed === resolveWorkspacePath(base, open))) {
           fileChanged = true
         }
       }
@@ -2258,7 +2262,7 @@ function FileView({
    * Name the pages whose change reloads this file: the pages a build of the app it opens writes.
    * @param pages - their paths; empty for none.
    */
-  onBuilds: (pages: readonly string[]) => void
+  onBuilds: (pages: readonly string[], siteFolder: string | null) => void
   /**
    * Show a phone app's code: open its main file with the folder tree beside it, as a web page's source shows.
    * @param path - the main file's path.
@@ -2516,8 +2520,10 @@ function FileView({
   // Another device of the account may have published, updated, renamed or unpublished the site since the Host last
   // answered, so the Host is asked again when the window comes back and when the Publish dialog opens.
   const askedAgain = useRef<AbortController | null>(null)
+  /** Set once this browser cannot run the page's site, whose plain view then stays. */
+  const unsupported = useRef(false)
   const askAgain = useCallback(() => {
-    if (!isHtml || isFilm || sitePage === 'pending' || sitePage === null) return
+    if (!isHtml || isFilm || sitePage === 'pending' || unsupported.current) return
     askedAgain.current?.abort()
     const controller = new AbortController()
     askedAgain.current = controller
@@ -2525,6 +2531,7 @@ function FileView({
       if (controller.signal.aborted || opened === undefined) return
       // The same site keeps its page object, so the frame is not loaded again for an answer that changes no address.
       setSitePage(current => current !== null && current !== 'pending' && current.origin === opened.origin && current.name === opened.name
+        && (current.builds === undefined) === (opened.builds === undefined)
         ? current
         : opened)
       takePublished(opened.published ?? null)
@@ -2543,6 +2550,13 @@ function FileView({
     followed.current = reported
     askAgain()
   }, [askAgain, reported, sitePage])
+  // A page whose file or folder had yet to arrive when it opened is asked for again as the file changes.
+  const askedVersion = useRef(version)
+  useEffect(() => {
+    if (askedVersion.current === version) return
+    askedVersion.current = version
+    if (sitePage === null) askAgain()
+  }, [askAgain, sitePage, version])
   useEffect(() => {
     const onFocus = (): void => { askAgain() }
     const onVisible = (): void => { if (document.visibilityState === 'visible') askAgain() }
@@ -2630,6 +2644,7 @@ function FileView({
         if (kind === 'ready') setPageLoaded(true)
         if (typeof data.path === 'string') setRoute(data.path)
       } else if (kind === 'unsupported') {
+        unsupported.current = true
         setSitePage(null)
       } else if (kind === 'navigate' && typeof data.path === 'string') {
         const target = sitePagePath(data.path)
@@ -2658,12 +2673,23 @@ function FileView({
     }, { signal: controller.signal })
     return () => { controller.abort() }
   }, [frame, liveSite, onNavigate, path, sessionId])
-  // A served app's page is its last build, so a new build loads it again like a change to the file.
+  // A served app's page is its last build, so a new build loads it again like a change to the file; a plain page loads
+  // again when a file its folder serves changes. An app on its dev server reloads itself.
   useEffect(() => {
     const folder = path.slice(0, path.lastIndexOf('/') + 1)
-    onBuilds(liveSite?.builds?.map(page => `${folder}${page}`) ?? [])
-    return () => { onBuilds([]) }
+    onBuilds(liveSite?.builds?.map(page => `${folder}${page}`) ?? [], liveSite !== null && !liveSite.app ? folder : null)
+    return () => { onBuilds([], null) }
   }, [liveSite, onBuilds, path])
+  // Once the packages of an app another device made are installed, its dev server takes over from its last build, at
+  // the same address.
+  const servedBuild = useRef<string | null>(null)
+  useEffect(() => {
+    if (liveSite === null || sitePage === 'pending') return
+    const before = servedBuild.current
+    servedBuild.current = liveSite.builds === undefined ? null : liveSite.origin
+    if (before !== liveSite.origin || liveSite.builds !== undefined || frame === null) return
+    frame.src = route === null ? liveSite.url : new URL(route, liveSite.origin).href
+  }, [frame, liveSite, route, sitePage])
 
   // A change to the file loads the site's page again; the first render already shows the current file.
   const shownVersion = useRef(version)

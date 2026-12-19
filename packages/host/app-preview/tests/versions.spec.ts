@@ -102,7 +102,6 @@ describe('AppVersions', () => {
     const files = await versions.files('site', entries[1]!.version)
     expect(Object.keys(files ?? {}).sort()).toEqual(['a.js', 'index.html'])
     expect(new TextDecoder().decode(await versions.content('site', files!['index.html']!))).toBe('one')
-    expect(await versions.current('site', folder({ 'index.html': 'two' }))).toBe(entries[0]!.version)
   })
 
   it('reads again only the files whose token changed', async () => {

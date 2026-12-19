@@ -141,16 +141,6 @@ export class AppVersions {
   }
 
   /**
-   * The version of a folder's files now.
-   * @param site - the site's id.
-   * @param files - the folder's files now.
-   * @returns the version.
-   */
-  async current(site: string, files: readonly AppVersionFile[]): Promise<AppVersionId> {
-    return versionOf((await this.hashes(site, files)).hashes)
-  }
-
-  /**
    * Keep a folder's files as they are now, unless they are the newest version already.
    * @param site - the site's id.
    * @param files - the folder's files now.

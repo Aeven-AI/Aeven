@@ -5,7 +5,7 @@
  * there. A removed site leaves a tombstone, so a device that still records it does not bring it back.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { opensDocuments, type SyncDocument } from '@aeven/sync'
+import { laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
 import type { Map as YMap, Transaction } from 'yjs'
 import type { AdoptedSite } from './names.ts'
 import { PageCopies, plainSite, siteIn } from './page-copies.ts'
@@ -113,7 +113,10 @@ export class SiteDocuments {
   async forget(scope: string, key: string): Promise<void> {
     const map = await this.map(scope)
     const entry = map?.get(key)
-    if (map !== undefined && (entry === undefined || !('removedAt' in entry))) map.set(key, { removedAt: Date.now() })
+    if (map !== undefined && (entry === undefined || !('removedAt' in entry))) {
+      // After the site's last change, which a device whose clock is ahead may have recorded.
+      map.set(key, { removedAt: laterThan(entry === undefined ? undefined : entry.site.changedAt ?? entry.site.createdAt) })
+    }
   }
 
   /**

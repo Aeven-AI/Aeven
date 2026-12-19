@@ -101,6 +101,11 @@ describe('a site transferred in', () => {
     expect(names.ownedBy('sender')).toEqual([])
   })
 
+  it("counts as older than the folder's own site, so the account's other devices keep the transferred one too", async () => {
+    const names = await seeded([{ ...site('fresh-name', 's-new', 'shop', 'recipient', false), createdAt: 3 }])
+    expect((await names.transferIn(transferred('s-new', 'shop'), 'recipient'))?.createdAt).toBe(2)
+  })
+
   it('leaves a record of another site under the name, and one of the same account in another folder, alone', async () => {
     const other = await seeded([{ ...site('bakery', 's-sender', 'bakery', 'sender', false), id: 'id-other' }])
     expect(await other.transferIn(transferred('s-new', 'shop'), 'recipient')).toBeUndefined()
@@ -109,6 +114,15 @@ describe('a site transferred in', () => {
     const own = await seeded([site('bakery', 's-old', 'bakery', 'recipient', false)])
     expect(await own.transferIn(transferred('s-new', 'shop'), 'recipient')).toBeUndefined()
     expect(own.find('bakery')?.sessionId).toBe('s-old')
+  })
+})
+
+describe('a change made after one from a device whose clock is ahead', () => {
+  it('is recorded as the later one, so it stands on every device', async () => {
+    const ahead = Date.now() + 3_600_000
+    const names = await seeded([{ ...site('shop', 's', 'shop', 'owner', true), changedAt: ahead }])
+    expect((await names.publish('shop', undefined))?.changedAt).toBe(ahead + 1)
+    expect(await names.rename('shop', 'calm-sea')).toMatchObject({ changedAt: ahead + 2 })
   })
 })
 

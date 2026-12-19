@@ -8,6 +8,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
 import type { SessionId } from '@aeven/session'
+import { laterThan } from '@aeven/sync'
 
 /** The part of a site that everyone can read: a copy of its folder, taken when its owner published it. */
 export interface PublishedSite {
@@ -87,6 +88,14 @@ export type RenameRefusal = 'invalid' | 'taken'
 /** The registry's key for one folder of one conversation. */
 function keyOf(sessionId: SessionId, folder: string): string {
   return `${sessionId}\n${folder}`
+}
+
+/**
+ * When a change of a site is recorded: now, or just after its last change when that came from a device whose clock is
+ * ahead, so the change made after seeing it stands on every device.
+ */
+function changeOf(record: SiteRecord): number {
+  return laterThan(record.changedAt ?? record.createdAt)
 }
 
 /** What of a site a reader of its conversation sees: nothing while unpublished, else its copy, address and name. */
@@ -227,7 +236,7 @@ export class SiteNames {
     const known = this.byName.get(name)
     if (known === undefined) return undefined
     const { published: _previous, ...rest } = known
-    return this.put({ ...rest, ...published === undefined ? {} : { published }, changedAt: Date.now() })
+    return this.put({ ...rest, ...published === undefined ? {} : { published }, changedAt: changeOf(known) })
   }
 
   /**
@@ -264,7 +273,7 @@ export class SiteNames {
     const next = this.generated()
     this.byName.delete(name)
     this.released.add(name)
-    return this.put({ ...known, name: next, changedAt: Date.now() })
+    return this.put({ ...known, name: next, changedAt: changeOf(known) })
   }
 
   /**
@@ -318,7 +327,8 @@ export class SiteNames {
   /**
    * Take over a site another account transferred to `owner` for a folder of one of its conversations, and write the
    * file: a record of the same site that the sender's conversation still holds here, on a Host both accounts use, is
-   * dropped first, then the site is adopted as {@link SiteNames.adopt} does.
+   * dropped first, then the site is adopted as {@link SiteNames.adopt} does. It counts as older than the site the
+   * folder had, so the account's devices, which keep the older of two sites of one folder, all keep the transferred one.
    * @param site - the transferred site, as the account directory holds it for `owner`.
    * @param owner - the account the site was transferred to.
    * @returns the stored record, or undefined when another folder of the same account here already has the name.
@@ -326,7 +336,10 @@ export class SiteNames {
   async transferIn(site: AdoptedSite, owner: string): Promise<SiteRecord | undefined> {
     const stale = this.byName.get(site.name)
     if (stale !== undefined && stale.owner !== owner && stale.id === site.id) await this.remove(site.name)
-    return await this.adopt(site, owner)
+    const displaced = this.known(site.sessionId, site.folder)
+    const replaces = displaced !== undefined && displaced.id !== site.id
+    const createdAt = replaces ? Math.min(site.createdAt, displaced.createdAt - 1) : site.createdAt
+    return await this.adopt({ ...site, createdAt }, owner)
   }
 
   /**
@@ -362,7 +375,7 @@ export class SiteNames {
         this.byName.delete(displaced.name)
         this.released.add(displaced.name)
       }
-      const next: SiteRecord = { ...record, sessionId: to, changedAt: Date.now() }
+      const next: SiteRecord = { ...record, sessionId: to, changedAt: changeOf(record) }
       this.byName.set(next.name, next)
       this.byFolder.set(keyOf(to, next.folder), next)
       moved.push(next)
@@ -419,7 +432,7 @@ export class SiteNames {
     if (refusal !== undefined) return refusal
     this.byName.delete(name)
     this.released.add(name)
-    return this.put({ ...known, name: chosen, changedAt: Date.now() })
+    return this.put({ ...known, name: chosen, changedAt: changeOf(known) })
   }
 
   /** A name no site has or had, such as `todo-sprout-studio`: three words drawn at random from the BIP39 English list. */

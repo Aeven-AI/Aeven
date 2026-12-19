@@ -49,7 +49,7 @@ import type {} from '@aeven/api-session-controller'
 import type {} from '@aeven/api-workspace-files'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/client-connection'
-import type { FileSyncFolderId } from '@aeven/file-sync'
+import { conflictOriginal, type FileSyncFolderId } from '@aeven/file-sync'
 import type {} from '@aeven/session-handoff'
 import type {} from '@aeven/sync'
 import type { FsTarget } from '@aeven/fs'
@@ -615,6 +615,19 @@ function workspacePath(pathname: string): string | undefined {
 }
 
 /**
+ * Whether an entry of a site's folder is part of the site: its name does not start with a dot, as `.env`'s does, and
+ * it is not file sync's copy of another device's version of a file.
+ * @param name - the entry's name.
+ * @returns false for an entry no site serves, publishes or keeps.
+ */
+function belongs(name: string): boolean {
+  return !name.startsWith('.') && !name.includes('/') && !name.includes('\0') && conflictOriginal(name) === undefined
+}
+
+/** How much later than a build its source may carry a time before the build counts as older, in milliseconds. */
+const BUILD_AGE_MS = 2_000
+
+/**
  * Split a page's path into the folder its site serves and the page's place inside that folder.
  * @param path - the page's path, as {@link workspacePath} answers it.
  * @returns the folder, empty for the workspace root, and the path inside it.
@@ -967,10 +980,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return inside === undefined ? undefined : await pageCopies.stat(owner, PageCopies.keyOf(sessionId, folder), inside)
   }
   const addressOf = (site: string, path: string): string => `${originOf(site)}/${path.split('/').map(encodeURIComponent).join('/')}`
+  /**
+   * A published copy's public address as the site's name is now: the directory moves the copy with a rename and stops
+   * answering at the address the publish recorded.
+   */
+  const followName = (url: string | undefined, name: string): string | undefined => {
+    if (url === undefined || config.publicOrigin === undefined) return url
+    const at = new URL(url)
+    return siteOf(publicParts, at.hostname) === undefined ? url : `${publicOf(name)}${at.pathname}`
+  }
   const publishedOf = (record: SiteRecord): AppPreviewPublished | undefined => record.published === undefined
     ? undefined
     : {
-      url: record.published.url
+      url: followName(record.published.url, record.name)
           ?? (record.published.page === 'index.html' ? `${originOf(record.name)}/` : addressOf(record.name, record.published.page)),
       at: record.published.at,
     }
@@ -1138,10 +1160,29 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const outputs = new Map<string, string | undefined>()
   /**
    * With dev servers, each project site whose folder holds no `node_modules`, such as an app another device made,
-   * mapped to its last build output: the site shows that build, since its dev server cannot start. Read again when a
-   * page loads.
+   * mapped to its last build output: the site shows that build while its packages are installed, and its dev server
+   * once they are. Read again when a page loads.
    */
   const uninstalled = new Map<string, string>()
+  /** Projects whose packages could not be installed, by folder, with their manifest's stamp then: tried again once it changes. */
+  const notInstalled = new Map<string, number>()
+  /**
+   * Install the packages of an app another device made, then have the pages that show it load again, so they show the
+   * files as they are rather than the last build.
+   */
+  const installFor = (record: SiteRecord, project: DevProject): void => {
+    if (devServers === undefined) return
+    detach((async () => {
+      const stamp = await stat(join(project.root, 'package.json')).then(entry => entry.mtimeMs, () => 0)
+      if (notInstalled.get(project.root) === stamp) return
+      if (!await devServers.install(project)) {
+        notInstalled.set(project.root, stamp)
+        return
+      }
+      notInstalled.delete(project.root)
+      if (!stopped.signal.aborted) await announcePublished(record)
+    })())
+  }
 
   /**
    * Read whether a site's folder is a project the preview runs through its dev server. Runs as the reader, so the
@@ -1228,6 +1269,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const project = await projectOf(record, signal)
     const app = project !== undefined
     const held = project === undefined || page !== 'index.html' ? undefined : await heldApp(record, project.root, signal)
+    const showsBuild = project !== undefined && (config.serveBuilds || await lastBuildOf(record, signal) !== undefined)
+    if (showsBuild) installFor(record, project)
     // A folder's index page is its folder's address, which is also the route a dev server's app starts at.
     const at = page === 'index.html' ? '/' : new URL(addressOf(record.name, page)).pathname
     // A request without a credential reads the published copy this Host serves, so only the entry address is sure
@@ -1243,7 +1286,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       address: `${publicOf(record.name)}/`,
       app,
       ...project?.kind === 'expo' ? { phone: { devices: phones.available() } } : {},
-      ...app && config.serveBuilds ? { builds: BUILD_OUTPUTS.map(output => `${output}/index.html`) } : {},
+      ...showsBuild ? { builds: BUILD_OUTPUTS.map(output => `${output}/index.html`) } : {},
       ...held === undefined ? {} : { held },
       ...published === undefined ? {} : { published },
     }
@@ -1260,6 +1303,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (index?.info.type === 'file') return output
     }
     return undefined
+  }
+
+  /**
+   * With dev servers, the build an app shows while its folder holds no `node_modules`, such as one another device made.
+   * Runs as the caller.
+   * @returns the build's folder, relative to the site's folder, or undefined for an app whose dev server runs it.
+   */
+  const lastBuildOf = async (record: SiteRecord, signal: AbortSignal): Promise<string | undefined> => {
+    if (devServers === undefined) return undefined
+    const packages = await locate(record.sessionId, within(record.folder, 'node_modules'), signal, false).catch(() => undefined)
+    return packages === undefined ? await outputOf(record, signal) : undefined
   }
 
   /** Issue a pass under a new unguessable token, dropping the passes that have expired. */
@@ -1773,8 +1827,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             const project = await projectOf(record, closed.signal)
             uninstalled.delete(record.id)
             if (project === undefined) return undefined
-            const packages = await locate(record.sessionId, within(record.folder, 'node_modules'), closed.signal, false).catch(() => undefined)
-            const output = packages === undefined ? await outputOf(record, closed.signal) : undefined
+            const output = await lastBuildOf(record, closed.signal)
             if (output !== undefined) uninstalled.set(record.id, output)
             return project
           }
@@ -1973,7 +2026,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const walk = async (folder: FsTarget, prefix: string): Promise<void> => {
       for (const entry of await ctx.fs.listDir(folder, signal)) {
         if (read >= config.routeScanFiles) return
-        if (entry.name.startsWith('.') || entry.name.includes('/') || !ctx.fs.contains(base.target, entry.target)) continue
+        if (!belongs(entry.name) || !ctx.fs.contains(base.target, entry.target)) continue
         const place = prefix === '' ? entry.name : `${prefix}/${entry.name}`
         if (entry.type === 'directory') {
           if (!skipped.has(entry.name)) await walk(entry.target, place)
@@ -2026,7 +2079,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const walk = async (folder: FsTarget, prefix: string, build: boolean): Promise<void> => {
       for (const entry of await ctx.fs.listDir(folder, signal)) {
         const output = builds && prefix === '' && entry.type === 'directory' && outputs.has(entry.name)
-        if ((entry.name.startsWith('.') && !output) || entry.name.includes('/') || entry.name.includes('\0')) continue
+        if (!belongs(entry.name) && !output) continue
         if (!ctx.fs.contains(base.target, entry.target)) continue
         const place = prefix === '' ? entry.name : `${prefix}/${entry.name}`
         if (entry.type === 'directory') {
@@ -2206,10 +2259,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const bucket = await siteBucketFor(found.record.sessionId, found.record.owner ?? found.user?.id)
       const store = await versionsStoreFor(bucket) ?? versions
       // The folder as it is now is no earlier version, even when a turn kept it.
-      const now = await store.current(found.record.id, files)
+      const { hashes } = await store.hashes(found.record.id, files)
+      const build = await buildPlaces(found.record, request.signal)
       const primaryEntries = await store.list(found.record.id)
       const entries = primaryEntries.length > 0 || store === versions ? primaryEntries : await versions.list(found.record.id)
-      return answer(200, { available: true, entries: entries.filter(entry => entry.version !== now) })
+      const holder = entries === primaryEntries ? store : versions
+      // Hosts that serve builds keep the build with the source, so one source is several versions; only it is compared.
+      const sourceOnly = (listed: Readonly<Record<string, string>>): string =>
+        JSON.stringify(Object.entries(listed).filter(([place]) => !build(place)).sort(([left], [right]) => (left < right ? -1 : 1)))
+      const now = sourceOnly(hashes)
+      const earlier: typeof entries[number][] = []
+      for (const entry of entries) {
+        const listed = await holder.files(found.record.id, entry.version)
+        if (listed !== undefined && sourceOnly(listed) !== now) earlier.push(entry)
+      }
+      return answer(200, { available: true, entries: earlier })
     },
   }), 'app-preview: /api/app-preview/versions')
 
@@ -2277,7 +2341,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       for (const [place, hash] of Object.entries(kept)) {
         if (hashes[place] !== hash) written.push({ place, bytes: await store.content(site, hash), reported: !build(place) })
       }
-      const removed = Object.keys(hashes).filter(place => kept[place] === undefined).map(place => ({ place, reported: !build(place) }))
+      // A version a computer kept lists no build, since a computer builds on its own; the build here then stays.
+      const listsBuild = Object.keys(kept).some(build)
+      const removed = Object.keys(hashes).filter(place => kept[place] === undefined && (listsBuild || !build(place)))
+        .map(place => ({ place, reported: !build(place) }))
       try {
         await ctx.workspaceFiles.restoreFiles(found.record.sessionId, found.record.folder, written, removed, request.signal)
       } catch (error: unknown) {
@@ -2302,7 +2369,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     let bytes = 0
     const walk = async (folder: FsTarget, into: string): Promise<void> => {
       for (const entry of await ctx.fs.listDir(folder, signal)) {
-        if (entry.name.startsWith('.') || entry.name.includes('/') || entry.name.includes('\0')) continue
+        if (!belongs(entry.name)) continue
         if (!ctx.fs.contains(base, entry.target)) continue
         if (entry.type === 'directory') {
           await mkdir(join(into, entry.name))
@@ -2364,7 +2431,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const walk = async (folder: FsTarget, prefix: string): Promise<void> => {
       for (const entry of await ctx.fs.listDir(folder, signal)) {
-        if (entry.name.startsWith('.') || entry.name.includes('/') || entry.name.includes('\0')) continue
+        if (!belongs(entry.name)) continue
         if (!ctx.fs.contains(base, entry.target)) continue
         const place = prefix === '' ? entry.name : `${prefix}/${entry.name}`
         if (entry.type === 'directory') {
@@ -2447,26 +2514,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /**
-   * The folder whose files show whether a site changed since its publish: the folder a publish sends, except for a
-   * project this Host builds when it publishes, whose project folder is compared because only that build writes
-   * what is sent.
+   * The digest that shows whether a site changed since its publish. A project is compared by its source, without its
+   * build and its packages, so a device that builds it and one that serves its last build answer the same; any other
+   * site by the files a publish sends.
    * @param source - the site's folder.
-   * @returns the folder, or undefined for a served build that is not there.
-   */
-  const watchedOf = async (record: SiteRecord, source: FsTarget, signal: AbortSignal): Promise<FsTarget | undefined> => {
-    if (!config.serveBuilds || await projectOf(record, signal) === undefined) return source
-    const output = await outputOf(record, signal)
-    const base = output === undefined ? undefined : await locate(record.sessionId, within(record.folder, output), signal, false)
-    return base?.info.type === 'directory' ? base.target : undefined
-  }
-
-  /**
-   * The digest of a folder's files, as a publish records it.
    * @returns the digest, or undefined for a folder past the publish caps.
    */
-  const digestIn = async (target: FsTarget, signal: AbortSignal): Promise<string | undefined> => {
+  const siteDigest = async (record: SiteRecord, source: FsTarget, signal: AbortSignal): Promise<string | undefined> => {
     try {
-      return digestOf(await listFolder(target, signal))
+      const files = await listFolder(source, signal)
+      if (await projectOf(record, signal) === undefined) return digestOf(files)
+      const outputs = new Set(BUILD_OUTPUTS.map(output => output.split('/')[0] as string))
+      return digestOf(files.filter(file => !isLeftOut(file.path, leftOut) && !outputs.has(file.path.split('/')[0] as string)))
     } catch (error: unknown) {
       if (error instanceof PublishLimitError) return undefined
       throw error
@@ -2762,7 +2821,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (devServers === undefined || project?.builds !== true) return undefined
     publishing.set(record.id, 'building')
     try {
-      if (!await devServers.build(project, signal)) return 'failed'
+      // An app made on another device arrives without its packages, which its build needs.
+      if (!await devServers.install(project) || !await devServers.build(project, signal)) return 'failed'
       for (const output of BUILD_OUTPUTS) {
         const index = await locate(record.sessionId, within(record.folder, `${output}/index.html`), signal, false).catch(() => undefined)
         if (index?.info.type !== 'file') continue
@@ -2774,6 +2834,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     } finally {
       if (publishing.get(record.id) === 'building') publishing.delete(record.id)
     }
+  }
+
+  /**
+   * Whether a served project's last build is missing or older than its source, so publishing it would put an earlier
+   * version online. File sync keeps the files' own times. Runs as the caller.
+   */
+  const buildIsOld = async (record: SiteRecord, signal: AbortSignal): Promise<boolean> => {
+    if (!config.serveBuilds || await projectOf(record, signal) === undefined) return false
+    if (await outputOf(record, signal) === undefined) return true
+    const changed = { source: 0, build: 0 }
+    const files = await sourceOf(record, signal, true) ?? []
+    for (const file of files) {
+      const at = (await stat(ctx.fs.processPath(file.target)).catch(() => undefined))?.mtimeMs ?? 0
+      const kind = file.build ? 'build' : 'source'
+      changed[kind] = Math.max(changed[kind], at)
+    }
+    return changed.source > changed.build + BUILD_AGE_MS
   }
 
   /** The conversation and page a publish or unpublish request names, or the refusal to answer with. */
@@ -2942,6 +3019,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /** The desktop that keeps the copy of an account's folder, as this Host sees it, or undefined when none is known. */
+  const holderOf = async (key: string, account: string) => {
+    const holder = await pageCopies?.holder(account, key)
+    return holder === undefined ? undefined : ctx.get('sessionHandoff')?.devicesOf(account)?.desktops.find(one => one.device === holder)
+  }
+  /** Whether a desktop that keeps a folder's copy is there to be asked to publish it. */
+  const holderPresent = async (sessionId: SessionId, folder: string, account: string | undefined): Promise<boolean> =>
+    account !== undefined && (await holderOf(PageCopies.keyOf(sessionId, folder), account))?.present === true
+
   /**
    * Publish a page whose folder this Host does not hold, for the caller who owns its kept copy. When the device that
    * holds the folder is present, it is asked to publish the folder itself, from its files as they are now and, for a
@@ -2954,12 +3040,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const publishElsewhere = async (
     sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
   ): Promise<{ readonly published: AppPreviewPublished } | { readonly forwarded: string } | ElsewhereRefusal> => {
+    // The account's own copy names the device that holds the folder; a shared project's copy serves its other members.
     const kept = await keptSource(sessionId, path, signal, account)
+      ?? await keptSource(sessionId, path, signal, await siteBucketFor(sessionId, account))
     if (kept === undefined || account === undefined || pageCopies === undefined) return { status: 404, error: 'not found' }
     const { folder, page } = placeOf(path)
     const key = PageCopies.keyOf(sessionId, folder)
-    const holder = await pageCopies.holder(account, key)
-    const desktop = holder === undefined ? undefined : ctx.get('sessionHandoff')?.devicesOf(account)?.desktops.find(one => one.device === holder)
+    const desktop = await holderOf(key, account)
     if (desktop?.present === true) {
       await syncSites(account)
       const record = await held(await names.of(sessionId, folder, account))
@@ -3041,6 +3128,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }, 'app-preview: publish requests of other devices')
   }
 
+  /** The digest a publish records of a folder; none for one whose last build is older than its source, so it shows as changed. */
+  const builtDigest = async (record: SiteRecord, source: FsTarget, signal: AbortSignal): Promise<string | undefined> =>
+    await buildIsOld(record, signal) ? undefined : await siteDigest(record, source, signal)
+
   /**
    * Publish the folder of a page, or replace its published copy: a project the preview runs through its dev server
    * publishes what its build writes. The lookups run as the caller, so a conversation of another account reads as
@@ -3064,8 +3155,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (built === 'failed') return { status: 422, error: 'the project did not build' }
       const base = built?.base ?? source
       const inside = built === undefined ? page : 'index.html'
-      // A project built here is compared by its project folder, as watchedOf states; any other site by what is sent.
-      const builtHere = built !== undefined && !config.serveBuilds
       let live: SiteRecord | undefined
       const primary = record.owner ?? account
       if (directory !== undefined && primary !== undefined) {
@@ -3080,13 +3169,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           done = await publishLive(record, account, sent, inside, signal, origin)
         }
         if (typeof done === 'string') return { status: refusalStatus(done), error: done }
-        // A build is compared by its own files, without those its kept copy and the drawn phone added.
-        const digest = built === undefined ? done.digest : await digestIn(builtHere ? source.target : base.target, signal)
+        const digest = built === undefined ? done.digest : await builtDigest(record, source.target, signal)
         live = await names.publish(record.name, { page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest } })
       } else {
         const phone = built !== undefined && (await projectOf(record, signal))?.kind === 'expo'
         await copies.replace(record.name, root => copyFolder(base.target, root, signal, phone))
-        const digest = await digestIn(builtHere ? source.target : base.target, signal)
+        const digest = await builtDigest(record, source.target, signal)
         live = await names.publish(record.name, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
       }
       const published = live === undefined ? undefined : publishedOf(live)
@@ -3099,6 +3187,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (isAbsent(error)) return { status: 404, error: 'not found' }
       throw error
     }
+  }
+
+  /**
+   * Publish a page for the caller wherever its current files can be published: on the device that holds its folder
+   * when this Host does not, or holds only an older build than that device can make, else here.
+   */
+  const publishAnywhere = async (
+    sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
+  ): ReturnType<typeof publishElsewhere> => {
+    const { folder } = placeOf(path)
+    if (await heldFolder(sessionId, folder, signal) === undefined) return await publishElsewhere(sessionId, path, signal, account)
+    const record = names.known(sessionId, folder)
+    if (record !== undefined && await buildIsOld(record, signal).catch(() => false) && await holderPresent(sessionId, folder, account)) {
+      const asked = await publishElsewhere(sessionId, path, signal, account)
+      if ('forwarded' in asked) return asked
+    }
+    return await publishSite(sessionId, path, signal, account)
   }
 
   /**
@@ -3219,13 +3324,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const asked = await requested(request)
       if (asked instanceof Response) return asked
       const account = ctx.get('identityUsers')?.actingUser()?.id
-      const done = await heldFolder(asked.sessionId, placeOf(asked.path).folder, request.signal) === undefined
-        ? await publishElsewhere(asked.sessionId, asked.path, request.signal, account)
-        : await publishSite(asked.sessionId, asked.path, request.signal, account)
+      const done = await publishAnywhere(asked.sessionId, asked.path, request.signal, account)
       if ('published' in done) return answer(200, done.published)
       // The device that holds the folder publishes it; the progress route answers how that publish ended.
       if ('forwarded' in done) return answer(202, { forwarded: true, device: done.forwarded })
-      return answer(done.status, { error: done.error, ...'device' in done && done.device !== undefined ? { device: done.device } : {} })
+      return answer(done.status, { error: done.error, ...'device' in done ? { device: done.device } : {} })
     },
   }), 'app-preview: /api/app-preview/publish')
 
@@ -3275,10 +3378,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (record === undefined || recorded === undefined) return answer(status, { staged, changed: null })
         // The transfer's listing is the folder's current files, so the folder is read once.
         const listed = await listing
-        const watched = listing === undefined ? await watchedOf(record, base.target, request.signal) : undefined
         const digest = listed !== undefined
           ? digestOf(listed)
-          : watched === undefined ? undefined : await digestIn(watched, request.signal)
+          : listing === undefined ? await siteDigest(record, base.target, request.signal) : undefined
         return answer(status, { staged, changed: digest === undefined ? null : digest !== recorded })
       } catch (error: unknown) {
         if (isAbsent(error)) return answer(404, { error: 'not found' })

@@ -14,7 +14,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
 import { brandString } from '@aeven/brand'
 import {
-  type FileSyncConflict,
+  conflictOriginal, type FileSyncConflict,
   FileSync, type FileSyncFolder, type FileSyncFolderId, type FileSyncFolderState, type FileSyncFolderStatus,
   type FileSyncPeerId,
 } from '@aeven/file-sync'
@@ -910,14 +910,4 @@ const HOST_DIRECTORIES = ['.aeven-cli']
 function ignoredNames(patterns: readonly string[]): string[] {
   if (patterns.some(pattern => pattern.replace(/^(?:\(\?[di]\))+/u, '').startsWith('!'))) return []
   return patterns.map(pattern => pattern.replace(/^(?:\(\?[di]\))+/u, '')).filter(name => name !== '' && !/[*?[\]{}/\\!#]/u.test(name))
-}
-
-/** Syncthing's name for the other version of a conflicting file: `<name>.sync-conflict-<date>-<time>-<device><ext>`. */
-const CONFLICT_COPY = /^(?<dir>(?:.*\/)?)(?<stem>[^/]*?)\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}(?<ext>(?:\.[^./]*)?)$/u
-
-/** The file a conflict copy stands beside, or undefined for any other path. */
-function conflictOriginal(copy: string): string | undefined {
-  const match = CONFLICT_COPY.exec(copy)
-  if (match?.groups === undefined) return undefined
-  return `${match.groups.dir ?? ''}${match.groups.stem ?? ''}${match.groups.ext ?? ''}`
 }

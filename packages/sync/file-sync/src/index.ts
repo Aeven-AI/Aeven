@@ -21,6 +21,21 @@ export interface FileSyncConflict {
   copy: string
 }
 
+/** The name of a conflict copy: `<name>.sync-conflict-<date>-<time>-<device><ext>`. */
+const CONFLICT_COPY = /^(?<dir>(?:.*\/)?)(?<stem>[^/]*?)\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}(?<ext>(?:\.[^./]*)?)$/u
+
+/**
+ * The file a conflict copy stands beside: {@link FileSyncConflict.copy} names such a copy. A reader of a folder's
+ * files, such as a publish or a search, leaves copies out with it, since a copy is another device's version of a file.
+ * @param path - a `/`-separated path, or a file's name alone.
+ * @returns the path of the file itself, or undefined for a path that names no conflict copy.
+ */
+export function conflictOriginal(path: string): string | undefined {
+  const match = CONFLICT_COPY.exec(path)
+  if (match?.groups === undefined) return undefined
+  return `${match.groups.dir ?? ''}${match.groups.stem ?? ''}${match.groups.ext ?? ''}`
+}
+
 /** A folder this device shares with its account's other devices. */
 export interface FileSyncFolder {
   /** The folder's id on every device. */

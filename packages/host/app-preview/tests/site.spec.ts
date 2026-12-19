@@ -9,7 +9,7 @@
  */
 import { rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -21,6 +21,7 @@ import { FsTargetKey, FsVersion, type FsDirEntry, type FsInfo, type FsTarget } f
 import type { IndexInjection, IndexRequest, WebHostRoute } from '@aeven/host-webserver'
 import type { User } from '@aeven/identity-user'
 import type { Session } from '@aeven/session'
+import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type AppProjects, type Config as ConfigValue } from '@aeven/host-app-preview'
 import type { SiteRecord } from '../src/names.ts'
@@ -137,6 +138,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   const tools = new Map<string, ToolDefinition>()
   const restores: Array<{ folder: string; written: Array<[string, boolean]>; removed: Array<[string, boolean]> }> = []
   const provided = new Map<string, unknown>()
+  const emitted: unknown[][] = []
   const ctx = {
     effect: (start: () => unknown) => {
       const dispose = start()
@@ -158,6 +160,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
       }
     },
     provide: (name: string, value: unknown) => { provided.set(name, value) },
+    emit: (name: string, ...args: unknown[]) => { emitted.push([name, ...args]) },
     logger: { debug: () => {}, info: () => {}, warn: () => {} },
     get: (name: string) => services[name],
     // Every injected service is ready at once; the tool registry keeps what the plugin registers.
@@ -217,7 +220,8 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   } as Partial<ConfigValue> as ConfigValue)
   await apply(ctx as unknown as Context, config)
   return {
-    workspace, state, listeners, chains, routes, registryFile, tools, restores, provided, reads: fs.reads, host: () => host as WebHostRoute,
+    workspace, state, listeners, chains, routes, registryFile, tools, restores, provided, emitted, reads: fs.reads,
+    host: () => host as WebHostRoute,
   }
 }
 
@@ -705,6 +709,35 @@ describe('earlier versions', () => {
     expect(await readFile(join(host.workspace, 'app/dist/assets/app.js'), 'utf8')).toBe('console.log("built")\n')
   })
 
+  it('puts back the source of a version a computer kept, and leaves the build this Host serves', async () => {
+    const versionsDir = await scratch()
+    const registry = { format: 2, sites: [registered(SESSION, 'app-site', 'app', 'owner-a', false)] }
+    const identityUsers = identity({ id: 'owner-a' })
+    // The computer keeps the app's source alone, since its dev server shows it without a build.
+    const computer = await mount({ config: { versionsDir }, services: { identityUsers }, registry })
+    await files(computer.workspace, { 'app/package.json': PROJECT['app/package.json'], 'app/index.html': 'first' })
+    await turn(computer, 1)
+    const cloud = await mount({ config: { serveBuilds: true, versionsDir }, services: { identityUsers }, registry })
+    await files(cloud.workspace, { ...PROJECT, 'app/index.html': 'second, longer' })
+
+    const [kept] = await versionsOf(cloud, 'app/index.html')
+    expect((await versionsCall(cloud, '/restore', 'app/index.html', { version: kept!.version })).status).toBe(200)
+
+    expect(await readFile(join(cloud.workspace, 'app/index.html'), 'utf8')).toBe('first')
+    expect(await readFile(join(cloud.workspace, 'app/dist/index.html'), 'utf8')).toBe(PROJECT['app/dist/index.html'])
+  })
+
+  it('lists no earlier version whose source is the source now, whichever build it was kept with', async () => {
+    const versionsDir = await scratch()
+    const host = await mount({
+      config: { serveBuilds: true, versionsDir }, services: { identityUsers: identity({ id: 'owner-a' }) },
+      registry: { format: 2, sites: [registered(SESSION, 'app-site', 'app', 'owner-a', false)] },
+    })
+    await files(host.workspace, PROJECT)
+    await turn(host, 1, () => { writeFileSync(join(host.workspace, 'app/dist/assets/app.js'), 'console.log("built again")\n') })
+    expect(await versionsOf(host, 'app/index.html')).toEqual([])
+  })
+
   it('keeps no version on a Host without a versions folder', async () => {
     const host = await mount({ services: { identityUsers: identity({ id: 'owner-a' }) } })
     await files(host.workspace, { 'site/index.html': '<h1>One</h1>' })
@@ -712,6 +745,83 @@ describe('earlier versions', () => {
     expect(await (await versionsCall(host, '', 'site/index.html')).json()).toEqual({ available: false, entries: [] })
     // Only the gate that refuses polling a published site waits on tool calls; no version is kept before one runs.
     expect(host.chains.get('tools/pre-execute')).toHaveLength(1)
+  })
+})
+
+describe('an app made on another device', () => {
+  const OWNER: User = { id: 'owner-a' }
+  /** A subprocess service whose installs write `node_modules`, and whose builds write the page as its source is. */
+  const processes = (workspace: () => string, installs = true) => {
+    const ran: string[] = []
+    const run = async (argv: readonly string[]): Promise<{ exitCode: number; signal: null }> => {
+      const step = argv.includes('install') ? 'install' : 'build'
+      ran.push(step)
+      const app = join(workspace(), 'app')
+      if (step === 'install') {
+        if (!installs) return { exitCode: 1, signal: null }
+        await files(app, { 'node_modules/vite/package.json': '{}' })
+      } else {
+        if (await stat(join(app, 'node_modules')).catch(() => undefined) === undefined) return { exitCode: 127, signal: null }
+        await files(app, { 'dist/index.html': `built from ${await readFile(join(app, 'index.html'), 'utf8')}` })
+      }
+      return { exitCode: 0, signal: null }
+    }
+    return {
+      ran,
+      service: {
+        resolveExecutable: (command: string) => Promise.resolve(command),
+        spawn: (spec: SubprocessSpawnSpec) => {
+          const done = run(spec.argv)
+          return { done, collected: {}, terminate: () => {}, waitForExit: () => done } as unknown as SubprocessHandle
+        },
+      },
+    }
+  }
+  const computer = async (installs = true) => {
+    let workspace = ''
+    const { ran, service } = processes(() => workspace, installs)
+    const host = await mount({ config: { devServers: true }, services: { identityUsers: identity(OWNER), subprocess: service } })
+    workspace = host.workspace
+    // File sync brings the app's source and its last build, and leaves its packages out.
+    await files(host.workspace, { ...PROJECT, 'app/index.html': 'the edited page' })
+    return { host, ran }
+  }
+
+  it('installs its packages before it is built for a publish, which then puts the source as it is now online', async () => {
+    const { host, ran } = await computer()
+    expect((await post(host, '/api/app-preview/publish', { path: 'app/index.html' })).status).toBe(200)
+    expect(ran).toEqual(['install', 'build'])
+    const { sites } = JSON.parse(await readFile(host.registryFile, 'utf8')) as { sites: Array<{ name: string }> }
+    expect(await readFile(join(host.state, 'published', sites[0]!.name, 'current/index.html'), 'utf8')).toBe('built from the edited page')
+  })
+
+  it('shows its last build while its packages are installed, then says so and runs its dev server', async () => {
+    const { host, ran } = await computer()
+    const opened = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    expect(opened.builds).toContain('dist/index.html')
+    await vi.waitFor(() => { expect(host.emitted.some(([name]) => name === 'app-preview/published')).toBe(true) })
+    expect(ran).toEqual(['install'])
+    expect((await (await open(host, 'app/index.html')).json() as AppPreviewOpened).builds).toBeUndefined()
+  })
+
+  it('keeps showing its last build when the packages cannot be installed, and tries again only once the app changes', async () => {
+    const { host, ran } = await computer(false)
+    expect((await (await open(host, 'app/index.html')).json() as AppPreviewOpened).builds).toBeDefined()
+    await vi.waitFor(() => { expect(ran).toEqual(['install']) })
+    // Two more openings: the first waits out the install that failed, the second finds nothing changed.
+    await open(host, 'app/index.html')
+    expect((await (await open(host, 'app/index.html')).json() as AppPreviewOpened).builds).toBeDefined()
+    expect(ran).toEqual(['install'])
+  })
+
+  it('leaves conflict copies out of what is published and downloaded', async () => {
+    const host = await mount({ services: { identityUsers: identity(OWNER) } })
+    await files(host.workspace, { 'site/index.html': 'kept', 'site/index.sync-conflict-20261219-101112-ABCDEFG.html': 'other' })
+    expect((await post(host, '/api/app-preview/publish', { path: 'site/index.html' })).status).toBe(200)
+    const { sites } = JSON.parse(await readFile(host.registryFile, 'utf8')) as { sites: Array<{ name: string }> }
+    expect(await readdir(join(host.state, 'published', sites[0]!.name, 'current'))).toEqual(['index.html'])
+    const zipped = unzipSync(new Uint8Array(await (await source(host, 'site/index.html')).arrayBuffer()))
+    expect(Object.keys(zipped)).toEqual(['site/index.html'])
   })
 })
 
@@ -1203,6 +1313,18 @@ describe('kept page copies', () => {
     expect((await (await open(cloud, 'water/index.html')).json() as AppPreviewOpened).name).toBe('calm-sea')
   })
 
+  it('shows a renamed published site at its new address, since the old one stops answering', async () => {
+    const copiesDir = await keptBy(WATER, [], site('desk-live', PUBLISHED))
+    const api = await siteApi()
+    const cloud = await mount({
+      config: { copiesDir, apiUrl: api.url, publicOrigin: 'https://{name}.sites.test' },
+      services: { identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) } },
+    })
+    expect((await (await open(cloud, 'water/index.html')).json() as AppPreviewOpened).published?.url).toBe('https://desk-live.sites.test/')
+    const renamed = await (await post(cloud, '/api/app-preview/rename', { path: 'water/index.html', name: 'calm-sea' })).json() as AppPreviewOpened
+    expect(renamed.published).toEqual({ url: 'https://calm-sea.sites.test/', at: 20 })
+  })
+
   it('publishes the copy the desktop kept, then finds it unchanged, on a Host that holds none of its files', async () => {
     const copiesDir = await keptBy(WATER, [], site('desk-live', PUBLISHED))
     const api = await siteApi()
@@ -1464,6 +1586,57 @@ describe('kept page copies', () => {
     expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
     expect(await forwardedOutcome(cloud)).toEqual({ state: 'failed', error: 'desktop-unreachable', device: 'Studio Mac' })
     expect(api.calls.some(call => call.endsWith('/publish'))).toBe(false)
+  })
+
+  /** The page's project with a build, on a Host that serves builds and holds the folder as file sync brought it. */
+  const BUILT = { ...PROJECT_PAGE, 'water/dist/index.html': '<!doctype html><html><body>last build</body></html>' }
+  const serving = async (copiesDir: string, apiUrl: string, present: boolean, sourceAt: number, buildAt: number) => {
+    const cloud = await mount({
+      config: { copiesDir, apiUrl, serveBuilds: true, forwardPollMs: 10, forwardAckMs: 300 },
+      services: {
+        identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) },
+        sessionHandoff: handoff('cloud', [STUDIO(present)]),
+      },
+    })
+    await files(cloud.workspace, BUILT)
+    for (const path of Object.keys(BUILT)) {
+      const at = path.includes('/dist/') ? buildAt : sourceAt
+      await utimes(join(cloud.workspace, path), at, at)
+    }
+    expect((await open(cloud, 'water/index.html')).status).toBe(200)
+    return cloud
+  }
+
+  it('has the computer publish an app whose source is newer than the build that reached this Host', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    await (await desktopWith(BUILT, copiesDir, api.url)).stop()
+    const cloud = await serving(copiesDir, api.url, true, 2_000, 1_000)
+    const asked = await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })
+    expect(asked.status).toBe(202)
+    expect(await asked.json()).toEqual({ forwarded: true, device: 'Studio Mac' })
+  })
+
+  it('publishes the last build while that computer is off, and still shows the app as changed', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    await (await desktopWith(BUILT, copiesDir, api.url)).stop()
+    const cloud = await serving(copiesDir, api.url, false, 2_000, 1_000)
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(200)
+    expect(api.held.has(sha(BUILT['water/dist/index.html']))).toBe(true)
+    expect(await (await post(cloud, '/api/app-preview/stage', { path: 'water/index.html' })).json()).toEqual({ staged: false, changed: null })
+  })
+
+  it('publishes a build newer than its source here, and finds the app unchanged however another device builds it', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    await (await desktopWith(BUILT, copiesDir, api.url)).stop()
+    const cloud = await serving(copiesDir, api.url, true, 1_000, 2_000)
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(200)
+    await files(cloud.workspace, { 'water/dist/index.html': 'the same source, built on the computer' })
+    expect(await (await post(cloud, '/api/app-preview/stage', { path: 'water/index.html' })).json()).toEqual({ staged: false, changed: false })
+    await files(cloud.workspace, { 'water/index.html': 'an edit' })
+    expect(await (await post(cloud, '/api/app-preview/stage', { path: 'water/index.html' })).json()).toEqual({ staged: false, changed: true })
   })
 
   it('leaves a publish request to the device that kept the copy, even where another device holds the same files', async () => {
