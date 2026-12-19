@@ -43,11 +43,6 @@ export interface Config {
   relays: boolean
   /** Filesystem-watcher delay of shared folders, in seconds. */
   watcherDelayS: number
-  /**
-   * Longest Syncthing holds back a changed file while others in the folder change, in seconds. It does so for a file it
-   * replaced a moment ago, whose change it reads as a removal; its own limit is a minute.
-   */
-  watcherTimeoutS: number
   /** Wait between learning of a peer's change and pulling it, in seconds; Syncthing's own default is 1. */
   pullerDelayS: number
   /** Full rescan interval of shared folders, in seconds; the watcher reports changes in between. */
@@ -184,7 +179,6 @@ export default class SyncthingFileSync extends FileSync {
     localDiscovery: Schema.boolean().default(true),
     relays: Schema.boolean().default(true),
     watcherDelayS: Schema.natural().min(1).default(1),
-    watcherTimeoutS: Schema.natural().min(1).default(2),
     pullerDelayS: Schema.natural().default(0),
     rescanIntervalS: Schema.natural().min(60).default(3_600),
     unwatchedRescanIntervalS: Schema.natural().min(10).default(60),
@@ -963,7 +957,6 @@ export default class SyncthingFileSync extends FileSync {
       devices: [...[running.peer, ...peers].map(deviceID => ({ deviceID })), ...encrypted],
       ...watch,
       fsWatcherDelayS: this.config.watcherDelayS,
-      fsWatcherTimeoutS: this.config.watcherTimeoutS,
       pullerDelayS: this.config.pullerDelayS,
       ignorePerms: this.config.ignorePerms,
       // What a conversation just wrote arrives before an older backlog that is still downloading.

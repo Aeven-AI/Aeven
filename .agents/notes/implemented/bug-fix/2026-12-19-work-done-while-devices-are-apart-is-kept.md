@@ -43,8 +43,6 @@ A shared folder inside another one also stopped both from being watched. On macO
 
 Descriptors travel in documents and arrive before the files they describe, while the folder still reports that it is up to date. A device therefore takes neither silence for completeness nor an unknown place for its own move: a workspace is complete once the marker of the device that made it arrived, a checkpoint once everything it names is here, and a place this device never had the workspace at is another device's move, waited for. A device without an Æven folder changes no descriptor.
 
-While other files change, Syncthing holds back an edit of a file it replaced a moment ago for up to a minute, because it reads the replacement as a removal. On the cloud Host one edit took 61 seconds that way. The limit is now two seconds.
-
 What another device names is checked as foreign input: a checkpoint's paths reach `.git` under none of the names a file system knows it by, and a Host serving many accounts follows no symbolic link inside an account's folder.
 
 What a chat writes waits in the outbox while sync is off, as its documents do. The Files pane asks again for a site whose request failed, loads once the app answers, and says in plain words when the app cannot be reached.
