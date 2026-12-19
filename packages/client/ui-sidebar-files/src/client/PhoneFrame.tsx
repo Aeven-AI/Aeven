@@ -1,7 +1,8 @@
 /**
- * A phone app's preview: the app's page in a drawn phone, scaled to the pane, over a bar that opens the app on a
- * simulator or emulator, switches the page between light and dark, and turns the phone. The page is told the room
- * the phone's island and home bar take, which a phone app keeps its content clear of.
+ * A phone app's preview: the app's page in a drawn phone, scaled to the pane and standing on its bottom edge, with
+ * controls in the pane's address pill that open the app on a simulator or emulator, switch the page between light
+ * and dark, and turn the phone. The page is told the room the phone's island and home bar take, which a phone app
+ * keeps its content clear of.
  * @module
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
@@ -57,67 +58,38 @@ function ordered(state: DeviceServiceState): DeviceSummary[] {
   return [...state.devices].sort((left, right) => right.platform.localeCompare(left.platform))
 }
 
+/** A phone preview's appearance and controls, which the pane draws in its address pill. */
+export interface PhoneControls {
+  /** Whether the page shows in dark appearance. */
+  readonly dark: boolean
+  /** Whether the phone is turned on its side. */
+  readonly turned: boolean
+  /** The controls: simulator or emulator, appearance, and the turn control that ends the pill. */
+  readonly tools: ReactNode
+  /** The dialog that reports a failed open on a device, when one is up. */
+  readonly dialog: ReactNode
+}
+
 /**
- * Draw a phone app's page in a phone.
- * @param props.site - the app's page on its preview site.
- * @param props.title - the frame's accessible name.
- * @param props.frame - the mounted frame, once the pane holds it.
- * @param props.setFrame - receives the mounted frame.
- * @param props.loaded - whether the page has said it is ready, after which it hears how much room the phone takes.
- * @param props.devices - the machine's devices; absent, the bar offers none.
+ * The phone preview's appearance and its controls.
+ * @param props.devices - the machine's devices; absent, the controls offer none.
  * @param props.sessionId - the conversation whose workspace holds the app.
  * @param props.path - the app's page as the pane opened it.
  * @param props.t - namespace-bound translate.
- * @returns the phone and its bar.
+ * @returns the appearance the phone draws and the controls that change it.
  */
-export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sessionId, path, t }: {
-  readonly site: KnownSitePage
-  readonly title: string
-  readonly frame: HTMLIFrameElement | null
-  readonly setFrame: (frame: HTMLIFrameElement | null) => void
-  readonly loaded: boolean
+export function usePhoneControls({ devices, sessionId, path, t }: {
   readonly devices: PhoneDeviceAccess | undefined
   readonly sessionId: string
   readonly path: string
   readonly t: TranslateNS<'sidebarFiles'>
-}): ReactNode {
+}): PhoneControls {
   const [dark, setDark] = useState(false)
   const [turned, setTurned] = useState(false)
   // The devices the open menu lists: those last read at once, then those the machine answers now.
   const [choice, setChoice] = useState<readonly DeviceSummary[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const room = useRef<HTMLDivElement | null>(null)
-
-  // The phone keeps its own size, so the app lays out as on the device, and is drawn smaller where the pane is.
-  useLayoutEffect(() => {
-    const element = room.current
-    if (element === null) return undefined
-    const [width, height] = turned ? [PHONE.height, PHONE.width] : [PHONE.width, PHONE.height]
-    const fit = (): void => {
-      const scale = Math.min(1, (element.clientWidth - 2 * MARGIN) / width, (element.clientHeight - MARGIN) / height)
-      element.style.setProperty('--phone-scale', String(Math.max(scale, 0)))
-    }
-    fit()
-    const observer = new ResizeObserver(fit)
-    observer.observe(element)
-    return () => { observer.disconnect() }
-  }, [turned])
-
-  // Each document the frame loads starts without insets and says when it is ready.
-  useEffect(() => {
-    if (frame === null) return undefined
-    const tell = (): void => {
-      frame.contentWindow?.postMessage({ [SITE_CHANNEL]: 'insets', ...turned ? INSETS.turned : INSETS.upright }, site.origin)
-    }
-    if (loaded) tell()
-    const onMessage = (event: MessageEvent<unknown>): void => {
-      if (event.origin !== site.origin || event.source !== frame.contentWindow) return
-      if ((event.data as Record<string, unknown> | null)?.[SITE_CHANNEL] === 'ready') tell()
-    }
-    window.addEventListener('message', onMessage)
-    return () => { window.removeEventListener('message', onMessage) }
-  }, [frame, loaded, site.origin, turned])
 
   // Read ahead of the first click, so the menu has the devices by then.
   useEffect(() => {
@@ -158,6 +130,115 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
     }))
   const themeLabel = dark ? t('phone.light') : t('phone.dark')
 
+  const tools = (
+    <>
+      {devices !== undefined && (
+        <Menu
+          open={choice !== null}
+          portal
+          side="bottom"
+          onClose={() => { setChoice(null) }}
+          items={items}
+          onSelect={(id) => {
+            const device = choice?.find(entry => `${entry.hostId}\u0000${entry.id}` === id)
+            if (device !== undefined) void run(device)
+          }}
+          anchor={(
+            <Tooltip label={t('phone.device')} side="bottom" anchor="icon" disabled={choice !== null}>
+              <button
+                type="button"
+                className={clsx(files.siteReload, css.control)}
+                aria-label={t('phone.device')}
+                aria-haspopup="menu"
+                aria-expanded={choice !== null}
+                aria-busy={busy || undefined}
+                disabled={busy}
+                onClick={() => { if (choice === null) void choose(); else setChoice(null) }}
+              >
+                {busy ? <Spinner /> : <IconLucideTabletSmartphone />}
+              </button>
+            </Tooltip>
+          )}
+        />
+      )}
+      <Tooltip label={themeLabel} side="bottom" anchor="icon">
+        <button type="button" className={clsx(files.siteReload, css.control)} aria-label={themeLabel}
+          onClick={() => { setDark(on => !on) }}>
+          {dark ? <IconLucideSun /> : <IconLucideMoon />}
+        </button>
+      </Tooltip>
+      <Tooltip label={t('phone.rotate')} side="bottom" anchor="icon">
+        <button type="button" className={clsx(files.siteReload, css.control, css.turn)} aria-label={t('phone.rotate')}
+          onClick={() => { setTurned(on => !on) }}>
+          <IconLucideRotateCcw />
+        </button>
+      </Tooltip>
+    </>
+  )
+  const dialog = problem === null ? null : (
+    <Modal
+      open
+      onClose={() => { setProblem(null) }}
+      closeLabel={t('publish.close')}
+      title={t('publish.failedTitle')}
+      description={problem}
+      footer={<Button variant="primary" onClick={() => { setProblem(null) }}>{t('publish.dismiss')}</Button>}
+    />
+  )
+  return { dark, turned, tools, dialog }
+}
+
+/**
+ * Draw a phone app's page in a phone.
+ * @param props.site - the app's page on its preview site.
+ * @param props.title - the frame's accessible name.
+ * @param props.frame - the mounted frame, once the pane holds it.
+ * @param props.setFrame - receives the mounted frame.
+ * @param props.loaded - whether the page has said it is ready, after which it hears how much room the phone takes.
+ * @param props.controls - the appearance the pane's controls set, and their dialog.
+ * @returns the phone.
+ */
+export function PhoneFrame({ site, title, frame, setFrame, loaded, controls }: {
+  readonly site: KnownSitePage
+  readonly title: string
+  readonly frame: HTMLIFrameElement | null
+  readonly setFrame: (frame: HTMLIFrameElement | null) => void
+  readonly loaded: boolean
+  readonly controls: PhoneControls
+}): ReactNode {
+  const { dark, turned } = controls
+  const room = useRef<HTMLDivElement | null>(null)
+
+  // The phone keeps its own size, so the app lays out as on the device, and is drawn smaller where the pane is.
+  useLayoutEffect(() => {
+    const element = room.current
+    if (element === null) return undefined
+    const [width, height] = turned ? [PHONE.height, PHONE.width] : [PHONE.width, PHONE.height]
+    const fit = (): void => {
+      const scale = Math.min(1, (element.clientWidth - 2 * MARGIN) / width, (element.clientHeight - MARGIN) / height)
+      element.style.setProperty('--phone-scale', String(Math.max(scale, 0)))
+    }
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(element)
+    return () => { observer.disconnect() }
+  }, [turned])
+
+  // Each document the frame loads starts without insets and says when it is ready.
+  useEffect(() => {
+    if (frame === null) return undefined
+    const tell = (): void => {
+      frame.contentWindow?.postMessage({ [SITE_CHANNEL]: 'insets', ...turned ? INSETS.turned : INSETS.upright }, site.origin)
+    }
+    if (loaded) tell()
+    const onMessage = (event: MessageEvent<unknown>): void => {
+      if (event.origin !== site.origin || event.source !== frame.contentWindow) return
+      if ((event.data as Record<string, unknown> | null)?.[SITE_CHANNEL] === 'ready') tell()
+    }
+    window.addEventListener('message', onMessage)
+    return () => { window.removeEventListener('message', onMessage) }
+  }, [frame, loaded, site.origin, turned])
+
   return (
     <div className={css.stage}>
       <div ref={room} className={css.room}>
@@ -176,60 +257,7 @@ export function PhoneFrame({ site, title, frame, setFrame, loaded, devices, sess
           <span className={css.homeBar} data-dark={dark || undefined} aria-hidden />
         </div>
       </div>
-      <div className={css.bar}>
-        {devices !== undefined && (
-          <>
-            <Menu
-              open={choice !== null}
-              portal
-              side="top"
-              onClose={() => { setChoice(null) }}
-              items={items}
-              onSelect={(id) => {
-                const device = choice?.find(entry => `${entry.hostId}\u0000${entry.id}` === id)
-                if (device !== undefined) void run(device)
-              }}
-              anchor={(
-                <Tooltip label={t('phone.device')} side="top" disabled={choice !== null}>
-                  <button
-                    type="button"
-                    className={clsx(files.iconButton, css.control)}
-                    aria-label={t('phone.device')}
-                    aria-haspopup="menu"
-                    aria-expanded={choice !== null}
-                    aria-busy={busy || undefined}
-                    disabled={busy}
-                    onClick={() => { if (choice === null) void choose(); else setChoice(null) }}
-                  >
-                    {busy ? <Spinner /> : <IconLucideTabletSmartphone />}
-                  </button>
-                </Tooltip>
-              )}
-            />
-            <span className={css.rule} aria-hidden />
-          </>
-        )}
-        <Tooltip label={themeLabel} side="top">
-          <button type="button" className={clsx(files.iconButton, css.control)} aria-label={themeLabel} onClick={() => { setDark(on => !on) }}>
-            {dark ? <IconLucideSun /> : <IconLucideMoon />}
-          </button>
-        </Tooltip>
-        <Tooltip label={t('phone.rotate')} side="top">
-          <button type="button" className={clsx(files.iconButton, css.control)} aria-label={t('phone.rotate')} onClick={() => { setTurned(on => !on) }}>
-            <IconLucideRotateCcw />
-          </button>
-        </Tooltip>
-      </div>
-      {problem !== null && (
-        <Modal
-          open
-          onClose={() => { setProblem(null) }}
-          closeLabel={t('publish.close')}
-          title={t('publish.failedTitle')}
-          description={problem}
-          footer={<Button variant="primary" onClick={() => { setProblem(null) }}>{t('publish.dismiss')}</Button>}
-        />
-      )}
+      {controls.dialog}
     </div>
   )
 }

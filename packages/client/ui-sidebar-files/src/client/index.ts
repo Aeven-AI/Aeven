@@ -17,7 +17,7 @@ import { createSnapshotStore } from '@aeven/client-store'
 import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/client'
 import { createElement, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { openTarget, showsPath, type FilesPill } from './open-target.ts'
-import { FilesPane } from './FilesPane.tsx'
+import { FilesPane, type ShownView } from './FilesPane.tsx'
 import { forget } from './memory.ts'
 import { pointAtPath } from './point.ts'
 import { answerExplorer, latestStatus, type ExplorerPaneControl } from './explorer.ts'
@@ -25,7 +25,9 @@ import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types
 import { randomUUID } from '@aeven/util-crypto'
 import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.tsx'
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
-import { knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage } from './app-preview.ts'
+import {
+  knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage, recheckPublished, takePublishedSites,
+} from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
 import type { DeviceServiceState } from '@aeven/device/types'
 import type { PhoneDeviceAccess } from './PhoneFrame.tsx'
@@ -70,13 +72,29 @@ declare module '@deepseek-ai/cordis' {
        */
       review(sessionId: SessionId, path: string): Promise<FileOpened>
       /**
+       * Open an app's code: a page in its source view, and a phone app's page as its main file with the folder tree
+       * beside it, as the pane's source toggle shows them.
+       * @param sessionId - Session owning the workspace.
+       * @param path - Workspace-relative or absolute path of the app's page.
+       * @returns What the open did; see {@link FileOpened}.
+       */
+      source(sessionId: SessionId, path: string): Promise<FileOpened>
+      /**
+       * How a mounted Files pill of the session shows a page now: running, or as its code, which for a phone app is
+       * any of its files.
+       * @param sessionId - Session owning the workspace.
+       * @param path - Workspace-relative or absolute path of the page.
+       * @returns `page` or `source` while a pill shows it, undefined while none does.
+       */
+      view(sessionId: SessionId, path: string): 'page' | 'source' | undefined
+      /**
        * Tell the reader, in a dialog, that a file is neither here nor stored, for a surface that knows so without
        * opening it, such as a card of a file another device holds.
        * @param path - Workspace-relative or absolute file path; the dialog names its last segment.
        */
       showMissing(path: string): void
       /**
-       * Whether a mounted Files pill of the session shows the file now.
+       * Whether a mounted Files pill of the session shows the file now, or, for a phone app's page, the app's code.
        * @param sessionId - Session owning the workspace.
        * @param path - Workspace-relative or absolute file path.
        * @returns true while a pill shows it.
@@ -171,6 +189,8 @@ export function apply(ctx: ClientContext): void {
   })
   ctx.inject(['sidebarContent', 'remote', 'remote.workspaceFiles', 'remote.session'], (scoped) => {
     const remote = scoped.remote
+    remote.$on('app-preview/published', takePublishedSites)
+    scoped.on('connection/reset', recheckPublished)
     // The machine's simulators and emulators, while the Host has device support.
     let devices: PhoneDeviceAccess | undefined
     scoped.inject(['remote.device'], (deviceScope) => {
@@ -193,7 +213,11 @@ export function apply(ctx: ClientContext): void {
       }, 'ui-sidebar-files: simulators and emulators')
     })
     // The path the next new Files pill of a session opens: a file to preview or a folder to expand to.
-    const pending = new Map<string, { readonly path: string; readonly type: 'file' | 'directory' }>()
+    const pending = new Map<string, {
+      readonly path: string
+      readonly type: 'file' | 'directory'
+      readonly view?: FilesPill['view'] | undefined
+    }>()
     const openFiles = new Map<string, FilesPill>()
     // Listeners told whenever `openFiles` changes.
     const shownListeners = new Set<() => void>()
@@ -210,7 +234,7 @@ export function apply(ctx: ClientContext): void {
     const copies = new Map<string, string>()
     // A file asked for before any Files pane of its session mounted, such as by a link opened in a new tab: which
     // pill takes it is decided once the session's saved pills have mounted and reported what they show.
-    const deferred = new Map<string, string>()
+    const deferred = new Map<string, { readonly path: string; readonly view: FilesPill['view'] }>()
     // The file another surface asked a session to show, from the request until a pill reports showing it or the file
     // proves to have no viewer. A pane of the session showing only the tree shows the viewer's loader meanwhile, so the loader
     // stays in the spot where the file's own loader takes over.
@@ -225,23 +249,29 @@ export function apply(ctx: ClientContext): void {
       openingListeners.add(listener)
       return () => { openingListeners.delete(listener) }
     }
-    const placeFile = (sessionId: SessionId, path: string): void => {
-      // The pill showing the file comes forward; a pill showing only the tree, such as one a reload returned to the
-      // root, opens it in place; otherwise the file opens in a new pill. A pill that takes the file ends `opening` when
-      // it reports the file, in the commit that draws the viewer, so no frame between shows the bare tree.
-      const target = openTarget(openFiles, sessionId, path, key => openers.has(key))
+    const placeFile = (sessionId: SessionId, path: string, view: FilesPill['view'] = 'page'): void => {
+      // The pill showing the file in the asked view comes forward; a pill showing only the tree, such as one a reload
+      // returned to the root, opens it in place; otherwise the file opens in a new pill, so a page shown running and
+      // its source each keep their own pill. A pill that takes the file ends `opening` when it reports the file, in
+      // the commit that draws the viewer, so no frame between shows the bare tree.
+      const target = openTarget(openFiles, sessionId, path, key => openers.has(key), view)
       if (target !== undefined) {
         if (target.showing) {
           if (opening.get(sessionId) === path) setOpening(sessionId, undefined)
-        } else openers.get(target.key)?.(path)
+        } else {
+          if (view === 'source') askSource(target.key, path)
+          openers.get(target.key)?.(path)
+        }
         scoped.sidebarContent.requestOpen(sessionId, 'files', false, target.surfaceId)
         return
       }
-      pending.set(sessionId, { path, type: 'file' })
+      pending.set(sessionId, { path, type: 'file', view })
       scoped.sidebarContent.requestOpen(sessionId, 'files', true)
     }
     // `report` false leaves a missing file to the caller, such as the model's `sidebar_files`, whose tool reports it.
-    const openFile = async (sessionId: SessionId, path: string, copy?: string, report = true): Promise<FileOpened> => {
+    const openFile = async (
+      sessionId: SessionId, path: string, copy?: string, report = true, view: FilesPill['view'] = 'page',
+    ): Promise<FileOpened> => {
       setOpening(sessionId, path)
       // The page's site is asked for while the viewer mounts, and a page this browser has framed before opens at once.
       prepareSitePage(sessionId, path)
@@ -260,11 +290,11 @@ export function apply(ctx: ClientContext): void {
       const shownCopy = preview === 'served' ? workspaceFileUrl(sessionId, path) : copy
       if (shownCopy !== undefined) copies.set(`${sessionId}\u0000${path}`, shownCopy)
       if ([...openFiles.values()].some(pill => pill.sessionId === sessionId)) {
-        placeFile(sessionId, path)
+        placeFile(sessionId, path, view)
         return 'shown'
       }
       // Showing the column mounts its saved pills, or a first Files pill when it has none.
-      deferred.set(sessionId, path)
+      deferred.set(sessionId, { path, view })
       scoped.sidebarContent.requestOpen(sessionId, 'files', false)
       return 'shown'
     }
@@ -272,10 +302,10 @@ export function apply(ctx: ClientContext): void {
     const settleDeferred = (sessionId: SessionId): void => {
       if (!deferred.has(sessionId)) return
       queueMicrotask(() => {
-        const path = deferred.get(sessionId)
-        if (path === undefined) return
+        const asked = deferred.get(sessionId)
+        if (asked === undefined) return
         deferred.delete(sessionId)
-        placeFile(sessionId, path)
+        placeFile(sessionId, asked.path, asked.view)
       })
     }
     const openFolder = (sessionId: SessionId, path: string): void => {
@@ -288,18 +318,62 @@ export function apply(ctx: ClientContext): void {
       pending.set(sessionId, { path, type: 'directory' })
       scoped.sidebarContent.requestOpen(sessionId, 'files', true)
     }
+    // The pane key of each session's shown Files pill.
+    const activePills = new Map<string, string>()
+    // How a pill of the session shows a page: the shown pill counts first, then a pill showing the page itself,
+    // running or as its source, then one showing a phone app's code.
+    const shownView = (sessionId: SessionId, path: string): 'page' | 'source' | undefined => {
+      const active = openFiles.get(activePills.get(sessionId) ?? '')
+      if (active !== undefined) {
+        if (showsPath(active, path)) return active.view
+        if (active.app !== null && showsPath({ ...active, path: active.app }, path)) return 'source'
+      }
+      const pills = [...openFiles.values()].filter(pill => pill.sessionId === sessionId)
+      const page = pills.find(pill => showsPath(pill, path))
+      if (page !== undefined) return page.view
+      return pills.some(pill => pill.app !== null && showsPath({ ...pill, path: pill.app }, path)) ? 'source' : undefined
+    }
     // Files a review was asked for, which the pane showing each one marks once it has loaded.
     const reviews = new Set<string>()
     const reviewFile = (sessionId: SessionId, path: string): Promise<FileOpened> => {
       reviews.add(`${sessionId}\u0000${path}`)
       return openFile(sessionId, path)
     }
+    // Pages asked for in their source view, by the pane key that opens each one, which that pane switches to once it
+    // knows the page.
+    const sources = new Set<string>()
+    // Bumped whenever a source view is asked for, so the pane opening the page in place takes it.
+    let sourceAsk = 0
+    const sourceListeners = new Set<() => void>()
+    const subscribeSources = (listener: () => void): (() => void) => {
+      sourceListeners.add(listener)
+      return () => { sourceListeners.delete(listener) }
+    }
+    const askSource = (key: string, path: string): void => {
+      sources.add(`${key}\u0000${path}`)
+      sourceAsk += 1
+      for (const listener of [...sourceListeners]) listener()
+    }
+    // A pill already showing the app's code, or the page as its source, comes forward; otherwise the source opens in
+    // a pill of its own, leaving a pill that shows the page running as it is.
+    const sourceFile = async (sessionId: SessionId, path: string): Promise<FileOpened> => {
+      const pills = [...openFiles.values()].filter(pill => pill.sessionId === sessionId)
+      const shown = pills.find(pill => (showsPath(pill, path) && pill.view === 'source')
+        || (pill.app !== null && showsPath({ ...pill, path: pill.app }, path)))
+      if (shown !== undefined) {
+        scoped.sidebarContent.requestOpen(sessionId, 'files', false, shown.surfaceId)
+        return 'shown'
+      }
+      return openFile(sessionId, path, undefined, true, 'source')
+    }
     scoped.provide('sidebarFiles', {
       open: openFile,
       fileUrl: workspaceFileUrl,
       review: reviewFile,
+      source: sourceFile,
       showMissing,
-      shows: (sessionId, path) => [...openFiles.values()].some(pill => pill.sessionId === sessionId && showsPath(pill, path)),
+      shows: (sessionId, path) => shownView(sessionId, path) !== undefined,
+      view: shownView,
       subscribe: (listener) => {
         shownListeners.add(listener)
         return () => { shownListeners.delete(listener) }
@@ -358,8 +432,8 @@ export function apply(ctx: ClientContext): void {
     })
     const Pane = (props: SidebarContentPaneProps) => {
       const key = `${props.sessionId}\u0000${props.surfaceId}`
-      const onFileChange = useCallback((path: string | null, root: string | null) => {
-        const pill: FilesPill = { sessionId: props.sessionId, surfaceId: props.surfaceId, path, root }
+      const onFileChange = useCallback((path: string | null, root: string | null, shown: ShownView) => {
+        const pill: FilesPill = { sessionId: props.sessionId, surfaceId: props.surfaceId, path, root, ...shown }
         openFiles.set(key, pill)
         const awaited = opening.get(props.sessionId)
         if (awaited !== undefined && showsPath(pill, awaited)) setOpening(props.sessionId as SessionId, undefined)
@@ -370,6 +444,11 @@ export function apply(ctx: ClientContext): void {
         openFiles.delete(key)
         notifyShown()
       }, [key])
+      useEffect(() => {
+        if (!props.active) return
+        activePills.set(props.sessionId, key)
+        notifyShown()
+      }, [key, props.active, props.sessionId])
       const registerReveal = useCallback((reveal: (path: string) => void) => {
         revealers.set(key, { sessionId: props.sessionId, surfaceId: props.surfaceId, reveal })
         return () => { if (revealers.get(key)?.reveal === reveal) revealers.delete(key) }
@@ -391,8 +470,14 @@ export function apply(ctx: ClientContext): void {
       // commit only: a request kept in hand would reopen a file the reader
       // closed, since the pane re-renders whenever the column does and each
       // render hands the explorer a fresh request object.
-      const [requested, setRequested] = useState(() => pending.get(props.sessionId))
+      const [requested, setRequested] = useState(() => {
+        const asked = pending.get(props.sessionId)
+        // A new pill asked for a page's source takes that request as its own.
+        if (asked?.type === 'file' && asked.view === 'source') sources.add(`${key}\u0000${asked.path}`)
+        return asked
+      })
       const sessionOpening = useSyncExternalStore(subscribeOpening, () => opening.has(props.sessionId))
+      const asked = useSyncExternalStore(subscribeSources, () => sourceAsk)
       useEffect(() => {
         if (requested === undefined) return
         if (pending.get(props.sessionId) === requested) pending.delete(props.sessionId)
@@ -403,6 +488,8 @@ export function apply(ctx: ClientContext): void {
         copyOf: (path: string) => copies.get(`${props.sessionId}\u0000${path}`),
         onMissing: showMissing,
         takeReview: (path: string) => reviews.delete(`${props.sessionId}\u0000${path}`),
+        takeSource: (path: string) => sources.delete(`${key}\u0000${path}`),
+        sourceAsk: asked,
         openInNewTab: (path: string) => {
           pending.set(props.sessionId, { path, type: 'file' })
           scoped.sidebarContent.requestOpen(props.sessionId, 'files', true)

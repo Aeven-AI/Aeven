@@ -53,13 +53,12 @@
   height: 30px;
   /* The search is a label: clear the global label spacing so it centres with the buttons. */
   margin: 0;
-  padding: 0 2px 0 11px;
+  padding: 0 3px 0 12px;
   box-sizing: border-box;
-  /* Outlined in the primary ink on the pane's own fill, as the open file's address and Open with pills are. */
-  border: 1px solid var(--dsw-alias-label-primary);
   border-radius: 15px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
+  /* Black with white text, glyph and buttons, in either theme, as Open with is. */
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
 }
 
 .searchGlyph {
@@ -385,7 +384,7 @@
 }
 
 /* An HTML file's path pill: the page's path from its site folder, editable, in the browser pane's address field
-   metrics (30px pill, 0.875rem text), outlined in the primary ink on the bar's own fill like Open with beside it. */
+   metrics (30px pill, 0.875rem text). */
 /* The address list's wrapper takes the pill's place in the bar. */
 .siteRoutes {
   display: flex;
@@ -398,12 +397,12 @@
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  box-sizing: border-box;
   min-width: 0;
   height: 30px;
-  border: 1px solid var(--dsw-alias-label-primary);
   border-radius: 15px;
-  background: transparent;
+  /* Black with white text and glyph in either theme, as the tree's search and Open with pills. */
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
 }
 
 .sitePathInput {
@@ -414,33 +413,33 @@
   border: none;
   outline: none;
   background: transparent;
-  color: var(--dsw-alias-label-primary);
+  color: inherit;
   font: inherit;
   font-size: 0.875rem;
   text-overflow: ellipsis;
 }
 
-/* The pill's refresh button: its icon makes one full turn per press, eased out. */
+/* The pill's refresh button, the pill's full height and the app card's button size (30px, 16px icon): its icon makes
+   one full turn per press, eased out. */
 .siteReload {
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-left: 2px;
+  width: 30px;
+  height: 30px;
   padding: 0;
   border: none;
-  border-radius: 12px;
+  border-radius: 15px;
   background: transparent;
-  color: var(--dsw-alias-label-tertiary);
+  color: inherit;
   cursor: pointer;
   transition: color 150ms cubic-bezier(0.215, 0.61, 0.355, 1), transform 150ms cubic-bezier(0.215, 0.61, 0.355, 1);
 }
 
 .siteReload:hover,
 .siteReload:focus-visible {
-  color: var(--dsw-alias-label-primary);
+  color: inherit;
   transition-duration: 0s;
 }
 
@@ -458,15 +457,25 @@
   height: 16px;
 }
 
+/* A phone app's controls fill the pill after its refresh button (PhoneFrame.tsx): simulator and appearance to the
+   left, the turn control at the end. */
+.sitePhoneTools {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+}
+
 /* The index page's name covers its address `/`, which shows under the pointer and while typing. */
 .siteHome {
   position: absolute;
-  inset: 0 33px;
+  inset: 0 34px;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  color: var(--dsw-alias-label-primary);
+  color: inherit;
   font-size: 0.875rem;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -574,6 +583,19 @@
 .iconButton.lightButton[aria-pressed="true"] {
   background: transparent;
   color: var(--dsw-alias-label-primary);
+}
+
+/* The file bar's preview and code switches are black discs with a white 16px glyph in either theme, as Open with is,
+   including on hover; Share and the options menu stay light. */
+.fileBar > .iconButton.lightButton:not(.shareButton, [aria-haspopup]),
+.fileBar > .iconButton.lightButton:not(.shareButton, [aria-haspopup]):hover:not(:disabled) {
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
+}
+
+.fileBar > .iconButton.lightButton:not(.shareButton, [aria-haspopup]) svg {
+  width: 16px;
+  height: 16px;
 }
 
 .fileBody {
@@ -740,18 +762,17 @@
   margin: 12px auto;
 }
 
-/* The open file's "Open with" split button: a pill outlined in the primary ink on the bar's own fill, under that
-   ink, including on hover. */
+/* The open file's "Open with" split button: a black pill with a white glyph in either theme, as the tree's search is,
+   including on hover. It is 68px wide in the source and the page view alike, the width of the sidebar's toggle and
+   account buttons with their 8px gap, so it lines up under the toggle; the glyph and the chevron sit 14px in. */
 .openWith {
   display: flex;
   flex: none;
-  box-sizing: border-box;
   align-items: center;
   height: 30px;
-  border: 1px solid var(--dsw-alias-label-primary);
   border-radius: 15px;
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
 }
 
 .openWithMain,
@@ -759,7 +780,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
+  height: 30px;
   padding: 0;
   border: none;
   background: transparent;
@@ -775,14 +796,14 @@
 }
 
 .openWithMain {
-  width: 31px;
-  padding-left: 3px;
+  width: 36px;
+  padding-left: 8px;
   border-radius: 15px 0 0 15px;
 }
 
 .openWithMore {
-  width: 19px;
-  padding-right: 3px;
+  width: 32px;
+  padding-right: 8px;
   border-radius: 0 15px 15px 0;
 }
 
@@ -916,6 +937,34 @@
 
 .scrollFrame[hidden] {
   display: none;
+}
+
+/* The empty place of a bar control the open file turned out not to have, so the controls beside it stay put. */
+.heldPlace {
+  flex: none;
+  width: 30px;
+}
+
+.heldOpenWith {
+  flex: none;
+  width: 68px;
+}
+
+.fileBar > .heldControl {
+  visibility: hidden;
+}
+
+.publishLabel {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.publishLabel > span {
+  grid-area: 1 / 1;
+}
+
+.publishLabel > span[aria-hidden] {
+  visibility: hidden;
 }
 
 /* Publish ends the file bar: a black capsule at the bar's 30px control height. */

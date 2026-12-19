@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
-  Button, fileGlyph, fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideFolderOpen, Tooltip,
-  VideoPlayer, videoPlayerLabels,
+  fileGlyph, fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
+  IconLucideFolderSearch2, IconLucideList, IconLucidePlay, Tooltip, VideoPlayer, videoPlayerLabels,
 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@aeven/client-ui-slots'
 import type { ImageAttachmentRef } from '@aeven/attachment'
@@ -107,6 +107,11 @@ export interface ProducedFilesInjected {
    */
   previewApp(page: ProducedFile): boolean
   /**
+   * Open an app's code in the Files sidebar: its page's source, or a phone app's main file with the folder tree.
+   * @param page - the app's page.
+   */
+  sourceApp(page: ProducedFile): void
+  /**
    * The URL of one produced file's bytes.
    * @param path - Produced file path.
    * @param download - Whether the browser saves the file instead of showing it.
@@ -181,7 +186,7 @@ export function ProducedFiles({ matched, seq, useProjection, ...row }: ProducedF
  * @returns The produced-files section.
  */
 function ProducedFilesRow({
-  matched, openFile, previewFile, previewApp, fileUrl, attachmentUrl, cwd, isLoopback, ensureWorkspacePathOpen,
+  matched, openFile, previewFile, previewApp, sourceApp, fileUrl, attachmentUrl, cwd, isLoopback, ensureWorkspacePathOpen,
   openFileMenu, useWorkspacePathOpen, renderImages, shownImages, turn, t,
 }: ProducedFilesRowProps) {
   useEffect(() => { ensureWorkspacePathOpen() }, [ensureWorkspacePathOpen])
@@ -214,18 +219,27 @@ function ProducedFilesRow({
     page, name: basename(dirname(page.path)) || basename(cwd ?? '') || basename(page.path),
   })) : [inferred]
   const openWorkspace = canOpenPath ? () => { openFile('.') } : undefined
-  const tables = (rows: readonly ProducedFile[]) => {
+  const tables = (rows: readonly ProducedFile[], open = openFileOfRow) => {
     const edited = rows.filter(file => !file.created)
     const created = rows.filter(file => file.created)
     return <>
       {edited.length > 0 && (
-        <FilesTable files={edited} openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
+        <FilesTable files={edited} openFile={open} menu={menu} t={t} openWorkspace={openWorkspace} />
       )}
       {created.length > 0 && (
-        <FilesTable files={created} created openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
+        <FilesTable files={created} created openFile={open} menu={menu} t={t} openWorkspace={openWorkspace} />
       )}
     </>
   }
+  // An app's changed files open as code: a web page in its source view rather than running.
+  const openChanged = (file: ProducedFile): void => {
+    if (WEB_PAGE.test(file.path)) sourceApp(file)
+    else openFileOfRow(file)
+  }
+  // A page a command only declared, such as a phone app's `index.html` that stands for the running app, is no file
+  // the Turn changed.
+  const changed = (page: ProducedFile, rows: readonly ProducedFile[]) =>
+    rows.filter(file => file !== page || file.declared !== true)
   return (
     <section className={css.root} aria-label={t('produced.label')} data-produced-files-row>
       {media.map(file => (
@@ -240,12 +254,16 @@ function ProducedFilesRow({
           onUnavailable={(path) => { setUnshown(previous => new Set(previous).add(path)) }} />
       )}
       {apps.length === 0 && tables(listed)}
-      {apps.map(({ page, name }) => (
-        <AppCard key={page.path} name={apps.some(other => other.page !== page && other.name === name) ? page.path : name}
-          onPreview={() => { if (!previewApp(page)) openFileOfRow(page) }} openWorkspace={openWorkspace} t={t}>
-          {tables(apps.length === 1 ? listed : [page])}
-        </AppCard>
-      ))}
+      {apps.map(({ page, name }) => {
+        const rows = changed(page, apps.length === 1 ? listed : [page])
+        return (
+          <AppCard key={page.path} name={apps.some(other => other.page !== page && other.name === name) ? page.path : name}
+            onPreview={() => { if (!previewApp(page)) openFileOfRow(page) }} onSource={() => { sourceApp(page) }}
+            openWorkspace={openWorkspace} t={t}>
+            {rows.length === 0 ? null : tables(rows, openChanged)}
+          </AppCard>
+        )
+      })}
       {apps.length > 1 && tables(listed.filter(file => file.appEntry !== true))}
     </section>
   )
@@ -264,48 +282,82 @@ function shownIn(shown: ReadonlySet<string> | undefined, file: ProducedFile): bo
 }
 
 /**
- * A Turn that made a site or app: the file tables' card and floating header, titled with the app's name; Details shows
- * and hides the Turn's file rows above the buttons, and Preview opens the app's page in the Files sidebar.
+ * A Turn that made a site or app: the file tables' card and floating header, titled with the app's name; Preview opens
+ * the app's page in the Files sidebar, Source beside it opens the app's code there, and Show in Finder at the row's
+ * end opens the workspace. Changed files, at the header's end beside the name, shows and hides the Turn's file rows
+ * above the buttons.
  */
-function AppCard({ name, onPreview, openWorkspace, t, children }: {
+function AppCard({ name, onPreview, onSource, openWorkspace, t, children }: {
   name: string
   onPreview: () => void
+  onSource: () => void
   /** Open the Session workspace; absent where the Host cannot open it. */
   openWorkspace: (() => void) | undefined
   t: Translate
+  /** The Turn's changed files, or null when it changed none the card lists. */
   children: ReactNode
 }) {
   const [open, setOpen] = useState(false)
   const heading = (
     <span className={`${css.heading} ${css.appHeading}`}>
-      <span className={css.title} title={name}>{name}</span>
+      <button type="button" className={css.title} title={name} onClick={onPreview}>{name}</button>
     </span>
   )
   return (
     <div className={css.card} data-app-files>
-      <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} />
+      <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} action={children === null ? null : (
+        <Tooltip label={t('app.details')} side="top" boundary={appCard}>
+          <button type="button" className={`${css.iconButton} ${css.glassAction}`} aria-label={t('app.details')}
+            aria-expanded={open}
+            onClick={() => { setOpen(value => !value) }}>
+            <IconLucideList />
+          </button>
+        </Tooltip>
+      )} />
       <div className={css.appBody}>
         {open && <div className={css.appDetails}>{children}</div>}
         <div className={css.appActions}>
-          <Button className={css.appButton} aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
-            {t('app.details')}
-          </Button>
-          <Button className={css.appButton} onClick={onPreview}>{t('app.preview')}</Button>
+          <Tooltip label={t('app.preview')} side="top" boundary={appCard}>
+            <button type="button" className={css.appButton} aria-label={t('app.preview')} onClick={onPreview}>
+              <IconLucidePlay />
+            </button>
+          </Tooltip>
+          <Tooltip label={t('app.source')} side="top" boundary={appCard}>
+            <button type="button" className={css.appButton} aria-label={t('app.source')} onClick={onSource}>
+              <IconLucideCode />
+            </button>
+          </Tooltip>
+          {openWorkspace !== undefined && (
+            <Tooltip label={revealLabel(t)} side="top" boundary={appCard}>
+              <button type="button" className={`${css.appButton} ${css.appEnd}`} aria-label={revealLabel(t)}
+                onClick={openWorkspace}>
+                <IconLucideFolderSearch2 />
+              </button>
+            </Tooltip>
+          )}
         </div>
       </div>
     </div>
   )
 }
 
+/** The app card around a control, which its header's tooltip ends flush with. */
+const appCard = (control: Element): Element | null => control.closest('[data-app-files]')
+
 /**
  * A file card's sticky 50px header, as the code block's: its title pill and folder button take a backdrop only once
  * the header pins under the column's navigation band.
  */
-function FloatingHeader({ heading, openWorkspace, t }: {
+function FloatingHeader({ heading, openWorkspace, t, action }: {
   heading: ReactNode
   /** Open the Session workspace; absent where the Host cannot open it. */
   openWorkspace: (() => void) | undefined
   t: Translate
+  /**
+   * The control at the header's end in place of the folder button, as the app card's Changed files glass circle;
+   * null for none. Omitted, the header holds the folder button.
+   */
+  action?: ReactNode
 }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const [scrolled, setScrolled] = useState(false)
@@ -324,7 +376,7 @@ function FloatingHeader({ heading, openWorkspace, t }: {
       <div ref={sentinelRef} className={css.sentinel} aria-hidden="true" />
       <div className={css.header} data-scroll={scrolled || undefined}>
         {heading}
-        {openWorkspace !== undefined && (
+        {action !== undefined ? action : openWorkspace !== undefined && (
           <Tooltip label={revealLabel(t)} side="top" anchor="icon">
             <button type="button" className={css.iconButton} aria-label={revealLabel(t)} onClick={openWorkspace}>
               <IconLucideFolderOpen />

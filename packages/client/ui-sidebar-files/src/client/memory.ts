@@ -24,7 +24,7 @@ export interface ExplorerMemory {
   readonly query: string
   /** Whether the tree also lists the names the deployment ignores by default, such as `.git` and `node_modules`. */
   readonly showIgnored: boolean
-  /** How an HTML file opens: rendered in a sandboxed frame, or as its source. */
+  /** How the open HTML file shows: rendered in a sandboxed frame, or as its source; opening a file starts rendered. */
   readonly htmlView: 'preview' | 'source'
   /**
    * The path that stays above the tree after a folder in an open file's path was pressed, or null: set only while no
@@ -39,26 +39,10 @@ export interface CrumbTrail {
   readonly trail: string
 }
 
-/** A surface the explorer has not shown before, before the saved HTML view is applied. */
+/** A surface the explorer has not shown before: an HTML file opens as its running page. */
 export const FRESH_MEMORY: ExplorerMemory = {
   expanded: new Set(), openFile: null, treeVisible: false, dockWidth: null, query: '', showIgnored: false,
   htmlView: 'preview', browse: null,
-}
-
-/** Browser storage key of the HTML view the reader chose last. */
-const HTML_VIEW_KEY = 'avn.sidebarFiles.htmlView'
-
-/**
- * The HTML view the reader chose last on this browser.
- * @returns the saved view, or `preview` when none was saved.
- */
-export function savedHtmlView(): ExplorerMemory['htmlView'] {
-  try {
-    return localStorage.getItem(HTML_VIEW_KEY) === 'source' ? 'source' : 'preview'
-  } catch {
-    // Storage unavailable: files open rendered, the default.
-    return 'preview'
-  }
 }
 
 /** How the source view draws a file: with line numbers or without, and long lines wrapped or scrolled sideways. */
@@ -100,18 +84,6 @@ export function saveSourceLayout(layout: SourceLayout): void {
     localStorage.setItem(SOURCE_LAYOUT_KEY, JSON.stringify(layout))
   } catch {
     // Same unavailable storage as savedSourceLayout: the choice holds until the view closes.
-  }
-}
-
-/**
- * Save the HTML view the reader chose, so every surface opened after it starts there.
- * @param view - the chosen view.
- */
-export function saveHtmlView(view: ExplorerMemory['htmlView']): void {
-  try {
-    localStorage.setItem(HTML_VIEW_KEY, view)
-  } catch {
-    // Same unavailable storage as savedHtmlView: the choice holds for this surface only.
   }
 }
 
@@ -161,7 +133,7 @@ function keyOf(sessionId: string, surfaceId: string): string {
  * @returns its remembered state, or a fresh one.
  */
 export function recall(sessionId: string, surfaceId: string): ExplorerMemory {
-  return memories.get(keyOf(sessionId, surfaceId)) ?? { ...FRESH_MEMORY, htmlView: savedHtmlView() }
+  return memories.get(keyOf(sessionId, surfaceId)) ?? { ...FRESH_MEMORY }
 }
 
 /**

@@ -20,7 +20,7 @@ import type { ImageAttachmentRef } from '@aeven/attachment'
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import type { ProjectionDefinition } from '@aeven/session-projection'
 import {
-  declaredOutputs, filmFolder, isRecord, mutationCalls, noticeOutputs, resultText, settledMutation, sharedImages,
+  appliedCalls, declaredOutputs, filmFolder, isRecord, mutationCalls, noticeOutputs, resultText, settledMutation, sharedImages,
   type FilmFolder, type MutationCall, type ProducedPath,
 } from './produced.ts'
 import type { TurnDeliverables, TurnDeliverablesState } from './types.ts'
@@ -40,6 +40,9 @@ const producedPathSchema: ZodType<ProducedPath> = z.object({
   image: imageSchema.optional(),
   appEntry: z.boolean().optional(),
   declared: z.literal(true).optional(),
+  shell: z.literal(true).optional(),
+  built: z.literal(true).optional(),
+  opened: z.literal(true).optional(),
 })
 
 const filmFolderSchema: ZodType<FilmFolder> = z.object({ seq: z.number(), folder: z.string() })
@@ -72,7 +75,8 @@ const EMPTY: TurnDeliverablesState = { calls: {}, turns: [] }
  */
 function foldInto(produced: readonly ProducedPath[], next: ProducedPath): readonly ProducedPath[] {
   if (next.appEntry !== undefined) return [...produced, next]
-  const index = produced.findIndex(entry => entry.appEntry === undefined && entry.path === next.path && entry.declared === next.declared)
+  const index = produced.findIndex(entry => entry.appEntry === undefined && entry.path === next.path && entry.declared === next.declared
+    && entry.built === next.built && entry.opened === next.opened)
   if (index < 0) return [...produced, next]
   const seen = produced[index] as ProducedPath
   const counts = seen.counts === undefined || next.counts === undefined
@@ -88,6 +92,10 @@ function foldInto(produced: readonly ProducedPath[], next: ProducedPath): readon
     ...copy.attachmentId === undefined ? {} : { attachmentId: copy.attachmentId },
     ...copy.image === undefined ? {} : { image: copy.image },
     ...seen.declared === true ? { declared: true as const } : {},
+    // A path any file tool wrote is no guess.
+    ...seen.shell === true && next.shell === true ? { shell: true as const } : {},
+    ...seen.built === true ? { built: true as const } : {},
+    ...seen.opened === true ? { opened: true as const } : {},
   }
   return produced.map((entry, at) => (at === index ? merged : entry))
 }
@@ -129,7 +137,7 @@ function withFilm(turns: readonly TurnDeliverables[], turn: number, film: FilmFo
 /** The `turnDeliverables` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnDeliverablesProjectionDefinition = {
   key: 'turnDeliverables',
-  stateVersion: 5,
+  stateVersion: 6,
   stateSchema,
   init: () => EMPTY,
   apply: (state, event) => {
@@ -155,14 +163,15 @@ export const turnDeliverablesProjectionDefinition = {
         const pending = state.calls[callId]
         const calls = pending === undefined ? state.calls : Object.fromEntries(Object.entries(state.calls).filter(([id]) => id !== callId))
         const result = event.data.message.content[0]
-        if (result.isError === true) return calls === state.calls ? state : { ...state, calls }
         const content = result.content as readonly unknown[]
+        const text = resultText(content)
+        const applied = appliedCalls(pending ?? [], text, result.isError === true)
+        if (result.isError === true && applied.length === 0) return calls === state.calls ? state : { ...state, calls }
         const { meta } = event.data
         const images = sharedImages(content)
         const declared = declaredOutputs(event.seq, meta, content)
-        const additions = declared ?? (pending === undefined
-          ? []
-          : pending.map(call => ({ seq: event.seq, path: call.path, ...settledMutation(call, resultText(content), meta) })))
+        const additions = declared
+          ?? applied.map(call => ({ seq: event.seq, path: call.path, ...settledMutation(call, text, meta) }))
         const turns = additions.length === 0 && images.size === 0
           ? state.turns
           : withTurn(state.turns, event.data.turn, additions, images)

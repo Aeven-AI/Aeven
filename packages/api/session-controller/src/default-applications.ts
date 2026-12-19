@@ -15,6 +15,9 @@ import { defineDomain, domainTable, type KvTable } from '@aeven/storage-domain'
 /** Page global in which the Host writes each extension's saved default application. */
 export const DEFAULT_APPLICATIONS_GLOBAL = '__AVN_DEFAULT_APPLICATIONS__'
 
+/** Page global in which the Host writes whether it opens paths on a desktop, which decides how a file's bar starts. */
+export const OPENS_PATHS_GLOBAL = '__AVN_OPENS_PATHS__'
+
 /** One extension's default application, as the open button draws it. */
 export interface SavedApplication {
   readonly id: string
@@ -75,6 +78,7 @@ export class DefaultApplications {
       if (!closed.signal.aborted) this.table = domain.table('extensions')
     })
     ctx.on('webserver/index-inject', (table) => {
+      table.push({ kind: 'global', name: OPENS_PATHS_GLOBAL, value: shown() })
       if (!shown() || this.table === undefined) return
       table.push({ kind: 'global', name: DEFAULT_APPLICATIONS_GLOBAL, value: Object.fromEntries(this.table.entries()) })
     })

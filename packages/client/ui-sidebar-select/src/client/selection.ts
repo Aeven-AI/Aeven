@@ -4,7 +4,7 @@
 export type SidebarContentKind = 'browser' | 'terminal' | 'files' | 'meeting' | 'device'
 
 /** The kinds, in the order the selection lists them. */
-export const SIDEBAR_CONTENT_KINDS: readonly SidebarContentKind[] = ['files', 'browser', 'terminal', 'meeting', 'device']
+export const SIDEBAR_CONTENT_KINDS: readonly SidebarContentKind[] = ['files', 'browser', 'meeting', 'terminal', 'device']
 
 /**
  * Kinds a session holds at most one pill of: picking one again shows the open

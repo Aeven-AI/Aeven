@@ -152,6 +152,22 @@ export function commandDirectories(
 }
 
 /**
+ * Record a listed file's target and version, once per file.
+ * @param found - the files recorded so far, by target key.
+ * @param fs - the filesystem provider, asked for the version a listing left out.
+ * @param entry - the listed file.
+ * @param signal - the call's lifetime.
+ */
+async function recordFile(
+  found: Map<string, WatchedFile>, fs: FileSystem, entry: Awaited<ReturnType<FileSystem['listDir']>>[number], signal: AbortSignal,
+): Promise<void> {
+  const key = String(entry.target.targetKey)
+  if (found.has(key)) return
+  const version = entry.version ?? (await fs.stat(entry.target, signal))?.version
+  found.set(key, { target: entry.target, version: version === undefined ? undefined : String(version), empty: entry.size === 0 })
+}
+
+/**
  * The version of every file of a watched extension in the watched directories, each listed breadth first when
  * recursive, skipping hidden directories and `node_modules`, and stopping after `maxEntries` visited entries in all.
  * @param fs - the filesystem provider.
@@ -187,14 +203,24 @@ async function watchedVersions(
         }
         const dot = entry.name.lastIndexOf('.')
         if (entry.type !== 'file' || dot <= 0 || !directory.extensions.has(entry.name.slice(dot + 1).toLowerCase())) continue
-        const key = String(entry.target.targetKey)
-        if (found.has(key)) continue
-        const version = entry.version ?? (await fs.stat(entry.target, signal))?.version
-        found.set(key, { target: entry.target, version: version === undefined ? undefined : String(version), empty: entry.size === 0 })
+        await recordFile(found, fs, entry, signal)
       }
     }
   }
   return found
+}
+
+/**
+ * The files a later listing holds that an earlier one lacked or held at another version.
+ * @param before - the listing taken before the command.
+ * @param now - the listing taken after it.
+ * @returns the created or changed files, in listing order.
+ */
+function changedFiles(before: ReadonlyMap<string, WatchedFile>, now: ReadonlyMap<string, WatchedFile>): DetectedOutput[] {
+  return [...now]
+    .filter(([key, file]) => !before.has(key) || before.get(key)?.version !== file.version)
+    // An empty file holds nothing to change, such as one a failed earlier write left behind: filling it creates the file.
+    .map(([key, file]) => ({ target: file.target, created: before.get(key)?.empty ?? true }))
 }
 
 /**
@@ -228,11 +254,7 @@ export async function watchOutputs(options: OutputWatchOptions): Promise<OutputW
   const before = await watchedVersions(fs, directories, maxEntries, signal)
   return {
     async changed(callSignal) {
-      const now = await watchedVersions(fs, directories, maxEntries, callSignal)
-      return [...now]
-        .filter(([key, file]) => !before.has(key) || before.get(key)?.version !== file.version)
-        // An empty file holds nothing to change, such as one a failed earlier write left behind: filling it creates the file.
-        .map(([key, file]) => ({ target: file.target, created: before.get(key)?.empty ?? true }))
+      return changedFiles(before, await watchedVersions(fs, directories, maxEntries, callSignal))
     },
   }
 }
@@ -256,10 +278,12 @@ export interface AppBuildWatchOptions {
    * @param page - the absolute path of a folder's missing `index.html`.
    */
   runsAt: (page: string) => Promise<boolean>
+  /** Most entries the app folders' file listing visits before and after the command, across every app. */
+  maxEntries: number
   signal: AbortSignal
 }
 
-/** The build pages a watch saw before the command, and how to list the apps the command then built. */
+/** The build pages and app files a watch saw before the command, and how to list what the command then changed. */
 export interface AppBuildWatch {
   /**
    * Read the build pages again and compare them with the versions taken before the command.
@@ -267,6 +291,66 @@ export interface AppBuildWatch {
    * @returns the `index.html` of each app folder whose build page the command wrote, in folder order.
    */
   built(signal: AbortSignal): Promise<FsTarget[]>
+  /**
+   * List the app folders' files again and compare them with the listing taken before the command.
+   * @param signal - the call's lifetime.
+   * @returns the app files the command created or changed, in listing order.
+   */
+  sources(signal: AbortSignal): Promise<DetectedOutput[]>
+  /**
+   * List the web pages of the folders the command works in again and compare them with the listing taken before it.
+   * @param signal - the call's lifetime.
+   * @returns the pages the command created or changed, in listing order.
+   */
+  pages(signal: AbortSignal): Promise<DetectedOutput[]>
+}
+
+/** The extensions of a web page. */
+const PAGE_EXTENSIONS: ReadonlySet<string> = new Set(['html', 'htm'])
+
+/**
+ * The version of every file in app folders, listed breadth first, skipping hidden entries, `node_modules`, and the
+ * folders a build writes, and stopping after `maxEntries` visited entries in all.
+ * @param fs - the filesystem provider.
+ * @param folders - the app folders.
+ * @param skipped - folder names, directly under an app folder, that hold build output.
+ * @param maxEntries - most directory entries visited across every folder.
+ * @param signal - the call's lifetime.
+ * @returns each file's target and version, by target key.
+ */
+async function appFiles(
+  fs: FileSystem,
+  folders: readonly FsTarget[],
+  skipped: ReadonlySet<string>,
+  maxEntries: number,
+  signal: AbortSignal,
+): Promise<Map<string, WatchedFile>> {
+  const found = new Map<string, WatchedFile>()
+  let visited = 0
+  for (const folder of folders) {
+    const queue: Array<{ dir: FsTarget; top: boolean }> = [{ dir: folder, top: true }]
+    while (queue.length > 0 && visited < maxEntries) {
+      const { dir, top } = queue.shift() as { dir: FsTarget; top: boolean }
+      let entries: Awaited<ReturnType<FileSystem['listDir']>>
+      try {
+        entries = await fs.listDir(dir, signal)
+      } catch {
+        // A directory the command removed or the Host cannot read holds no file this call can record.
+        continue
+      }
+      for (const entry of entries) {
+        if (++visited > maxEntries) break
+        if (entry.name.startsWith('.')) continue
+        if (entry.type === 'directory') {
+          if (entry.name !== 'node_modules' && !(top && skipped.has(entry.name))) queue.push({ dir: entry.target, top: false })
+          continue
+        }
+        if (entry.type !== 'file') continue
+        await recordFile(found, fs, entry, signal)
+      }
+    }
+  }
+  return found
 }
 
 /**
@@ -274,8 +358,14 @@ export interface AppBuildWatch {
  * or one it changes into, that holds an `index.html` or a project that runs without one; the command built it when the
  * `index.html` inside one of the folder's build outputs is new or changed afterwards. The app's own `index.html` then
  * stands for the app, so a command that changes only the app's sources and builds still names the page the reader opens.
+ * The app folder's own files, outside hidden folders, `node_modules`, and the build outputs, are listed too, so the
+ * files a command writes into the app, such as sources it writes with a shell redirect, are named as the app's.
+ *
+ * A folder that is no app by those rules can still hold one whose page its own script builds from another folder, as
+ * `python3 build.py` writes `game.html` and `dist/index.html` from `src/`. The web pages directly inside each folder
+ * the command works in are therefore listed, with the `index.html` of each build output where the folder is no app.
  * @param options - the command, its folders, and the build output folders.
- * @returns the watch, or undefined when no build output is configured or no folder is an app.
+ * @returns the watch, or undefined when no build output is configured or no folder can be watched.
  */
 export async function watchAppBuilds(options: AppBuildWatchOptions): Promise<AppBuildWatch | undefined> {
   const { fs, command, workspace, workdir, buildOutputs, signal } = options
@@ -285,25 +375,51 @@ export async function watchAppBuilds(options: AppBuildWatchOptions): Promise<App
     return info?.type === 'file' ? String(info.version) : undefined
   }
   const apps: Array<{ page: FsTarget; builds: Array<{ target: FsTarget; before: string | undefined }> }> = []
+  const folders: FsTarget[] = []
+  const pageFolders: WatchedDirectory[] = []
+  const looseBuilds: FsTarget[] = []
   for (const directory of commandDirectories(command, workdir, new Set(), options.workspaceRoot)) {
     let page: FsTarget
+    let folder: FsTarget
     const builds: Array<{ target: FsTarget; before: string | undefined }> = []
     try {
+      folder = await fs.resolve(directory, { signal })
       page = await fs.resolve(resolvePath(directory, 'index.html'), { signal })
       if (!options.outsideWorkspace && !fs.contains(workspace, page)) continue
-      if (await version(page, signal) === undefined && !await options.runsAt(resolvePath(directory, 'index.html'))) continue
+      pageFolders.push({ target: folder, recursive: false, extensions: PAGE_EXTENSIONS })
+      const isApp = await version(page, signal) !== undefined || await options.runsAt(resolvePath(directory, 'index.html'))
       for (const output of buildOutputs) {
         const target = await fs.resolve(resolvePath(directory, output, 'index.html'), { signal })
-        builds.push({ target, before: await version(target, signal) })
+        if (isApp) builds.push({ target, before: await version(target, signal) })
+        else looseBuilds.push(target)
       }
+      if (!isApp) continue
     } catch {
       // A folder the provider refuses to resolve or read is one this call cannot watch.
       continue
     }
     apps.push({ page, builds })
+    folders.push(folder)
   }
-  if (apps.length === 0) return undefined
+  if (pageFolders.length === 0) return undefined
+  const pageVersions = async (callSignal: AbortSignal): Promise<Map<string, WatchedFile>> => {
+    const found = await watchedVersions(fs, pageFolders, options.maxEntries, callSignal)
+    for (const target of looseBuilds) {
+      const info = await fs.stat(target, callSignal)
+      if (info?.type === 'file') found.set(String(target.targetKey), { target, version: String(info.version), empty: info.size === 0 })
+    }
+    return found
+  }
+  const pagesBefore = await pageVersions(signal)
+  const skipped = new Set(buildOutputs.map(output => output.split(/[\\/]/)[0] ?? output))
+  const before = await appFiles(fs, folders, skipped, options.maxEntries, signal)
   return {
+    async sources(callSignal) {
+      return changedFiles(before, await appFiles(fs, folders, skipped, options.maxEntries, callSignal))
+    },
+    async pages(callSignal) {
+      return changedFiles(pagesBefore, await pageVersions(callSignal))
+    },
     async built(callSignal) {
       const pages: FsTarget[] = []
       for (const app of apps) {

@@ -15,7 +15,7 @@ import { turnOutlineProjectionDefinition } from './projection.ts'
 
 export type * from './types.ts'
 export { turnDeliverablesProjectionDefinition } from './deliverables-projection.ts'
-export { appEntries, noticeOutputs } from './produced.ts'
+export { appEntries, isFileChange, noticeOutputs } from './produced.ts'
 
 /** Cordis plugin name. */
 export const name = 'session-turn-outline'

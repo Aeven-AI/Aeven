@@ -1,12 +1,12 @@
-/* A phone app's preview (PhoneFrame.tsx): the phone in the room above, its bar below. */
+/* A phone app's preview (PhoneFrame.tsx): the phone in its room, its controls in the pane's address pill. */
 .stage {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   align-items: center;
   min-height: 0;
-  /* Level with the composer's round buttons: the page inset under its card, then the card's own 16px. */
-  padding-bottom: calc(var(--dsw-aeven-page-inset) + 16px);
+  /* Level with the bottom of the chat's composer card, the page inset above the column's foot. */
+  padding-bottom: var(--dsw-aeven-page-inset);
 }
 
 .room {
@@ -17,10 +17,10 @@
 }
 
 /* An iPhone 16 Pro: a 402×874 screen, a 9px black bezel and a 3px metal edge. It keeps this size, and the room sets
-   --phone-scale to fit it. */
+   --phone-scale to fit it; it stands on the room's bottom edge, so its foot lines up with the chat's. */
 .phone {
   position: absolute;
-  top: 50%;
+  bottom: 0;
   left: 50%;
   box-sizing: border-box;
   width: 426px;
@@ -33,7 +33,8 @@
     inset 0 0 0 2px #e5e5ea,
     inset 0 0 0 3px #aeaeb2,
     0 12px 32px rgba(0, 0, 0, 0.12);
-  transform: translate(-50%, -50%) scale(var(--phone-scale, 1));
+  transform: translateX(-50%) scale(var(--phone-scale, 1));
+  transform-origin: bottom center;
 }
 
 .phone[data-turned] {
@@ -139,60 +140,15 @@
   border-radius: 2px 2px 0 0;
 }
 
-/* The composer's Liquid Glass (InputBar.module.css `.add`) as one clear pill: its buttons touch, and only their ink
-   changes under the pointer. */
-.bar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  height: var(--dsw-aeven-control-size);
-  margin-top: 16px;
-  border-radius: var(--dsw-aeven-radius-control);
-  background: transparent;
-  -webkit-backdrop-filter: blur(12px) saturate(180%);
-  backdrop-filter: blur(12px) saturate(180%);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.85),
-    inset 0 -1px 1px rgba(255, 255, 255, 0.9),
-    0 0 0 1px rgba(0, 0, 0, 0.05),
-    0 0.5px 0.5px rgba(0, 0, 0, 0.08),
-    0 2px 6px rgba(0, 0, 0, 0.04);
-}
-
-:global(body[data-ds-dark-theme]) .bar {
-  box-shadow:
-    inset 0 1px 0 0 rgb(255 255 255 / 18%),
-    inset 0 -1px 0 0 rgb(255 255 255 / 18%),
-    0 0 0 0 #ffffff1a,
-    0 2px 6px #0000004d;
-}
-
-.bar .control,
-.bar .control:hover:not(:disabled) {
-  width: var(--dsw-aeven-control-size);
-  height: var(--dsw-aeven-control-size);
-  border-radius: var(--dsw-aeven-radius-control);
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  transition: opacity 150ms ease;
-}
-
-.bar .control:hover:not(:disabled) {
-  opacity: 0.5;
-}
-
-.bar .control svg {
-  width: 20px;
-  height: 20px;
-}
-
-/* The line takes its 1px back, so the buttons on its two sides touch. */
-.rule {
-  flex: none;
-  width: 1px;
+/* The phone's controls in the address pill (FilesPane.tsx `.sitePhoneTools`), drawn as its refresh button; the
+   turn control ends the pill. */
+.control svg {
+  width: 16px;
   height: 16px;
-  margin-right: -1px;
-  background: var(--dsw-alias-border-secondary);
+}
+
+.turn {
+  margin-left: auto;
 }
 
 /* A device's row: its name in full, its system version as a menu row's description at the end. */

@@ -58,6 +58,16 @@
   }
 }
 
+/* While the column is open and holds no pill, the full screen control stands
+   first on this row (FullscreenButton.module.css), so the empty launcher
+   starts one row lower. The small breakpoint offers no full screen, so it
+   makes no room. */
+@media not ((max-width: 640px) or ((pointer: coarse) and (max-height: 500px))) {
+  .launcher {
+    padding-top: var(--dsw-aeven-control-size);
+  }
+}
+
 /* The strip shares its row with the frame's corner controls (full screen,
    the column toggle and the account), so it stops short of them. The row is
    40px under the column's 8px top inset, which centres a 30px pill on the

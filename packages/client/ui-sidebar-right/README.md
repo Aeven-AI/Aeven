@@ -39,7 +39,7 @@ The seat is root-scoped, so the header control reads the current session from th
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-`apply` registers the `sidebarRight` locale namespace, registers `SidebarRightRoot` at the frame's `rightbar` seat with the `sidebar.right.body` child declared under it, and injects a toggle into `conversation.navigation.utilities` at order 90 — ahead of the account avatar's order 100. The injection hook receives the session id for a session-scoped seat and closes over it, so the panel's own control toggles the session the seat belongs to.
+`apply` registers the `sidebarRight` locale namespace, registers `SidebarRightRoot` at the frame's `rightbar` seat with the `sidebar.right.body` child declared under it, and injects a toggle into the frame's `shell.corner` at order 90 — ahead of the account avatar's order 100. The toggle wears the left sidebar's three-line fold glyph. The injection hook receives the session id for a session-scoped seat and closes over it, so the panel's own control toggles the session the seat belongs to.
 
 The frame owns the geometry. `SidebarRightRoot` states nothing about its width: it reads `--avn-frame-rightbar-width`, the custom property ui-layout writes from its store, and resolves its open width from it while `.visible`; a drag is therefore a CSS-only write that never invalidates the transcript's styles. Collapse is the one `.visible` state, so the shell repositions and remounts nothing, and the panel keeps rendering its surface with an unoccupied body.
 

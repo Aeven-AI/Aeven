@@ -18,7 +18,7 @@ const iconNames = Object.keys(icons)
 
 describe('ic_ds_ icon set', () => {
   it('exports the complete icon set', () => {
-    expect(iconNames.length).toBe(188)
+    expect(iconNames.length).toBe(194)
     expect(iconNames).toContain('IconBotOutline16')
   })
 

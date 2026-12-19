@@ -103,6 +103,7 @@ const PRODUCED_FILE_SCHEMA = {
   properties: {
     path: { type: 'string', required: true },
     created: { type: 'boolean', required: true },
+    built: { type: 'boolean', const: true },
   },
 } as const
 

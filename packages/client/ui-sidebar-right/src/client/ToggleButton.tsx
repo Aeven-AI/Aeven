@@ -8,12 +8,13 @@
  * the panel opens and ends up beneath it; the panel's own interior is
  * zero-wide while collapsed and has nowhere to put a way back in. The corner
  * is laid out against the frame, so one control holds one place and serves
- * both directions.
+ * both directions. It wears the left sidebar's fold glyph, so the two column
+ * toggles read as one pair.
  *
  * The seat is root-scoped, so the session the panel belongs to is read here
  * from the global session list rather than injected.
  */
-import { IconPanelRightOutline, Tooltip } from '@aeven/client-ui-primitives'
+import { IconMenuOutline16, Tooltip } from '@aeven/client-ui-primitives'
 import type { ToggleButtonComponentProps } from './contract/slots.ts'
 import css from './ToggleButton.module.css'
 
@@ -32,7 +33,7 @@ export function ToggleButton({ useSessions, rightbarCollapsed, toggleRightbar, t
         aria-expanded={!rightbarCollapsed}
         onClick={() => { toggleRightbar(sessionId) }}
       >
-        <IconPanelRightOutline className={css.toggleIcon} />
+        <IconMenuOutline16 className={css.toggleIcon} />
       </button>
     </Tooltip>
   )

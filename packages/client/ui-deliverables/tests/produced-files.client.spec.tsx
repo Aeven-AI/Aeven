@@ -469,7 +469,7 @@ describe('produced images (#761)', () => {
   })
 
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false,
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false, sourceApp: () => {},
     openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
@@ -557,7 +557,7 @@ describe('producedFileMentions resolver', () => {
 
 describe('a Turn whose turn/start the loaded window lacks', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false,
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false, sourceApp: () => {},
     openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
@@ -585,7 +585,7 @@ describe('a Turn whose turn/start the loaded window lacks', () => {
       ] },
     ]
     const view = render(<ProducedFiles {...props} matched={{ projectedTurn: 7 }} seq={40} useProjection={projecting(projection)} />)
-    fireEvent.click(view.getByText('app.details'))
+    fireEvent.click(view.getByLabelText('app.details'))
     expect(view.getByTitle('/work/vase/src/main.js')).not.toBeNull()
     expect(view.getByTitle('/work/vase/index.html')).not.toBeNull()
     expect(view.queryByTitle('earlier.md')).toBeNull()
@@ -602,7 +602,7 @@ describe('app card', () => {
     ensureWorkspacePathOpen: () => {}, revealFile: () => {}, fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
     useProjection: noProjection, isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true),
-    openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false,
+    openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false, sourceApp: () => {},
   }
   const bakery: ProducedFile[] = [
     { path: '/work/bakery/src/App.tsx', created: false, counts: { added: 9, deleted: 5 } },
@@ -647,7 +647,7 @@ describe('app card', () => {
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={matched ?? []} />)
     expect(view.getByTitle('/work/ref/index.html')).not.toBeNull()
-    for (const button of view.getAllByText('app.preview')) fireEvent.click(button)
+    for (const button of view.getAllByLabelText('app.preview')) fireEvent.click(button)
     expect(previewApp).toHaveBeenCalledTimes(2)
     expect(previewApp).toHaveBeenNthCalledWith(1, expect.objectContaining({ path: '/work/app/dashboard.html' }))
     expect(previewApp).toHaveBeenNthCalledWith(2, expect.objectContaining({ path: '/work/final/app/index.html' }))
@@ -656,16 +656,16 @@ describe('app card', () => {
   it('keeps reference-only indexes as rows and automatically previews unmarked command indexes', () => {
     const file = { path: '/work/index.html', created: true, declared: true as const }
     const view = render(<ProducedFiles {...props} matched={[{ ...file, appEntry: false }]} />)
-    expect(view.queryByText('app.preview')).toBeNull()
+    expect(view.queryByLabelText('app.preview')).toBeNull()
     view.rerender(<ProducedFiles {...props} matched={[file]} />)
-    expect(view.getByText('app.preview')).not.toBeNull()
+    expect(view.getByLabelText('app.preview')).not.toBeNull()
   })
 
   it('previews the index page nearest the workspace root', async () => {
     const previewFile = vi.fn().mockResolvedValue('shown')
     const view = render(<ProducedFiles {...props} previewFile={previewFile}
       matched={[{ path: '/work/bakery/pages/menu.html', created: true }, ...bakery]} />)
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     await vi.waitFor(() => { expect(previewFile).toHaveBeenCalledWith('/work/bakery/index.html') })
   })
 
@@ -676,7 +676,7 @@ describe('app card', () => {
       { path: '/work/projects/bakery/index.html', created: true },
     ]} />)
     expect(view.container.querySelector('[data-app-files] [title="bakery"]')).not.toBeNull()
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/projects/bakery/index.html' }))
   })
 
@@ -695,7 +695,7 @@ describe('app card', () => {
       { path: '/work/invitation.html', created: true },
     ]} />)
     expect(view.container.querySelector('[data-app-files] [title="work"]')).not.toBeNull()
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/invitation.html' }))
   })
 
@@ -727,7 +727,7 @@ describe('app card', () => {
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={matched ?? []} />)
     expect(view.container.querySelector('[data-app-files] [title="site"]')).not.toBeNull()
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/site/index.html' }))
   })
 
@@ -738,7 +738,7 @@ describe('app card', () => {
       { path: '/work/projects/bakery/index.html', created: true },
     ]} />)
     expect(view.container.querySelector('[data-app-files] [title="bakery"]')).not.toBeNull()
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/projects/bakery/index.html' }))
   })
 
@@ -764,7 +764,7 @@ describe('app card', () => {
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={matched ?? []} />)
     expect(view.container.querySelector('[data-app-files] [title="site"]')).not.toBeNull()
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/site/index.html' }))
   })
 
@@ -772,7 +772,7 @@ describe('app card', () => {
     const previewFile = vi.fn().mockResolvedValue('shown')
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewFile={previewFile} previewApp={previewApp} matched={bakery} />)
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/bakery/index.html' }))
     expect(previewFile).not.toHaveBeenCalled()
   })
@@ -789,7 +789,7 @@ describe('app card', () => {
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={moved} />)
     expect(view.container.querySelector('[data-app-files] [title="pagoda-island"]')).not.toBeNull()
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith({ path: '/Users/ana/work/3d/pagoda-island/index.html', created: true })
   })
 
@@ -797,7 +797,7 @@ describe('app card', () => {
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewApp={previewApp}
       matched={[...moved.slice(0, 2), { path: '/Users/ana/work/3d/pagoda-island/web/home.html', created: true }, ...moved.slice(2)]} />)
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/Users/ana/work/3d/pagoda-island/web/home.html' }))
   })
 
@@ -805,7 +805,7 @@ describe('app card', () => {
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewApp={previewApp}
       matched={[...bakery, { path: '/work/notes/todo.md', created: true }]} />)
-    fireEvent.click(view.getByText('app.preview'))
+    fireEvent.click(view.getByLabelText('app.preview'))
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/bakery/index.html' }))
   })
 
@@ -823,19 +823,18 @@ describe('app card', () => {
   it('opens the workspace from its folder button only where the Host can open it', () => {
     const openFile = vi.fn()
     const local = render(<ProducedFiles {...props} isLoopback openFile={openFile} matched={bakery} />)
-    const card = local.container.querySelector('[data-app-files]') as HTMLElement
-    fireEvent.click(card.querySelector('[aria-label]') as HTMLElement)
+    fireEvent.click(local.getByRole('button', { name: /^produced\.showIn/ }))
     expect(openFile).toHaveBeenCalledWith('.')
     local.unmount()
 
     const remote = render(<ProducedFiles {...props} matched={bakery} />)
-    expect(remote.container.querySelector('[data-app-files] button[aria-label]')).toBeNull()
+    expect(remote.queryByRole('button', { name: /^produced\.showIn/ })).toBeNull()
   })
 })
 
 describe('produced-file opening', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewApp: () => false,
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewApp: () => false, sourceApp: () => {},
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
     useProjection: noProjection }

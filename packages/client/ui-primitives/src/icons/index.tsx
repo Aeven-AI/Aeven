@@ -1268,6 +1268,61 @@ export const IconLucideFolderSearch = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** lucide `folder-search-2`: a folder with a magnifier inside it (show a workspace in the system file manager). */
+export const IconLucideFolderSearch2 = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <circle cx="11.5" cy="12.5" r="2.5" />
+    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+    <path d="M13.3 14.3 15 16" />
+  </LucideSvg>
+)
+
+/** lucide `list-indent-increase`: lines with an arrow pointing in (show a docked panel). */
+export const IconLucideListIndentIncrease = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="M21 5H11" />
+    <path d="M21 12H11" />
+    <path d="M21 19H11" />
+    <path d="m3 8 4 4-4 4" />
+  </LucideSvg>
+)
+
+/** lucide `list-indent-decrease`: lines with an arrow pointing out (hide a docked panel). */
+export const IconLucideListIndentDecrease = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="M21 5H11" />
+    <path d="M21 12H11" />
+    <path d="M21 19H11" />
+    <path d="m7 8-4 4 4 4" />
+  </LucideSvg>
+)
+
+/** lucide `app-window-mac`: a window with its three title-bar dots (a web app). */
+export const IconLucideAppWindowMac = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <rect width="20" height="16" x="2" y="4" rx="2" />
+    <path d="M6 8h.01" />
+    <path d="M10 8h.01" />
+    <path d="M14 8h.01" />
+  </LucideSvg>
+)
+
+/** lucide `tablet`: a tablet with its home dot (a phone app). */
+export const IconLucideTablet = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <rect width="16" height="20" x="4" y="2" rx="2" ry="2" />
+    <line x1="12" x2="12.01" y1="18" y2="18" />
+  </LucideSvg>
+)
+
+/** lucide `code`: two angle brackets (show an app's or page's source). */
+export const IconLucideCode = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="m16 18 6-6-6-6" />
+    <path d="m8 6-6 6 6 6" />
+  </LucideSvg>
+)
+
 /** lucide `file`: a file of no more specific type. */
 export const IconLucideFile = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>

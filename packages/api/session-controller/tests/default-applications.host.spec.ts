@@ -12,7 +12,7 @@ import Storage from '@aeven/storage'
 import * as StorageDomain from '@aeven/storage-domain'
 import * as StorageJson from '@aeven/storage-json'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_APPLICATIONS_GLOBAL, DefaultApplications } from '../src/default-applications.ts'
+import { DEFAULT_APPLICATIONS_GLOBAL, DefaultApplications, OPENS_PATHS_GLOBAL } from '../src/default-applications.ts'
 
 const BRAVE = { id: 'com.brave.Browser', name: 'Brave Browser', default: true, icon: 'data:image/png;base64,AA==' }
 const SAFARI = { id: 'com.apple.Safari', name: 'Safari', default: false, icon: null }
@@ -34,7 +34,7 @@ async function host(root: string, shown = true): Promise<{ ctx: Context; saved: 
   let ready = false
   const saved = new DefaultApplications(ctx, () => !ready || shown)
   // The domain opens asynchronously once the storage domain is injected; the page carries the set from then on.
-  await vi.waitFor(() => { expect(injected(ctx)).toHaveLength(1) })
+  await vi.waitFor(() => { expect(injected(ctx)).toHaveLength(2) })
   ready = true
   return { ctx, saved }
 }
@@ -52,11 +52,14 @@ async function scratch(): Promise<string> {
   return root
 }
 
+/** The page's record that this Host opens paths on a desktop. */
+const OPENS: IndexInjection = { kind: 'global', name: OPENS_PATHS_GLOBAL, value: true }
+
 describe('saved default applications', () => {
   it('carries the default of a listed file\'s extension into the index page', async () => {
     const { ctx, saved } = await host(await scratch())
     await saved.remember('/w/site/Index.HTML', [SAFARI, BRAVE])
-    expect(injected(ctx)).toEqual([{
+    expect(injected(ctx)).toEqual([OPENS, {
       kind: 'global',
       name: DEFAULT_APPLICATIONS_GLOBAL,
       value: { html: { id: BRAVE.id, name: BRAVE.name, icon: BRAVE.icon } },
@@ -68,13 +71,13 @@ describe('saved default applications', () => {
     await saved.remember('/w/a.html', [BRAVE])
     await saved.remember('/w/b.html', [SAFARI])
     await saved.remember('/w/Makefile', [BRAVE])
-    expect(injected(ctx)).toEqual([{ kind: 'global', name: DEFAULT_APPLICATIONS_GLOBAL, value: {} }])
+    expect(injected(ctx)).toEqual([OPENS, { kind: 'global', name: DEFAULT_APPLICATIONS_GLOBAL, value: {} }])
   })
 
-  it('carries nothing on a Host that opens no files on a desktop', async () => {
+  it('carries only that it opens no paths on a Host without a desktop', async () => {
     const { ctx, saved } = await host(await scratch(), false)
     await saved.remember('/w/a.html', [BRAVE])
-    expect(injected(ctx)).toEqual([])
+    expect(injected(ctx)).toEqual([{ ...OPENS, value: false }])
   })
 
   it('keeps the saved set across a restart of the Host', async () => {
@@ -84,6 +87,6 @@ describe('saved default applications', () => {
     await first.ctx.fiber.dispose()
     contexts.splice(contexts.indexOf(first.ctx), 1)
     const { ctx } = await host(root)
-    expect(injected(ctx)[0]).toMatchObject({ value: { html: { id: BRAVE.id } } })
+    expect(injected(ctx)[1]).toMatchObject({ value: { html: { id: BRAVE.id } } })
   })
 })

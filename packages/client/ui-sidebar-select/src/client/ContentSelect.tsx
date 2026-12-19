@@ -193,7 +193,13 @@ export function ContentSelect(props: ContentSelectComponentProps) {
   }, [fullscreen, fullscreenState])
 
   return (
-    <div className={css.root} data-sidebar-right-surfaces="" data-fullscreen={fullscreen || undefined}>
+    // The column is where its controls' tooltips end (ui-primitives Tooltip).
+    <div
+      className={css.root}
+      data-sidebar-right-surfaces=""
+      data-tooltip-boundary=""
+      data-fullscreen={fullscreen || undefined}
+    >
       {/* With nothing open the strip draws nothing, and the launcher's first row
           takes this row instead — the corner band's own, where the account
           sits. */}

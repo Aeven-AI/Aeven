@@ -10,7 +10,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { isAbsolute, normalize, relative, resolve as resolvePath } from 'node:path'
+import { extname, isAbsolute, normalize, relative, resolve as resolvePath } from 'node:path'
 import { defineTool, TOOL_ABORTED } from '@aeven/tools'
 import type { GenericCallView, TerminalCallView, ToolExecution, ToolResult, ToolResultView } from '@aeven/tools'
 import { HarnessError } from '@aeven/llm'
@@ -115,6 +115,11 @@ export interface Config {
    * empty turns the check off). A foreground command that declares no `output_files` and works in a folder holding
    * an `index.html` is checked for them: when one is new or changed afterwards, the folder's own `index.html` is
    * recorded as changed, without a stored copy, so a command that edits an app's sources and builds it names the app.
+   * The files the command creates or changes in that folder, outside hidden folders, `node_modules`, and these build
+   * folders, are recorded as the app's sources, also without stored copies.
+   * A web page the command creates or changes directly in a folder it works in, or as the `index.html` of a build
+   * output there, is recorded with `built: true` when the command neither names it nor writes a document, so an app
+   * whose own script builds its page elsewhere than in its sources still names that page.
    */
   detectAppBuildOutputs?: string[]
 }
@@ -276,6 +281,10 @@ function bashDescription(
 interface ProducedRead {
   readonly changed: ReadonlyArray<{ readonly file: { path: string; created: boolean }; readonly target: FsTarget }>
   readonly built: ReadonlyArray<{ path: string; created: boolean }>
+  /** The files the command created or changed inside the apps it works in, named, not stored. */
+  readonly sources: ReadonlyArray<{ path: string; created: boolean; source: true }>
+  /** The other web pages the command wrote, any of which may be the page of an app it built; named, not stored. */
+  readonly pages: ReadonlyArray<{ path: string; created: boolean; built: true }>
 }
 
 /** A watch started before a command over the files it may write that readers open. */
@@ -603,6 +612,10 @@ export function apply(ctx: Context, config: Config = {}): void {
                     path: { type: 'string', required: true },
                     created: { type: 'boolean', required: true },
                     appEntry: { type: 'boolean' },
+                    // A file the command wrote inside an app it works in, listed among the app's changed files.
+                    source: { type: 'boolean' },
+                    // A web page the command wrote without naming it, which may be the page of an app it built.
+                    built: { type: 'boolean' },
                     // The stored copy a reader who cannot open the Host's folders opens instead.
                     attachmentId: { type: 'string' },
                     // The copy's full reference, recorded by copyOutputFiles so the attachment route finds it in the log.
@@ -781,6 +794,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           fs, command: args.command, workspace, workspaceRoot: detectRoot, workdir: workdir ?? detectRoot,
           buildOutputs: appBuildOutputs, outsideWorkspace: !shareOutputFiles, signal: exec.signal,
           runsAt: async page => await ctx.get('appProjects')?.projectAt(page) !== undefined,
+          maxEntries: detectMaxEntries,
         })
         if (outputs === undefined && appBuilds === undefined) return undefined
         const root = shareOutputFiles ? workspace : undefined
@@ -790,19 +804,31 @@ export function apply(ctx: Context, config: Config = {}): void {
         const read = async (signal: AbortSignal): Promise<ProducedRead> => {
           const changed = await outputs?.changed(signal) ?? []
           // A built app's page is named, not stored: the command changed the app's sources, and the page itself is as it was.
-          const built = (await appBuilds?.built(signal) ?? [])
+          const builtPages = (await appBuilds?.built(signal) ?? [])
             .filter(page => !changed.some(file => file.target.targetKey === page.targetKey))
-            .map(page => ({ path: pathOf(page), created: false }))
+          const built = builtPages.map(page => ({ path: pathOf(page), created: false }))
+          // An app's files the command wrote are named as its sources, unless the output check already recorded them.
+          const sourceFiles = (await appBuilds?.sources(signal) ?? [])
+            .filter(file => !changed.some(output => output.target.targetKey === file.target.targetKey))
+          const sources = sourceFiles.map(file => ({ path: pathOf(file.target), created: file.created, source: true as const }))
+          // A document stands in place of the page an exporter wrote beside it, so such a page stays out.
+          const recorded = new Set([...changed.map(file => file.target), ...builtPages].map(target => target.targetKey))
+          const exported = changed.some(file => documentExtensions.has(extname(file.target.displayPath).slice(1).toLowerCase()))
+          const pages = exported ? [] : (await appBuilds?.pages(signal) ?? [])
+            .filter(page => !recorded.has(page.target.targetKey))
+            .map(page => ({ path: pathOf(page.target), created: page.created, built: true as const }))
           return {
             changed: changed.map(file => ({ file: { path: pathOf(file.target), created: file.created }, target: file.target })),
             built,
+            sources,
+            pages,
           }
         }
         return {
           fs, root, read,
           files: async (signal) => {
-            const { changed, built } = await read(signal)
-            return [...changed.map(file => file.file), ...built]
+            const { changed, built, pages } = await read(signal)
+            return [...changed.map(file => file.file), ...built, ...pages]
           },
         }
       }
@@ -871,11 +897,14 @@ export function apply(ctx: Context, config: Config = {}): void {
       const watch = await watchProduced()
       const settle = async (result: ReturnType<typeof finishForeground>) => {
         if (watch === undefined) return result
-        const { changed, built } = await watch.read(exec.signal)
-        if (changed.length === 0 && built.length === 0) return result
+        const { changed, built, sources, pages: wrote } = await watch.read(exec.signal)
+        // An app's own source listing already names a page in the app's folder.
+        const pages = wrote.filter(page => !sources.some(file => file.path === page.path))
+        if (changed.length === 0 && built.length === 0 && sources.length === 0 && pages.length === 0) return result
         const recorded = await recordOutputs(watch.fs, watch.root, result,
           changed.map(file => file.file), changed.map(file => file.target))
-        return built.length === 0 ? recorded : { ...recorded, producedFiles: [...recorded.producedFiles, ...built] }
+        const named = [...built, ...sources, ...pages]
+        return named.length === 0 ? recorded : { ...recorded, producedFiles: [...recorded.producedFiles, ...named] }
       }
       const jobs = backgroundEnabled ? ctx.get('jobs') : undefined
       if (jobs === undefined) {

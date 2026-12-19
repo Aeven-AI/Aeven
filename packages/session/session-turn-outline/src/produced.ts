@@ -32,6 +32,24 @@ export interface ProducedPath {
   readonly image?: ImageAttachmentRef | undefined
   /** Whether a command declared the file as an output, rather than a file tool writing it. */
   readonly declared?: true | undefined
+  /**
+   * Whether the path was read from a shell command's own redirections, as a command that records no files wrote it:
+   * a guess from the command text, which only an app's changed files list.
+   */
+  readonly shell?: true | undefined
+  /** Whether a command that did not name the page wrote it: a candidate for the Turn's preview, never a file row. */
+  readonly built?: true | undefined
+  /** Whether the Turn only showed the page in the Files sidebar: a candidate for its preview, not a change. */
+  readonly opened?: true | undefined
+}
+
+/**
+ * Whether an entry records a change to a file, rather than only a candidate for the Turn's preview.
+ * @param file - one of a Turn's entries.
+ * @returns false for a page the Turn opened, or one a command wrote without naming it.
+ */
+export function isFileChange(file: Pick<ProducedPath, 'built' | 'opened'>): boolean {
+  return file.built !== true && file.opened !== true
 }
 
 /**
@@ -61,6 +79,76 @@ export interface MutationCall {
   readonly lines?: number | undefined
   /** Whether the call itself names a create (`str_replace_editor` `create`). */
   readonly creates: boolean
+}
+
+/** A here-document's opening, whose body lines are data, not commands: `<<EOF`, `<<-'EOF'`, `<< "EOF"`. */
+const HEREDOC = /<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w-]*))/g
+/** A `cd` at a command's start, with its target. */
+const CD = /(?:^|&&|\|\||;|\(|\bthen\b|\bdo\b)\s*cd\s+(?:'([^']+)'|"([^"]+)"|([^\s;&|)]+))/g
+/** A file a command writes: an output redirection or `tee`, not a descriptor duplication such as `2>&1`. */
+const WRITE = /(?:(?<![\d&<>=])>>?(?!&)|\btee\s+(?:-a\s+)?)\s*(?:'([^']+)'|"([^"]+)"|([^\s;&|()<>]+))/dg
+/** A quoted string, whose `>` and `cd` are text, not shell syntax. */
+const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g
+
+/**
+ * The files a shell command's text writes through redirections and `tee`, each resolved against the folder the
+ * command is in at that point: its `workdir`, then each `cd` it makes. Here-document bodies are skipped, and device
+ * and temporary paths are left out.
+ * @param command - the command text.
+ * @param workdir - the folder the command starts in, when the call named one.
+ * @returns the written paths, relative to the starting folder unless absolute, in order and once each.
+ */
+export function shellWrites(command: string, workdir?: string): string[] {
+  const join = (base: string, path: string): string => {
+    if (path.startsWith('/') || path.startsWith('~')) return path
+    const parts = base === '' ? [] : base.split('/')
+    for (const part of path.split('/')) {
+      if (part === '' || part === '.') continue
+      if (part === '..') parts.pop()
+      else parts.push(part)
+    }
+    return (base.startsWith('/') ? '/' : '') + parts.filter(Boolean).join('/')
+  }
+  let folder = workdir ?? ''
+  const written: string[] = []
+  const ends: string[] = []
+  for (const line of command.split('\n')) {
+    if (ends.length > 0) {
+      if (line.replace(/^\t+/, '') === ends[0]) ends.shift()
+      continue
+    }
+    // Quoted text is blanked for matching and read back by position, so only a quoted target keeps its text.
+    const masked = line.replace(QUOTED, quoted => `${quoted[0]}${'\u0000'.repeat(quoted.length - 2)}${quoted[0]}`)
+    const original = (match: RegExpMatchArray): string | undefined => {
+      for (const group of [1, 2, 3]) {
+        const span = match.indices?.[group]
+        if (span !== undefined) return line.slice(span[0], span[1])
+      }
+      return undefined
+    }
+    const events: Array<{ at: number; cd?: string; write?: string }> = []
+    for (const match of masked.matchAll(new RegExp(CD.source, 'dg'))) {
+      const target = original(match)
+      if (target !== undefined) events.push({ at: match.index, cd: target })
+    }
+    for (const match of masked.matchAll(WRITE)) {
+      const target = original(match)
+      if (target !== undefined && !target.includes('$')) events.push({ at: match.index, write: target })
+    }
+    for (const event of events.sort((a, b) => a.at - b.at)) {
+      if (event.cd !== undefined) folder = join(folder, event.cd)
+      else if (event.write !== undefined) {
+        const path = join(folder, event.write)
+        if (/^\/(?:dev|tmp|private\/tmp|var\/folders)\//.test(path) || written.includes(path)) continue
+        written.push(path)
+      }
+    }
+    for (const match of line.matchAll(HEREDOC)) {
+      const end = match[1] ?? match[2] ?? match[3]
+      if (end !== undefined) ends.push(end)
+    }
+  }
+  return written
 }
 
 /**
@@ -232,9 +320,32 @@ export function mutationCalls(wireName: string, argsRaw: string): MutationCall[]
     case 'str_replace_editor':
       path = editorMutationPath(args)
       return path === null ? [] : [{ name, path, creates: args.command === 'create' }]
+    case 'bash':
+      // A command result that records its files replaces these guesses (`declaredOutputs`).
+      if (typeof args.command !== 'string') return []
+      return shellWrites(args.command, typeof args.workdir === 'string' ? args.workdir : undefined)
+        .map(written => ({ name, path: written, creates: false }))
+    case 'sidebar_files':
+      path = args.action === 'open' ? pathValue(args.path) : null
+      return path === null || !/\.html?$/i.test(path) ? [] : [{ name, path, creates: false }]
     default:
       return []
   }
+}
+
+/**
+ * The calls of one tool call that took effect. A failed `edit` of several files keeps the files it changed before the
+ * failure, which its error reports as `Already edited: …` with the count of files it did not reach.
+ * @param calls - the recognized calls, in the order the tool applies them.
+ * @param text - the result's model-facing text.
+ * @param isError - whether the tool call failed.
+ * @returns every call of a successful result, the applied ones of a partly applied edit, else none.
+ */
+export function appliedCalls(calls: readonly MutationCall[], text: string, isError: boolean): readonly MutationCall[] {
+  if (!isError) return calls
+  if (calls[0]?.name !== 'edit' || !/^(?:Error: )?Already edited: /.test(text)) return []
+  const skipped = / The remaining (\d+) file\(s\) were not edited\.\s*$/.exec(text)?.[1]
+  return calls.slice(0, Math.max(0, calls.length - 1 - Number(skipped ?? 0)))
 }
 
 /**
@@ -265,10 +376,16 @@ function hunkCounts(meta: unknown, path: string): LineCounts | undefined {
  * @param call - the recognized call.
  * @param text - the result's model-facing text.
  * @param meta - the result's opaque `meta`.
- * @returns whether it created the file, and its line counts when recorded. The wire value omits missing counts.
+ * @returns whether it created the file, and its line counts when recorded; a shell command's guessed write is marked
+ * `shell` and counts as a change, and a page the Files sidebar opened is marked `opened`. The wire value omits missing
+ * counts.
  */
-export function settledMutation(call: MutationCall, text: string, meta: unknown): Pick<ProducedPath, 'created' | 'counts' | 'appEntry'> {
+export function settledMutation(
+  call: MutationCall, text: string, meta: unknown,
+): Pick<ProducedPath, 'created' | 'counts' | 'appEntry' | 'shell' | 'opened'> {
   const entry = call.appEntry === undefined ? {} : { appEntry: call.appEntry }
+  if (call.name === 'bash') return { created: false, shell: true }
+  if (call.name === 'sidebar_files') return { created: false, opened: true }
   if (call.name === 'str_replace_editor') return { created: call.creates }
   // `write` reports `Created file` for a path that did not exist, and Claude Code's `Write` reports `File created`;
   // both record hunks only for an update, so a create's lines are its whole content.
@@ -373,7 +490,10 @@ export function declaredOutputs(seq: number, meta: unknown, content: readonly un
     const attachmentId = typeof file.attachmentId === 'string' ? file.attachmentId : stored.get(basename(file.path as string))
     const image = attachmentId === undefined ? undefined : images.get(attachmentId)
     return [{
-      seq, path: file.path as string, created: file.created, declared: true as const,
+      seq, path: file.path as string, created: file.created,
+      // A file a command wrote inside an app is one of the app's sources, listed as a file tool's write is.
+      ...file.source === true ? {} : { declared: true as const },
+      ...file.built === true ? { built: true as const } : {},
       ...typeof file.appEntry === 'boolean' && /\.html?$/i.test(file.path as string) ? { appEntry: file.appEntry } : {},
       ...attachmentId === undefined ? {} : { attachmentId },
       ...image === undefined ? {} : { image },
