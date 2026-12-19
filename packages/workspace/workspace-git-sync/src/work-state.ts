@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, type Stats } from 'node:fs'
 import { cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap } from 'yjs'
 import { brandString } from '@aeven/brand'
@@ -17,7 +17,7 @@ import { mapConcurrent } from '@aeven/concurrency'
 import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
-import { COPY_MISSING, isLocked, openTransfer, removeTransfer, type Git, type GitResult } from './git.ts'
+import { isLocked, openTransfer, removeTransfer, type Git, type GitResult } from './git.ts'
 import type { RepositoryUnit } from './nested.ts'
 import { folderComplete, untilFolder } from './wait.ts'
 
@@ -351,6 +351,7 @@ export class WorkState {
       owner,
       path: join(this.options.transferRoot(owner), 'incoming', checkpoint.folder),
       peers: [brandString<FileSyncPeerId>(checkpoint.peer)],
+      exact: true,
     })
   }
 
@@ -496,7 +497,7 @@ export class WorkState {
       const held = await this.seenHere(account, unit, path)
       // An unchanged work tree whose folder still holds the checkpoint is only shared again, as after a restart.
       if (published?.id === id && (await readMeta(dir))?.id === id) {
-        await fileSync.share({ id: brandString<FileSyncFolderId>(folderId), owner, path: dir })
+        await fileSync.share({ id: brandString<FileSyncFolderId>(folderId), owner, path: dir, exact: true })
         const seen = joined(this.seenOf(account, unit, published), held)
         if (published.seen === undefined || brings(seen, published.seen)) checkpoints.set(key, { ...published, seen })
         await this.record(unit, path, seen)
@@ -520,7 +521,7 @@ export class WorkState {
         if (existsSync(join(staging, entry))) await rename(join(staging, entry), join(dir, entry))
       }
       await writeFile(join(dir, META), JSON.stringify(meta), { flag: 'wx' })
-      await fileSync.share({ id: brandString<FileSyncFolderId>(folderId), owner, path: dir })
+      await fileSync.share({ id: brandString<FileSyncFolderId>(folderId), owner, path: dir, exact: true })
       // A folder shared before is read again now: the transport alone notices a change only seconds later, which the
       // device that takes over would wait for.
       await fileSync.scan(brandString<FileSyncFolderId>(folderId), [META, DIFF, BUNDLE, UNTRACKED])
@@ -803,23 +804,38 @@ export class WorkState {
     return await this.copyIn(path, incoming, files)
   }
 
-  /** Copy a checkpoint's untracked files into a work tree, where a file that is already there stays. */
+  /**
+   * Copy the untracked files a checkpoint names into a work tree, where a file that is already there stays. The folder
+   * may hold others: a device that started again has no record of what it removed from its folder, and the transport
+   * then brings the receivers' old files back to it.
+   */
   private async copyIn(path: string, incoming: string, files: readonly string[]): Promise<boolean> {
-    if (files.length === 0) return true
+    const from = join(incoming, UNTRACKED)
+    const found = await mapConcurrent(files, this.options.checkpointFileConcurrency, async entry =>
+      (await lstat(join(from, ...entry.split('/'))).catch(() => undefined))?.isFile() === true)
+    const missing = files.filter((_, index) => found[index] !== true)
+    if (missing.length > 0) this.warn(`untracked files of another device did not arrive in ${path}: ${missing.join(', ').slice(0, 300)}`)
+    const here = files.filter((_, index) => found[index] === true)
     if (this.options.confined) {
-      // A confined copy keeps files the work tree already has, as the loop below does for this device's own user.
-      const copied = await this.git.tool(COPY_MISSING.concat(`${join(incoming, UNTRACKED)}/.`, '.'), { cwd: path, roots: [incoming] })
-      if (copied.exitCode === 0) return true
-      this.warn(`copying the untracked files from another device failed: ${copied.stderr.trim().slice(-300)}`)
-      return false
+      // A confined copy keeps files the work tree already has, as the loop below does for this device's own user. The
+      // directories come first: once GNU `cp` made one itself, it fails for every later file that is already there.
+      for (const batch of batches(here)) {
+        const directories = [...new Set(batch.map(entry => posix.dirname(entry)))]
+        const made = await this.git.tool(['mkdir', '-p', '--', ...directories], { cwd: path })
+        const copied = made.exitCode !== 0 ? made : await this.git.tool(
+          ['cp', '--parents', '--update=none', '--no-dereference', '-t', path, '--', ...batch], { cwd: from, roots: [path] },
+        )
+        if (copied.exitCode === 0) continue
+        this.warn(`copying the untracked files from another device failed: ${copied.stderr.trim().slice(-300)}`)
+        return false
+      }
+      return true
     }
-    for (const entry of files) {
-      const segments = entry.split('/')
-      const to = join(path, ...segments)
-      const from = join(incoming, UNTRACKED, ...segments)
-      if (existsSync(to) || (await lstat(from).catch(() => undefined))?.isFile() !== true) continue
+    for (const entry of here) {
+      const to = join(path, ...entry.split('/'))
+      if (existsSync(to)) continue
       await mkdir(dirname(to), { recursive: true })
-      await cp(from, to)
+      await cp(join(from, ...entry.split('/')), to)
     }
     return true
   }

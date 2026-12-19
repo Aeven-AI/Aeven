@@ -31,6 +31,7 @@ function host(bytes: number) {
   const bind = vi.fn(() => Promise.resolve())
   const setFileStatus = vi.fn()
   const ctx = {
+    bail: () => undefined,
     workspaceRegistry: {
       list: () => [workspace],
       get: () => workspace,

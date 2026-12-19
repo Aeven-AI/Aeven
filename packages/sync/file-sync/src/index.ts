@@ -55,6 +55,11 @@ export interface FileSyncFolder {
    * an earlier version left in the folder are removed. Absent, a conflict keeps both versions.
    */
   derived?: boolean
+  /**
+   * The folder carries files a Host chose one by one, such as the work of a repository, so every file in it travels.
+   * Every device sharing it sets this. Absent, files the user's ignore patterns name stay behind.
+   */
+  exact?: boolean
 }
 
 /** Where one shared folder stands on this device. */
@@ -240,9 +245,10 @@ export abstract class FileSync extends Service {
   /**
    * List the files of a shared folder that two devices changed differently.
    * @param id - a folder {@link share} started.
-   * @returns each conflicting file and the copy of its other version.
+   * @param inside - `/`-separated directory in the folder whose files to list; every file when omitted.
+   * @returns each conflicting file and the copy of its other version, relative to the folder.
    */
-  abstract conflicts(id: FileSyncFolderId): Promise<FileSyncConflict[]>
+  abstract conflicts(id: FileSyncFolderId, inside?: string): Promise<FileSyncConflict[]>
 
   /**
    * Keep one version of a conflicting file: `file` keeps the version under its name and removes the copy, `copy`

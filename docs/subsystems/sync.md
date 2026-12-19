@@ -190,9 +190,10 @@ abstract prioritize(id: FileSyncFolderId, path: string): Promise<boolean>
 /**
  * List the files of a shared folder that two devices changed differently.
  * @param id - a folder {@link share} started.
- * @returns each conflicting file and the copy of its other version.
+ * @param inside - `/`-separated directory in the folder whose files to list; every file when omitted.
+ * @returns each conflicting file and the copy of its other version, relative to the folder.
  */
-abstract conflicts(id: FileSyncFolderId): Promise<FileSyncConflict[]>
+abstract conflicts(id: FileSyncFolderId, inside?: string): Promise<FileSyncConflict[]>
 
 /**
  * Keep one version of a conflicting file: `file` keeps the version under its name and removes the copy, `copy`

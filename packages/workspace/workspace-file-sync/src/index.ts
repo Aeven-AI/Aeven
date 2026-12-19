@@ -59,6 +59,11 @@ export interface Config {
   turnWaitMs: number
   /** Most conversations whose last turn's files an account or a shared project lists. */
   turnsKept: number
+  /**
+   * How long a workspace in the Aeven folder that an earlier version shared as a folder of its own must be current with
+   * a connected device before only the Aeven folder carries it, in milliseconds.
+   */
+  carryAfterMs: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
   scanDelayMs: number
   /** Longest a command that reads the whole tree waits for a workspace's first download to finish. */
@@ -106,6 +111,7 @@ export const Config: Schema<Config> = Schema.object({
   readPollMs: Schema.natural().min(10).default(100),
   turnWaitMs: Schema.natural().default(15_000),
   turnsKept: Schema.natural().min(1).default(200),
+  carryAfterMs: Schema.natural().default(30_000),
   scanDelayMs: Schema.natural().default(100),
   gateWaitMs: Schema.natural().default(60_000),
   batteryDeferBytes: Schema.natural().default(100 * 1024 ** 2),

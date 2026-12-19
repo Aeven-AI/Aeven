@@ -121,6 +121,55 @@ describe('work from another device', () => {
     expect(readFileSync(join(there, '.shots', 'menu.txt'), 'utf8')).toBe('second')
   })
 
+  it('carries an untracked file the user\'s ignore patterns name', async () => {
+    const { desktop, cloud, clone } = await setup()
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, '.tmp', 'notes.md'), 'notes\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+
+    const there = await clone(join(cloud.home, 'copy'))
+    await cloud.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, '.tmp', 'notes.md'), 'utf8')).toBe('notes\n')
+  })
+
+  it.each([false, true])('leaves out a file the transfer folder holds and the checkpoint does not name (confined: %s)', async (confined) => {
+    const { made, desktop, clone } = await setup()
+    const real = realGit()
+    // GNU `cp`, which other platforms lack: a whole folder, or the files named.
+    const jailed = Object.assign(Object.create(real) as Git, {
+      tool: async (argv: readonly string[], run: GitRun) => {
+        if (argv[0] !== 'cp') return await real.tool(argv, run)
+        if (!argv.includes('--parents')) cpSync(argv.at(-2) ?? '', join(run.cwd, argv.at(-1) ?? ''), { recursive: true, force: false })
+        else {
+          const to = argv[argv.indexOf('-t') + 1] ?? ''
+          let made = false
+          for (const entry of argv.slice(argv.indexOf('--') + 1)) {
+            // Once it made a directory, it takes no later file for one that is already there.
+            if (made && existsSync(join(to, entry))) return { exitCode: 1, stdout: '', stderr: `cp: cannot create regular file '${entry}': File exists` }
+            made ||= !existsSync(dirname(join(to, entry)))
+            cpSync(join(run.cwd, entry), join(to, entry), { force: false })
+          }
+        }
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    })
+    const host = made.device('host', confined, 10 * 1024 * 1024, [], jailed)
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'notes', 'new.md'), 'notes\n')
+    write(join(here, 'zoom.md'), 'zoom\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+    // The transport brought the file's old name back from a receiver.
+    const folders = join(desktop.home, 'transfer', 'checkpoints')
+    for (const folder of readdirSync(folders)) write(join(folders, folder, 'untracked', 'notes', 'old.md'), 'notes\n')
+
+    const there = await clone(join(host.home, 'copy'))
+    // The copy of an interrupted apply: one file came, the other's folder did not.
+    write(join(there, 'zoom.md'), 'zoom\n')
+    await host.state.apply('owner', workspace, there, signal)
+    expect(readdirSync(join(there, 'notes'))).toEqual(['new.md'])
+    expect(made.warnings.filter(warning => warning.includes('failed'))).toEqual([])
+  })
+
   it('reaches a new copy that replaced one where it was already applied', async () => {
     const { desktop, cloud, clone } = await setup()
     const here = await clone(join(desktop.home, 'site'))

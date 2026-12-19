@@ -27,6 +27,10 @@ function device(
     path?: string
     members?: ReadonlySet<string>
     paused?: boolean
+    /** The account's Aeven folder here. */
+    aevenFolder?: string
+    keeper?: string
+    root?: string
   } = {},
 ) {
   const workspace = {
@@ -43,9 +47,12 @@ function device(
   project.members.getMap('members').set(owner, role)
   project.peers.getMap('peers').set('peer-friend', { member: 'owner' })
   project.peers.getMap('peers').set('peer-gone', { member: 'removed' })
-  if (options.described === true) project.folders.getMap('folders').set(PROJECT, { folder: 'f-project', bytes: 10, files: 1 })
+  if (options.described === true) project.folders.getMap('folders').set(PROJECT, {
+    folder: 'f-project', bytes: 10, files: 1, ...options.keeper === undefined ? {} : { keeper: options.keeper },
+  })
   const documents: Record<string, Y.Doc> = { 'file-sync/peers': project.peers, 'file-sync/folders': project.folders, 'project/members': project.members }
   const ctx = {
+    bail: () => options.aevenFolder,
     workspaceRegistry: {
       list: () => [workspace], get: () => workspace, filesPaused: () => options.paused === true, bind, setFileStatus: vi.fn(),
     },
@@ -60,7 +67,7 @@ function device(
     logger: () => ({ warn: () => {}, info: () => {} }),
   } as unknown as Context
   const files = new WorkspaceFiles(ctx, {
-    completeDirectory: '/tmp/shared-project-complete', minFreeDiskRatio: 0.1, managedRoot: options.managedRoot,
+    completeDirectory: '/tmp/shared-project-complete', minFreeDiskRatio: 0.1, managedRoot: options.managedRoot, root: options.root,
   } as unknown as WorkspaceFilesOptions)
   const accountFolders = new Y.Doc()
   if (options.accountFolder !== undefined) accountFolders.getMap('folders').set('w1', { folder: options.accountFolder, bytes: 5, files: 1 })
@@ -93,6 +100,20 @@ describe('a workspace shared as a project', () => {
     // A device of a member the project no longer lists receives nothing.
     expect(setPeers).toHaveBeenLastCalledWith(SCOPE, ['peer-friend'])
     expect(share).toHaveBeenCalledWith({ id: 'f-account', owner: SCOPE, path: '/tmp/shared-project-w1' })
+  })
+
+  it('keeps a project in the Aeven folder on one of the owner\'s devices only', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'shared-project-keeper-')))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const options = { described: true, aevenFolder: root, path: join(root, 'chats/plan'), root: join(root, '.placed') }
+    const first = device('owner', 'owner', options)
+    await first.pass()
+    expect(first.project.folders.getMap('folders').get(PROJECT)).toMatchObject({ keeper: 'd1' })
+    expect(first.bind).not.toHaveBeenCalled()
+    const second = device('owner', 'owner', { ...options, keeper: 'd0' })
+    await second.pass()
+    expect(second.bind).toHaveBeenCalledWith('w1', join(root, '.placed', 'Plan'))
+    expect(second.share).not.toHaveBeenCalled()
   })
 
   it('shares a member\'s folder under the owner\'s folder id and publishes the member\'s device', async () => {
@@ -253,6 +274,7 @@ function host() {
   const documents: Record<string, Y.Doc> = { 'file-sync/peers': project.peers, 'file-sync/folders': project.folders, 'project/members': project.members }
   const unshare = vi.fn(() => Promise.resolve())
   const ctx = {
+    bail: () => undefined,
     workspaceRegistry: {
       list: () => workspaces.filter(workspace => present.has(workspace.owner)),
       get: (id: string) => workspaces.find(workspace => workspace.id === id),
@@ -343,6 +365,7 @@ describe('a change of a shared project', () => {
       if (scope !== undefined) docOf(owner, 'workspace/shared-projects').getMap('workspaces').set(`w-${owner}`, { projectId: PROJECT, scope })
     }
     const ctx = {
+      bail: () => undefined,
       workspaceRegistry: { list: () => [], get: () => undefined, filesPaused: () => false, setFileStatus: vi.fn() },
       fileSync: { peerId: () => Promise.resolve('peer-self'), setPeers: vi.fn(), setPaused: vi.fn(), status: () => undefined },
       sync: {

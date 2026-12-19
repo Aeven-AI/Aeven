@@ -1209,7 +1209,7 @@ export class WorkspaceRepositories {
         return request?.folder === folder && request.state === 'ready' ? request : undefined
       })
       if (ready?.holder === undefined || ready.bytes === undefined) return false
-      await fileSync.share({ id: folder, owner, path: transfer, peers: [brandString<FileSyncPeerId>(ready.holder)] })
+      await fileSync.share({ id: folder, owner, path: transfer, peers: [brandString<FileSyncPeerId>(ready.holder)], exact: true })
       const bundle = join(transfer, BUNDLE)
       const bytes = ready.bytes
       const arrived = await untilFolder(this.ctx, fileSync, folder, deadline, async () => {
@@ -1288,7 +1288,7 @@ export class WorkspaceRepositories {
         await mkdir(directory, { recursive: true })
         await this.git.output(['bundle', 'create', join(directory, BUNDLE), '--all'], { cwd: path, roots: [directory], transfer: true })
         const bytes = (await stat(join(directory, BUNDLE))).size
-        await fileSync.share({ id: folder, owner, path: directory, peers: [brandString<FileSyncPeerId>(request.peer)] })
+        await fileSync.share({ id: folder, owner, path: directory, peers: [brandString<FileSyncPeerId>(request.peer)], exact: true })
         if (requests.get(key)?.folder === request.folder) requests.set(key, { ...request, state: 'ready', holder: await fileSync.peerId(), bytes })
       } catch (error) {
         // A copy this device could not write goes back to the account's other holders at once.

@@ -9,7 +9,7 @@ import { brandString } from '@aeven/brand'
 import { spawn } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import * as Y from 'yjs'
 import type { Git, GitResult, GitRun } from '../src/git.ts'
 import { WorkState } from '../src/work-state.ts'
@@ -101,8 +101,8 @@ const idle: FileSyncFolderStatus = { state: 'idle', globalBytes: 0, globalFiles:
 export function account() {
   const root = mkdtempSync(join(tmpdir(), 'avn-git-devices-'))
   const doc = new Y.Doc()
-  /** Each shared folder's first sharer, the device whose files it sends. */
-  const published = new Map<FileSyncFolderId, string>()
+  /** Each shared folder as its first sharer shares it, the device whose files it sends. */
+  const published = new Map<FileSyncFolderId, FileSyncFolder>()
   const devices: Device[] = []
   const warnings: string[] = []
   /** Transfer folders a device had read again after writing them. */
@@ -125,10 +125,15 @@ export function account() {
       peerId: () => Promise.resolve(peer),
       share: (folder: FileSyncFolder) => {
         const from = published.get(folder.id)
-        if (from === undefined) published.set(folder.id, folder.path)
-        else if (from !== folder.path) {
+        if (from === undefined || from.path === folder.path) published.set(folder.id, folder)
+        else {
           rmSync(folder.path, { recursive: true, force: true })
-          cpSync(from, folder.path, { recursive: true })
+          // The user's ignore patterns name temporary files, which only a folder shared as exact on both sides carries.
+          const all = from.exact === true && folder.exact === true
+          cpSync(from.path, folder.path, {
+            recursive: true,
+            filter: file => all || !relative(from.path, file).split(sep).some(name => name.endsWith('.tmp')),
+          })
         }
         return Promise.resolve()
       },
