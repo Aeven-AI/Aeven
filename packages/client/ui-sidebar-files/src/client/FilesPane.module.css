@@ -954,16 +954,16 @@
   visibility: hidden;
 }
 
-.publishLabel {
+.publishWords {
   display: inline-grid;
   justify-items: center;
 }
 
-.publishLabel > span {
+.publishWords > span {
   grid-area: 1 / 1;
 }
 
-.publishLabel > span[aria-hidden] {
+.publishWords > span[aria-hidden] {
   visibility: hidden;
 }
 

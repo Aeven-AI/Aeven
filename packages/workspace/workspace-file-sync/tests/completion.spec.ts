@@ -92,3 +92,28 @@ it('keeps a complete folder current until the transport first reports it, and wa
   await receiver.files.folderChanged(FOLDER)
   expect(receiver.reported.get(WORKSPACE)).toEqual({ state: 'waiting' })
 })
+
+it('settles two devices that count a complete folder differently, and records a count again only once it changes', async () => {
+  const doc = new Y.Doc()
+  const folders = doc.getMap<SyncedWorkspaceFiles>('folders')
+  folders.set(WORKSPACE, { folder: FOLDER, bytes: 4, files: 1, counted: true })
+  // One device has yet to receive the other's file list, so each agrees with itself on another total.
+  let mine: FileSyncFolderStatus = { ...idle, globalBytes: 9, globalFiles: 2 }
+  const here = device(doc, () => mine)
+  const there = device(doc, () => ({ ...idle, globalBytes: 4, globalFiles: 1 }))
+  for (const side of [here, there]) {
+    await (side.files as unknown as { markComplete(id: FileSyncFolderId): Promise<void> }).markComplete(FOLDER)
+  }
+  let writes = 0
+  doc.on('update', () => { writes += 1 })
+  // Every write of one device reaches the other, which looks at the folder again.
+  for (let round = 0; round < 10; round += 1) {
+    await here.files.folderChanged(FOLDER)
+    await there.files.folderChanged(FOLDER)
+  }
+  expect(writes).toBeLessThanOrEqual(2)
+
+  mine = { ...idle, globalBytes: 12, globalFiles: 3 }
+  await here.files.folderChanged(FOLDER)
+  expect(folders.get(WORKSPACE)).toMatchObject({ bytes: 12, files: 3 })
+})

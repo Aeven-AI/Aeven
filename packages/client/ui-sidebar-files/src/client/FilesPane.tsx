@@ -2827,7 +2827,7 @@ function FileView({
   const viewLabel = phonePage === null && (showPreview || sourceless) ? t('file.source') : t('file.preview')
   // Both words lie on one another, so the button is as wide as the longer one and a publish moves nothing beside it.
   const publishLabel = (
-    <span className={css.publishLabel}>
+    <span className={css.publishWords}>
       <span aria-hidden={shownPublished || undefined}>{t('publish.publish')}</span>
       <span aria-hidden={!shownPublished || undefined}>{t('publish.published')}</span>
     </span>

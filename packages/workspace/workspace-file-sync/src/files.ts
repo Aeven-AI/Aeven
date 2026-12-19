@@ -130,6 +130,8 @@ export class WorkspaceFiles {
   private readonly statuses: WorkspaceFileStatusReport
   /** Paths waiting for a targeted scan, by folder. */
   private readonly pendingScans = new Map<FileSyncFolderId, Set<string>>()
+  /** The size and file count this device last recorded, or found recorded, for each folder. */
+  private readonly counted = new Map<FileSyncFolderId, { readonly bytes: number; readonly files: number }>()
   /** Each folder's last count of conflicting files and when it was taken. */
   private readonly conflictCounts = new Map<FileSyncFolderId, { count: number; at: number }>()
   /** Serializes each account's reconciliation, so a bind it causes runs after the pass that made it. */
@@ -271,8 +273,14 @@ export class WorkspaceFiles {
       else this.statuses.set(workspace, conflicts > 0 ? { state: 'conflict', count: conflicts } : fileStatus)
     }
     if (!complete || status.state !== 'idle' || status.needFiles > status.failedFiles) return
-    if (entry.counted === true && entry.bytes === status.globalBytes && entry.files === status.globalFiles) return
-    folders.set(key, { ...entry, bytes: status.globalBytes, files: status.globalFiles, counted: true })
+    // Two devices may count one folder differently, as before either has the other's file list. Each records its count
+    // once and again only when that count changes; answering the other's count with its own would never end.
+    const counted = this.counted.get(id)
+    const counts = { bytes: status.globalBytes, files: status.globalFiles }
+    this.counted.set(id, counts)
+    if (entry.counted === true && entry.bytes === counts.bytes && entry.files === counts.files) return
+    if (entry.counted === true && counted?.bytes === counts.bytes && counted.files === counts.files) return
+    folders.set(key, { ...entry, ...counts, counted: true })
   }
 
   /** The folders document that describes a shared folder: its account's, or its project's. */
