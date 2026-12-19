@@ -15,6 +15,7 @@ import { turnOutlineProjectionDefinition } from './projection.ts'
 
 export type * from './types.ts'
 export { turnDeliverablesProjectionDefinition } from './deliverables-projection.ts'
+export { normal, previewPage, samePath } from './preview-page.ts'
 export { appEntries, isFileChange, noticeOutputs } from './produced.ts'
 
 /** Cordis plugin name. */

@@ -95,7 +95,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 22
+const CACHE_VERSION = 23
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -887,7 +887,7 @@ export class ArtifactsService extends TypertRemoteService {
     const paths = new Set(shown.map(item => item.path))
     const recorded = (this.answers.get(account)?.items ?? []).filter(item => item.sessionId === sessionId && item.missing === true
       && !paths.has(item.path) && elsewhere?.has(`${sessionId}\0${item.path}`) === true)
-    this.replace(account, sessionId, [...shown, ...recorded].sort((a, b) => dated(b) - dated(a)))
+    this.replace(account, sessionId, withoutSourcePages([...shown, ...recorded], header.cwd).sort((a, b) => dated(b) - dated(a)))
     this.scheduleIndex()
   }
 

@@ -1010,13 +1010,15 @@ describe('kept page copies', () => {
    * file sync carries to the account's other devices.
    * @returns the copies directory once the copy's list is written.
    */
-  const keptBy = async (contents: Record<string, string>, shared: unknown[] = [], registry?: unknown): Promise<string> => {
+  const keptBy = async (
+    contents: Record<string, string>, shared: unknown[] = [], registry?: unknown, page = 'water/index.html',
+  ): Promise<string> => {
     const copiesDir = await scratch()
     const fileSync = { share: async (folder: unknown) => { shared.push(folder) }, scan: async () => {} }
     const services = { identityUsers: identity(OWNER), fileSync }
     const desktop = await mount({ config: { copiesDir, keepCopies: true }, services, registry })
     await files(desktop.workspace, contents)
-    expect((await open(desktop, 'water/index.html')).status).toBe(200)
+    expect((await open(desktop, page)).status).toBe(200)
     await vi.waitFor(async () => {
       expect(await readdir(join(copiesDir, OWNER.id, 'pages'))).toHaveLength(1)
       expect(await readdir(join(copiesDir, OWNER.id, 'sites'))).toHaveLength(1)
@@ -1199,6 +1201,29 @@ describe('kept page copies', () => {
     const opened = await (await open(cloud, 'water/index.html')).json() as AppPreviewOpened
     expect(opened.name).toBe('desk-live')
     expect(opened.published).toEqual({ url: 'https://desk-live.sites.test/', at: 20 })
+  })
+
+  it('opens the copy a build wrote as its published app, whose page has a name of its own', async () => {
+    const RIVER = { 'water/river.html': '<!doctype html><html><body>river</body></html>' }
+    const PUBLISHED_RIVER = { published: { page: 'river.html', at: 20, url: 'https://desk-live.sites.test/' } }
+    const published = { url: 'https://desk-live.sites.test/', at: 20 }
+    // The cloud holds no file of the app, as the phone's /created page met it.
+    const copiesDir = await keptBy(RIVER, [], site('desk-live', PUBLISHED_RIVER), 'water/river.html')
+    const cloud = await mount({ config: { copiesDir }, services: { identityUsers: identity(OWNER) } })
+    const away = await open(cloud, 'water/dist/index.html')
+    expect(away.status).toBe(200)
+    expect(await away.json()).toMatchObject({ name: 'desk-live', published })
+
+    // The computer holds both the page and the copy its build wrote.
+    const desktop = await mount({ services: { identityUsers: identity(OWNER) }, registry: site('desk-live', PUBLISHED_RIVER) })
+    await files(desktop.workspace, { ...RIVER, 'water/dist/index.html': '<!doctype html><html><body>copy</body></html>' })
+    expect(await (await open(desktop, 'water/dist/index.html')).json()).toMatchObject({ name: 'desk-live', published })
+  })
+
+  it('opens a build copy itself while its app has no page of its own there', async () => {
+    const host = await mount({ services: { identityUsers: identity(OWNER) }, registry: site('draft', {}) })
+    await files(host.workspace, { 'water/dist/index.html': '<!doctype html><html><body>copy</body></html>' })
+    expect((await open(host, 'water/dist/index.html')).status).toBe(200)
   })
 
   it('replaces the unpublished site a Host made for the folder with the one the desktop published', async () => {

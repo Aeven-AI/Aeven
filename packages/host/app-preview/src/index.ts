@@ -1884,8 +1884,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * A page's path as its site is keyed: relative to the conversation's workspace when the file lies inside it, so a
    * caller that names the page by its absolute path reaches the folder's one site. A path outside the workspace, or
    * one the caller may not read, stays as written.
+   * @param synced - resolves once the conversation's sites from the account's other devices are known here, which only a
+   *   build's page waits for.
    */
-  const keyedPath = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<string> => {
+  const keyedPath = async (sessionId: SessionId, path: string, signal: AbortSignal, synced?: Promise<unknown>): Promise<string> => {
     let resolved = path
     try {
       // A path the caller wrote from the filesystem root lost its leading slash; one relative to the workspace
@@ -1895,17 +1897,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (!isAbsent(error)) throw error
     }
     // A build page (such as `zenwax/dist/index.html`) belongs to its parent app's site (`zenwax`) when the parent is
-    // a project or already has a site record, so opening it from Created opens the published app site.
+    // a project or already has a site record, so opening it from Created opens the published app site. Only a project
+    // runs under its folder's own address; another app's site has the page it published, whatever its name.
     const { folder, page } = placeOf(resolved)
-    if (page === 'index.html') {
-      const parent = parentOfBuild(folder)
-      const parentHasSite = parent !== undefined
-        && (names.known(sessionId, parent) !== undefined || await projectIn(sessionId, parent, signal) !== undefined)
-      if (parentHasSite) {
-        return within(parent, page)
-      }
-    }
-    return resolved
+    const parent = page === 'index.html' ? parentOfBuild(folder) : undefined
+    if (parent === undefined) return resolved
+    if (await projectIn(sessionId, parent, signal) !== undefined) return within(parent, page)
+    await synced
+    const site = names.known(sessionId, parent)
+    if (site === undefined) return resolved
+    const own = within(parent, site.published?.page ?? page)
+    return await opens(sessionId, own, signal, site.owner) ? own : resolved
   }
 
   /**
@@ -1928,10 +1930,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const user = users?.actingUser()
     if (users?.enforcing === true && user === undefined) return answer(401, { error: 'not signed in' })
     // Resolve the workspace path and sync any remote site records in parallel so neither waits on the other.
-    const [path, { bucket, owner }] = await Promise.all([
-      keyedPath(sessionId, named, request.signal),
-      syncSessionSites(sessionId, user?.id),
-    ])
+    const syncing = syncSessionSites(sessionId, user?.id)
+    const [path, { bucket, owner }] = await Promise.all([keyedPath(sessionId, named, request.signal, syncing), syncing])
     if (!await opens(sessionId, path, request.signal, bucket ?? user?.id)) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(path)
     keepCopy(sessionId, folder, bucket ?? user?.id)

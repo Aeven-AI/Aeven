@@ -8,4 +8,5 @@
  */
 
 export type * from './types.ts'
+export * from './preview-page.ts'
 export * from './produced.ts'

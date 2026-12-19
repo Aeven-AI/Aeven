@@ -97,6 +97,11 @@ export interface Artifact {
    * folder is on disk as an app project made since the Session began, or another device recorded holding it.
    */
   readonly project?: true | undefined
+  /**
+   * Whether the page is the one the conversation's app card opens, or one the Session showed, and a command wrote it.
+   * The other pages that app's build wrote, and the source page it is built from, are not listed beside it.
+   */
+  readonly app?: true | undefined
 }
 
 declare module '@deepseek-ai/cordis' {
