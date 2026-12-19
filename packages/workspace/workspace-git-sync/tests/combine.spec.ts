@@ -102,8 +102,9 @@ describe('changes on two devices', () => {
     expect(desktop.read('app.txt')).toBe(lines({ 1: 'desktop' }))
   })
 
-  it('keep the later version of a file both changed on one line, and combine the other files', async () => {
-    for (const [here, there] of [[10, 20], [20, 10]] as const) {
+  it.each([['laptop', 10, 20], ['desktop', 20, 10]] as const)(
+    'keep the later version, the %s\'s, of a file both changed on one line, and combine the other files',
+    async (later, here, there) => {
       const { desktop, laptop } = await setup()
       desktop.edit('app.txt', lines({ 1: 'desktop' }), here)
       desktop.edit('desktop.txt', 'desktop\n', here)
@@ -113,7 +114,6 @@ describe('changes on two devices', () => {
       laptop.edit('notes.txt', 'laptop\n', there)
       await laptop.leave()
       await desktop.begin()
-      const later = here > there ? 'desktop' : 'laptop'
       expect(desktop.read('app.txt')).toBe(lines({ 1: later }))
       expect(desktop.read('notes.txt')).toBe(`${later}\n`)
       expect(desktop.read('nav.txt')).toBe(lines({ 4: 'laptop' }))
@@ -126,8 +126,8 @@ describe('changes on two devices', () => {
       await laptop.begin()
       expect(laptop.read('app.txt')).toBe(lines({ 1: later }))
       expect(laptop.read('notes.txt')).toBe(`${later}\n`)
-    }
-  })
+    },
+  )
 
   it('combine when both hold one untracked file alike', async () => {
     const { desktop, laptop } = await setup()
