@@ -82,6 +82,8 @@ interface CheckpointMeta {
   id: string
   bundle: boolean
   untracked: string[]
+  /** The sizes of the changes and of the bundle, 0 without one; absent in a checkpoint of an earlier version. */
+  bytes?: { diff: number; bundle: number }
 }
 
 /** Limits and locations of checkpoints. */
@@ -367,7 +369,16 @@ export class WorkState {
     const online = await fileSync.connected(peer)
     await this.follow(owner, checkpoint)
     const expected = checkpoint.id
-    const complete = async (): Promise<boolean> => (await readMeta(incoming))?.id === expected
+    // The description can arrive ahead of the files it names, with nothing announced for the folder in between.
+    const complete = async (): Promise<boolean> => {
+      const meta = await readMeta(incoming)
+      if (meta?.id !== expected) return false
+      const size = async (entry: string): Promise<number | undefined> => (await stat(join(incoming, entry)).catch(() => undefined))?.size
+      const [diff, bundle] = [await size(DIFF), await size(BUNDLE)]
+      if (diff === undefined || (meta.bundle && bundle === undefined)) return false
+      if (meta.bytes !== undefined && (diff !== meta.bytes.diff || (meta.bundle && bundle !== meta.bytes.bundle))) return false
+      return (await this.absent(incoming, travels(meta.untracked))).length === 0
+    }
     const missedBefore = this.missed.has(expected)
     const here = missedBefore || !online
       ? await folderComplete(fileSync, folder, complete)
@@ -510,7 +521,8 @@ export class WorkState {
         await this.git.output(['bundle', 'create', join(staging, BUNDLE), 'HEAD', '--not', '--remotes'], { cwd: path, roots: [staging], transfer: true })
       }
       await this.copyUntracked(path, files, join(staging, UNTRACKED))
-      const meta: CheckpointMeta = { id, bundle: unpushed > 0, untracked: files }
+      const bundled = unpushed > 0 ? (await stat(join(staging, BUNDLE))).size : 0
+      const meta: CheckpointMeta = { id, bundle: unpushed > 0, untracked: files, bytes: { diff: diffBytes, bundle: bundled } }
       // The folder stays and only the checkpoint's own entries are replaced: the file transport keeps entries of its
       // own in a folder it shares and stops sending one whose entries are gone. The description is removed first and
       // written last, so a receiver that reads it reads a complete checkpoint. Each entry moves in by name, so nothing
@@ -744,9 +756,7 @@ export class WorkState {
       this.warn('the work from another device builds on a commit this device cannot get yet; it applies once that commit arrives')
       return 'failed'
     }
-    // Another device wrote the list; a path that would leave the work tree or reach `.git` is skipped.
-    const files = meta.untracked.filter(entry =>
-      !entry.split('/').some(segment => segment === '' || segment === '.' || segment === '..' || segment === '.git'))
+    const files = travels(meta.untracked)
     const before = await this.position(run)
     // This device is ahead of the checkpoint: its branch stays, and the checkpoint's changes and files apply on top.
     const ahead = before.head !== checkpoint.head && await isAncestor(run, checkpoint.head, 'HEAD')
@@ -804,6 +814,13 @@ export class WorkState {
     return await this.copyIn(path, incoming, files)
   }
 
+  /** The untracked files a checkpoint names that its folder does not hold here. */
+  private async absent(incoming: string, files: readonly string[]): Promise<string[]> {
+    const found = await mapConcurrent(files, this.options.checkpointFileConcurrency, async entry =>
+      (await lstat(join(incoming, UNTRACKED, ...entry.split('/'))).catch(() => undefined))?.isFile() === true)
+    return files.filter((_, index) => found[index] !== true)
+  }
+
   /**
    * Copy the untracked files a checkpoint names into a work tree, where a file that is already there stays. The folder
    * may hold others: a device that started again has no record of what it removed from its folder, and the transport
@@ -811,11 +828,9 @@ export class WorkState {
    */
   private async copyIn(path: string, incoming: string, files: readonly string[]): Promise<boolean> {
     const from = join(incoming, UNTRACKED)
-    const found = await mapConcurrent(files, this.options.checkpointFileConcurrency, async entry =>
-      (await lstat(join(from, ...entry.split('/'))).catch(() => undefined))?.isFile() === true)
-    const missing = files.filter((_, index) => found[index] !== true)
-    if (missing.length > 0) this.warn(`untracked files of another device did not arrive in ${path}: ${missing.join(', ').slice(0, 300)}`)
-    const here = files.filter((_, index) => found[index] === true)
+    const missing = new Set(await this.absent(incoming, files))
+    if (missing.size > 0) this.warn(`untracked files of another device did not arrive in ${path}: ${[...missing].join(', ').slice(0, 300)}`)
+    const here = files.filter(entry => !missing.has(entry))
     if (this.options.confined) {
       // A confined copy keeps files the work tree already has, as the loop below does for this device's own user. The
       // directories come first: once GNU `cp` made one itself, it fails for every later file that is already there.
@@ -1034,6 +1049,22 @@ export function checkpointMap(account: Account): YMap<Checkpoint> {
   return account.document.doc.getMap<Checkpoint>('checkpoints')
 }
 
+/**
+ * The untracked files a checkpoint may bring here. Another device, in a shared project another person's, wrote the list:
+ * a path that leaves the work tree or reaches `.git` under any name a file system knows it by is skipped, and so is a
+ * name Windows cannot store, which would never arrive there.
+ * @param untracked - `/`-separated paths.
+ * @param platform - this device's platform.
+ */
+export function travels(untracked: readonly string[], platform: NodeJS.Platform = process.platform): string[] {
+  return untracked.filter(entry => !entry.split('/').some((segment) => {
+    // Windows drops dots and spaces at the end and knows `.git` by its short name; macOS drops invisible characters.
+    const name = segment.replace(/[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu, '').replace(/[. ]+$/u, '').toLowerCase()
+    if (name === '' || name === '.git' || name === 'git~1') return true
+    return platform === 'win32' && (/[<>:"|?*\\\u0000-\u001f]/u.test(segment) || /[. ]$/u.test(segment) || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/u.test(name))
+  }))
+}
+
 /** The description in a checkpoint folder, once it is complete. */
 async function readMeta(dir: string): Promise<CheckpointMeta | undefined> {
   try {
@@ -1041,7 +1072,11 @@ async function readMeta(dir: string): Promise<CheckpointMeta | undefined> {
     if (typeof parsed !== 'object' || parsed === null) return undefined
     const meta = parsed as Partial<CheckpointMeta>
     if (typeof meta.id !== 'string' || typeof meta.bundle !== 'boolean' || !Array.isArray(meta.untracked)) return undefined
-    return { id: meta.id, bundle: meta.bundle, untracked: meta.untracked.filter(entry => typeof entry === 'string') }
+    const bytes = meta.bytes
+    return {
+      id: meta.id, bundle: meta.bundle, untracked: meta.untracked.filter(entry => typeof entry === 'string'),
+      ...typeof bytes?.diff === 'number' && typeof bytes.bundle === 'number' ? { bytes: { diff: bytes.diff, bundle: bytes.bundle } } : {},
+    }
   } catch {
     // Absent or half-written: the checkpoint has not arrived yet.
     return undefined
