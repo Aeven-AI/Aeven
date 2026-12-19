@@ -13,7 +13,7 @@
  * toggle (FullscreenButton.tsx), stay above it.
  */
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
 import {
   IconLucideFolderSearch, IconLucideGlobe, IconLucideMicAudioLines, IconLucidePlus, IconLucideTabletSmartphone, IconLucideX,
@@ -180,6 +180,13 @@ export function ContentSelect(props: ContentSelectComponentProps) {
   // Panes keep an order of their own: a browser's page reloads when its element
   // moves in the document, so rearranging the pills must leave the panes in place.
   const panes = useMemo(() => [...state.surfaces].sort((a, b) => a.id < b.id ? -1 : 1), [state.surfaces])
+
+  // The corner's toggle stands elsewhere beside an empty launcher, so it hears of the first and last pill before paint.
+  const holding = state.surfaces.length > 0
+  useLayoutEffect(() => {
+    fullscreenState.hold(holding ? sessionId : null)
+    return () => { fullscreenState.hold(null) }
+  }, [fullscreenState, holding, sessionId])
 
   // Escape leaves full screen unless something inside already handled it.
   useEffect(() => {

@@ -35,10 +35,9 @@
    one page inset in from the column's leading edge; the column's own toggle
    keeps the corner. The dock is laid out against the frame's right edge, so
    the column's width places it, and it slides with the column's edge as the
-   column opens and closes, on the column's own transition. The frame is the
-   nearest box holding both the corner and the column. The launcher starts
+   column opens and closes, on the column's own transition. The launcher starts
    one row lower to leave the room (ContentSelect.module.css). */
-:global(:has(> [data-shell-corner]):not(:has([data-sidebar-right-pill]))) .toggle {
+.toggle[data-launcher] {
   position: absolute;
   right: calc(var(--avn-frame-rightbar-width, 0px) - var(--dsw-aeven-page-inset) - 30px + 6px);
   /* The launcher's own motion (ui-sidebar-right SidebarRightRoot.module.css
@@ -53,7 +52,7 @@
 
 /* Folding, as the launcher folds (`.sideContent`): gone in half the theme's
    fast duration on an ease-out while it travels with the column's edge. */
-:global(:has(> [data-shell-corner]):not(:has([data-sidebar-right-pill]))) .toggle[data-hidden] {
+.toggle[data-launcher][data-hidden] {
   transition:
     right var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing),
     opacity calc(var(--ds-transition-duration-fast) / 2) ease-out 0s,
@@ -62,12 +61,13 @@
 
 /* A width drag and a session switch move the column without its transition
    (ui-layout AppFrame.module.css), and the launcher drops its own for them. */
-:global(:has(> [data-shell-corner]):is([data-dragging], [data-switching]):not(:has([data-sidebar-right-pill]))) .toggle {
+:global([data-dragging]) .toggle[data-launcher],
+:global([data-switching]) .toggle[data-launcher] {
   transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :global(:has(> [data-shell-corner]):not(:has([data-sidebar-right-pill]))) .toggle {
+  .toggle[data-launcher] {
     transition: none;
   }
 }
@@ -76,13 +76,13 @@
    the window's left edge; on the macOS desktop shell it starts past the window
    controls' gutter, as the full screen strip does (ContentSelect.module.css).
    The column does not animate into full screen, and neither does this. */
-:global(:has(> [data-shell-corner]):not(:has([data-sidebar-right-pill]))) .toggle[aria-pressed='true'] {
+.toggle[data-launcher][aria-pressed='true'] {
   position: fixed;
   right: auto;
   left: calc(var(--dsw-aeven-page-inset) - 6px);
 }
 
-:global(html[data-avn-traffic-lights] :has(> [data-shell-corner]):not(:has([data-sidebar-right-pill]))) .toggle[aria-pressed='true'] {
+:global(html[data-avn-traffic-lights]) .toggle[data-launcher][aria-pressed='true'] {
   left: calc(var(--dsw-aeven-window-controls-gutter) + var(--dsw-aeven-page-inset) - 6px);
 }
 
