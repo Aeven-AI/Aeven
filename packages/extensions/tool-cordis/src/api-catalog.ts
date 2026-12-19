@@ -2104,10 +2104,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the file is on its way: false when it is already here or no device holds it.',
       },
       {
-        signature: 'abstract conflicts(id: FileSyncFolderId): Promise<FileSyncConflict[]>',
+        signature: 'abstract conflicts(id: FileSyncFolderId, inside?: string): Promise<FileSyncConflict[]>',
         description: 'List the files of a shared folder that two devices changed differently.',
-        parameters: [{ name: 'id', description: 'a folder {@link share} started.' }],
-        returns: 'each conflicting file and the copy of its other version.',
+        parameters: [{ name: 'id', description: 'a folder {@link share} started.' }, { name: 'inside', description: '`/`-separated directory in the folder whose files to list; every file when omitted.' }],
+        returns: 'each conflicting file and the copy of its other version, relative to the folder.',
       },
       {
         signature: 'abstract resolveConflict(id: FileSyncFolderId, conflict: FileSyncConflict, keep: \'file\' | \'copy\'): Promise<void>',

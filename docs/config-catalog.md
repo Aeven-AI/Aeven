@@ -1700,6 +1700,8 @@ export interface Config {
   pullerDelayS: number
   /** Full rescan interval of shared folders, in seconds; the watcher reports changes in between. */
   rescanIntervalS: number
+  /** Interval between full scans of a folder nothing watches, because watching it would end another folder's watch, in seconds. */
+  unwatchedRescanIntervalS: number
   /** Days a file replaced or deleted by a peer is kept in the folder's `.stversions`. */
   versionRetentionDays: number
   /**
@@ -7837,6 +7839,11 @@ export interface Config {
   turnWaitMs: number
   /** Most conversations whose last turn's files an account or a shared project lists. */
   turnsKept: number
+  /**
+   * How long a workspace in the Aeven folder that an earlier version shared as a folder of its own must be current with
+   * a connected device before only the Aeven folder carries it, in milliseconds.
+   */
+  carryAfterMs: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
   scanDelayMs: number
   /** Longest a command that reads the whole tree waits for a workspace's first download to finish. */
