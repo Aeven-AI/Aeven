@@ -55,13 +55,15 @@ import {
 import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
 import {
   GRANT_PROMPT_MS, SITE_CHANNEL, SITE_SANDBOX, forgetSitePage, knownPublished, knownSitePage, mayServeSites, notePublished,
-  answeredSitePage,
+  answeredSitePage, appFolderOf, appPagesOf,
   downloadSiteSource, openSitePage, openSiteTab, restoreSiteVersion, sitePagePath, siteRoutes, siteVersionChanges, siteVersions,
   type SiteVersion, type SiteVersionChange,
   type PublishedPage, type SitePage,
   type SiteRoutes, watchPublished,
 } from './app-preview.ts'
 import { PhoneFrame, usePhoneControls, type PhoneDeviceAccess } from './PhoneFrame.tsx'
+import { InstallButton } from './InstallButton.tsx'
+import { LaunchButton } from './LaunchButton.tsx'
 import { PublishDialog } from './PublishDialog.tsx'
 import { ShareDialog, useShareLinks } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
@@ -109,6 +111,12 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
   readonly remote: ClientRemote
   /** The machine's simulators and emulators, for a phone app's preview; absent on a Host without device support. */
   readonly devices?: PhoneDeviceAccess | undefined
+  /**
+   * Add a request to the conversation's composer, for the person to send.
+   * @param text - the request.
+   * @returns whether the composer took it.
+   */
+  readonly draft?: ((text: string) => boolean) | undefined
   /**
    * The stored copy another surface named for a file, which an image, video, or audio file plays from instead of
    * the workspace path, such as a file another device wrote.
@@ -358,7 +366,7 @@ function fromTextField(event: ReactKeyboardEvent): boolean {
  */
 export function FilesPane({
   sessionId, surfaceId, visible, setTab, t, remote, requestedFile, opening, requestedFolder, registerReveal, registerOpen,
-  registerControl, onFileChange, copyOf, onMissing, takeReview, takeSource, sourceAsk, openInNewTab, devices,
+  registerControl, onFileChange, copyOf, onMissing, takeReview, takeSource, sourceAsk, openInNewTab, devices, draft,
 }: FilesPaneProps): ReactNode {
   const session = sessionId as SessionId
   const [memory, setMemory] = useState<ExplorerMemory>(() => recall(sessionId, surfaceId))
@@ -1293,6 +1301,7 @@ export function FilesPane({
               htmlView={memory.htmlView}
               remote={remote}
               devices={devices}
+              draft={draft}
               sessionId={sessionId}
               t={t}
               // A file outside the workspace has no tree of its own folders to keep its path above; its folders
@@ -1461,6 +1470,35 @@ function FilePending({ label }: { label: string }): ReactNode {
 }
 
 /**
+ * Follow which ends of a sideways strip have more to scroll to.
+ * @param strip - the scrolling element, once mounted.
+ * @returns the classes that fade those ends.
+ */
+function useStripFades(strip: HTMLElement | null): string {
+  const [fadeLeft, setFadeLeft] = useState(false)
+  const [fadeRight, setFadeRight] = useState(false)
+  const measure = useCallback(() => {
+    if (strip === null) return
+    setFadeLeft(strip.scrollLeft > 1)
+    setFadeRight(strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1)
+  }, [strip])
+
+  useEffect(() => {
+    if (strip === null) return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(strip)
+    strip.addEventListener('scroll', measure, { passive: true })
+    measure()
+    return () => {
+      observer.disconnect()
+      strip.removeEventListener('scroll', measure)
+    }
+  }, [strip, measure])
+
+  return clsx(fadeLeft && css.fadeLeft, fadeRight && css.fadeRight)
+}
+
+/**
  * A file's path as crumbs: the workspace's name, each folder, then the file. The crumb on show, the file or one of its
  * folders, is plain text; the others are buttons, and those past the folder on show are dimmed. A path wider than the
  * bar scrolls sideways, fading at an end with a crumb beyond it, and follows the crumb on show into view until the
@@ -1489,25 +1527,7 @@ function Crumbs({ rootName, path, current, onFolder, onFile }: {
   const currentIndex = current === null ? crumbs.length - 1 : crumbs.findIndex(crumb => crumb.at === current)
   const stripRef = useRef<HTMLElement | null>(null)
   const [strip, setStrip] = useState<HTMLElement | null>(null)
-  const [fadeLeft, setFadeLeft] = useState(false)
-  const [fadeRight, setFadeRight] = useState(false)
-  const measure = useCallback(() => {
-    if (strip === null) return
-    setFadeLeft(strip.scrollLeft > 1)
-    setFadeRight(strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1)
-  }, [strip])
-
-  useEffect(() => {
-    if (strip === null) return undefined
-    const observer = new ResizeObserver(measure)
-    observer.observe(strip)
-    strip.addEventListener('scroll', measure, { passive: true })
-    measure()
-    return () => {
-      observer.disconnect()
-      strip.removeEventListener('scroll', measure)
-    }
-  }, [strip, measure])
+  const fades = useStripFades(strip)
 
   // The column widens after it mounts and the typeface settles later still, so the deepest crumb, then the one on
   // show, are followed into view until the reader scrolls the path.
@@ -1533,7 +1553,7 @@ function Crumbs({ rootName, path, current, onFolder, onFile }: {
 
   return (
     <nav
-      className={clsx(css.crumbs, fadeLeft && css.fadeLeft, fadeRight && css.fadeRight)}
+      className={clsx(css.crumbs, fades)}
       ref={(node) => { stripRef.current = node; setStrip(node) }}
       aria-label={path}
     >
@@ -2191,17 +2211,17 @@ const PHONE_MAIN_FILES = [
 
 /**
  * The page of the phone app a file belongs to, when this browser has shown that app: the nearest folder above the
- * file whose `index.html` the Host served as a phone app.
+ * file whose page the Host served as a phone app.
  * @param sessionId - the conversation whose sites are looked up.
  * @param path - the file's path.
  * @returns the app's page path, or null for a file of no known phone app.
  */
 function phoneAppPage(sessionId: string, path: string): string | null {
   for (let folder = folderOfPath(path); folder !== ''; folder = folderOfPath(folder)) {
-    const page = `${folder}/index.html`
-    if (knownSitePage(sessionId, page)?.phone !== undefined) return page
+    const page = appPagesOf(folder).find(candidate => knownSitePage(sessionId, candidate)?.phone !== undefined)
+    if (page !== undefined) return page
   }
-  return knownSitePage(sessionId, 'index.html')?.phone !== undefined && path !== 'index.html' ? 'index.html' : null
+  return appPagesOf('').find(candidate => candidate !== path && knownSitePage(sessionId, candidate)?.phone !== undefined) ?? null
 }
 
 /**
@@ -2231,7 +2251,7 @@ function PaneImage({ src, alt, loadingLabel }: { src: string | undefined; alt: s
 
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
-  path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, devices, sessionId, t,
+  path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, devices, draft, sessionId, t,
   onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, takeSource, sourceAsk, site, onNavigate,
   onBuilds, onAppCode, onAppPreview, onAppTab,
 }: {
@@ -2255,6 +2275,8 @@ function FileView({
   remote: ClientRemote
   /** See {@link FilesPaneProps.devices}. */
   devices: PhoneDeviceAccess | undefined
+  /** See {@link FilesPaneProps.draft}. */
+  draft: FilesPaneProps['draft']
   sessionId: string
   t: TranslateNS<'sidebarFiles'>
   onReveal: (path: string) => void
@@ -2380,7 +2402,7 @@ function FileView({
   const showFilm = showPreview && isFilm && root !== null
   // A phone app has no page file: its code is its folder's files, and the switch opens its main file, the first of
   // the home screen's usual places the folder holds. One whose folder is not on this device has no code to show.
-  const phoneFolder = isHtml && liveSite?.phone !== undefined ? folderOfPath(path) : null
+  const phoneFolder = isHtml && liveSite?.phone !== undefined ? appFolderOf(folderOfPath(path)) : null
   // Undefined until the folder has been looked through.
   const [foundMain, setPhoneMain] = useState<string | null | undefined>(undefined)
   const phoneMain = phoneFolder === null ? null : foundMain
@@ -2404,7 +2426,7 @@ function FileView({
   // The app's name is its folder's, capitalised as its app card shows it: a phone app's folder, a web page's site. An app
   // at the workspace root takes its site's name, and a page outside any site its file's name.
   const appName = !showPreview || isFilm ? null
-    : capitalised(basename(phoneFolder ?? site) || (liveSite?.name ?? name.replace(/\.html?$/i, '')))
+    : capitalised(basename(phoneFolder ?? appFolderOf(site)) || (liveSite?.name ?? name.replace(/\.html?$/i, '')))
   const phoneApp = phoneFolder !== null
   useEffect(() => {
     onAppTab(appName === null ? null : { name: appName, phone: phoneApp })
@@ -2416,18 +2438,26 @@ function FileView({
   useEffect(() => {
     if (takeSource?.(path) === true) setSourceAsked(true)
   }, [path, sourceAsk, takeSource])
+  // A page set to its source before the Host had said what it is comes here too. An app with no source to show returns
+  // to running, so the tree and the app's own controls never stand around one another.
   useEffect(() => {
-    if (!sourceAsked || !isHtml) return
+    if (!isHtml || !(sourceAsked || htmlView === 'source')) return
     if (phoneFolder !== null) {
-      if (typeof phoneMain !== 'string') return
+      if (phoneMain === undefined) return
       setSourceAsked(false)
-      onAppCode(phoneMain)
+      if (phoneMain === null) onHtmlView('preview')
+      else onAppCode(phoneMain)
       return
     }
-    if (sitePage === 'pending' && liveSite === null) return
+    if (sourceless) {
+      setSourceAsked(false)
+      onHtmlView('preview')
+      return
+    }
+    if (!sourceAsked || (sitePage === 'pending' && liveSite === null)) return
     setSourceAsked(false)
     onHtmlView('source')
-  }, [isHtml, liveSite, onAppCode, onHtmlView, phoneFolder, phoneMain, sitePage, sourceAsked])
+  }, [htmlView, isHtml, liveSite, onAppCode, onHtmlView, phoneFolder, phoneMain, sitePage, sourceAsked, sourceless])
   // A file of a phone app this browser has shown switches back to the app running, as a page's source does.
   const phonePage = useMemo(() => isHtml ? null : phoneAppPage(sessionId, path), [isHtml, path, sessionId])
   // The rendered page is built the first time it is shown and then kept, hidden while the source shows, so switching
@@ -2647,7 +2677,8 @@ function FileView({
     // A Host without a desktop, such as hosted Web, opens a page in a tab of the reader's browser instead.
     browser: nativeKnown && !canOpenNative && isHtml && !isFilm,
     share: shareable,
-    publish: siteActions,
+    // A phone app's code puts the app on a phone too, as its preview does.
+    publish: siteActions || phonePage !== null,
   }, nativeKnown && onDevice !== undefined && (media || content.status !== 'loading')
     && (!isHtml || isFilm || sitePage !== 'pending') && (!sourceless || phoneMain !== undefined))
   // A file that did not open keeps only the controls that still do something; no empty places wait for the others.
@@ -2659,7 +2690,7 @@ function FileView({
   } as const
   const failureScreen = failure === null ? null : <FileFailure reason={failure} name={name} t={t} onRetry={onRefresh} />
   const shareButton = places.share === 'none' ? null : places.share === 'held' ? <span className={css.heldPlace} aria-hidden /> : (
-    <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
+    <Tooltip label={t('share.tooltip')} side="top" anchor="icon">
       <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
         <IconLucideShare2 />
       </button>
@@ -2886,7 +2917,12 @@ function FileView({
   // An HTML file's three views: the running page, the source with the folder tree beside it, and the source alone.
   const viewLabel = phonePage === null && (showPreview || sourceless) ? t('file.source') : t('file.preview')
   // Both words lie on one another, so the button is as wide as the longer one and a publish moves nothing beside it.
-  const publishLabel = (
+  const phone = liveSite?.phone !== undefined
+  // A phone app is installed, not visited, so its buttons put it on a phone and in the stores; Share links to its web
+  // version. Its code and its preview have the same ones, for the one app.
+  const installed = phone ? path : phonePage
+  const installedName = capitalised(basename(appFolderOf(folderOfPath(installed ?? ''))) || (liveSite?.name ?? basename(root ?? '')))
+  const publishLabel = installed !== null ? t('install.install') : (
     <span className={css.publishWords}>
       <span aria-hidden={shownPublished || undefined}>{t('publish.publish')}</span>
       <span aria-hidden={!shownPublished || undefined}>{t('publish.published')}</span>
@@ -2926,8 +2962,23 @@ function FileView({
   // Each reload turns the pill's refresh icon once more, a full turn eased out.
   const [reloads, setReloads] = useState(0)
   // A phone app's controls stand in the address pill; the phone draws what they set.
-  const phone = liveSite?.phone !== undefined
   const phoneControls = usePhoneControls({ devices: liveSite?.phone?.devices === true ? devices : undefined, sessionId, path, t })
+  const [phoneTools, setPhoneTools] = useState<HTMLElement | null>(null)
+  const phoneToolsFades = useStripFades(phoneTools)
+  const reloadButton = (
+    <Tooltip label={t('view.reloadPage')} side="top" anchor="icon">
+      <button
+        type="button"
+        className={css.siteReload}
+        aria-label={t('view.reloadPage')}
+        onClick={() => { setReloads(count => count + 1); onRefresh() }}
+      >
+        <span className={css.siteReloadTurn} style={{ transform: `rotate(${reloads * 360}deg)` }}>
+          <IconLucideRefreshCw />
+        </span>
+      </button>
+    </Tooltip>
+  )
   useEffect(() => { setTyped(shownPath) }, [shownPath])
   // The options menu, drawn as a list glyph, sits after Share on every file.
   const optionsMenu = (
@@ -2977,7 +3028,7 @@ function FileView({
       }}
       anchor={(
         // The open menu replaces the bubble, which would otherwise cover its first item.
-        <Tooltip label={t('file.options')} side="bottom" anchor="icon" disabled={optionsOpen}>
+        <Tooltip label={t('file.options')} side="top" anchor="icon" disabled={optionsOpen}>
           <button
             type="button"
             className={clsx(css.iconButton, css.lightButton)}
@@ -2994,7 +3045,7 @@ function FileView({
   )
   return (
     <div className={css.file} data-file-view={view}>
-      <div className={css.fileBar}>
+      <div className={css.fileBar} data-phone-app={places.publish === 'shown' && installed !== null ? '' : undefined}>
         {isHtml ? (
           <>
             <Menu
@@ -3014,20 +3065,14 @@ function FileView({
                     openAddress(typed)
                   }}
                 >
-                  <Tooltip label={t('view.reloadPage')} side="bottom" anchor="icon">
-                    <button
-                      type="button"
-                      className={css.siteReload}
-                      aria-label={t('view.reloadPage')}
-                      onClick={() => { setReloads(count => count + 1); onRefresh() }}
-                    >
-                      <span className={css.siteReloadTurn} style={{ transform: `rotate(${reloads * 360}deg)` }}>
-                        <IconLucideRefreshCw />
-                      </span>
-                    </button>
-                  </Tooltip>
-                  {/* A phone app has no addresses to type: its controls take the pill instead. */}
-                  {phone && <span className={css.sitePhoneTools}>{phoneControls.tools}</span>}
+                  {!phone && reloadButton}
+                  {/* A phone app has no addresses to type: its controls take the pill, and scroll in a narrow pane. */}
+                  {phone && (
+                    <span ref={setPhoneTools} className={clsx(css.sitePhoneTools, phoneToolsFades)}>
+                      {reloadButton}
+                      {phoneControls.tools}
+                    </span>
+                  )}
                   {!phone && home && <span className={css.siteHome} aria-hidden>{t('view.homepage')}</span>}
                   {!phone && <input
                     className={css.sitePathInput}
@@ -3057,7 +3102,7 @@ function FileView({
         )}
         {/* Shows the view a press switches to: the rendered page from the source, the source from the page. */}
         {places.view === 'shown' && (
-          <Tooltip label={viewLabel} side="bottom" anchor="icon">
+          <Tooltip label={viewLabel} side="top" anchor="icon">
             <button
               type="button"
               className={clsx(css.iconButton, css.lightButton)}
@@ -3073,9 +3118,6 @@ function FileView({
           </Tooltip>
         )}
         {places.view === 'held' && <span className={css.heldPlace} aria-hidden />}
-        {/* A page's Share and options sit beside Publish; any other file's come first. */}
-        {!isHtml && shareButton}
-        {!isHtml && optionsMenu}
         {/* One split button from the first render: it waits with its spinner until the Host has said where the file opens. */}
         {places.openWith === 'shown' && (
           <OpenWithButton
@@ -3090,7 +3132,7 @@ function FileView({
         {/* With the browser's own control known, Open with was never this file's, and its place goes to that control. */}
         {places.openWith === 'held' && places.browser === 'none' && <span className={css.heldOpenWith} aria-hidden />}
         {places.browser === 'shown' && (
-          <Tooltip label={t('file.openInBrowser')} side="bottom" anchor="icon">
+          <Tooltip label={t('file.openInBrowser')} side="top" anchor="icon">
             <button
               type="button"
               className={clsx(css.iconButton, css.openInBrowser)}
@@ -3135,10 +3177,17 @@ function FileView({
             onClose={() => { setPublishOpen(false) }}
           />
         )}
-        {isHtml && shareButton}
-        {isHtml && optionsMenu}
-        {places.publish === 'shown' && (
-          <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
+        {/* Every file's bar ends the same way, so switching between a page and its code moves nothing. */}
+        {shareButton}
+        {optionsMenu}
+        {places.publish === 'shown' && installed !== null && (
+          <>
+            <LaunchButton key={`launch:${installed}`} sessionId={sessionId} path={installed} name={installedName} draft={draft} t={t} />
+            <InstallButton key={`install:${installed}`} sessionId={sessionId} path={installed} name={installedName} t={t} />
+          </>
+        )}
+        {places.publish === 'shown' && installed === null && (
+          <Tooltip label={t('publish.tooltip')} side="top" anchor="icon">
             <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true); askAgain() }}>
               {publishLabel}
             </Button>

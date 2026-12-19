@@ -23,7 +23,7 @@ import type { SettingsScope } from '@aeven/settings'
 import { Remote, RemoteError, TypertRemoteService } from '@aeven/typert-protocol'
 import { readDeviceDetail, runDeviceAction } from './actions.ts'
 import { agentDeviceConfigPath, agentDeviceSession, ensureAgentDeviceLauncher, writeAgentDeviceConfig } from './agent-device.ts'
-import type { DeviceHost, DeviceHostAgentReady, DeviceHostPhase, DeviceHostReady } from './host.ts'
+import type { AndroidBuildTools, DeviceHost, DeviceHostAgentReady, DeviceHostPhase, DeviceHostReady } from './host.ts'
 import { installHubProxy } from './hub-proxy.ts'
 import { bootFailureReason, hubAction, hubListDevices, hubScreenshot, vendorPrefix } from './hub.ts'
 import { LOCAL_DEVICE_HOST_ID } from './local-host-id.ts'
@@ -563,6 +563,14 @@ export class DeviceService extends TypertRemoteService {
       if (this.state.hostStates[host.id]?.status !== 'ready') this.setHostState(host.id, { status: 'ready' })
       return { hostId: host.id, ...ready }
     })
+  }
+
+  /**
+   * What builds Android apps on the machine this Host runs on. It needs no consent: nothing is installed or started.
+   * @returns the SDK and Java runtime, or undefined where one is missing.
+   */
+  androidBuildTools(): AndroidBuildTools | undefined {
+    return this.hosts.get(LOCAL_DEVICE_HOST_ID)?.androidBuildTools()
   }
 
   /**

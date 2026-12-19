@@ -6,7 +6,7 @@
  * @module
  */
 import { createHash } from 'node:crypto'
-import { READY_PART, PHONE_FRAME, PHONE_PART, CHANNEL } from './pages.ts'
+import { READY_PART, PHONE_FRAME, PHONE_PART, CHANNEL, phoneRoom } from './pages.ts'
 
 /** The windows that show the app alone: those the size of a phone, upright or turned. */
 const PHONE_SIZED = '(max-width: 640px), (max-height: 500px)'
@@ -142,6 +142,35 @@ ${place === 'preview' ? '  if (parent !== window) return;\n' : ''}  // A framed 
   address.searchParams.set(MARK, '1');
   screen.src = address.href;
 })();`
+
+/** How a phone app's still picture is taken: its screen first, alone, then that picture set in the phone. */
+export interface PhonePicture {
+  /** The size of the phone's screen, in CSS pixels. */
+  readonly screen: { readonly width: number; readonly height: number }
+  /** Styles for the app's page that keep it clear of the phone's island and home bar. */
+  readonly style: string
+  /**
+   * The document that shows the phone with a picture on its screen.
+   * @param image - address of the screen's picture, such as a data URL.
+   * @param size - the window the document is drawn in, in CSS pixels; the whole phone fits it.
+   * @returns the document.
+   */
+  page(image: string, size: { readonly width: number; readonly height: number }): string
+}
+
+/** The part of the window's shorter room that a phone's picture leaves clear around the phone. */
+const PICTURE_MARGIN = 0.06
+
+/** The phone the preview and the shared page draw, as a still picture. */
+export const PHONE_PICTURE: PhonePicture = {
+  screen: { width: 402, height: 874 },
+  style: phoneRoom('62px 0px 34px 0px'),
+  page: (image, size) => {
+    const scale = Math.min(size.width / 426, size.height / 898) * (1 - 2 * PICTURE_MARGIN)
+    return `<!doctype html><html><head><style>${STYLE}.ap-stage { padding: 0; --ap-scale: ${String(scale)}; }</style></head><body><div class="ap-stage"><div class="ap-room">`
+      + `<div class="ap-phone"><span class="ap-keys"></span><img class="ap-screen" alt="" src="${image}"><span class="ap-island"></span><span class="ap-home"></span></div></div></div></body></html>`
+  },
+}
 
 /** Where a page that draws its phone is served: see {@link scriptFor}. */
 export type PhonePlace = 'online' | 'preview'

@@ -57,6 +57,7 @@ These limits define what the service owns and what it leaves to a host.
 - **A device outlives the session that opened it** — closing a session's device session detaches it, and only an explicit shutdown powers the device off.
 - **A failing host is state, not an exception** — discovery and start failures are reported inside the state with their reason, and `retryHost` is the only retry.
 - **A restarted simulator replaces the hub** — the hub keeps its connection to a simulator across a restart made outside Aeven, so the service compares the start times of open simulators and starts a fresh hub when one changed; the other open devices reconnect as well.
+- **Android build tools need no consent** — `androidBuildTools` answers the Android SDK and Java runtime the local host found at startup. It installs and starts nothing, so it answers while device support is off.
 - **Another account's sessions are withheld** — a caller receives the machine's devices but only its own device and booting sessions.
 
 <a id="dev-note"></a>

@@ -43,6 +43,6 @@ The web-apps skill gains an `expo` template, a guide read only for phone apps (`
 
 - Hosted Aeven has no simulators and installs no other packages; the skill says so there. An app made there opens on a simulator in Æven Desktop.
 - `node_modules` of a phone app takes about 590 MB, cloned from the installed template where the file system clones.
-- Publishing puts the browser version online. Installing on a phone and the app stores are not covered.
+- Sharing puts the browser version online. [Installing on a phone and launching in the app stores](2026-12-19-phone-apps-install-and-launch.md) has its own note.
 - Replacing the hub also interrupts the other open devices for about two seconds; their screens reconnect.
 - Expo Go on Android receives no push messages, and the simulators have no camera.

@@ -5,6 +5,8 @@ import type {} from '@aeven/api-remotes/client'
 // Type-only: pulls the session client's Context merge (ctx.sessions).
 import type {} from '@aeven/api-session-controller/client'
 import type { SessionId } from '@aeven/api-remotes/client'
+// Type-only: pulls the per-session conversation service merge (input.for).
+import type {} from '@aeven/client-ui-conversation/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@aeven/client-locale/client'
 // Type-only: pulls the content registry's Context merge (ctx.sidebarContent).
@@ -485,6 +487,10 @@ export function apply(ctx: ClientContext): void {
       }, [props.sessionId, requested])
       return createElement(FilesPane, {
         ...props, t, remote, devices, onFileChange, registerReveal, registerOpen, registerControl,
+        draft: (text: string) => {
+          const session = ctx.get('sessions')?.scope(props.sessionId as SessionId)
+          return session?.get('conversation')?.input.for(session).appendText(text) ?? false
+        },
         copyOf: (path: string) => copies.get(`${props.sessionId}\u0000${path}`),
         onMissing: showMissing,
         takeReview: (path: string) => reviews.delete(`${props.sessionId}\u0000${path}`),

@@ -7,10 +7,11 @@ import { existsSync } from 'node:fs'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import sharp from 'sharp'
 import type { Context } from '@deepseek-ai/cordis'
 import { Config, apply, type ArtifactThumbs, type Config as ConfigValue } from '@aeven/host-artifact-previews'
+import { PreviewBrowser } from '../src/browser.ts'
 
 const dirs: string[] = []
 afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
@@ -231,6 +232,27 @@ describe('video and film pictures', () => {
   it('names a stored video copy by its content address', async () => {
     const host = await mount({ ffmpegPath: 'ffmpeg' })
     expect(host.thumbs.idOfCopy('/work/clip.mp4', 'sha256:abc')).toMatch(/^[0-9a-f]{40}$/u)
+  })
+})
+
+describe('a phone app\'s picture', () => {
+  it('shows the app in the phone, under an id of its own, and a web app\'s without one', async () => {
+    const phone = { screen: { width: 402, height: 874 }, style: '', page: () => '' }
+    const framed = await picture()
+    const drawn = vi.spyOn(PreviewBrowser.prototype, 'screenshot').mockImplementation(async (_page, _picture, _timeout, _signal, given) =>
+      ({ image: new Uint8Array([1]), shows: true, ...given === undefined ? {} : { framed } }))
+    onTestFinished(() => { drawn.mockRestore() })
+    let app: object = {}
+    const host = await mount({}, {
+      appProjects: { projectAt: () => Promise.resolve(app), lend: () => Promise.resolve({ origin: 'http://127.0.0.1:1', release: () => {} }) },
+    })
+    const path = await host.file('index.html', new TextEncoder().encode('<!doctype html>'))
+    const web = await host.ask(path)
+    expect(new Uint8Array(await web.arrayBuffer())).toEqual(new Uint8Array([1]))
+    app = { phone }
+    const inPhone = await host.ask(path)
+    expect(new Uint8Array(await inPhone.arrayBuffer())).toEqual(framed)
+    expect(idOf(inPhone)).not.toBe(idOf(web))
   })
 })
 

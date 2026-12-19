@@ -28,6 +28,14 @@ function dirname(path: string): string {
   return cut < 0 ? '' : path.slice(0, cut)
 }
 
+/** A folder an app is built into, which is named after the app's own folder above it, as on the Created page. */
+const BUILD_OUTPUT = /(?:^|[\\/])(?:dist(?:[\\/]client)?|\.output[\\/]public|build)$/
+
+/** The name of the app whose page stands in `folder`, empty for an app at the root. */
+function appNameOf(folder: string): string {
+  return basename(folder.replace(BUILD_OUTPUT, ''))
+}
+
 /** Whether a path lies inside a folder, on either separator. */
 function inside(path: string, folder: string): boolean {
   return path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
@@ -84,7 +92,7 @@ function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page:
     ? first
     : nearest(pages.filter(file => inside(file.path, moved))) ?? { path: `${moved}${first.path.slice(folder.length)}`, created: first.created }
   const root = cwd?.replace(/[\\/]+$/, '')
-  const name = folder !== '' ? basename(folder) : root !== undefined && root !== '' ? basename(root) : basename(page.path).replace(WEB_PAGE, '')
+  const name = appNameOf(folder) || (root !== undefined && root !== '' ? basename(root) : basename(page.path).replace(WEB_PAGE, ''))
   return { page, name }
 }
 
@@ -216,7 +224,7 @@ function ProducedFilesRow({
   const entries = matched.filter(file => file.appEntry === true)
   const inferred = entries.length === 0 ? appOf(matched, cwd) : null
   const apps = inferred === null ? entries.map(page => ({
-    page, name: basename(dirname(page.path)) || basename(cwd ?? '') || basename(page.path),
+    page, name: appNameOf(dirname(page.path)) || basename(cwd ?? '') || basename(page.path),
   })) : [inferred]
   const openWorkspace = canOpenPath ? () => { openFile('.') } : undefined
   const tables = (rows: readonly ProducedFile[], open = openFileOfRow) => {

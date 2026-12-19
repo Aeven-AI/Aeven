@@ -244,6 +244,8 @@
         # A Vite project's page previews through the project's own dev server, stopped once no
         # preview is connected, and publishes what its build writes; the workspaces are this user's.
         devServers: true
+        # Each phone app's native Android project, built to try the app on the user's own phone.
+        phoneBuildsDir: !!js avnHomePath('app-preview', 'phone-builds')
         # Open with a browser opens the page's preview address, on this user's own desktop.
         openInApplications: true
         # Each site folder as every turn of the agent found it, which Earlier versions puts back.

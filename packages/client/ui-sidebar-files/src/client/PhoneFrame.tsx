@@ -8,8 +8,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconLucideMoon, IconLucideRotateCcw, IconLucideSmartphone, IconLucideSun, IconLucideTabletSmartphone, Menu, Modal, Spinner,
-  Tooltip, type MenuEntry,
+  Button, IconLucideMoon, IconLucideRatio, IconLucideSmartphone, IconLucideSun,
+  Menu, Modal, Spinner, Tooltip, type MenuEntry,
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type { DeviceServiceState, DeviceSummary } from '@aeven/device/types'
@@ -144,7 +144,7 @@ export function usePhoneControls({ devices, sessionId, path, t }: {
             if (device !== undefined) void run(device)
           }}
           anchor={(
-            <Tooltip label={t('phone.device')} side="bottom" anchor="icon" disabled={choice !== null}>
+            <Tooltip label={t('phone.device')} side="top" anchor="icon" disabled={choice !== null}>
               <button
                 type="button"
                 className={clsx(files.siteReload, css.control)}
@@ -155,22 +155,22 @@ export function usePhoneControls({ devices, sessionId, path, t }: {
                 disabled={busy}
                 onClick={() => { if (choice === null) void choose(); else setChoice(null) }}
               >
-                {busy ? <Spinner /> : <IconLucideTabletSmartphone />}
+                {busy ? <Spinner /> : <IconLucideSmartphone />}
               </button>
             </Tooltip>
           )}
         />
       )}
-      <Tooltip label={themeLabel} side="bottom" anchor="icon">
+      <Tooltip label={themeLabel} side="top" anchor="icon">
         <button type="button" className={clsx(files.siteReload, css.control)} aria-label={themeLabel}
           onClick={() => { setDark(on => !on) }}>
           {dark ? <IconLucideSun /> : <IconLucideMoon />}
         </button>
       </Tooltip>
-      <Tooltip label={t('phone.rotate')} side="bottom" anchor="icon">
+      <Tooltip label={t('phone.rotate')} side="top" anchor="icon">
         <button type="button" className={clsx(files.siteReload, css.control, css.turn)} aria-label={t('phone.rotate')}
           onClick={() => { setTurned(on => !on) }}>
-          <IconLucideRotateCcw />
+          <IconLucideRatio />
         </button>
       </Tooltip>
     </>

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-17-phone-apps-with-expo.md
-2026-12-17-phone-apps-with-expo.md: 965342797edefd19715b0fecf109ef51ad57d13c
-2026-12-17-phone-apps-with-expo.zh.md: 5714ef1785856952b13499a86d2b9be9fab24441
+2026-12-17-phone-apps-with-expo.md: bd40e3b6f766f3732ffe561d08e6ba99366f4c9a
+2026-12-17-phone-apps-with-expo.zh.md: d8349f615b658382c79888118a8a813e955f8ab6

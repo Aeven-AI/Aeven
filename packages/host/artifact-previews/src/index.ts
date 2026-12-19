@@ -505,7 +505,7 @@ export function apply(ctx: Context, config: Config): void {
       const built = app.built
       const editedAt = Math.max((await stat(manifest.target.displayPath)).mtimeMs, edited ?? 0)
       const project = { app, editedAt, changedAt: Math.max(editedAt, built?.mtimeMs ?? 0) }
-      const builtStamp = built === undefined ? '' : `${String(Math.floor(built.mtimeMs / 1000))}:${String(built.size)}`
+      const builtStamp = (built === undefined ? '' : `${String(Math.floor(built.mtimeMs / 1000))}:${String(built.size)}`) + (app.phone === undefined ? '' : '|phone2')
       const stamp = await stampOf(manifest.target, manifest.info)
       return { id: fileId(kind, sessionId, path, `${stamp}|${String(edited ?? '')}|${builtStamp}`), kind, path, project, ...manifest }
     }
@@ -517,7 +517,7 @@ export function apply(ctx: Context, config: Config): void {
       const built = app.built
       const editedAt = Math.max(page.mtimeMs, edited ?? 0)
       const project = { app, editedAt, changedAt: Math.max(editedAt, built?.mtimeMs ?? 0) }
-      const builtStamp = built === undefined ? '' : `${String(Math.floor(built.mtimeMs / 1000))}:${String(built.size)}`
+      const builtStamp = (built === undefined ? '' : `${String(Math.floor(built.mtimeMs / 1000))}:${String(built.size)}`) + (app.phone === undefined ? '' : '|phone2')
       return { id: fileId(kind, sessionId, path, `${stamp}|${String(edited ?? '')}|${builtStamp}`), kind, path, project, ...located }
     }
     return { id: fileId(kind, sessionId, path, stamp), kind, path, ...located }
@@ -816,8 +816,8 @@ export function apply(ctx: Context, config: Config): void {
     }
     if (source === undefined) return 'none'
     try {
-      const shot = await browser.screenshot(source, picture, config.timeoutMs, signal)
-      return await blank(shot) ? 'none' : shot.image
+      const shot = await browser.screenshot(source, picture, config.timeoutMs, signal, project.app.phone)
+      return await blank(shot) ? 'none' : shot.framed ?? shot.image
     } finally {
       loan?.release()
     }

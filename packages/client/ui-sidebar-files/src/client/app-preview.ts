@@ -159,7 +159,7 @@ export async function siteInvites(
 
 /** Post one request about a workspace page to a route of the Host's preview site. */
 async function post(
-  route: string, sessionId: string, path: string, signal?: AbortSignal, fields: Readonly<Record<string, string>> = {},
+  route: string, sessionId: string, path: string, signal?: AbortSignal, fields: Readonly<Record<string, string | boolean>> = {},
 ): Promise<Response> {
   // Through the page's transport, which presents the signed-in reader's credential: the API admits a POST only with it.
   return hostFetch(new URL(route, document.baseURI), {
@@ -194,6 +194,224 @@ export async function openOnDevice(
     // An unreachable Host, or an answer that is not JSON.
     return ''
   }
+}
+
+/**
+ * A build of a phone app for Android as the Host tells it, or why it makes none. `cloud` is there when the Host builds
+ * it in its own cloud, whose files a phone downloads from any network.
+ */
+export type PhoneBuild = { readonly cloud?: true } & (
+  /** `made` is a finished file for Google Play, which {@link downloadPhoneFile} saves. */
+  | { readonly state: 'none' | 'building' | 'made' }
+  /** `qr` is an SVG document of the address a phone downloads the app from, without `cloud` on the computer's network. */
+  | { readonly state: 'ready'; readonly qr: string }
+  /** `detail` is what the build said went wrong, empty when it said nothing. */
+  | { readonly state: 'failed'; readonly detail: string }
+  /**
+   * The computer lacks the Android tools, or the app is built on the person's computer alone: this Host does not hold
+   * its folder, builds no such file, or lacks the app's packages.
+   */
+  | { readonly state: 'no-tools' | 'elsewhere' }
+)
+
+/** The build route's answer, before it is checked. */
+interface BuildAnswer {
+  readonly state?: unknown
+  readonly qr?: unknown
+  readonly detail?: unknown
+  readonly error?: unknown
+  readonly cloud?: unknown
+}
+
+/** The state a build answer tells; undefined for one that tells none. */
+function buildOf(response: Response, told: BuildAnswer | null): PhoneBuild | undefined {
+  if (response.status === 409) return { state: told?.error === 'no-android-tools' ? 'no-tools' : 'elsewhere' }
+  if (!response.ok) return undefined
+  const cloud = told?.cloud === true ? { cloud: true as const } : {}
+  if (told?.state === 'none' || told?.state === 'building' || told?.state === 'made') return { ...cloud, state: told.state }
+  if (told?.state === 'ready' && typeof told.qr === 'string') return { ...cloud, state: 'ready', qr: told.qr }
+  return told?.state === 'failed' ? { ...cloud, state: 'failed', detail: typeof told.detail === 'string' ? told.detail : '' } : undefined
+}
+
+// What the Host last said of each app's builds, way to Apple and store page, so a modal opened again shows it at once
+// and reads anew beneath it. A page load, such as another account's sign-in, starts without any.
+const builds = new Map<string, PhoneBuild>()
+const stores = new Map<string, PhoneStore>()
+const listings = new Map<string, PhoneListing | 'elsewhere'>()
+/** The apps {@link loadPhoneApp} has asked about. */
+const asked = new Set<string>()
+const appKey = (sessionId: string, path: string): string => `${sessionId}\0${path}`
+
+/**
+ * What the Host last said of one build.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ * @param target - the file the build makes.
+ * @returns the state, or null before its first answer.
+ */
+export const knownPhoneBuild = (sessionId: string, path: string, target: 'android' | 'play'): PhoneBuild | null =>
+  builds.get(appKey(sessionId, `${path}\0${target}`)) ?? null
+
+/**
+ * Where the Host last said the app stands at Apple.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ * @returns the state, or null before its first answer.
+ */
+export const knownPhoneStore = (sessionId: string, path: string): PhoneStore | null => stores.get(appKey(sessionId, path)) ?? null
+
+/**
+ * The app's store page as the Host last told it.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ * @returns the page, or null before the Host's first answer.
+ */
+export const knownPhoneListing = (sessionId: string, path: string): PhoneListing | 'elsewhere' | null =>
+  listings.get(appKey(sessionId, path)) ?? null
+
+/**
+ * Read how a phone app's Android build stands, or start one.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ * @param target - the file it makes: for one's own phone, or for Google Play.
+ * @param start - whether to start a build; one already running goes on.
+ * @param signal - aborts the request.
+ * @returns the build, or undefined when the request failed.
+ */
+export async function phoneBuild(
+  sessionId: string, path: string, target: 'android' | 'play', start: boolean, signal?: AbortSignal,
+): Promise<PhoneBuild | undefined> {
+  try {
+    const response = await post('api/app-preview/phone-build', sessionId, path, signal, { target, ...start ? { start: true } : {} })
+    const told = await response.json() as BuildAnswer | null
+    const build = buildOf(response, told)
+    // A computer without the tools is told so each time it is asked to build, and may have them by the next time.
+    if (build !== undefined && build.state !== 'no-tools') builds.set(appKey(sessionId, `${path}\0${target}`), build)
+    return build
+  } catch {
+    // An aborted request, an unreachable Host, or an answer that is not JSON.
+    return undefined
+  }
+}
+
+/**
+ * Save the finished Android file for Google Play.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ * @returns whether the Host answered the file.
+ */
+export async function downloadPhoneFile(sessionId: string, path: string): Promise<boolean> {
+  try {
+    return await saveAnswer(await post('api/app-preview/phone-file', sessionId, path), 'app.aab')
+  } catch {
+    // An unreachable Host, or a download that broke off.
+    return false
+  }
+}
+
+/** The person's App Store Connect key as they enter it: the two ids and the `.p8` file's text. */
+export interface AppStoreKeyFields {
+  readonly issuerId: string
+  readonly keyId: string
+  readonly privateKey: string
+}
+
+/** Where a phone app stands on its way to TestFlight and the App Store, as the Host tells it. */
+export type PhoneStore =
+  | { readonly step: 'no-mac' | 'no-tools' | 'building' | 'processing' | 'elsewhere' }
+  /** Nothing is on its way; `added` once the app is in App Store Connect. */
+  | { readonly step: 'start'; readonly added?: true }
+  /** The App Store Connect key is needed; `problem` is what is wrong with the last one. */
+  | { readonly step: 'key'; readonly problem?: 'issuer' | 'key-id' | 'file' | 'refused' }
+  /** The person has to add the app with this identifier in App Store Connect. */
+  | { readonly step: 'record'; readonly identifier: string }
+  | { readonly step: 'failed'; readonly detail: string }
+  /** `qr` is an SVG document of where an iPhone gets TestFlight, `store` Apple's name for its App Store state. */
+  | { readonly step: 'testing'; readonly qr: string; readonly app: string; readonly store?: string }
+
+/**
+ * Read where a phone app stands at Apple, or take it further.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ * @param fields - nothing to read, `start` to send a build, or the person's key to store it and go on.
+ * @param signal - aborts the request.
+ * @returns where the app stands, or undefined when the request failed.
+ */
+export async function phoneStore(
+  sessionId: string, path: string, fields: { readonly start?: true } | AppStoreKeyFields, signal?: AbortSignal,
+): Promise<PhoneStore | undefined> {
+  try {
+    const response = await post('api/app-preview/phone-store', sessionId, path, signal, { ...fields })
+    const body = response.status === 409 ? { step: 'elsewhere' } as const : await response.json() as PhoneStore | null
+    const told = response.status === 409 || response.ok && typeof body?.step === 'string' ? body ?? undefined : undefined
+    if (told !== undefined) stores.set(appKey(sessionId, path), told)
+    return told
+  } catch {
+    // An aborted request, an unreachable Host, or an answer that is not JSON.
+    return undefined
+  }
+}
+
+/** A picture of a listing: its absolute path, and a stamp that changes with it. */
+export interface ListedPicture {
+  readonly path: string
+  readonly stamp: string
+}
+
+/** How a phone app presents itself in the stores. */
+export interface PhoneListing {
+  readonly name: string
+  readonly description: string
+  readonly icon?: ListedPicture
+  readonly screenshots: ReadonlyArray<ListedPicture & { readonly file: string }>
+  /** What Google Play asks for that the listing lacks. */
+  readonly missing: ReadonlyArray<'icon' | 'name' | 'description' | 'screenshots'>
+}
+
+/** A change to a listing: pictures as base64, a screenshot to remove by its file name. */
+export interface ListingFields {
+  readonly name?: string
+  readonly description?: string
+  readonly icon?: string
+  readonly addScreenshot?: string
+  readonly removeScreenshot?: string
+}
+
+/**
+ * Read a phone app's store listing, after changing what is given.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ * @param fields - what to change; nothing only reads.
+ * @param signal - aborts the request.
+ * @returns the listing, `elsewhere` on a Host that does not hold the app's folder, or undefined when it failed.
+ */
+export async function phoneListing(
+  sessionId: string, path: string, fields: ListingFields, signal?: AbortSignal,
+): Promise<PhoneListing | 'elsewhere' | undefined> {
+  try {
+    const response = await post('api/app-preview/phone-listing', sessionId, path, signal, { ...fields })
+    const told = response.status === 409 ? 'elsewhere' : response.ok ? await response.json() as PhoneListing : undefined
+    if (told !== undefined) listings.set(appKey(sessionId, path), told)
+    return told
+  } catch {
+    // An aborted request, an unreachable Host, or an answer that is not JSON.
+    return undefined
+  }
+}
+
+/**
+ * Ask ahead what the modals of a phone app show, once per app, so they open complete.
+ * @param sessionId - the conversation whose workspace holds the app.
+ * @param path - the app's page.
+ */
+export function loadPhoneApp(sessionId: string, path: string): void {
+  const app = appKey(sessionId, path)
+  if (asked.has(app)) return
+  asked.add(app)
+  void phoneBuild(sessionId, path, 'android', false)
+  void phoneBuild(sessionId, path, 'play', false)
+  void phoneStore(sessionId, path, {})
+  void phoneListing(sessionId, path, {})
 }
 
 /** A publish that needs the computer holding the page's folder, named when the Host knows its name. */
@@ -384,6 +602,24 @@ function parentOfBuild(folder: string): string | undefined {
     if (folder.endsWith(`/${output}`)) return folder.slice(0, -output.length - 1)
   }
   return undefined
+}
+
+/**
+ * The folder of the app whose page stands in `folder`: the folder itself, or the one above it an app is built from.
+ * @param folder - the page's folder, with `/` separators.
+ * @returns the app's folder, empty for an app at the workspace root.
+ */
+export function appFolderOf(folder: string): string {
+  return parentOfBuild(folder) ?? folder
+}
+
+/**
+ * The pages an app in `folder` may be known by: its own, and the one it is built into.
+ * @param folder - the app's folder, empty for the workspace root.
+ * @returns the pages' paths.
+ */
+export function appPagesOf(folder: string): readonly string[] {
+  return ['', ...BUILD_OUTPUTS].map(output => [folder, output, 'index.html'].filter(part => part !== '').join('/'))
 }
 
 /** The storage key of the signed-in account's known published site folders. */
@@ -784,11 +1020,15 @@ export interface SiteRoutes {
  * @returns whether the archive was saved; false when the Host refused it, such as for a folder past its size limit.
  */
 export async function downloadSiteSource(sessionId: string, path: string): Promise<boolean> {
-  const response = await post('api/app-preview/source', sessionId, path)
+  return await saveAnswer(await post('api/app-preview/source', sessionId, path), 'source.zip')
+}
+
+/** Save an answered file under the name its answer gives; false for an answer that holds none. */
+async function saveAnswer(response: Response, fallback: string): Promise<boolean> {
   if (!response.ok) return false
   const disposition = response.headers.get('content-disposition') ?? ''
   const encoded = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1]
-  const name = encoded === undefined ? /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'source.zip' : decodeURIComponent(encoded)
+  const name = encoded === undefined ? /filename="([^"]+)"/.exec(disposition)?.[1] ?? fallback : decodeURIComponent(encoded)
   const url = URL.createObjectURL(await response.blob())
   const link = document.createElement('a')
   link.href = url

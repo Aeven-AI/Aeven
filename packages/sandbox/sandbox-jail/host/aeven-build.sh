@@ -11,7 +11,11 @@
 # sent, gets the link to the installed template version whose starting
 # package.json declares exactly the app's packages and versions.
 #
+# With --android, a phone app is made into an Android file for the person's own
+# phone instead, at the place that follows.
+#
 #   aeven-build [vite build or expo export options]
+#   aeven-build --android <file.apk>
 set -eu
 if [ ! -e node_modules ] && [ ! -L node_modules ] && [ -f package.json ]; then
   IMAGE=$(cd "$(dirname "$0")/.." && pwd)
@@ -36,9 +40,20 @@ if [ ! -e node_modules ] && [ ! -L node_modules ] && [ -f package.json ]; then
   ' package.json "$IMAGE/app-template" "$IMAGE/phone-template")
   [ -n "$TEMPLATE" ] || {
     echo "aeven-build: this app's packages differ from those Æven installed for every app; it can be built in Æven Desktop" >&2
-    exit 1
+    # app-preview reads this status as "not here".
+    exit 3
   }
   ln -s "$TEMPLATE/node_modules" node_modules
+fi
+if [ "${1:-}" = --android ]; then
+  [ $# -eq 2 ] || { echo "usage: aeven-build --android <file.apk>" >&2; exit 2; }
+  # The Android app every phone app is put into stands beside the template's packages, which this app links.
+  ANDROID=$(dirname "$(readlink -f node_modules)")/android
+  [ -f app.json ] && [ -f "$ANDROID/base.apk" ] || {
+    echo "aeven-build: no Android file can be made of this app here; it can be built in Æven Desktop" >&2
+    exit 3
+  }
+  exec node "$ANDROID/make-android-app.mjs" "$2"
 fi
 if [ -f app.json ] && [ -f node_modules/expo/bin/cli ]; then
   # The bundler keeps what it compiled in its temporary folder, and /tmp is empty in every command: kept in the

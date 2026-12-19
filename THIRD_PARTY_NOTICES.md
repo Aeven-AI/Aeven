@@ -177,6 +177,7 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`unist-util-visit`](https://github.com/syntax-tree/unist-util-visit) | MIT |
 | [`unist-util-visit-parents`](https://github.com/syntax-tree/unist-util-visit-parents) | MIT |
 | [`unpdf`](https://github.com/unjs/unpdf) | MIT |
+| [`uqr`](https://github.com/unjs/uqr) | MIT |
 | [`use-sync-external-store`](https://github.com/react/react) | MIT |
 | [`uuid`](https://github.com/uuidjs/uuid) | MIT |
 | [`vfile`](https://github.com/vfile/vfile) | MIT |
@@ -285,7 +286,6 @@ External packages **directly declared** only by repository tooling, test infrast
 | [`teleproto`](https://github.com/sanyok12345/teleproto) | MIT |
 | [`tsdown`](https://github.com/rolldown/tsdown) | MIT |
 | [`typescript-language-server`](https://github.com/typescript-language-server/typescript-language-server) | Apache-2.0 |
-| [`uqr`](https://github.com/unjs/uqr) | MIT |
 | [`vite`](https://github.com/vitejs/vite) | MIT |
 | [`vitest`](https://github.com/vitest-dev/vitest) | MIT |
 | [`xlsx`](https://git.sheetjs.com/SheetJS/sheetjs) | Apache-2.0 |

@@ -628,6 +628,17 @@ describe('app card', () => {
     expect(view.queryByTitle('/work/bakery/index.html')).toBeNull()
   })
 
+  it('names an app built into an output folder after the app\'s own folder', () => {
+    for (const [path, name] of [['water-tap/dist/index.html', 'water-tap'], ['/work/zenwax/.output/public/index.html', 'zenwax']] as const) {
+      const view = render(<ProducedFiles {...props} matched={[{ path, created: true }]} />)
+      expect(view.container.querySelector(`[data-app-files] [title="${name}"]`)).not.toBeNull()
+      view.unmount()
+      const entry = render(<ProducedFiles {...props} matched={[{ path, created: true, appEntry: true }]} />)
+      expect(entry.container.querySelector(`[data-app-files] [title="${name}"]`)).not.toBeNull()
+      entry.unmount()
+    }
+  })
+
   it('opens each delivered app at its recorded destination and leaves a reference index in the file list', () => {
     const value = assembler([
       at(1, 'turn/start', { turn: 1 }),

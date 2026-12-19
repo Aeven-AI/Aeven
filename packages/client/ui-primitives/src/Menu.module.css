@@ -96,6 +96,11 @@
   max-height: calc(100vh - 24px);
 }
 
+/* Under the macOS window controls (Menu.tsx WINDOW_CONTROLS) and 12px short of the bottom edge. */
+:global(html[data-avn-traffic-lights]) .portal.scrollable {
+  max-height: calc(100vh - 64px);
+}
+
 .viewport {
   display: flex;
   flex-direction: column;

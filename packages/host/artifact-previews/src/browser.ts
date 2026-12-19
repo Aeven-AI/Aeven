@@ -6,6 +6,7 @@
 import { existsSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import type { Browser } from 'puppeteer-core'
+import type { PhonePicture } from '@aeven/host-app-preview'
 import { serveFolder, type FolderServer } from './folder-server.ts'
 
 /** Where the browser comes from. */
@@ -33,6 +34,11 @@ export interface Screenshot {
    * taken, so a sparse page, such as one button on a white page, is told apart from a page that drew nothing.
    */
   readonly shows: boolean
+  /**
+   * For a phone app, the WebP picture of the phone with the app on its screen, at twice the card's size, since it also
+   * shows large; `image` is the screen alone.
+   */
+  readonly framed?: Uint8Array
 }
 
 /**
@@ -96,6 +102,8 @@ export class PreviewBrowser {
    * @param picture - the card's size and WebP quality; the page lays out at twice that size.
    * @param timeoutMs - the budget for loading and drawing.
    * @param signal - aborts the screenshot.
+   * @param phone - for a phone app, the phone it runs in: the app is drawn at its screen's size, and the picture shows
+   * the phone with the app on its screen.
    * @returns the WebP picture and whether the page showed anything inside it.
    * @throws Error when the page's own address answers an HTTP error.
    */
@@ -104,6 +112,7 @@ export class PreviewBrowser {
     picture: { readonly width: number; readonly height: number; readonly quality: number },
     timeoutMs: number,
     signal: AbortSignal,
+    phone?: PhonePicture,
   ): Promise<Screenshot> {
     this.open += 1
     if (this.idle !== undefined) clearTimeout(this.idle)
@@ -135,7 +144,9 @@ export class PreviewBrowser {
           const navigation = response.request().isNavigationRequest() && response.frame() === tab.mainFrame()
           if (navigation && response.status() >= 400) failed = response.status()
         })
-        await tab.setViewport({ width: picture.width * 2, height: picture.height * 2, deviceScaleFactor: 0.5 })
+        await tab.setViewport(phone === undefined
+          ? { width: picture.width * 2, height: picture.height * 2, deviceScaleFactor: 0.5 }
+          : { ...phone.screen, deviceScaleFactor: 2 })
         tab.setDefaultTimeout(timeoutMs)
         if (page.kind === 'file') {
           // Served over loopback rather than opened as a file, so the page's JavaScript modules run. An `index.html` is
@@ -148,6 +159,7 @@ export class PreviewBrowser {
         } else {
           await tab.setContent(page.html, { waitUntil: 'load', timeout: timeoutMs })
         }
+        if (phone !== undefined) await tab.addStyleTag({ content: phone.style })
         const still = page.kind === 'html' && page.still === true
         // A page that keeps fetching, such as one polling or streaming, is shot once the wait runs out instead.
         if (!still) await tab.waitForNetworkIdle({ idleTime: 300, timeout: this.waits.networkIdleMs }).catch(() => {})
@@ -158,8 +170,14 @@ export class PreviewBrowser {
         }, still ? 0 : this.waits.settleMs)
         if (failed !== undefined) throw new Error(`artifact-previews: page answered HTTP ${String(failed)}`)
         const shows = await tab.evaluate(SHOWS_ANYTHING) === true
-        const image = await tab.screenshot({ type: 'webp', quality: picture.quality, optimizeForSpeed: true })
-        return { image: new Uint8Array(image), shows }
+        const image = new Uint8Array(await tab.screenshot({ type: 'webp', quality: picture.quality, optimizeForSpeed: true }))
+        if (phone === undefined) return { image, shows }
+        // A shot's page is twice its picture's size, and the phone's picture is twice the card's.
+        const window = { width: picture.width * 2, height: picture.height * 2 }
+        const html = phone.page(`data:image/webp;base64,${Buffer.from(image).toString('base64')}`, { width: window.width * 2, height: window.height * 2 })
+        const framed = await this.screenshot({ kind: 'html', html, still: true }, { ...window, quality: picture.quality }, timeoutMs, signal)
+        // Whether the app drew anything is read off its screen, since the phone around it always shows.
+        return { image, shows, framed: framed.image }
       } finally {
         signal.removeEventListener('abort', close)
         close()

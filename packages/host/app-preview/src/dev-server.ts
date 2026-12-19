@@ -9,6 +9,7 @@
 import { rm, stat } from 'node:fs/promises'
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
 import { connect, createServer } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Duplex, Readable } from 'node:stream'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
@@ -410,10 +411,27 @@ export class DevServers {
   private async complete(
     project: DevProject, argv: readonly string[], what: string, env: Readonly<Record<string, string>>, signal: AbortSignal,
   ): Promise<boolean> {
+    return (await this.run(project, project.manager, argv.slice(1), what, env, signal)).ok
+  }
+
+  /**
+   * Run one program in a project's folder to completion.
+   * @param project - the project.
+   * @param program - the program: a name to look up, or an absolute path.
+   * @param args - its arguments.
+   * @param what - names the command in the report of a failure.
+   * @param env - environment entries added to this Host's.
+   * @param signal - stops the program.
+   * @returns whether it exited with status 0, with the end of its output; any other end was reported.
+   */
+  async run(
+    project: DevProject, program: string, args: readonly string[], what: string,
+    env: Readonly<Record<string, string>>, signal: AbortSignal,
+  ): Promise<{ readonly ok: boolean; readonly output: string }> {
     let handle: SubprocessHandle
     try {
       handle = this.options.spawn({
-        argv: [await this.options.resolve(project.manager), ...argv.slice(1)],
+        argv: [await this.options.resolve(program), ...args],
         cwd: project.root,
         stdio: { stdin: 'ignore', stdout: { maxBytes: this.options.outputBytes }, stderr: { maxBytes: this.options.outputBytes } },
         graceMs: this.options.graceMs,
@@ -422,13 +440,32 @@ export class DevServers {
       })
     } catch (error: unknown) {
       this.options.report(`app-preview: the ${what} of ${project.root} did not start: ${String(error)}`)
-      return false
+      return { ok: false, output: String(error) }
     }
     const outcome = await handle.done.catch(() => undefined)
-    if (outcome?.exitCode === 0) return true
-    const tail = `${handle.collected.stdout?.readFrom(0).text ?? ''}${handle.collected.stderr?.readFrom(0).text ?? ''}`
-    this.options.report(`app-preview: the ${what} of ${project.root} failed:\n${tail.replace(ESCAPES, '')}`)
-    return false
+    const output = `${handle.collected.stdout?.readFrom(0).text ?? ''}${handle.collected.stderr?.readFrom(0).text ?? ''}`.replace(ESCAPES, '')
+    if (outcome?.exitCode === 0) return { ok: true, output }
+    this.options.report(`app-preview: the ${what} of ${project.root} failed:\n${output}`)
+    return { ok: false, output }
+  }
+
+  /**
+   * Whether this computer has a working program.
+   * @param program - the program's name.
+   * @param args - arguments that make it only tell about itself.
+   * @returns true when it exited with status 0; a program that is absent is an ordinary answer, not a failure.
+   */
+  async offers(program: string, args: readonly string[]): Promise<boolean> {
+    try {
+      const handle = this.options.spawn({
+        argv: [await this.options.resolve(program), ...args], cwd: tmpdir(),
+        stdio: { stdin: 'ignore', stdout: { maxBytes: this.options.outputBytes }, stderr: { maxBytes: this.options.outputBytes } }, graceMs: this.options.graceMs, signal: this.closing.signal,
+      })
+      return (await handle.done).exitCode === 0
+    } catch {
+      // The program is not installed, or does not start.
+      return false
+    }
   }
 
   /** Stop every dev server and install, and wait until their process trees are gone. */

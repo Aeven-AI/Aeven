@@ -119,8 +119,9 @@
   background: var(--dsw-alias-interactive-bg-hover-solid);
 }
 
+/* Only the label fades; the fill stays, as the shared Button's does. */
 .pill:disabled {
-  opacity: 0.4;
+  color: var(--dsw-alias-label-caption);
   cursor: default;
 }
 

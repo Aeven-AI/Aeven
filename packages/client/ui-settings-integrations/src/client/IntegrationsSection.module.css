@@ -41,7 +41,8 @@
    :where keeps this rule's specificity at the bare element pair, as the per-control rules above rely on. */
 /* Switches and tabs are shared primitives that carry their own styling. */
 .section button:where(:not([role='menuitem'], [role='switch'], [role='tab'])) { width: fit-content; flex-shrink: 0; white-space: nowrap; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 6px 12px; color: inherit; background: transparent; font: inherit; cursor: pointer; }
-.section button:disabled { opacity: 0.5; cursor: default; }
+/* Only the label fades; a fill and a border stay, as the shared Button's do. */
+.section button:disabled { color: var(--dsw-alias-label-caption); cursor: default; }
 .section button[aria-busy='true'] { cursor: progress; }
 .section button:where(:not([role='switch'], [role='tab'])):hover:enabled { background: var(--dsw-alias-interactive-bg-hover); }
 .section summary { cursor: pointer; }

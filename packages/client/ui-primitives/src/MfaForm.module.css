@@ -181,7 +181,7 @@
 
 .cells button:disabled,
 .card button:disabled {
-  opacity: 0.45;
+  color: var(--dsw-alias-label-caption);
   cursor: default;
 }
 

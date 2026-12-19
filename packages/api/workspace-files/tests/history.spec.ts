@@ -3,7 +3,7 @@
  * author, the newest versions only, and nothing past the byte cap. An editor save and an agent tool's write intent
  * each leave a version the editor can read back.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -186,5 +186,21 @@ describe('kept versions through the workspace service', () => {
     expect(readdirSync(workspace).sort()).toEqual(['app.js', 'src'])
     expect((await files.fileHistory(session, 'app.js', signal)).entries).toMatchObject([{ by: 'editor' }])
     await expect(files.restoreFiles(session, '', [{ place: '../outside.js', bytes: bytes('x'), reported: true }], [], signal)).rejects.toThrow()
+  })
+
+  it('writes and removes nothing through a link that leads out of the workspace', async () => {
+    const { files, workspace } = await harness()
+    const other = folder('avn-history-other-')
+    writeFileSync(join(other, 'theirs.png'), 'theirs')
+    symlinkSync(other, join(workspace, 'store'))
+    symlinkSync(join(other, 'theirs.png'), join(workspace, 'icon.png'))
+
+    await expect(files.restoreFiles(session, '', [{ place: 'store/mine.png', bytes: bytes('x'), reported: true }], [], signal)).rejects.toThrow()
+    await expect(files.restoreFiles(session, '', [], [{ place: 'store/theirs.png', reported: true }], signal)).rejects.toThrow()
+    // The link itself is replaced, never the file it names.
+    await files.restoreFiles(session, '', [{ place: 'icon.png', bytes: bytes('mine'), reported: true }], [], signal)
+    expect(readFileSync(join(workspace, 'icon.png'), 'utf8')).toBe('mine')
+    expect(readdirSync(other)).toEqual(['theirs.png'])
+    expect(readFileSync(join(other, 'theirs.png'), 'utf8')).toBe('theirs')
   })
 })

@@ -31,9 +31,13 @@
   text-overflow: ellipsis;
 }
 
+/* A button that cannot be pressed keeps its fill and its border; only its label and its icon fade. */
 .button:disabled {
   cursor: not-allowed;
-  opacity: 0.4;
+}
+
+.button:disabled > :not(.busySpinner) {
+  opacity: 0.5;
 }
 
 /* A button waiting on its own request keeps its look and ignores presses

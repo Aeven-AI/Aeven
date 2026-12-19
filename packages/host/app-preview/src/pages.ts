@@ -22,6 +22,9 @@ export const PAGE_SCRIPT_PATH = `${OWN_PREFIX}page.js`
  */
 export const ENTER_PATH = `${OWN_PREFIX}enter`
 
+/** Start of the path a phone downloads an app's Android file from; the file's random part follows it. */
+export const PHONE_APP_PREFIX = `${OWN_PREFIX}phone/`
+
 /** Path a grant is exchanged for a credential at. */
 export const GRANT_PATH = `${OWN_PREFIX}grant`
 
@@ -217,6 +220,14 @@ export const READY_PART = `  const ready =() => { parent.postMessage({ [KEY]: 'r
 /** The name of the frame a drawn phone's screen is, by which the page inside it and its sign-in helper know it. */
 export const PHONE_FRAME = 'aeven-phone'
 
+/**
+ * The rule that keeps a phone app clear of the island and the home bar: the element react-native-safe-area-context
+ * measures the safe area by gets the room as its padding.
+ * @param room - the room on each edge, as a CSS padding.
+ * @returns the rule.
+ */
+export const phoneRoom = (room: string): string => `div[style*="safe-area-inset-top"] { padding: ${room} !important; }`
+
 /** The statements that give a phone app the room its frame says the phone takes; they read `KEY`, the message channel. */
 export const PHONE_PART = `  // A phone app's frame draws an island and a home bar over the page and says how much room they take. A browser has
   // no way to set its safe-area environment values, so the element that react-native-safe-area-context measures them
@@ -226,7 +237,7 @@ export const PHONE_PART = `  // A phone app's frame draws an island and a home b
     const data = event.data;
     if (event.source !== parent || data === null || typeof data !== 'object' || data[KEY] !== 'insets') return;
     const room = ['top', 'right', 'bottom', 'left'].map((edge) => Number(data[edge]) + 'px').join(' ');
-    phone.replaceSync('div[style*="safe-area-inset-top"] { padding: ' + room + ' !important; }');
+    phone.replaceSync('${phoneRoom("' + room + '")}');
     if (!document.adoptedStyleSheets.includes(phone)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, phone];
   });
 `

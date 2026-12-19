@@ -871,6 +871,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   DeviceConfigureRequest: 'package-owned type is documented in packages/device/device/src/types.ts',
   DeviceDetail: 'package-owned type is documented in packages/device/device/src/types.ts',
   DeviceHost: 'package-owned type is documented in packages/device/device/src/host.ts',
+  AndroidBuildTools: 'package-owned type is documented in packages/device/device/src/host.ts',
   DeviceHostAgentReady: 'package-owned type is documented in packages/device/device/src/host.ts',
   DeviceHostId: 'package-owned type is documented in packages/device/device/src/types.ts',
   DeviceOpenRequest: 'package-owned type is documented in packages/device/device/src/types.ts',

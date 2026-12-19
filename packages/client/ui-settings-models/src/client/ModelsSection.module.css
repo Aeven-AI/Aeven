@@ -65,12 +65,13 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+/* Only the label fades; the fill and the border stay, as the shared Button's do. */
 .primaryButton:disabled,
 .secondaryButton:disabled,
 .addButton:disabled,
 .linkButton:disabled,
 .addModelButton:disabled {
-  opacity: 0.4;
+  color: var(--dsw-alias-label-caption);
   cursor: default;
 }
 

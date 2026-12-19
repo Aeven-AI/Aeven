@@ -1,7 +1,7 @@
 // Button: token-styled button atom. Variants map to the --dsw-alias-button-*
 // fill families; no framework imports, all behavior via props.
 
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { Spinner } from './Spinner.tsx'
 import css from './Button.module.css'
@@ -20,16 +20,17 @@ export type ButtonVariant = 'primary' | 'ghost' | 'outline' | 'toolbar'
  *   presses while busy.
  * @param props.children - the label. Every label stays on one line; a text
  *   label wider than the space its row leaves ends in an ellipsis.
+ * @param ref - receives the button element, which a Tooltip around the button hangs on.
  * @returns the button element; native button attributes pass through.
  */
-export function Button({ variant = 'ghost', size = 'md', icon, busy, className, children, ...rest }: {
+export const Button = forwardRef<HTMLButtonElement, {
   variant?: ButtonVariant
   size?: 'md' | 'sm'
   icon?: ReactNode
   busy?: boolean | undefined
   className?: string | undefined
   children?: ReactNode
-} & ButtonHTMLAttributes<HTMLButtonElement>) {
+} & ButtonHTMLAttributes<HTMLButtonElement>>(function Button({ variant = 'ghost', size = 'md', icon, busy, className, children, ...rest }, ref) {
   // A text label sits in its own box, the only kind text-overflow applies to; element children keep their flex layout.
   const text = typeof children === 'string' || typeof children === 'number'
   const content = (
@@ -39,12 +40,12 @@ export function Button({ variant = 'ghost', size = 'md', icon, busy, className, 
     </>
   )
   if (busy === undefined) {
-    return <button type="button" className={clsx(css.button, text && css.text, css[variant], css[size], className)} {...rest}>{content}</button>
+    return <button ref={ref} type="button" className={clsx(css.button, text && css.text, css[variant], css[size], className)} {...rest}>{content}</button>
   }
   return (
-    <button type="button" className={clsx(css.button, text && css.text, css.busyable, css[variant], css[size], className)} {...rest} aria-busy={busy || undefined}>
+    <button ref={ref} type="button" className={clsx(css.button, text && css.text, css.busyable, css[variant], css[size], className)} {...rest} aria-busy={busy || undefined}>
       <span className={css.content}>{content}</span>
       {busy && <Spinner className={css.busySpinner} />}
     </button>
   )
-}
+})

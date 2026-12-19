@@ -860,6 +860,17 @@ describe('served builds', () => {
     expect(buildSite.app).toBe(true)
   })
 
+  it('knows the built page of a phone app as the app, so its picture stands in the phone', async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    const manifest = JSON.stringify({ scripts: { dev: 'expo start' }, dependencies: { expo: '~58.1.4', 'react-native-web': '~0.21.4' } })
+    await files(host.workspace, { 'tap/package.json': manifest, 'tap/dist/index.html': '<h1>0</h1>', 'plain/dist/index.html': '<h1>1</h1>' })
+    const apps = host.provided.get('appProjects') as AppProjects
+    const app = await apps.projectAt(join(host.workspace, 'tap/dist/index.html'))
+    expect(app?.phone).toBeDefined()
+    expect(app).toEqual(await apps.projectAt(join(host.workspace, 'tap/index.html')))
+    expect(await apps.projectAt(join(host.workspace, 'plain/dist/index.html'))).toBeUndefined()
+  })
+
   it('opens the index page of a project that has no page file, such as a TanStack Start app', async () => {
     const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
     await files(host.workspace, { 'start/package.json': PROJECT['app/package.json'], 'start/src/router.tsx': 'export {}\n' })
@@ -914,6 +925,104 @@ describe('served builds', () => {
     const asset = await call(port, hostname, '/assets/app.js', { headers: passed })
     expect(asset.status).toBe(404)
     expect(asset.body).toBe('not found')
+  })
+
+  it("reads and changes a phone app's store listing through the workspace's own file service", async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, {
+      'bites/package.json': JSON.stringify({ scripts: { dev: 'expo start' }, dependencies: { expo: '~58.1.4', 'react-native-web': '~0.21.4' } }),
+      'bites/app.json': JSON.stringify({ expo: { name: 'BiteCount', icon: '../other/icon.png' } }),
+      'other/icon.png': 'PNG',
+    })
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1])
+    const listing = async (fields: Record<string, string>): Promise<unknown> => {
+      const response = await post(host, '/api/app-preview/phone-listing', { path: 'bites/index.html', ...fields })
+      expect(response.status).toBe(200)
+      return await response.json()
+    }
+    // An icon outside the app's folder is none of its own.
+    expect(await listing({})).toEqual({ name: 'BiteCount', description: '', screenshots: [], missing: ['icon', 'description', 'screenshots'] })
+    expect(host.reads).not.toContain(join(host.workspace, 'other/icon.png'))
+    await listing({ name: 'Bites', description: 'Count bites.' })
+    await listing({ icon: png.toString('base64') })
+    await listing({ addScreenshot: png.toString('base64') })
+    expect(await listing({ addScreenshot: png.toString('base64') })).toMatchObject({
+      name: 'Bites', description: 'Count bites.', missing: [],
+      icon: { path: join(host.workspace, 'bites/assets/icon.png') }, screenshots: [{ file: '1.png' }, { file: '2.png' }],
+    })
+    expect(await listing({ removeScreenshot: '1.png' })).toMatchObject({ screenshots: [{ file: '2.png' }] })
+    // Every change went through the service that keeps an account inside its own workspace.
+    const changed = host.restores.map(({ folder, written, removed }) => [folder, ...[...written, ...removed].map(([place]) => place)])
+    expect(changed).toEqual([
+      ['bites', 'store.config.json'], ['bites', 'assets/icon.png'], ['bites', 'app.json'],
+      ['bites', 'store/screenshots/1.png'], ['bites', 'store/screenshots/2.png'], ['bites', 'store/screenshots/1.png'],
+    ])
+    // Nothing builds here, so the stores' own steps go on elsewhere.
+    expect((await post(host, '/api/app-preview/phone-build', { path: 'bites/index.html' })).status).toBe(409)
+  })
+
+  it("makes a phone app's Android file in the account's jail and hands it out at an address that ends", async () => {
+    const runs: Array<{ argv: string[]; policy: unknown; cwd: string }> = []
+    let exit = { exitCode: 0, printed: '' }
+    let policy: unknown
+    const state = await scratch()
+    const config = { serveBuilds: true, phoneFileCommand: ['aeven-build', '--android'], phoneFilesDir: join(state, 'files'), phoneDownloadMs: 400 }
+    const host = await mount({
+      config,
+      services: {
+        identityUsers: identity({ id: 'owner-a' }),
+        sandbox: { confine: (argv: string[], given: unknown) => { policy = given; return { argv: ['jail', ...argv] } } },
+        subprocess: {
+          spawn: ({ argv, cwd }: { argv: string[]; cwd: string }) => {
+            runs.push({ argv, cwd, policy })
+            const made = mkdir(join(cwd, '.cache/android'), { recursive: true }).then(() => writeFile(join(cwd, '.cache/android/app.apk'), 'PK app'))
+            return {
+              done: made.then(() => ({ exitCode: exit.exitCode })),
+              collected: { stdout: { readFrom: () => ({ text: exit.printed }) } },
+            }
+          },
+        },
+      },
+    })
+    await files(host.workspace, {
+      'bites/package.json': JSON.stringify({ scripts: { dev: 'expo start' }, dependencies: { expo: '~58.1.4', 'react-native-web': '~0.21.4' } }),
+    })
+    const build = async (fields: Record<string, unknown> = {}): Promise<[number, { state?: string; url?: string; detail?: string }]> => {
+      const response = await post(host, '/api/app-preview/phone-build', { path: 'bites/index.html', target: 'android', ...fields })
+      return [response.status, await response.json() as { state?: string }]
+    }
+    const settled = async (): Promise<Awaited<ReturnType<typeof build>>> =>
+      await vi.waitFor(async () => { const told = await build(); expect(told[1].state).not.toBe('building'); return told }, { interval: 5 })
+
+    expect(await build()).toEqual([200, { state: 'none', cloud: true }])
+    expect(await build({ start: true })).toEqual([200, { state: 'building', cloud: true }])
+    const [, ready] = await settled()
+    expect(ready.state).toBe('ready')
+    const root = join(host.workspace, 'bites')
+    expect(runs).toEqual([{
+      argv: ['jail', 'aeven-build', '--android', '.cache/android/app.apk'], cwd: root,
+      policy: { mode: 'workspace-write', workspaceRoot: root, sessionId: SESSION, account: 'owner-a' },
+    }])
+
+    // A phone that scanned the address is signed in nowhere; any other address of the kind answers nothing.
+    const url = new URL(ready.url ?? '')
+    const port = await listen(host.host())
+    const file = await call(port, url.hostname, url.pathname)
+    expect([file.status, file.type, file.body]).toEqual([200, 'application/vnd.android.package-archive', 'PK app'])
+    expect((await call(port, url.hostname, url.pathname.replace(/[0-9a-f]{32}/, '0'.repeat(32)))).status).toBe(404)
+    await vi.waitFor(async () => { expect((await call(port, url.hostname, url.pathname)).status).toBe(404) }, { interval: 20 })
+    expect(await build()).toEqual([200, { state: 'none', cloud: true }])
+
+    exit = { exitCode: 1, printed: `Bundling\nSyntaxError: SyntaxError: ${root}/src/app/index.tsx: Unexpected token\n    at parse` }
+    await build({ start: true })
+    expect(await settled()).toEqual([200, { state: 'failed', detail: 'SyntaxError: src/app/index.tsx: Unexpected token', cloud: true }])
+    // Packages that are not the template's are built on the person's own computer.
+    exit = { exitCode: 3, printed: '' }
+    await build({ start: true })
+    expect((await settled())[0]).toBe(409)
+    // Google Play's file is signed with a key that stays on the computer it was made on.
+    expect((await build({ target: 'play' }))[0]).toBe(409)
+    await expect(mount({ config: { ...config, serveBuilds: false } })).rejects.toThrow('phoneFileCommand needs serveBuilds')
   })
 
   it('opens a folder without a project as files, naming no builds', async () => {

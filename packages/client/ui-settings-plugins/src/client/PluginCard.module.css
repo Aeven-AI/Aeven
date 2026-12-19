@@ -148,9 +148,10 @@
   color: var(--dsw-alias-bg-layer-3);
 }
 
+/* Only the label fades; the fill and the border stay, as the shared Button's do. */
 .discard:disabled,
 .save:disabled {
-  opacity: 0.4;
+  color: var(--dsw-alias-label-caption);
   cursor: default;
 }
 

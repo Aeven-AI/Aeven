@@ -72,7 +72,14 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `openInApplications` | `false` | `POST /api/app-preview/open-in` 是否在本 Host 所在桌面的浏览器中打开页面的预览地址，供 Files 窗格的“打开方式”菜单使用。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它。 |
 | `routeScanFiles` | `2000` | 为路径胶囊列出的地址最多读取的文件数：应用的源文件，或普通站点的页面。 |
 | `phoneOpenTimeoutMs` | `300000` | 手机应用在模拟器上打开最多允许的时间；设备上的第一个应用还会在其中安装 Expo Go。 |
+| `phoneBuildsDir` | 未设置 | 存放手机应用构建的绝对目录，每个应用一个包含原生项目的文件夹。未设置时此 Host 不构建。需要 `devServers`；[`avn-web-app`](../../bundle/web-app/README.zh.md) 会设置它。 |
+| `phoneBuildTimeoutMs` | `2700000` | 手机应用一次构建最多允许的时间；电脑上的首次构建会下载 Android 或 Apple 的库。 |
+| `phoneDownloadMs` | `900000` | 手机可从这台电脑下载已完成的 Android 构建的时长。 |
+| `androidArchitectures` | `['arm64-v8a']` | 用于手机的 Android 构建支持的处理器类型，使用 Android 的名称；每增加一种都会增加构建时间和体积。用于 Google Play 的构建支持全部类型。 |
 | `serveBuilds` | `false` | 在不运行开发服务器的 Host 上，文件夹中含 Vite 或 Expo 项目的站点是否提供项目最近一次构建写出的内容；与 `devServers` 互斥，两者都启用时加载失败。[托管 bundle](../../bundle/hosted-app/README.zh.md) 启用它。 |
+| `phoneFileCommand` | `[]` | 在发起请求的账户的监狱中，为当前文件夹内的手机应用制作 Android 文件的程序及其参数；文件的位置作为最后一个参数追加。为空时，启用 `serveBuilds` 的 Host 不制作该文件。需要 `serveBuilds` 和 `phoneFilesDir`，缺少时加载失败。 |
+| `phoneFilesDir` | 未设置 | 在可下载期间存放这些文件的绝对目录。 |
+| `maxPhoneFileBytes` | `209715200` | 此类文件的最大字节数。 |
 | `versionsDir` | 不设置 | 存放每个站点文件夹早期版本的目录，供“早期版本”列出和恢复。不设置时不保留版本。两个 bundle 都设置为 `avnHomePath('app-preview', 'versions')`。 |
 | `maxVersions` | `30` | 每个站点保留的版本数；最旧的先删除。 |
 
@@ -134,6 +141,11 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；仅为一次借用而启动的服务器在释放时停止，正在运行的服务器在有借用未归还期间持续运行。`devServers` 关闭时，`lend` 应答 undefined。`published(sessionId, paths)` 根据内存中的站点注册表应答某页面所在文件夹的站点是否有已发布副本；页面可以以工作区路径、绝对路径或二者同时给出。`shareSite(sessionId, path, account, signal)` 把页面所在文件夹（先按发布的方式构建）发布到一个供共享链接使用的独立站点，并应答 `{ url }`，即页面在该站点的地址；站点的名称和标识由账户、会话和文件夹派生，因此再次共享同一页面会替换该副本。页面自身的站点、记录及其发布状态保持不变，共享站点不保留也不同步任何记录。本 Host 不持有其文件夹的页面，从另一台设备为它保留的副本发布；其中的项目从保留的构建输出发布。`keptPage(sessionId, path, account, signal)` 在账户可以访问其会话时，应答这类页面本身的大小和读取器；对没有页面文件的应用，则应答其构建写出的页面，首次构建之前大小为 0。Aeven API 没有该账户的登录时应答 `{ refused }` 为 `signed-out`，账户无法读取页面时为 `not-found`，超过 `maxPublishBytes` 或 `maxPublishFiles` 时为 `too-large`，构建失败时为 `build-failed`，没有 `apiUrl` 或 API 以其他原因拒绝时为 `unavailable`。
 - 文件夹中没有 `node_modules` 的项目（例如账户的另一台设备创建的应用）不启动开发服务器：其站点像提供构建结果那样提供该项目最近一次的构建产物，没有构建产物时则把文件夹作为文件提供。每次导航都会重新读取，因此安装依赖包后开发服务器即恢复。在设备上打开这样的手机应用（`POST /api/app-preview/device`、`appProjects.openOnDevice`）时，会先用项目的包管理器在 `installTimeoutMs` 内安装依赖包；该路由在打开设备之前完成安装。同时到达的调用方共用一次安装，失败的安装会记录日志，且不留下 `node_modules`。
 - 手机应用（Expo 项目）以其开发服务器同时提供的浏览器版本预览。该服务器只应答发往 `localhost` 的请求，因此 Host 以该 `Host` 发送请求；来自站点自身源的请求，其 `Origin` 也同样替换。打开的站点随后带有 `phone: { devices }`，客户端在页面外绘制一部手机，并告知页面刘海与主屏幕指示条占用的空间。`POST /api/app-preview/device` 与 `appProjects.openOnDevice(session, app, device, signal)` 通过开发服务器自身的 `/_expo/open` 在模拟器上打开同一应用，它会在设备上安装 Expo Go。在对话关闭该设备之前，服务器持续运行。其构建的页面在发布和共享时带有一段脚本（[`phone-page.ts`](src/phone-page.ts)），在电脑上绘制同样的手机、深浅色切换和旋转，在手机大小的窗口中只显示应用本身。预览站点的页面也带有它，因此在 Æven 之外的浏览器中打开的应用同样显示手机。对本 Host 持有的没有页面文件的应用，打开的站点以 `held` 给出其文件夹和构建出的页面，客户端用其他应用打开该页面。
+- 设置 `phoneBuildsDir` 后，`POST /api/app-preview/phone-build` 告知手机应用的 Android 构建状态（`none`、`building`、`ready`、`made` 或 `failed`），请求体含 `start: true` 时启动构建；`target` 为 `android` 时用于手机，为 `play` 时用于 Google Play。同一应用的构建依次运行，已在运行的构建会继续。构建需要设备服务找到的 Android SDK 和 Java 运行时。构建在 `phoneBuildsDir` 下自己的文件夹中运行：项目文件会复制到那里，不含依赖包、构建输出和历史；其 `.env` 文件只复制 `EXPO_PUBLIC_` 行，这些值本来就包含在应用中。依赖包和原生项目在多次构建之间保留，直到清单、锁文件或 `app.json` 发生变化。状态只在内存中，不会到达其他设备。没有该应用文件夹的 Host 应答 409 `unavailable`，缺少工具的应答 `no-android-tools`。
+- `android` 文件使用 Expo 模板的测试密钥签名，适合试用应用，不适合任何商店。这台电脑在其网络上以无法猜测的地址提供该文件，时长为 `phoneDownloadMs`，应答以二维码给出该地址。`play` 文件是应用包，使用 Java 的 `keytool` 为每个应用生成一次的上传密钥签名；`POST /api/app-preview/phone-file` 下载该文件。密钥是用户在此设备上的一项凭据，因此更新必须在同一设备上构建。其版本代码是自 1970 年以来的分钟数，无需存储即可递增。
+- 设置 `phoneFileCommand` 后，同一路由在服务多个账户的 Host 上制作 `android` 文件（[`served-phone-builds.ts`](src/served-phone-builds.ts)），其应答包含 `cloud: true`。命令在账户的监狱中、应用的文件夹内运行，因此应用的任何代码都不会在监狱外运行，其耗时计入该账户。Host 按该账户可访问的范围读取完成的文件，将其保存在 `phoneFilesDir` 中，并在 `phoneDownloadMs` 时长内于应用预览站点的 `/__aeven/phone/<128 位随机数>/<name>.apk` 提供，无需登录，因为手机没有登录状态。以状态 3 结束的命令表示其软件包与应用不同，路由应答 409 `unavailable`。`play` 文件和 iPhone 构建在用户的电脑上制作。
+- `POST /api/app-preview/phone-store` 告知手机应用在通往 iPhone 的路上处于哪一步（[`phone-store.ts`](src/phone-store.ts)），请求体含 `start: true` 时继续推进，含 `issuerId`、`keyId` 和 `privateKey` 时接收用户的 App Store Connect 密钥。Apple 接受该密钥后，它作为用户在此设备上的一项凭据存储。`start` 把应用的标识符写入 `app.json`，向 Apple 注册，让 Xcode 在不签名的情况下归档应用，再让 Xcode 用该密钥签名并上传。应用在 App Store Connect 中的记录是 Apple 不允许任何密钥完成的唯一一步，因此在用户添加之前应答为 `record`。其他状态均从 Apple 读取，因此持有密钥的每台设备给出相同的结果。构建需要装有 Xcode 和 CocoaPods 的 Mac。
+- `POST /api/app-preview/phone-listing` 读取并更改应用在商店中的介绍（[`phone-listing.ts`](src/phone-listing.ts)）：名称和描述在 `store.config.json` 中（Expo 商店工具的格式），图标位于 `assets/icon.png`，图片在 `store/screenshots` 中。它们是项目的文件，随项目一起传输。响应以路径和随图片变化的标记给出每张图片，页面像加载应用的任何文件一样加载它们。`missing` 列出 Google Play 仍需要的内容。 在启用 `serveBuilds` 的 Host 上，这些文件通过将每个账户限制在其自身文件内的服务读写。商店不接受的图片和不是 JSON 的设置文件应答 422 及原因，Apple 无应答时应答 502。
 
 ### 提供构建结果的项目
 

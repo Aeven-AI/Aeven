@@ -2217,6 +2217,27 @@ export interface Config {
    */
   readonly phoneOpenTimeoutMs: number
   /**
+   * Absolute path of the directory that holds phone apps' Android builds, one native project per app. Absent, this Host
+   * builds none. Needs `devServers`.
+   */
+  readonly phoneBuildsDir?: string
+  /** How long one Android build may take, in milliseconds; the first one on a computer downloads Android's libraries. */
+  readonly phoneBuildTimeoutMs: number
+  /** How long a phone can download a finished Android build from this computer, in milliseconds. */
+  readonly phoneDownloadMs: number
+  /** Processor types an Android build runs on, as Android names them; each adds to the build's time and size. */
+  readonly androidArchitectures: string[]
+  /**
+   * Program and arguments that make the Android file of the phone app in the current folder, with the file's place
+   * added as the last argument. It runs in the jail of the account that asks. Empty, a Host with `serveBuilds` makes
+   * none. Needs `serveBuilds` and `phoneFilesDir`.
+   */
+  readonly phoneFileCommand: string[]
+  /** Absolute path of the directory that holds the files `phoneFileCommand` made while they can be downloaded. */
+  readonly phoneFilesDir?: string
+  /** Most bytes of such a file. */
+  readonly maxPhoneFileBytes: number
+  /**
    * Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for
    * the Files pane's Open with menu. Only a Host whose desktop is the reader's own turns it on.
    */

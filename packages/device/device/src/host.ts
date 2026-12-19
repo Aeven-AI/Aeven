@@ -65,6 +65,14 @@ export type DeviceHostPhase = 'installing' | 'starting'
 /** Receives a host's phase changes, with text for the pane. */
 export type DeviceHostPhaseListener = (phase: DeviceHostPhase, detail?: string) => void
 
+/** Where Android apps are built on a machine. */
+export interface AndroidBuildTools {
+  /** The Android SDK's folder. */
+  readonly sdkRoot: string
+  /** The Java runtime's folder, the one Android Studio bundles when no other is set. */
+  readonly javaHome: string
+}
+
 /** A machine the device service can list, stream, and drive devices on. */
 export interface DeviceHost {
   readonly id: DeviceHostId
@@ -72,6 +80,8 @@ export interface DeviceHost {
   summary(): Promise<DeviceHostSummary>
   /** Whether one platform's toolchain is present. */
   platformAvailability(platform: DevicePlatform): Promise<DevicePlatformAvailability>
+  /** What builds Android apps there, or undefined where the Android SDK or a Java runtime is missing. */
+  androidBuildTools(): AndroidBuildTools | undefined
   /**
    * Install the hub on first use and start it. Concurrent callers share one
    * start; a ready host returns immediately.

@@ -21,7 +21,7 @@ const tippy = vi.hoisted(() => vi.fn((_reference: Element, _props: Record<string
 
 vi.mock('tippy.js', () => ({ default: tippy }))
 
-import { Tooltip } from '@aeven/client-ui-primitives'
+import { Button, Tooltip } from '@aeven/client-ui-primitives'
 
 /** Let the engine's dynamic tippy import and its `.then` settle inside act(). */
 async function settle(): Promise<void> {
@@ -60,6 +60,16 @@ afterEach(() => {
 })
 
 describe('Tooltip', () => {
+  it('hangs on the shared button, whether or not it can be busy', async () => {
+    for (const busy of [undefined, false]) {
+      render(<Tooltip label="Try on your phone" side="top"><Button busy={busy}>Install</Button></Tooltip>)
+      await settle()
+      expect(tippy.mock.calls.at(-1)?.[0]).toBe(screen.getByRole('button', { name: 'Install' }))
+      cleanup()
+      tippy.mockClear()
+    }
+  })
+
   it('resolves a lazy label on render and hands it to the bubble as content', async () => {
     const label = vi.fn(() => 'Timing details')
     const view = render(

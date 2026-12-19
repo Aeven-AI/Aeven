@@ -797,9 +797,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'projectAt(page: string): Promise<AppProject | undefined>',
-        description: 'The project a page is the source page of.',
+        description: 'The project a page is the source page or the built page of.',
         parameters: [{ name: 'page', description: 'the absolute path of a page on this machine\'s disk.' }],
-        returns: 'the project, or undefined for a page that is not the `index.html` of a folder whose `package.json` makes it a dev-server project, one of Vite or of Expo.',
+        returns: 'the project, or undefined for a page that is not the `index.html` of a folder whose `package.json` makes it a dev-server project, one of Vite or of Expo, nor of that project\'s build.',
       },
       {
         signature: 'lend(project: AppProject): Promise<DevServerLoan | undefined>',
@@ -1898,6 +1898,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'A host\'s endpoints, installing and starting its hub when needed.',
         parameters: [{ name: 'hostId', description: 'the host; the local host when omitted.' }],
         returns: 'the ready host.',
+      },
+      {
+        signature: 'androidBuildTools(): AndroidBuildTools | undefined',
+        description: 'What builds Android apps on the machine this Host runs on. It needs no consent: nothing is installed or started.',
+        parameters: [],
+        returns: 'the SDK and Java runtime, or undefined where one is missing.',
       },
       {
         signature: 'async readinessIfSupported(hostId?: DeviceHostId): Promise<DeviceReadiness | undefined>',
@@ -7654,6 +7660,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AgentStatus = \'idle\' | \'running\';',
   },
   {
+    name: 'AndroidBuildTools',
+    declaration: 'export interface AndroidBuildTools {\n    readonly sdkRoot: string;\n    readonly javaHome: string;\n}',
+  },
+  {
     name: 'AntigravityAccount',
     declaration: 'export class AntigravityAccount {\n    constructor(private readonly installer: AntigravityRuntimeInstaller, private readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle, private readonly env: Readonly<Record<string, string>>, private readonly profileHome: string | undefined, private readonly graceMs: number, private readonly selectionFile: string, private readonly onModelsChanged: () => void);\n    async start(): Promise<void>;\n    async resolveBinaryPath(): Promise<string | undefined>;\n    models(): readonly AntigravityModelView[];\n    visibleModels(): readonly AntigravityModel[];\n    async selectModels(selected: readonly string[]): Promise<readonly AntigravityModelView[]>;\n    refreshModels(): Promise<void>;\n    async usage(force: boolean): Promise<AntigravityUsage>;\n    async status(): Promise<AntigravityAccountStatus>;\n    install(): Promise<AntigravityAccountStatus>;\n    async uninstall(): Promise<AntigravityAccountStatus>;\n    async signIn(noBrowser: boolean = false): Promise<AntigravityAccountStatus>;\n    async submitCode(code: string): Promise<AntigravityAccountStatus>;\n    async cancel(): Promise<AntigravityAccountStatus>;\n    async signOut(): Promise<AntigravityAccountStatus>;\n    async dispose(): Promise<void>;\n}',
   },
@@ -7715,7 +7725,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AppProject',
-    declaration: 'export interface AppProject {\n    readonly dev: DevProject;\n    readonly built: {\n        readonly page: string;\n        readonly mtimeMs: number;\n        readonly size: number;\n    } | undefined;\n}',
+    declaration: 'export interface AppProject {\n    readonly dev: DevProject;\n    readonly built: {\n        readonly page: string;\n        readonly mtimeMs: number;\n        readonly size: number;\n    } | undefined;\n    readonly phone?: PhonePicture;\n}',
   },
   {
     name: 'ApprovalAnswer',
@@ -8535,7 +8545,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'DeviceHost',
-    declaration: 'export interface DeviceHost {\n    readonly id: DeviceHostId;\n    summary(): Promise<DeviceHostSummary>;\n    platformAvailability(platform: DevicePlatform): Promise<DevicePlatformAvailability>;\n    ensureReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostReady>;\n    ensureAgentReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostAgentReady>;\n    current(): DeviceHostReady | undefined;\n    stopHub(): Promise<void>;\n    stopAgent(): Promise<void>;\n    stop(): Promise<void>;\n}',
+    declaration: 'export interface DeviceHost {\n    readonly id: DeviceHostId;\n    summary(): Promise<DeviceHostSummary>;\n    platformAvailability(platform: DevicePlatform): Promise<DevicePlatformAvailability>;\n    androidBuildTools(): AndroidBuildTools | undefined;\n    ensureReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostReady>;\n    ensureAgentReady(onPhase: DeviceHostPhaseListener): Promise<DeviceHostAgentReady>;\n    current(): DeviceHostReady | undefined;\n    stopHub(): Promise<void>;\n    stopAgent(): Promise<void>;\n    stop(): Promise<void>;\n}',
   },
   {
     name: 'DeviceHostAgentReady',
@@ -10196,6 +10206,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PhoneOpenResult',
     declaration: 'export type PhoneOpenResult = {\n    readonly kind: \'opened\';\n} | {\n    readonly kind: \'refused\';\n    readonly reason: PhoneOpenRefusal;\n} | {\n    readonly kind: \'failed\';\n    readonly detail: string;\n};',
+  },
+  {
+    name: 'PhonePicture',
+    declaration: 'export interface PhonePicture {\n    readonly screen: {\n        readonly width: number;\n        readonly height: number;\n    };\n    readonly style: string;\n    page(image: string, size: {\n        readonly width: number;\n        readonly height: number;\n    }): string;\n}',
   },
   {
     name: 'PlatformInvocation',
