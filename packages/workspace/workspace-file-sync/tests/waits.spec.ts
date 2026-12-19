@@ -38,7 +38,7 @@ function fixture(reachable: boolean, needed: { files: number } = { files: 0 }) {
   const files = new WorkspaceFiles(ctx, {
     root, minFreeDiskRatio: 0, maxFreeDiskBytes: 0, completeDirectory: join(root, 'complete'), readWaitMs: WAIT_MS, staleWaitMs: WAIT_MS, readPollMs: 10, turnWaitMs: WAIT_MS, turnsKept: 10,
     scanDelayMs: 0, gateWaitMs: WAIT_MS, batteryDeferBytes: 0,
-    stopGraceMs: 0, powerPollMs: 60_000, conflictScanMs: 0, conflictTextMaxBytes: 1, conflictReadConcurrency: 1,
+    stopGraceMs: 0, powerPollMs: 60_000, carryAfterMs: 30_000, conflictScanMs: 0, conflictTextMaxBytes: 1, conflictReadConcurrency: 1,
   } as ConstructorParameters<typeof WorkspaceFiles>[1])
   const workspace = join(root, 'workspace')
   const shared = { path: workspace, bindings: new Map([['w1', 'o1']]) }
