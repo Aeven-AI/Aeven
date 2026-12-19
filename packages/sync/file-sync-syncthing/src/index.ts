@@ -7,7 +7,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative as relativePath, sep } from 'node:path'
 import { createServer } from 'node:net'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -16,7 +16,7 @@ import { brandString } from '@aeven/brand'
 import {
   conflictOriginal, type FileSyncConflict,
   FileSync, type FileSyncFolder, type FileSyncFolderId, type FileSyncFolderState, type FileSyncFolderStatus,
-  type FileSyncPeerId,
+  type FileSyncMark, type FileSyncPeerId, type FileSyncPlace, type FileSyncVersion,
 } from '@aeven/file-sync'
 import { avnHomePath } from '@aeven/home-paths'
 import { credentialRef } from '@aeven/credentials'
@@ -55,6 +55,8 @@ export interface Config {
   ignorePerms: boolean
   /** Ignore patterns, in Syncthing's syntax, written for every shared folder. */
   ignores: string[]
+  /** Most changed files whose versions a mark lists; a mark of more names only this device's change count. */
+  markFiles: number
   /** Longest the process may take to answer its REST API after it starts, in milliseconds. */
   startupTimeoutMs: number
   /** Longest one REST request may take, in milliseconds. */
@@ -176,6 +178,7 @@ export default class SyncthingFileSync extends FileSync {
       '.aeven-projects',
       '(?d).DS_Store', '(?d)Thumbs.db', '*.tmp',
     ]),
+    markFiles: Schema.natural().default(100),
     startupTimeoutMs: Schema.natural().min(1_000).default(30_000),
     requestTimeoutMs: Schema.natural().min(1_000).default(15_000),
     eventsWaitS: Schema.natural().min(1).default(60),
@@ -402,6 +405,52 @@ export default class SyncthingFileSync extends FileSync {
   }
 
   /** @inheritdoc */
+  folderAt(path: string): FileSyncPlace | undefined {
+    let found: { folder: FileSyncFolder; relative: string } | undefined
+    for (const folder of this.folders.values()) {
+      const inside = relativePath(folder.path, path)
+      if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) continue
+      if (found === undefined || folder.path.length > found.folder.path.length) found = { folder, relative: inside.split(sep).join('/') }
+    }
+    return found === undefined ? undefined : { id: found.folder.id, owner: found.folder.owner, relative: found.relative }
+  }
+
+  /** @inheritdoc */
+  async mark(id: FileSyncFolderId, paths: readonly string[], since: number): Promise<FileSyncMark | undefined> {
+    const running = this.running
+    if (!this.folders.has(id) || running === undefined) return undefined
+    const whole = paths.length === 0 || paths.includes('')
+    await this.write(async (current) => {
+      const query = whole ? '' : paths.map(path => `&sub=${encodeURIComponent(path)}`).join('')
+      await current.rest.request('POST', `/rest/db/scan?folder=${encodeURIComponent(id)}${query}`)
+    })
+    const [{ sequence = 0 }, changed] = await Promise.all([running.rest.folderStatus(id), running.rest.changedFiles(id, since)])
+    const mark: FileSyncMark = { peer: running.peer, sequence }
+    if (changed.size > this.config.markFiles) return mark
+    const files: Record<string, FileSyncVersion> = {}
+    for (const path of changed) {
+      const local = (await running.rest.file(id, path))?.local
+      if (local !== null && local !== undefined) files[path] = versionOf(local.version)
+    }
+    return { ...mark, files }
+  }
+
+  /** @inheritdoc */
+  async holds(id: FileSyncFolderId, mark: FileSyncMark): Promise<boolean> {
+    const running = this.running
+    if (!this.folders.has(id) || running === undefined || mark.peer === running.peer) return true
+    if (mark.files === undefined) {
+      const status = await running.rest.folderStatus(id)
+      return (status.remoteSequence?.[mark.peer] ?? 0) >= mark.sequence && status.needFiles <= (status.pullErrors ?? 0)
+    }
+    for (const [path, version] of Object.entries(mark.files)) {
+      const here = versionOf((await running.rest.file(id, path))?.local?.version)
+      if (Object.entries(version).some(([device, count]) => (here[device] ?? 0) < count)) return false
+    }
+    return true
+  }
+
+  /** @inheritdoc */
   async prioritize(id: FileSyncFolderId, path: string): Promise<boolean> {
     if (!this.folders.has(id) || !this.started) return false
     const running = await this.ready
@@ -564,6 +613,8 @@ export default class SyncthingFileSync extends FileSync {
       this.running = running
       void running.handle.done.then(() => { this.exited(running) }, () => { this.exited(running) })
       await this.configure(running)
+      // Syncthing buffers a kind of event from the first request for it on, so later marks list every change.
+      await running.rest.changedFiles('', 0)
       this.markReady(running)
       void this.followEvents(running)
     } catch (error) {
@@ -867,6 +918,14 @@ export default class SyncthingFileSync extends FileSync {
 /** Whether a directory exists; one that cannot be read counts as existing, so its folder is kept. */
 async function directoryExists(path: string): Promise<boolean> {
   return stat(path).then(entry => entry.isDirectory(), (error: unknown) => (error as NodeJS.ErrnoException).code !== 'ENOENT')
+}
+
+/** A version's change counter per device, from Syncthing's `<device>:<value>` entries. */
+function versionOf(counters: readonly string[] | null | undefined): FileSyncVersion {
+  return Object.fromEntries((counters ?? []).map((counter): [string, number] => {
+    const at = counter.lastIndexOf(':')
+    return [counter.slice(0, at), Number(counter.slice(at + 1))]
+  }))
 }
 
 /** Whether two optional peer restrictions name the same peers. */

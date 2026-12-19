@@ -35,27 +35,33 @@
   },
   "peerDependencies": {
     "@aeven/agent": "workspace:^",
+    "@aeven/api-workspace-files": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/fs": "workspace:^",
     "@aeven/sandbox": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@aeven/sync-vault": "workspace:^",
     "@aeven/tools": "workspace:^",
+    "@aeven/working-directory": "workspace:^",
     "@aeven/workspace": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
+    "@aeven/api-workspace-files": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/fs": "workspace:^",
     "@aeven/sandbox": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@aeven/sync-vault": "workspace:^",
     "@aeven/tools": "workspace:^",
+    "@aeven/working-directory": "workspace:^",
     "@aeven/workspace": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
@@ -63,7 +69,13 @@
     "@aeven/agent": {
       "optional": true
     },
+    "@aeven/api-workspace-files": {
+      "optional": true
+    },
     "@aeven/sandbox": {
+      "optional": true
+    },
+    "@aeven/session-persistence": {
       "optional": true
     }
   }

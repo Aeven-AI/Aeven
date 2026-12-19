@@ -28,6 +28,16 @@ export function repositoryUnit(workspace: WorkspaceId, path = ''): RepositoryUni
 }
 
 /**
+ * Whether a unit is a workspace's own repository or one inside its work tree.
+ * @param workspace - the workspace's repository key.
+ * @param unit - the unit key.
+ * @returns whether the unit belongs to the workspace.
+ */
+export function isUnitOf(workspace: WorkspaceId, unit: string): boolean {
+  return unit === workspace || unit.startsWith(`${workspace}#`)
+}
+
+/**
  * Whether a path another device wrote names a place inside a work tree: relative, `/`-separated, and without a
  * segment that is empty, `.`, `..`, or `.git`.
  * @param path - the path as published.

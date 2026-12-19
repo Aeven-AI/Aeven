@@ -40,6 +40,7 @@ export type {
   SessionFilingRequest,
   SessionPlacement,
   Workspace,
+  SessionFilesHolder,
   WorkspaceConflict,
   WorkspaceConflictChoice,
   WorkspaceConflictSource,

@@ -9,7 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
@@ -24,10 +24,12 @@ import {
   SHARED_WORKSPACES_MAP, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP, WorkspaceFileStatusReport, writeMarker,
 } from '@aeven/workspace'
 import type {
-  ProjectPeer, SharedProjectRole, SharedWorkspace, Workspace, WorkspaceConflict, WorkspaceConflictChoice, WorkspaceFileStatus, WorkspaceId,
+  ProjectPeer, SessionFilesHolder, SharedProjectRole, SharedWorkspace, Workspace, WorkspaceConflict, WorkspaceConflictChoice,
+  WorkspaceFileStatus, WorkspaceId,
 } from '@aeven/workspace'
 import type {} from '@aeven/sandbox'
 import type { SessionId } from '@aeven/session'
+import { TURN_FILES_DOCUMENT, TurnFiles } from './turns.ts'
 import type {} from '@aeven/subprocess'
 
 /** The document mapping each device of the account to its file transport peer id. */
@@ -73,6 +75,10 @@ export interface WorkspaceFilesOptions {
   staleWaitMs: number
   /** Interval between checks for a file a read waits for. */
   readPollMs: number
+  /** Longest the first tool call of a turn, or a publish, waits for the files the conversation's last turn on another device left. */
+  turnWaitMs: number
+  /** Most conversations whose last turn's files an account or a shared project lists. */
+  turnsKept: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
   scanDelayMs: number
   /** Longest a command that reads the whole tree waits for a first download to finish. */
@@ -102,11 +108,13 @@ interface Account {
   folders: SyncDocument
   /** The account's `workspace/shared-projects` document. */
   shared: SyncDocument
+  turns: SyncDocument
 }
 
 /** One shared project's documents on this device. */
 interface Project {
   peers: SyncDocument
+  turns: SyncDocument
   folders: SyncDocument
   members: SyncDocument
 }
@@ -152,6 +160,8 @@ export class WorkspaceFiles {
   private readonly described = new Set<WorkspaceId>()
   /** What a folder still needed when a wait for its changes ran out, which is not waited for again. */
   private readonly outwaited = new Map<FileSyncFolderId, number>()
+  /** What each conversation's last turn left, here and on the other devices. */
+  readonly turns: TurnFiles
   /** With a managed root, the arriving workspaces a session or reader here has asked for, each of which runs one pass. */
   private readonly wanted = new Set<WorkspaceId>()
 
@@ -161,6 +171,32 @@ export class WorkspaceFiles {
    */
   constructor(private readonly ctx: Context, private readonly options: WorkspaceFilesOptions) {
     this.statuses = new WorkspaceFileStatusReport(ctx.workspaceRegistry)
+    this.turns = new TurnFiles(ctx, options)
+  }
+
+  private attachTurns(scope: string, document: SyncDocument): void {
+    this.turns.attach(scope, document).catch((error: unknown) => {
+      this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: describing the files of an unfinished turn failed: ${String(error)}`)
+    })
+  }
+
+  /**
+   * Whether the files a conversation's last turn on another device left are here, after waiting for them.
+   * @param session - the conversation.
+   * @param signal - cancels the wait.
+   * @returns undefined once they are here, or the device that holds the missing ones.
+   */
+  async missingFrom(session: SessionId, signal: AbortSignal): Promise<SessionFilesHolder | undefined> {
+    const peer = await this.turns.missing(session, signal)
+    if (peer === undefined) return undefined
+    const connected = await this.ctx.fileSync.connected(peer)
+    for (const [owner, opening] of this.accounts) {
+      const account = await opening
+      const id = account === undefined ? undefined : [...this.peerMap(account).entries()].find(([, entry]) => entry.peer === peer)?.[0]
+      const device = id === undefined ? undefined : (await this.ctx.sync.devices(owner)).find(listed => listed.id === id)?.name
+      if (device !== undefined) return { device, connected }
+    }
+    return { connected }
   }
 
   /**
@@ -324,7 +360,9 @@ export class WorkspaceFiles {
   async resetProject(scope: string): Promise<void> {
     const opening = this.projects.get(scope)
     this.projects.delete(scope)
+    this.turns.detach(scope)
     const project = await opening
+    project?.turns.close()
     project?.peers.close()
     project?.folders.close()
     project?.members.close()
@@ -356,7 +394,9 @@ export class WorkspaceFiles {
     this.accounts.delete(owner)
     this.indexLinks(owner, new Set())
     this.described.clear()
+    this.turns.detach(owner)
     const account = await opening
+    account?.turns.close()
     account?.peers.close()
     account?.folders.close()
     account?.shared.close()
@@ -441,16 +481,15 @@ export class WorkspaceFiles {
   }
 
   /**
-   * Wait until a session's workspace folder holds the changes the account's devices have announced, up to
+   * Wait until the shared folder a session works in holds the changes the account's devices have announced, up to
    * `staleWaitMs`. A folder none of whose devices is connected receives nothing, so it is not waited for, and what it
    * still needed when a wait ran out is not waited for again.
-   * @param sessionId - the session the command runs in.
+   * @param directory - the absolute directory the command runs in.
    * @param signal - cancels the wait with the command.
    * @returns false when changes a connected device holds are still missing.
    */
-  async untilCurrent(sessionId: SessionId, signal: AbortSignal): Promise<boolean> {
-    const placement = this.ctx.workspaceRegistry.placeSession(sessionId)
-    const id = placement.state === 'filed' ? this.sharedOf(placement.workspace.id)?.[0] : undefined
+  async untilCurrent(directory: string | undefined, signal: AbortSignal): Promise<boolean> {
+    const id = directory === undefined ? undefined : this.ctx.fileSync.folderAt(directory)?.id
     if (id === undefined || !this.behind(id)) return true
     if (!await this.ctx.fileSync.reachable(id)) return true
     const deadline = Date.now() + this.options.staleWaitMs
@@ -473,14 +512,10 @@ export class WorkspaceFiles {
     return status !== undefined && status.needFiles > status.failedFiles
   }
 
-  /** The shared folder that contains a path, and the path relative to it, `/`-separated. */
+  /** The shared folder that contains a path, the account's Aeven folder included; undefined for a folder itself. */
   private folderOf(path: string): { id: FileSyncFolderId; relative: string } | undefined {
-    for (const [id, shared] of this.shared) {
-      const rel = relative(shared.path, path)
-      if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) continue
-      return { id, relative: rel.split(sep).join('/') }
-    }
-    return undefined
+    const place = this.ctx.fileSync.folderAt(path)
+    return place === undefined || place.relative === '' ? undefined : place
   }
 
   /** Close every open document and withdraw the file statuses this Consumer reported. */
@@ -506,12 +541,14 @@ export class WorkspaceFiles {
   }
 
   private async open(owner: string, device: DeviceId): Promise<Account> {
-    const [peers, folders, shared] = await Promise.all([
+    const [peers, folders, shared, turns] = await Promise.all([
       this.ctx.sync.openDocument(owner, PEERS),
       this.ctx.sync.openDocument(owner, SYNCED_FOLDERS_DOCUMENT),
       this.ctx.sync.openDocument(owner, SHARED_WORKSPACES_DOCUMENT),
+      this.ctx.sync.openDocument(owner, TURN_FILES_DOCUMENT),
     ])
-    const account: Account = { device, peers, folders, shared }
+    const account: Account = { device, peers, folders, shared, turns }
+    this.attachTurns(owner, turns)
     const peer = await this.ctx.fileSync.peerId()
     const map = this.peerMap(account)
     if (map.get(device)?.peer !== peer) map.set(device, { peer })
@@ -582,12 +619,14 @@ export class WorkspaceFiles {
   }
 
   private async openProject(scope: string): Promise<Project> {
-    const [peers, folders, members] = await Promise.all([
+    const [peers, folders, members, turns] = await Promise.all([
       this.ctx.sync.openDocument(scope, PROJECT_PEERS_DOCUMENT),
       this.ctx.sync.openDocument(scope, SYNCED_FOLDERS_DOCUMENT),
       this.ctx.sync.openDocument(scope, PROJECT_MEMBERS_DOCUMENT),
+      this.ctx.sync.openDocument(scope, TURN_FILES_DOCUMENT),
     ])
-    const project: Project = { peers, folders, members }
+    const project: Project = { peers, folders, members, turns }
+    this.attachTurns(scope, turns)
     const changed = (_event: unknown, transaction: Transaction): void => {
       if (!transaction.local) {
         void this.refreshProjectPeers(scope).then(() => this.projectChanged(scope)).catch((error: unknown) => {

@@ -9,6 +9,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import { findGit } from '@aeven/git-executable'
 import type {} from '@aeven/subprocess'
 
+/** Interval between tries of a command another program's lock refused. */
+const LOCK_RETRY_MS = 100
+
 /** Bounds and installer behavior for Git commands. */
 export interface GitOptions {
   /** Interval between checks for a finished install. */
@@ -19,6 +22,8 @@ export interface GitOptions {
   commandTimeoutMs: number
   /** Longest a clone or bundle runs. */
   transferTimeoutMs: number
+  /** Longest a command is tried again while another program, such as an editor, holds the repository's index lock. */
+  lockWaitMs: number
   /** Grace a terminated command gets before it is killed. */
   graceMs: number
   /** Largest output of one command; a command whose standard output is larger fails rather than return part of it. */
@@ -127,7 +132,13 @@ export class Git {
     const env = { ...await this.environment(executable), ...run.env }
     // A confined command runs as another user, who owns neither the directories this Host created nor the work tree.
     const command = this.options.confine === undefined ? [executable, ...args] : [executable, '-c', 'safe.directory=*', ...args]
-    return this.spawn(`git ${args[0] ?? ''}`, command, env, run)
+    const deadline = Date.now() + this.options.lockWaitMs
+    for (;;) {
+      const result = await this.spawn(`git ${args[0] ?? ''}`, command, env, run)
+      // A refused `stash push` may already hold the changes, so its caller finishes it instead.
+      if (!isLocked(result) || (args[0] === 'stash' && args[1] === 'push') || Date.now() >= deadline || run.signal?.aborted === true) return result
+      await delay(LOCK_RETRY_MS)
+    }
   }
 
   /**
@@ -284,4 +295,13 @@ function linuxInstallCommand(): string[] {
   if (/suse/u.test(ids)) return ['zypper', '--non-interactive', 'install', 'git']
   if (/alpine/u.test(ids)) return ['apk', 'add', 'git']
   return ['apt-get', 'install', '-y', 'git']
+}
+
+/**
+ * Whether a command failed because another program holds the repository's index lock.
+ * @param result - the finished command.
+ * @returns whether trying again may succeed.
+ */
+export function isLocked(result: GitResult): boolean {
+  return result.exitCode !== 0 && result.stderr.includes('index.lock')
 }

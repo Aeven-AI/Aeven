@@ -36,6 +36,7 @@
   },
   "peerDependencies": {
     "@aeven/agent": "workspace:^",
+    "@aeven/api-workspace-files": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/sandbox": "workspace:^",
     "@aeven/session": "workspace:^",
@@ -49,6 +50,7 @@
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
+    "@aeven/api-workspace-files": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/sandbox": "workspace:^",
     "@aeven/session": "workspace:^",
@@ -61,6 +63,9 @@
     "@deepseek-ai/cordis": "workspace:^"
   },
   "peerDependenciesMeta": {
+    "@aeven/api-workspace-files": {
+      "optional": true
+    },
     "@aeven/sandbox": {
       "optional": true
     }

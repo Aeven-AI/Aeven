@@ -283,7 +283,6 @@
 /* The tree docks on the file's left. Beside it the file's left side keeps 16px: its bar, and the text view's body,
    so the content starts 16px after the tree. */
 .split[data-docked] > .file > .fileBar,
-.split[data-docked] > .file > .fileNote,
 .split[data-docked] > .file .fileBody {
   padding-left: 16px;
 }
@@ -884,11 +883,6 @@
   padding: 6px var(--dsw-aeven-page-inset) 0;
 }
 
-/* A file-view line above the content, on the file body's inset. */
-.fileNote {
-  padding: 0 var(--dsw-aeven-page-inset);
-}
-
 /* The rendered page and its loading cover share the pane under the file bars. */
 .previewStage {
   position: relative;
@@ -900,8 +894,7 @@
 }
 
 /* The kept page stays mounted while the source shows, so the flex display above must yield to `hidden`. */
-.previewStage[hidden],
-.fileNote[hidden] {
+.previewStage[hidden] {
   display: none;
 }
 
@@ -924,6 +917,44 @@
 .previewLoader[data-loaded] {
   opacity: 0;
   pointer-events: none;
+}
+
+/* Shown in place of a file that did not open, centred under the file bar like the loader. */
+.failure {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-align: center;
+}
+
+.failure > svg {
+  width: 24px;
+  height: 24px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.failureText {
+  max-width: 36ch;
+}
+
+.failureText p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.failureText .failureTitle {
+  margin-bottom: 4px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 1rem;
+  line-height: 1.5rem;
 }
 
 /* The rendered page fills the pane under the file bars. */

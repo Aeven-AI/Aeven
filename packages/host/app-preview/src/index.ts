@@ -3197,6 +3197,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
   ): ReturnType<typeof publishElsewhere> => {
     const { folder } = placeOf(path)
+    // Files another device just changed may still be on their way; publishing before they are here would put the
+    // version before them online.
+    const missing = await ctx.serial('workspace/session-files-missing', sessionId, signal)
+    if (missing !== undefined) {
+      return missing.connected || missing.device === undefined
+        ? { status: 504, error: 'timeout' }
+        : { status: 409, error: 'desktop-offline', device: missing.device }
+    }
     if (await heldFolder(sessionId, folder, signal) === undefined) return await publishElsewhere(sessionId, path, signal, account)
     const record = names.known(sessionId, folder)
     if (record !== undefined && await buildIsOld(record, signal).catch(() => false) && await holderPresent(sessionId, folder, account)) {

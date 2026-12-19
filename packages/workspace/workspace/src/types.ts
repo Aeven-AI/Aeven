@@ -32,6 +32,14 @@ export type WorkspaceId = Branded<'WorkspaceId'>
  */
 export type WorkspaceKind = 'folder' | 'virtual' | 'remote'
 
+/** The device of the account or shared project that holds files of a conversation this device is still missing. */
+export interface SessionFilesHolder {
+  /** Its name as the account lists it; absent for a device the account no longer lists. */
+  readonly device?: string
+  /** Whether it is connected, so the files are on their way. */
+  readonly connected: boolean
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
@@ -77,6 +85,15 @@ declare module '@deepseek-ai/cordis' {
      * @param signal - the reader's cancellation; an abort ends the wait, not the transfer.
      */
     'workspace/session-files-wanted'(sessionId: SessionId, signal: AbortSignal): Promise<void>
+    /**
+     * A caller on this device is about to use a conversation's files as they are now, such as to publish its app. The
+     * Consumer that syncs the files waits until the files the conversation's last turn on another device left are here.
+     * @mode serial
+     * @param sessionId - the conversation.
+     * @param signal - the caller's cancellation, which ends the wait.
+     * @returns undefined once they are here, or the device that holds files still missing when the wait ended.
+     */
+    'workspace/session-files-missing'(sessionId: SessionId, signal: AbortSignal): Promise<SessionFilesHolder | undefined>
     /**
      * A reader on this device needs the files of a workspace no session names for it, such as a file a conversation
      * of another workspace made there. A Consumer that syncs workspace files brings them as

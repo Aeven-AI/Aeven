@@ -10,7 +10,8 @@ import { brandString } from '@aeven/brand'
 import type { WorkspaceId } from '@aeven/workspace'
 import { repositoryUnit } from '../src/nested.ts'
 import type { Checkpoint } from '../src/work-state.ts'
-import { account, git, write, type Device } from './devices.ts'
+import type { Git, GitRun } from '../src/git.ts'
+import { account, git, realGit, write, type Device } from './devices.ts'
 
 const unit = repositoryUnit(brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111'))
 const signal = new AbortController().signal
@@ -48,7 +49,7 @@ const LINES = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', '
 const lines = (changes: Record<number, string> = {}): string => LINES.map((line, index) => `${changes[index + 1] ?? line}\n`).join('')
 
 /** A remote holding one commit, and a clone of it on a desktop and on a laptop. */
-async function setup(skip: readonly string[] = []) {
+async function setup(skip: readonly string[] = [], runner?: Git) {
   const made = account()
   accounts.push(made)
   const remote = join(made.root, 'origin.git')
@@ -61,7 +62,7 @@ async function setup(skip: readonly string[] = []) {
   await git(seed, 'commit', '-m', 'first')
   await git(seed, 'push', remote, 'HEAD:main')
   const on = async (name: string) => {
-    const device = made.device(name, false, 10 * 1024 * 1024, skip)
+    const device = made.device(name, false, 10 * 1024 * 1024, skip, name === 'desktop' ? runner : undefined)
     const path = join(device.home, 'site')
     await git(made.root, 'clone', remote, path)
     return copyOn(device, path)
@@ -215,12 +216,13 @@ describe('work one device ended', () => {
     expect(desktop.read('app.txt')).toBe(lines())
     expect(desktop.has('draft.txt')).toBe(false)
 
-    // The other device lets go of it too, and keeps a stash of it.
+    // The other device lets go of it too, and keeps it under a ref rather than as one more stash.
     await desktop.leave()
     await laptop.begin()
     expect(laptop.read('app.txt')).toBe(lines())
     expect(laptop.has('draft.txt')).toBe(false)
-    expect(await laptop.stashes()).toBe(1)
+    expect(await laptop.stashes()).toBe(0)
+    expect(await laptop.git('show', 'refs/aeven/replaced:app.txt')).toBe(lines({ 1: 'desktop' }))
   })
 
   it('arrives as the commit it became on the device that still holds it uncommitted', async () => {
@@ -293,5 +295,53 @@ describe('a work tree', () => {
     await desktop.git('checkout', '--', '.')
     await desktop.begin()
     expect(desktop.read('nav.txt')).toBe(lines())
+  })
+})
+
+describe('work the two devices pass to each other', () => {
+  it('leaves no stash entry behind, and keeps what was replaced last under a ref', async () => {
+    const { desktop, laptop } = await setup()
+    for (const [from, to, at] of [[desktop, laptop, 10], [laptop, desktop, 20], [desktop, laptop, 30], [laptop, desktop, 40]] as const) {
+      from.edit('app.txt', lines({ 1: `at ${String(at)}` }), at)
+      await from.leave()
+      await to.begin()
+      expect(to.read('app.txt')).toBe(lines({ 1: `at ${String(at)}` }))
+    }
+    expect([await desktop.stashes(), await laptop.stashes()]).toEqual([0, 0])
+    expect(await desktop.git('show', 'refs/aeven/replaced:app.txt')).toBe(lines({ 1: 'at 30' }))
+  })
+
+  it('is announced only after the transport read the rewritten transfer folder', async () => {
+    const { made, desktop } = await setup()
+    for (const at of [10, 20]) {
+      desktop.edit('app.txt', lines({ 1: `at ${String(at)}` }), at)
+      await desktop.leave()
+      expect(made.scans.length).toBe(at / 10)
+    }
+  })
+
+  it('arrives whole when another program\'s lock stops the stash halfway', async () => {
+    const real = realGit()
+    let refused = 0
+    const editor = Object.assign(Object.create(real) as Git, {
+      run: async (args: readonly string[], run: GitRun) => {
+        if (args[0] !== 'stash' || args[1] !== 'push') return await real.run(args, run)
+        // Git stores the entry first and takes the index lock again to clear the work tree.
+        refused++
+        const made = await real.output(['stash', 'create'], run)
+        await real.output(['stash', 'store', made.trim()], run)
+        return { exitCode: 1, stdout: '', stderr: "fatal: Unable to create '.git/index.lock': File exists." }
+      },
+    })
+    const { desktop, laptop } = await setup([], editor)
+    desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
+    await desktop.leave()
+    await laptop.begin()
+    laptop.edit('app.txt', lines({ 1: 'laptop' }), 20)
+    await laptop.leave()
+    await desktop.begin()
+    expect(refused).toBe(1)
+    expect(desktop.read('app.txt')).toBe(lines({ 1: 'laptop' }))
+    expect(await desktop.stashes()).toBe(0)
   })
 })

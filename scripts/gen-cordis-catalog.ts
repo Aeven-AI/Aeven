@@ -1037,6 +1037,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   SessionTrashValue: 'package-owned type is documented in packages/api/session-controller/src/types.ts',
   SessionWorkspacePathApplication: 'package-owned type is documented in packages/api/session-controller/src/types.ts',
   SessionPlacement: 'package-owned type is documented in packages/workspace/workspace/src/types.ts',
+  SessionFilesHolder: 'package-owned type is documented in packages/workspace/workspace/src/types.ts',
   SessionFilingRequest: 'package-owned type is documented in packages/workspace/workspace/src/types.ts',
   WorkspaceFileStatus: 'package-owned type is documented in packages/workspace/workspace/src/types.ts',
   WorkspaceConflict: 'package-owned type is documented in packages/workspace/workspace/src/types.ts',

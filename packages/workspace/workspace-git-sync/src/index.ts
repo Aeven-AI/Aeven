@@ -17,6 +17,7 @@ import type {} from '@aeven/agent'
 import type {} from '@aeven/file-sync'
 import type {} from '@aeven/sandbox'
 import type { SessionId } from '@aeven/session'
+import type {} from '@aeven/api-workspace-files'
 import type {} from '@aeven/session-handoff'
 import { avnHomePath } from '@aeven/home-paths'
 import { onBatteryPower } from '@aeven/workspace'
@@ -54,6 +55,8 @@ export interface Config {
   gitInstallTimeoutMs: number
   /** Longest an ordinary Git command runs. */
   commandTimeoutMs: number
+  /** Longest a Git command is tried again while another program, such as an editor, holds a work tree's index lock. */
+  lockWaitMs: number
   /** Longest a clone, LFS fetch, or bundle runs. */
   transferTimeoutMs: number
   /** Grace a stopped Git command gets before it is killed. */
@@ -144,6 +147,7 @@ export const Config: Schema<Config> = Schema.object({
   gitInstallPollMs: Schema.natural().min(100).default(5_000),
   gitInstallTimeoutMs: Schema.natural().min(1_000).default(1_800_000),
   commandTimeoutMs: Schema.natural().min(1_000).default(60_000),
+  lockWaitMs: Schema.natural().default(5_000),
   transferTimeoutMs: Schema.natural().min(1_000).default(3_600_000),
   stopGraceMs: Schema.natural().min(100).default(5_000),
   outputMaxBytes: Schema.natural().min(1_024).default(4 * 1024 ** 2),
@@ -168,7 +172,7 @@ export const Config: Schema<Config> = Schema.object({
   checkpointMaxBytes: Schema.natural().min(1).default(100 * 1024 ** 2),
   checkpointFileConcurrency: Schema.natural().min(1).default(16),
   checkpointSkip: Schema.array(Schema.string()).default([]),
-  checkpointDebounceMs: Schema.natural().default(30_000),
+  checkpointDebounceMs: Schema.natural().default(1_000),
   handoffWaitMs: Schema.natural().min(1_000).default(60_000),
   handoffStallMs: Schema.natural().min(1_000).default(10_000),
   checkpointStateFile: Schema.string().default(avnHomePath('workspace-git-sync', 'applied.json')),
@@ -191,6 +195,7 @@ export function apply(ctx: Context, config: Config): void {
     installPollMs: config.gitInstallPollMs,
     installTimeoutMs: config.gitInstallTimeoutMs,
     commandTimeoutMs: config.commandTimeoutMs,
+    lockWaitMs: config.lockWaitMs,
     transferTimeoutMs: config.transferTimeoutMs,
     graceMs: config.stopGraceMs,
     outputMaxBytes: config.outputMaxBytes,
@@ -239,6 +244,9 @@ export function apply(ctx: Context, config: Config): void {
     }
     return next()
   })
+  ctx.on('workspace-files/changed', (sessionId) => { repositories.edited(sessionId) })
+  ctx.on('workspace/session-files-missing', (sessionId, signal) => repositories.missingFrom(sessionId, signal))
+  ctx.on('file-sync/folder', (folder) => { repositories.folderChanged(folder) })
   ctx.on('agent/disposed', ({ agent }) => {
     prepared.delete(agent.session.id)
     repositories.turnEnded(agent.session.id)

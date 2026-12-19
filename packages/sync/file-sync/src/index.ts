@@ -87,6 +87,32 @@ export interface FileSyncFolderStatus {
   error?: string
 }
 
+/** Where an absolute path lies in a shared folder. */
+export interface FileSyncPlace {
+  /** The folder. */
+  id: FileSyncFolderId
+  /** The account or shared project the folder belongs to. */
+  owner: string
+  /** `/`-separated path relative to the folder; empty for the folder itself. */
+  relative: string
+}
+
+/** The version of one file as its transport counts it: each device's change counter. */
+export type FileSyncVersion = Readonly<Record<string, number>>
+
+/**
+ * The state one device left a shared folder in, for another device to wait for with {@link FileSync.holds}. A plain
+ * JSON value, so it can travel in a synced document.
+ */
+export interface FileSyncMark {
+  /** The device that took the mark. */
+  peer: FileSyncPeerId
+  /** The device's own count of changes in the folder. */
+  sequence: number
+  /** The versions of the files changed since the mark's start; absent when they were too many to list. */
+  files?: Readonly<Record<string, FileSyncVersion>>
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     fileSync: FileSync
@@ -177,6 +203,31 @@ export abstract class FileSync extends Service {
    * @returns when the transport has queued the scan.
    */
   abstract scan(id: FileSyncFolderId, paths: readonly string[]): Promise<void>
+
+  /**
+   * The shared folder that contains a path on this device.
+   * @param path - an absolute path.
+   * @returns the folder and the path inside it, the innermost one when shared folders nest; undefined for a path in none.
+   */
+  abstract folderAt(path: string): FileSyncPlace | undefined
+
+  /**
+   * Look at these paths now and describe the state this device leaves the folder in, so another device can wait until
+   * it holds the same.
+   * @param id - a folder {@link share} started.
+   * @param paths - `/`-separated paths relative to the folder; the empty path reads the whole folder.
+   * @param since - when the changes the mark lists began, in milliseconds since the epoch.
+   * @returns the mark, or undefined while the transport is not running or does not share the folder.
+   */
+  abstract mark(id: FileSyncFolderId, paths: readonly string[], since: number): Promise<FileSyncMark | undefined>
+
+  /**
+   * Whether this device holds at least the state another device's mark describes, whichever device it came through.
+   * @param id - a folder {@link share} started.
+   * @param mark - the mark {@link mark} returned on the other device.
+   * @returns false while changes the mark covers are missing here; true also for a folder this device does not share.
+   */
+  abstract holds(id: FileSyncFolderId, mark: FileSyncMark): Promise<boolean>
 
   /**
    * Move one file to the front of the download queue when the account's devices hold it and this device does not yet.

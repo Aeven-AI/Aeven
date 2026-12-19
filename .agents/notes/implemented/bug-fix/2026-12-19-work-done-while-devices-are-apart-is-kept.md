@@ -15,6 +15,11 @@ English | [中文](2026-12-19-work-done-while-devices-are-apart-is-kept.zh.md)
 - An app made on one device could not be built on another, published an earlier build, or counted as changed at once.
 - A chat moved from a device that was behind lost the turns of the others; prompts waiting for the old chat, a rename on a rejected history, and an erasure made with sync off were dropped.
 - Created chose an app's page by a rule of its own and opened a build copy that has no published site.
+- A chat reached another device seconds before the files its last turn changed. A turn there edited the older file, a publish put the version before the change online, and opening the app said it was not available.
+- In a Git project, a second change reached the other devices' transport seconds after its announcement, when a turn there had given up waiting and ran on the older files. A device that only showed the project kept the older files until a turn ran there.
+- Each handover in a Git project left an entry in the user's `git stash`, and an editor holding the index lock stopped one halfway, with the work tree set back.
+- With sync off, a message could not be sent at all: the chat's event stream refused what its documents accepted.
+- A page whose request for its site failed once showed without its Publish button, and a pane opened while the app restarted kept its error, until the window was left and entered again.
 
 ## Decision
 
@@ -27,6 +32,12 @@ One transport owns a folder. File sync keeps the folder it has even after `git i
 The device that can do the work does it: a Host with an older build asks the desktop holding the folder to publish, and a desktop installs the packages of an app it received.
 
 Created and the chat call one function, `previewPage`, to name an app's page.
+
+The device that ran a turn states the versions of the files it left in `file-sync/turns`, and another device waits for those versions before its first tool call in the chat, before a publish, and before it answers that a file is missing (`workspace/session-files-missing`). Waiting for exact versions, not for an idle folder, keeps the wait to the time the files take.
+
+In a Git project the same wait covers the work-state checkpoint. The device writes it a second after the turn, has the transport read it before announcing it, and the other devices bring it in as it arrives. Changes the checkpoint already holds are replaced and kept once under `refs/aeven/replaced`, and a command that another program's index lock refuses is tried again.
+
+What a chat writes waits in the outbox while sync is off, as its documents do. The Files pane asks again for a site whose request failed, loads once the app answers, and says in plain words when the app cannot be reached.
 
 ## Alternatives considered
 

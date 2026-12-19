@@ -2144,7 +2144,7 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   /**
    * A read that found nothing here: ask the workspace syncs to bring the Session's workspace, as a turn here would,
-   * waiting at most `arrivalWaitMs`, then resolve the path again.
+   * and wait for the files its last turn on another device left, at most `arrivalWaitMs`, then resolve the path again.
    * @returns the entry and its stat after the wait; the stat is undefined when the file still has not arrived.
    */
   private async afterArrival(sessionId: SessionId, path: string, signal: AbortSignal): Promise<{ target: FsTarget; info: Awaited<ReturnType<Context['fs']['stat']>> }> {
@@ -2154,6 +2154,8 @@ export class WorkspaceFiles extends TypertRemoteService {
     const actor = this.ctx.get('identityUsers')?.actingUser()?.id ?? initialPlace.owner
     const elsewhere = await this.otherWorkspace(initialPlace, actor, path)
     if (elsewhere !== undefined) await this.ctx.get('workspaceRegistry')?.wantFiles(elsewhere.workspace.id, waited)
+    // A conversation arrives before the files another device's turn made in it, in a project or the Aeven folder alike.
+    await this.ctx.serial('workspace/session-files-missing', sessionId, waited)
     const place = await this.placeOf(sessionId)
     const target = await this.readTarget(place, path, signal)
     // A file of a workspace that only now got a directory here is still on its way: wait for it as a tool's read does.

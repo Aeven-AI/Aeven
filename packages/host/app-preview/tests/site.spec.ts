@@ -161,6 +161,10 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
     },
     provide: (name: string, value: unknown) => { provided.set(name, value) },
     emit: (name: string, ...args: unknown[]) => { emitted.push([name, ...args]) },
+    serial: async (name: string, ...args: unknown[]) => {
+      const listener = listeners.get(name) ?? services[name]
+      return await (listener as ((...args: unknown[]) => unknown) | undefined)?.(...args)
+    },
     logger: { debug: () => {}, info: () => {}, warn: () => {} },
     get: (name: string) => services[name],
     // Every injected service is ready at once; the tool registry keeps what the plugin registers.
@@ -1600,6 +1604,31 @@ describe('kept page copies', () => {
     const refused = await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })
     expect(refused.status).toBe(409)
     expect(await refused.json()).toEqual({ error: 'desktop-offline', device: 'Studio Mac' })
+  })
+
+  it('publishes nothing while files another device just changed are missing here', async () => {
+    const api = await siteApi()
+    let missing: { device?: string; connected: boolean } | undefined = { device: 'Studio Mac', connected: true }
+    const desktop = await mount({
+      config: { apiUrl: api.url },
+      services: {
+        identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) },
+        'workspace/session-files-missing': () => missing,
+      },
+      registry: site('desk-live', PUBLISHED),
+    })
+    await files(desktop.workspace, WATER)
+    const publish = () => post(desktop, '/api/app-preview/publish', { path: 'water/index.html' })
+    const late = await publish()
+    expect(late.status).toBe(504)
+    expect(await late.json()).toEqual({ error: 'timeout' })
+    missing = { device: 'Studio Mac', connected: false }
+    const off = await publish()
+    expect(off.status).toBe(409)
+    expect(await off.json()).toEqual({ error: 'desktop-offline', device: 'Studio Mac' })
+    expect(api.calls.some(call => call.endsWith('/publish'))).toBe(false)
+    missing = undefined
+    expect((await publish()).status).toBe(200)
   })
 
   it("fails a project's publish that the present desktop does not start, naming it", async () => {

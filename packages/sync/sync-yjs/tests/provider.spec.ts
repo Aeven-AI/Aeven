@@ -230,6 +230,12 @@ describe('the Yjs sync provider', () => {
     // A change made meanwhile is stored and waits; a document whose update handler threw would observe nothing again.
     held.doc.getMap('m').set('k', 'changed while off')
     expect(second.sync.status(account).pending).toBeGreaterThan(0)
+    // So does what a conversation writes; reading what other devices wrote needs the relay.
+    await second.sync.appendStream(account, 'sessions/one', Uint8Array.of(1))
+    await second.sync.appendStream(account, 'sessions/one', Uint8Array.of(2))
+    expect((await second.sync.devices(account))[0]?.current).toBe(true)
+    await expect(second.sync.readStream(account, 'sessions/one', 0)).rejects.toThrow('connection to the relay')
+    await expect(second.sync.synchronize(account)).rejects.toThrow('online')
 
     const mine = await first.sync.openDocument(account, 'notes')
     mine.doc.getMap('m').set('k', 'while off')
@@ -240,6 +246,9 @@ describe('the Yjs sync provider', () => {
     await vi.waitFor(() => { expect(theirs.doc.getMap('m').get('k')).toBe('while off') })
     const received = await first.sync.openDocument(account, 'held')
     await vi.waitFor(() => { expect(received.doc.getMap('m').get('k')).toBe('changed while off') })
+    await vi.waitFor(async () => {
+      expect((await first.sync.readStream(account, 'sessions/one', 0)).batches.map(batch => [...batch.payload])).toEqual([[1], [2]])
+    })
     received.doc.getMap('m').set('k', 'answered')
     await vi.waitFor(() => { expect(seen).toEqual(['changed while off', 'answered']) })
     received.close()

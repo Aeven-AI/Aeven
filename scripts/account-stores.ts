@@ -107,6 +107,7 @@ export const ACCOUNT_STORES: Readonly<Record<string, AccountStore>> = {
   'packages/workspace/workspace-file-sync: document PROJECT_PEERS_DOCUMENT': { devices: { other: 'the shared project\'s own document' }, pages: unseen },
   'packages/workspace/workspace-file-sync: document SHARED_WORKSPACES_DOCUMENT': { devices: { document: 'workspace/shared-projects' }, pages: workspaceFeed },
   'packages/workspace/workspace-file-sync: document SYNCED_FOLDERS_DOCUMENT': { devices: { document: 'file-sync/folders' }, pages: filesFeed },
+  'packages/workspace/workspace-file-sync: document TURN_FILES_DOCUMENT': { devices: { document: 'file-sync/turns' }, pages: unseen },
   'packages/workspace/workspace-file-sync: document file-sync/peers': { devices: { document: 'file-sync/peers' }, pages: unseen },
   'packages/workspace/workspace-file-sync: shared folder': { devices: { document: 'file-sync/folders' }, pages: filesFeed },
   'packages/workspace/workspace-git-sync: document `workspace-git/env/${workspace}`': {

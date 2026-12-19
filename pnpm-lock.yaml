@@ -15540,6 +15540,9 @@ importers:
       '@aeven/agent':
         specifier: workspace:^
         version: link:../../core/agent
+      '@aeven/api-workspace-files':
+        specifier: workspace:^
+        version: link:../../api/workspace-files
       '@aeven/file-sync':
         specifier: workspace:^
         version: link:../../sync/file-sync
@@ -15552,6 +15555,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
       '@aeven/subprocess':
         specifier: workspace:^
         version: link:../../subprocess/subprocess
@@ -15564,6 +15570,9 @@ importers:
       '@aeven/tools':
         specifier: workspace:^
         version: link:../../core/tools
+      '@aeven/working-directory':
+        specifier: workspace:^
+        version: link:../../session/working-directory
       '@aeven/workspace':
         specifier: workspace:^
         version: link:../workspace
@@ -15595,6 +15604,9 @@ importers:
       '@aeven/agent':
         specifier: workspace:^
         version: link:../../core/agent
+      '@aeven/api-workspace-files':
+        specifier: workspace:^
+        version: link:../../api/workspace-files
       '@aeven/file-sync':
         specifier: workspace:^
         version: link:../../sync/file-sync

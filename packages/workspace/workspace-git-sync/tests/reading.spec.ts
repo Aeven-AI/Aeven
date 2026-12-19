@@ -30,6 +30,7 @@ function harness(placement: () => Placement, project?: string) {
   const ctx = {
     workspaceRegistry: { placeSession: placement, filesPaused: () => false },
     bail: () => project,
+    get: () => undefined,
     sync: { projectMembers: () => new Set(['o1']) },
   } as unknown as Context
   const options = {
@@ -44,15 +45,15 @@ function harness(placement: () => Placement, project?: string) {
   const internals = repositories as unknown as {
     reconcile(owner: string): Promise<void>
     workState: {
-      apply(owner: string, workspace: string, path: string, signal: AbortSignal): Promise<void>
-      postpone(workspace: string): void
-      schedule(owner: string, workspace: string, path: string): void
+      apply(owner: string, workspace: string, path: string, signal: AbortSignal): Promise<undefined>
+      flush(workspace: string): void
+      schedule(owner: string, workspace: string, path: string): Promise<void>
     }
   }
   const reconcile = vi.spyOn(internals, 'reconcile').mockResolvedValue(undefined)
   const apply = vi.spyOn(internals.workState, 'apply').mockResolvedValue(undefined)
-  vi.spyOn(internals.workState, 'postpone').mockReturnValue(undefined)
-  vi.spyOn(internals.workState, 'schedule').mockReturnValue(undefined)
+  vi.spyOn(internals.workState, 'flush').mockReturnValue(undefined)
+  vi.spyOn(internals.workState, 'schedule').mockResolvedValue(undefined)
   return { repositories, reconcile, apply }
 }
 

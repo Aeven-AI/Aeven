@@ -4,11 +4,10 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { FileSyncFolderId } from '@aeven/file-sync'
-import type { SessionId } from '@aeven/session'
 import { brandString } from '@aeven/brand'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WorkspaceFiles } from '../src/files.ts'
 
@@ -32,11 +31,12 @@ function fixture(reachable: boolean, needed: { files: number } = { files: 0 }) {
     fileSync: {
       reachable: () => Promise.resolve(reachable),
       prioritize: (_id: string, path: string) => Promise.resolve(path === 'missing.txt' || needed.files > 0),
+      folderAt: (path: string) => ({ id: folder, owner: 'o1', relative: relative(join(root, 'workspace'), path) }),
       status: () => ({ state: 'syncing', needFiles: needed.files, failedFiles: 0, needBytes: needed.files * 10 }),
     },
   } as unknown as Context
   const files = new WorkspaceFiles(ctx, {
-    root, minFreeDiskRatio: 0, maxFreeDiskBytes: 0, completeDirectory: join(root, 'complete'), readWaitMs: WAIT_MS, staleWaitMs: WAIT_MS, readPollMs: 10,
+    root, minFreeDiskRatio: 0, maxFreeDiskBytes: 0, completeDirectory: join(root, 'complete'), readWaitMs: WAIT_MS, staleWaitMs: WAIT_MS, readPollMs: 10, turnWaitMs: WAIT_MS, turnsKept: 10,
     scanDelayMs: 0, gateWaitMs: WAIT_MS, batteryDeferBytes: 0,
     stopGraceMs: 0, powerPollMs: 60_000, conflictScanMs: 0, conflictTextMaxBytes: 1, conflictReadConcurrency: 1,
   } as ConstructorParameters<typeof WorkspaceFiles>[1])
@@ -109,21 +109,19 @@ describe('beforeRead', () => {
 })
 
 describe('untilCurrent', () => {
-  const session = brandString<SessionId>('s1')
-
   it('waits for announced changes, and answers true once they are here', async () => {
     const needed = { files: 1 }
-    const { files, timed } = fixture(true, needed)
+    const { files, workspace, timed } = fixture(true, needed)
     setTimeout(() => { needed.files = 0 }, 60)
-    const waited = await timed(() => files.untilCurrent(session, new AbortController().signal))
+    const waited = await timed(() => files.untilCurrent(workspace, new AbortController().signal))
     expect(waited.value).toBe(true)
     expect(waited.ms).toBeLessThan(WAIT_MS)
   })
 
   it('waits once for changes that do not come, and again once something moved', async () => {
     const needed = { files: 2 }
-    const { files, timed } = fixture(true, needed)
-    const run = () => timed(() => files.untilCurrent(session, new AbortController().signal))
+    const { files, workspace, timed } = fixture(true, needed)
+    const run = () => timed(() => files.untilCurrent(workspace, new AbortController().signal))
     const first = await run()
     expect(first.value).toBe(false)
     expect(first.ms).toBeGreaterThanOrEqual(WAIT_MS - 20)
