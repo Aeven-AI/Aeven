@@ -47,10 +47,14 @@ describe('elevation tokens', () => {
     // re-substitute against the color each element sees (the same contract
     // scrollbar.css states for --avn-scrollbar-thumb).
     expect(perElement.get('--dsw-elevation-stroke')).toBe(`0 0 0 1px var(${STROKE_COLOR})`)
-    for (const name of ['--dsw-elevation-panel', '--dsw-elevation-prominent', '--dsw-elevation-soft']) {
+    for (const name of ['--dsw-elevation-panel', '--dsw-elevation-soft']) {
       expect(perElement.get(name), name).toMatch(/^var\(--dsw-elevation-stroke\), 0 /)
       expect(bodyOnly.has(name), name).toBe(false)
     }
+  })
+
+  it('separates popups and modals by shadow alone', () => {
+    expect(perElement.get('--dsw-elevation-prominent')).toBe('0 3px 8px 0 rgba(0, 0, 0, 0.04), 0 0 20px 0 rgba(0, 0, 0, 0.05)')
   })
 })
 
