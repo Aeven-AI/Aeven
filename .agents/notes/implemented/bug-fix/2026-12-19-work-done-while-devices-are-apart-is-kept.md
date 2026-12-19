@@ -41,6 +41,10 @@ A project kept inside the Æven folder was shared twice: with that folder and as
 
 A shared folder inside another one also stopped both from being watched. On macOS Syncthing 2 stops noticing changes in both once the inner one's watch ends, which every change of its configuration does, and reports no error: files changed outside Æven then waited for the hourly rescan. Only the outer folder watches now, and the provider scans in the inner one the paths the outer one reports there.
 
+Descriptors travel in documents and arrive before the files they describe, while the folder still reports that it is up to date. A device therefore takes neither silence for completeness nor an unknown place for its own move: a workspace is complete once the marker of the device that made it arrived, a checkpoint once everything it names is here, and a place this device never had the workspace at is another device's move, waited for. A device without an Æven folder changes no descriptor.
+
+What another device names is checked as foreign input: a checkpoint's paths reach `.git` under none of the names a file system knows it by, and a Host serving many accounts follows no symbolic link inside an account's folder.
+
 What a chat writes waits in the outbox while sync is off, as its documents do. The Files pane asks again for a site whose request failed, loads once the app answers, and says in plain words when the app cannot be reached.
 
 ## Alternatives considered

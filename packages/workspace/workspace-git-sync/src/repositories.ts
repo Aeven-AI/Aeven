@@ -22,7 +22,7 @@ import {
 import type { SessionFilesHolder, Workspace, WorkspaceFileFailure, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
 import { CheckoutDiscovery, parentsOf } from './discovery.ts'
 import { EnvFileNames, readEnvFiles, restoreEnvFiles, type EnvFileOptions } from './env-files.ts'
-import { COPY_MISSING, GitUnavailableError, removeTransfer, type Git } from './git.ts'
+import { COPY_MISSING, GitUnavailableError, openTransfer, removeTransfer, type Git } from './git.ts'
 import { isNestedPath, isUnitOf, nestedRepositories, repositoryUnit, type RepositoryUnit } from './nested.ts'
 import { httpsRemote, publicRemote, remoteKey } from './remote.ts'
 import { untilFolder } from './wait.ts'
@@ -1287,6 +1287,7 @@ export class WorkspaceRepositories {
       try {
         await mkdir(directory, { recursive: true })
         await this.git.output(['bundle', 'create', join(directory, BUNDLE), '--all'], { cwd: path, roots: [directory], transfer: true })
+        if (this.options.managedRoot !== undefined) await openTransfer(this.git, directory)
         const bytes = (await stat(join(directory, BUNDLE))).size
         await fileSync.share({ id: folder, owner, path: directory, peers: [brandString<FileSyncPeerId>(request.peer)], exact: true })
         if (requests.get(key)?.folder === request.folder) requests.set(key, { ...request, state: 'ready', holder: await fileSync.peerId(), bytes })
@@ -1308,7 +1309,7 @@ export class WorkspaceRepositories {
     this.served.delete(id)
     clearTimeout(served.timer)
     await this.ctx.get('fileSync')?.unshare(served.folder)
-    await rm(served.directory, { recursive: true, force: true })
+    await removeTransfer(this.options.managedRoot === undefined ? undefined : this.git, served.directory)
   }
 
   /** Publish the work tree's environment files that are new or changed since this device last read them. */

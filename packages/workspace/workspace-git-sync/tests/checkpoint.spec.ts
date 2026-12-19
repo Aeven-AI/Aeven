@@ -2,13 +2,14 @@
  * Work done on one device reaches another device's copy of the repository through a checkpoint, with real Git on both:
  * tracked changes, untracked files, and commits no remote has, in every copy the receiving device makes.
  */
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { brandString } from '@aeven/brand'
 import type { WorkspaceId } from '@aeven/workspace'
 import type { Git, GitRun } from '../src/git.ts'
 import { repositoryUnit } from '../src/nested.ts'
+import { travels } from '../src/work-state.ts'
 import { account, git, realGit, write } from './devices.ts'
 
 const workspace = repositoryUnit(brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111'))
@@ -187,18 +188,44 @@ describe('work from another device', () => {
     expect(existsSync(join(second, 'src', 'nav.jsx'))).toBe(true)
   })
 
+  it.each(['untracked/src/nav.jsx', 'changes.diff', 'commits.bundle'])('waits for %s when it has not arrived with the rest of the checkpoint', async (late) => {
+    const { desktop, cloud, clone } = await setup()
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'src', 'menu.jsx'), 'export const menu = 1\n')
+    await git(here, 'add', '.')
+    await git(here, 'commit', '-m', 'menu')
+    write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
+    write(join(here, 'src', 'nav.jsx'), 'export const nav = 1\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+    const [folder = ''] = readdirSync(join(desktop.home, 'transfer', 'checkpoints'))
+    const file = join(desktop.home, 'transfer', 'checkpoints', folder, late)
+    const content = readFileSync(file)
+    rmSync(file)
+
+    const there = await clone(join(cloud.home, 'copy'))
+    expect(await cloud.state.apply('owner', workspace, there, signal)).toBe('desktop-peer')
+    expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 1\n')
+
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, content)
+    expect(await cloud.state.apply('owner', workspace, there, signal)).toBeUndefined()
+    expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 2\n')
+    expect(readFileSync(join(there, 'src', 'nav.jsx'), 'utf8')).toBe('export const nav = 1\n')
+  })
+
   it('keeps local work and tries again later when the checkpoint builds on a commit this device cannot get yet', async () => {
-    const { remote, desktop, cloud, clone } = await setup()
+    const { made, remote, desktop, cloud, clone } = await setup()
     const here = await clone(join(desktop.home, 'site'))
     write(join(here, 'src', 'nav.jsx'), 'export const nav = 1\n')
     await git(here, 'add', '.')
     await git(here, 'commit', '-m', 'nav')
+    // A remote only this device has holds the commit, so the checkpoint does not carry it.
+    const fork = join(made.root, 'fork.git')
+    await git(made.root, 'init', '--bare', fork)
+    await git(here, 'remote', 'add', 'fork', fork)
+    await git(here, 'push', 'fork', 'HEAD:main')
     write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
     await desktop.state.checkpoint('owner', workspace, here)
-    // The checkpoint's commits did not arrive with it, and no remote has them yet.
-    for (const folder of readdirSync(join(desktop.home, 'transfer', 'checkpoints'))) {
-      rmSync(join(desktop.home, 'transfer', 'checkpoints', folder, 'commits.bundle'), { force: true })
-    }
 
     const there = await clone(join(cloud.home, 'copy'))
     write(join(there, 'src', 'app.jsx'), 'export const app = 3\n')
@@ -246,5 +273,18 @@ describe('work from another device', () => {
       await other.state.apply('owner', workspace, there, signal)
       expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe(applied ? 'export const app = 2\n' : 'export const app = 1\n')
     }
+  })
+})
+
+describe('the files another device names', () => {
+  it('reach neither a directory outside the work tree nor `.git`, under any name a file system knows it by', () => {
+    const named = ['../up', '/etc/passwd', 'a//b', './a', '.git/config', '.GIT/hooks/pre-commit', 'sub/.Git/config', '.git./config', '.git /config', 'GIT~1/config', '.g\u200cit/config']
+    expect(travels([...named, 'src/a.ts', '.github/x.yml', '.gitignore', 'a..b'], 'darwin')).toEqual(['src/a.ts', '.github/x.yml', '.gitignore', 'a..b'])
+  })
+
+  it('leave out what Windows cannot store or reads as another path, there alone', () => {
+    const named = ['..\\outside', 'C:/x', 'a:b', 'what?.md', 'con', 'nul.txt', 'trailing.']
+    expect(travels([...named, 'console.ts'], 'win32')).toEqual(['console.ts'])
+    expect(travels(named, 'linux')).toEqual(named)
   })
 })

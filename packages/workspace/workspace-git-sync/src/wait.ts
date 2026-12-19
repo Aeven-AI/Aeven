@@ -18,7 +18,7 @@ export async function folderComplete(
   complete: () => Promise<boolean>,
 ): Promise<boolean> {
   const status = fileSync.status(folder)
-  return status?.state === 'idle' && status.needFiles === 0 && await complete()
+  return status?.state === 'idle' && status.needFiles <= status.failedFiles && await complete()
 }
 
 /**
@@ -57,7 +57,8 @@ export function untilFolder(
     }
     const abort = (): void => { finish(false) }
     const check = async (): Promise<void> => {
-      if (await folderComplete(fileSync, folder, complete)) finish(true)
+      // A check that fails says nothing; the folder's next event checks again.
+      if (await folderComplete(fileSync, folder, complete).catch(() => false)) finish(true)
     }
     let stall: NodeJS.Timeout | undefined
     let seen: string | undefined

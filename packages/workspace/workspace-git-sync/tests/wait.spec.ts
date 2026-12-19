@@ -29,7 +29,19 @@ describe('folderComplete', () => {
   })
 })
 
+describe('a file this device cannot store', () => {
+  it('leaves what the folder holds to the content check', async () => {
+    const failing = transport({ ...idle, needBytes: 1, needFiles: 1, failedFiles: 1 })
+    expect(await folderComplete(failing, folder, () => Promise.resolve(true))).toBe(true)
+    expect(await folderComplete(failing, folder, () => Promise.resolve(false))).toBe(false)
+  })
+})
+
 describe('untilFolder', () => {
+  it('waits on after a content check that failed', async () => {
+    expect(await untilFolder(ctx, transport(idle), folder, Date.now() + 20, () => Promise.reject(new Error('EIO')))).toBe(false)
+  })
+
   it('ends with false as soon as the signal aborts, before the deadline', async () => {
     const abort = new AbortController()
     const started = Date.now()
