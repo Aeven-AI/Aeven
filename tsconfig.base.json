@@ -117,6 +117,7 @@
       "@aeven/commands/brand": ["./packages/interaction/commands/src/brand.ts"],
       "@aeven/commands/types": ["./packages/interaction/commands/src/types.ts"],
       "@aeven/commands/prompt": ["./packages/interaction/commands/src/prompt.ts"],
+      "@aeven/command-goal/megacook": ["./packages/goal/command-goal/src/megacook.ts"],
       "@aeven/jobs/brand": ["./packages/jobs/jobs/src/brand.ts"],
       "@aeven/jobs/view": ["./packages/jobs/jobs/src/view.ts"],
       "@aeven/credentials/types": ["./packages/credentials/credentials/src/types.ts"],
