@@ -2,13 +2,14 @@
  * Work done on one device reaches another device's copy of the repository through a checkpoint, with real Git on both:
  * tracked changes, untracked files, and commits no remote has, in every copy the receiving device makes.
  */
-import { existsSync, readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs'
-import { join } from 'node:path'
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { brandString } from '@aeven/brand'
 import type { WorkspaceId } from '@aeven/workspace'
+import type { Git, GitRun } from '../src/git.ts'
 import { repositoryUnit } from '../src/nested.ts'
-import { account, git, write } from './devices.ts'
+import { account, git, realGit, write } from './devices.ts'
 
 const workspace = repositoryUnit(brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111'))
 const signal = new AbortController().signal
@@ -88,6 +89,36 @@ describe('work from another device', () => {
     expect(readFileSync(join(there, 'src', 'nav.css'), 'utf8')).toBe('nav { color: red }\n')
     expect(existsSync(join(there, 'renders', 'film.mp4'))).toBe(false)
     expect(made.warnings.some(warning => warning.includes('stay on this device: renders/film.mp4'))).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32')('follows later changes to files a confined copy left closed to the Host', async () => {
+    const { made, desktop, clone } = await setup()
+    const real = realGit()
+    // The jail's copy belongs to another user and keeps the work tree's modes, so the Host may neither read the file
+    // nor delete what the directory holds.
+    const jailed = Object.assign(Object.create(real) as Git, {
+      tool: async (argv: readonly string[], run: GitRun) => {
+        if (argv[0] !== 'cp' || !argv.includes('--parents')) return await real.tool(argv, run)
+        const to = argv[argv.indexOf('-t') + 1] ?? ''
+        for (const entry of argv.slice(argv.indexOf('--') + 1)) {
+          mkdirSync(dirname(join(to, entry)), { recursive: true })
+          cpSync(join(run.cwd, entry), join(to, entry))
+          chmodSync(join(to, entry), 0o000)
+          chmodSync(dirname(join(to, entry)), 0o550)
+        }
+        return { exitCode: 0, stdout: '', stderr: '' }
+      },
+    })
+    const host = made.device('host', true, 10 * 1024 * 1024, [], jailed)
+    const here = await clone(join(host.home, 'site'))
+    write(join(here, '.shots', 'menu.txt'), 'first')
+    await host.state.checkpoint('owner', workspace, here)
+    write(join(here, '.shots', 'menu.txt'), 'second')
+    await host.state.checkpoint('owner', workspace, here)
+
+    const there = await clone(join(desktop.home, 'copy'))
+    await desktop.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, '.shots', 'menu.txt'), 'utf8')).toBe('second')
   })
 
   it('reaches a new copy that replaced one where it was already applied', async () => {

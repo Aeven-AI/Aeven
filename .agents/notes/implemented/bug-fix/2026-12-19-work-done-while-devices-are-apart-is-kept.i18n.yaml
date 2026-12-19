@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-19-work-done-while-devices-are-apart-is-kept.md
-2026-12-19-work-done-while-devices-are-apart-is-kept.md: f74408381f4f925591d65f9064037a47f149d17d
-2026-12-19-work-done-while-devices-are-apart-is-kept.zh.md: 8bf4311debcfd09c0ed46ee171c69124c47131e8
+2026-12-19-work-done-while-devices-are-apart-is-kept.md: e25e02a64632b467ed6c921c52368355f32368ec
+2026-12-19-work-done-while-devices-are-apart-is-kept.zh.md: 0397c87b04dcc1ecc78781078cf06a5fa763cd20

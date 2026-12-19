@@ -17,7 +17,7 @@ import { mapConcurrent } from '@aeven/concurrency'
 import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
-import { COPY_MISSING, isLocked, type Git, type GitResult } from './git.ts'
+import { COPY_MISSING, isLocked, openTransfer, removeTransfer, type Git, type GitResult } from './git.ts'
 import type { RepositoryUnit } from './nested.ts'
 import { folderComplete, untilFolder } from './wait.ts'
 
@@ -450,7 +450,8 @@ export class WorkState {
     const folderId = published?.folder ?? randomUUID()
     const dir = join(this.options.transferRoot(owner), 'checkpoints', folderId)
     const staging = `${dir}.staging`
-    await rm(staging, { recursive: true, force: true })
+    const jailed = this.options.confined ? this.git : undefined
+    await removeTransfer(jailed, staging)
     await mkdir(staging, { recursive: true })
     try {
       await this.git.output([...PLAIN_DIFF, 'HEAD', `--output=${join(staging, DIFF)}`], { cwd: path, roots: [staging] })
@@ -514,7 +515,7 @@ export class WorkState {
       // written last, so a receiver that reads it reads a complete checkpoint. Each entry moves in by name, so nothing
       // else a command left in the staging folder is read or followed on the way.
       await mkdir(dir, { recursive: true })
-      for (const entry of [META, DIFF, BUNDLE, UNTRACKED]) await rm(join(dir, entry), { recursive: true, force: true })
+      for (const entry of [META, DIFF, BUNDLE, UNTRACKED]) await removeTransfer(jailed, dir, join(dir, entry))
       for (const entry of [DIFF, BUNDLE, UNTRACKED]) {
         if (existsSync(join(staging, entry))) await rename(join(staging, entry), join(dir, entry))
       }
@@ -546,7 +547,7 @@ export class WorkState {
       await this.record(unit, path, seen)
       return whole
     } finally {
-      await rm(staging, { recursive: true, force: true })
+      await removeTransfer(jailed, staging)
     }
   }
 
@@ -685,6 +686,7 @@ export class WorkState {
         )
         if (copied.exitCode !== 0) throw new Error(`copying untracked files failed: ${copied.stderr.trim().slice(-300)}`)
       }
+      await openTransfer(this.git, to)
       return
     }
     for (const entry of files) {
