@@ -1055,6 +1055,7 @@ export function checkpointMap(account: Account): YMap<Checkpoint> {
  * name Windows cannot store, which would never arrive there.
  * @param untracked - `/`-separated paths.
  * @param platform - this device's platform.
+ * @returns the paths that may be written here.
  */
 export function travels(untracked: readonly string[], platform: NodeJS.Platform = process.platform): string[] {
   return untracked.filter(entry => !entry.split('/').some((segment) => {
