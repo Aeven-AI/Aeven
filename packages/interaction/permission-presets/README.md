@@ -53,7 +53,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#aevenpermi
 
 ### Switching presets
 
-Switching to a preset changes only the knobs whose effective value differs; selecting the preset already in effect changes nothing. The current value resolves as the still-matching last recorded selection, else the first matching table entry, else `custom`. Users switch through the `/permission` command: a bare invocation reports the current preset and the available table, and a preset argument switches to it.
+Switching to a preset changes only the knobs whose effective value differs; selecting the preset already in effect changes nothing. The current value resolves as the still-matching last recorded selection, else the first matching table entry, else `custom`. Users switch through the `/permission` command: a bare invocation reports the current preset and the available table, and a preset argument switches to it. Another plugin switches a live conversation the same way through `ctx.permissionPresets.select(agent, name)`; `/megacook` uses it.
 
 ### What users see
 

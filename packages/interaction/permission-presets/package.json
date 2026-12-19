@@ -41,7 +41,7 @@
   ],
   "license": "Apache-2.0",
   "peerDependencies": {
-    "@aeven/shell": "workspace:^",
+    "@aeven/agent": "workspace:^",
     "@aeven/commands": "workspace:^",
     "@aeven/invariants": "workspace:^",
     "@aeven/sandbox": "workspace:^",
@@ -49,6 +49,7 @@
     "@aeven/session": "workspace:^",
     "@aeven/session-projection": "workspace:^",
     "@aeven/settings": "workspace:^",
+    "@aeven/shell": "workspace:^",
     "@aeven/user-approval": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
@@ -57,7 +58,7 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
-    "@aeven/shell": "workspace:^",
+    "@aeven/agent": "workspace:^",
     "@aeven/commands": "workspace:^",
     "@aeven/invariants": "workspace:^",
     "@aeven/sandbox": "workspace:^",
@@ -65,6 +66,7 @@
     "@aeven/session": "workspace:^",
     "@aeven/session-projection": "workspace:^",
     "@aeven/settings": "workspace:^",
+    "@aeven/shell": "workspace:^",
     "@aeven/user-approval": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   }

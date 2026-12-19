@@ -20,11 +20,7 @@
      theme-aware where Aeven's sheet states white. */
   background: var(--dsw-tint-menu);
   backdrop-filter: blur(4px);
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
-  box-shadow:
-    inset 1px 1px 0 0 var(--dsw-specific-popup-highlight),
-    inset 0 0 1px 1px var(--dsw-specific-popup-highlight),
-    var(--dsw-elevation-prominent);
+  box-shadow: var(--dsw-elevation-prominent);
   /* Elevated surface: the scrollbar thumb takes the l2 elevation tokens. The
      declaration sits on the card rather than on `.scrollable .viewport`
      because the elevation is a property of this surface, and the custom

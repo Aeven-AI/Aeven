@@ -276,10 +276,16 @@
   gap: 0;
 }
 
-/* Attach-menu glyphs: the icon box is the primitive's, the ink is the row's
-   own, so a menu glyph reads at the same weight as the label beside it. */
+/* Attach-menu glyphs: the icon box is the primitive's; the ink is black in the
+   light theme and the row's label colour in the dark one. */
 .addIcon {
   color: var(--dsw-alias-label-primary);
+}
+
+/* The 16-grid glyphs draw a 1px line; 1.5 on the 24 grid of the lucide glyphs
+   is the same 1.125px in the 18px icon box, so every row has one line weight. */
+.addIcon[viewBox='0 0 24 24'] {
+  stroke-width: 1.5;
 }
 
 /* Attach circle: a 40px macOS Liquid Glass disc (`.add, .primary` below). */

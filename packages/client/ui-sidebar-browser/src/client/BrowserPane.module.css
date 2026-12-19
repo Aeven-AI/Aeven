@@ -319,11 +319,7 @@
      page, where the 70% tint and its 4px blur sample the guest and read as
      smeared page content through the rows. */
   background: var(--dsw-alias-bg-layer-1);
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
-  box-shadow:
-    inset 1px 1px 0 0 var(--dsw-specific-popup-highlight),
-    inset 0 0 1px 1px var(--dsw-specific-popup-highlight),
-    var(--dsw-elevation-prominent);
+  box-shadow: var(--dsw-elevation-prominent);
   position: absolute;
   top: calc(100% + 4px);
   left: 0;

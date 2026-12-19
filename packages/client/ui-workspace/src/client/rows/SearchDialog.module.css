@@ -35,7 +35,6 @@
   background: var(--dsw-alias-bg-layer-2);
   box-shadow: var(--dsw-elevation-prominent);
   /* The dialog separates from its dimmed backdrop by shadow alone, without a hairline outline. */
-  --dsw-elevation-stroke-color: transparent;
 }
 
 /* The settings header row: page-inset top and sides, the close control last.

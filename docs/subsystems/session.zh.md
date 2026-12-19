@@ -762,6 +762,23 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote('selectModel') selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue>
 
 /**
+ * Read the model selection a live Agent's next request uses.
+ * @param agent - live Agent whose selection to read.
+ * @returns the selected provider, model, and reasoning effort.
+ */
+modelSelectionOf(agent: Agent): ModelSelection
+
+/**
+ * Install one reasoning effort on a live Agent's current provider and model, recorded in its Session like a picked
+ * selection but not saved as this device's default for new conversations.
+ * @param agent - live Agent that owns the selection.
+ * @param effort - adapter-owned effort the current model offers.
+ * @returns the installed selection.
+ * @throws when the current model does not offer `effort`.
+ */
+selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<ModelSelection>
+
+/**
  * Describe every currently routable model for Host-generation selectors.
  * @returns provider-grouped models, the deployment default, and isolated provider failures.
  */
@@ -992,7 +1009,7 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote({ mode: 'stream' }) control(signal: AbortSignal): AsyncIterable<SessionControlFrame>
 ```
 
-Types: [Agent](core.zh.md) · [ImageModelCatalog](media.zh.md) · [SessionId](core.zh.md) · [SessionInspection](persistence.zh.md) · [SessionSearchRequest](session-query.zh.md) · [VideoModelCatalog](media.zh.md)
+Types: [Agent](core.zh.md) · [ImageModelCatalog](media.zh.md) · [ModelSelection](core.zh.md) · [ReasoningEffortId](llm-streaming.zh.md) · [SessionId](core.zh.md) · [SessionInspection](persistence.zh.md) · [SessionSearchRequest](session-query.zh.md) · [VideoModelCatalog](media.zh.md)
 
 Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 

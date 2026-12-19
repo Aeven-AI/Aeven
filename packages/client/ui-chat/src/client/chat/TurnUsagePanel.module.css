@@ -97,7 +97,6 @@
   border: 0;
   border-radius: 12px;
   background: var(--dsw-specific-menu);
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
   box-shadow: var(--dsw-elevation-prominent);
   font-size: 0.75rem;
   line-height: 1.125rem;

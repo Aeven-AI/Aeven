@@ -545,6 +545,32 @@ export class SessionCommandController {
     }
   }
 
+  /**
+   * Install one reasoning effort on a live Agent's current provider and model for its next request. The selection is
+   * recorded like a picked one, but it does not become this device's default for new conversations.
+   * @param agent - live Agent that owns the selection.
+   * @param effort - adapter-owned effort the current model offers.
+   * @returns the installed selection.
+   * @throws when the current model does not offer `effort`.
+   */
+  async selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<AgentModelSelection> {
+    return this.agents.serializeImageAdmission(agent, async () => {
+      const current = this.agents.selectionFor(agent).current
+      const resolved = await this.ctx.llm.resolveCallConfig({
+        provider: current.provider,
+        model: current.model,
+        reasoningEffort: effort,
+      })
+      const selected: AgentModelSelection = {
+        provider: resolved.provider,
+        model: resolved.model,
+        ...resolved.reasoningEffort === undefined ? {} : { reasoningEffort: resolved.reasoningEffort },
+      }
+      this.agents.selectForNextRequest(agent, selected)
+      return { ...selected }
+    })
+  }
+
   private async installModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
     const agent = await this.resolveAgent(request.sessionId)
     return this.agents.serializeImageAdmission(agent, async () => {
