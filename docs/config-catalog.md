@@ -1696,6 +1696,11 @@ export interface Config {
   relays: boolean
   /** Filesystem-watcher delay of shared folders, in seconds. */
   watcherDelayS: number
+  /**
+   * Longest Syncthing holds back a changed file while others in the folder change, in seconds. It does so for a file it
+   * replaced a moment ago, whose change it reads as a removal; its own limit is a minute.
+   */
+  watcherTimeoutS: number
   /** Wait between learning of a peer's change and pulling it, in seconds; Syncthing's own default is 1. */
   pullerDelayS: number
   /** Full rescan interval of shared folders, in seconds; the watcher reports changes in between. */
