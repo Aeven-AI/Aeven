@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, type Stats } from 'node:fs'
 import { cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap } from 'yjs'
 import { brandString } from '@aeven/brand'
@@ -604,10 +604,26 @@ export class WorkState {
         await this.discard(run, [])
         return
       }
+      const left = /index\.stash\.\d+\.lock/u.exec(pushed.stderr)?.[0]
+      if (left !== undefined && attempt === 0) {
+        await this.removeStale(path, left)
+        continue
+      }
       // A command that waits for the lock, so the next try follows its release.
       if (!isLocked(pushed) || attempt > 0) throw new Error(`git stash failed: ${pushed.stderr.trim().slice(-300)}`)
       await run(['update-index', '-q', '--refresh'])
     }
+  }
+
+  /**
+   * Delete the lock a stash that crashed left on its own temporary index. Git names that index after the process id of
+   * the stash, so a stash that finds it locked carries the id of the one that is gone; a confined command gets the same
+   * id every time and would find the lock for ever.
+   */
+  private async removeStale(path: string, name: string): Promise<void> {
+    const file = resolve(path, (await this.git.output(['rev-parse', '--git-path', name], { cwd: path })).trim())
+    if (this.options.confined) await this.git.tool(['rm', '-f', '--', file], { cwd: path })
+    else await rm(file, { force: true })
   }
 
   /** Let go of the stash entry whose changes the checkpoint just brought in holds; the latest one keeps a ref. */
