@@ -90,16 +90,10 @@
     "yjs": "13.6.33"
   },
   "peerDependenciesMeta": {
-    "@aeven/file-sync": {
-      "optional": true
-    },
     "@aeven/session-handoff": {
       "optional": true
     },
     "@aeven/device": {
-      "optional": true
-    },
-    "@aeven/sync": {
       "optional": true
     }
   }

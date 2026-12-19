@@ -48,7 +48,19 @@
       "path": "../../subprocess/subprocess"
     },
     {
+      "path": "../../sandbox/sandbox"
+    },
+    {
       "path": "../../core/agent"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../api/workspace-files"
     }
   ]
 }

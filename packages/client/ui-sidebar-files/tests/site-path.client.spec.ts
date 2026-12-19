@@ -2,7 +2,7 @@
  * The path pill shows a page from its site's folder, and a typed path names another page of the same site.
  */
 import { describe, expect, it } from 'vitest'
-import { pageOf, siteOf, sitePath } from '../src/client/site-path.ts'
+import { loadedBySite, pageOf, siteOf, sitePath } from '../src/client/site-path.ts'
 
 describe('the site path pill', () => {
   const site = siteOf('/Users/me/chats/shop/index.html')
@@ -24,5 +24,17 @@ describe('the site path pill', () => {
 
   it('names nothing for an empty path', () => {
     expect(pageOf(site, '   ')).toBeUndefined()
+  })
+})
+
+describe('a file an open page may load', () => {
+  it('is one of a kind pages load, inside the site folder', () => {
+    expect(loadedBySite('/w/site/styles.css', '/w/site/')).toBe(true)
+    expect(loadedBySite('/w/site/src/main.js', '/w/site')).toBe(true)
+    expect(loadedBySite('/w/site/notes.md', '/w/site')).toBe(false)
+    expect(loadedBySite('/w/site-two/styles.css', '/w/site')).toBe(false)
+    expect(loadedBySite('/w/site/node_modules/three/three.js', '/w/site')).toBe(false)
+    expect(loadedBySite('/w/site/.git/config.json', '/w/site')).toBe(false)
+    expect(loadedBySite('/w/site/styles.css', null)).toBe(false)
   })
 })

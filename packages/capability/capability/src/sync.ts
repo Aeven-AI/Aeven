@@ -7,7 +7,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import type { SyncDocument } from '@aeven/sync'
+import { keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
 
 const DOCUMENT = 'capabilities'
 
@@ -56,8 +56,7 @@ export class CapabilitySync {
     const existing = this.open.get(owner)
     if (existing !== undefined) return existing
     const sync = this.ctx.get('sync')
-    const state = sync?.status(owner).state
-    if (sync === undefined || state === 'disabled' || state === 'starting') return Promise.resolve(undefined)
+    if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
       const map = handle.doc.getMap<SyncedCapability>('capabilities')
       this.take(owner, map, map.keys())
@@ -66,7 +65,9 @@ export class CapabilitySync {
         this.warn(`capabilities: publishing this device's capabilities failed: ${String(error)}`)
       })
       map.observe((event: YMapEvent<SyncedCapability>, transaction: Transaction) => {
-        if (!transaction.local) this.take(owner, map, event.keysChanged)
+        if (transaction.local) return
+        keepLaterWrites(event, entry => entry.changedAt)
+        this.take(owner, map, event.keysChanged)
       })
       return handle
     }, (error: unknown) => {
@@ -105,7 +106,8 @@ export class CapabilitySync {
    */
   async forget(owner: string, name: string, changedAt: number): Promise<void> {
     const handle = await this.attach(owner)
-    handle?.doc.getMap<SyncedCapability>('capabilities').set(name, { changedAt, removed: true })
+    const map = handle?.doc.getMap<SyncedCapability>('capabilities')
+    map?.set(name, { changedAt: Math.max(changedAt, (map.get(name)?.changedAt ?? 0) + 1), removed: true })
   }
 
   /* jscpd:ignore-start -- identical in every account-document mirror; each owns its own open map and document. */

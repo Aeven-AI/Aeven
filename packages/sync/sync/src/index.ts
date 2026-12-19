@@ -123,6 +123,11 @@ export interface SyncPasskeySignIn {
 export interface SyncStatus {
   /** Current state. */
   state: SyncState
+  /**
+   * True while the user has sync off and this device holds the account's key: documents open, and changes to them are
+   * stored here and sent once sync is on again. Absent in every other state; see `opensDocuments`.
+   */
+  documents?: true
   /** True while relay history or received frames are still being applied; absent when no download is pending. */
   catchingUp?: boolean
   /**
@@ -623,7 +628,8 @@ export abstract class Sync extends Service {
 
 export default Sync
 
-export { AccountRecords } from './records.ts'
+export { opensDocuments } from './status.ts'
+export { AccountRecords, keepLaterWrites, laterThan } from './records.ts'
 export type { AccountRecordsOptions } from './records.ts'
 export { LeaseHolder } from './lease.ts'
 export type { LeaseHolderOptions, LeaseHolderTiming } from './lease.ts'

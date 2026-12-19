@@ -7,7 +7,8 @@
 
 import { homedir } from 'node:os'
 import type { SessionEvent, SessionHeader, SessionLogOffset } from '@aeven/session'
-import { appEntries, isFileChange, turnDeliverablesProjectionDefinition } from '@aeven/session-turn-outline'
+import { appEntries, isFileChange, normal, previewPage, samePath, turnDeliverablesProjectionDefinition } from '@aeven/session-turn-outline'
+import type { ProducedPath } from '@aeven/session-turn-outline/client'
 import type { Artifact, ArtifactId, ArtifactKind } from './types.ts'
 
 /** File extensions that count as artifacts, by kind. Source code and configuration files are deliberately absent. */
@@ -805,6 +806,24 @@ export function collectArtifacts(
       project: true,
     })
   }
+  for (const page of shownPages(state.turns.map(turn => turn.produced.filter(file => file.seq >= ownFrom)), cwdAt)) {
+    if (scratch(page.path) || excludedPages.has(comparable(page.path, cwdAt(page.seq)))) continue
+    const listed = [...byPath].find(([path]) => samePath(comparable(path, header.cwd), comparable(page.path, cwdAt(page.seq))))
+    if (listed !== undefined) {
+      byPath.set(listed[0], { ...listed[1], app: true })
+      continue
+    }
+    byPath.set(page.path, {
+      id: `${header.id}:${page.path}` as ArtifactId,
+      sessionId: header.id,
+      path: page.path,
+      name: artifactName(page.path),
+      title: titleOf(comparable(page.path, header.cwd), written.get(page.path), conversation),
+      kind: 'page',
+      createdAt: times.get(page.seq) ?? header.createdAt,
+      app: true,
+    })
+  }
   const laterCopiesByComparable = new Map<string, { attachmentId: string; version: string | undefined }>()
   for (const [copyPath, copy] of laterCopies) {
     laterCopiesByComparable.set(comparable(copyPath, header.cwd), copy)
@@ -879,7 +898,7 @@ export function collectArtifacts(
     time: times.get(file.seq),
   })))
   const shown = apps.map((item) => {
-    if (item.kind !== 'page' || artifactName(item.path) !== 'index.html') return item
+    if (item.kind !== 'page' || (item.app !== true && artifactName(item.path) !== 'index.html')) return item
     const folder = `${appFolderOf(comparable(item.path, header.cwd))}/`
     // A relative folder also takes the edits another device logged under its absolute path (see mergeDevicePaths).
     const relative = !/^(?:\/|[A-Za-z]:\/)/u.test(folder)
@@ -930,17 +949,55 @@ function mergeDevicePaths(byPath: Map<string, Artifact>, cwd: string | undefined
 }
 
 /**
+ * The pages a command of the Session wrote that stand for an app it made: the one each Turn's app card opens, and each
+ * one the Session showed in the Files sidebar. A page a Turn only showed, or only edited, is the user's own.
+ * @param turns - the files each Turn of the Session's own recorded.
+ * @param cwdAt - the working directory a path logged at a seq is relative to.
+ * @returns each page once, where its path was first recorded, under its absolute path when one was recorded.
+ */
+function shownPages(
+  turns: ReadonlyArray<readonly ProducedPath[]>, cwdAt: (seq: number) => string | undefined,
+): Array<{ readonly seq: number; readonly path: string }> {
+  const placed = (file: ProducedPath): string => comparable(file.path, cwdAt(file.seq))
+  const recorded = turns.flat()
+  const shown = turns.flatMap((produced) => {
+    const card = previewPage(produced)
+    return [...produced.filter(file => file.opened === true), ...card === undefined ? [] : [card]]
+  })
+  const pages = new Map<string, { readonly seq: number; readonly path: string }>()
+  for (const file of shown) {
+    if (artifactKind(file.path) !== 'page') continue
+    const same = recorded.filter(other => samePath(placed(other), placed(file)))
+    const first = same.find(other => other.opened !== true && other.declared === true)
+    if (first === undefined) continue
+    const absolute = same.map(placed).find(path => /^(?:\/|[A-Za-z]:\/)/u.test(path))
+    const path = absolute ?? normal(first.path)
+    if (!pages.has(path)) pages.set(path, { seq: first.seq, path })
+  }
+  return [...pages.values()]
+}
+
+/**
  * One Session's artifacts without the source page of an app whose build page they also hold: such an app is listed by
- * its build page alone. Applies to artifacts another device recorded as well as to those the Session's log names.
+ * its build page alone. An app listed by a page of another name ({@link Artifact.app}) is listed without its build's
+ * `index.html` and without the `src/index.html` it is built from. Applies to artifacts another device recorded as well
+ * as to those the Session's log names.
  * @param items - artifacts of one Session.
  * @param cwd - that Session's working directory, when known; relative paths are compared among themselves without it.
  * @returns the artifacts in their order, without those source pages.
  */
-export function withoutSourcePages<T extends Pick<Artifact, 'kind' | 'path'>>(items: readonly T[], cwd: string | undefined): T[] {
+export function withoutSourcePages<T extends Pick<Artifact, 'kind' | 'path' | 'app'>>(
+  items: readonly T[], cwd: string | undefined,
+): T[] {
   const pages = new Set(items.filter(item => item.kind === 'page').map(item => comparable(item.path, cwd)))
+  const apps = items.flatMap((item) => {
+    const path = comparable(item.path, cwd)
+    return item.app === true && !isIndexPage(path) ? [`${folderOf(path)}/`] : []
+  })
   return items.filter((item) => {
     if (item.kind !== 'page' || artifactName(item.path) !== 'index.html') return true
     const folder = folderOf(comparable(item.path, cwd))
+    if (apps.some(app => [...BUILD_OUTPUTS, 'src'].some(inner => samePath(folder, `${app}${inner}`)))) return false
     return !BUILD_OUTPUTS.some(output => pages.has(`${folder}/${output}/index.html`))
   })
 }

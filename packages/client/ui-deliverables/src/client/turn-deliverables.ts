@@ -6,14 +6,13 @@
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import {
   appEntries, appliedCalls, basename, declaredOutputs, filmFolder, isFileChange, isRecord, mutationCalls, noticeOutputs, pathValue,
-  resultText, settledMutation, sharedImages, storedCopies, withoutFilmSources,
+  previewPage, resultText, settledMutation, sharedImages, storedCopies, withoutFilmSources,
   type FilmFolder, type LineCounts, type MutationCall, type ProducedPath, type TurnDeliverables,
 } from '@aeven/session-turn-outline/client'
 import type { ProducedImages, TurnTailOwnerProps } from '@aeven/client-ui-chat/client'
 import type { ConversationNodeDefinition } from '@aeven/client-ui-conversation/client'
 import type { ImageAttachmentRef } from '@aeven/attachment'
 import { fileKindOf, type MarkdownFileMentions } from '@aeven/client-ui-primitives'
-import { previewPage } from './preview-page.ts'
 
 export { basename }
 

@@ -1,9 +1,12 @@
 /**
  * Which page an unmarked Turn's app card opens, read from what the Turn did with the page: it showed the page in the
  * Files sidebar, or a build it ran wrote the page. The Turn must also have written code in the page's app folder, so a
- * page it only looked at, fetched, or received with a `git pull` makes no card.
+ * page it only looked at, fetched, or received with a `git pull` makes no card. The chat's app card and the Host's
+ * Created list both read it, so they open the same page.
+ * @module @aeven/session-turn-outline/preview-page
  */
-import type { ProducedPath } from '@aeven/session-turn-outline/client'
+
+import type { ProducedPath } from './produced.ts'
 
 /** A web page. */
 const WEB_PAGE = /\.html?$/i
@@ -14,8 +17,12 @@ const CODE = /\.(?:html?|css|s[ac]ss|less|[cm]?[jt]sx?|vue|svelte|astro|wgsl|gls
 /** The folders, at the end of a folder's path, that a build writes an app's page into. */
 const BUILD_OUTPUT = /(?:^|\/)(?:dist\/client|dist|\.output\/public|build)$/i
 
-/** A path with forward slashes and no leading `./`. */
-const normal = (path: string): string => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
+/**
+ * A path with forward slashes and no leading `./`.
+ * @param path - a path in either separator spelling.
+ * @returns the normal path.
+ */
+export const normal = (path: string): string => path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '')
 
 /** The folder of a normal path, empty at the root. */
 const folderOf = (path: string): string => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
@@ -32,8 +39,11 @@ const isAbsolute = (path: string): boolean => /^(?:\/|~|[A-Za-z]:\/)/.test(path)
 /**
  * Whether two normal paths name one file, where one may be absolute and the other relative to a folder above it: a
  * command's outputs are recorded by their full path, and a file tool's by the path the model wrote.
+ * @param a - one normal path.
+ * @param b - the other normal path.
+ * @returns whether both name one file.
  */
-function samePath(a: string, b: string): boolean {
+export function samePath(a: string, b: string): boolean {
   if (a === b) return true
   if (isAbsolute(a) === isAbsolute(b)) return false
   return isAbsolute(a) ? a.endsWith(`/${b}`) : b.endsWith(`/${a}`)

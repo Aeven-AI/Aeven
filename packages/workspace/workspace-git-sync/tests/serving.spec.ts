@@ -54,7 +54,9 @@ function host(
     serveNow(owner: string): Promise<void>
   }
   for (const owner of owners) {
-    internals.accounts.set(owner, Promise.resolve({ device: 'host', document: { doc: docs.get(owner), close: () => {} } }))
+    internals.accounts.set(owner, Promise.resolve({
+      device: 'host', document: { doc: docs.get(owner), close: () => {} }, folders: { doc: new Y.Doc(), close: () => {} },
+    }))
     docs.get(owner)?.getMap('requests').set(`w-${owner}/laptop`, { peer: `${owner}-laptop`, folder: `f-${owner}`, state: 'requested' })
   }
   const request = (owner: string): unknown => docs.get(owner)?.getMap('requests').get(`w-${owner}/laptop`)

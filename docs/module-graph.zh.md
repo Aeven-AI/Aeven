@@ -818,7 +818,9 @@ flowchart TD
   pkg_motion_sandbox --> pkg_motion
   pkg_motion_sandbox --> pkg_shell
   pkg_session_sync --> pkg_agent
+  pkg_session_sync --> pkg_atomic_write
   pkg_session_sync --> pkg_attachment
+  pkg_session_sync --> pkg_home_paths
   pkg_session_sync --> pkg_identity_user
   pkg_session_sync --> pkg_llm
   pkg_session_sync --> pkg_session
@@ -862,16 +864,6 @@ flowchart TD
   pkg_workflow --> pkg_invariants
   pkg_workflow --> pkg_llm
   pkg_workflow --> pkg_session
-  pkg_workspace_git_sync --> pkg_agent
-  pkg_workspace_git_sync --> pkg_file_sync
-  pkg_workspace_git_sync --> pkg_sandbox
-  pkg_workspace_git_sync --> pkg_session
-  pkg_workspace_git_sync --> pkg_session_handoff
-  pkg_workspace_git_sync --> pkg_shell
-  pkg_workspace_git_sync --> pkg_subprocess
-  pkg_workspace_git_sync --> pkg_sync
-  pkg_workspace_git_sync --> pkg_sync_vault
-  pkg_workspace_git_sync --> pkg_workspace
   pkg_llm_aeven --> pkg_agent
   pkg_llm_aeven --> pkg_attachment
   pkg_llm_aeven --> pkg_credentials
@@ -1086,15 +1078,6 @@ flowchart TD
   pkg_tool_workflow --> pkg_system_prompt
   pkg_tool_workflow --> pkg_tools
   pkg_tool_workflow --> pkg_workflow
-  pkg_workspace_file_sync --> pkg_agent
-  pkg_workspace_file_sync --> pkg_file_sync
-  pkg_workspace_file_sync --> pkg_fs
-  pkg_workspace_file_sync --> pkg_session
-  pkg_workspace_file_sync --> pkg_subprocess
-  pkg_workspace_file_sync --> pkg_sync
-  pkg_workspace_file_sync --> pkg_sync_vault
-  pkg_workspace_file_sync --> pkg_tools
-  pkg_workspace_file_sync --> pkg_workspace
   pkg_plugin_package_inventory_deepseek --> pkg_agent
   pkg_plugin_package_inventory_deepseek --> pkg_agent_presets
   pkg_plugin_package_inventory_deepseek --> pkg_deepseek_llm_api_extensions
@@ -1570,6 +1553,30 @@ flowchart TD
   pkg_workflow_worker_thread --> pkg_subagent
   pkg_workflow_worker_thread --> pkg_tools
   pkg_workflow_worker_thread --> pkg_workflow
+  pkg_workspace_file_sync --> pkg_agent
+  pkg_workspace_file_sync --> pkg_api_workspace_files
+  pkg_workspace_file_sync --> pkg_file_sync
+  pkg_workspace_file_sync --> pkg_fs
+  pkg_workspace_file_sync --> pkg_sandbox
+  pkg_workspace_file_sync --> pkg_session
+  pkg_workspace_file_sync --> pkg_session_persistence
+  pkg_workspace_file_sync --> pkg_subprocess
+  pkg_workspace_file_sync --> pkg_sync
+  pkg_workspace_file_sync --> pkg_sync_vault
+  pkg_workspace_file_sync --> pkg_tools
+  pkg_workspace_file_sync --> pkg_working_directory
+  pkg_workspace_file_sync --> pkg_workspace
+  pkg_workspace_git_sync --> pkg_agent
+  pkg_workspace_git_sync --> pkg_api_workspace_files
+  pkg_workspace_git_sync --> pkg_file_sync
+  pkg_workspace_git_sync --> pkg_sandbox
+  pkg_workspace_git_sync --> pkg_session
+  pkg_workspace_git_sync --> pkg_session_handoff
+  pkg_workspace_git_sync --> pkg_shell
+  pkg_workspace_git_sync --> pkg_subprocess
+  pkg_workspace_git_sync --> pkg_sync
+  pkg_workspace_git_sync --> pkg_sync_vault
+  pkg_workspace_git_sync --> pkg_workspace
   pkg_llm_claude_code --> pkg_agent
   pkg_llm_claude_code --> pkg_attachment
   pkg_llm_claude_code --> pkg_identity_user
@@ -2092,7 +2099,7 @@ flowchart TD
 | [`memory`](../packages/memory/memory) | `memory` | [`agent`](../packages/core/agent), [`session`](../packages/core/session) |
 | [`motion-hyperframes`](../packages/motion/motion-hyperframes) | `motion` | [`motion`](../packages/motion/motion) |
 | [`motion-sandbox`](../packages/motion/motion-sandbox) | `motion` | [`fs`](../packages/fs/fs), [`motion`](../packages/motion/motion), [`shell`](../packages/shell/shell) |
-| [`session-sync`](../packages/session/session-sync) | `session` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-persistence`](../packages/session/session-persistence), [`sync`](../packages/sync/sync), [`system-prompt`](../packages/core/system-prompt), [`workspace`](../packages/workspace/workspace) |
+| [`session-sync`](../packages/session/session-sync) | `session` | [`agent`](../packages/core/agent), [`atomic-write`](../packages/util/atomic-write), [`attachment`](../packages/attachment/attachment), [`home-paths`](../packages/util/home-paths), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-persistence`](../packages/session/session-persistence), [`sync`](../packages/sync/sync), [`system-prompt`](../packages/core/system-prompt), [`workspace`](../packages/workspace/workspace) |
 | [`session-title`](../packages/session/session-title) | `session` | [`agent`](../packages/core/agent), [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection) |
 | [`bash-local`](../packages/shell/bash-local) | `shell` | [`settings`](../packages/settings/settings), [`shell`](../packages/shell/shell), [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout) |
 | [`pwsh-local`](../packages/shell/pwsh-local) | `shell` | [`settings`](../packages/settings/settings), [`shell`](../packages/shell/shell), [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout) |
@@ -2102,7 +2109,6 @@ flowchart TD
 | [`terminal`](../packages/terminal/terminal) | `terminal` | [`agent`](../packages/core/agent), [`brand`](../packages/util/brand) |
 | [`loader-smoke`](../packages/test-support/loader-smoke) | `test-support` | [`agent`](../packages/core/agent), [`http-proxy`](../packages/util/http-proxy), [`llm`](../packages/llm/llm), [`session`](../packages/core/session) |
 | [`workflow`](../packages/workflow/workflow) | `workflow` | [`agent`](../packages/core/agent), [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session) |
-| [`workspace-git-sync`](../packages/workspace/workspace-git-sync) | `workspace` | [`agent`](../packages/core/agent), [`file-sync`](../packages/sync/file-sync), [`sandbox`](../packages/sandbox/sandbox), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`shell`](../packages/shell/shell), [`subprocess`](../packages/subprocess/subprocess), [`sync`](../packages/sync/sync), [`sync-vault`](../packages/sync/sync-vault), [`workspace`](../packages/workspace/workspace) |
 | [`llm-aeven`](../packages/llm/llm-aeven) | `llm` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`credentials`](../packages/credentials/credentials), [`fs`](../packages/fs/fs), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`llm-deepseek`](../packages/llm/llm-deepseek), [`settings`](../packages/settings/settings), [`timeout`](../packages/util/timeout) |
 | [`tools`](../packages/core/tools) | `core` | [`agent`](../packages/core/agent), [`code-runtime`](../packages/code-runtime/code-runtime), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`session`](../packages/core/session), [`system-prompt`](../packages/core/system-prompt), [`user-approval`](../packages/interaction/user-approval) |
 | [`goal-round-driver`](../packages/goal/goal-round-driver) | `goal` | [`agent`](../packages/core/agent), [`goal`](../packages/goal/goal), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session) |
@@ -2144,7 +2150,6 @@ flowchart TD
 | [`tool-terminal`](../packages/terminal/tool-terminal) | `terminal` | [`agent`](../packages/core/agent), [`jobs`](../packages/jobs/jobs), [`llm`](../packages/llm/llm), [`output-retention`](../packages/util/output-retention), [`system-prompt`](../packages/core/system-prompt), [`terminal`](../packages/terminal/terminal), [`tools`](../packages/core/tools) |
 | [`agent-loop-testkit`](../packages/test-support/agent-loop-testkit) | `test-support` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
 | [`tool-workflow`](../packages/workflow/tool-workflow) | `workflow` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools), [`workflow`](../packages/workflow/workflow) |
-| [`workspace-file-sync`](../packages/workspace/workspace-file-sync) | `workspace` | [`agent`](../packages/core/agent), [`file-sync`](../packages/sync/file-sync), [`fs`](../packages/fs/fs), [`session`](../packages/core/session), [`subprocess`](../packages/subprocess/subprocess), [`sync`](../packages/sync/sync), [`sync-vault`](../packages/sync/sync-vault), [`tools`](../packages/core/tools), [`workspace`](../packages/workspace/workspace) |
 | [`plugin-package-inventory-deepseek`](../packages/llm/plugin-package-inventory-deepseek) | `llm` | [`agent`](../packages/core/agent), [`agent-presets`](../packages/preset/agent-presets), [`deepseek-llm-api-extensions`](../packages/llm/deepseek-llm-api-extensions), [`session`](../packages/core/session) |
 | [`agent-loop`](../packages/core/agent-loop) | `core` | [`agent`](../packages/core/agent), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`session-projection`](../packages/session/session-projection), [`settings`](../packages/settings/settings), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory) |
 | [`tool-search`](../packages/core/tool-search) | `core` | [`agent`](../packages/core/agent), [`code-runtime`](../packages/code-runtime/code-runtime), [`llm`](../packages/llm/llm), [`mcp-client`](../packages/mcp/mcp-client), [`scope`](../packages/core/scope), [`session`](../packages/core/session), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools) |
@@ -2210,6 +2215,8 @@ flowchart TD
 | [`agent-team`](../packages/team/agent-team) | `team` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`subagent`](../packages/subagent/subagent) |
 | [`tool-ralph`](../packages/workflow/tool-ralph) | `workflow` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`subagent`](../packages/subagent/subagent), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools), [`workflow`](../packages/workflow/workflow) |
 | [`workflow-worker-thread`](../packages/workflow/workflow-worker-thread) | `workflow` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`subagent`](../packages/subagent/subagent), [`tools`](../packages/core/tools), [`workflow`](../packages/workflow/workflow) |
+| [`workspace-file-sync`](../packages/workspace/workspace-file-sync) | `workspace` | [`agent`](../packages/core/agent), [`api-workspace-files`](../packages/api/workspace-files), [`file-sync`](../packages/sync/file-sync), [`fs`](../packages/fs/fs), [`sandbox`](../packages/sandbox/sandbox), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`subprocess`](../packages/subprocess/subprocess), [`sync`](../packages/sync/sync), [`sync-vault`](../packages/sync/sync-vault), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory), [`workspace`](../packages/workspace/workspace) |
+| [`workspace-git-sync`](../packages/workspace/workspace-git-sync) | `workspace` | [`agent`](../packages/core/agent), [`api-workspace-files`](../packages/api/workspace-files), [`file-sync`](../packages/sync/file-sync), [`sandbox`](../packages/sandbox/sandbox), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`shell`](../packages/shell/shell), [`subprocess`](../packages/subprocess/subprocess), [`sync`](../packages/sync/sync), [`sync-vault`](../packages/sync/sync-vault), [`workspace`](../packages/workspace/workspace) |
 | [`llm-claude-code`](../packages/llm/llm-claude-code) | `llm` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`session`](../packages/core/session), [`subagent-claude-code`](../packages/subagent/subagent-claude-code), [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`working-directory`](../packages/session/working-directory) |
 | [`token-meter`](../packages/llm/token-meter) | `llm` | [`compaction`](../packages/compaction/compaction), [`llm`](../packages/llm/llm), [`llm-cache-warm`](../packages/llm/llm-cache-warm), [`llm-retry`](../packages/llm/llm-retry), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection) |
 | [`automations`](../packages/core/automations) | `core` | [`agent`](../packages/core/agent), [`agent-default-model`](../packages/core/agent-default-model), [`agent-presets`](../packages/preset/agent-presets), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`mail`](../packages/mail/mail), [`permission-presets`](../packages/interaction/permission-presets), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain), [`sync`](../packages/sync/sync), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`workspace`](../packages/workspace/workspace) |

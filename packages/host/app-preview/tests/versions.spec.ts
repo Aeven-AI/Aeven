@@ -2,9 +2,9 @@
  * The version store keeps a folder's files only when they differ from its newest version, reads a file again only
  * when its token changed, and drops the oldest versions with the contents no kept version lists.
  */
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AppVersions, type AppVersionFile } from '../src/versions.ts'
 
@@ -29,6 +29,67 @@ function folder(texts: Record<string, string>, reads: string[] = []): AppVersion
   }))
 }
 
+/** Every file under a folder, by its place in it. */
+async function filesIn(root: string): Promise<Map<string, string>> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true })
+  return new Map(await Promise.all(entries.filter(entry => entry.isFile()).map(async (entry) => {
+    const path = join(entry.parentPath, entry.name)
+    return [relative(root, path), await readFile(path, 'utf8')] as const
+  })))
+}
+
+/** Bring two devices' folders together as file sync does, answering the files both hold with other content. */
+async function exchange(left: string, right: string): Promise<string[]> {
+  const [ours, theirs] = [await filesIn(left), await filesIn(right)]
+  const conflicts = [...ours].filter(([place, text]) => theirs.has(place) && theirs.get(place) !== text).map(([place]) => place)
+  await cp(left, right, { recursive: true, force: false })
+  await cp(right, left, { recursive: true, force: false })
+  return conflicts
+}
+
+describe('AppVersions on two devices', () => {
+  it('never writes one file differently on two devices, and lists the versions of both', async () => {
+    const desktop = await store()
+    const cloud = await store()
+    // The devices walk one folder in different orders, and each keeps a version of its own before they meet.
+    await desktop.versions.keep('site', folder({ 'a.js': 'a', 'index.html': 'one' }), 'agent', 1_000)
+    await cloud.versions.keep('site', folder({ 'index.html': 'one', 'a.js': 'a' }), 'agent', 1_500)
+    await desktop.versions.keep('site', folder({ 'index.html': 'desktop' }), 'agent', 2_000)
+    await cloud.versions.keep('site', folder({ 'index.html': 'cloud' }), 'editor', 3_000)
+    expect(await exchange(desktop.root, cloud.root)).toEqual([])
+
+    const listed = await desktop.versions.list('site')
+    expect(listed.map(entry => [entry.by, entry.at])).toEqual([['editor', 3_000], ['agent', 2_000], ['agent', 1_500]])
+    expect(await cloud.versions.list('site')).toEqual(listed)
+    const files = await desktop.versions.files('site', listed[0]!.version)
+    expect(new TextDecoder().decode(await desktop.versions.content('site', files!['index.html']!))).toBe('cloud')
+  })
+
+  it('lists the versions an earlier build kept in one index, and those of a conflict copy of it', async () => {
+    const { versions, root } = await store()
+    await versions.keep('site', folder({ 'index.html': 'one' }), 'agent', 1_000)
+    await versions.keep('site', folder({ 'index.html': 'two' }), 'agent', 2_000)
+    const [newer, older] = await versions.list('site')
+    const [site] = await readdir(root)
+    await rm(join(root, site!, 'kept'), { recursive: true })
+    const dropped = { version: 'f'.repeat(64), at: 500, by: 'agent' }
+    await writeFile(join(root, site!, 'index.json'), JSON.stringify({ entries: [newer, dropped] }))
+    await writeFile(join(root, site!, 'index.sync-conflict-20261219-174336-FTE3XRS.json'), JSON.stringify({ entries: [older] }))
+    expect(await versions.list('site')).toEqual([newer, older])
+  })
+
+  it('leaves a content whose version has yet to arrive from the other device', async () => {
+    const { versions, root } = await store(1)
+    await versions.keep('site', folder({ 'index.html': 'one' }), 'agent', 1_000)
+    const [site] = await readdir(root)
+    const arriving = join(root, site!, 'files', 'e'.repeat(64))
+    await writeFile(arriving, 'arriving')
+    await versions.keep('site', folder({ 'index.html': 'two' }), 'agent', 2_000)
+    expect(await readFile(arriving, 'utf8')).toBe('arriving')
+    expect(await readdir(join(root, site!, 'files'))).toHaveLength(2)
+  })
+})
+
 describe('AppVersions', () => {
   it('keeps a folder only when it differs from the newest version, and reads it back', async () => {
     const { versions } = await store()
@@ -41,7 +102,6 @@ describe('AppVersions', () => {
     const files = await versions.files('site', entries[1]!.version)
     expect(Object.keys(files ?? {}).sort()).toEqual(['a.js', 'index.html'])
     expect(new TextDecoder().decode(await versions.content('site', files!['index.html']!))).toBe('one')
-    expect(await versions.current('site', folder({ 'index.html': 'two' }))).toBe(entries[0]!.version)
   })
 
   it('reads again only the files whose token changed', async () => {

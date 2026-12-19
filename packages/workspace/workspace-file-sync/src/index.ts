@@ -13,9 +13,13 @@ import { isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import type {} from '@aeven/agent'
+import type {} from '@aeven/api-workspace-files'
 import type {} from '@aeven/file-sync'
 import type {} from '@aeven/fs'
+import type { SessionId } from '@aeven/session'
+import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/tools'
+import { sessionDirectory } from '@aeven/working-directory'
 import { avnHomePath } from '@aeven/home-paths'
 import type {} from '@aeven/sync'
 import type {} from '@aeven/workspace'
@@ -41,8 +45,20 @@ export interface Config {
   completeDirectory: string
   /** Longest a read waits for a file that is still arriving from another device. */
   readWaitMs: number
+  /**
+   * Longest a read waits for the newer version of a file that is here, and a command that reads the whole tree for the
+   * changes of a folder whose first download finished before.
+   */
+  staleWaitMs: number
   /** Interval between checks for a file a read waits for. */
   readPollMs: number
+  /**
+   * Longest the first tool call of a turn, or a publish of a conversation's app, waits for the files the conversation's
+   * last turn on another device left.
+   */
+  turnWaitMs: number
+  /** Most conversations whose last turn's files an account or a shared project lists. */
+  turnsKept: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
   scanDelayMs: number
   /** Longest a command that reads the whole tree waits for a workspace's first download to finish. */
@@ -57,16 +73,24 @@ export interface Config {
   conflictTextMaxBytes: number
   /** Most conflicting files whose two versions are read at once for the compare view. */
   conflictReadConcurrency: number
+  /** Grace a stopped command that resolves a conflict gets before it is killed. */
+  stopGraceMs: number
   /**
    * For a Host serving many accounts, the absolute directory holding each account's managed folder: every folder
    * workspace of the account then lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` unasked, and
-   * conflicts show no file text and are resolved on another device. Omitted, workspaces land under `root`.
+   * conflicts show no file text and are resolved by a command in the account's jail, which needs the `sandbox` and
+   * `subprocess` capabilities. Omitted, workspaces land under `root`.
    */
   managedRoot?: string
 }
 
-/** Tools that read the whole tree, which wait for a workspace's first download instead of seeing part of it. */
-const TREE_TOOLS = new Set(['bash', 'grep', 'glob'])
+/** Tools that read the whole tree, which wait for the files still arriving instead of seeing part of them. */
+const TREE_TOOLS = new Set(['bash', 'pwsh', 'grep', 'glob'])
+
+/** Tools that change no file of the workspace, so a turn that calls only these leaves nothing to wait for. */
+const READING_TOOLS = new Set([
+  'read', 'read_image', 'grep', 'glob', 'web_search', 'web_fetch', 'ask_user_question', 'todo_write', 'tool_search', 'skill', 'get_goal',
+])
 
 /** What the model learns when such a tool ran before the workspace's files had all arrived. */
 const ARRIVING_NOTE = 'Some files of this workspace are still arriving from another device, so this result may be incomplete.'
@@ -78,7 +102,10 @@ export const Config: Schema<Config> = Schema.object({
   maxFreeDiskBytes: Schema.natural().default(10 * 1024 ** 3),
   completeDirectory: Schema.string().default(avnHomePath('workspace-file-sync', 'complete')),
   readWaitMs: Schema.natural().min(100).default(30_000),
+  staleWaitMs: Schema.natural().default(5_000),
   readPollMs: Schema.natural().min(10).default(100),
+  turnWaitMs: Schema.natural().default(15_000),
+  turnsKept: Schema.natural().min(1).default(200),
   scanDelayMs: Schema.natural().default(100),
   gateWaitMs: Schema.natural().default(60_000),
   batteryDeferBytes: Schema.natural().default(100 * 1024 ** 2),
@@ -86,6 +113,7 @@ export const Config: Schema<Config> = Schema.object({
   conflictScanMs: Schema.natural().default(30_000),
   conflictTextMaxBytes: Schema.natural().min(1).default(256 * 1024),
   conflictReadConcurrency: Schema.natural().min(1).default(8),
+  stopGraceMs: Schema.natural().min(100).default(5_000),
   managedRoot: Schema.string(),
 })
 
@@ -118,14 +146,61 @@ export function apply(ctx: Context, config: Config): void {
     const fs = ctx.get('fs')
     if (fs !== undefined) await files.beforeRead(fs.processPath(target), signal)
   })
-  // Calls that ran while the first download was still incomplete; their results carry a note.
+  // The conversations whose running turn already waited for the files the last turn on another device left.
+  const waited = new Set<string>()
+  // Calls that ran while files were still arriving; their results carry a note.
   const partial = new Set<string>()
   ctx.on('tools/execute', async (exec, next) => {
-    const sessionId = exec.agent?.session.id
-    const folder = TREE_TOOLS.has(exec.name) && sessionId !== undefined ? files.arriving(sessionId) : undefined
-    if (folder !== undefined && !await files.untilArrived(folder, exec.signal)) partial.add(exec.callId)
+    const session = exec.agent?.session
+    if (session === undefined) return next()
+    const directory = sessionDirectory(ctx, session)
+    let whole = true
+    if (!waited.has(session.id)) {
+      waited.add(session.id)
+      whole = await files.turns.missing(session.id, exec.signal) === undefined
+    }
+    if (TREE_TOOLS.has(exec.name)) {
+      const folder = files.arriving(session.id)
+      const current = folder === undefined
+        ? await files.untilCurrent(directory, exec.signal)
+        : await files.untilArrived(folder, exec.signal)
+      whole &&= current
+    }
+    if (!whole) partial.add(exec.callId)
+    if (!READING_TOOLS.has(exec.name) && directory !== undefined) files.turns.began(session.id, directory)
     return next()
   })
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'running') return
+    waited.delete(agent.session.id)
+    files.turns.ended(agent.session.id).catch(warn)
+  })
+  // The reader's own changes in the Files pane reach the other devices as a turn's do, gathered as one.
+  const edited = new Map<SessionId, NodeJS.Timeout | undefined>()
+  ctx.on('workspace-files/changed', (sessionId) => {
+    if (edited.has(sessionId)) return
+    edited.set(sessionId, undefined)
+    void (async () => {
+      const fs = ctx.get('fs')
+      const root = await ctx.get('workspaceFiles')?.locateFile(sessionId, '.', AbortSignal.timeout(config.turnWaitMs), false)
+      if (fs === undefined || root === undefined) {
+        edited.delete(sessionId)
+        return
+      }
+      files.turns.began(sessionId, fs.processPath(root.target))
+      edited.set(sessionId, setTimeout(() => {
+        edited.delete(sessionId)
+        // A turn running here lists its own files, with these among them, when it ends.
+        if (ctx.get('agents')?.get(sessionId)?.status !== 'running') files.turns.ended(sessionId).catch(warn)
+      }, config.scanDelayMs))
+    })().catch((error: unknown) => {
+      edited.delete(sessionId)
+      warn(error)
+    })
+  })
+  ctx.effect(() => () => { for (const timer of edited.values()) clearTimeout(timer) }, 'workspace-file-sync: edits in the Files pane')
+  ctx.on('workspace/session-files-missing', (sessionId, signal) => files.missingFrom(sessionId, signal))
+  ctx.on('session-persistence/erased', (header) => { files.turns.erased(header.id) })
   ctx.on('tools/post-execute', async (exec, result, next) => {
     if (!partial.delete(exec.callId)) return next()
     return { kind: 'accept', content: [...result.content, { type: 'text', text: ARRIVING_NOTE }] }

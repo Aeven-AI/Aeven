@@ -17,6 +17,7 @@ import type {} from '@aeven/agent'
 import type {} from '@aeven/file-sync'
 import type {} from '@aeven/sandbox'
 import type { SessionId } from '@aeven/session'
+import type {} from '@aeven/api-workspace-files'
 import type {} from '@aeven/session-handoff'
 import { avnHomePath } from '@aeven/home-paths'
 import { onBatteryPower } from '@aeven/workspace'
@@ -54,6 +55,8 @@ export interface Config {
   gitInstallTimeoutMs: number
   /** Longest an ordinary Git command runs. */
   commandTimeoutMs: number
+  /** Longest a Git command is tried again while another program, such as an editor, holds a work tree's index lock. */
+  lockWaitMs: number
   /** Longest a clone, LFS fetch, or bundle runs. */
   transferTimeoutMs: number
   /** Grace a stopped Git command gets before it is killed. */
@@ -144,6 +147,7 @@ export const Config: Schema<Config> = Schema.object({
   gitInstallPollMs: Schema.natural().min(100).default(5_000),
   gitInstallTimeoutMs: Schema.natural().min(1_000).default(1_800_000),
   commandTimeoutMs: Schema.natural().min(1_000).default(60_000),
+  lockWaitMs: Schema.natural().default(5_000),
   transferTimeoutMs: Schema.natural().min(1_000).default(3_600_000),
   stopGraceMs: Schema.natural().min(100).default(5_000),
   outputMaxBytes: Schema.natural().min(1_024).default(4 * 1024 ** 2),
@@ -168,7 +172,7 @@ export const Config: Schema<Config> = Schema.object({
   checkpointMaxBytes: Schema.natural().min(1).default(100 * 1024 ** 2),
   checkpointFileConcurrency: Schema.natural().min(1).default(16),
   checkpointSkip: Schema.array(Schema.string()).default([]),
-  checkpointDebounceMs: Schema.natural().default(30_000),
+  checkpointDebounceMs: Schema.natural().default(1_000),
   handoffWaitMs: Schema.natural().min(1_000).default(60_000),
   handoffStallMs: Schema.natural().min(1_000).default(10_000),
   checkpointStateFile: Schema.string().default(avnHomePath('workspace-git-sync', 'applied.json')),
@@ -191,6 +195,7 @@ export function apply(ctx: Context, config: Config): void {
     installPollMs: config.gitInstallPollMs,
     installTimeoutMs: config.gitInstallTimeoutMs,
     commandTimeoutMs: config.commandTimeoutMs,
+    lockWaitMs: config.lockWaitMs,
     transferTimeoutMs: config.transferTimeoutMs,
     graceMs: config.stopGraceMs,
     outputMaxBytes: config.outputMaxBytes,
@@ -217,15 +222,20 @@ export function apply(ctx: Context, config: Config): void {
   const cleared = rm(config.transferRoot, { recursive: true, force: true }).catch(warn)
   ctx.on('sync/status', (owner) => { void cleared.then(() => repositories.attach(owner)).catch(warn) })
   ctx.on('sync/project-status', (scope) => { void cleared.then(() => repositories.attachProject(scope)).catch(warn) })
+  ctx.on('sync/project-reset', (scope) => { repositories.resetProject(scope).catch(warn) })
+  ctx.on('sync/project-left', async (scope) => { await repositories.resetProject(scope).catch(warn) })
   ctx.on('sync/reset', (owner) => { repositories.reset(owner).catch(warn) })
   ctx.on('workspace/changed', () => { repositories.reconcileAll() })
   ctx.on('workspace/sharing', () => { repositories.reconcileAll() })
   ctx.on('workspace/files-paused', () => { repositories.reconcileAll() })
   ctx.on('workspace/files-requested', (workspace) => { repositories.requested(workspace) })
-  // Work continues on whichever device runs the session: the device that loses it checkpoints its work, a turn's end
-  // checkpoints it shortly after, and the first step of each turn applies newer work from another device.
+  // Work continues on whichever device runs the session: the device that loses it checkpoints its work, an agent that
+  // goes idle checkpoints it shortly after, and the first step of each turn applies work from the other devices. A
+  // stopped or failed turn goes idle without reaching its stop boundary, and a steered one runs on after it.
   ctx.on('session-handoff/released', async (owner, sessionId) => { await repositories.released(owner, sessionId) })
-  ctx.on('agent/turn-stopping', ({ agent }) => { repositories.turnEnded(agent.session.id) })
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'idle') repositories.turnEnded(agent.session.id)
+  })
   const prepared = new Map<SessionId, number>()
   ctx.on('agent/pre-step', async ({ agent, turn, signal }, next) => {
     if (prepared.get(agent.session.id) !== turn) {
@@ -234,7 +244,13 @@ export function apply(ctx: Context, config: Config): void {
     }
     return next()
   })
-  ctx.on('agent/disposed', ({ agent }) => { prepared.delete(agent.session.id) })
+  ctx.on('workspace-files/changed', (sessionId) => { repositories.edited(sessionId) })
+  ctx.on('workspace/session-files-missing', (sessionId, signal) => repositories.missingFrom(sessionId, signal))
+  ctx.on('file-sync/folder', (folder) => { repositories.folderChanged(folder) })
+  ctx.on('agent/disposed', ({ agent }) => {
+    prepared.delete(agent.session.id)
+    repositories.turnEnded(agent.session.id)
+  })
   // A reader of a session's files, such as the explorer of a client following it, brings its repository as a turn does.
   ctx.on('workspace/session-files-wanted', async (sessionId, signal) => {
     await repositories.wantedForReading(sessionId, signal).catch(warn)

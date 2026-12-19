@@ -416,7 +416,7 @@ describe('a vault on two devices', () => {
     expect(a.vault.status().error).toBeUndefined()
   })
 
-  it('stops exchanging frames once the device turns sync off, and refuses document work', async () => {
+  it('stops exchanging frames once the device turns sync off, and opens no document before it holds the key', async () => {
     const owner = `vault-owner-${String(++accounts)}`
     const a = device(owner)
     expect(a.vault.status().state).toBe('starting')

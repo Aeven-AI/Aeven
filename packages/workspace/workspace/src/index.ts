@@ -40,6 +40,7 @@ export type {
   SessionFilingRequest,
   SessionPlacement,
   Workspace,
+  SessionFilesHolder,
   WorkspaceConflict,
   WorkspaceConflictChoice,
   WorkspaceConflictSource,
@@ -66,7 +67,7 @@ export {
 export { WorkspaceFileStatusReport } from './file-status.ts'
 export {
   PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
-  SHARED_WORKSPACES_MAP,
+  SHARED_WORKSPACES_MAP, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP,
 } from './shared-projects.ts'
 export type { ProjectPeer, SharedProjectRole, SharedWorkspace } from './shared-projects.ts'
 export { byRecentUse, onBatteryPower } from './power.ts'
@@ -351,7 +352,7 @@ export class WorkspaceRegistry extends Service {
     })
     ctx.effect(() => () => this.synced.dispose(), 'workspace.sync')
     ctx.effect(() => {
-      const timer = setInterval(() => { this.sweepTrash() }, this.config.trashSweepMs ?? DEFAULT_TRASH_SWEEP_MS)
+      const timer = setInterval(() => { void this.sweepTrash() }, this.config.trashSweepMs ?? DEFAULT_TRASH_SWEEP_MS)
       return () => { clearInterval(timer) }
     }, 'workspace.trashSweep')
   }
@@ -398,7 +399,7 @@ export class WorkspaceRegistry extends Service {
     await this.reconcileMembership()
     this.reportFilteredCandidates()
     // Items whose days ran out while the Host was stopped go once the registry is active.
-    queueMicrotask(() => { this.sweepTrash() })
+    queueMicrotask(() => { void this.sweepTrash() })
     // A workspace kept here without a folder gets one once the registry is active.
     queueMicrotask(() => { void this.giveFolders() })
   }
@@ -1043,10 +1044,12 @@ export class WorkspaceRegistry extends Service {
   restoreSession(sessionId: SessionId): Promise<void> {
     return this.enqueueOperation(async () => {
       const state = this.requireState()
-      if (state.trashedSessions[sessionId] === undefined) return
+      const trashedAt = state.trashedSessions[sessionId]
+      if (trashedAt === undefined) return
       const { [sessionId]: _restored, ...trashedSessions } = state.trashedSessions
       await this.setState({ ...state, trashedSessions })
-      this.markTrashedSessions([sessionId], false, Date.now())
+      // After the move even when the device that made it has a clock ahead of this one's.
+      this.markTrashedSessions([sessionId], false, Math.max(Date.now(), trashedAt + 1))
     })
   }
 
@@ -1076,8 +1079,9 @@ export class WorkspaceRegistry extends Service {
     return this.enqueueOperation(async () => {
       const entity = this.entities.get(id)
       if (entity === undefined || entity.trashedAt === undefined) return
+      const trashedAt = Date.parse(entity.trashedAt)
       await entity.setTrashed(undefined)
-      this.markTrashedWorkspace(entity, false, Date.now())
+      this.markTrashedWorkspace(entity, false, Math.max(Date.now(), trashedAt + 1))
     })
   }
 
@@ -1161,19 +1165,57 @@ export class WorkspaceRegistry extends Service {
 
   /**
    * Delete what stayed in the Trash for the configured number of days: workspaces through {@link delete}, sessions
-   * by announcing them on `workspace/trash-expired` to the Consumer that erases sessions.
+   * by announcing them on `workspace/trash-expired` to the Consumer that erases sessions. An account's items wait until
+   * this device holds what its other devices did, since one of them may have restored an item meanwhile.
    */
-  private sweepTrash(): void {
+  private async sweepTrash(): Promise<void> {
     if (this.state === undefined) return
     const cutoff = Date.now() - (this.config.trashDays ?? DEFAULT_TRASH_DAYS) * DAY_MS
-    const expired = Object.entries(this.requireState().trashedSessions)
-      .filter(([, at]) => at <= cutoff).map(([id]) => id as SessionId)
+    const due = (at: number): boolean => at <= cutoff
+    const settled = new Map<string, Promise<boolean>>()
+    const current = async (owner: string | undefined): Promise<boolean> => {
+      if (owner === undefined) return true
+      const settling = settled.get(owner) ?? this.settledTrash(owner)
+      settled.set(owner, settling)
+      return await settling
+    }
+    const ownerOf = (id: string): string | undefined => this.headers.get(id as SessionId)?.owner
+    for (const [id, at] of Object.entries(this.requireState().trashedSessions)) if (due(at)) await current(ownerOf(id))
+    for (const workspace of this.list()) {
+      if (workspace.trashedAt !== undefined && due(Date.parse(workspace.trashedAt))) await current(workspace.owner)
+    }
+    // Read again: settling may have taken items out of the Trash.
+    const expired: SessionId[] = []
+    for (const [id, at] of Object.entries(this.requireState().trashedSessions)) {
+      if (due(at) && await current(ownerOf(id))) expired.push(id as SessionId)
+    }
     if (expired.length > 0) this.ctx.emit('workspace/trash-expired', expired)
     for (const workspace of this.list()) {
-      if (workspace.trashedAt === undefined || Date.parse(workspace.trashedAt) > cutoff) continue
+      if (workspace.trashedAt === undefined || !due(Date.parse(workspace.trashedAt)) || !await current(workspace.owner)) continue
       void this.delete(workspace.id).catch((error: unknown) => {
         this.ctx.logger('workspace').warn(`workspace: deleting workspace ${workspace.id} from the Trash failed: ${String(error)}`)
       })
+    }
+  }
+
+  /**
+   * Make this device's Trash follow the account's marks now, when it holds all of them.
+   * @param owner - the account.
+   * @returns whether the Trash is current: always without account sync, and otherwise only while this device is
+   * connected and has caught up.
+   */
+  private async settledTrash(owner: string): Promise<boolean> {
+    const status = this.ctx.get('sync')?.status(owner)
+    if (status === undefined) return true
+    if (status.state !== 'online' || status.catchingUp === true) return false
+    try {
+      const marks = await this.synced.trashMarks(owner)
+      if (marks === undefined) return false
+      await this.applyTrash(owner, marks)
+      return true
+    } catch (error) {
+      this.ctx.logger('workspace').warn(`workspace: reading the account's Trash marks failed: ${String(error)}`)
+      return false
     }
   }
 

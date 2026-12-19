@@ -6,6 +6,7 @@
  */
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -106,7 +107,7 @@ async function harness(options: {
     url.searchParams.set('path', path)
     return (routes.get('/api/workspace-file') as (request: Request) => Promise<Response>)(new Request(url, { headers }))
   }
-  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, wanted, folder, workspace, fileRoute }
+  return { ctx, files: ctx.get('workspaceFiles') as WorkspaceFiles, wanted, folder, workspace, fileRoute }
 }
 
 const signal = new AbortController().signal
@@ -142,6 +143,20 @@ describe('workspace file reads of paths another device recorded', () => {
     const { files, wanted } = await harness({ arriving: (workspace) => { writeFileSync(join(workspace, 'late.md'), 'arrived\n') } })
     expect((await files.read(SessionId('s1'), `${DEVICE_ROOT}/late.md`, signal)).text).toBe('arrived')
     expect(wanted).toEqual(['s1'])
+  })
+
+  it('waits for the app another device just made in the Aeven folder, whose conversation arrived first', async () => {
+    const { ctx, files, folder, fileRoute } = await harness()
+    ctx.on('workspace/session-files-missing', async (sessionId) => {
+      expect(sessionId).toBe('s1')
+      mkdirSync(join(folder, 'salmon-run'), { recursive: true })
+      await writeFile(join(folder, 'salmon-run', 'salmon-run.html'), '<h1>Salmon Run</h1>\n')
+      return undefined
+    })
+    const path = `${DEVICE_FOLDER}/salmon-run/salmon-run.html`
+    expect((await files.read(SessionId('s1'), path, signal)).text).toBe('<h1>Salmon Run</h1>')
+    rmSync(join(folder, 'salmon-run'), { recursive: true })
+    expect((await fileRoute(path)).status).toBe(200)
   })
 
   it('reports a file that is on no copy here as missing after asking for the workspace', async () => {

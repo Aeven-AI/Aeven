@@ -76,4 +76,79 @@ describe('AccountRecords', () => {
     await vi.waitFor(() => { expect(a.local.get('one')).toBe('new') })
     expect(b.local.get('one')).toBe('new')
   })
+
+  it('keeps the later of two writes devices made while apart, whichever the document kept', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      for (let round = 0; round < 8; round += 1) {
+        const network = new MemorySyncNetwork()
+        const devices = [network.device(), network.device()] as const
+        const [a, b] = devices.map(device => host(device)) as [ReturnType<typeof host>, ReturnType<typeof host>]
+        await a.records.attach(OWNER)
+        await b.records.attach(OWNER)
+        a.write('one', 'first')
+        await vi.waitFor(() => { expect(b.local.get('one')).toBe('first') })
+        for (const device of devices) device.setState('offline')
+        vi.setSystemTime(Date.now() + 60_000)
+        a.write('one', 'earlier')
+        await a.records.attach(OWNER)
+        vi.setSystemTime(Date.now() + 60_000)
+        b.write('one', 'later')
+        await b.records.attach(OWNER)
+        for (const device of devices) device.setState('online')
+        await vi.waitFor(() => { expect([a.local.get('one'), b.local.get('one')]).toEqual(['later', 'later']) })
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('counts a write made after seeing another as the later one, though the other device\'s clock is ahead', async () => {
+    const network = new MemorySyncNetwork()
+    const a = host(network.device())
+    const b = host(network.device())
+    await a.records.attach(OWNER)
+    await b.records.attach(OWNER)
+    const now = vi.spyOn(Date, 'now').mockReturnValue(10_000_000_000_000)
+    try {
+      a.write('one', 'ahead')
+      await vi.waitFor(() => { expect(b.local.get('one')).toBe('ahead') })
+    } finally {
+      now.mockRestore()
+    }
+    b.write('one', 'after')
+    await vi.waitFor(() => { expect(a.local.get('one')).toBe('after') })
+    expect(b.local.get('one')).toBe('after')
+  })
+
+  it('publishes a write and a removal made while the document could not open, after a restart too', async () => {
+    const network = new MemorySyncNetwork()
+    const a = host(network.device(), { one: 'old', two: '2' })
+    await a.records.attach(OWNER)
+    const device = network.device('starting')
+    const before = host(device, { one: 'old', two: '2' })
+    before.write('one', 'new')
+    before.write('two', undefined)
+    const after = host(device, { one: 'new' })
+    device.state = 'online'
+    after.serve()
+    await vi.waitFor(() => { expect(Object.fromEntries(a.local)).toEqual({ one: 'new' }) })
+    expect(Object.fromEntries(after.local)).toEqual({ one: 'new' })
+  })
+
+  it('holds a write made while the user has sync off and sends it once sync is on', async () => {
+    const network = new MemorySyncNetwork()
+    const a = host(network.device(), { one: 'old' })
+    await a.records.attach(OWNER)
+    const device = network.device()
+    const b = host(device)
+    await b.records.attach(OWNER)
+    device.keyHeld = true
+    device.setState('disabled')
+    b.write('one', 'while off')
+    await b.records.attach(OWNER)
+    expect(a.local.get('one')).toBe('old')
+    device.setState('online')
+    await vi.waitFor(() => { expect(a.local.get('one')).toBe('while off') })
+  })
 })

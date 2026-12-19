@@ -1,5 +1,5 @@
 /**
- * Writing a checkpoint reads no part of tracked changes too large to travel, and recording applied checkpoints writes
+ * Writing a checkpoint reads no part of tracked changes too large to travel, and recording the work a copy holds writes
  * the state file once per burst, through a file renamed into place.
  */
 import { readFileSync } from 'node:fs'
@@ -48,15 +48,15 @@ it('reads none of tracked changes larger than the checkpoint may carry', async (
   expect(io.reads.filter(path => path.endsWith('changes.diff'))).toEqual([])
 })
 
-it('writes the applied state once for a burst of records, and keeps every record', async () => {
+it('writes the state file once for a burst of records, and keeps every record', async () => {
   const made = account()
   accounts.push(made)
   const desktop = made.device('desktop')
   const internals = desktop.state as unknown as {
-    recordApplied(unit: string, entry: { id: string; at: number; path: string }): Promise<void>
+    record(unit: string, path: string, seen: Record<string, number>): Promise<void>
   }
   const units = ['a', 'b', 'c', 'd', 'e']
-  await Promise.all(units.map((unit, at) => internals.recordApplied(unit, { id: unit, at, path: `/work/${unit}` })))
+  await Promise.all(units.map((unit, at) => internals.record(unit, `/work/${unit}`, { laptop: at + 1 })))
   const stateFile = join(desktop.home, 'applied.json')
   expect(io.writes.filter(path => path.startsWith(stateFile)).length).toBeLessThanOrEqual(2)
   expect(Object.keys(JSON.parse(readFileSync(stateFile, 'utf8')) as object).sort()).toEqual(units)

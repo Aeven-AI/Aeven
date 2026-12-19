@@ -1,0 +1,50 @@
+# Agent Note: Work done while devices are apart is kept
+
+Status: implemented
+
+English | [中文](2026-12-19-work-done-while-devices-are-apart-is-kept.zh.md)
+
+## Problem
+
+[Account stores state how they synchronize](../architecture/2026-12-19-account-data-states-how-it-synchronizes.md), but that gate does not cover what happens when two devices change something while they cannot hear each other, when the user has sync off, or when a device works on a copy without its packages. A review of those cases found losses in every transport:
+
+- Yjs keeps one of two concurrent map entries by writer id, not by time, so an older change could win. A document did not open while sync was off, so changes made then were lost.
+- The Trash of a device that had been off erased items another device had restored.
+- Uncommitted work of two devices in one repository went to a stash, where nobody looked for it.
+- A folder-synced project that gained a `.git` folder was taken by Git sync too, and the two undid each other.
+- An app made on one device could not be built on another, published an earlier build, or counted as changed at once.
+- A chat moved from a device that was behind lost the turns of the others; prompts waiting for the old chat, a rename on a rejected history, and an erasure made with sync off were dropped.
+- Created chose an app's page by a rule of its own and opened a build copy that has no published site.
+- A chat reached another device seconds before the files its last turn changed. A turn there edited the older file, a publish put the version before the change online, and opening the app said it was not available.
+- In a Git project, a second change reached the other devices' transport seconds after its announcement, when a turn there had given up waiting and ran on the older files. A device that only showed the project kept the older files until a turn ran there.
+- Each handover in a Git project left an entry in the user's `git stash`, and an editor holding the index lock stopped one halfway, with the work tree set back.
+- With sync off, a message could not be sent at all: the chat's event stream refused what its documents accepted.
+- A page whose request for its site failed once showed without its Publish button, and a pane opened while the app restarted kept its error, until the window was left and entered again.
+
+## Decision
+
+Each change carries the time it was made, later than the one it replaces, and the device whose later change lost writes it again (`laterThan`, `keepLaterWrites`). A document opens whenever this device holds the account key, and a change it cannot take yet is remembered across restarts.
+
+An operation that destroys a copy, such as emptying the Trash or moving a chat, first requires this device to have caught up with the account. When it cannot, the Trash waits and the move is refused.
+
+One transport owns a folder. File sync keeps the folder it has even after `git init`. Git sync combines the uncommitted work of two devices; where both changed the same lines, the later version of the file stays and the earlier one is kept in a Git stash.
+
+The device that can do the work does it: a Host with an older build asks the desktop holding the folder to publish, and a desktop installs the packages of an app it received.
+
+Created and the chat call one function, `previewPage`, to name an app's page.
+
+The device that ran a turn states the versions of the files it left in `file-sync/turns`, and another device waits for those versions before its first tool call in the chat, before a publish, and before it answers that a file is missing (`workspace/session-files-missing`). Waiting for exact versions, not for an idle folder, keeps the wait to the time the files take.
+
+In a Git project the same wait covers the work-state checkpoint. The device writes it a second after the turn, has the transport read it before announcing it, and the other devices bring it in as it arrives. Changes the checkpoint already holds are replaced and kept once under `refs/aeven/replaced`, and a command that another program's index lock refuses is tried again.
+
+What a chat writes waits in the outbox while sync is off, as its documents do. The Files pane asks again for a site whose request failed, loads once the app answers, and says in plain words when the app cannot be reached.
+
+## Alternatives considered
+
+- **Order changes by Yjs clocks alone:** the order is the same on every device but says nothing about which change the person made last.
+- **Let a move proceed while offline and repair it later:** the erased source is the only copy of another device's turns, so nothing remains to repair it from.
+- **Copy packages and builds between devices:** they differ by system and dominate the folder's size.
+
+## Consequences
+
+A chat cannot move to another workspace while the device is offline, unless the account has only that device. A device on an earlier build still keeps the entry Yjs chose until an updated device writes the later one again. Times come from device clocks, so a change made by a device whose clock is ahead stands over an unseen change made shortly after it.

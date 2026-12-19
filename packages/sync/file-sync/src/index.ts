@@ -21,6 +21,21 @@ export interface FileSyncConflict {
   copy: string
 }
 
+/** The name of a conflict copy: `<name>.sync-conflict-<date>-<time>-<device><ext>`. */
+const CONFLICT_COPY = /^(?<dir>(?:.*\/)?)(?<stem>[^/]*?)\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}(?<ext>(?:\.[^./]*)?)$/u
+
+/**
+ * The file a conflict copy stands beside: {@link FileSyncConflict.copy} names such a copy. A reader of a folder's
+ * files, such as a publish or a search, leaves copies out with it, since a copy is another device's version of a file.
+ * @param path - a `/`-separated path, or a file's name alone.
+ * @returns the path of the file itself, or undefined for a path that names no conflict copy.
+ */
+export function conflictOriginal(path: string): string | undefined {
+  const match = CONFLICT_COPY.exec(path)
+  if (match?.groups === undefined) return undefined
+  return `${match.groups.dir ?? ''}${match.groups.stem ?? ''}${match.groups.ext ?? ''}`
+}
+
 /** A folder this device shares with its account's other devices. */
 export interface FileSyncFolder {
   /** The folder's id on every device. */
@@ -34,6 +49,12 @@ export interface FileSyncFolder {
    * with every peer {@link FileSync.setPeers} lists for the account. A listed peer the account does not list is ignored.
    */
   peers?: readonly FileSyncPeerId[]
+  /**
+   * The folder holds only files a Host makes again from other data, such as pictures of documents. When two devices
+   * change one of its files differently the newer change stays, and no conflict copy of the other is kept; copies
+   * an earlier version left in the folder are removed. Absent, a conflict keeps both versions.
+   */
+  derived?: boolean
 }
 
 /** Where one shared folder stands on this device. */
@@ -64,6 +85,32 @@ export interface FileSyncFolderStatus {
   failedFiles: number
   /** Why the folder cannot sync; present only in `error`. */
   error?: string
+}
+
+/** Where an absolute path lies in a shared folder. */
+export interface FileSyncPlace {
+  /** The folder. */
+  id: FileSyncFolderId
+  /** The account or shared project the folder belongs to. */
+  owner: string
+  /** `/`-separated path relative to the folder; empty for the folder itself. */
+  relative: string
+}
+
+/** The version of one file as its transport counts it: each device's change counter. */
+export type FileSyncVersion = Readonly<Record<string, number>>
+
+/**
+ * The state one device left a shared folder in, for another device to wait for with {@link FileSync.holds}. A plain
+ * JSON value, so it can travel in a synced document.
+ */
+export interface FileSyncMark {
+  /** The device that took the mark. */
+  peer: FileSyncPeerId
+  /** The device's own count of changes in the folder. */
+  sequence: number
+  /** The versions of the files changed since the mark's start; absent when they were too many to list. */
+  files?: Readonly<Record<string, FileSyncVersion>>
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -156,6 +203,31 @@ export abstract class FileSync extends Service {
    * @returns when the transport has queued the scan.
    */
   abstract scan(id: FileSyncFolderId, paths: readonly string[]): Promise<void>
+
+  /**
+   * The shared folder that contains a path on this device.
+   * @param path - an absolute path.
+   * @returns the folder and the path inside it, the innermost one when shared folders nest; undefined for a path in none.
+   */
+  abstract folderAt(path: string): FileSyncPlace | undefined
+
+  /**
+   * Look at these paths now and describe the state this device leaves the folder in, so another device can wait until
+   * it holds the same.
+   * @param id - a folder {@link share} started.
+   * @param paths - `/`-separated paths relative to the folder; the empty path reads the whole folder.
+   * @param since - when the changes the mark lists began, in milliseconds since the epoch.
+   * @returns the mark, or undefined while the transport is not running or does not share the folder.
+   */
+  abstract mark(id: FileSyncFolderId, paths: readonly string[], since: number): Promise<FileSyncMark | undefined>
+
+  /**
+   * Whether this device holds at least the state another device's mark describes, whichever device it came through.
+   * @param id - a folder {@link share} started.
+   * @param mark - the mark {@link mark} returned on the other device.
+   * @returns false while changes the mark covers are missing here; true also for a folder this device does not share.
+   */
+  abstract holds(id: FileSyncFolderId, mark: FileSyncMark): Promise<boolean>
 
   /**
    * Move one file to the front of the download queue when the account's devices hold it and this device does not yet.

@@ -13,7 +13,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import type { SyncDocument } from '@aeven/sync'
+import { keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
 import { boardSchema, handoffSchema, runSchema } from './domain.ts'
 import type { AutomationBoard, AutomationDefinition, AutomationId, AutomationRun, AutomationRunId, AutomationRunnerId, Handoff, HostProfile } from './types.ts'
 
@@ -121,8 +121,7 @@ export class DefinitionSync {
     const existing = this.open.get(owner)
     if (existing !== undefined) return existing
     const sync = this.ctx.get('sync')
-    const state = sync?.status(owner).state
-    if (sync === undefined || state === 'disabled' || state === 'starting') return Promise.resolve(undefined)
+    if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, DOCUMENT).then(async (handle) => {
       const hosts = handle.doc.getMap<HostProfile>('hosts')
       const { id, profile } = await this.self(owner)
@@ -150,7 +149,9 @@ export class DefinitionSync {
         }
         takeRecords(records.keys())
         const onRecords = (event: YMapEvent<SyncedRecord<RecordKinds[typeof kind]>>, transaction: Transaction): void => {
-          if (!transaction.local) takeRecords(event.keysChanged)
+          if (transaction.local) return
+          keepLaterWrites(event, entry => entry.changedAt)
+          takeRecords(event.keysChanged)
         }
         records.observe(onRecords)
         return { records, onRecords }
@@ -165,7 +166,9 @@ export class DefinitionSync {
         this.warn(`automations: publishing this device's definitions failed: ${String(error)}`)
       })
       const onDefinitions = (event: YMapEvent<SyncedDefinition>, transaction: Transaction): void => {
-        if (!transaction.local) this.take(map, event.keysChanged)
+        if (transaction.local) return
+        keepLaterWrites(event, entry => entry.changedAt)
+        this.take(map, event.keysChanged)
       }
       map.observe(onDefinitions)
       const requests = handle.doc.getMap<CloudRunRequest | null>('run-requests')

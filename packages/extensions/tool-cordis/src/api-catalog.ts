@@ -2080,6 +2080,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'when the transport has queued the scan.',
       },
       {
+        signature: 'abstract folderAt(path: string): FileSyncPlace | undefined',
+        description: 'The shared folder that contains a path on this device.',
+        parameters: [{ name: 'path', description: 'an absolute path.' }],
+        returns: 'the folder and the path inside it, the innermost one when shared folders nest; undefined for a path in none.',
+      },
+      {
+        signature: 'abstract mark(id: FileSyncFolderId, paths: readonly string[], since: number): Promise<FileSyncMark | undefined>',
+        description: 'Look at these paths now and describe the state this device leaves the folder in, so another device can wait until it holds the same.',
+        parameters: [{ name: 'id', description: 'a folder {@link share} started.' }, { name: 'paths', description: '`/`-separated paths relative to the folder; the empty path reads the whole folder.' }, { name: 'since', description: 'when the changes the mark lists began, in milliseconds since the epoch.' }],
+        returns: 'the mark, or undefined while the transport is not running or does not share the folder.',
+      },
+      {
+        signature: 'abstract holds(id: FileSyncFolderId, mark: FileSyncMark): Promise<boolean>',
+        description: 'Whether this device holds at least the state another device\'s mark describes, whichever device it came through.',
+        parameters: [{ name: 'id', description: 'a folder {@link share} started.' }, { name: 'mark', description: 'the mark {@link mark} returned on the other device.' }],
+        returns: 'false while changes the mark covers are missing here; true also for a folder this device does not share.',
+      },
+      {
         signature: 'abstract prioritize(id: FileSyncFolderId, path: string): Promise<boolean>',
         description: 'Move one file to the front of the download queue when the account\'s devices hold it and this device does not yet.',
         parameters: [{ name: 'id', description: 'a folder {@link share} started.' }, { name: 'path', description: '`/`-separated path relative to the folder.' }],
@@ -3684,6 +3702,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Download a shared conversation before it is opened or continued locally.',
         parameters: [{ name: 'owner', description: 'account.' }, { name: 'sessionId', description: 'conversation to read.' }, { name: 'signal', description: 'cancellation of the opening operation.' }, { name: 'current', description: 'also wait while a copy already stored here imports what other devices published since, for an operation that copies the whole log; without it such a copy returns at once and imports in the background.' }],
         returns: 'when its published event prefix is stored locally, or with `current` its whole published history.',
+        throws: ['with `current`, when this device cannot hear what the account\'s other devices published, as while offline.'],
       },
       {
         signature: 'abstract shared(owner: string, sessionId: SessionId): boolean',
@@ -7483,6 +7502,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'workspace', description: 'the workspace whose files are wanted.' }, { name: 'signal', description: 'the reader\'s cancellation; an abort ends the wait, not the transfer.' }],
   },
   {
+    name: 'workspace/session-files-missing',
+    mode: 'serial',
+    signature: '\'workspace/session-files-missing\'(sessionId: SessionId, signal: AbortSignal): Promise<SessionFilesHolder | undefined>',
+    summary: 'A caller on this device is about to use a conversation\'s files as they are now, such as to publish its app.',
+    description: 'A caller on this device is about to use a conversation\'s files as they are now, such as to publish its app. The Consumer that syncs the files waits until the files the conversation\'s last turn on another device left are here.',
+    parameters: [{ name: 'sessionId', description: 'the conversation.' }, { name: 'signal', description: 'the caller\'s cancellation, which ends the wait.' }],
+  },
+  {
     name: 'workspace/session-files-wanted',
     mode: 'parallel',
     signature: '\'workspace/session-files-wanted\'(sessionId: SessionId, signal: AbortSignal): Promise<void>',
@@ -7712,7 +7739,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Artifact',
-    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly copied?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n    readonly publishedUrl?: string | undefined;\n    readonly project?: true | undefined;\n}',
+    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly copied?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n    readonly publishedUrl?: string | undefined;\n    readonly project?: true | undefined;\n    readonly app?: true | undefined;\n}',
   },
   {
     name: 'ArtifactCursor',
@@ -8868,7 +8895,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FileSyncFolder',
-    declaration: 'export interface FileSyncFolder {\n    id: FileSyncFolderId;\n    owner: string;\n    path: string;\n    peers?: readonly FileSyncPeerId[];\n}',
+    declaration: 'export interface FileSyncFolder {\n    id: FileSyncFolderId;\n    owner: string;\n    path: string;\n    peers?: readonly FileSyncPeerId[];\n    derived?: boolean;\n}',
   },
   {
     name: 'FileSyncFolderId',
@@ -8883,8 +8910,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface FileSyncFolderStatus {\n    state: FileSyncFolderState;\n    globalBytes: number;\n    globalFiles: number;\n    needBytes: number;\n    needFiles: number;\n    failedFiles: number;\n    error?: string;\n}',
   },
   {
+    name: 'FileSyncMark',
+    declaration: 'export interface FileSyncMark {\n    peer: FileSyncPeerId;\n    sequence: number;\n    files?: Readonly<Record<string, FileSyncVersion>>;\n}',
+  },
+  {
     name: 'FileSyncPeerId',
     declaration: 'export type FileSyncPeerId = Branded<\'FileSyncPeerId\'>;',
+  },
+  {
+    name: 'FileSyncPlace',
+    declaration: 'export interface FileSyncPlace {\n    id: FileSyncFolderId;\n    owner: string;\n    relative: string;\n}',
+  },
+  {
+    name: 'FileSyncVersion',
+    declaration: 'export type FileSyncVersion = Readonly<Record<string, number>>;',
   },
   {
     name: 'FileTextMethod',
@@ -10907,6 +10946,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionEventWindow {\n    session: SessionHeader;\n    inheritedEventCount: SessionLogOffset;\n    target: SessionEvent;\n    events: SessionEvent[];\n    startSeq: SessionSeq;\n    endSeq: SessionSeq;\n}',
   },
   {
+    name: 'SessionFilesHolder',
+    declaration: 'export interface SessionFilesHolder {\n    readonly device?: string;\n    readonly connected: boolean;\n}',
+  },
+  {
     name: 'SessionFollowFrame',
     declaration: 'export type SessionFollowFrame = {\n    readonly type: \'snapshot\';\n    readonly header: SessionWireHeader;\n    readonly cursor: number;\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n    readonly hiddenThrough?: number;\n    readonly projections: SessionProjectionBaseline;\n} | SessionEventEntry;',
   },
@@ -11936,7 +11979,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SyncStatus',
-    declaration: 'export interface SyncStatus {\n    state: SyncState;\n    catchingUp?: boolean;\n    error?: \'upload\' | \'download\' | \'sign-in\';\n    protection?: SyncProtection;\n    device?: DeviceId;\n    pending: number;\n    queued: number;\n}',
+    declaration: 'export interface SyncStatus {\n    state: SyncState;\n    documents?: true;\n    catchingUp?: boolean;\n    error?: \'upload\' | \'download\' | \'sign-in\';\n    protection?: SyncProtection;\n    device?: DeviceId;\n    pending: number;\n    queued: number;\n}',
   },
   {
     name: 'SyncStreamBatch',

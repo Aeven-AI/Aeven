@@ -80,9 +80,6 @@
   "peerDependenciesMeta": {
     "@aeven/host-account-data": {
       "optional": true
-    },
-    "@aeven/sync": {
-      "optional": true
     }
   }
 }

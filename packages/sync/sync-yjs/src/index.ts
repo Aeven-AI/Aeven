@@ -23,7 +23,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import { accountHomePath, avnHomePath, ACCOUNTS_DIR_NAME } from '@aeven/home-paths'
 import {
-  Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus,
+  opensDocuments, Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus,
   type SyncStreamBatch,
 } from '@aeven/sync'
 import type { DeviceId, OpaqueId } from '@aeven/sync-vault'
@@ -731,7 +731,7 @@ export default class YjsSync extends Sync {
 
   /** @inheritdoc */
   async devices(owner: string): Promise<SyncDevice[]> {
-    const vault = this.readyVault(owner)
+    const vault = this.openVault(owner)
     const current = vault.deviceId()
     const names = vault.openDocument(DEVICES)
     try {
@@ -746,7 +746,7 @@ export default class YjsSync extends Sync {
 
   /** @inheritdoc */
   async removeDevice(owner: string, device: DeviceId): Promise<void> {
-    const vault = this.readyVault(owner)
+    const vault = this.openVault(owner)
     if (device === vault.deviceId()) throw new Error('this device cannot remove itself from the account')
     const names = vault.openDocument(DEVICES)
     try {
@@ -758,9 +758,10 @@ export default class YjsSync extends Sync {
     }
   }
 
-  private readyVault(owner: string): AccountVault {
+  /** The vault of an account whose documents open here, also while the user has sync off: what is written waits in its outbox. */
+  private openVault(owner: string): AccountVault {
     const vault = this.accounts.get(owner)?.vault
-    if (vault?.ready() !== true) throw new Error('this device does not sync the account')
+    if (vault === undefined || !opensDocuments(vault.status())) throw new Error('this device does not sync the account')
     return vault
   }
 
@@ -775,7 +776,7 @@ export default class YjsSync extends Sync {
 
   /** @inheritdoc */
   override async synchronize(owner: string): Promise<void> {
-    await this.readyVault(owner).synchronize()
+    await this.openVault(owner).synchronize()
   }
 
   /** @inheritdoc */
@@ -797,7 +798,7 @@ export default class YjsSync extends Sync {
 
   /** @inheritdoc */
   async appendStream(owner: string, name: string, payload: Uint8Array): Promise<void> {
-    this.readyVault(owner).appendStream(name, payload)
+    this.openVault(owner).appendStream(name, payload)
     await Promise.resolve()
   }
 
@@ -809,12 +810,12 @@ export default class YjsSync extends Sync {
 
   /** @inheritdoc */
   override watchStream(owner: string, name: string, listener: (payload: Uint8Array) => void): () => void {
-    return this.readyVault(owner).watchStream(name, listener)
+    return this.openVault(owner).watchStream(name, listener)
   }
 
   /** @inheritdoc */
   async readStream(owner: string, name: string, after: number): Promise<{ batches: SyncStreamBatch[]; more: boolean }> {
-    return await this.readyVault(owner).readStream(name, after)
+    return await this.openVault(owner).readStream(name, after)
   }
 
   /** @inheritdoc */
@@ -861,18 +862,18 @@ export default class YjsSync extends Sync {
 
   /** @inheritdoc */
   documentEntries(owner: string, name: string, maps: readonly string[]): Promise<Record<string, Record<string, unknown[]>>> {
-    return this.readyVault(owner).documentEntries(name, maps)
+    return this.openVault(owner).documentEntries(name, maps)
   }
 
   /** @inheritdoc */
   retireDocument(owner: string, name: string): Promise<void> {
-    this.readyVault(owner).retireDocument(name)
+    this.openVault(owner).retireDocument(name)
     return Promise.resolve()
   }
 
   /** @inheritdoc */
   async openDocument(owner: string, name: string): Promise<SyncDocument> {
-    const vault = this.readyVault(owner)
+    const vault = this.openVault(owner)
     await vault.settleDocument(name)
     return vault.openDocument(name)
   }

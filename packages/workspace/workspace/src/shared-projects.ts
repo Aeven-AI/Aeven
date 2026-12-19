@@ -22,6 +22,16 @@ export interface SharedWorkspace {
   readonly scope?: string
 }
 
+/**
+ * The document describing the folders that sync as folders, in {@link SYNCED_FOLDERS_MAP}: an account's for its own
+ * workspaces, a project scope's for the shared project. `@aeven/workspace-file-sync` writes it, and
+ * `@aeven/workspace-git-sync` leaves the workspaces it names alone, so one of the two carries each workspace.
+ */
+export const SYNCED_FOLDERS_DOCUMENT = 'file-sync/folders'
+
+/** The map of {@link SYNCED_FOLDERS_DOCUMENT}: workspace id, or project id in a project's scope, to the folder. */
+export const SYNCED_FOLDERS_MAP = 'folders'
+
 /** The project-scope document listing the project's members, in {@link PROJECT_MEMBERS_MAP}. */
 export const PROJECT_MEMBERS_DOCUMENT = 'project/members'
 

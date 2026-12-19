@@ -39,11 +39,6 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/sync": "workspace:^"
   },
-  "peerDependenciesMeta": {
-    "@aeven/sync": {
-      "optional": true
-    }
-  },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/sync": "workspace:^"

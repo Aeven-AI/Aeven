@@ -1712,6 +1712,8 @@ export interface Config {
   ignorePerms: boolean
   /** Ignore patterns, in Syncthing's syntax, written for every shared folder. */
   ignores: string[]
+  /** Most changed files whose versions a mark lists; a mark of more names only this device's change count. */
+  markFiles: number
   /** Longest the process may take to answer its REST API after it starts, in milliseconds. */
   startupTimeoutMs: number
   /** Longest one REST request may take, in milliseconds. */
@@ -5276,6 +5278,11 @@ export interface Config extends SessionSyncTuning {
    * conversation there can run on them here. A device that is always on itself publishes none.
    */
   publishedRoutes: string[]
+  /**
+   * File keeping the erasures and moves made here while their account does not sync on this device, until it does;
+   * `session-sync/waiting-erasures.json` in the AVN home by default.
+   */
+  waitingErasuresFile?: string
 }
 
 /** Tuning the plugin configures. */
@@ -7818,8 +7825,20 @@ export interface Config {
   completeDirectory: string
   /** Longest a read waits for a file that is still arriving from another device. */
   readWaitMs: number
+  /**
+   * Longest a read waits for the newer version of a file that is here, and a command that reads the whole tree for the
+   * changes of a folder whose first download finished before.
+   */
+  staleWaitMs: number
   /** Interval between checks for a file a read waits for. */
   readPollMs: number
+  /**
+   * Longest the first tool call of a turn, or a publish of a conversation's app, waits for the files the conversation's
+   * last turn on another device left.
+   */
+  turnWaitMs: number
+  /** Most conversations whose last turn's files an account or a shared project lists. */
+  turnsKept: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
   scanDelayMs: number
   /** Longest a command that reads the whole tree waits for a workspace's first download to finish. */
@@ -7834,10 +7853,13 @@ export interface Config {
   conflictTextMaxBytes: number
   /** Most conflicting files whose two versions are read at once for the compare view. */
   conflictReadConcurrency: number
+  /** Grace a stopped command that resolves a conflict gets before it is killed. */
+  stopGraceMs: number
   /**
    * For a Host serving many accounts, the absolute directory holding each account's managed folder: every folder
    * workspace of the account then lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` unasked, and
-   * conflicts show no file text and are resolved on another device. Omitted, workspaces land under `root`.
+   * conflicts show no file text and are resolved by a command in the account's jail, which needs the `sandbox` and
+   * `subprocess` capabilities. Omitted, workspaces land under `root`.
    */
   managedRoot?: string
 }
@@ -7866,6 +7888,8 @@ export interface Config {
   gitInstallTimeoutMs: number
   /** Longest an ordinary Git command runs. */
   commandTimeoutMs: number
+  /** Longest a Git command is tried again while another program, such as an editor, holds a work tree's index lock. */
+  lockWaitMs: number
   /** Longest a clone, LFS fetch, or bundle runs. */
   transferTimeoutMs: number
   /** Grace a stopped Git command gets before it is killed. */

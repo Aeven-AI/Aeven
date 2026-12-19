@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, open as openFile, readdir, stat, writeFile, chmod } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { z } from 'zod'
+import { conflictOriginal } from '@aeven/file-sync'
 import { open, seal } from '@aeven/sync-vault'
 import { WORKSPACE_MARKER } from '@aeven/workspace'
 
@@ -79,7 +80,8 @@ export class BundleTooLargeError extends Error {
 }
 
 /**
- * The regular files under a folder, relative paths with `/`, leaving out excluded names and every symbolic link.
+ * The regular files under a folder, relative paths with `/`, leaving out excluded names, every symbolic link, and the
+ * other versions of files the sender's devices changed apart.
  * @param root - the folder.
  * @param excludes - names left out wherever they appear.
  * @param leftOut - folders left out with everything in them, by relative path with `/`.
@@ -95,7 +97,7 @@ export async function filesUnder(root: string, excludes: ReadonlySet<string>, le
       const full = join(dir, entry.name)
       if (leftOut.has(relative(root, full).split(sep).join('/'))) continue
       if (entry.isDirectory()) await walk(full)
-      else if (entry.isFile()) found.push(relative(root, full).split(sep).join('/'))
+      else if (entry.isFile() && conflictOriginal(entry.name) === undefined) found.push(relative(root, full).split(sep).join('/'))
     }
   }
   await walk(root)

@@ -124,6 +124,8 @@ function account() {
       repositories,
       holds,
       description: () => descriptions.get(WORKSPACE),
+      holders: () => [...copy(id, 'workspace-git/repository-holders').getMap<boolean>('holders').keys()],
+      folders: copy(id, 'file-sync/folders').getMap('folders'),
       written: () => written,
       pass: () => internals.passes.get(OWNER) ?? Promise.resolve(),
       env: () => copy(id, `workspace-git/env/${WORKSPACE}`).getMap<string>('files'),
@@ -187,6 +189,30 @@ describe('the description of a repository several devices hold', () => {
     await only.repositories.attach(OWNER)
     await settle([only])
     expect(only.description()?.remote).toBe(REMOTE)
+  })
+})
+
+describe('a Git work tree that file sync carries as a folder', () => {
+  it('is withdrawn from Git sync by the device that described it, and returns when file sync lets go of it', async () => {
+    const shared = account()
+    const first = shared.device('device-a', workTree(10))
+    const second = shared.device('device-b', workTree(10))
+    await first.repositories.attach(OWNER)
+    await second.repositories.attach(OWNER)
+    await settle([first, second])
+    expect(first.holders()).toHaveLength(2)
+    second.folders.set(WORKSPACE, { folder: 'f1', bytes: 1, files: 1 })
+    await settle([first, second])
+    expect(first.description()).toBeUndefined()
+    expect(first.holders()).toEqual([])
+    const written = first.written() + second.written()
+    first.repositories.reconcileAll()
+    second.repositories.reconcileAll()
+    await settle([first, second])
+    expect(first.written() + second.written()).toBe(written)
+    second.folders.delete(WORKSPACE)
+    await settle([first, second])
+    expect(first.description()).toBeDefined()
   })
 })
 

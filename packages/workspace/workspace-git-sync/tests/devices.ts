@@ -105,6 +105,8 @@ export function account() {
   const published = new Map<FileSyncFolderId, string>()
   const devices: Device[] = []
   const warnings: string[] = []
+  /** Transfer folders a device had read again after writing them. */
+  const scans: string[] = []
 
   /**
    * One device: its peer, its document view, and its work state.
@@ -112,8 +114,11 @@ export function account() {
    * @param confined - whether it is a Host serving many accounts, whose Git commands run confined.
    * @param checkpointMaxBytes - the largest checkpoint the device writes.
    * @param checkpointSkip - folder names whose untracked files the device's checkpoints leave out.
+   * @param runner - the device's Git.
    */
-  function device(name: string, confined = false, checkpointMaxBytes = 10 * 1024 * 1024, checkpointSkip: readonly string[] = []): Device {
+  function device(
+    name: string, confined = false, checkpointMaxBytes = 10 * 1024 * 1024, checkpointSkip: readonly string[] = [], runner: Git = realGit(),
+  ): Device {
     const peer = brandString<FileSyncPeerId>(`${name}-peer`)
     const fileSync = {
       connected: () => Promise.resolve(true),
@@ -128,6 +133,10 @@ export function account() {
         return Promise.resolve()
       },
       unshare: () => Promise.resolve(),
+      scan: (id: FileSyncFolderId) => {
+        scans.push(id)
+        return Promise.resolve()
+      },
       status: () => idle,
     }
     const ctx = {
@@ -137,7 +146,7 @@ export function account() {
     } as unknown as Context
     const handle = { device: brandString<DeviceId>(name), document: { doc } }
     const home = join(root, name)
-    const state = new WorkState(ctx, realGit(), {
+    const state = new WorkState(ctx, runner, {
       transferRoot: () => join(home, 'transfer'),
       confined,
       checkpointMaxBytes,
@@ -159,6 +168,7 @@ export function account() {
     doc,
     device,
     warnings,
+    scans,
     /** Remove every device's files. */
     dispose: async () => {
       for (const made of devices) await made.state.dispose()

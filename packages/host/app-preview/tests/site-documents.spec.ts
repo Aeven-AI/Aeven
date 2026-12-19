@@ -52,6 +52,14 @@ describe('SiteDocuments', () => {
     expect(late?.removed.get(KEY)).toBeGreaterThan(site.changedAt!)
   })
 
+  it('counts a removal as later than the last change, also one from a device whose clock is ahead', async () => {
+    const { documents } = host(new MemorySyncNetwork().device())
+    const ahead = Date.now() + 3_600_000
+    await documents.keep(OWNER, { ...site, changedAt: ahead })
+    await documents.forget(OWNER, KEY)
+    expect((await documents.read(OWNER))?.removed.get(KEY)).toBe(ahead + 1)
+  })
+
   it('answers nothing while sync does not serve the account, and reads it once it does', async () => {
     const device = new MemorySyncNetwork().device('starting')
     const { documents } = host(device)

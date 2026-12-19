@@ -55,3 +55,35 @@ it('keeps showing the last conflict count while listing the folder fails', async
   failing = true
   expect(await internals.conflictCount(FOLDER)).toBe(1)
 })
+
+it('resolves a conflict on a managed Host through a command in the jail of the account, then scans both files', async () => {
+  const conflict: FileSyncConflict = { path: 'a b/notes.md', copy: 'a b/notes.sync-conflict-20261212-101500-WINDOWS.md' }
+  const resolveConflict = vi.fn()
+  const scan = vi.fn(() => Promise.resolve())
+  let exitCode = 0
+  const spawn = vi.fn((_spec: { argv: string[]; cwd: string }) => ({ done: Promise.resolve({ exitCode, signal: null }), collected: {} }))
+  const confine = vi.fn((argv: string[], _policy: { mode: string; workspaceRoot: string }) => ({ argv: ['jail', ...argv] }))
+  const services: Record<string, unknown> = { sandbox: { confine }, subprocess: { spawn } }
+  const ctx = {
+    get: (name: string) => services[name],
+    fileSync: { conflicts: () => Promise.resolve([conflict]), resolveConflict, scan, status: () => undefined },
+    workspaceRegistry: { filesPaused: () => false, setFileStatus: () => {} },
+    logger: () => ({ warn: () => {}, info: () => {} }),
+  } as unknown as Context
+  const options = { managedRoot: '/managed', completeDirectory: '/complete-directory-that-does-not-exist', stopGraceMs: 100 }
+  const files = new WorkspaceFiles(ctx, options as unknown as WorkspaceFilesOptions)
+  const internals = files as unknown as { shared: Map<FileSyncFolderId, { bindings: Map<WorkspaceId, string>; path: string }> }
+  internals.shared.set(FOLDER, { bindings: new Map([[WORKSPACE, 'o1']]), path: '/managed/o1/w1' })
+
+  expect(await files.resolve(WORKSPACE, conflict.copy, 'other')).toBe(true)
+  expect(confine.mock.calls[0]?.[1]).toMatchObject({ mode: 'workspace-write', workspaceRoot: '/managed/o1/w1' })
+  expect(spawn.mock.calls[0]?.[0]).toMatchObject({
+    argv: ['jail', '/usr/bin/env', 'mv', '-f', '--', `./${conflict.copy}`, `./${conflict.path}`], cwd: '/managed/o1/w1',
+  })
+  expect(scan).toHaveBeenCalledWith(FOLDER, [conflict.path, conflict.copy])
+  await files.resolve(WORKSPACE, conflict.copy, 'this')
+  expect(spawn.mock.calls[1]?.[0].argv).toEqual(['jail', '/usr/bin/env', 'rm', '-f', '--', `./${conflict.copy}`])
+  expect(resolveConflict).not.toHaveBeenCalled()
+  exitCode = 1
+  await expect(files.resolve(WORKSPACE, conflict.copy, 'this')).rejects.toThrow('exited 1')
+})

@@ -11,7 +11,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Array as YArray, Map as YMap, Transaction, YArrayEvent, YMapEvent } from 'yjs'
-import type { Sync, SyncDocument } from '@aeven/sync'
+import { keepLaterWrites, opensDocuments, type Sync, type SyncDocument } from '@aeven/sync'
 import type { WorkspaceId } from './types.ts'
 
 /**
@@ -153,8 +153,7 @@ export class WorkspaceSync {
     const existing = this.open.get(owner)
     if (existing !== undefined) return existing
     const sync = this.ctx.get('sync')
-    const state = sync?.status(owner).state
-    if (sync === undefined || state === 'disabled' || state === 'starting') return Promise.resolve(undefined)
+    if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
       const records = handle.doc.getMap<SyncedWorkspace>('records')
       const hidden = handle.doc.getMap<SyncedWorkspace>('hidden')
@@ -181,13 +180,17 @@ export class WorkspaceSync {
         if (!transaction.local) take()
       })
       const archive = handle.doc.getMap<ArchiveMark>('archived')
-      archive.observe((_event: YMapEvent<ArchiveMark>, transaction: Transaction) => {
-        if (!transaction.local) this.applyArchive?.(owner, marksOf(archive))
+      archive.observe((event: YMapEvent<ArchiveMark>, transaction: Transaction) => {
+        if (transaction.local) return
+        keepLaterWrites(event, mark => mark.at)
+        this.applyArchive?.(owner, marksOf(archive))
       })
       const trashedSessions = handle.doc.getMap<TrashMark>(TRASHED_SESSIONS)
       const trashedWorkspaces = handle.doc.getMap<TrashMark>(TRASHED_WORKSPACES)
-      const trash = (_event: YMapEvent<TrashMark>, transaction: Transaction): void => {
-        if (!transaction.local) this.applyTrash?.(owner, trashMarksOf(handle.doc))
+      const trash = (event: YMapEvent<TrashMark>, transaction: Transaction): void => {
+        if (transaction.local) return
+        keepLaterWrites(event, mark => mark.at)
+        this.applyTrash?.(owner, trashMarksOf(handle.doc))
       }
       trashedSessions.observe(trash)
       trashedWorkspaces.observe(trash)
@@ -404,7 +407,9 @@ export class WorkspaceSync {
     if (handle === undefined || sessionIds.length === 0) return
     const archive = handle.doc.getMap<ArchiveMark>('archived')
     const at = this.now().getTime()
-    handle.doc.transact(() => { for (const id of sessionIds) archive.set(id, { archived, at }) })
+    handle.doc.transact(() => {
+      for (const id of sessionIds) archive.set(id, { archived, at: Math.max(at, (archive.get(id)?.at ?? 0) + 1) })
+    })
   }
 
   /**

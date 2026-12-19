@@ -1497,6 +1497,28 @@ A reader on this device needs the files of a workspace no session names for it, 
 
 Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
 
+<a id="workspacesession-files-missing--serial"></a>
+
+#### `workspace/session-files-missing` — serial
+
+A caller on this device is about to use a conversation's files as they are now, such as to publish its app. The Consumer that syncs the files waits until the files the conversation's last turn on another device left are here.
+
+```ts cordis-catalog
+/**
+ * A caller on this device is about to use a conversation's files as they are now, such as to publish its app. The
+ * Consumer that syncs the files waits until the files the conversation's last turn on another device left are here.
+ * @mode serial
+ * @param sessionId - the conversation.
+ * @param signal - the caller's cancellation, which ends the wait.
+ * @returns undefined once they are here, or the device that holds files still missing when the wait ended.
+ */
+'workspace/session-files-missing'(sessionId: SessionId, signal: AbortSignal): Promise<SessionFilesHolder | undefined>
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+
 <a id="workspacesession-files-wanted--parallel"></a>
 
 #### `workspace/session-files-wanted` — parallel

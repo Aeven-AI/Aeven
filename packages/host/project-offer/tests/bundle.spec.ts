@@ -48,6 +48,7 @@ describe('bundles', () => {
       'bin/run': '#!/bin/sh',
       'node_modules/dep/index.js': 'skip',
       'src/.git/HEAD': 'skip',
+      'src/app.sync-conflict-20261212-101500-ABCDEFG.js': 'the other version',
     })
     await chmod(join(root, 'bin/run'), 0o755)
     await symlink(join(root, 'README.md'), join(root, 'link.md'))

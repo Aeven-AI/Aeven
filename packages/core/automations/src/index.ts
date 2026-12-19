@@ -20,7 +20,7 @@ import type {} from '@aeven/host-webserver'
 import { brandString } from '@aeven/brand'
 import { boundContextSummary, createUserMessage, type TokenUsage } from '@aeven/llm'
 import { SessionId, SessionSeq, type Session } from '@aeven/session'
-import { LeaseHolder } from '@aeven/sync'
+import { laterThan, LeaseHolder } from '@aeven/sync'
 import type { Domain } from '@aeven/storage-domain'
 import type { ToolCallView } from '@aeven/tools'
 import { setApprovalPolicy, type ApprovalRequestId } from '@aeven/user-approval'
@@ -1323,7 +1323,8 @@ export class Automations extends Service<Config> {
   }
 
   /** Store one board and publish it to the account's other devices. */
-  private async storeBoard(domain: Domain<typeof automationDomain>, board: AutomationBoard): Promise<void> {
+  private async storeBoard(domain: Domain<typeof automationDomain>, changed: AutomationBoard): Promise<void> {
+    const board = stampedAfter(domain.table('boards').get(changed.id), changed)
     await domain.table('boards').put(board.id, board)
     if (board.owner === undefined) return
     this.synced.publishRecord(board.owner, 'boards', board.id, board, Date.parse(board.updatedAt)).catch((error: unknown) => {
@@ -1332,7 +1333,8 @@ export class Automations extends Service<Config> {
   }
 
   /** Store one handoff and publish it to the account's other devices. */
-  private async storeHandoff(domain: Domain<typeof automationDomain>, handoff: Handoff): Promise<void> {
+  private async storeHandoff(domain: Domain<typeof automationDomain>, changed: Handoff): Promise<void> {
+    const handoff = stampedAfter(domain.table('handoffs').get(changed.id), changed)
     await domain.table('handoffs').put(handoff.id, handoff)
     if (handoff.owner === undefined) return
     this.synced.publishRecord(handoff.owner, 'handoffs', handoff.id, handoff, Date.parse(handoff.updatedAt)).catch((error: unknown) => {
@@ -2095,10 +2097,12 @@ export class Automations extends Service<Config> {
   /**
    * Store one definition and publish it to the account's other devices.
    * @param domain - the open definition domain.
-   * @param definition - the definition to store.
+   * @param changed - the definition to store; its time of change follows the stored one's even when that came from a
+   * device whose clock is ahead.
    * @returns when the definition is durable.
    */
-  private async store(domain: Domain<typeof automationDomain>, definition: AutomationDefinition): Promise<void> {
+  private async store(domain: Domain<typeof automationDomain>, changed: AutomationDefinition): Promise<void> {
+    const definition = stampedAfter(domain.table('definitions').get(changed.id), changed)
     await domain.table('definitions').put(definition.id, definition)
     const owner = definition.owner
     if (owner === undefined) return
@@ -2111,7 +2115,7 @@ export class Automations extends Service<Config> {
   private forget(definition: AutomationDefinition): void {
     const owner = definition.owner
     if (owner === undefined) return
-    this.synced.forget(owner, definition.id, Date.now()).catch((error: unknown) => {
+    this.synced.forget(owner, definition.id, laterThan(Date.parse(definition.updatedAt))).catch((error: unknown) => {
       this.ctx.logger.warn(`automations: the removal was not published to the account: ${String(error)}`)
     })
   }
@@ -2429,3 +2433,9 @@ export class Automations extends Service<Config> {
   }
 }
 export default Automations
+
+/** A changed record whose `updatedAt` follows the stored one's, which a device with a clock ahead of this one may have written. */
+function stampedAfter<T extends { readonly updatedAt: string }>(stored: T | undefined, changed: T): T {
+  if (stored === undefined || Date.parse(changed.updatedAt) >= Date.parse(stored.updatedAt)) return changed
+  return { ...changed, updatedAt: new Date(laterThan(Date.parse(stored.updatedAt))).toISOString() }
+}

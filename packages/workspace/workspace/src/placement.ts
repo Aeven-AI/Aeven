@@ -26,13 +26,19 @@ export function locationHint(path: string): string | undefined {
   return rel.split(sep).join('/')
 }
 
+/** A directory name Windows refuses or changes: reserved characters, a trailing dot or space, or a device's name. */
+const NOT_ON_WINDOWS = /[<>:"|?*\u0001-\u001f]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/iu
+
 /**
  * The directory a location hint names on this device.
  * @param hint - a hint {@link locationHint} returned on any device; another device wrote it, so it is checked here.
- * @returns the absolute directory under this device's home directory, or undefined for a hint that would leave it.
+ * @param platform - this device's platform.
+ * @returns the absolute directory under this device's home directory, or undefined for a hint that would leave it or
+ *   that names a directory this platform cannot make.
  */
-export function hintedDirectory(hint: string): string | undefined {
+export function hintedDirectory(hint: string, platform: NodeJS.Platform = process.platform): string | undefined {
   const segments = hint.split('/')
+  if (platform === 'win32' && segments.some(segment => NOT_ON_WINDOWS.test(segment))) return undefined
   if (segments.some(segment => segment === '' || segment === '.' || segment === '..' || /[\\:\u0000]/u.test(segment))) return undefined
   return join(homedir(), ...segments)
 }
@@ -203,10 +209,14 @@ function placementCandidates(title: string, hint: string | undefined, root: stri
   return candidates
 }
 
-/** A workspace title as one directory name on every platform: separators, reserved characters, and trailing dots replaced. */
+/**
+ * A workspace title as one directory name on every platform: separators, reserved characters, and trailing dots
+ * replaced, and a name Windows keeps for a device marked.
+ */
 function directoryName(title: string): string {
   const cleaned = title.replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '-').replace(/[. ]+$/u, '').trim()
-  return cleaned === '' ? 'Workspace' : cleaned
+  if (cleaned === '') return 'Workspace'
+  return NOT_ON_WINDOWS.test(cleaned) ? `_${cleaned}` : cleaned
 }
 
 async function isFree(path: string): Promise<boolean> {

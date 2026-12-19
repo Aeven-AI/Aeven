@@ -10,6 +10,7 @@ import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
 import type { Session, SessionEvent } from '@aeven/session'
 import type {} from '@aeven/tools/types'
 import { artifactKind, artifactName, collectArtifacts, htmlTitle, readableName } from '@aeven/host-artifacts'
+import { withoutSourcePages } from '../src/collect.ts'
 
 async function session(id: string): Promise<Session> {
   const ctx = new Context()
@@ -520,6 +521,65 @@ describe('deduplicating reply-linked paths against tool-produced files', () => {
     runTool(target, 1, 'write', { file_path: '/work/second.htm', content: 'app', app_entry: true }, { text: 'Updated file' })
     const listed = collectArtifacts({ ...target.header, cwd: '/work' }, SessionLogOffset(0), target.snapshotEvents())
     expect(listed.map(item => item.path).sort()).toEqual(['/work/dashboard.html', '/work/second.htm'])
+  })
+
+  it('lists an app by the page the chat showed, not by the copy its build wrote beside it', async () => {
+    const target = await session('s-named-page')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'python3 build.py' }, {
+      meta: { producedFiles: [
+        { path: '/work/salmon-run/dist/index.html', created: true },
+        { path: '/work/salmon-run/salmon-run.html', created: true },
+        { path: '/work/other/dist/index.html', created: true },
+      ] },
+    })
+    runTool(target, 1, 'sidebar_files', { action: 'open', path: 'salmon-run/salmon-run.html' }, { text: 'Showing' })
+    const paths = collectArtifacts({ ...target.header, cwd: '/work' }, SessionLogOffset(0), target.snapshotEvents()).map(item => item.path)
+    expect(paths.sort()).toEqual(['/work/other/dist/index.html', '/work/salmon-run/salmon-run.html'])
+  })
+
+  it('lists the page a build wrote unnamed and the chat showed by a relative path in a Session without a working directory', async () => {
+    const target = await session('s-built-page')
+    const folder = '/home/dev/Aeven/chats/salmon-run'
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'write', { file_path: 'salmon-run/src/index.html', content: '<title>Template</title>' }, { text: 'Created file' })
+    runTool(target, 1, 'sidebar_files', { action: 'open', path: 'salmon-run/salmon-run.html' }, { text: 'Showing' })
+    target.append('turn/start', { turn: 2 })
+    runTool(target, 2, 'bash', { command: 'python3 build.py' }, {
+      meta: { producedFiles: [
+        { path: `${folder}/salmon-run.html`, created: false, built: true },
+        { path: `${folder}/dist/index.html`, created: false, built: true },
+      ] },
+    })
+    const { cwd: _cwd, ...header } = target.header
+    const listed = collectArtifacts(header, SessionLogOffset(0), target.snapshotEvents())
+    expect(listed.map(item => ({ path: item.path, app: item.app }))).toEqual([{ path: `${folder}/salmon-run.html`, app: true }])
+  })
+
+  it('lists the page of the chat app card when a build wrote it and nothing showed it', async () => {
+    const target = await session('s-card-page')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'write', { file_path: '/work/game/main.js', content: 'play()' }, { text: 'Created file' })
+    runTool(target, 1, 'bash', { command: 'python3 build.py' }, {
+      meta: { producedFiles: [
+        { path: '/work/game/dist/index.html', created: true, built: true },
+        { path: '/work/game/game.html', created: true, built: true },
+        { path: '/work/elsewhere/report.html', created: true, built: true },
+      ] },
+    })
+    const paths = collectArtifacts({ ...target.header, cwd: '/work' }, SessionLogOffset(0), target.snapshotEvents()).map(item => item.path)
+    expect(paths).toEqual(['/work/game/game.html'])
+  })
+
+  it('leaves out a page the chat only showed, and drops the build copy another device recorded for a shown app', async () => {
+    const target = await session('s-only-shown')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'sidebar_files', { action: 'open', path: '/work/mine/report.html' }, { text: 'Showing' })
+    expect(collectArtifacts(target.header, SessionLogOffset(0), target.snapshotEvents())).toEqual([])
+    const page = (path: string, app?: true) => ({ kind: 'page' as const, path, ...app === undefined ? {} : { app } })
+    expect(withoutSourcePages([
+      page('/a/game/game.html', true), page('/a/game/dist/index.html'), page('/a/other/dist/index.html'),
+    ], undefined).map(item => item.path)).toEqual(['/a/game/game.html', '/a/other/dist/index.html'])
   })
 
   it('leaves command-saved reference pages out of artifacts even when a reply names them, while keeping index and exported pages', async () => {

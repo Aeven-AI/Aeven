@@ -55,6 +55,7 @@ import {
 import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
 import {
   GRANT_PROMPT_MS, SITE_CHANNEL, SITE_SANDBOX, forgetSitePage, knownPublished, knownSitePage, mayServeSites, notePublished,
+  answeredSitePage,
   downloadSiteSource, openSitePage, openSiteTab, restoreSiteVersion, sitePagePath, siteRoutes, siteVersionChanges, siteVersions,
   type SiteVersion, type SiteVersionChange,
   type PublishedPage, type SitePage,
@@ -65,9 +66,10 @@ import { PublishDialog } from './PublishDialog.tsx'
 import { ShareDialog, useShareLinks } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
 import { splitLongLines, type SplitText } from './long-lines.ts'
-import { pageOf, siteOf, sitePath } from './site-path.ts'
+import { loadedBySite, pageOf, siteOf, sitePath } from './site-path.ts'
 import { desktopSourceMenu, sourceMenuRows, switchedLayout, type SourceMenuRow } from './source-menu.ts'
 import { useBarPlaces } from './bar-places.ts'
+import { FileFailure, type FileFailureReason } from './FileFailure.tsx'
 import { createAutosave, type Autosave, type SaveOutcome, type SaveState } from './autosave.ts'
 import { paneStatus, playerOf, type ExplorerPaneControl } from './explorer.ts'
 import css from './FilesPane.module.css'
@@ -278,7 +280,7 @@ const SEARCH_DEBOUNCE_MS = 200
 const CHANGE_DEBOUNCE_MS = 200
 
 /** Longest wait before the change stream is reopened after it failed. */
-const MAX_REOPEN_MS = 30_000
+const MAX_REOPEN_MS = 5_000
 
 /** Height of an entry row, its 1px gap included, and of a note row; the windowed list positions rows by them. */
 const ENTRY_HEIGHT = 41
@@ -292,6 +294,24 @@ const OVERSCAN = 600
 
 /** Characters a search hit's folder shows before shortening from the middle. */
 const PARENT_MAX = 36
+
+/** The code of a Remote call the Host never answered, as while the app restarts. */
+const CARRIER_FAILED = 'gateway/carrier-failed'
+
+/**
+ * Why a file did not open, for the viewer's failure screen.
+ * @param t - namespace-bound translate.
+ * @param path - the file.
+ * @param error - the Remote failure or the thrown value.
+ * @returns the reason; a technical message without a sentence of its own goes to the console.
+ */
+function failureReason(t: TranslateNS<'sidebarFiles'>, path: string, error: { readonly code?: string; readonly message?: string }): FileFailureReason {
+  const code = error.code ?? ''
+  if (code === CARRIER_FAILED || error instanceof TypeError) return { lost: true }
+  if (code.startsWith('workspace-file/')) return { line: failureLine(t, code, error.message ?? ''), lost: false }
+  console.error(`ui-sidebar-files: ${path} did not open`, error)
+  return { lost: false }
+}
 
 /**
  * Say why a Remote call failed, in terms of the path it concerned.
@@ -310,6 +330,7 @@ function failureLine(t: TranslateNS<'sidebarFiles'>, code: string, message: stri
     case 'workspace-file/permission-denied': return t('error.permissionDenied')
     case 'workspace-file/unsupported': return t('error.unsupported')
     case 'workspace-file/invalid-name': return t('name.character')
+    case CARRIER_FAILED: return t('failure.lost')
     default: return t('error.unavailable', { message })
   }
 }
@@ -375,8 +396,11 @@ export function FilesPane({
   const [fileVersion, setFileVersion] = useState(0)
   /** The pages a build of the open app writes, resolved against the workspace root: a change to one reloads it. */
   const buildsRef = useRef<ReadonlySet<string>>(new Set())
-  const watchBuilds = useCallback((pages: readonly string[]) => {
+  /** The folder of the open page when its site is plain files, resolved like `buildsRef`: a change to what it loads reloads it. */
+  const siteFolderRef = useRef<string | null>(null)
+  const watchBuilds = useCallback((pages: readonly string[], siteFolder: string | null) => {
     buildsRef.current = new Set(pages.map(page => resolveWorkspacePath(rootRef.current ?? undefined, page)))
+    siteFolderRef.current = siteFolder === null ? null : resolveWorkspacePath(rootRef.current ?? undefined, siteFolder)
   }, [])
   const [editing, setEditing] = useState<Editing | null>(null)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
@@ -513,7 +537,8 @@ export function FilesPane({
         // relative to the workspace root, so both resolve against the root before they are compared.
         const base = rootRef.current ?? undefined
         const changed = resolveWorkspacePath(base, change.path)
-        if (open !== null && (changed === resolveWorkspacePath(base, open) || buildsRef.current.has(changed))) {
+        const shown = buildsRef.current.has(changed) || loadedBySite(changed, siteFolderRef.current)
+        if (open !== null && (shown || changed === resolveWorkspacePath(base, open))) {
           fileChanged = true
         }
       }
@@ -525,12 +550,11 @@ export function FilesPane({
     })
     const stopped = (): boolean => lifetime.signal.aborted
     void (async () => {
-      let connectedOnce = false
       for (let attempt = 0; !stopped(); attempt += 1) {
         try {
           for await (const batch of remote.workspaceFiles.changes(session, lifetime.signal)) {
-            const reconnected = connectedOnce && attempt > 0
-            connectedOnce = true
+            // A pane opened while the Host was away, as while it restarts, read nothing until now either.
+            const reconnected = attempt > 0
             setWatching(true)
             attempt = 0
             if (reconnected) {
@@ -2258,7 +2282,7 @@ function FileView({
    * Name the pages whose change reloads this file: the pages a build of the app it opens writes.
    * @param pages - their paths; empty for none.
    */
-  onBuilds: (pages: readonly string[]) => void
+  onBuilds: (pages: readonly string[], siteFolder: string | null) => void
   /**
    * Show a phone app's code: open its main file with the folder tree beside it, as a web page's source shows.
    * @param path - the main file's path.
@@ -2334,7 +2358,7 @@ function FileView({
         readonly clipped: readonly WorkspaceClippedLine[]
       }
     }
-    | { status: 'error'; message: string }
+    | { status: 'error'; reason: FileFailureReason }
   >({ status: 'loading' })
   // A Motion composition's root page previews as the film its folder rendered, `renders/<folder>.mp4`; a folder
   // that holds no film yet shows the page's source.
@@ -2452,9 +2476,9 @@ function FileView({
           return
         }
       }
-      if (!stopped()) setContent({ status: 'error', message: failureLine(t, result.error.code, result.error.message) })
+      if (!stopped()) setContent({ status: 'error', reason: failureReason(t, path, result.error) })
     }).catch((error: unknown) => {
-      if (!stopped()) setContent({ status: 'error', message: t('error.unavailable', { message: String(error) }) })
+      if (!stopped()) setContent({ status: 'error', reason: failureReason(t, path, error as Error) })
     })
     return () => { controller.abort() }
   }, [copy, media, path, remote, root, sessionId, t, version])
@@ -2490,19 +2514,22 @@ function FileView({
   const shareLinks = useShareLinks()
   // The Host's answer for this page and when it was asked for, until the frame's first request for a grant takes the
   // one that came with it.
-  const siteAnswer = useRef<{ readonly at: number; readonly answer: Promise<SitePage | undefined> } | null>(null)
+  const siteAnswer = useRef<{ readonly at: number; readonly answer: Promise<SitePage | null | undefined> } | null>(null)
   useEffect(() => {
     // The source view asks too, so the Publish button shows beside either view of a page.
     if (!isHtml || isFilm) return undefined
     const controller = new AbortController()
     setSitePage('pending')
-    const asked = { at: Date.now(), answer: openSitePage(sessionId, path, controller.signal) }
+    const asked = { at: Date.now(), answer: answeredSitePage(sessionId, path, controller.signal, () => {
+      // The plain view shows while a failed request is repeated; a site found meanwhile stays.
+      setSitePage(current => current === 'pending' ? null : current)
+    }) }
     siteAnswer.current = asked
     void asked.answer.then((opened) => {
       if (controller.signal.aborted) return
       setSitePage(opened ?? null)
       setPublished(opened?.published ?? null)
-      if (opened !== undefined) notePublished(sessionId, path, opened.published !== undefined)
+      if (opened !== undefined && opened !== null) notePublished(sessionId, path, opened.published !== undefined)
     })
     return () => {
       controller.abort()
@@ -2516,15 +2543,18 @@ function FileView({
   // Another device of the account may have published, updated, renamed or unpublished the site since the Host last
   // answered, so the Host is asked again when the window comes back and when the Publish dialog opens.
   const askedAgain = useRef<AbortController | null>(null)
+  /** Set once this browser cannot run the page's site, whose plain view then stays. */
+  const unsupported = useRef(false)
   const askAgain = useCallback(() => {
-    if (!isHtml || isFilm || sitePage === 'pending' || sitePage === null) return
+    if (!isHtml || isFilm || sitePage === 'pending' || unsupported.current) return
     askedAgain.current?.abort()
     const controller = new AbortController()
     askedAgain.current = controller
     void openSitePage(sessionId, path, controller.signal).then((opened) => {
-      if (controller.signal.aborted || opened === undefined) return
+      if (controller.signal.aborted || opened === undefined || opened === null) return
       // The same site keeps its page object, so the frame is not loaded again for an answer that changes no address.
       setSitePage(current => current !== null && current !== 'pending' && current.origin === opened.origin && current.name === opened.name
+        && (current.builds === undefined) === (opened.builds === undefined)
         ? current
         : opened)
       takePublished(opened.published ?? null)
@@ -2543,6 +2573,13 @@ function FileView({
     followed.current = reported
     askAgain()
   }, [askAgain, reported, sitePage])
+  // A page whose file or folder had yet to arrive when it opened is asked for again as the file changes.
+  const askedVersion = useRef(version)
+  useEffect(() => {
+    if (askedVersion.current === version) return
+    askedVersion.current = version
+    if (sitePage === null) askAgain()
+  }, [askAgain, sitePage, version])
   useEffect(() => {
     const onFocus = (): void => { askAgain() }
     const onVisible = (): void => { if (document.visibilityState === 'visible') askAgain() }
@@ -2559,7 +2596,6 @@ function FileView({
     if (!pageWanted || isFilm || sitePage !== null || content.status === 'loading') return undefined
     const controller = new AbortController()
     const token = randomUUID()
-    setPageFailed(false)
     setPageLoaded(false)
     // The text view reads one capped page of the file, and refuses a file past its byte cap; the rendered page reads
     // the whole document.
@@ -2571,11 +2607,14 @@ function FileView({
       if (html === undefined) throw new Error('page unavailable')
       return previewDocument(html, path, readAsset, controller.signal, token)
     }).then((built) => {
-      if (!controller.signal.aborted) setPage({ html: built, token })
+      if (controller.signal.aborted) return
+      setPageFailed(false)
+      setPage({ html: built, token })
     }, () => {
       if (controller.signal.aborted) return
+      // The failure screen stays while a retry runs, so the pane never blinks between the two.
+      setPageFailed(text === undefined)
       if (text !== undefined) setPage({ html: text, token })
-      else setPageFailed(true)
     })
     return () => { controller.abort() }
   }, [content, path, readAsset, pageWanted, isFilm, sitePage])
@@ -2602,7 +2641,7 @@ function FileView({
   // An app with no page file opens elsewhere as its built page, and the file manager shows its folder.
   const held = onDevice === false ? liveSite?.held : undefined
   // No answer of the Host moves the bar's controls: each keeps its place while the file stays open.
-  const places = useBarPlaces(`${sessionId}\u0000${path}`, {
+  const kept = useBarPlaces(`${sessionId}\u0000${path}`, {
     view: isHtml ? !sourceless || phoneMain !== null : phonePage !== null,
     openWith: !nativeKnown || (canOpenNative && (onDevice !== false || held !== undefined)),
     // A Host without a desktop, such as hosted Web, opens a page in a tab of the reader's browser instead.
@@ -2611,6 +2650,14 @@ function FileView({
     publish: siteActions,
   }, nativeKnown && onDevice !== undefined && (media || content.status !== 'loading')
     && (!isHtml || isFilm || sitePage !== 'pending') && (!sourceless || phoneMain !== undefined))
+  // A file that did not open keeps only the controls that still do something; no empty places wait for the others.
+  const failure = !media && content.status === 'error' && liveSite === null && (!isHtml || pageFailed || !showPreview) ? content.reason : null
+  const places = failure === null ? kept : {
+    view: 'none', browser: 'none', publish: 'none',
+    openWith: !failure.lost && onDevice === true ? kept.openWith : 'none',
+    share: !failure.lost && onDevice === true ? kept.share : 'none',
+  } as const
+  const failureScreen = failure === null ? null : <FileFailure reason={failure} name={name} t={t} onRetry={onRefresh} />
   const shareButton = places.share === 'none' ? null : places.share === 'held' ? <span className={css.heldPlace} aria-hidden /> : (
     <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
       <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
@@ -2630,6 +2677,7 @@ function FileView({
         if (kind === 'ready') setPageLoaded(true)
         if (typeof data.path === 'string') setRoute(data.path)
       } else if (kind === 'unsupported') {
+        unsupported.current = true
         setSitePage(null)
       } else if (kind === 'navigate' && typeof data.path === 'string') {
         const target = sitePagePath(data.path)
@@ -2641,16 +2689,17 @@ function FileView({
         // page whose credential lapsed while it showed, and every request after the first fetch their own.
         const held = siteAnswer.current
         siteAnswer.current = null
+        const gone = new AbortController()
         const answer = held !== null && Date.now() - held.at < GRANT_PROMPT_MS
           ? held.answer
-          : openSitePage(sessionId, path, new AbortController().signal)
+          : answeredSitePage(sessionId, path, gone.signal, () => { if (!frame.isConnected) gone.abort() })
         // The frame is answered for as long as it is on the page. The Host's answer also changes the site this effect
         // listens for, so the effect may have ended by now; a reply held back for that would leave the frame's entry
         // document waiting for good. The reply names the origin it is for, and a frame showing another one drops it.
         void answer.then((opened) => {
           if (!frame.isConnected) return
           frame.contentWindow?.postMessage(
-            opened === undefined ? { [SITE_CHANNEL]: 'refused' } : { [SITE_CHANNEL]: 'grant', grant: opened.grant },
+            opened === undefined || opened === null ? { [SITE_CHANNEL]: 'refused' } : { [SITE_CHANNEL]: 'grant', grant: opened.grant },
             opened?.origin ?? liveSite.origin,
           )
         })
@@ -2658,12 +2707,23 @@ function FileView({
     }, { signal: controller.signal })
     return () => { controller.abort() }
   }, [frame, liveSite, onNavigate, path, sessionId])
-  // A served app's page is its last build, so a new build loads it again like a change to the file.
+  // A served app's page is its last build, so a new build loads it again like a change to the file; a plain page loads
+  // again when a file its folder serves changes. An app on its dev server reloads itself.
   useEffect(() => {
     const folder = path.slice(0, path.lastIndexOf('/') + 1)
-    onBuilds(liveSite?.builds?.map(page => `${folder}${page}`) ?? [])
-    return () => { onBuilds([]) }
+    onBuilds(liveSite?.builds?.map(page => `${folder}${page}`) ?? [], liveSite !== null && !liveSite.app ? folder : null)
+    return () => { onBuilds([], null) }
   }, [liveSite, onBuilds, path])
+  // Once the packages of an app another device made are installed, its dev server takes over from its last build, at
+  // the same address.
+  const servedBuild = useRef<string | null>(null)
+  useEffect(() => {
+    if (liveSite === null || sitePage === 'pending') return
+    const before = servedBuild.current
+    servedBuild.current = liveSite.builds === undefined ? null : liveSite.origin
+    if (before !== liveSite.origin || liveSite.builds !== undefined || frame === null) return
+    frame.src = route === null ? liveSite.url : new URL(route, liveSite.origin).href
+  }, [frame, liveSite, route, sitePage])
 
   // A change to the file loads the site's page again; the first render already shows the current file.
   const shownVersion = useRef(version)
@@ -3104,8 +3164,8 @@ function FileView({
         </div>
       )}
       {pageWanted && !isFilm && (
-        pageFailed && content.status === 'error'
-          ? <div className={clsx(css.note, css.fileNote)} hidden={!showPreview}>{content.message}</div>
+        failureScreen !== null
+          ? <div className={css.previewStage} hidden={!showPreview}>{failureScreen}</div>
           : (
             <div className={css.previewStage} hidden={!showPreview}>
               {liveSite?.phone !== undefined && (
@@ -3156,6 +3216,7 @@ function FileView({
             <Spinner />
           </div>
         )}
+        {!showPreview && failureScreen}
         {showCode && (
           <>
             {saveState.kind !== 'saved' && saveState.kind !== 'dirty' && saveState.kind !== 'saving' && !saveDialogDismissed && (
@@ -3258,7 +3319,6 @@ function FileView({
           {kind === 'audio' && mediaReady && (
             <audio className={css.audio} src={mediaSrc} controls preload="metadata" aria-label={name} />
           )}
-          {!media && content.status === 'error' && <div className={css.note}>{content.message}</div>}
           {!media && content.status === 'ready' && kind === 'markdown' && (
             <>
               <MarkdownText text={content.file.text} labels={labels} animation={false} />

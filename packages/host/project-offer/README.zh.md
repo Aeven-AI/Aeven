@@ -35,7 +35,7 @@ kind: "package-reference"
 | `credentialRef` | `AEVEN_TOKEN` | 保存每个用户 Aeven 访问令牌的凭据。 |
 | `timeoutMs` | `60000` | 一次不携带数据块的 API 调用的时限。 |
 | `blobTimeoutMs` | `600000` | 一次数据块上传或下载的时限。 |
-| `excludes` | `.git`、`node_modules`、`.venv`、构建缓存、Syncthing 的 `.stfolder`、`.stversions` 和 `.stignore` 等 | 副本在任何位置都略过的文件和文件夹名。 |
+| `excludes` | `.git`、`node_modules`、`.venv`、构建缓存、Syncthing 的 `.stfolder`、`.stversions` 和 `.stignore` 等 | 副本在任何位置都略过的文件和文件夹名。文件同步的冲突副本始终略过。 |
 | `chunkBytes` | `33554432` | 一个数据块的最大明文分片；加上加密开销后必须符合 API 的 `offers.maxBlobBytes`。 |
 | `maxBytes` | `2147483648` | 一份副本携带的最大项目大小；不超过 API 的 `offers.maxBundleBytes`。 |
 | `folder` | `Projects` | 收件人 Aeven 文件夹下存放已接受副本的文件夹。 |

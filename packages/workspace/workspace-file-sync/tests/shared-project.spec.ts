@@ -319,7 +319,7 @@ describe('a shared project\'s folder on a Host serving many accounts', () => {
     expect(opens).toBeGreaterThan(0)
     h.members.clear()
     await h.files.leftProject(SCOPE)
-    expect(h.closed.mock.calls.map(([name]) => name as string).sort()).toEqual(['file-sync/folders', 'file-sync/peers', 'project/members'])
+    expect(h.closed.mock.calls.map(([name]) => name as string).sort()).toEqual(['file-sync/folders', 'file-sync/peers', 'file-sync/turns', 'project/members'])
     expect(h.unshare).toHaveBeenCalledWith('f-project')
     expect(h.sharedOf('w-owner')).toBeUndefined()
     // Joining again opens the project's documents from the sync service, not the closed ones.

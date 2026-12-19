@@ -17,16 +17,16 @@ import type { SessionId } from '@aeven/session'
 import type {} from '@aeven/shell'
 import {
   byRecentUse, fitsDisk, hintedDirectory, locationHint, MANAGED_PROJECTS_FOLDER, MANAGED_TRANSFER_FOLDER, onBatteryPower,
-  placeManagedProject, placeManagedWorkspace, placeWorkspace, WorkspaceFileStatusReport,
+  placeManagedProject, placeManagedWorkspace, placeWorkspace, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP, WorkspaceFileStatusReport,
 } from '@aeven/workspace'
-import type { Workspace, WorkspaceFileFailure, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
+import type { SessionFilesHolder, Workspace, WorkspaceFileFailure, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
 import { CheckoutDiscovery, parentsOf } from './discovery.ts'
 import { EnvFileNames, readEnvFiles, restoreEnvFiles, type EnvFileOptions } from './env-files.ts'
 import { COPY_MISSING, GitUnavailableError, type Git } from './git.ts'
-import { isNestedPath, nestedRepositories, repositoryUnit, type RepositoryUnit } from './nested.ts'
+import { isNestedPath, isUnitOf, nestedRepositories, repositoryUnit, type RepositoryUnit } from './nested.ts'
 import { httpsRemote, publicRemote, remoteKey } from './remote.ts'
 import { untilFolder } from './wait.ts'
-import { WorkState } from './work-state.ts'
+import { checkpointMap, WorkState, type Checkpoint } from './work-state.ts'
 
 /** The document describing the account's repository workspaces, their holders, and copy requests. */
 const REPOSITORIES = 'workspace-git/repository-holders'
@@ -147,11 +147,21 @@ const PREPARATIONS: ReadonlyArray<{ lockfile: string; tool: string; command: str
   { lockfile: 'Gemfile.lock', tool: 'bundle', command: 'bundle install' },
 ]
 
+/** A conversation whose turn runs, or ended and whose work the device that ran it has not checkpointed yet. */
+interface OpenTurn {
+  /** The workspace's repository key. */
+  repository: string
+  device: string
+  /** That device's file transport peer. */
+  peer: string
+}
+
 interface Account {
   device: DeviceId
   document: SyncDocument
+  /** The scope's document of the workspaces that sync as folders, which file sync carries. */
+  folders: SyncDocument
 }
-
 
 /** One repository's environment files as this device follows them. */
 interface EnvFiles {
@@ -201,8 +211,13 @@ export class WorkspaceRepositories {
   private readonly applying = new Map<WorkspaceId, Promise<void>>()
   /** Called on every change of the copy requests, so a waiting request sees the holder's answer. */
   private readonly requestWaiters = new Set<() => void>()
+  // Wakes what waits for another device to checkpoint a turn's work.
+  private readonly turnWaiters = new Set<() => void>()
+  private readonly ending = new AbortController()
   /** Shared-project scopes whose repository document is open on this device. */
   private readonly projects = new Map<string, Promise<Account | undefined>>()
+  /** The workspaces each open scope syncs as folders, by sync scope. */
+  private readonly folders = new Map<string, YMap<unknown>>()
   private readonly names: EnvFileNames
   private readonly statuses: WorkspaceFileStatusReport
   private readonly workState: WorkState
@@ -254,10 +269,9 @@ export class WorkspaceRepositories {
   async released(owner: string, sessionId: SessionId): Promise<void> {
     const repository = this.sessionRepository(sessionId)
     if (repository !== undefined && !this.ctx.workspaceRegistry.filesPaused(owner)) {
-      const target = this.syncTarget(repository.workspace)
-      const scope = target?.scope ?? owner
-      const key = target?.key ?? repository.id
+      const { scope, key } = this.placeOf(repository.workspace, owner)
       for (const unit of await this.units(key, repository.path)) await this.workState.checkpoint(scope, unit.unit, unit.path)
+      await this.closeTurn(scope, sessionId)
     }
   }
 
@@ -267,14 +281,147 @@ export class WorkspaceRepositories {
    */
   turnEnded(sessionId: SessionId): void {
     const repository = this.sessionRepository(sessionId)
-    if (repository !== undefined) this.turning.get(repository.id)?.delete(sessionId)
+    // The session may have been filed elsewhere since its turn began, and its turn is over in every repository.
+    let ran = false
+    for (const sessions of this.turning.values()) ran = sessions.delete(sessionId) || ran
+    if (!ran || repository?.owner === undefined || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
+    this.checkpointSoon(sessionId, { ...repository, owner: repository.owner })
+  }
+
+  /**
+   * Checkpoint a session's repository shortly after the reader changed a file of it in this app.
+   * @param sessionId - the session whose file changed.
+   */
+  edited(sessionId: SessionId): void {
+    const repository = this.sessionRepository(sessionId)
     if (repository?.owner === undefined || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
-    const target = this.syncTarget(repository.workspace)
-    const scope = target?.scope ?? repository.owner
-    const key = target?.key ?? repository.id
-    void this.units(key, repository.path).then((units) => {
-      for (const unit of units) this.workState.schedule(scope, unit.unit, unit.path)
-    }, (error: unknown) => { this.warn(`finding the repositories of ${repository.path} failed: ${String(error)}`) })
+    // A running turn's end checkpoints the change with the turn's.
+    if ((this.turning.get(repository.id)?.size ?? 0) > 0) return
+    const { scope, key } = this.placeOf(repository.workspace, repository.owner)
+    void this.openTurn(scope, key, sessionId).catch((error: unknown) => { this.warn(String(error)) })
+    this.checkpointSoon(sessionId, { ...repository, owner: repository.owner })
+  }
+
+  private checkpointSoon(sessionId: SessionId, repository: { path: string; owner: string; workspace: Workspace }): void {
+    const { scope, key } = this.placeOf(repository.workspace, repository.owner)
+    void this.units(key, repository.path).then(async (units) => {
+      await Promise.all(units.map(unit => this.workState.schedule(scope, unit.unit, unit.path)))
+      if (!this.isTurning(sessionId)) await this.closeTurn(scope, sessionId)
+      // Work that reached this device while the turn ran applies now.
+      await this.bringIn(repository.workspace, repository.path, repository.owner)
+    }).catch((error: unknown) => { this.warn(`checkpointing ${repository.path} failed: ${String(error)}`) })
+  }
+
+  /** State that a conversation changes files here, so a device that continues it waits for the work that leaves. */
+  private async openTurn(scope: string, repository: string, sessionId: SessionId): Promise<void> {
+    const account = await this.scopeAccount(scope)
+    const peer = await this.ctx.get('fileSync')?.peerId()
+    if (account === undefined || peer === undefined) return
+    turnMap(account).set(sessionId, { repository, device: account.device, peer })
+  }
+
+  /** Withdraw this device's {@link openTurn}: its checkpoint holds the turn's work. */
+  private async closeTurn(scope: string, sessionId: SessionId): Promise<void> {
+    const account = await this.scopeAccount(scope)
+    if (account !== undefined && turnMap(account).get(sessionId)?.device === account.device) turnMap(account).delete(sessionId)
+  }
+
+  /** Wait until the device that ran a conversation's last turn has checkpointed it, while that device is connected. */
+  private async turnLeft(scope: string, sessionId: SessionId, signal: AbortSignal): Promise<FileSyncPeerId | undefined> {
+    const account = await this.scopeAccount(scope)
+    const fileSync = this.ctx.get('fileSync')
+    if (account === undefined || fileSync === undefined) return undefined
+    const open = (): OpenTurn | undefined => {
+      const turn = turnMap(account).get(sessionId)
+      return turn === undefined || turn.device === account.device ? undefined : turn
+    }
+    const turn = open()
+    if (turn === undefined) return undefined
+    const peer = brandString<FileSyncPeerId>(turn.peer)
+    if (!await fileSync.connected(peer)) return undefined
+    const over = (): true | undefined => signal.aborted || open() === undefined ? true : undefined
+    const left = await this.until(Date.now() + this.options.handoffStallMs, this.turnWaiters, over, signal)
+    return left === true && !signal.aborted ? undefined : peer
+  }
+
+  /** Whether a conversation's turn runs on this device. */
+  private isTurning(sessionId: SessionId): boolean {
+    return [...this.turning.values()].some(sessions => sessions.has(sessionId))
+  }
+
+  private scopeAccount(scope: string): Promise<Account | undefined> {
+    return this.accounts.get(scope) ?? this.projects.get(scope) ?? Promise.resolve(undefined)
+  }
+
+  /**
+   * Wait until this device holds the work a conversation's last turn on another device left in its repository.
+   * @param sessionId - the conversation.
+   * @param signal - the caller's cancellation, which ends the wait.
+   * @returns undefined once it is here, or the device whose work is missing.
+   */
+  async missingFrom(sessionId: SessionId, signal: AbortSignal): Promise<SessionFilesHolder | undefined> {
+    const repository = this.sessionRepository(sessionId)
+    const fileSync = this.ctx.get('fileSync')
+    const owner = repository?.owner
+    if (fileSync === undefined || repository === undefined || owner === undefined || this.ctx.workspaceRegistry.filesPaused(owner)) {
+      return undefined
+    }
+    const { scope } = this.placeOf(repository.workspace, owner)
+    const peer = await this.turnLeft(scope, sessionId, signal)
+      ?? await this.bringIn(repository.workspace, repository.path, owner, signal)
+    if (peer === undefined) return undefined
+    const account = await this.scopeAccount(scope)
+    const stated = account === undefined ? [] : [...turnMap(account).values(), ...checkpointMap(account).values()]
+    const id = stated.find(entry => entry.peer === peer)?.device
+    const device = id === undefined ? undefined : (await this.ctx.sync.devices(owner)).find(listed => listed.id === id)?.name
+    return { ...device === undefined ? {} : { device }, connected: await fileSync.connected(peer) }
+  }
+
+  /**
+   * Bring in work of other devices without a turn here, unless a turn of the repository runs, whose work tree that
+   * would change under it. Local changes the other device's work does not hold stay as they are.
+   * @param found - the repositories of the work tree, when the caller already listed them.
+   * @returns the file transport peer of a device whose work had not arrived, or undefined.
+   */
+  private async bringIn(
+    workspace: Workspace, path: string, owner: string, signal: AbortSignal = this.ending.signal,
+    found?: ReadonlyArray<{ unit: RepositoryUnit; path: string }>,
+  ): Promise<FileSyncPeerId | undefined> {
+    let missing: FileSyncPeerId | undefined
+    await this.oneApplyAtATime(workspace.id, signal, async () => {
+      if ((this.turning.get(workspace.id)?.size ?? 0) > 0) return
+      const { scope, key } = this.placeOf(workspace, owner)
+      for (const unit of found ?? await this.units(key, path)) {
+        if (signal.aborted) return
+        missing = await this.workState.apply(scope, unit.unit, unit.path, signal, true) ?? missing
+      }
+    })
+    return missing
+  }
+
+  /**
+   * Bring another device's new checkpoints into the repositories here, so their files are current before anybody asks.
+   * @param scope - the account or the shared project's sync scope.
+   * @param units - the repositories whose checkpoints are new.
+   */
+  private arrived(scope: string, units: readonly string[]): void {
+    for (const workspace of this.ctx.workspaceRegistry.list()) {
+      const { owner, path } = workspace
+      if (owner === undefined || path === undefined || workspace.kind !== 'folder' || this.ctx.workspaceRegistry.filesPaused(owner)) continue
+      const place = this.placeOf(workspace, owner)
+      if (place.scope !== scope || !units.some(unit => isUnitOf(place.key, unit))) continue
+      if (!isWorkTree(path) || this.syncsAsFolder(workspace, owner)) continue
+      void this.bringIn(workspace, path, owner)
+    }
+  }
+
+  /**
+   * Bring in a checkpoint that had not arrived when it was wanted, once its transfer folder changes.
+   * @param folder - the changed folder.
+   */
+  folderChanged(folder: FileSyncFolderId): void {
+    const awaited = this.workState.awaits(folder)
+    if (awaited !== undefined && this.ctx.get('fileSync')?.status(folder)?.state === 'idle') this.arrived(awaited.owner, [awaited.unit])
   }
 
   /**
@@ -295,16 +442,17 @@ export class WorkspaceRepositories {
       sessions.add(sessionId)
       return
     }
+    const place = this.placeOf(repository.workspace, owner)
+    await this.turnLeft(place.scope, sessionId, signal)
     await this.oneApplyAtATime(repository.id, signal, async () => {
       // A turn stopped while it waited does not run, and its end was already reported.
       if (signal.aborted) return
       const others = [...sessions].some(running => running !== sessionId)
       sessions.add(sessionId)
-      const target = this.syncTarget(repository.workspace)
-      const scope = target?.scope ?? owner
-      const key = target?.key ?? repository.id
+      const { scope, key } = place
+      void this.openTurn(scope, key, sessionId).catch((error: unknown) => { this.warn(String(error)) })
       const units = await this.units(key, repository.path)
-      for (const unit of units) this.workState.postpone(unit.unit)
+      for (const unit of units) this.workState.flush(unit.unit)
       if (others) return
       // The workspace's own repository first: moving its branch leaves the folders of the ones inside it alone.
       for (const unit of units) await this.workState.apply(scope, unit.unit, unit.path, signal)
@@ -335,7 +483,8 @@ export class WorkspaceRepositories {
   /**
    * Bring a session's repository here for a reader of its files, such as the explorer of a client following the
    * session: fetch it as a turn would, then apply newer work another device left in it, unless a turn of a session of
-   * this repository runs here, whose work tree the apply would change under it.
+   * this repository runs here, whose work tree the apply would change under it. Local changes the other device's work
+   * does not hold stay as they are: only a turn combines the two.
    * @param sessionId - the session whose files are wanted.
    * @param signal - the reader's cancellation; an abort ends the wait, not the fetch.
    */
@@ -344,13 +493,7 @@ export class WorkspaceRepositories {
     const repository = this.sessionRepository(sessionId)
     const owner = repository?.owner
     if (repository === undefined || owner === undefined || this.ctx.workspaceRegistry.filesPaused(owner)) return
-    await this.oneApplyAtATime(repository.id, signal, async () => {
-      if ((this.turning.get(repository.id)?.size ?? 0) > 0) return
-      for (const unit of await this.units(repository.id, repository.path)) {
-        if (signal.aborted) return
-        await this.workState.apply(owner, unit.unit, unit.path, signal)
-      }
-    })
+    await this.bringIn(repository.workspace, repository.path, owner, signal)
   }
 
   /**
@@ -449,7 +592,21 @@ export class WorkspaceRepositories {
     return { scope: `project-${projectId}`, key: brandString<WorkspaceId>(projectId), projectId }
   }
 
-  /** The repository workspace a session works in on this device, when it is a bound Git work tree. */
+  /** The sync scope a workspace's repository travels in, and its key there: its shared project's, or its account's. */
+  private placeOf(workspace: Workspace, owner: string): { scope: string; key: WorkspaceId } {
+    return this.syncTarget(workspace) ?? { scope: owner, key: workspace.id }
+  }
+
+  /**
+   * Whether file sync carries a workspace as a folder, as it does one that became a Git work tree after the account's
+   * devices began to sync it. Git sync leaves such a workspace alone, so its files never travel both ways.
+   */
+  private syncsAsFolder(workspace: Workspace, owner: string): boolean {
+    const { scope, key } = this.placeOf(workspace, owner)
+    return this.folders.get(scope)?.has(key) === true || this.folders.get(owner)?.has(workspace.id) === true
+  }
+
+  /** The repository workspace a session works in on this device, when it is a bound Git work tree that Git sync carries. */
   private sessionRepository(
     sessionId: SessionId,
   ): { id: WorkspaceId; path: string; owner: string | undefined; workspace: Workspace } | undefined {
@@ -457,33 +614,51 @@ export class WorkspaceRepositories {
     if (placement.state !== 'filed') return undefined
     const { workspace } = placement
     if (workspace.kind !== 'folder' || workspace.path === undefined || !isWorkTree(workspace.path)) return undefined
+    if (workspace.owner !== undefined && this.syncsAsFolder(workspace, workspace.owner)) return undefined
     return { id: workspace.id, path: workspace.path, owner: workspace.owner, workspace }
   }
 
   /**
-   * Open a shared project's repository document once its scope syncs here, withdraw stale copy requests, and reconcile.
+   * Open a shared project's repository document once its scope syncs here, and reconcile. Later calls for an open
+   * project, whose scope reports every connection and loss of one, return at once.
    * @param scope - the project's sync scope (`project-<projectId>`).
    */
   async attachProject(scope: string): Promise<void> {
-    const project = await this.project(scope)
-    if (project === undefined) return
-    const requests = requestMap(project)
-    for (const key of [...requests.keys()]) {
-      if (key.endsWith(`/${project.device}`)) requests.delete(key)
-    }
-    if (this.options.managedRoot !== undefined) await rm(this.transferRootOf(scope), { recursive: true, force: true })
-    this.reconcileAll()
-    await this.serve(scope)
+    if (this.projects.has(scope)) return
+    if (await this.project(scope) !== undefined) this.reconcileAll()
   }
 
-  /** A shared project's open document, opened on first use once this device syncs the project scope. */
+  /**
+   * Close a shared project's document because it started over under a new project key or the last member account here
+   * left it; the next status of a joined project opens it again.
+   * @param scope - the project's sync scope.
+   */
+  async resetProject(scope: string): Promise<void> {
+    const opening = this.projects.get(scope)
+    this.projects.delete(scope)
+    this.close(scope, await opening)
+  }
+
+  /**
+   * A shared project's open document, opened on first use once this device syncs the project scope. Opening it withdraws
+   * the copy requests a previous run left, whose transfers are never resumed, and answers the other members' requests.
+   */
   private project(scope: string): Promise<Account | undefined> {
     let opening = this.projects.get(scope)
     if (opening === undefined) {
       const { state, device } = this.ctx.sync.status(scope)
       if (state === 'disabled' || state === 'starting' || device === undefined) return Promise.resolve(undefined)
-      opening = this.open(scope, device, true)
+      opening = this.open(scope, device, true).then(async (project) => {
+        if (project === undefined) return undefined
+        const requests = requestMap(project)
+        for (const key of [...requests.keys()]) {
+          if (key.endsWith(`/${project.device}`)) requests.delete(key)
+        }
+        if (this.options.managedRoot !== undefined) await rm(this.transferRootOf(scope), { recursive: true, force: true })
+        return project
+      })
       this.projects.set(scope, opening)
+      void this.serve(scope)
     }
     return opening
   }
@@ -550,7 +725,7 @@ export class WorkspaceRepositories {
     const opening = this.accounts.get(owner)
     this.accounts.delete(owner)
     const account = await opening
-    account?.document.close()
+    this.close(owner, account)
     for (const [workspace, files] of this.env) {
       if (files.owner !== owner) continue
       files.document.close()
@@ -561,6 +736,7 @@ export class WorkspaceRepositories {
   /** Let running passes finish, stop serving copies, close every open document, and withdraw reported file statuses. */
   async dispose(): Promise<void> {
     this.disposed = true
+    this.ending.abort()
     clearTimeout(this.startTimer)
     this.releaseStart()
     await Promise.all([...this.passes.values(), ...this.serving.values()])
@@ -569,7 +745,7 @@ export class WorkspaceRepositories {
     for (const owner of [...this.accounts.keys()]) await this.reset(owner)
     for (const [scope, opening] of [...this.projects]) {
       this.projects.delete(scope)
-      ;(await opening)?.document.close()
+      this.close(scope, await opening)
     }
     this.statuses.clear()
   }
@@ -586,21 +762,43 @@ export class WorkspaceRepositories {
     return opening
   }
 
+  private close(scope: string, account: Account | undefined): void {
+    this.folders.delete(scope)
+    account?.document.close()
+    account?.folders.close()
+  }
+
   private open(owner: string, device: DeviceId, isProject = false): Promise<Account | undefined> {
     const opened = (isProject ? Promise.resolve() : this.ctx.sync.retireDocument(owner, RETIRED_REPOSITORIES))
-      .then(() => this.ctx.sync.openDocument(owner, REPOSITORIES))
-    return opened.then((document) => {
-      repositoryMap({ device, document }).observe((_event: YMapEvent<SyncedRepository>, transaction: Transaction) => {
-        if (!transaction.local) {
-          if (isProject) this.reconcileAll()
-          else void this.reconcile(owner)
-        }
+      .then(() => Promise.all([
+        this.ctx.sync.openDocument(owner, REPOSITORIES),
+        this.ctx.sync.openDocument(owner, SYNCED_FOLDERS_DOCUMENT),
+      ]))
+    return opened.then(([document, folders]) => {
+      const account: Account = { device, document, folders }
+      const changed = (): void => {
+        if (isProject) this.reconcileAll()
+        else void this.reconcile(owner)
+      }
+      repositoryMap(account).observe((_event: YMapEvent<SyncedRepository>, transaction: Transaction) => {
+        if (!transaction.local) changed()
       })
-      requestMap({ device, document }).observe((_event: YMapEvent<CopyRequest>, transaction: Transaction) => {
+      checkpointMap(account).observe((event: YMapEvent<Checkpoint>, transaction: Transaction) => {
+        if (transaction.local) return
+        this.arrived(owner, [...event.changes.keys.keys()].map(key => key.slice(0, key.lastIndexOf('/'))))
+      })
+      turnMap(account).observe(() => { for (const wake of this.turnWaiters) wake() })
+      const synced = folders.doc.getMap<unknown>(SYNCED_FOLDERS_MAP)
+      this.folders.set(owner, synced)
+      // File sync describes a folder on this device as well, so a local change counts; its size changes nothing here.
+      synced.observe((event: YMapEvent<unknown>) => {
+        if ([...event.changes.keys.values()].some(change => change.action !== 'update')) changed()
+      })
+      requestMap(account).observe((_event: YMapEvent<CopyRequest>, transaction: Transaction) => {
         for (const wake of this.requestWaiters) wake()
         if (!transaction.local) void this.serve(owner)
       })
-      return { device, document }
+      return account
     }).catch((error: unknown) => {
       if (isProject) this.projects.delete(owner)
       else this.accounts.delete(owner)
@@ -646,6 +844,12 @@ export class WorkspaceRepositories {
       const repoKey = shared === undefined ? workspace.id : shared.key
       const repoMap = repositoryMap(repoAccount)
       const repoHolders = holderMap(repoAccount)
+      if (this.syncsAsFolder(workspace, owner)) {
+        // Another device's description stays its own to withdraw; an older Æven there would only write it again.
+        if (repoHolders.has(`${repoKey}/${repoAccount.device}`)) repoHolders.delete(`${repoKey}/${repoAccount.device}`)
+        if (repoMap.get(repoKey)?.device === repoAccount.device) repoMap.delete(repoKey)
+        continue
+      }
       if (workspace.kind === 'folder' && workspace.path !== undefined && isWorkTree(workspace.path)) {
         held.add(workspace.id)
         const path = workspace.path
@@ -667,7 +871,16 @@ export class WorkspaceRepositories {
         if (this.options.managedRoot === undefined && shared === undefined) await this.publishEnv(owner, workspace.id, workspace.path)
         await this.arriveNested(workspace, workspace.path, repoMap.get(repoKey)?.nested ?? [])
         // The pass also catches work done outside a turn; an unchanged work tree writes nothing.
-        for (const unit of await this.units(repoKey, path, found())) void this.workState.checkpoint(repoScope, unit.unit, unit.path)
+        const units = await this.units(repoKey, path, found())
+        const written = units.map(unit => this.workState.checkpoint(repoScope, unit.unit, unit.path))
+        void Promise.all(written).then(async () => {
+          // A turn this device was switched off in left its work in the checkpoint just written.
+          for (const [session, turn] of [...turnMap(repoAccount).entries()]) {
+            if (turn.repository !== repoKey || turn.device !== repoAccount.device) continue
+            if (!this.isTurning(brandString<SessionId>(session))) turnMap(repoAccount).delete(session)
+          }
+          await this.bringIn(workspace, path, owner, this.ending.signal, units)
+        }).catch((error: unknown) => { this.warn(String(error)) })
       } else if (workspace.kind === 'remote') {
         if (shared !== undefined && this.options.managedRoot !== undefined) {
           const sharedDir = await placeManagedProject(this.options.managedRoot, shared.projectId)
@@ -1155,10 +1368,13 @@ export class WorkspaceRepositories {
   }
 
   /** Resolve with the first value `check` returns while waiters are woken, or undefined at the deadline. */
-  private until<T>(deadline: number, waiters: Set<() => void>, check: () => T | undefined): Promise<T | undefined> {
+  private until<T>(
+    deadline: number, waiters: Set<() => void>, check: () => T | undefined, signal?: AbortSignal,
+  ): Promise<T | undefined> {
     return new Promise((resolve) => {
       const settle = (value: T | undefined): void => {
         waiters.delete(wake)
+        signal?.removeEventListener('abort', wake)
         clearTimeout(timer)
         resolve(value)
       }
@@ -1168,6 +1384,7 @@ export class WorkspaceRepositories {
       }
       const timer = setTimeout(() => { settle(undefined) }, Math.max(0, deadline - Date.now()))
       waiters.add(wake)
+      signal?.addEventListener('abort', wake, { once: true })
       wake()
     })
   }
@@ -1189,6 +1406,11 @@ function holderMap(account: Account): YMap<boolean> {
 /** `<workspace id>/<device id>` for each device asking for a copy of the workspace's repository. */
 function requestMap(account: Account): YMap<CopyRequest> {
   return account.document.doc.getMap<CopyRequest>('requests')
+}
+
+/** The conversations whose last turn's work is not in a checkpoint yet, by session id. */
+function turnMap(account: Account): YMap<OpenTurn> {
+  return account.document.doc.getMap<OpenTurn>('turns')
 }
 
 /** A served copy's key across accounts: an account's request key, which names a device of that account. */

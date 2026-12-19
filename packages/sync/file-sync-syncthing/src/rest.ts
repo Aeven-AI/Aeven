@@ -12,6 +12,9 @@ export const folderSummarySchema = z.object({
   needBytes: z.number(),
   needFiles: z.number(),
   pullErrors: z.number().optional(),
+  /** This device's own change count in the folder, and the count received from each other device. */
+  sequence: z.number().optional(),
+  remoteSequence: z.record(z.string(), z.number()).nullable().optional(),
   error: z.string().optional(),
 })
 
@@ -21,6 +24,7 @@ export type FolderSummary = z.infer<typeof folderSummarySchema>
 const eventSchema = z.object({
   id: z.number(),
   type: z.string(),
+  time: z.string().optional(),
   data: z.unknown(),
 })
 
@@ -28,6 +32,16 @@ const eventSchema = z.object({
 export type SyncthingEvent = z.infer<typeof eventSchema>
 
 const eventsSchema = z.array(eventSchema)
+
+/** `data` of a `LocalIndexUpdated` event: the files whose entries in this device's index changed. */
+const localChangesSchema = z.object({ folder: z.string(), filenames: z.array(z.string()) })
+
+/** One side of a `/rest/db/file` answer; a version counter is `<device>:<value>`. */
+const fileEntrySchema = z.object({ deleted: z.boolean().optional(), version: z.array(z.string()).nullable().optional() })
+const fileSchema = z.object({ local: fileEntrySchema.nullable().optional(), global: fileEntrySchema.nullable().optional() })
+
+/** What Syncthing knows of one file: this device's entry and the newest one of the folder's devices. */
+export type FileEntries = z.infer<typeof fileSchema>
 
 const folderConfigSchema = z.object({ id: z.string(), label: z.string(), path: z.string(), paused: z.boolean().default(false) })
 const deviceConfigSchema = z.object({ deviceID: z.string(), name: z.string() })
@@ -140,6 +154,40 @@ export class SyncthingRest {
    */
   async folderStatus(folder: string): Promise<FolderSummary> {
     return folderSummarySchema.parse(await this.request('GET', `/rest/db/status?folder=${encodeURIComponent(folder)}`))
+  }
+
+  /**
+   * Read what the folder's devices know of one file.
+   * @param folder - the folder id.
+   * @param path - `/`-separated path relative to the folder.
+   * @returns this device's entry and the newest one, or undefined for a file no device of the folder knows.
+   */
+  async file(folder: string, path: string): Promise<FileEntries | undefined> {
+    try {
+      return fileSchema.parse(await this.request('GET', `/rest/db/file?folder=${encodeURIComponent(folder)}&file=${encodeURIComponent(path)}`))
+    } catch (error) {
+      // Syncthing answers 404 for a file no device of the folder holds.
+      if (error instanceof SyncthingRequestError && error.status === 404) return undefined
+      throw error
+    }
+  }
+
+  /**
+   * The files of a folder whose entries changed on this device since a time. Syncthing buffers its last 1,000 changes
+   * from the first call on, so one call after the start makes later ones complete.
+   * @param folder - the folder id.
+   * @param since - the time, in milliseconds since the epoch.
+   * @returns their `/`-separated paths.
+   */
+  async changedFiles(folder: string, since: number): Promise<Set<string>> {
+    const events = eventsSchema.parse(await this.request('GET', '/rest/events?since=0&timeout=0&events=LocalIndexUpdated'))
+    const changed = new Set<string>()
+    for (const event of events) {
+      if (event.time === undefined || Date.parse(event.time) < since) continue
+      const data = localChangesSchema.safeParse(event.data)
+      if (data.success && data.data.folder === folder) for (const name of data.data.filenames) changed.add(name.replaceAll('\\', '/'))
+    }
+    return changed
   }
 
   /**

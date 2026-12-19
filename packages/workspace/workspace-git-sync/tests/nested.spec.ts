@@ -11,7 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { FileSyncFolder, FileSyncFolderId, FileSyncFolderStatus } from '@aeven/file-sync'
 import { brandString } from '@aeven/brand'
 import type { SessionId } from '@aeven/session'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { WorkspaceRepositories, type SyncedRepository, type WorkspaceRepositoriesOptions } from '../src/repositories.ts'
 import type { CheckoutDiscovery } from '../src/discovery.ts'
@@ -74,6 +74,7 @@ function account() {
         }
       },
       unshare: () => Promise.resolve(),
+      scan: () => Promise.resolve(),
       status: () => idle,
     }
     const ctx = {
@@ -89,6 +90,7 @@ function account() {
         status: () => ({ state: 'ready', device: id }),
         openDocument: (_owner: string, name: string) => Promise.resolve({ doc: copy(id, name), close: () => {} }),
         retireDocument: () => Promise.resolve(),
+        devices: () => Promise.resolve([{ id: 'desktop', name: 'The desktop' }]),
       },
       bail: () => undefined,
       get: (name: string) => name === 'fileSync' ? fileSync : undefined,
@@ -111,12 +113,21 @@ function account() {
     } as unknown as WorkspaceRepositoriesOptions
     const repositories = new WorkspaceRepositories(ctx, runner, {} as CheckoutDiscovery, options)
     fleet.push(repositories)
-    const internals = repositories as unknown as { passes: Map<string, Promise<void>>; workState: { writing: Map<string, Promise<void>> } }
+    const internals = repositories as unknown as {
+      passes: Map<string, Promise<void>>
+      applying: Map<string, Promise<void>>
+      workState: { writing: Map<string, Promise<void>> }
+    }
     /** Run a pass and wait for it and the checkpoints it started. */
     const pass = async (): Promise<void> => {
       repositories.reconcileAll()
       await internals.passes.get(OWNER)
       await Promise.all(internals.workState.writing.values())
+      // A pass then brings in what other devices left.
+      do {
+        await new Promise(resolve => setImmediate(resolve))
+        await Promise.all([...internals.applying.values(), ...internals.workState.writing.values()])
+      } while (internals.applying.size > 0)
     }
     const description = (): SyncedRepository | undefined =>
       copy(id, 'workspace-git/repository-holders').getMap<SyncedRepository>('repositories').get(WORKSPACE)
@@ -239,5 +250,53 @@ describe('a repository inside a repository workspace', () => {
     expect(existsSync(join(copy, 'site', '.git'))).toBe(false)
     expect(readFileSync(join(copy, 'site', 'notes.md'), 'utf8')).toBe('mine\n')
     expect(made.warnings.some(message => message.includes('already holds other files'))).toBe(true)
+  })
+})
+
+describe('a turn on one device', () => {
+  /** A repository both devices hold. */
+  async function shared() {
+    const made = account()
+    const { remote } = await website(made)
+    const at = async (id: string) => {
+      const path = join(made.root, `${id}-home`, 'site')
+      await git(made.root, 'clone', remote, path)
+      const device = made.device(id, path)
+      await device.repositories.attach(OWNER)
+      await device.pass()
+      return { ...device, page: join(path, 'index.html') }
+    }
+    return { desktop: await at('desktop'), cloud: await at('cloud') }
+  }
+  const signal = new AbortController().signal
+
+  it('shows its changes on the other device without a turn there', async () => {
+    const { desktop, cloud } = await shared()
+    await desktop.repositories.beforeTurn(SESSION, signal)
+    write(desktop.page, 'changed\n')
+    desktop.repositories.turnEnded(SESSION)
+    await vi.waitFor(() => { expect(readFileSync(cloud.page, 'utf8')).toBe('changed\n') }, 10_000)
+  })
+
+  it('is waited for by the next turn and by a publish on the other device', async () => {
+    const { desktop, cloud } = await shared()
+    await desktop.repositories.beforeTurn(SESSION, signal)
+    const order: string[] = []
+    const publish = cloud.repositories.missingFrom(SESSION, signal).then((missing) => {
+      order.push(`publish ${readFileSync(cloud.page, 'utf8').trim()}`)
+      return missing
+    })
+    const turn = cloud.repositories.beforeTurn(SESSION, signal).then(() => { order.push(`turn ${readFileSync(cloud.page, 'utf8').trim()}`) })
+    write(desktop.page, 'changed\n')
+    desktop.repositories.turnEnded(SESSION)
+    expect(await publish).toBeUndefined()
+    await turn
+    expect(order.sort()).toEqual(['publish changed', 'turn changed'])
+  })
+
+  it('whose device never finishes it is named to a publish on the other device', async () => {
+    const { desktop, cloud } = await shared()
+    await desktop.repositories.beforeTurn(SESSION, signal)
+    expect(await cloud.repositories.missingFrom(SESSION, signal)).toEqual({ device: 'The desktop', connected: true })
   })
 })

@@ -291,6 +291,77 @@ describe('a site another device of the account changed', () => {
     expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
   })
 
+  it('shows the app once its files arrive, for a page the Host could not open at first', async () => {
+    let arrived = false
+    const answered = new Response(JSON.stringify(sitePage(false)), { headers: { 'Content-Type': 'application/json' } })
+    const fetch = () => Promise.resolve(arrived ? answered.clone() : new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } }))
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+    mount()
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull() })
+    arrived = true
+    fireEvent.focus(window)
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+  })
+
+  it('shows Publish by itself when the request for the app failed once, as on a phone\'s network', async () => {
+    let asked = 0
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => {
+      asked += 1
+      return asked === 1
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : Promise.resolve(new Response(JSON.stringify(sitePage(true)), { headers: { 'Content-Type': 'application/json' } }))
+    } } })
+    mount()
+    expect(await screen.findByRole('button', { name: 'Published' }, { timeout: 3000 })).toBeTruthy()
+  })
+
+  it('shows the app by itself once the Host is back, for a page loaded while it was restarting', async () => {
+    let up = false
+    const down = () => Promise.reject(new TypeError('Failed to fetch'))
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => up
+      ? Promise.resolve(new Response(JSON.stringify(sitePage(false)), { headers: { 'Content-Type': 'application/json' } }))
+      : down() } })
+    const { remote } = remoteDouble()
+    const files = (remote as unknown as { workspaceFiles: Record<string, (...args: never[]) => unknown> }).workspaceFiles
+    for (const name of ['open', 'read', 'list', 'access']) {
+      const served = files[name]!
+      // What the client API answers for a request no Host took.
+      files[name] = (...args: never[]) => up
+        ? served(...args)
+        : Promise.resolve({ ok: false, error: { code: 'gateway/carrier-failed', message: `client api: workspaceFiles/${name} failed: Failed to fetch` } })
+    }
+    files.changes = async function* (_session: string, signal: AbortSignal) {
+      if (!up) throw new TypeError('Failed to fetch')
+      yield { changes: [] }
+      await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    }
+    mount({ remote })
+    const failure = await screen.findByRole('alert')
+    expect(failure.textContent).toBe('Can’t reach ÆvenThis opens by itself as soon as Æven is back.Try again')
+    expect(document.body.textContent).not.toContain('Failed to fetch')
+    up = true
+    expect(await screen.findByRole('button', { name: 'Publish' }, { timeout: 4000 })).toBeTruthy()
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+  })
+
+  it('says that a page is gone, with only its menu beside the path, and opens it on Try again once it is there', async () => {
+    let there = false
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => Promise.resolve(new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } })) } })
+    const { remote } = remoteDouble()
+    const files = (remote as unknown as { workspaceFiles: Record<string, (session: string, path: string) => unknown> }).workspaceFiles
+    for (const name of ['open', 'read']) {
+      const served = files[name]!
+      files[name] = (session, path) => there ? served(session, path) : missing(path)
+    }
+    mount({ remote })
+    const failure = await screen.findByRole('alert')
+    expect(failure.textContent).toBe('Can’t open index.htmlNo longer existsTry again')
+    expect(barLabels().filter(label => label !== '')).toEqual(['Reload page', 'More options'])
+    there = true
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+  })
+
   it('shows the site unpublished by the other device once the tab is shown again', async () => {
     const host = changingHost()
     host.set(sitePage(true))

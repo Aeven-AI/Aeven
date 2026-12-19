@@ -2,8 +2,13 @@
  * Earlier versions of site folders, kept on the Host so the preview can put an app back as it was. A version is the
  * folder's files as a turn of the agent found them before its first tool ran, or as a restore found them, kept only
  * when they differ from the newest version. Each site keeps its newest `maxVersions` versions in a folder named by the
- * site's id: `index.json` lists them, `versions/` holds each version's files, each the SHA-256 of its content by its
- * place in the folder, and `files/` holds each content once, named by its SHA-256.
+ * site's id: `kept/` holds one empty file per version, named `<epoch ms>.<author>.<version>`, `versions/` holds each
+ * version's files, each the SHA-256 of its content by its place in the folder, and `files/` holds each content once,
+ * named by its SHA-256.
+ *
+ * File sync carries the folder to the account's other devices, whose agents keep versions of the same site. Every
+ * stored name follows from its content, so two devices never write one file differently. An `index.json`, and a
+ * conflict copy of one, comes from an earlier build that listed the versions in one file; its versions are listed too.
  * @module
  */
 
@@ -39,10 +44,11 @@ export interface AppVersionFile {
   readonly read: () => Promise<Uint8Array>
 }
 
-/** One site's index as stored. */
-interface StoredIndex {
-  readonly entries: AppVersionEntry[]
-}
+/** The name of a kept version's file in `kept/`. */
+const KEPT_NAME = /^(?<at>\d+)\.(?<by>agent|editor)\.(?<version>[0-9a-f]{64})$/u
+
+/** An earlier build's list of a site's versions, or file sync's copy of another device's. */
+const INDEX_NAME = /^index(?:\.sync-conflict-[0-9A-Z-]+)?\.json$/u
 
 /**
  * The SHA-256 of some bytes, in lowercase hex.
@@ -135,16 +141,6 @@ export class AppVersions {
   }
 
   /**
-   * The version of a folder's files now.
-   * @param site - the site's id.
-   * @param files - the folder's files now.
-   * @returns the version.
-   */
-  async current(site: string, files: readonly AppVersionFile[]): Promise<AppVersionId> {
-    return versionOf((await this.hashes(site, files)).hashes)
-  }
-
-  /**
    * Keep a folder's files as they are now, unless they are the newest version already.
    * @param site - the site's id.
    * @param files - the folder's files now.
@@ -155,11 +151,12 @@ export class AppVersions {
     await this.#serially(site, async () => {
       const { hashes, read } = await this.hashes(site, files)
       const version = versionOf(hashes)
-      const index = await this.#index(site)
-      if (index.entries[0]?.version === version) return
+      const held = await this.#entries(site)
+      if (held[0]?.version === version) return
       const folder = this.#folder(site)
       await mkdir(join(folder, 'files'), { recursive: true })
       await mkdir(join(folder, 'versions'), { recursive: true })
+      await mkdir(join(folder, 'kept'), { recursive: true })
       const uniqueByHash = new Map<string, AppVersionFile>()
       for (const file of files) {
         const hash = hashes[file.place] as string
@@ -173,15 +170,14 @@ export class AppVersions {
         if (sha256(content) !== hash) throw new Error(`${file.place} changed while its version was kept`)
         await writeFile(stored, content)
       })
-      await writeFile(join(folder, 'versions', `${version}.json`), JSON.stringify(hashes))
-      const entries = [{ version, at: now, by }, ...index.entries.filter(entry => entry.version !== version)]
-      const kept = entries.slice(0, this.maxVersions)
-      await mapBounded(entries.slice(this.maxVersions), FILE_CONCURRENCY, dropped =>
-        rm(join(folder, 'versions', `${dropped.version}.json`), { force: true }))
-      const staging = join(folder, `index.${String(now)}.tmp`)
-      await writeFile(staging, JSON.stringify({ entries: kept } satisfies StoredIndex))
-      await rename(staging, join(folder, 'index.json'))
-      if (kept.length < entries.length) await this.#prune(site, kept)
+      // In place order, so every device stores one version as the same bytes.
+      const listed = Object.fromEntries(Object.keys(hashes).sort().map(place => [place, hashes[place]]))
+      const staging = join(folder, 'versions', `${version}.${String(now)}.tmp`)
+      await writeFile(staging, JSON.stringify(listed))
+      await rename(staging, join(folder, 'versions', `${version}.json`))
+      await writeFile(join(folder, 'kept', `${String(now)}.${by}.${version}`), '')
+      const entries = [{ version, at: now, by }, ...held.filter(entry => entry.version !== version)]
+      if (entries.length > this.maxVersions) await this.#drop(site, entries.slice(0, this.maxVersions), entries.slice(this.maxVersions))
     })
   }
 
@@ -191,7 +187,7 @@ export class AppVersions {
    * @returns the versions.
    */
   async list(site: string): Promise<readonly AppVersionEntry[]> {
-    return (await this.#index(site)).entries
+    return await this.#entries(site)
   }
 
   /**
@@ -220,25 +216,52 @@ export class AppVersions {
     return join(this.root, sha256(site))
   }
 
-  async #index(site: string): Promise<StoredIndex> {
-    try {
-      return JSON.parse(await readFile(join(this.#folder(site), 'index.json'), 'utf8')) as StoredIndex
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return { entries: [] }
+  /** The versions any device keeps of a site whose files are listed here, newest first, each once at its latest time. */
+  async #entries(site: string): Promise<AppVersionEntry[]> {
+    const folder = this.#folder(site)
+    const names = async (directory: string): Promise<string[]> => await readdir(directory).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return []
       throw error
+    })
+    const [kept, top, files] = await Promise.all([names(join(folder, 'kept')), names(folder), names(join(folder, 'versions'))])
+    const found: AppVersionEntry[] = []
+    for (const name of kept) {
+      const parts = KEPT_NAME.exec(name)?.groups as { at: string; by: AppVersionAuthor; version: AppVersionId } | undefined
+      if (parts !== undefined) found.push({ version: parts.version, at: Number(parts.at), by: parts.by })
     }
+    for (const name of top.filter(name => INDEX_NAME.test(name))) {
+      found.push(...(JSON.parse(await readFile(join(folder, name), 'utf8')) as { entries: AppVersionEntry[] }).entries)
+    }
+    // A version another device dropped, or whose files have yet to arrive, has no list of files.
+    const held = new Set(files)
+    const newest = new Map<AppVersionId, AppVersionEntry>()
+    for (const { version, at, by } of found.sort((left, right) => right.at - left.at)) {
+      if (held.has(`${version}.json`) && !newest.has(version)) newest.set(version, { version, at, by })
+    }
+    return [...newest.values()]
   }
 
-  /** Remove the contents no kept version lists. */
-  async #prune(site: string, kept: readonly AppVersionEntry[]): Promise<void> {
+  /**
+   * Remove versions, and the contents they list that no kept version does. A content no version here lists stays: it
+   * may belong to a version another device keeps, whose list has yet to arrive.
+   */
+  async #drop(site: string, kept: readonly AppVersionEntry[], dropped: readonly AppVersionEntry[]): Promise<void> {
     const folder = this.#folder(site)
-    const used = new Set<string>()
-    await mapBounded(kept, FILE_CONCURRENCY, async (entry) => {
-      const files = JSON.parse(await readFile(join(folder, 'versions', `${entry.version}.json`), 'utf8')) as Record<string, string>
-      for (const hash of Object.values(files)) used.add(hash)
-    })
-    const unused = (await readdir(join(folder, 'files'))).filter(name => !used.has(name))
-    await mapBounded(unused, FILE_CONCURRENCY, name => rm(join(folder, 'files', name), { force: true }))
+    const contents = async (entries: readonly AppVersionEntry[]): Promise<Set<string>> => {
+      const hashes = new Set<string>()
+      await mapBounded(entries, FILE_CONCURRENCY, async (entry) => {
+        const files = JSON.parse(await readFile(join(folder, 'versions', `${entry.version}.json`), 'utf8')) as Record<string, string>
+        for (const hash of Object.values(files)) hashes.add(hash)
+      })
+      return hashes
+    }
+    const used = await contents(kept)
+    const unused = [...await contents(dropped)].filter(hash => !used.has(hash))
+    const gone = new Set<string>(dropped.map(entry => entry.version))
+    const markers = (await readdir(join(folder, 'kept'))).filter(name => gone.has(KEPT_NAME.exec(name)?.groups?.version ?? ''))
+    await mapBounded(markers, FILE_CONCURRENCY, name => rm(join(folder, 'kept', name), { force: true }))
+    await mapBounded([...gone], FILE_CONCURRENCY, version => rm(join(folder, 'versions', `${version}.json`), { force: true }))
+    await mapBounded(unused, FILE_CONCURRENCY, hash => rm(join(folder, 'files', hash), { force: true }))
   }
 
   async #serially(site: string, work: () => Promise<void>): Promise<void> {

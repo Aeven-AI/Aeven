@@ -680,10 +680,10 @@ export async function sitePageServed(sessionId: string, path: string): Promise<b
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's workspace-relative path.
  * @param signal - aborts the request.
- * @returns the page, or undefined when the Host serves no site, the file is outside the workspace or not on the
- * Host, or the request fails.
+ * @returns the page; null when the Host serves no site for the file, as for one outside the workspace or not on the
+ * Host; undefined when the request failed or was aborted, which says nothing about the page.
  */
-export async function openSitePage(sessionId: string, path: string, signal: AbortSignal): Promise<SitePage | undefined> {
+export async function openSitePage(sessionId: string, path: string, signal: AbortSignal): Promise<SitePage | null | undefined> {
   const key = pageKey(sessionId, path)
   const asked = ahead.get(key)
   ahead.delete(key)
@@ -696,7 +696,43 @@ export async function openSitePage(sessionId: string, path: string, signal: Abor
   if (signal.aborted) return undefined
   if (answer === null) forgetSitePage(sessionId, path)
   else if (answer !== undefined) rememberSitePage(sessionId, path, answer)
-  return answer ?? undefined
+  return answer
+}
+
+/** The wait before the first repeat of a failed request, doubled for each further one up to {@link SITE_RETRY_MAX_MS}. */
+const SITE_RETRY_MS = 500
+
+/** The longest wait between two repeats of a failed request. */
+const SITE_RETRY_MAX_MS = 5_000
+
+/**
+ * Ask the Host for a page's site until it answers. A request a phone's network dropped, or one made while the app
+ * restarts, is made again, so the page gets its site and its Publish button without a visit.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's workspace-relative path.
+ * @param signal - ends the asking.
+ * @param onFailed - called after each failed request.
+ * @returns the page, null when the Host serves no site for the file, or undefined once aborted.
+ */
+export async function answeredSitePage(
+  sessionId: string, path: string, signal: AbortSignal, onFailed: () => void = () => {},
+): Promise<SitePage | null | undefined> {
+  for (let wait = SITE_RETRY_MS; !signal.aborted; wait = Math.min(wait * 2, SITE_RETRY_MAX_MS)) {
+    const answer = await openSitePage(sessionId, path, signal)
+    if (answer !== undefined) return answer
+    if (readAborted(signal)) return undefined
+    onFailed()
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, wait)
+      signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+    })
+  }
+  return undefined
+}
+
+/** Whether a signal is aborted, read through a call: a check before an await does not hold after it. */
+function readAborted(signal: AbortSignal): boolean {
+  return signal.aborted
 }
 
 /**
@@ -863,7 +899,7 @@ export async function openSiteTab(sessionId: string, path: string): Promise<bool
   const opened = window.open('', '_blank')
   if (opened !== null) opened.opener = null
   const page = await openSitePage(sessionId, path, new AbortController().signal)
-  if (page === undefined) {
+  if (page === undefined || page === null) {
     opened?.close()
     return false
   }

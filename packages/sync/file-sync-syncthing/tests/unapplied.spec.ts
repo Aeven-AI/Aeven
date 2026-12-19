@@ -3,7 +3,7 @@
  * peer and folder again, and the same change asked for again is not skipped as done.
  */
 import { Context } from '@deepseek-ai/cordis'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -30,10 +30,13 @@ function provider(refuse: string, restartMs = 60_000) {
   /** Directories of folders an earlier run configured, by id. */
   const earlier = new Map<string, string>()
   const requests: string[] = []
+  /** The body each request sent last, by its method and path. */
+  const bodies = new Map<string, unknown>()
   let refused = false
   const rest = {
-    request: vi.fn((method: string, path: string) => {
+    request: vi.fn((method: string, path: string, body?: unknown) => {
       requests.push(`${method} ${path}`)
+      bodies.set(`${method} ${path}`, body)
       if (!refused && `${method} ${path}` === refuse) {
         refused = true
         return Promise.reject(new SyncthingRequestError(`${method} ${path} failed`, 500))
@@ -53,7 +56,7 @@ function provider(refuse: string, restartMs = 60_000) {
   internals.started = true
   internals.ready = Promise.resolve({ rest, peer: 'SELF', startedAt: Date.now() })
   internals.folders.set(FOLDER, { id: FOLDER, owner: 'o1', path: '/folders/f1' })
-  return { sync, requests, configured, earlier }
+  return { sync, requests, bodies, configured, earlier }
 }
 
 it('removes a folder whose removal Syncthing refused once it is unshared again', async () => {
@@ -101,5 +104,60 @@ it('pauses a folder of an earlier run until it is shared again, and removes one 
     expect(requests).toContain('DELETE /rest/config/folders/gone')
   } finally {
     await rm(kept, { recursive: true, force: true })
+  }
+})
+
+it('keeps no conflict copy in a folder a Host makes again, removes those left in it, and keeps them elsewhere', async () => {
+  const { sync, bodies } = provider('none')
+  const path = await mkdtemp(join(tmpdir(), 'file-sync-derived-'))
+  try {
+    const copy = 'picture.sync-conflict-20261219-110100-ABCDEFG.webp'
+    for (const name of ['picture.webp', copy]) await writeFile(join(path, name), name)
+    const documents = 'documents' as FileSyncFolderId
+    await sync.share({ id: documents, owner: 'o1', path })
+    expect((await readdir(path)).sort()).toEqual([copy, 'picture.webp'].sort())
+    expect(bodies.get(`PUT /rest/config/folders/${documents}`)).not.toHaveProperty('maxConflicts')
+
+    const pictures = 'pictures' as FileSyncFolderId
+    await sync.share({ id: pictures, owner: 'o1', path, derived: true })
+    expect(await readdir(path)).toEqual(['picture.webp'])
+    expect(bodies.get(`PUT /rest/config/folders/${pictures}`)).toHaveProperty('maxConflicts', 0)
+  } finally {
+    await rm(path, { recursive: true, force: true })
+  }
+})
+
+it('starts a folder over whose directory was emptied or is another one, and leaves one Syncthing marked', async () => {
+  const { sync, requests, earlier } = provider('none')
+  const root = await mkdtemp(join(tmpdir(), 'file-sync-replaced-'))
+  const removed = `DELETE /rest/config/folders/${FOLDER}`
+  try {
+    const here = join(root, 'here')
+    await mkdir(join(here, '.stfolder'), { recursive: true })
+    earlier.set(FOLDER, here)
+    await sync.share({ id: FOLDER, owner: 'o1', path: here })
+    expect(requests).not.toContain(removed)
+
+    // Syncthing stops a folder without its mark for good, whether Æven, the user, or another program emptied it.
+    await rm(here, { recursive: true })
+    ;(sync as unknown as { unapplied: boolean }).unapplied = true
+    await sync.share({ id: FOLDER, owner: 'o1', path: here })
+    expect(requests).toContain(removed)
+    expect(requests.lastIndexOf(`PUT /rest/config/folders/${FOLDER}`)).toBeGreaterThan(requests.lastIndexOf(removed))
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('starts a folder over that moved to another directory', async () => {
+  const { sync, requests, earlier } = provider('none')
+  const root = await mkdtemp(join(tmpdir(), 'file-sync-moved-'))
+  try {
+    for (const name of ['before', 'after']) await mkdir(join(root, name, '.stfolder'), { recursive: true })
+    earlier.set(FOLDER, join(root, 'before'))
+    await sync.share({ id: FOLDER, owner: 'o1', path: join(root, 'after') })
+    expect(requests).toContain(`DELETE /rest/config/folders/${FOLDER}`)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })

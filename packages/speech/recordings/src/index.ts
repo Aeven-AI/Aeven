@@ -17,8 +17,7 @@ import { brandString } from '@aeven/brand'
 // Type-only: the Aeven folder's Context merge (ctx.aevenFolder).
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/host-account-data'
-import type { SyncDocument } from '@aeven/sync'
-import type {} from '@aeven/sync'
+import { keepLaterWrites, laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
 import type { Config } from './config.ts'
 import type { RecordingId, RecordingSummary, SavedRecording } from './types.ts'
 
@@ -177,7 +176,7 @@ export class Recordings extends Service {
   async rename(owner: string, id: RecordingId, title: string): Promise<SavedRecording> {
     const current = await this.get(owner, id)
     if (current === undefined) throw new Error(`No recording ${id}`)
-    const stored: SavedRecording = { ...current, title: title.trim().slice(0, 200), changedAt: Date.now() }
+    const stored: SavedRecording = { ...current, title: title.trim().slice(0, 200), changedAt: laterThan(current.changedAt) }
     await this.commit(owner, stored)
     return stored
   }
@@ -188,7 +187,7 @@ export class Recordings extends Service {
    * @param id - the recording.
    */
   async remove(owner: string, id: RecordingId): Promise<void> {
-    await this.commit(owner, { id, deleted: true, changedAt: Date.now() })
+    await this.commit(owner, { id, deleted: true, changedAt: laterThan((await this.get(owner, id))?.changedAt) })
     const path = await this.audioPath(owner, id)
     await rm(path, { force: true })
     await rm(`${path}${PARTIAL}`, { force: true })
@@ -342,8 +341,7 @@ export class Recordings extends Service {
     const existing = this.documents.get(owner)
     if (existing !== undefined) return existing
     const sync = this.ctx.get('sync')
-    const state = sync?.status(owner).state
-    if (sync === undefined || state === undefined || state === 'disabled' || state === 'starting') return Promise.resolve(undefined)
+    if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, DOCUMENT).then(async (handle) => {
       const map = handle.doc.getMap<Entry>(MAP)
       const entries = await this.load(owner)
@@ -363,7 +361,9 @@ export class Recordings extends Service {
         this.ctx.emit('sync/changed', owner, 'recordings')
       }
       map.observe((event: YMapEvent<Entry>, transaction: Transaction) => {
-        if (!transaction.local) void this.take(owner, map, event.keysChanged)
+        if (transaction.local) return
+        keepLaterWrites(event, entry => entry.changedAt)
+        void this.take(owner, map, event.keysChanged)
       })
       void this.settleAudio(owner)
       return handle
