@@ -155,6 +155,31 @@ abstract setPaused(owner: string, paused: boolean): Promise<void>
 abstract scan(id: FileSyncFolderId, paths: readonly string[]): Promise<void>
 
 /**
+ * The shared folder that contains a path on this device.
+ * @param path - an absolute path.
+ * @returns the folder and the path inside it, the innermost one when shared folders nest; undefined for a path in none.
+ */
+abstract folderAt(path: string): FileSyncPlace | undefined
+
+/**
+ * Look at these paths now and describe the state this device leaves the folder in, so another device can wait until
+ * it holds the same.
+ * @param id - a folder {@link share} started.
+ * @param paths - `/`-separated paths relative to the folder; the empty path reads the whole folder.
+ * @param since - when the changes the mark lists began, in milliseconds since the epoch.
+ * @returns the mark, or undefined while the transport is not running or does not share the folder.
+ */
+abstract mark(id: FileSyncFolderId, paths: readonly string[], since: number): Promise<FileSyncMark | undefined>
+
+/**
+ * Whether this device holds at least the state another device's mark describes, whichever device it came through.
+ * @param id - a folder {@link share} started.
+ * @param mark - the mark {@link mark} returned on the other device.
+ * @returns false while changes the mark covers are missing here; true also for a folder this device does not share.
+ */
+abstract holds(id: FileSyncFolderId, mark: FileSyncMark): Promise<boolean>
+
+/**
  * Move one file to the front of the download queue when the account's devices hold it and this device does not yet.
  * @param id - a folder {@link share} started.
  * @param path - `/`-separated path relative to the folder.

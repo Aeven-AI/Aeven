@@ -988,6 +988,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   DeviceId: 'package-owned type is documented in packages/sync/sync-vault/src/types.ts',
   FileSyncFolder: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',
   FileSyncFolderStatus: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',
+  FileSyncPlace: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',
+  FileSyncMark: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',
   MacExportFormat: 'package-owned type is documented in packages/sync/mac-export/src/types.ts',
   MacExportOutcome: 'package-owned type is documented in packages/sync/mac-export/src/types.ts',
   FileSyncPeerId: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',

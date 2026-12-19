@@ -1710,6 +1710,8 @@ export interface Config {
   ignorePerms: boolean
   /** Ignore patterns, in Syncthing's syntax, written for every shared folder. */
   ignores: string[]
+  /** Most changed files whose versions a mark lists; a mark of more names only this device's change count. */
+  markFiles: number
   /** Longest the process may take to answer its REST API after it starts, in milliseconds. */
   startupTimeoutMs: number
   /** Longest one REST request may take, in milliseconds. */
@@ -7828,6 +7830,13 @@ export interface Config {
   staleWaitMs: number
   /** Interval between checks for a file a read waits for. */
   readPollMs: number
+  /**
+   * Longest the first tool call of a turn, or a publish of a conversation's app, waits for the files the conversation's
+   * last turn on another device left.
+   */
+  turnWaitMs: number
+  /** Most conversations whose last turn's files an account or a shared project lists. */
+  turnsKept: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
   scanDelayMs: number
   /** Longest a command that reads the whole tree waits for a workspace's first download to finish. */
@@ -7877,6 +7886,8 @@ export interface Config {
   gitInstallTimeoutMs: number
   /** Longest an ordinary Git command runs. */
   commandTimeoutMs: number
+  /** Longest a Git command is tried again while another program, such as an editor, holds a work tree's index lock. */
+  lockWaitMs: number
   /** Longest a clone, LFS fetch, or bundle runs. */
   transferTimeoutMs: number
   /** Grace a stopped Git command gets before it is killed. */
