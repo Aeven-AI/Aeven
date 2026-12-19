@@ -2,7 +2,7 @@
  * A reader of a session's files, such as the explorer of a client following it, brings the session's repository
  * here as a turn would: on a managed Host it asks for the repository that has not arrived, and once it is here it
  * applies newer work another device checkpointed, except while a turn of a session of that repository runs here,
- * whose work tree the apply would change under it.
+ * whose work tree the apply would change under it. A shared project's repository travels in the project's scope.
  */
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,10 +26,11 @@ type Placement =
   | { state: 'filed'; workspace: { kind: 'remote'; id: string; owner: string } }
   | { state: 'filed'; workspace: { kind: 'folder'; id: string; owner: string; path: string } }
 
-function harness(placement: () => Placement) {
+function harness(placement: () => Placement, project?: string) {
   const ctx = {
     workspaceRegistry: { placeSession: placement, filesPaused: () => false },
-    bail: () => undefined,
+    bail: () => project,
+    sync: { projectMembers: () => new Set(['o1']) },
   } as unknown as Context
   const options = {
     managedRoot: '/managed',
@@ -79,7 +80,15 @@ describe('a reader of a session\'s repository', () => {
     const signal = new AbortController().signal
     await repositories.wantedForReading(session, signal)
     expect(reconcile).not.toHaveBeenCalled()
-    expect(apply).toHaveBeenCalledWith('o1', 'w1', path, signal)
+    expect(apply).toHaveBeenCalledWith('o1', 'w1', path, signal, true)
+  })
+
+  it('applies a shared project\'s work from the project\'s scope', async () => {
+    const path = workTree()
+    const { repositories, apply } = harness(() => ({ state: 'filed', workspace: { kind: 'folder', id: 'w1', owner: 'o1', path } }), 'p1')
+    const signal = new AbortController().signal
+    await repositories.wantedForReading(session, signal)
+    expect(apply).toHaveBeenCalledWith('project-p1', 'p1', path, signal, true)
   })
 
   it('leaves the work tree alone while a turn of the repository runs here, and applies again once it ended', async () => {

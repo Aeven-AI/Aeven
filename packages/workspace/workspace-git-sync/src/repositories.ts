@@ -254,9 +254,7 @@ export class WorkspaceRepositories {
   async released(owner: string, sessionId: SessionId): Promise<void> {
     const repository = this.sessionRepository(sessionId)
     if (repository !== undefined && !this.ctx.workspaceRegistry.filesPaused(owner)) {
-      const target = this.syncTarget(repository.workspace)
-      const scope = target?.scope ?? owner
-      const key = target?.key ?? repository.id
+      const { scope, key } = this.placeOf(repository.workspace, owner)
       for (const unit of await this.units(key, repository.path)) await this.workState.checkpoint(scope, unit.unit, unit.path)
     }
   }
@@ -267,11 +265,11 @@ export class WorkspaceRepositories {
    */
   turnEnded(sessionId: SessionId): void {
     const repository = this.sessionRepository(sessionId)
-    if (repository !== undefined) this.turning.get(repository.id)?.delete(sessionId)
-    if (repository?.owner === undefined || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
-    const target = this.syncTarget(repository.workspace)
-    const scope = target?.scope ?? repository.owner
-    const key = target?.key ?? repository.id
+    // The session may have been filed elsewhere since its turn began, and its turn is over in every repository.
+    let ran = false
+    for (const sessions of this.turning.values()) ran = sessions.delete(sessionId) || ran
+    if (!ran || repository?.owner === undefined || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
+    const { scope, key } = this.placeOf(repository.workspace, repository.owner)
     void this.units(key, repository.path).then((units) => {
       for (const unit of units) this.workState.schedule(scope, unit.unit, unit.path)
     }, (error: unknown) => { this.warn(`finding the repositories of ${repository.path} failed: ${String(error)}`) })
@@ -300,9 +298,7 @@ export class WorkspaceRepositories {
       if (signal.aborted) return
       const others = [...sessions].some(running => running !== sessionId)
       sessions.add(sessionId)
-      const target = this.syncTarget(repository.workspace)
-      const scope = target?.scope ?? owner
-      const key = target?.key ?? repository.id
+      const { scope, key } = this.placeOf(repository.workspace, owner)
       const units = await this.units(key, repository.path)
       for (const unit of units) this.workState.postpone(unit.unit)
       if (others) return
@@ -335,7 +331,8 @@ export class WorkspaceRepositories {
   /**
    * Bring a session's repository here for a reader of its files, such as the explorer of a client following the
    * session: fetch it as a turn would, then apply newer work another device left in it, unless a turn of a session of
-   * this repository runs here, whose work tree the apply would change under it.
+   * this repository runs here, whose work tree the apply would change under it. Local changes the other device's work
+   * does not hold stay as they are: only a turn combines the two.
    * @param sessionId - the session whose files are wanted.
    * @param signal - the reader's cancellation; an abort ends the wait, not the fetch.
    */
@@ -346,9 +343,10 @@ export class WorkspaceRepositories {
     if (repository === undefined || owner === undefined || this.ctx.workspaceRegistry.filesPaused(owner)) return
     await this.oneApplyAtATime(repository.id, signal, async () => {
       if ((this.turning.get(repository.id)?.size ?? 0) > 0) return
-      for (const unit of await this.units(repository.id, repository.path)) {
+      const { scope, key } = this.placeOf(repository.workspace, owner)
+      for (const unit of await this.units(key, repository.path)) {
         if (signal.aborted) return
-        await this.workState.apply(owner, unit.unit, unit.path, signal)
+        await this.workState.apply(scope, unit.unit, unit.path, signal, true)
       }
     })
   }
@@ -449,6 +447,11 @@ export class WorkspaceRepositories {
     return { scope: `project-${projectId}`, key: brandString<WorkspaceId>(projectId), projectId }
   }
 
+  /** The sync scope a workspace's repository travels in, and its key there: its shared project's, or its account's. */
+  private placeOf(workspace: Workspace, owner: string): { scope: string; key: WorkspaceId } {
+    return this.syncTarget(workspace) ?? { scope: owner, key: workspace.id }
+  }
+
   /** The repository workspace a session works in on this device, when it is a bound Git work tree. */
   private sessionRepository(
     sessionId: SessionId,
@@ -461,29 +464,46 @@ export class WorkspaceRepositories {
   }
 
   /**
-   * Open a shared project's repository document once its scope syncs here, withdraw stale copy requests, and reconcile.
+   * Open a shared project's repository document once its scope syncs here, and reconcile. Later calls for an open
+   * project, whose scope reports every connection and loss of one, return at once.
    * @param scope - the project's sync scope (`project-<projectId>`).
    */
   async attachProject(scope: string): Promise<void> {
-    const project = await this.project(scope)
-    if (project === undefined) return
-    const requests = requestMap(project)
-    for (const key of [...requests.keys()]) {
-      if (key.endsWith(`/${project.device}`)) requests.delete(key)
-    }
-    if (this.options.managedRoot !== undefined) await rm(this.transferRootOf(scope), { recursive: true, force: true })
-    this.reconcileAll()
-    await this.serve(scope)
+    if (this.projects.has(scope)) return
+    if (await this.project(scope) !== undefined) this.reconcileAll()
   }
 
-  /** A shared project's open document, opened on first use once this device syncs the project scope. */
+  /**
+   * Close a shared project's document because it started over under a new project key or the last member account here
+   * left it; the next status of a joined project opens it again.
+   * @param scope - the project's sync scope.
+   */
+  async resetProject(scope: string): Promise<void> {
+    const opening = this.projects.get(scope)
+    this.projects.delete(scope)
+    ;(await opening)?.document.close()
+  }
+
+  /**
+   * A shared project's open document, opened on first use once this device syncs the project scope. Opening it withdraws
+   * the copy requests a previous run left, whose transfers are never resumed, and answers the other members' requests.
+   */
   private project(scope: string): Promise<Account | undefined> {
     let opening = this.projects.get(scope)
     if (opening === undefined) {
       const { state, device } = this.ctx.sync.status(scope)
       if (state === 'disabled' || state === 'starting' || device === undefined) return Promise.resolve(undefined)
-      opening = this.open(scope, device, true)
+      opening = this.open(scope, device, true).then(async (project) => {
+        if (project === undefined) return undefined
+        const requests = requestMap(project)
+        for (const key of [...requests.keys()]) {
+          if (key.endsWith(`/${project.device}`)) requests.delete(key)
+        }
+        if (this.options.managedRoot !== undefined) await rm(this.transferRootOf(scope), { recursive: true, force: true })
+        return project
+      })
       this.projects.set(scope, opening)
+      void this.serve(scope)
     }
     return opening
   }

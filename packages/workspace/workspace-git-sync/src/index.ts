@@ -217,15 +217,20 @@ export function apply(ctx: Context, config: Config): void {
   const cleared = rm(config.transferRoot, { recursive: true, force: true }).catch(warn)
   ctx.on('sync/status', (owner) => { void cleared.then(() => repositories.attach(owner)).catch(warn) })
   ctx.on('sync/project-status', (scope) => { void cleared.then(() => repositories.attachProject(scope)).catch(warn) })
+  ctx.on('sync/project-reset', (scope) => { repositories.resetProject(scope).catch(warn) })
+  ctx.on('sync/project-left', async (scope) => { await repositories.resetProject(scope).catch(warn) })
   ctx.on('sync/reset', (owner) => { repositories.reset(owner).catch(warn) })
   ctx.on('workspace/changed', () => { repositories.reconcileAll() })
   ctx.on('workspace/sharing', () => { repositories.reconcileAll() })
   ctx.on('workspace/files-paused', () => { repositories.reconcileAll() })
   ctx.on('workspace/files-requested', (workspace) => { repositories.requested(workspace) })
-  // Work continues on whichever device runs the session: the device that loses it checkpoints its work, a turn's end
-  // checkpoints it shortly after, and the first step of each turn applies newer work from another device.
+  // Work continues on whichever device runs the session: the device that loses it checkpoints its work, an agent that
+  // goes idle checkpoints it shortly after, and the first step of each turn applies work from the other devices. A
+  // stopped or failed turn goes idle without reaching its stop boundary, and a steered one runs on after it.
   ctx.on('session-handoff/released', async (owner, sessionId) => { await repositories.released(owner, sessionId) })
-  ctx.on('agent/turn-stopping', ({ agent }) => { repositories.turnEnded(agent.session.id) })
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'idle') repositories.turnEnded(agent.session.id)
+  })
   const prepared = new Map<SessionId, number>()
   ctx.on('agent/pre-step', async ({ agent, turn, signal }, next) => {
     if (prepared.get(agent.session.id) !== turn) {
@@ -234,7 +239,10 @@ export function apply(ctx: Context, config: Config): void {
     }
     return next()
   })
-  ctx.on('agent/disposed', ({ agent }) => { prepared.delete(agent.session.id) })
+  ctx.on('agent/disposed', ({ agent }) => {
+    prepared.delete(agent.session.id)
+    repositories.turnEnded(agent.session.id)
+  })
   // A reader of a session's files, such as the explorer of a client following it, brings its repository as a turn does.
   ctx.on('workspace/session-files-wanted', async (sessionId, signal) => {
     await repositories.wantedForReading(sessionId, signal).catch(warn)

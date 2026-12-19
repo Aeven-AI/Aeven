@@ -122,6 +122,7 @@ describe('work from another device', () => {
 
     const there = await clone(join(cloud.home, 'copy'))
     write(join(there, 'src', 'app.jsx'), 'export const app = 3\n')
+    utimesSync(join(there, 'src', 'app.jsx'), 1_765_000_000, 1_765_000_000)
     await cloud.state.apply('owner', workspace, there, signal)
     expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 3\n')
     expect(await git(there, 'stash', 'list')).toBe('')
