@@ -991,7 +991,11 @@ function stampOf(info: Stats): string {
   return `${String(info.size)}:${String(info.mtimeMs)}:${String(info.ctimeMs)}:${String(info.ino)}`
 }
 
-/** `<repository unit>/<device id>` to each device's latest checkpoint of the repository. */
+/**
+ * Each device's latest checkpoint of every repository.
+ * @param account - the account's or shared project's open documents.
+ * @returns the checkpoints, keyed `<repository unit>/<device id>`.
+ */
 export function checkpointMap(account: Account): YMap<Checkpoint> {
   return account.document.doc.getMap<Checkpoint>('checkpoints')
 }

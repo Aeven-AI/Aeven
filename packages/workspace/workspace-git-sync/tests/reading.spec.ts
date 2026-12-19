@@ -118,7 +118,7 @@ describe('a reader of a session\'s repository', () => {
   it('starts a second session\'s turn only after the first one\'s apply finished, without applying again', async () => {
     const path = workTree()
     const { repositories, apply } = harness(() => ({ state: 'filed', workspace: { kind: 'folder', id: 'w1', owner: 'o1', path } }))
-    const held: PromiseWithResolvers<void> = Promise.withResolvers()
+    const held: PromiseWithResolvers<undefined> = Promise.withResolvers()
     apply.mockImplementationOnce(() => held.promise)
     const signal = new AbortController().signal
     const first = repositories.beforeTurn(session, signal)
@@ -127,7 +127,7 @@ describe('a reader of a session\'s repository', () => {
     await vi.waitFor(() => { expect(apply).toHaveBeenCalledTimes(1) })
     await new Promise(resolve => setImmediate(resolve))
     expect(secondStarted).toBe(false)
-    held.resolve()
+    held.resolve(undefined)
     await Promise.all([first, second])
     expect(apply).toHaveBeenCalledTimes(1)
   })
