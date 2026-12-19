@@ -41,6 +41,11 @@ export interface Config {
   completeDirectory: string
   /** Longest a read waits for a file that is still arriving from another device. */
   readWaitMs: number
+  /**
+   * Longest a read waits for the newer version of a file that is here, and a command that reads the whole tree for the
+   * changes of a folder whose first download finished before.
+   */
+  staleWaitMs: number
   /** Interval between checks for a file a read waits for. */
   readPollMs: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
@@ -57,16 +62,19 @@ export interface Config {
   conflictTextMaxBytes: number
   /** Most conflicting files whose two versions are read at once for the compare view. */
   conflictReadConcurrency: number
+  /** Grace a stopped command that resolves a conflict gets before it is killed. */
+  stopGraceMs: number
   /**
    * For a Host serving many accounts, the absolute directory holding each account's managed folder: every folder
    * workspace of the account then lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` unasked, and
-   * conflicts show no file text and are resolved on another device. Omitted, workspaces land under `root`.
+   * conflicts show no file text and are resolved by a command in the account's jail, which needs the `sandbox` and
+   * `subprocess` capabilities. Omitted, workspaces land under `root`.
    */
   managedRoot?: string
 }
 
-/** Tools that read the whole tree, which wait for a workspace's first download instead of seeing part of it. */
-const TREE_TOOLS = new Set(['bash', 'grep', 'glob'])
+/** Tools that read the whole tree, which wait for the files still arriving instead of seeing part of them. */
+const TREE_TOOLS = new Set(['bash', 'pwsh', 'grep', 'glob'])
 
 /** What the model learns when such a tool ran before the workspace's files had all arrived. */
 const ARRIVING_NOTE = 'Some files of this workspace are still arriving from another device, so this result may be incomplete.'
@@ -78,6 +86,7 @@ export const Config: Schema<Config> = Schema.object({
   maxFreeDiskBytes: Schema.natural().default(10 * 1024 ** 3),
   completeDirectory: Schema.string().default(avnHomePath('workspace-file-sync', 'complete')),
   readWaitMs: Schema.natural().min(100).default(30_000),
+  staleWaitMs: Schema.natural().default(5_000),
   readPollMs: Schema.natural().min(10).default(100),
   scanDelayMs: Schema.natural().default(100),
   gateWaitMs: Schema.natural().default(60_000),
@@ -86,6 +95,7 @@ export const Config: Schema<Config> = Schema.object({
   conflictScanMs: Schema.natural().default(30_000),
   conflictTextMaxBytes: Schema.natural().min(1).default(256 * 1024),
   conflictReadConcurrency: Schema.natural().min(1).default(8),
+  stopGraceMs: Schema.natural().min(100).default(5_000),
   managedRoot: Schema.string(),
 })
 
@@ -118,12 +128,15 @@ export function apply(ctx: Context, config: Config): void {
     const fs = ctx.get('fs')
     if (fs !== undefined) await files.beforeRead(fs.processPath(target), signal)
   })
-  // Calls that ran while the first download was still incomplete; their results carry a note.
+  // Calls that ran while files were still arriving; their results carry a note.
   const partial = new Set<string>()
   ctx.on('tools/execute', async (exec, next) => {
     const sessionId = exec.agent?.session.id
-    const folder = TREE_TOOLS.has(exec.name) && sessionId !== undefined ? files.arriving(sessionId) : undefined
-    if (folder !== undefined && !await files.untilArrived(folder, exec.signal)) partial.add(exec.callId)
+    if (TREE_TOOLS.has(exec.name) && sessionId !== undefined) {
+      const folder = files.arriving(sessionId)
+      const whole = folder === undefined ? await files.untilCurrent(sessionId, exec.signal) : await files.untilArrived(folder, exec.signal)
+      if (!whole) partial.add(exec.callId)
+    }
     return next()
   })
   ctx.on('tools/post-execute', async (exec, result, next) => {

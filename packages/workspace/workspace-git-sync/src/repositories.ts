@@ -17,7 +17,7 @@ import type { SessionId } from '@aeven/session'
 import type {} from '@aeven/shell'
 import {
   byRecentUse, fitsDisk, hintedDirectory, locationHint, MANAGED_PROJECTS_FOLDER, MANAGED_TRANSFER_FOLDER, onBatteryPower,
-  placeManagedProject, placeManagedWorkspace, placeWorkspace, WorkspaceFileStatusReport,
+  placeManagedProject, placeManagedWorkspace, placeWorkspace, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP, WorkspaceFileStatusReport,
 } from '@aeven/workspace'
 import type { Workspace, WorkspaceFileFailure, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
 import { CheckoutDiscovery, parentsOf } from './discovery.ts'
@@ -150,8 +150,9 @@ const PREPARATIONS: ReadonlyArray<{ lockfile: string; tool: string; command: str
 interface Account {
   device: DeviceId
   document: SyncDocument
+  /** The scope's document of the workspaces that sync as folders, which file sync carries. */
+  folders: SyncDocument
 }
-
 
 /** One repository's environment files as this device follows them. */
 interface EnvFiles {
@@ -203,6 +204,8 @@ export class WorkspaceRepositories {
   private readonly requestWaiters = new Set<() => void>()
   /** Shared-project scopes whose repository document is open on this device. */
   private readonly projects = new Map<string, Promise<Account | undefined>>()
+  /** The workspaces each open scope syncs as folders, by sync scope. */
+  private readonly folders = new Map<string, YMap<unknown>>()
   private readonly names: EnvFileNames
   private readonly statuses: WorkspaceFileStatusReport
   private readonly workState: WorkState
@@ -452,7 +455,16 @@ export class WorkspaceRepositories {
     return this.syncTarget(workspace) ?? { scope: owner, key: workspace.id }
   }
 
-  /** The repository workspace a session works in on this device, when it is a bound Git work tree. */
+  /**
+   * Whether file sync carries a workspace as a folder, as it does one that became a Git work tree after the account's
+   * devices began to sync it. Git sync leaves such a workspace alone, so its files never travel both ways.
+   */
+  private syncsAsFolder(workspace: Workspace, owner: string): boolean {
+    const { scope, key } = this.placeOf(workspace, owner)
+    return this.folders.get(scope)?.has(key) === true || this.folders.get(owner)?.has(workspace.id) === true
+  }
+
+  /** The repository workspace a session works in on this device, when it is a bound Git work tree that Git sync carries. */
   private sessionRepository(
     sessionId: SessionId,
   ): { id: WorkspaceId; path: string; owner: string | undefined; workspace: Workspace } | undefined {
@@ -460,6 +472,7 @@ export class WorkspaceRepositories {
     if (placement.state !== 'filed') return undefined
     const { workspace } = placement
     if (workspace.kind !== 'folder' || workspace.path === undefined || !isWorkTree(workspace.path)) return undefined
+    if (workspace.owner !== undefined && this.syncsAsFolder(workspace, workspace.owner)) return undefined
     return { id: workspace.id, path: workspace.path, owner: workspace.owner, workspace }
   }
 
@@ -481,7 +494,7 @@ export class WorkspaceRepositories {
   async resetProject(scope: string): Promise<void> {
     const opening = this.projects.get(scope)
     this.projects.delete(scope)
-    ;(await opening)?.document.close()
+    this.close(scope, await opening)
   }
 
   /**
@@ -570,7 +583,7 @@ export class WorkspaceRepositories {
     const opening = this.accounts.get(owner)
     this.accounts.delete(owner)
     const account = await opening
-    account?.document.close()
+    this.close(owner, account)
     for (const [workspace, files] of this.env) {
       if (files.owner !== owner) continue
       files.document.close()
@@ -589,7 +602,7 @@ export class WorkspaceRepositories {
     for (const owner of [...this.accounts.keys()]) await this.reset(owner)
     for (const [scope, opening] of [...this.projects]) {
       this.projects.delete(scope)
-      ;(await opening)?.document.close()
+      this.close(scope, await opening)
     }
     this.statuses.clear()
   }
@@ -606,21 +619,38 @@ export class WorkspaceRepositories {
     return opening
   }
 
+  private close(scope: string, account: Account | undefined): void {
+    this.folders.delete(scope)
+    account?.document.close()
+    account?.folders.close()
+  }
+
   private open(owner: string, device: DeviceId, isProject = false): Promise<Account | undefined> {
     const opened = (isProject ? Promise.resolve() : this.ctx.sync.retireDocument(owner, RETIRED_REPOSITORIES))
-      .then(() => this.ctx.sync.openDocument(owner, REPOSITORIES))
-    return opened.then((document) => {
-      repositoryMap({ device, document }).observe((_event: YMapEvent<SyncedRepository>, transaction: Transaction) => {
-        if (!transaction.local) {
-          if (isProject) this.reconcileAll()
-          else void this.reconcile(owner)
-        }
+      .then(() => Promise.all([
+        this.ctx.sync.openDocument(owner, REPOSITORIES),
+        this.ctx.sync.openDocument(owner, SYNCED_FOLDERS_DOCUMENT),
+      ]))
+    return opened.then(([document, folders]) => {
+      const account: Account = { device, document, folders }
+      const changed = (): void => {
+        if (isProject) this.reconcileAll()
+        else void this.reconcile(owner)
+      }
+      repositoryMap(account).observe((_event: YMapEvent<SyncedRepository>, transaction: Transaction) => {
+        if (!transaction.local) changed()
       })
-      requestMap({ device, document }).observe((_event: YMapEvent<CopyRequest>, transaction: Transaction) => {
+      const synced = folders.doc.getMap<unknown>(SYNCED_FOLDERS_MAP)
+      this.folders.set(owner, synced)
+      // File sync describes a folder on this device as well, so a local change counts; its size changes nothing here.
+      synced.observe((event: YMapEvent<unknown>) => {
+        if ([...event.changes.keys.values()].some(change => change.action !== 'update')) changed()
+      })
+      requestMap(account).observe((_event: YMapEvent<CopyRequest>, transaction: Transaction) => {
         for (const wake of this.requestWaiters) wake()
         if (!transaction.local) void this.serve(owner)
       })
-      return { device, document }
+      return account
     }).catch((error: unknown) => {
       if (isProject) this.projects.delete(owner)
       else this.accounts.delete(owner)
@@ -666,6 +696,12 @@ export class WorkspaceRepositories {
       const repoKey = shared === undefined ? workspace.id : shared.key
       const repoMap = repositoryMap(repoAccount)
       const repoHolders = holderMap(repoAccount)
+      if (this.syncsAsFolder(workspace, owner)) {
+        // Another device's description stays its own to withdraw; an older Æven there would only write it again.
+        if (repoHolders.has(`${repoKey}/${repoAccount.device}`)) repoHolders.delete(`${repoKey}/${repoAccount.device}`)
+        if (repoMap.get(repoKey)?.device === repoAccount.device) repoMap.delete(repoKey)
+        continue
+      }
       if (workspace.kind === 'folder' && workspace.path !== undefined && isWorkTree(workspace.path)) {
         held.add(workspace.id)
         const path = workspace.path

@@ -48,6 +48,9 @@
       "path": "../../subprocess/subprocess"
     },
     {
+      "path": "../../sandbox/sandbox"
+    },
+    {
       "path": "../../core/agent"
     }
   ]

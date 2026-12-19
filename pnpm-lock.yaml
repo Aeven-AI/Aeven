@@ -15540,6 +15540,9 @@ importers:
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
+      '@aeven/sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session

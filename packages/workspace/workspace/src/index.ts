@@ -66,7 +66,7 @@ export {
 export { WorkspaceFileStatusReport } from './file-status.ts'
 export {
   PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
-  SHARED_WORKSPACES_MAP,
+  SHARED_WORKSPACES_MAP, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP,
 } from './shared-projects.ts'
 export type { ProjectPeer, SharedProjectRole, SharedWorkspace } from './shared-projects.ts'
 export { byRecentUse, onBatteryPower } from './power.ts'

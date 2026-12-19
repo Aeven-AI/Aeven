@@ -106,12 +106,13 @@ export const ACCOUNT_STORES: Readonly<Record<string, AccountStore>> = {
   'packages/workspace/workspace-file-sync: document PROJECT_MEMBERS_DOCUMENT': { devices: { other: 'the shared project\'s own document' }, pages: workspaceFeed },
   'packages/workspace/workspace-file-sync: document PROJECT_PEERS_DOCUMENT': { devices: { other: 'the shared project\'s own document' }, pages: unseen },
   'packages/workspace/workspace-file-sync: document SHARED_WORKSPACES_DOCUMENT': { devices: { document: 'workspace/shared-projects' }, pages: workspaceFeed },
-  'packages/workspace/workspace-file-sync: document file-sync/folders': { devices: { document: 'file-sync/folders' }, pages: filesFeed },
+  'packages/workspace/workspace-file-sync: document SYNCED_FOLDERS_DOCUMENT': { devices: { document: 'file-sync/folders' }, pages: filesFeed },
   'packages/workspace/workspace-file-sync: document file-sync/peers': { devices: { document: 'file-sync/peers' }, pages: unseen },
   'packages/workspace/workspace-file-sync: shared folder': { devices: { document: 'file-sync/folders' }, pages: filesFeed },
   'packages/workspace/workspace-git-sync: document `workspace-git/env/${workspace}`': {
     devices: { other: 'one synced document per workspace, with the files of it git ignores' }, pages: filesFeed,
   },
+  'packages/workspace/workspace-git-sync: document SYNCED_FOLDERS_DOCUMENT': { devices: { document: 'file-sync/folders' }, pages: filesFeed },
   'packages/workspace/workspace-git-sync: document workspace-git/repository-holders': { devices: { document: 'workspace-git/repository-holders' }, pages: unseen },
   'packages/workspace/workspace-git-sync: shared folder': {
     devices: { other: 'a transfer of one repository or of uncommitted work between two devices' }, pages: filesFeed,

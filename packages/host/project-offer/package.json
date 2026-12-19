@@ -81,9 +81,6 @@
     "@aeven/attachment": {
       "optional": true
     },
-    "@aeven/file-sync": {
-      "optional": true
-    },
     "@aeven/session-persistence": {
       "optional": true
     },

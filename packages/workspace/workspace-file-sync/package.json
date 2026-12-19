@@ -37,6 +37,7 @@
     "@aeven/agent": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/sandbox": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/sync": "workspace:^",
@@ -49,6 +50,7 @@
     "@aeven/agent": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/sandbox": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/sync": "workspace:^",
@@ -59,6 +61,9 @@
   },
   "peerDependenciesMeta": {
     "@aeven/agent": {
+      "optional": true
+    },
+    "@aeven/sandbox": {
       "optional": true
     }
   }

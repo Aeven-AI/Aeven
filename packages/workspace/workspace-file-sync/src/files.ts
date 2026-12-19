@@ -15,23 +15,23 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
 import { mapConcurrent } from '@aeven/concurrency'
-import type { FileSyncFolderId, FileSyncFolderStatus, FileSyncPeerId } from '@aeven/file-sync'
+import type { FileSyncConflict, FileSyncFolderId, FileSyncFolderStatus, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
 import {
   byRecentUse, fitsDisk, locationHint, markedDirectory, onBatteryPower, placeManagedProject, placeManagedWorkspace, placeWorkspace,
   PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
-  SHARED_WORKSPACES_MAP, WorkspaceFileStatusReport, writeMarker,
+  SHARED_WORKSPACES_MAP, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP, WorkspaceFileStatusReport, writeMarker,
 } from '@aeven/workspace'
 import type {
   ProjectPeer, SharedProjectRole, SharedWorkspace, Workspace, WorkspaceConflict, WorkspaceConflictChoice, WorkspaceFileStatus, WorkspaceId,
 } from '@aeven/workspace'
+import type {} from '@aeven/sandbox'
 import type { SessionId } from '@aeven/session'
+import type {} from '@aeven/subprocess'
 
 /** The document mapping each device of the account to its file transport peer id. */
 const PEERS = 'file-sync/peers'
-/** The document describing each workspace's synchronized files. */
-const FOLDERS = 'file-sync/folders'
 
 /** One device's file transport identity as the peers document holds it. */
 interface SyncedPeer {
@@ -66,6 +66,11 @@ export interface WorkspaceFilesOptions {
   completeDirectory: string
   /** Longest a read waits for a file that is still arriving from another device. */
   readWaitMs: number
+  /**
+   * Longest a read waits for the newer version of a file that is here, and a command that reads the whole tree for the
+   * changes of a folder that arrived before.
+   */
+  staleWaitMs: number
   /** Interval between checks for a file a read waits for. */
   readPollMs: number
   /** Delay that gathers the files the agent touched into one targeted scan. */
@@ -78,13 +83,15 @@ export interface WorkspaceFilesOptions {
   conflictScanMs: number
   /** Largest file, in bytes, whose two versions are shown as text. */
   conflictTextMaxBytes: number
+  /** Grace a stopped command gets before it is killed. */
+  stopGraceMs: number
   /** Most conflicting files whose two versions are read at once. */
   conflictReadConcurrency: number
   /**
    * For a Host serving many accounts: the directory holding each account's managed folder. A workspace then lands in
    * that account's `.aeven-projects/<workspace id>` without being asked for, an existing copy is never
-   * searched for, and conflicts list their paths without either version's text and are resolved on another device:
-   * this Host's own user reads and changes nothing inside a folder an account's commands can write.
+   * searched for, and conflicts list their paths without either version's text and are resolved by a command in the
+   * account's jail: this Host's own user reads and changes nothing inside a folder an account's commands can write.
    */
   managedRoot?: string | undefined
 }
@@ -138,6 +145,13 @@ export class WorkspaceFiles {
   private readonly passes = new Map<string, Promise<void>>()
   /** One local initialization at a time for the folder all members share. */
   private readonly seeding = new Map<string, Promise<void>>()
+  /**
+   * The workspaces this device found or made a folder description for. One that is gone later was withdrawn by a device
+   * whose older Æven syncs no folder that became a Git work tree; describing it again would never end.
+   */
+  private readonly described = new Set<WorkspaceId>()
+  /** What a folder still needed when a wait for its changes ran out, which is not waited for again. */
+  private readonly outwaited = new Map<FileSyncFolderId, number>()
   /** With a managed root, the arriving workspaces a session or reader here has asked for, each of which runs one pass. */
   private readonly wanted = new Set<WorkspaceId>()
 
@@ -287,7 +301,7 @@ export class WorkspaceFiles {
   private async descriptorsOf(shared: Shared): Promise<YMap<SyncedWorkspaceFiles> | undefined> {
     if (shared.project !== undefined) {
       const project = await this.projects.get(shared.project.scope)
-      return project === undefined ? undefined : project.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
+      return project === undefined ? undefined : project.folders.doc.getMap<SyncedWorkspaceFiles>(SYNCED_FOLDERS_MAP)
     }
     const owner = [...shared.bindings.values()][0]
     const account = owner === undefined ? undefined : await this.accounts.get(owner)
@@ -341,6 +355,7 @@ export class WorkspaceFiles {
     const opening = this.accounts.get(owner)
     this.accounts.delete(owner)
     this.indexLinks(owner, new Set())
+    this.described.clear()
     const account = await opening
     account?.peers.close()
     account?.folders.close()
@@ -348,20 +363,24 @@ export class WorkspaceFiles {
   }
 
   /**
-   * Hold a read of a file that the account's devices hold and this device has not received yet: move it to the front
-   * of the download queue and wait until it is here, up to `readWaitMs`. Any other read proceeds at once, and so does
-   * one whose folder has no connected device to receive the file from.
+   * Hold a read of a file whose present version the account's devices hold and this device has not received yet: move
+   * it to the front of the download queue and wait until it is here, up to `readWaitMs` for a file that is missing and
+   * up to `staleWaitMs` for a newer version of one that is here. Any other read proceeds at once, and so does one whose
+   * folder has no connected device to receive the file from.
    * @param path - the absolute path about to be read.
    * @param signal - cancels the wait with the tool call.
    */
   async beforeRead(path: string, signal: AbortSignal | undefined): Promise<void> {
-    if (existsSync(path)) return
     const folder = this.folderOf(path)
     if (folder === undefined) return
-    if (!await this.ctx.fileSync.prioritize(folder.id, folder.relative)) return
-    if (!await this.ctx.fileSync.reachable(folder.id)) return
-    const deadline = Date.now() + this.options.readWaitMs
-    while (!existsSync(path) && Date.now() < deadline && signal?.aborted !== true) {
+    const { fileSync } = this.ctx
+    const here = existsSync(path)
+    if (here && !this.behind(folder.id)) return
+    if (!await fileSync.prioritize(folder.id, folder.relative)) return
+    if (!await fileSync.reachable(folder.id)) return
+    const deadline = Date.now() + (here ? this.options.staleWaitMs : this.options.readWaitMs)
+    const arrived = async (): Promise<boolean> => here ? !await fileSync.prioritize(folder.id, folder.relative) : existsSync(path)
+    while (!await arrived() && Date.now() < deadline && signal?.aborted !== true) {
       await delay(this.options.readPollMs, undefined, signal === undefined ? {} : { signal }).catch(() => undefined)
     }
   }
@@ -421,6 +440,39 @@ export class WorkspaceFiles {
     return true
   }
 
+  /**
+   * Wait until a session's workspace folder holds the changes the account's devices have announced, up to
+   * `staleWaitMs`. A folder none of whose devices is connected receives nothing, so it is not waited for, and what it
+   * still needed when a wait ran out is not waited for again.
+   * @param sessionId - the session the command runs in.
+   * @param signal - cancels the wait with the command.
+   * @returns false when changes a connected device holds are still missing.
+   */
+  async untilCurrent(sessionId: SessionId, signal: AbortSignal): Promise<boolean> {
+    const placement = this.ctx.workspaceRegistry.placeSession(sessionId)
+    const id = placement.state === 'filed' ? this.sharedOf(placement.workspace.id)?.[0] : undefined
+    if (id === undefined || !this.behind(id)) return true
+    if (!await this.ctx.fileSync.reachable(id)) return true
+    const deadline = Date.now() + this.options.staleWaitMs
+    while (this.behind(id)) {
+      const needed = this.ctx.fileSync.status(id)?.needBytes ?? 0
+      if (this.outwaited.get(id) === needed) return false
+      if (Date.now() >= deadline || signal.aborted) {
+        this.outwaited.set(id, needed)
+        return false
+      }
+      await delay(this.options.readPollMs, undefined, { signal }).catch(() => undefined)
+    }
+    this.outwaited.delete(id)
+    return true
+  }
+
+  /** Whether other devices announced changes of a folder that are not here, beyond files this device cannot store. */
+  private behind(id: FileSyncFolderId): boolean {
+    const status = this.ctx.fileSync.status(id)
+    return status !== undefined && status.needFiles > status.failedFiles
+  }
+
   /** The shared folder that contains a path, and the path relative to it, `/`-separated. */
   private folderOf(path: string): { id: FileSyncFolderId; relative: string } | undefined {
     for (const [id, shared] of this.shared) {
@@ -456,7 +508,7 @@ export class WorkspaceFiles {
   private async open(owner: string, device: DeviceId): Promise<Account> {
     const [peers, folders, shared] = await Promise.all([
       this.ctx.sync.openDocument(owner, PEERS),
-      this.ctx.sync.openDocument(owner, FOLDERS),
+      this.ctx.sync.openDocument(owner, SYNCED_FOLDERS_DOCUMENT),
       this.ctx.sync.openDocument(owner, SHARED_WORKSPACES_DOCUMENT),
     ])
     const account: Account = { device, peers, folders, shared }
@@ -532,7 +584,7 @@ export class WorkspaceFiles {
   private async openProject(scope: string): Promise<Project> {
     const [peers, folders, members] = await Promise.all([
       this.ctx.sync.openDocument(scope, PROJECT_PEERS_DOCUMENT),
-      this.ctx.sync.openDocument(scope, FOLDERS),
+      this.ctx.sync.openDocument(scope, SYNCED_FOLDERS_DOCUMENT),
       this.ctx.sync.openDocument(scope, PROJECT_MEMBERS_DOCUMENT),
     ])
     const project: Project = { peers, folders, members }
@@ -545,7 +597,7 @@ export class WorkspaceFiles {
     }
     peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP).observe(changed)
     members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).observe(changed)
-    folders.doc.getMap<SyncedWorkspaceFiles>('folders').observe(changed)
+    folders.doc.getMap<SyncedWorkspaceFiles>(SYNCED_FOLDERS_MAP).observe(changed)
     return project
   }
 
@@ -594,12 +646,13 @@ export class WorkspaceFiles {
     const peers = project.peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP)
     if (peers.get(peer)?.member === undefined) peers.set(peer, { member: owner })
     await this.refreshProjectPeers(scope)
-    const folders = project.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
+    const folders = project.folders.doc.getMap<SyncedWorkspaceFiles>(SYNCED_FOLDERS_MAP)
     const accountFolders = this.folderMap(account)
     let entry = folders.get(projectId)
     if (workspace.kind === 'folder' && workspace.path !== undefined) {
-      // A Git work tree travels through Git sync, not as a folder.
-      if (isWorkTree(workspace.path)) return true
+      // A Git work tree travels through Git sync, unless it already syncs as a folder, as one does where Git was
+      // started later: the other members hold it without a `.git`, and Git sync leaves it to this.
+      if (isWorkTree(workspace.path) && entry === undefined && !accountFolders.has(workspace.id)) return true
       if (entry === undefined) {
         if (role !== 'owner') {
           this.statuses.set(workspace.id, { state: 'waiting' })
@@ -705,7 +758,7 @@ export class WorkspaceFiles {
   }
 
   private folderMap(account: Account): YMap<SyncedWorkspaceFiles> {
-    return account.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
+    return account.folders.doc.getMap<SyncedWorkspaceFiles>(SYNCED_FOLDERS_MAP)
   }
 
   private reconcile(owner: string): Promise<void> {
@@ -724,7 +777,6 @@ export class WorkspaceFiles {
   private async reconcileNow(owner: string): Promise<void> {
     const account = await this.accounts.get(owner)
     if (account === undefined) return
-    const folders = this.folderMap(account)
     const registry = this.ctx.workspaceRegistry
     const workspaces = byRecentUse(registry.list().filter(workspace => workspace.owner === owner && !workspace.isBuiltIn))
     const power: { battery?: Promise<boolean> } = {}
@@ -734,34 +786,17 @@ export class WorkspaceFiles {
     const links = this.sharedMap(account)
     for (const workspace of workspaces) {
       const link = links.get(workspace.id)
-      if (link !== undefined) {
-        if (await this.reconcileProject(owner, account, workspace, link, power, current)) present.add(workspace.id)
-        continue
-      }
-      const entry = folders.get(workspace.id)
-      if (workspace.kind === 'folder' && workspace.path !== undefined) {
-        // A Git work tree travels through Git; a folder that became one stops syncing as a folder.
-        if (isWorkTree(workspace.path)) {
-          if (entry !== undefined) folders.delete(workspace.id)
-          continue
-        }
-        const files = entry ?? describe(workspace.path)
-        const id = brandString<FileSyncFolderId>(files.folder)
-        if (entry === undefined) {
-          // The device that describes a folder holds it completely by definition.
-          await this.markComplete(id)
-          folders.set(workspace.id, files)
-        }
+      try {
+        const kept = link === undefined
+          ? await this.reconcileFolder(owner, account, workspace, power, current)
+          : await this.reconcileProject(owner, account, workspace, link, power, current)
+        if (kept) present.add(workspace.id)
+      } catch (error) {
+        // One folder that cannot sync, such as one on a disconnected drive, stops neither the others nor its own
+        // sharing: the next pass tries it again.
         present.add(workspace.id)
-        current.set(workspace.id, id)
-        this.shared.set(id, { bindings: new Map([[workspace.id, owner]]), path: workspace.path })
-        // The marker travels with the files and lets another device recognize a copy it already holds.
-        await writeMarker(workspace.path, workspace.id)
-        await this.ctx.fileSync.share({ id, owner, path: workspace.path })
-        await this.folderChanged(id)
-      } else if (workspace.kind === 'remote' && entry !== undefined) {
-        present.add(workspace.id)
-        await this.place(owner, workspace, entry, power, true)
+        this.statuses.set(workspace.id, { state: 'failed', reason: 'folder' })
+        this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: syncing workspace ${workspace.id} failed: ${String(error)}`)
       }
     }
     for (const [id, shared] of this.shared) {
@@ -781,6 +816,48 @@ export class WorkspaceFiles {
       const workspace = registry.get(id)
       return present.has(id) || (workspace !== undefined && workspace.owner !== owner)
     })
+  }
+
+  /**
+   * Sync one workspace of the account's own: share its folder, described when nothing describes it yet, or give one
+   * that arrived from another device a directory here.
+   * @param owner - the account.
+   * @param account - its documents.
+   * @param workspace - the workspace.
+   * @param power - the battery reading shared by one pass.
+   * @param current - receives the folder the workspace syncs as.
+   * @returns whether the workspace syncs as a folder.
+   */
+  private async reconcileFolder(
+    owner: string, account: Account, workspace: Workspace, power: { battery?: Promise<boolean> },
+    current: Map<WorkspaceId, FileSyncFolderId>,
+  ): Promise<boolean> {
+    const folders = this.folderMap(account)
+    const entry = folders.get(workspace.id)
+    if (workspace.kind === 'remote' && entry !== undefined) {
+      await this.place(owner, workspace, entry, power, true)
+      return true
+    }
+    if (workspace.kind !== 'folder' || workspace.path === undefined) return false
+    // A Git work tree travels through Git. A folder that became one keeps syncing as a folder: the account's other
+    // devices hold it without a `.git`, and Git sync leaves every folder described here to this.
+    if (entry === undefined && isWorkTree(workspace.path)) return false
+    if (entry === undefined && this.described.has(workspace.id)) return true
+    this.described.add(workspace.id)
+    const files = entry ?? describe(workspace.path)
+    const id = brandString<FileSyncFolderId>(files.folder)
+    if (entry === undefined) {
+      // The device that describes a folder holds it completely by definition.
+      await this.markComplete(id)
+      folders.set(workspace.id, files)
+    }
+    current.set(workspace.id, id)
+    this.shared.set(id, { bindings: new Map([[workspace.id, owner]]), path: workspace.path })
+    // The marker travels with the files and lets another device recognize a copy it already holds.
+    await writeMarker(workspace.path, workspace.id)
+    await this.ctx.fileSync.share({ id, owner, path: workspace.path })
+    await this.folderChanged(id)
+    return true
   }
 
   /**
@@ -880,19 +957,47 @@ export class WorkspaceFiles {
    * @param copy - the conflict's other version; a file has one per device whose change conflicted.
    * @param keep - which version stays.
    * @returns whether this Consumer syncs the workspace and the conflict is still there.
+   * @throws {Error} on a managed Host whose command in the account's jail failed.
    */
   async resolve(workspace: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean> {
-    // Resolving renames files inside the folder, which a managed Host leaves to the account's other devices.
-    if (this.options.managedRoot !== undefined) return false
     const found = this.sharedOf(workspace)
     if (found === undefined) return false
-    const [id] = found
+    const [id, shared] = found
     const conflict = (await this.ctx.fileSync.conflicts(id)).find(candidate => candidate.copy === copy)
     if (conflict === undefined) return false
-    await this.ctx.fileSync.resolveConflict(id, conflict, keep === 'this' ? 'file' : 'copy')
+    if (this.options.managedRoot !== undefined) await this.resolveInJail(id, shared.path, conflict, keep)
+    else await this.ctx.fileSync.resolveConflict(id, conflict, keep === 'this' ? 'file' : 'copy')
     this.conflictCounts.delete(id)
     await this.folderChanged(id)
     return true
+  }
+
+  /**
+   * Keep one version of a conflicting file through a command in the account's jail, since a component of the path may
+   * have become a link into another account's files.
+   */
+  private async resolveInJail(
+    id: FileSyncFolderId, root: string, conflict: FileSyncConflict, keep: WorkspaceConflictChoice,
+  ): Promise<void> {
+    const sandbox = this.ctx.get('sandbox')
+    const subprocess = this.ctx.get('subprocess')
+    if (sandbox === undefined || subprocess === undefined) {
+      throw new Error('resolving a conflict with managedRoot needs the sandbox and subprocess capabilities')
+    }
+    const argv = keep === 'other'
+      ? ['mv', '-f', '--', `./${conflict.copy}`, `./${conflict.path}`]
+      : ['rm', '-f', '--', `./${conflict.copy}`]
+    const child = subprocess.spawn({
+      argv: sandbox.confine(['/usr/bin/env', ...argv], { mode: 'workspace-write', workspaceRoot: root, additionalWritableRoots: [] }).argv,
+      cwd: root,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 4_096 }, stderr: { maxBytes: 4_096 } },
+      graceMs: this.options.stopGraceMs,
+    })
+    const { exitCode, signal } = await child.done
+    if (exitCode !== 0) {
+      throw new Error(`keeping one version of a file exited ${String(exitCode ?? signal)}: ${child.collected.stderr?.readFrom(0).text.trim() ?? ''}`)
+    }
+    await this.ctx.fileSync.scan(id, [conflict.path, conflict.copy])
   }
 
   private sharedOf(workspace: WorkspaceId): [FileSyncFolderId, Shared] | undefined {

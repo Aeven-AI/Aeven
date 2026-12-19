@@ -41,7 +41,8 @@ function plugin() {
     workspaceRegistry: { list: () => [], filesPaused: () => false, placeSession: () => ({ state: 'unfiled' }) },
     sync: {
       status: () => ({ state: 'online', device: 'here' }),
-      openDocument: (scope: string) => {
+      openDocument: (scope: string, name: string) => {
+        if (name === 'file-sync/folders') return Promise.resolve({ doc: new Y.Doc(), close: () => {} })
         opened.push(scope)
         const doc = docs.get(scope) ?? new Y.Doc()
         docs.set(scope, doc)
