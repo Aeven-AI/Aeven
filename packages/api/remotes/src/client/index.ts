@@ -35,7 +35,7 @@ export type {
   EmailConnectionResult, EmailConnectionUpdate, EmailConnectorSettings,
   EmailProbeStep, EmailReceiveSettings, EmailSecurity, EmailServerSettings,
   PersonalSkillView, PersonalConnectorView, SalesforceAuthorizationRequest, SalesforceConnectorSettings,
-  ShopifyAuthorizationRequest, ShopifyConnectorSettings, GhostConnectionRequest, GhostConnectorSettings,
+  ShopifyAuthorizationRequest, ShopifyConnectorSettings, SquarespaceConnectorSettings, GhostConnectionRequest, GhostConnectorSettings,
   AzureDevOpsAuthorizationRequest, OracleAuthorizationRequest,
   SkillCatalogView, SkillReferenceImport, SkillUploadFile,
   SystemSkillAgent, SystemSkillView, TelegramConnectorSettings,
