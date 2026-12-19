@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-19-squarespace-connector-renews-idle-grants.md
-2026-12-19-squarespace-connector-renews-idle-grants.md: 8c229f9c8d7d0434f7f1212d28c984ddec6ad3ad
-2026-12-19-squarespace-connector-renews-idle-grants.zh.md: f5ade0be85ea6d6868f3fcfb9f9d166673bb5908
+2026-12-19-squarespace-connector-renews-idle-grants.md: ab1c6d0c14f009c2c45a1b5788ab23cd21e4cead
+2026-12-19-squarespace-connector-renews-idle-grants.zh.md: 704f4a769e27486286daad90a7872cc48cd4a9dd

@@ -24,4 +24,4 @@ Squarespace stores need a connector for products, stock, orders, contacts, and d
 
 ## Consequences
 
-Each account connects one site; connecting again replaces it. The connector appears as not configured until the Aeven API has the app's client id and secret. A connection survives any time without use, until the user disconnects it here or at Squarespace. An outage has to last the remaining four days of a token before it costs a connection.
+Each account connects one site; connecting again replaces it. The connector is hidden until a deployment sets `squarespaceEnabled`, which waits for Squarespace's approval of the app: a new app starts in Squarespace's Demo Mode, and a listed connector whose sign-in fails is worse than an absent one. A connection survives any time without use, until the user disconnects it here or at Squarespace. An outage has to last the remaining four days of a token before it costs a connection.

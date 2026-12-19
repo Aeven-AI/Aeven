@@ -169,6 +169,7 @@ Register the client id and the callback port in the profile that serves the conn
 | `shopifyEntryPath` | `@aeven/shopify-mcp` | Shopify connector server entry; absent leaves Shopify unavailable |
 | `shopifyApiVersion` | `2026-10` | Shopify Admin API version the Shopify server calls; Shopify supports each version for a year |
 | `shopifyMaxResultBytes` | 100000 | Largest result text one Shopify tool call returns; a longer one is cut and says so |
+| `squarespaceEnabled` | `false` | Offer the Squarespace connector; while false, Settings does not list it and sign-in is refused. Stays false until Squarespace approves Aeven's app |
 | `squarespaceEntryPath` | `@aeven/squarespace-mcp` | Squarespace connector server entry; absent leaves Squarespace unavailable |
 | `squarespaceMaxResultBytes` | 100000 | Largest result text one Squarespace tool call returns; a longer one is cut and says so |
 | `squarespaceMaxUploadBytes` | 20000000 | Largest image file one Squarespace `upload_product_image` call sends |

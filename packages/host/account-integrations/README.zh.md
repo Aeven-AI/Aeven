@@ -169,6 +169,7 @@ Slack 是唯一不需要在 Aeven API 上保存凭据的提供方：它的 PKCE 
 | `shopifyEntryPath` | `@aeven/shopify-mcp` | Shopify 连接器服务入口；缺省时 Shopify 不可用 |
 | `shopifyApiVersion` | `2026-10` | Shopify 服务调用的 Shopify Admin API 版本；Shopify 对每个版本支持一年 |
 | `shopifyMaxResultBytes` | 100000 | 单次 Shopify 工具调用返回的最大结果文本；更长的结果会截断并加以说明 |
+| `squarespaceEnabled` | `false` | 提供 Squarespace 连接器；为 false 时，设置页面不列出它，并拒绝登录。在 Squarespace 批准 Aeven 的应用之前保持 false |
 | `squarespaceEntryPath` | `@aeven/squarespace-mcp` | Squarespace 连接器服务入口；缺省时 Squarespace 不可用 |
 | `squarespaceMaxResultBytes` | 100000 | 单次 Squarespace 工具调用返回的最大结果文本；更长的结果会截断并加以说明 |
 | `squarespaceMaxUploadBytes` | 20000000 | 单次 Squarespace `upload_product_image` 调用发送的最大图片文件 |
