@@ -2023,6 +2023,11 @@ export interface Config {
   shopifyApiVersion: string
   /** Largest result text one Shopify tool call returns, in bytes; a longer one is cut and says so. */
   shopifyMaxResultBytes: number
+  /**
+   * Offer the Squarespace connector. While false, Settings does not list Squarespace and sign-in is refused; it stays
+   * false until Squarespace has approved Aeven's app.
+   */
+  squarespaceEnabled: boolean
   /** Squarespace connector server entry; defaults to the `@aeven/squarespace-mcp` package installed for this host. */
   squarespaceEntryPath?: string
   /** Largest result text one Squarespace tool call returns, in bytes; a longer one is cut and says so. */

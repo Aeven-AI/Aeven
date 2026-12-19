@@ -164,6 +164,11 @@ export interface Config {
   shopifyApiVersion: string
   /** Largest result text one Shopify tool call returns, in bytes; a longer one is cut and says so. */
   shopifyMaxResultBytes: number
+  /**
+   * Offer the Squarespace connector. While false, Settings does not list Squarespace and sign-in is refused; it stays
+   * false until Squarespace has approved Aeven's app.
+   */
+  squarespaceEnabled: boolean
   /** Squarespace connector server entry; defaults to the `@aeven/squarespace-mcp` package installed for this host. */
   squarespaceEntryPath?: string
   /** Largest result text one Squarespace tool call returns, in bytes; a longer one is cut and says so. */
@@ -698,6 +703,7 @@ export default class AccountIntegrations extends TypertRemoteService {
     shopifyEntryPath: Schema.string(),
     shopifyApiVersion: Schema.string().pattern(/^\d{4}-(?:01|04|07|10)$/).default('2026-10'),
     shopifyMaxResultBytes: Schema.natural().min(1_024).default(100_000),
+    squarespaceEnabled: Schema.boolean().default(false),
     squarespaceEntryPath: Schema.string(),
     squarespaceMaxResultBytes: Schema.natural().min(1_024).default(100_000),
     squarespaceMaxUploadBytes: Schema.natural().min(1).default(20_000_000),
@@ -789,7 +795,7 @@ export default class AccountIntegrations extends TypertRemoteService {
     this.telegramEntry = resolveTelegramEntry(config.telegramEntryPath)
     this.discordEntry = resolveDiscordEntry(config.discordEntryPath)
     this.shopifyEntry = resolveShopifyEntry(config.shopifyEntryPath)
-    this.squarespaceEntry = resolveSquarespaceEntry(config.squarespaceEntryPath)
+    this.squarespaceEntry = config.squarespaceEnabled ? resolveSquarespaceEntry(config.squarespaceEntryPath) : undefined
     this.ghostEntry = resolveGhostEntry(config.ghostEntryPath)
     if (config.discordPermissions !== undefined && !/^\d+$/.test(config.discordPermissions)) {
       throw new Error('discordPermissions must be a base-10 permission bitfield')
@@ -1161,9 +1167,10 @@ export default class AccountIntegrations extends TypertRemoteService {
         },
         ...item.ghost === undefined ? {} : { ghost: { url: item.ghost.url, title: item.ghost.title } } }
     }))
+    const offered = providers.filter(provider => provider !== 'squarespace' || this.config.squarespaceEnabled)
     return {
       skills: skills.filter(skill => !connectorSkillNames.has(skill.name)).map(skill => this.withSetup(skill)), connectors: connections,
-      providers: providers.map((provider): ConnectorProviderView => ({
+      providers: offered.map((provider): ConnectorProviderView => ({
         provider, ...this.consentFailures.get(`${owner}\0${provider}`), configured: provider === 'mcp' || isOpenMcp(provider) || (isProxiedMcp(provider) ? this.broker !== undefined : provider === 'email' ? this.ctx.get('mail') !== undefined
           : provider === 'whatsapp' ? this.whatsappBinary !== undefined
             : provider === 'telegram' ? this.telegramEntry !== undefined && this.broker !== undefined
