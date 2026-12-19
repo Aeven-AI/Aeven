@@ -3110,6 +3110,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Record a changed preset, then update each changed knob through its own setter. Selecting the effective preset again appends nothing.',
         parameters: [{ name: 'session', description: 'the session the switch belongs to.' }, { name: 'name', description: 'the preset to switch to; unknown names throw.' }],
       },
+      {
+        signature: 'select(agent: Agent, name: string): void',
+        description: 'Switch a live Agent\'s Session to a preset, as `/permission <preset>` does: the changed preset is recorded and each changed knob is updated, the approval policy through the live Agent.',
+        parameters: [{ name: 'agent', description: 'the live Agent whose Session switches.' }, { name: 'name', description: 'the preset to switch to; unknown names throw.' }],
+      },
     ],
   },
   {
@@ -3452,6 +3457,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Select one Session-local model after explicitly resuming the Session.',
         parameters: [{ name: 'request', description: 'Session identity and requested model selection.' }],
         returns: 'the normalized selection installed for the Session.',
+      },
+      {
+        signature: 'modelSelectionOf(agent: Agent): ModelSelection',
+        description: 'Read the model selection a live Agent\'s next request uses.',
+        parameters: [{ name: 'agent', description: 'live Agent whose selection to read.' }],
+        returns: 'the selected provider, model, and reasoning effort.',
+      },
+      {
+        signature: 'selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<ModelSelection>',
+        description: 'Install one reasoning effort on a live Agent\'s current provider and model, recorded in its Session like a picked selection but not saved as this device\'s default for new conversations.',
+        parameters: [{ name: 'agent', description: 'live Agent that owns the selection.' }, { name: 'effort', description: 'adapter-owned effort the current model offers.' }],
+        returns: 'the installed selection.',
+        throws: ['when the current model does not offer `effort`.'],
       },
       {
         signature: '@Remote(\'modelCatalog\') async modelCatalog(): Promise<ModelCatalog>',
@@ -8210,7 +8228,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConnectorProvider',
-    declaration: 'export type ConnectorProvider = \'email\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'ghost\' | \'slack\' | \'discord\' | \'telegram\' | \'whatsapp\' | \'microsoft-365\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'mcp\' | \'granola\' | \'fireflies\' | \'circleback\' | \'dropbox\' | \'airtable\' | \'linear\' | \'clickup\' | \'todoist\' | \'figma\' | \'canva\' | \'miro\' | \'gamma\' | \'webflow\' | \'wordpress-com\' | \'cloudinary\' | \'higgsfield\' | \'comfy-cloud\' | \'memelord\' | \'attio\' | \'apollo\' | \'close-crm\' | \'intercom\' | \'pylon\' | \'plain\' | \'klaviyo\' | \'customer-io\' | \'semrush\' | \'ahrefs\' | \'ashby\' | \'indeed\' | \'paypal\' | \'square\' | \'cashfree-payments\' | \'ramp\' | \'twelve-data\' | \'google-maps\' | \'context-seven\' | \'deepwiki\' | \'microsoft-learn\' | \'aws-knowledge\' | \'twilio-docs\' | \'gitlab\' | \'asana\' | \'box\' | \'neon\' | \'netlify\' | \'railway\' | \'prisma-postgres\' | \'sentry\' | \'datadog\' | \'grafana\' | \'better-stack\' | \'globalping\' | \'circleci\' | \'buildkite\' | \'postman\' | \'semgrep\' | \'mintlify\' | \'hugging-face\' | \'resend\' | \'posthog\' | \'amplitude\' | \'mixpanel\' | \'statsig\' | \'clickhouse\' | \'motherduck\' | \'algolia\';',
+    declaration: 'export type ConnectorProvider = \'email\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'squarespace\' | \'ghost\' | \'slack\' | \'discord\' | \'telegram\' | \'whatsapp\' | \'microsoft-365\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'mcp\' | \'granola\' | \'fireflies\' | \'circleback\' | \'dropbox\' | \'airtable\' | \'linear\' | \'clickup\' | \'todoist\' | \'figma\' | \'canva\' | \'miro\' | \'gamma\' | \'webflow\' | \'wordpress-com\' | \'cloudinary\' | \'higgsfield\' | \'comfy-cloud\' | \'memelord\' | \'attio\' | \'apollo\' | \'close-crm\' | \'intercom\' | \'pylon\' | \'plain\' | \'klaviyo\' | \'customer-io\' | \'semrush\' | \'ahrefs\' | \'ashby\' | \'indeed\' | \'paypal\' | \'square\' | \'cashfree-payments\' | \'ramp\' | \'twelve-data\' | \'google-maps\' | \'context-seven\' | \'deepwiki\' | \'microsoft-learn\' | \'aws-knowledge\' | \'twilio-docs\' | \'gitlab\' | \'asana\' | \'box\' | \'neon\' | \'netlify\' | \'railway\' | \'prisma-postgres\' | \'sentry\' | \'datadog\' | \'grafana\' | \'better-stack\' | \'globalping\' | \'circleci\' | \'buildkite\' | \'postman\' | \'semgrep\' | \'mintlify\' | \'hugging-face\' | \'resend\' | \'posthog\' | \'amplitude\' | \'mixpanel\' | \'statsig\' | \'clickhouse\' | \'motherduck\' | \'algolia\';',
   },
   {
     name: 'ConnectorProviderView',
@@ -10094,7 +10112,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PersonalConnectorView',
-    declaration: 'export interface PersonalConnectorView {\n    id: ConnectorId;\n    provider: ConnectorProvider;\n    name: string;\n    enabled: boolean;\n    connected: boolean;\n    endpoint?: string;\n    email?: EmailConnectorSettings;\n    microsoft?: MicrosoftConnectorSettings;\n    whatsapp?: WhatsAppConnectorSettings;\n    telegram?: TelegramConnectorSettings;\n    discord?: DiscordConnectorSettings;\n    slack?: SlackConnectorSettings;\n    salesforce?: SalesforceConnectorSettings;\n    shopify?: ShopifyConnectorSettings;\n    ghost?: GhostConnectorSettings;\n}',
+    declaration: 'export interface PersonalConnectorView {\n    id: ConnectorId;\n    provider: ConnectorProvider;\n    name: string;\n    enabled: boolean;\n    connected: boolean;\n    endpoint?: string;\n    email?: EmailConnectorSettings;\n    microsoft?: MicrosoftConnectorSettings;\n    whatsapp?: WhatsAppConnectorSettings;\n    telegram?: TelegramConnectorSettings;\n    discord?: DiscordConnectorSettings;\n    slack?: SlackConnectorSettings;\n    salesforce?: SalesforceConnectorSettings;\n    shopify?: ShopifyConnectorSettings;\n    squarespace?: SquarespaceConnectorSettings;\n    ghost?: GhostConnectorSettings;\n}',
   },
   {
     name: 'Personalization',
@@ -11639,6 +11657,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SpillSource',
     declaration: 'export interface SpillSource {\n    toolName: string;\n    callId: ToolCallId;\n    label: string;\n}',
+  },
+  {
+    name: 'SquarespaceConnectorSettings',
+    declaration: 'export interface SquarespaceConnectorSettings {\n    siteId: string;\n    title: string;\n    url: string;\n}',
   },
   {
     name: 'StorageBackend',

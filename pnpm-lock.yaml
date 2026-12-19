@@ -885,6 +885,25 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  native/squarespace-mcp:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.30.0
+        version: 1.32.2(zod@4.6.7)
+      zod:
+        specifier: ^4.4.3
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.0
+        version: 22.20.7
+      tsx:
+        specifier: ^4.22.4
+        version: 4.23.15
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   native/telegram-mcp:
     dependencies:
       '@modelcontextprotocol/sdk':
@@ -8454,10 +8473,17 @@ importers:
         version: link:../../../vendor/cordis
 
   packages/goal/command-goal:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@aeven/agent':
         specifier: workspace:^
         version: link:../../core/agent
+      '@aeven/api-session-controller':
+        specifier: workspace:^
+        version: link:../../api/session-controller
       '@aeven/commands':
         specifier: workspace:^
         version: link:../../interaction/commands
@@ -8467,6 +8493,9 @@ importers:
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm
+      '@aeven/permission-presets':
+        specifier: workspace:^
+        version: link:../../interaction/permission-presets
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
@@ -9006,6 +9035,9 @@ importers:
       '@aeven/shopify-mcp':
         specifier: workspace:^
         version: link:../../../native/shopify-mcp
+      '@aeven/squarespace-mcp':
+        specifier: workspace:^
+        version: link:../../../native/squarespace-mcp
       '@aeven/telegram-mcp':
         specifier: workspace:^
         version: link:../../../native/telegram-mcp
@@ -9648,6 +9680,9 @@ importers:
       '@aeven/util-crypto':
         specifier: workspace:^
         version: link:../../util/crypto
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
       zod:
         specifier: ^4.4.3
         version: 4.6.7
@@ -9698,6 +9733,9 @@ importers:
         specifier: ^4.4.3
         version: 4.6.7
     devDependencies:
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@aeven/commands':
         specifier: workspace:^
         version: link:../commands

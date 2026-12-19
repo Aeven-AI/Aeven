@@ -54,13 +54,7 @@
   border-radius: var(--dsw-aeven-radius-surface);
   background: var(--dsw-tint-menu);
   backdrop-filter: blur(4px);
-  /* No hairline: the card's fill and its inset highlight separate it from the
-     conversation; the elevation stroke drew a rim the design does not have. */
-  --dsw-elevation-stroke-color: transparent;
-  box-shadow:
-    inset 1px 1px 0 0 var(--dsw-specific-popup-highlight),
-    inset 0 0 1px 1px var(--dsw-specific-popup-highlight),
-    var(--dsw-elevation-prominent);
+  box-shadow: var(--dsw-elevation-prominent);
   color: var(--dsw-alias-label-primary);
 }
 
@@ -156,7 +150,6 @@
   border: 0;
   border-radius: var(--dsw-aeven-radius-surface);
   background: var(--dsw-specific-menu);
-  --dsw-elevation-stroke-color: transparent;
   box-shadow: var(--dsw-elevation-prominent);
   font-size: 0.875rem;
   line-height: 1.375rem;

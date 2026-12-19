@@ -22,6 +22,15 @@
     },
     {
       "path": "../goal"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../interaction/permission-presets"
+    },
+    {
+      "path": "../../../vendor/schemastery"
     }
   ]
 }

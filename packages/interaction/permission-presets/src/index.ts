@@ -13,6 +13,7 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { z as zod } from 'zod'
+import type { Agent } from '@aeven/agent'
 import type { Session, SessionEvent } from '@aeven/session'
 import type { SandboxMode } from '@aeven/sandbox'
 import { SANDBOX_MODES, setSandboxMode } from '@aeven/sandbox-policy'
@@ -268,7 +269,7 @@ export class PermissionPresetService extends Service {
           if (!this.names.includes(name)) {
             return { kind: 'error', text: `unknown preset "${name}" (available: ${this.names.join(', ')})` }
           }
-          this.apply(agent.session, name, (policy) =>{  this.ctx.approval.setPolicy(agent, policy) })
+          this.select(agent, name)
           return { kind: 'success', text: `preset ${name}` }
         },
       })
@@ -378,6 +379,16 @@ export class PermissionPresetService extends Service {
    */
   set(session: Session, name: string): void {
     this.apply(session, name, (policy) =>{  setApprovalPolicy(session, policy) })
+  }
+
+  /**
+   * Switch a live Agent's Session to a preset, as `/permission <preset>` does: the changed preset is recorded and each
+   * changed knob is updated, the approval policy through the live Agent.
+   * @param agent - the live Agent whose Session switches.
+   * @param name - the preset to switch to; unknown names throw.
+   */
+  select(agent: Agent, name: string): void {
+    this.apply(agent.session, name, (policy) => { this.ctx.approval.setPolicy(agent, policy) })
   }
 
   /** Apply one preset with the caller-selected live or initialization policy writer. */

@@ -8,7 +8,7 @@ Your commands run in Æven's cloud. This guide applies there too, with these dif
 
 1. Create the app with `aeven-new-app --phone <folder>` inside the conversation's folder. When it answers that phone apps cannot be made here yet, say so, and offer the phone app in Æven Desktop or a web app for phone screens here. Never copy, link or edit its `node_modules`.
 2. Use only the packages in the app's `package.json`. No other can be installed: when the app truly needs one, tell the person it can be built in Æven Desktop.
-3. Run `npm run check` and then `aeven-build` in the app's folder after every change, instead of `npm run build`, and fix what they report before you reply. The preview shows the last build and reloads after each one, so build before you open it the first time.
+3. Run `npm run check` and then `aeven-build` in the app's folder after every change, instead of `npm run build`, and fix what they report before you reply. The preview shows the last build and reloads after each one, so build before you open it the first time. Open `<folder>/index.html`, never the page in `dist/`, which is shown without the phone.
 4. The cloud has no simulators or emulators. The preview in the drawn phone is the browser version; say so when the person asks how something behaves that a browser shows differently. They can try that in Æven Desktop, which opens the same app.
 
 ## Start

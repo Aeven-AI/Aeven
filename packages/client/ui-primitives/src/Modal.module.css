@@ -32,8 +32,6 @@
   border-radius: var(--dsw-aeven-radius-surface);
   background: var(--dsw-alias-bg-layer-2);
   box-shadow: var(--dsw-elevation-prominent);
-  /* The modal separates from its dimmed backdrop by shadow alone, without a hairline outline. */
-  --dsw-elevation-stroke-color: transparent;
 }
 
 .content {

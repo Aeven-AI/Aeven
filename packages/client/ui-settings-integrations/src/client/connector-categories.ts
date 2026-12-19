@@ -39,7 +39,7 @@ export const connectorCategory: Readonly<Record<ConnectorProvider, ConnectorCate
   salesforce: 'categorySales', attio: 'categorySales', apollo: 'categorySales', intercom: 'categorySales',
   klaviyo: 'categorySales', semrush: 'categorySales', 'close-crm': 'categorySales', pylon: 'categorySales', plain: 'categorySales',
   'customer-io': 'categorySales', ahrefs: 'categorySales', ashby: 'categorySales', indeed: 'categorySales',
-  stripe: 'categoryMoney', shopify: 'categoryMoney', paypal: 'categoryMoney', square: 'categoryMoney', ramp: 'categoryMoney',
+  stripe: 'categoryMoney', shopify: 'categoryMoney', squarespace: 'categoryMoney', paypal: 'categoryMoney', square: 'categoryMoney', ramp: 'categoryMoney',
   'cashfree-payments': 'categoryMoney', 'twelve-data': 'categoryMoney',
   'google-maps': 'categoryTravel',
   'context-seven': 'categoryReference', deepwiki: 'categoryReference', 'microsoft-learn': 'categoryReference',

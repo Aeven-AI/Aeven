@@ -353,7 +353,7 @@
 .loadingAlert {
   width: 18px;
   height: 18px;
-  color: var(--dsw-alias-state-error-primary);
+  color: var(--dsw-alias-label-primary);
 }
 
 .loadingText {

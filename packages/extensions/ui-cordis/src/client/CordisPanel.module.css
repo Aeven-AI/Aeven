@@ -92,7 +92,6 @@
   border: 0;
   border-radius: 12px;
   background: var(--dsw-specific-menu);
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
   box-shadow: var(--dsw-elevation-prominent);
   /* Only `.body` scrolls; the header remains fixed above it. */
   --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);

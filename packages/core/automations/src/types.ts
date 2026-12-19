@@ -55,7 +55,7 @@ export type HandoffId = Branded<'HandoffId'>
  * IMAP/POP3 mail connector and `mcp` for a custom MCP server connection.
  */
 export type ConnectorId =
-  | 'email' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'ghost' | 'slack' | 'discord' | 'telegram' | 'whatsapp'
+  | 'email' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'squarespace' | 'ghost' | 'slack' | 'discord' | 'telegram' | 'whatsapp'
   | 'microsoft-365' | 'outlook' | 'outlook-calendar' | 'onedrive' | 'sharepoint' | 'teams' | 'cloudflare' | 'aws' | 'supabase' | 'calendly' | 'bigquery' | 'azure-devops' | 'oracle' | 'mcp'
   | 'granola' | 'fireflies' | 'circleback' | 'dropbox' | 'airtable' | 'linear' | 'clickup' | 'todoist' | 'figma' | 'canva'
   | 'miro' | 'gamma' | 'webflow' | 'wordpress-com' | 'cloudinary' | 'higgsfield' | 'comfy-cloud' | 'memelord' | 'attio'

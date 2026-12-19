@@ -1566,14 +1566,17 @@ export class ArtifactsService extends TypertRemoteService {
       // An app with no page file of its own, such as a TanStack Start project, is listed by the page its folder's
       // address stands for, with its `package.json` as the file whose version the card follows. That holds however the
       // log names the page, also when only a reply does.
-      if (version === undefined && item.kind === 'page' && artifactName(item.path) === 'index.html' && await madeHere(item.path)) {
+      if (version === undefined && item.kind === 'page' && artifactName(item.path) === 'index.html') {
         const manifest = await locate(join(dirname(item.path), 'package.json')).catch(() => undefined)
-        if (manifest !== undefined) {
+        // A Session with no working directory logs the page relative to its own folder, where the manifest was found.
+        const page = isAbsolute(item.path) || manifest === undefined ? item.path : join(dirname(manifest.target.displayPath), 'index.html')
+        if (manifest !== undefined && await madeHere(page)) {
+          const paths = [...new Set([item.path, page])]
           const thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited).catch(() => undefined)
-          const published = this.ctx.get('appProjects')?.published(header.id, [item.path])
-          const publishedUrl = this.ctx.get('appProjects')?.publishedUrl?.(header.id, [item.path])
+          const published = this.ctx.get('appProjects')?.published(header.id, paths)
+          const publishedUrl = this.ctx.get('appProjects')?.publishedUrl?.(header.id, paths)
           const manifestVersion = `${String(manifest.info.version)}:${String(manifest.info.size ?? '')}`
-          this.ctx.get('appProjects')?.keepCopy(header.id, item.path, header.owner, `${manifestVersion}:${String(item.edited ?? '')}`)
+          for (const path of paths) this.ctx.get('appProjects')?.keepCopy(header.id, path, header.owner, `${manifestVersion}:${String(item.edited ?? '')}`)
           return {
             ...item,
             version: manifestVersion,

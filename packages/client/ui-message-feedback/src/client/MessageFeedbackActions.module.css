@@ -84,8 +84,8 @@
 /* Portal surface: fixed in the viewport, left/top supplied inline from the
    trigger rect. Portaled panels must layer above modal overlays (z 1000).
    It wears the popup family's card — the surface radius, the translucent
-   menu fill over a 4px blur, and the inset highlight the avatar and
-   composer popups draw — so it reads as the same material as the menus it
+   menu fill over a 4px blur, and the shadow without an outline the avatar
+   and composer popups draw — so it reads as the same material as the menus it
    shares a screen with. */
 .notePanel {
   position: fixed;
@@ -113,11 +113,7 @@
   background: var(--dsw-tint-menu);
   backdrop-filter: blur(4px);
   color: var(--dsw-alias-label-primary);
-  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
-  box-shadow:
-    inset 1px 1px 0 0 var(--dsw-specific-popup-highlight),
-    inset 0 0 1px 1px var(--dsw-specific-popup-highlight),
-    var(--dsw-elevation-prominent);
+  box-shadow: var(--dsw-elevation-prominent);
   --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }

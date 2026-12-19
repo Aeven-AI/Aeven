@@ -57,6 +57,24 @@ ctx.commands.register({
 
 命令可以声明 `input.images` 以接受 composer 图片附件。执行器负责声明的强制执行：把图片发给未声明的命令、附件存储缺失或批量超出限制，都会在处理器运行前以错误结果结算。通过准入的图片以冻结的有序 `ImageBlock` 数组挂在 `invocation.attachments` 上交给处理器，其模型可见用途由处理器负责——注册表本身绝不定时调度它们。
 
+### 提示词命令
+
+单独加载的 `@aeven/commands/prompt` 插件按每个组合行注册一个把输入交给模型的命令：每次调用在附加的图片之后排入一个后续轮次，其文本是 `prompt`，其中 `{input}` 替换为输入内容。该轮次的来源是标签为 `<label>: <输入首行>` 的插件通知，因此对话记录显示一行简短条目，而不是完整提示词。空输入返回 `Usage: /<name> <hint>` 且不排入任何内容。每个字段都必填；`prompt` 中 `{input}` 不是恰好出现一次时，加载即失败。`aeven` 预设以此方式注册 `/swarm`：
+
+```yaml
+- id: command-swarm
+  name: '@aeven/commands/prompt'
+  config:
+    name: swarm
+    description: run one job with a team of agents working in parallel
+    hint: <job>
+    label: Swarm
+    prompt: |-
+      Use the swarm skill for this job:
+
+      {input}
+```
+
 ### 从适配器分派
 
 交互式适配器调用 `execute(agent, line, images, signal)`，传入确切的接收 agent（客户端经 Session Controller 的 `session.command` 到达这里，它先把命令行路由到写入该会话的设备）、完整命令行与本次提交的图片。它返回已结算的 `CommandExecution`——规范化结果加生命周期配对 `commandId`——语法无效或名称未知时返回 `undefined`。`list(agent)` 与 `find(agent, name)` 在应用 agent 作用域遮蔽后服务发现。
@@ -82,6 +100,7 @@ ctx.commands.register({
 | [`src/index.ts`](src/index.ts) | `CommandRuntime` 服务：注册、作用域、分派、生命周期事件 |
 | [`src/types.ts`](src/types.ts) | 命令定义、描述符、执行与结果类型 |
 | [`src/brand.ts`](src/brand.ts) | 生命周期配对 id 的 `CommandId` brand |
+| [`src/prompt.ts`](src/prompt.ts) | 提示词命令插件：一个排入模型轮次的配置命令 |
 | [`src/invariant.ts`](src/invariant.ts) | 不变式伴生插件：按会话日志配对 `command/run` 与 `command/done` |
 
 ### 生命周期事件
@@ -119,7 +138,7 @@ ctx.commands.register({
 
 #### 模型看到的内容
 
-注册表自身不会提交任何内容。已知斜杠命令在 UI 命令平面执行，其 `CommandResult` 文本不会作为用户消息提交。已交付的适配器会拒绝未知斜杠命令输入，而不是将其变成模型提示词。命令生产方可以显式使用接收命令的 `Agent`；例如，[`avn-plan-mode`](../../plan/plan-mode/README.zh.md#model-and-human-interactions)在选择 plan mode 后，会提交 `/plan [message]` 中的可选消息。图片附件遵循同一规则：执行器只负责把它们准入为持久化附件对象，是否以及如何成为模型可见的消息内容由声明接受的生产方决定。
+注册表自身不会提交任何内容。已知斜杠命令在 UI 命令平面执行，其 `CommandResult` 文本不会作为用户消息提交；例外是 `@aeven/commands/prompt` 的提示词命令，它把配置的提示词（`{input}` 替换为输入）排为下一个用户轮次。已交付的适配器会拒绝未知斜杠命令输入，而不是将其变成模型提示词。命令生产方可以显式使用接收命令的 `Agent`；例如，[`avn-plan-mode`](../../plan/plan-mode/README.zh.md#model-and-human-interactions)在选择 plan mode 后，会提交 `/plan [message]` 中的可选消息。图片附件遵循同一规则：执行器只负责把它们准入为持久化附件对象，是否以及如何成为模型可见的消息内容由声明接受的生产方决定。
 
 #### Token 影响
 

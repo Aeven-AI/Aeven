@@ -787,7 +787,8 @@ export function collectArtifacts(
   // A page the Session showed is its app's page even when only commands wrote the app's files.
   if (scaffolded) {
     for (const { seq, path } of openedPages) {
-      const page = comparable(path, cwdAt(seq))
+      // A build's own page stands for the app above it, whose page is the one listed.
+      const page = `${appFolderOf(comparable(path, cwdAt(seq)))}/index.html`
       if ((page.startsWith('/') || /^[A-Za-z]:\//u.test(page)) && !candidates.has(page)) candidates.set(page, seq)
     }
   }

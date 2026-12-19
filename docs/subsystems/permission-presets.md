@@ -123,9 +123,17 @@ optionOf(name: string): PresetOption
  * @param name - the preset to switch to; unknown names throw.
  */
 set(session: Session, name: string): void
+
+/**
+ * Switch a live Agent's Session to a preset, as `/permission <preset>` does: the changed preset is recorded and each
+ * changed knob is updated, the approval policy through the live Agent.
+ * @param agent - the live Agent whose Session switches.
+ * @param name - the preset to switch to; unknown names throw.
+ */
+select(agent: Agent, name: string): void
 ```
 
-Types: [Session](session.md)
+Types: [Agent](core.md) · [Session](session.md)
 
 Source: [`packages/interaction/permission-presets/src/index.ts`](../../packages/interaction/permission-presets/src/index.ts)
 <!-- END GENERATED cordis-surface -->

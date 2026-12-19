@@ -4,6 +4,7 @@ import type { Agent } from '@aeven/agent'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, errorChain, messageSender } from '@aeven/llm'
+import type { ReasoningEffortId } from '@aeven/llm'
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import {
@@ -39,6 +40,7 @@ import { SessionSkillCatalog } from './skill-catalog.ts'
 import type {
   SessionDismissInputRequest,
   ModelCatalog,
+  ModelSelection,
   SessionAttachmentRequest,
   SessionAttachmentValue,
   SessionCancelRequest,
@@ -554,6 +556,27 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
   @Remote('selectModel')
   selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
     return this.commands.selectModel(request)
+  }
+
+  /**
+   * Read the model selection a live Agent's next request uses.
+   * @param agent - live Agent whose selection to read.
+   * @returns the selected provider, model, and reasoning effort.
+   */
+  modelSelectionOf(agent: Agent): ModelSelection {
+    return { ...this.agents.selectionFor(agent).current }
+  }
+
+  /**
+   * Install one reasoning effort on a live Agent's current provider and model, recorded in its Session like a picked
+   * selection but not saved as this device's default for new conversations.
+   * @param agent - live Agent that owns the selection.
+   * @param effort - adapter-owned effort the current model offers.
+   * @returns the installed selection.
+   * @throws when the current model does not offer `effort`.
+   */
+  selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<ModelSelection> {
+    return this.commands.selectReasoningEffort(agent, effort)
   }
 
   /**

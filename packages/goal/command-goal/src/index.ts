@@ -7,7 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { CommandInvocation, CommandResult } from '@aeven/commands'
 import { GoalError } from '@aeven/goal'
 import type { GoalPhase, GoalRef, GoalView } from '@aeven/goal'
-import { createUserMessage } from '@aeven/llm'
+import { submitObjectiveAttachments } from './attachments.ts'
 
 export const name = 'command-goal'
 export const inject = ['commands', 'goals']
@@ -105,20 +105,6 @@ function missingGoal(action: string): CommandResult {
     kind: 'error',
     text: `No goal is currently set; /goal ${action} requires one. ${USAGE}`,
   }
-}
-
-/**
- * Submit the invocation's admitted composer images as one model-visible user
- * message ahead of the goal's next round. The images precede a fixed text
- * block naming their role, so a later goal round reads them from ordinary
- * session history without the goal domain storing attachment state.
- */
-function submitObjectiveAttachments(invocation: CommandInvocation): void {
-  if (invocation.attachments.length === 0) return
-  invocation.agent.followup(createUserMessage({
-    content: [...invocation.attachments, { type: 'text', text: 'Reference images for the goal objective.' }],
-    source: { kind: 'user' },
-  }))
 }
 
 /** Execute one parsed human command through the domain that owns persistence. */

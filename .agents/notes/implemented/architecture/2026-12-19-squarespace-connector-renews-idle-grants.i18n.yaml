@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-19-squarespace-connector-renews-idle-grants.md
+2026-12-19-squarespace-connector-renews-idle-grants.md: ab1c6d0c14f009c2c45a1b5788ab23cd21e4cead
+2026-12-19-squarespace-connector-renews-idle-grants.zh.md: 704f4a769e27486286daad90a7872cc48cd4a9dd

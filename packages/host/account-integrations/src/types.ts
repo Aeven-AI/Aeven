@@ -12,7 +12,7 @@ export type ConnectorId = Branded<'account-connector-id'>
  */
 /* jscpd:ignore-start */
 export type ConnectorProvider =
-  | 'email' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'ghost' | 'slack' | 'discord' | 'telegram' | 'whatsapp'
+  | 'email' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'squarespace' | 'ghost' | 'slack' | 'discord' | 'telegram' | 'whatsapp'
   | 'microsoft-365' | 'outlook' | 'outlook-calendar' | 'onedrive' | 'sharepoint' | 'teams' | 'cloudflare' | 'aws' | 'supabase' | 'calendly' | 'bigquery' | 'azure-devops' | 'oracle' | 'mcp'
   | 'granola' | 'fireflies' | 'circleback' | 'dropbox' | 'airtable' | 'linear' | 'clickup' | 'todoist' | 'figma' | 'canva'
   | 'miro' | 'gamma' | 'webflow' | 'wordpress-com' | 'cloudinary' | 'higgsfield' | 'comfy-cloud' | 'memelord' | 'attio'
@@ -75,8 +75,20 @@ export interface PersonalConnectorView {
   salesforce?: SalesforceConnectorSettings
   /** Store one `shopify` connector reaches. */
   shopify?: ShopifyConnectorSettings
+  /** Site one `squarespace` connector reaches. */
+  squarespace?: SquarespaceConnectorSettings
   /** Site one `ghost` connector reaches; its Admin API key stays private. */
   ghost?: GhostConnectorSettings
+}
+
+/** The Squarespace site one `squarespace` connector reaches. */
+export interface SquarespaceConnectorSettings {
+  /** Squarespace's id of the site. */
+  siteId: string
+  /** The site's title when it was connected, or its host when it had none. */
+  title: string
+  /** The site's address. */
+  url: string
 }
 
 /** The Ghost site one `ghost` connector reaches. */

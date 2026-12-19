@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`avn-command-goal` 为用户提供基于持久 goal 服务的 `/goal` 命令：用户可以直接在 UI 中创建、编辑、暂停、恢复、清除并查看当前 goal，无需模型参与。命令在其 Cordis scope 中注册，因此读取该 scope 的命令适配器能发现并执行它；命令文本与输出都留在 UI 中——绝不进入模型请求。每项被接受的变更都会通过 goal 服务的持久 `goal/change` 事件落盘。图片附件可以随 create 或 edit 一起提交，并以一条普通用户消息发出，供后续 Goal Round 读取。为挂载了命令适配器的交互式部署选择它；没有适配器的无头与自动化应用不需要它。
+`avn-command-goal` 为用户提供基于持久 goal 服务的 `/goal` 命令：用户可以直接在 UI 中创建、编辑、暂停、恢复、清除并查看当前 goal，无需模型参与。命令在其 Cordis scope 中注册，因此读取该 scope 的命令适配器能发现并执行它；命令文本与输出都留在 UI 中——绝不进入模型请求。每项被接受的变更都会通过 goal 服务的持久 `goal/change` 事件落盘。图片附件可以随 create 或 edit 一起提交，并以一条普通用户消息发出，供后续 Goal Round 读取。本包的第二个插件注册 `/megacook`：它先把推理强度、权限和 Round 上限调到配置的最高设置，再启用 goal。为挂载了命令适配器的交互式部署选择它；没有适配器的无头与自动化应用不需要它。
 
 ## 目录
 
@@ -48,6 +48,20 @@ kind: "package-reference"
 
 `/goal` 声明了图片支持，因此 composer 可以随调用附加图片。附件只随目标本身：create 或 edit 成功时，命令提交一条用户 followup 消息，携带已准入的图片块加固定文本 `Reference images for the goal objective.`，后续 Goal Round 从普通会话历史读取它们，goal 领域不存储附件状态。其他任何子命令、以及被拒绝的 create 或 edit，都直接返回错误且不提交任何消息，分发方 composer 保留图片。
 
+### `/megacook`
+
+单独加载的 `@aeven/command-goal/megacook` 插件注册 `/megacook <goal>`。它选择 `reasoningEfforts` 中当前对话模型提供的第一个推理强度，不经询问切换到 `permissionPreset`，然后创建并启用 goal：`directive` 作为目标的最后一段追加，Round 上限至少为 `maxGoalRounds`。若仍有未完成的 goal，则改为编辑并重新启动该 goal；裸 `/megacook` 对未完成的 goal 应用同样的设置。推理强度像手动选择一样记录在会话中，但不会成为新对话的设备默认值。供应商与模型保持用户的选择。结果是一行文字，列出已设置的内容；缺少会话控制器或预设服务时，相应设置保持不变并在结果中说明。组合行必须填写每个字段，未知的预设会在预设服务加载时失败。
+
+```yaml
+- id: command-megacook
+  name: '@aeven/command-goal/megacook'
+  config:
+    directive: Use the megacook skill.
+    reasoningEfforts: [max, xhigh, high]
+    permissionPreset: danger-full-access
+    maxGoalRounds: 1024
+```
+
 ### 组合方式
 
 命令注入命令注册表与 goal 服务。自定义应用会挂载它们的所有者与此插件；自动续行仍是独立选择：
@@ -84,6 +98,8 @@ kind: "package-reference"
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：命令语法、状态渲染、附件提交 |
+| [`src/megacook.ts`](src/megacook.ts) | `/megacook` 插件：推理强度、权限与 goal 设置 |
+| [`src/attachments.ts`](src/attachments.ts) | 两个命令共用的目标图片提交 |
 | — | 不发布运行时不变式伴生入口；已接受的变更由 goal 领域负责。 |
 
 </details>
@@ -118,6 +134,20 @@ kind: "package-reference"
 
 命令发现、变更与直接输出不会影响缓存。后续续行提示词遵循驱动器的普通请求历史。
 
+### 用户 `/megacook`
+
+#### 模型看到的内容
+
+模型在每个 Goal Round 提示词中看到目标，配置的 directive 是其最后一段；请求以所选推理强度和权限预设运行。`model/selection` 与 `permission/preset` 事件记录这两项变更。图片附件与 `/goal` 相同。
+
+#### Token 影响
+
+directive 为每个 Goal Round 提示词增加少量 token。更高的推理强度会增加每次请求的推理 token，更高的 Round 上限允许更多 Round。
+
+#### KV Cache 影响
+
+切换推理强度会改变请求配置，因此 `/megacook` 之后的下一次请求可能无法命中在之前推理强度下建立的缓存前缀。
+
 ## 已知限制与延期工作
 
 <a id="known-limitations-and-deferred-work"></a>
@@ -127,6 +157,7 @@ kind: "package-reference"
 
 - **仅纯文本交互**——通用命令注册表没有模态编辑表单或替换确认回调；内联 edit 与显式 clear 能在不同适配器中保持明确且一致的破坏性意图。
 - **没有逐命令 Round 上限参数**——`defaultMaxGoalRounds` 仍是部署配置；用户直接请求时，可以要求模型通过另行授权的 goal 工具编辑 `max_goal_rounds`。
+- **`/megacook` 不做任何询问**——它一步切换到完全访问和最高推理强度；想保留当前预设的用户改用 `/goal`。
 - **没有持续状态组件**——裸 `/goal` 是可移植的观察接口；不提供适配器专用徽标或重连后可恢复的命令输出。
 - **随附应用中只有 Web 命令适配器使用此命令**——无头、ACP 自动化和 JSON-RPC 适配器不消费 `ctx.commands`。如果组合中包含面向模型的 goal 工具，普通提示词仍能授权它们。
 

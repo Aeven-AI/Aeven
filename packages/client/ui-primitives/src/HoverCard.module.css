@@ -23,7 +23,7 @@
   padding: 12px 16px;
   border-radius: 12px;
   background: var(--dsw-hovercard-bg);
-  box-shadow: var(--dsw-shadow-lv3);
+  box-shadow: var(--dsw-elevation-prominent);
 }
 
 .copyable {

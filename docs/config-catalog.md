@@ -2023,6 +2023,22 @@ export interface Config {
   shopifyApiVersion: string
   /** Largest result text one Shopify tool call returns, in bytes; a longer one is cut and says so. */
   shopifyMaxResultBytes: number
+  /**
+   * Offer the Squarespace connector. While false, Settings does not list Squarespace and sign-in is refused; it stays
+   * false until Squarespace has approved Aeven's app.
+   */
+  squarespaceEnabled: boolean
+  /** Squarespace connector server entry; defaults to the `@aeven/squarespace-mcp` package installed for this host. */
+  squarespaceEntryPath?: string
+  /** Largest result text one Squarespace tool call returns, in bytes; a longer one is cut and says so. */
+  squarespaceMaxResultBytes: number
+  /** Largest image file one Squarespace `upload_product_image` call sends, in bytes; Squarespace itself accepts up to 20 MB. */
+  squarespaceMaxUploadBytes: number
+  /**
+   * Folder holding one working folder per account (`<root>/<owner>`). A Squarespace site then uploads images only from
+   * its owner's folder; absent, it uploads any image file the Host can read, which suits a single-user desktop Host only.
+   */
+  squarespaceReadRoot?: string
   /** Ghost connector server entry; defaults to the `@aeven/ghost-mcp` package installed for this host. */
   ghostEntryPath?: string
   /** Ghost Admin API version the Ghost server names in `Accept-Version`, such as `v5.0`. */

@@ -47,6 +47,7 @@ import { salesforceMcpEndpoint, salesforceRequestSchema } from './salesforce.ts'
 import { azureDevOpsMcpEndpoint, azureDevOpsRequestSchema } from './azure-devops.ts'
 import { oracleRequestSchema } from './oracle.ts'
 import { resolveShopifyEntry, shopifyRequestSchema, verifyShopify } from './shopify.ts'
+import { resolveSquarespaceEntry, verifySquarespace } from './squarespace.ts'
 import { ghostRequestSchema, resolveGhostEntry, verifyGhost } from './ghost.ts'
 import { isSlackReadTool, slackConnectorId, SLACK_DIRECT_MESSAGE_SCOPES, SLACK_MCP_ENDPOINT, SLACK_WORKSPACE_SCOPES, type SlackWorkspace } from './slack.ts'
 import { isSlackConsentFailure, probeSlackToken, revokeSlackToken, refreshSlackToken, slackCallbackResult, SlackLoginError, slackUnknownCallback, startSlackLogin, type SlackCallbackRelay, type SlackLogin, type SlackToken } from './slack-login.ts'
@@ -164,6 +165,22 @@ export interface Config {
   shopifyApiVersion: string
   /** Largest result text one Shopify tool call returns, in bytes; a longer one is cut and says so. */
   shopifyMaxResultBytes: number
+  /**
+   * Offer the Squarespace connector. While false, Settings does not list Squarespace and sign-in is refused; it stays
+   * false until Squarespace has approved Aeven's app.
+   */
+  squarespaceEnabled: boolean
+  /** Squarespace connector server entry; defaults to the `@aeven/squarespace-mcp` package installed for this host. */
+  squarespaceEntryPath?: string
+  /** Largest result text one Squarespace tool call returns, in bytes; a longer one is cut and says so. */
+  squarespaceMaxResultBytes: number
+  /** Largest image file one Squarespace `upload_product_image` call sends, in bytes; Squarespace itself accepts up to 20 MB. */
+  squarespaceMaxUploadBytes: number
+  /**
+   * Folder holding one working folder per account (`<root>/<owner>`). A Squarespace site then uploads images only from
+   * its owner's folder; absent, it uploads any image file the Host can read, which suits a single-user desktop Host only.
+   */
+  squarespaceReadRoot?: string
   /** Ghost connector server entry; defaults to the `@aeven/ghost-mcp` package installed for this host. */
   ghostEntryPath?: string
   /** Ghost Admin API version the Ghost server names in `Accept-Version`, such as `v5.0`. */
@@ -235,7 +252,7 @@ const skillPreferenceSchema = z.object({ enabled: z.boolean(), modelInvocable: z
 type SkillPreference = z.infer<typeof skillPreferenceSchema>
 /** Provider names the model's tool index shows beside each connector's own name. */
 const providerTitles: Record<ConnectorProvider, string> = {
-  github: 'GitHub', notion: 'Notion', vercel: 'Vercel', atlassian: 'Atlassian', monday: 'Monday', stripe: 'Stripe', salesforce: 'Salesforce', shopify: 'Shopify', ghost: 'Ghost', 'microsoft-365': 'Microsoft 365', gmail: 'Gmail', 'google-drive': 'Google Drive', 'google-calendar': 'Google Calendar', outlook: 'Outlook mail',
+  github: 'GitHub', notion: 'Notion', vercel: 'Vercel', atlassian: 'Atlassian', monday: 'Monday', stripe: 'Stripe', salesforce: 'Salesforce', shopify: 'Shopify', squarespace: 'Squarespace', ghost: 'Ghost', 'microsoft-365': 'Microsoft 365', gmail: 'Gmail', 'google-drive': 'Google Drive', 'google-calendar': 'Google Calendar', outlook: 'Outlook mail',
   'outlook-calendar': 'Outlook Calendar', onedrive: 'OneDrive', sharepoint: 'SharePoint', teams: 'Microsoft Teams', mcp: 'MCP server',
   email: 'Email', whatsapp: 'WhatsApp', telegram: 'Telegram', discord: 'Discord', slack: 'Slack',
   'google-tasks': 'Google Tasks', 'google-contacts': 'Google Contacts', 'google-meet': 'Google Meet', cloudflare: 'Cloudflare', aws: 'AWS', supabase: 'Supabase', calendly: 'Calendly', bigquery: 'BigQuery', 'azure-devops': 'Azure DevOps', oracle: 'Oracle Cloud',
@@ -314,6 +331,8 @@ const connectorSchema = z.object({
   salesforce: z.object({ domain: z.string(), orgId: z.string(), userId: z.string() }).optional(),
   /** Store of a `shopify` row; its grant lives on the Aeven API. */
   shopify: z.object({ shop: z.string(), name: z.string() }).optional(),
+  /** Site of a `squarespace` row; its grant lives on the Aeven API. */
+  squarespace: z.object({ siteId: z.string(), title: z.string(), url: z.string() }).optional(),
   /** Site of a `ghost` row; its Admin API key lives in the account's credential provider, never here. */
   ghost: z.object({ url: z.string(), title: z.string() }).optional(),
 })
@@ -459,7 +478,7 @@ function discordConnectorId(owner: string, guildId: string): ConnectorId {
 
 const uploadsSchema = z.array(z.object({ path: z.string().min(1), base64: z.string() })).min(1)
 /** Google, Microsoft, GitHub, and the hosted MCP servers sign in through OAuth grants the Aeven API holds. */
-const brokeredProviders = new Set<ConnectorProvider>([...Object.keys(HOSTED_MCP_ENDPOINTS) as HostedMcpProvider[], 'github', 'notion', 'vercel', 'atlassian', 'monday', 'stripe', 'salesforce', 'shopify', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'azure-devops', 'oracle', 'microsoft-365', 'gmail', 'google-drive', 'google-calendar', 'google-tasks', 'google-contacts', 'google-meet', 'outlook', 'outlook-calendar', 'onedrive', 'sharepoint', 'teams'])
+const brokeredProviders = new Set<ConnectorProvider>([...Object.keys(HOSTED_MCP_ENDPOINTS) as HostedMcpProvider[], 'github', 'notion', 'vercel', 'atlassian', 'monday', 'stripe', 'salesforce', 'shopify', 'squarespace', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'azure-devops', 'oracle', 'microsoft-365', 'gmail', 'google-drive', 'google-calendar', 'google-tasks', 'google-contacts', 'google-meet', 'outlook', 'outlook-calendar', 'onedrive', 'sharepoint', 'teams'])
 /** Key of the Telegram application identifiers cached after the first signed-in fetch, so linked accounts start at boot. */
 const telegramAppKey = credentialKey('account-integrations', 'telegram-application')
 /** Time before an issued access token's expiry at which the Host asks for a new one. */
@@ -468,7 +487,7 @@ const TOKEN_MARGIN_MS = 60_000
 /** Connector-owned skill names; bodies and resources remain in the skill registry. */
 const connectorSkills: Record<ConnectorProvider, readonly string[]> = {
   'google-drive': ['google-drive', 'google-docs', 'google-sheets', 'google-slides', 'google-drive-comments', 'google-forms'],
-  gmail: ['gmail'], 'google-calendar': ['google-calendar'], github: ['github'], notion: ['notion'], vercel: ['vercel'], atlassian: ['atlassian'], monday: ['monday'], stripe: ['stripe'], salesforce: ['salesforce'], shopify: ['shopify'], ghost: ['ghost'], 'microsoft-365': ['microsoft-365'], outlook: ['outlook'], 'outlook-calendar': ['outlook-calendar'], onedrive: ['onedrive'], sharepoint: ['sharepoint'], teams: ['teams'], mcp: [], email: [], whatsapp: ['whatsapp'], telegram: ['telegram'],
+  gmail: ['gmail'], 'google-calendar': ['google-calendar'], github: ['github'], notion: ['notion'], vercel: ['vercel'], atlassian: ['atlassian'], monday: ['monday'], stripe: ['stripe'], salesforce: ['salesforce'], shopify: ['shopify'], squarespace: ['squarespace'], ghost: ['ghost'], 'microsoft-365': ['microsoft-365'], outlook: ['outlook'], 'outlook-calendar': ['outlook-calendar'], onedrive: ['onedrive'], sharepoint: ['sharepoint'], teams: ['teams'], mcp: [], email: [], whatsapp: ['whatsapp'], telegram: ['telegram'],
   discord: ['discord'], slack: ['slack'], 'google-tasks': [], 'google-contacts': [], 'google-meet': [], cloudflare: [], aws: [], supabase: [], calendly: [], bigquery: [], 'azure-devops': [], oracle: [],
   granola: [], fireflies: [], circleback: [], dropbox: [], airtable: [], linear: [], clickup: [], todoist: [], figma: [],
   canva: [], miro: [], gamma: [], webflow: [], 'wordpress-com': [], cloudinary: [], higgsfield: [], 'comfy-cloud': [],
@@ -488,6 +507,7 @@ const connectorSkills: Record<ConnectorProvider, readonly string[]> = {
 const OWN_SERVER_APPROVAL_REASONS: Partial<Record<ConnectorProvider, string>> = {
   salesforce: 'Approve this change to your connected Salesforce org. It changes records other users see.',
   shopify: 'Approve this change to your connected Shopify store. It changes the live store.',
+  squarespace: 'Approve this change to your connected Squarespace site. It changes the live store.',
   ghost: 'Approve this change to your connected Ghost site. Readers, members, and newsletter subscribers may see it.',
   'azure-devops': 'Approve this change to your connected Azure DevOps organization. Other members can see it.',
   oracle: 'Approve this action on your connected Oracle Cloud tenancy. It can change live databases.',
@@ -688,6 +708,11 @@ export default class AccountIntegrations extends TypertRemoteService {
     shopifyEntryPath: Schema.string(),
     shopifyApiVersion: Schema.string().pattern(/^\d{4}-(?:01|04|07|10)$/).default('2026-10'),
     shopifyMaxResultBytes: Schema.natural().min(1_024).default(100_000),
+    squarespaceEnabled: Schema.boolean().default(false),
+    squarespaceEntryPath: Schema.string(),
+    squarespaceMaxResultBytes: Schema.natural().min(1_024).default(100_000),
+    squarespaceMaxUploadBytes: Schema.natural().min(1).default(20_000_000),
+    squarespaceReadRoot: Schema.string(),
     ghostEntryPath: Schema.string(),
     ghostApiVersion: Schema.string().pattern(/^v\d+\.\d+$/).default('v5.0'),
     ghostMaxResultBytes: Schema.natural().min(1_024).default(100_000),
@@ -733,6 +758,7 @@ export default class AccountIntegrations extends TypertRemoteService {
   private readonly telegramEntry: string | undefined
   private readonly discordEntry: string | undefined
   private readonly shopifyEntry: string | undefined
+  private readonly squarespaceEntry: string | undefined
   private readonly ghostEntry: string | undefined
   /** The Aeven API's connector broker; undefined without an `apiUrl`. */
   private readonly broker: ConnectorBroker | undefined
@@ -778,12 +804,16 @@ export default class AccountIntegrations extends TypertRemoteService {
     this.telegramEntry = resolveTelegramEntry(config.telegramEntryPath)
     this.discordEntry = resolveDiscordEntry(config.discordEntryPath)
     this.shopifyEntry = resolveShopifyEntry(config.shopifyEntryPath)
+    this.squarespaceEntry = config.squarespaceEnabled ? resolveSquarespaceEntry(config.squarespaceEntryPath) : undefined
     this.ghostEntry = resolveGhostEntry(config.ghostEntryPath)
     if (config.discordPermissions !== undefined && !/^\d+$/.test(config.discordPermissions)) {
       throw new Error('discordPermissions must be a base-10 permission bitfield')
     }
     if (config.connectorIdleMs <= config.timeoutMs) {
       throw new Error(`connectorIdleMs (${String(config.connectorIdleMs)}) must exceed timeoutMs (${String(config.timeoutMs)})`)
+    }
+    if (config.squarespaceReadRoot !== undefined && !isAbsolute(config.squarespaceReadRoot)) {
+      throw new Error(`squarespaceReadRoot "${config.squarespaceReadRoot}" must be absolute`)
     }
     if (config.ghostReadRoot !== undefined && !isAbsolute(config.ghostReadRoot)) {
       throw new Error(`ghostReadRoot "${config.ghostReadRoot}" must be absolute`)
@@ -1142,19 +1172,24 @@ export default class AccountIntegrations extends TypertRemoteService {
           salesforce: { domain: item.salesforce.domain, orgId: item.salesforce.orgId, userId: item.salesforce.userId },
         },
         ...item.shopify === undefined ? {} : { shopify: { shop: item.shopify.shop, name: item.shopify.name } },
+        ...item.squarespace === undefined ? {} : {
+          squarespace: { siteId: item.squarespace.siteId, title: item.squarespace.title, url: item.squarespace.url },
+        },
         ...item.ghost === undefined ? {} : { ghost: { url: item.ghost.url, title: item.ghost.title } } }
     }))
+    const offered = providers.filter(provider => provider !== 'squarespace' || this.config.squarespaceEnabled)
     return {
       skills: skills.filter(skill => !connectorSkillNames.has(skill.name)).map(skill => this.withSetup(skill)), connectors: connections,
-      providers: providers.map((provider): ConnectorProviderView => ({
+      providers: offered.map((provider): ConnectorProviderView => ({
         provider, ...this.consentFailures.get(`${owner}\0${provider}`), configured: provider === 'mcp' || isOpenMcp(provider) || (isProxiedMcp(provider) ? this.broker !== undefined : provider === 'email' ? this.ctx.get('mail') !== undefined
           : provider === 'whatsapp' ? this.whatsappBinary !== undefined
             : provider === 'telegram' ? this.telegramEntry !== undefined && this.broker !== undefined
               : provider === 'discord' ? this.discordEntry !== undefined && this.broker !== undefined
                 : provider === 'slack' ? this.slackApplicationId !== undefined
                   : provider === 'shopify' ? this.shopifyEntry !== undefined && this.broker !== undefined
-                    : provider === 'ghost' ? this.ghostEntry !== undefined
-                      : brokeredProviders.has(provider) && this.broker !== undefined),
+                    : provider === 'squarespace' ? this.squarespaceEntry !== undefined && this.broker !== undefined
+                      : provider === 'ghost' ? this.ghostEntry !== undefined
+                        : brokeredProviders.has(provider) && this.broker !== undefined),
         ...isOpenMcp(provider) || isProxiedMcp(provider) ? { noSignIn: true } : {},
         skills: connectorSkills[provider].flatMap((name) => {
           const skill = connectorOwned.get(name)
@@ -1748,6 +1783,7 @@ export default class AccountIntegrations extends TypertRemoteService {
     if (provider === 'ghost') throw new Error('Ghost sites are connected with connectGhost')
     if (provider === 'azure-devops') throw new Error('Azure DevOps organizations are connected with authorizeAzureDevOps')
     if (provider === 'oracle') throw new Error('Oracle Cloud tenancies are connected with authorizeOracle')
+    if (provider === 'squarespace' && this.squarespaceEntry === undefined) throw new Error('provider sign-in is not configured for this deployment')
     return this.startConsent(owner, provider)
   }
 
@@ -2743,6 +2779,33 @@ export default class AccountIntegrations extends TypertRemoteService {
   }
 
   /**
+   * The stdio server one Squarespace site runs: its short-lived access token, the deployment's
+   * budgets, and the owner's own folder as the only place images upload from when `squarespaceReadRoot` is set.
+   * @param connector - the site's row.
+   * @param token - the current access token from the Aeven API.
+   * @returns the launch, or undefined when the server is not installed or the owner has no folder of their own.
+   */
+  private squarespaceServer(
+    connector: z.infer<typeof connectorSchema>, token: string,
+  ): { command: string; args: string[]; env: Record<string, string> } | undefined {
+    if (this.squarespaceEntry === undefined) return undefined
+    const root = this.config.squarespaceReadRoot
+    // An owner id that is not a plain folder name gets no upload folder at all rather than a path outside the root.
+    if (root !== undefined && !/^[A-Za-z0-9_-]{1,128}$/u.test(connector.owner)) return undefined
+    return {
+      command: process.execPath,
+      args: [this.squarespaceEntry],
+      env: {
+        SQUARESPACE_ACCESS_TOKEN: token,
+        SQUARESPACE_MAX_RESULT_BYTES: String(this.config.squarespaceMaxResultBytes),
+        SQUARESPACE_REQUEST_TIMEOUT_MS: String(this.config.timeoutMs),
+        SQUARESPACE_MAX_UPLOAD_BYTES: String(this.config.squarespaceMaxUploadBytes),
+        ...root === undefined ? {} : { SQUARESPACE_READ_ROOTS: join(root, connector.owner) },
+      },
+    }
+  }
+
+  /**
    * The stdio server one Ghost site runs: the site, its Admin API key, the deployment's API version
    * and budgets, and the owner's own folder as the only place images upload from when `ghostReadRoot` is set.
    * @param connector - the site's row.
@@ -3214,8 +3277,10 @@ export default class AccountIntegrations extends TypertRemoteService {
       ?? (isHostedMcp(consent.provider) ? HOSTED_MCP_ENDPOINTS[consent.provider]
         : consent.provider === 'salesforce' && result.salesforce !== undefined ? salesforceMcpEndpoint(result.salesforce.domain, this.config.salesforceMcpServer)
           : consent.provider === 'shopify' && result.shop !== undefined ? `https://${result.shop}/admin`
-            : 'https://api.githubcopilot.com/mcp/')
+            : consent.provider === 'squarespace' ? 'https://api.squarespace.com'
+              : 'https://api.githubcopilot.com/mcp/')
     let shopifyRow: z.infer<typeof connectorSchema>['shopify']
+    let squarespaceRow: z.infer<typeof connectorSchema>['squarespace']
     let microsoftRow: z.infer<typeof connectorSchema>['microsoft']
     try {
       const issued = await broker.token(consent.owner, consent.id)
@@ -3227,7 +3292,8 @@ export default class AccountIntegrations extends TypertRemoteService {
       } else if (consent.provider === 'shopify' && result.shop !== undefined) {
         const name = await verifyShopify(result.shop, issued.accessToken, this.config.shopifyApiVersion, this.config.timeoutMs)
         shopifyRow = { shop: result.shop, name }
-      } else if (google === undefined) await this.verifyMcp(endpointUrl, issued.accessToken)
+      } else if (consent.provider === 'squarespace') squarespaceRow = await verifySquarespace(issued.accessToken, this.config.timeoutMs)
+      else if (google === undefined) await this.verifyMcp(endpointUrl, issued.accessToken)
       else await verifyGoogle(consent.provider, await googleConnection(consent.provider, issued.accessToken,
         avnHomePath('accounts', accountDirectory(consent.owner), 'connectors', consent.id), this.config.timeoutMs), this.config.timeoutMs)
       if (this.consents.get(state) !== consent) throw new Error('connector sign-in was cancelled')
@@ -3242,11 +3308,12 @@ export default class AccountIntegrations extends TypertRemoteService {
     await this.domain.table('connectors').put(consent.id, {
       owner: consent.owner, id: consent.id, provider: consent.provider,
       name: (consent.endpoint === undefined ? undefined : serverName(consent.provider, consent.endpoint))
-        ?? result.account?.username ?? result.salesforce?.domain ?? shopifyRow?.name ?? consent.provider,
+        ?? result.account?.username ?? result.salesforce?.domain ?? shopifyRow?.name ?? squarespaceRow?.title ?? consent.provider,
       endpoint: endpointUrl, enabled: true, grant: { scopes: result.scopes ?? [] },
       ...microsoftRow === undefined ? {} : { microsoft: microsoftRow },
       ...result.salesforce === undefined ? {} : { salesforce: result.salesforce },
       ...shopifyRow === undefined ? {} : { shopify: shopifyRow },
+      ...squarespaceRow === undefined ? {} : { squarespace: squarespaceRow },
     })
     this.consentFailures.delete(`${consent.owner}\0${consent.provider}`)
     this.connected.add(consent.id)
@@ -3349,6 +3416,11 @@ export default class AccountIntegrations extends TypertRemoteService {
           token = await this.accessToken(owner, connector)
           stdio = this.shopifyServer(connector, token)
           if (stdio === undefined) throw new Error('the Shopify server is not installed on this host')
+        } else if (connector.provider === 'squarespace') {
+          // As with Shopify, a refreshed token restarts the child.
+          token = await this.accessToken(owner, connector)
+          stdio = this.squarespaceServer(connector, token)
+          if (stdio === undefined) throw new Error('the Squarespace server is not available to this account on this host')
         } else if (connector.provider === 'ghost') {
           // The child holds the site's Admin API key and signs its own short-lived tokens; a new key restarts it.
           token = await this.accessToken(owner, connector)
