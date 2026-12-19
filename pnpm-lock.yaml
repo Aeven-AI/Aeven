@@ -12058,9 +12058,15 @@ importers:
       '@aeven/agent':
         specifier: workspace:^
         version: link:../../core/agent
+      '@aeven/atomic-write':
+        specifier: workspace:^
+        version: link:../../util/atomic-write
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
+      '@aeven/home-paths':
+        specifier: workspace:^
+        version: link:../../util/home-paths
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user

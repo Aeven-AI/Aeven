@@ -41,7 +41,9 @@
     "@aeven/agent": "workspace:^",
     "@aeven/system-prompt": "workspace:^",
     "@aeven/llm": "workspace:^",
-    "@aeven/identity-user": "workspace:^"
+    "@aeven/identity-user": "workspace:^",
+    "@aeven/atomic-write": "workspace:^",
+    "@aeven/home-paths": "workspace:^"
   },
   "devDependencies": {
     "@aeven/session": "workspace:^",
@@ -54,7 +56,9 @@
     "@aeven/agent": "workspace:^",
     "@aeven/system-prompt": "workspace:^",
     "@aeven/llm": "workspace:^",
-    "@aeven/identity-user": "workspace:^"
+    "@aeven/identity-user": "workspace:^",
+    "@aeven/atomic-write": "workspace:^",
+    "@aeven/home-paths": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@aeven/workspace": {

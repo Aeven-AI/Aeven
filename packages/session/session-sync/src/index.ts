@@ -8,6 +8,9 @@
  * session's project before its owner, and a project chat's handoff events reach each member signed in here.
  * @module @aeven/session-sync
  */
+import { readFileSync } from 'node:fs'
+import { writeFileAtomic } from '@aeven/atomic-write'
+import { avnHomePath } from '@aeven/home-paths'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/sync'
@@ -29,6 +32,11 @@ export interface Config extends SessionSyncTuning {
    * conversation there can run on them here. A device that is always on itself publishes none.
    */
   publishedRoutes: string[]
+  /**
+   * File keeping the erasures and moves made here while their account does not sync on this device, until it does;
+   * `session-sync/waiting-erasures.json` in the AVN home by default.
+   */
+  waitingErasuresFile?: string
 }
 
 /** One shared project's mirror on this device. */
@@ -46,6 +54,26 @@ interface Audience {
   accounts(): readonly string[]
   /** Applies an input another device forwarded. */
   deliver: SessionInputDelivery
+}
+
+/**
+ * Read the erasures an earlier process kept for accounts that did not sync.
+ * @param file - the file {@link SessionSync} stores them in.
+ * @param warn - reports a file that cannot be read.
+ * @returns them by account or project; empty when the file is absent or unreadable, so conversations still sync.
+ */
+function readWaitingErasures(file: string, warn: (message: string) => void): Map<string, Map<SessionId, SessionId | undefined>> {
+  let waiting: Record<string, Record<SessionId, SessionId | null>>
+  try {
+    waiting = JSON.parse(readFileSync(file, 'utf8')) as typeof waiting
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      warn(`session sync: reading the erasures made while sync was off failed; the account's other devices may keep those conversations: ${String(error)}`)
+    }
+    return new Map()
+  }
+  return new Map(Object.entries(waiting).map(([key, sessions]) =>
+    [key, new Map(Object.entries(sessions).map(([id, replacedBy]) => [id as SessionId, replacedBy ?? undefined]))]))
 }
 
 /** Session handoff over each account's, and each shared project's, synced session index and inbox. */
@@ -75,6 +103,7 @@ export default class SessionSync extends SessionHandoff {
     importConcurrency: z.natural().min(1).default(4),
     withdrawErasures: z.array(z.string()).default([]),
     publishedRoutes: z.array(z.string()).default([]),
+    waitingErasuresFile: z.string(),
   })
 
   /** Each account's mirror, by account. */
@@ -84,9 +113,14 @@ export default class SessionSync extends SessionHandoff {
   /**
    * Erasures asked for here while a mirror had not started, handed to it once it does: by account, or by
    * `project:<id>` for a shared project's chats; erased session → the session a move wrote it into, or undefined for a
-   * delete.
+   * delete. Kept in {@link waitingErasuresFile} too, so one asked for while the account's sync is off outlasts this
+   * process.
    */
-  private readonly waitingErasures = new Map<string, Map<SessionId, SessionId | undefined>>()
+  private readonly waitingErasures: Map<string, Map<SessionId, SessionId | undefined>>
+  /** Where {@link waitingErasures} is stored. */
+  private readonly waitingErasuresFile: string
+  /** The last write of {@link waitingErasuresFile}, which the next one follows. */
+  private storingErasures: Promise<void> = Promise.resolve()
   /** Each scope's last seen sync state; a status event also reports progress, so only a change to online reconnects. */
   private readonly states = new Map<string, string>()
   /** The shared project, or none, of each session whose header this process saw; a known id without a value has none. */
@@ -104,6 +138,8 @@ export default class SessionSync extends SessionHandoff {
     if (config.scanMs !== 0 && config.scanMs < config.publishMs) {
       throw new Error('session sync scanMs must be 0 or at least publishMs')
     }
+    this.waitingErasuresFile = config.waitingErasuresFile ?? avnHomePath('session-sync', 'waiting-erasures.json')
+    this.waitingErasures = readWaitingErasures(this.waitingErasuresFile, (message) => { ctx.logger.warn(message) })
     ctx.on('sync/status', (owner) => { this.track(owner) })
     ctx.on('sync/project-status', (scope) => { this.trackProject(scope) })
     ctx.on('sync/project-reset', (scope) => { this.resetProject(scope) })
@@ -204,7 +240,19 @@ export default class SessionSync extends SessionHandoff {
       await Promise.all(this.allMirrors().map(mirror => mirror.dispose()))
       this.mirrors.clear()
       this.projects.clear()
+      await this.storingErasures
     }, 'session-sync.mirrors')
+  }
+
+  /** Store {@link waitingErasures} as it stands. */
+  private storeWaitingErasures(): void {
+    const waiting = Object.fromEntries([...this.waitingErasures].map(([key, sessions]) =>
+      [key, Object.fromEntries([...sessions].map(([id, replacedBy]) => [id, replacedBy ?? null]))]))
+    this.storingErasures = this.storingErasures
+      .then(() => writeFileAtomic(this.waitingErasuresFile, `${JSON.stringify(waiting)}\n`, { mode: 0o600, dirMode: 0o700 }))
+      .catch((error: unknown) => {
+        this.ctx.logger.warn(`session sync: storing an erasure made while sync is off failed; it reaches the account's other devices only if sync starts before Æven quits: ${String(error)}`)
+      })
   }
 
   /** @returns every running mirror: the accounts' and the shared projects'. */
@@ -308,6 +356,7 @@ export default class SessionSync extends SessionHandoff {
     const waiting = this.waitingErasures.get(key) ?? new Map<SessionId, SessionId | undefined>()
     waiting.set(header.id, replacedBy)
     this.waitingErasures.set(key, waiting)
+    this.storeWaitingErasures()
   }
 
   /**
@@ -375,7 +424,8 @@ export default class SessionSync extends SessionHandoff {
    */
   private startMirror(mirror: SessionMirror, key: string): Promise<void> {
     for (const [sessionId, replacedBy] of this.waitingErasures.get(key) ?? []) mirror.erased(sessionId, 'local', replacedBy)
-    this.waitingErasures.delete(key)
+    // The mirror keeps them in the account's own store from here.
+    if (this.waitingErasures.delete(key)) this.storeWaitingErasures()
     return mirror.start()
   }
 
@@ -487,7 +537,7 @@ export default class SessionSync extends SessionHandoff {
     if (left === undefined) return
     this.projects.delete(left.id)
     this.states.delete(scope)
-    this.waitingErasures.delete(`project:${left.id}`)
+    if (this.waitingErasures.delete(`project:${left.id}`)) this.storeWaitingErasures()
     try {
       await left.mirror.dispose()
       for (const { header } of await this.ctx.sessionPersistence.listSnapshots()) {

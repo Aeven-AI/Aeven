@@ -242,6 +242,7 @@ export abstract class SessionHandoff extends Service {
    * @param current - also wait while a copy already stored here imports what other devices published since, for an
    * operation that copies the whole log; without it such a copy returns at once and imports in the background.
    * @returns when its published event prefix is stored locally, or with `current` its whole published history.
+   * @throws with `current`, when this device cannot hear what the account's other devices published, as while offline.
    */
   abstract fetch(owner: string, sessionId: SessionId, signal?: AbortSignal, current?: boolean): Promise<void>
 

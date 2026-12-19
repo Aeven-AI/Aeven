@@ -77,7 +77,7 @@ export async function host(device: MemorySyncDevice, acting: Acting = {}, option
     "- name: 'test:identity'",
     ...workspaces,
     "- name: '@aeven/session-sync'",
-    `  config: { publishMs: 250, liveMs: 1${options.sync === undefined ? '' : `, ${options.sync}`} }`,
+    `  config: { waitingErasuresFile: ${JSON.stringify(join(root, 'waiting-erasures.json'))}, publishMs: 250, liveMs: 1${options.sync === undefined ? '' : `, ${options.sync}`} }`,
     '',
   ].join('\n'))
   const ctx = new Context()
