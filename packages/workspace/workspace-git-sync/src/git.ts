@@ -4,6 +4,7 @@
  * @module @aeven/workspace-git-sync/git
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { findGit } from '@aeven/git-executable'
@@ -69,6 +70,36 @@ export interface GitRun {
  * EPERM for each one and `cp` exits 1 after copying everything.
  */
 export const COPY_MISSING: readonly string[] = ['cp', '-R', '--update=none', '--no-dereference']
+
+/**
+ * Give this Host's own user access to everything confined commands wrote in a transfer folder. Their files belong to
+ * the jail's user, and a copied file or directory keeps its source's mode, which also limits what the access list
+ * grants the Host: it could then neither read such a file nor delete what such a directory holds. Entries this Host
+ * made refuse the change and need none, so the exit code says nothing.
+ * @param git - the Git runner that confines its commands.
+ * @param folder - a transfer folder this Host made.
+ */
+export async function openTransfer(git: Pick<Git, 'tool'>, folder: string): Promise<void> {
+  await git.tool(['chmod', '-R', 'ug+rwX', '--', folder], { cwd: folder })
+}
+
+/**
+ * Delete a transfer folder or one of its entries, also where a confined command left directories this Host's own user
+ * may not change.
+ * @param git - the Git runner that confines its commands, or undefined when they run as this device's user.
+ * @param folder - an existing or missing transfer folder this Host made, which a confined command may open.
+ * @param target - what to delete: the folder itself, or a path inside it.
+ * @throws {Error} when it cannot be deleted.
+ */
+export async function removeTransfer(git: Pick<Git, 'tool'> | undefined, folder: string, target: string = folder): Promise<void> {
+  try {
+    await rm(target, { recursive: true, force: true })
+  } catch (error) {
+    if (git === undefined || (error as NodeJS.ErrnoException).code !== 'EACCES') throw error
+    await openTransfer(git, folder)
+    await rm(target, { recursive: true, force: true })
+  }
+}
 
 /** No Git on this device, or the platform's installer could not install it. */
 export class GitUnavailableError extends Error {}

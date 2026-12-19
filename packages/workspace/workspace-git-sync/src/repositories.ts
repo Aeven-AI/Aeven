@@ -22,7 +22,7 @@ import {
 import type { SessionFilesHolder, Workspace, WorkspaceFileFailure, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
 import { CheckoutDiscovery, parentsOf } from './discovery.ts'
 import { EnvFileNames, readEnvFiles, restoreEnvFiles, type EnvFileOptions } from './env-files.ts'
-import { COPY_MISSING, GitUnavailableError, type Git } from './git.ts'
+import { COPY_MISSING, GitUnavailableError, removeTransfer, type Git } from './git.ts'
 import { isNestedPath, isUnitOf, nestedRepositories, repositoryUnit, type RepositoryUnit } from './nested.ts'
 import { httpsRemote, publicRemote, remoteKey } from './remote.ts'
 import { untilFolder } from './wait.ts'
@@ -654,7 +654,7 @@ export class WorkspaceRepositories {
         for (const key of [...requests.keys()]) {
           if (key.endsWith(`/${project.device}`)) requests.delete(key)
         }
-        if (this.options.managedRoot !== undefined) await rm(this.transferRootOf(scope), { recursive: true, force: true })
+        if (this.options.managedRoot !== undefined) await removeTransfer(this.git, this.transferRootOf(scope))
         return project
       })
       this.projects.set(scope, opening)
@@ -677,7 +677,7 @@ export class WorkspaceRepositories {
       if (key.endsWith(`/${account.device}`)) requests.delete(key)
     }
     // Transfer folders live only while a copy travels; what a previous run left is never resumed.
-    if (this.options.managedRoot !== undefined) await rm(this.transferRootOf(owner), { recursive: true, force: true })
+    if (this.options.managedRoot !== undefined) await removeTransfer(this.git, this.transferRootOf(owner))
     await this.reconcile(owner)
     await this.serve(owner)
   }

@@ -3,11 +3,14 @@
  * reader asking for it, whatever its size, so its files are on that Host while the account's other devices are off.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { chmodSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { WorkspaceRepositories, type SyncedRepository, type WorkspaceRepositoriesOptions } from '../src/repositories.ts'
-import type { Git } from '../src/git.ts'
 import type { CheckoutDiscovery } from '../src/discovery.ts'
+import { realGit, write } from './devices.ts'
 
 const OWNER = 'o1'
 
@@ -18,7 +21,7 @@ afterEach(async () => {
 })
 
 /** A managed Host attached to an account whose desktop described one repository workspace of `bytes`. */
-function host(bytes: number, paused = false) {
+function host(bytes: number, paused = false, managedRoot = '/managed-root-that-does-not-exist') {
   const doc = new Y.Doc()
   const workspace = {
     id: 'w1', kind: 'remote', owner: OWNER, title: 'HyperMarkdown', isBuiltIn: false, updatedAt: '2026-12-06T00:00:00.000Z',
@@ -42,11 +45,11 @@ function host(bytes: number, paused = false) {
     logger: () => ({ warn: () => {}, info: () => {} }),
   } as unknown as Context
   const options = {
-    managedRoot: '/managed-root-that-does-not-exist',
+    managedRoot,
     startDelayMs: 0,
     envFiles: { patterns: [], exclude: [], maxBytes: 0, maxFiles: 0, maxTotalBytes: 0 },
   } as unknown as WorkspaceRepositoriesOptions
-  const repositories = new WorkspaceRepositories(ctx, {} as Git, {} as CheckoutDiscovery, options)
+  const repositories = new WorkspaceRepositories(ctx, realGit(), {} as CheckoutDiscovery, options)
   fleet.push(repositories)
   const entry = { remote: 'https://github.com/example/hypermarkdown.git', bytes, device: 'desktop' } as SyncedRepository
   doc.getMap<SyncedRepository>('repositories').set('w1', entry)
@@ -73,6 +76,23 @@ describe('a repository workspace on a managed Host', () => {
     const { repositories, materialize } = host(5 * 1024 ** 3)
     await repositories.attach(OWNER)
     expect(materialize).toHaveBeenCalledTimes(1)
+  })
+
+  it.skipIf(process.platform === 'win32')('arrives although a previous run left transfer folders closed to the Host', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'avn-managed-'))
+    const transfer = join(root, OWNER, '.aeven-projects', '.transfer')
+    const closed = join(transfer, 'checkpoints', 'c1', 'untracked', '.shots')
+    write(join(closed, 'menu.png'), 'pixels')
+    chmodSync(closed, 0o550)
+    try {
+      const { repositories, materialize } = host(21 * 1024 ** 2, false, root)
+      await repositories.attach(OWNER)
+      expect(existsSync(transfer)).toBe(false)
+      expect(materialize).toHaveBeenCalledTimes(1)
+    } finally {
+      if (existsSync(closed)) chmodSync(closed, 0o750)
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('stays away while the account paused file sync, and reports it stopped', async () => {
