@@ -386,8 +386,9 @@ export function apply(ctx: Context, config: Config): void {
     return project !== undefined && OWNER_NAME.test(`project-${project}`) ? `project-${project}` : ownerOf()
   }
   const folderOf = (owner: string): string => join(config.cacheDir, 'shared', owner)
-  /** This device's record file name, the same on every run, unique to this machine and cache directory. */
-  const deviceRecord = `${previewKey([hostname(), config.cacheDir]).slice(0, 16)}.json`
+  /** This device's name in the shared folder, the same on every run, unique to this machine and cache directory. */
+  const deviceName = previewKey([hostname(), config.cacheDir]).slice(0, 16)
+  const deviceRecord = `${deviceName}.json`
   const stores = new Map<string, PreviewCache>()
   /** Accounts whose folder file sync already shares. */
   const shared = new Set<string>()
@@ -402,7 +403,7 @@ export function apply(ctx: Context, config: Config): void {
     sharedFolders.set(folderIdOf(owner), owner)
     try {
       await mkdir(folderOf(owner), { recursive: true })
-      await fileSync.share({ id: folderIdOf(owner), owner, path: folderOf(owner) })
+      await fileSync.share({ id: folderIdOf(owner), owner, path: folderOf(owner), derived: true })
     } catch (error) {
       shared.delete(owner)
       logger.warn('sharing the card pictures failed: %s', error instanceof Error ? error.message : String(error))
@@ -522,46 +523,68 @@ export function apply(ctx: Context, config: Config): void {
     return { id: fileId(kind, sessionId, path, stamp), kind, path, ...located }
   }
 
-  /** Where the id of the picture last stored for a file is kept, in the account's shared folder. */
-  const pointerOf = (owner: string, sessionId: string, path: string): string => {
+  /**
+   * Where each device keeps the id of the picture it last stored for a file, in the account's shared folder:
+   * `<key>.<device>.txt`, so no two devices write one file and file sync never finds two versions of it.
+   */
+  const pointersOf = (owner: string, sessionId: string, path: string): { directory: string; key: string } => {
     const key = previewKey(['artifact', sessionId, path]).slice(0, 40)
-    return join(folderOf(owner), 'by-file', key.slice(0, 2), `${key}.txt`)
+    return { directory: join(folderOf(owner), 'by-file', key.slice(0, 2)), key }
+  }
+  /** The ids the account's devices stored for a file, the newest first, with the file each is kept in. */
+  const pointersTo = async (owner: string, sessionId: string, path: string): Promise<Array<{ file: string; id: string; at: number }>> => {
+    const { directory, key } = pointersOf(owner, sessionId, path)
+    // A `<key>.txt` names no device: every device wrote the same one before each had its own.
+    const names = (await readdir(directory).catch(() => [] as string[])).filter(name => name.startsWith(`${key}.`) && name.endsWith('.txt'))
+    const found = await Promise.all(names.map(async (name) => {
+      const file = join(directory, name)
+      try {
+        const id = (await readFile(file, 'utf8')).trim()
+        return THUMB_ID.test(id) ? [{ file, id, at: (await stat(file)).mtimeMs }] : []
+      } catch {
+        // Removed since the folder was listed, as by a device that erased the conversation.
+        return []
+      }
+    }))
+    return found.flat().sort((left, right) => right.at - left.at)
   }
   /** Pointers this run already wrote, by file. */
   const pointed = new Map<string, string>()
   /**
-   * Record the picture stored for a file. With `supersede`, the picture recorded before it is removed, since nothing
-   * lists a version of the file that is gone.
+   * Record the picture stored for a file. With `supersede`, the picture this device recorded before is removed unless
+   * another device still names it, since nothing lists a version of the file that is gone.
    */
   const point = async (owner: string, sessionId: string, path: string, id: string, supersede = false): Promise<void> => {
-    const file = pointerOf(owner, sessionId, path)
+    const { directory, key } = pointersOf(owner, sessionId, path)
+    const file = join(directory, `${key}.${deviceName}.txt`)
     if (pointed.get(file) === id) return
     pointed.set(file, id)
     try {
-      const previous = (await readFile(file, 'utf8').catch(() => '')).trim()
+      const pointers = await pointersTo(owner, sessionId, path)
+      const previous = pointers.find(pointer => pointer.file === file)?.id
       if (previous === id) return
-      await mkdir(dirname(file), { recursive: true })
+      await mkdir(directory, { recursive: true })
       const temporary = `${file}.${String(process.pid)}.tmp`
       await writeFile(temporary, `${id}\n`)
       await rename(temporary, file)
-      if (supersede && THUMB_ID.test(previous)) await storeOf(owner).remove(previous)
+      const named = pointers.some(pointer => pointer.file !== file && pointer.id === previous)
+      if (supersede && previous !== undefined && !named) await storeOf(owner).remove(previous)
     } catch (error) {
       pointed.delete(file)
       logger.debug('picture pointer not written: %s', error instanceof Error ? error.message : String(error))
     }
   }
-  const knownId = async (owner: string, sessionId: string, path: string): Promise<string | undefined> => {
-    const id = (await readFile(pointerOf(owner, sessionId, path), 'utf8').catch(() => '')).trim()
-    return THUMB_ID.test(id) ? id : undefined
-  }
+  const knownId = async (owner: string, sessionId: string, path: string): Promise<string | undefined> =>
+    (await pointersTo(owner, sessionId, path))[0]?.id
   /** The picture another device last stored for a file, when it is not the one this device just failed to draw. */
   const knownPicture = async (
     owner: string, sessionId: string, path: string, not?: string,
   ): Promise<{ id: string; image: Uint8Array } | undefined> => {
-    const id = await knownId(owner, sessionId, path)
-    if (id === undefined || id === not) return undefined
-    const image = await storeOf(owner).picture(id)
-    return image === undefined ? undefined : { id, image }
+    for (const { id } of await pointersTo(owner, sessionId, path)) {
+      const image = id === not ? undefined : await storeOf(owner).picture(id)
+      if (image !== undefined) return { id, image }
+    }
+    return undefined
   }
 
   /** Scale a picture to the card, keeping its top, where a page or slide begins. */
@@ -894,11 +917,11 @@ export function apply(ctx: Context, config: Config): void {
         await unpublishSession(owner, sessionId)
         const store = storeOf(owner)
         for (const path of paths) {
-          const pointer = pointerOf(owner, sessionId, path)
-          const id = await knownId(owner, sessionId, path)
-          if (id !== undefined) await store.remove(id)
-          await rm(pointer, { force: true })
-          pointed.delete(pointer)
+          for (const { file, id } of await pointersTo(owner, sessionId, path)) {
+            await store.remove(id)
+            await rm(file, { force: true })
+            pointed.delete(file)
+          }
         }
         // A poster has no pointer: its id follows from the stored video's, which the log names.
         for (const copy of posters) await store.remove(posterId(copy))

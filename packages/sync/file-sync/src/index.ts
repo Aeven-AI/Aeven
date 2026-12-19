@@ -34,6 +34,12 @@ export interface FileSyncFolder {
    * with every peer {@link FileSync.setPeers} lists for the account. A listed peer the account does not list is ignored.
    */
   peers?: readonly FileSyncPeerId[]
+  /**
+   * The folder holds only files a Host makes again from other data, such as pictures of documents. When two devices
+   * change one of its files differently the newer change stays, and no conflict copy of the other is kept; copies
+   * an earlier version left in the folder are removed. Absent, a conflict keeps both versions.
+   */
+  derived?: boolean
 }
 
 /** Where one shared folder stands on this device. */

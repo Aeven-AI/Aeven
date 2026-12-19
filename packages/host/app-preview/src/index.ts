@@ -777,7 +777,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     try {
       await mkdir(path, { recursive: true })
       const id = copiesFolderId(owner)
-      await fileSync.share({ id, owner, path })
+      await fileSync.share({ id, owner, path, derived: true })
       copiesOwners.set(id, owner)
     } catch (error: unknown) {
       sharedCopies.delete(owner)

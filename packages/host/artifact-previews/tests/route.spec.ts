@@ -4,7 +4,7 @@
  * stored for it, a drawing that throws is not recorded, and an Office file takes the id of the PDF beside it.
  */
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -295,6 +295,35 @@ describe('the caller\'s account', () => {
 
     const anonymous = await mount({}, { identityUsers: { actingUser: () => undefined, mayAccess: () => false, mayReach: () => false } })
     expect((await anonymous.ask('/unused', { account: '1' })).status).toBe(401)
+  })
+})
+
+describe('two devices drawing one file', () => {
+  it('record their pictures in files of their own, and neither removes the picture the other names', async () => {
+    const desktop = await mount()
+    const cloud = await mount()
+    const path = await desktop.file('photo.png', await picture())
+    cloud.here.add(path)
+    const drawnOnDesktop = idOf(await desktop.ask(path))
+    // The cloud's copy of the file has another modification time, so the cloud names another picture for it.
+    await utimes(path, 1_000, 1_000)
+    const drawnInCloud = idOf(await cloud.ask(path))
+    expect(drawnInCloud).not.toBe(drawnOnDesktop)
+
+    const folders = [desktop, cloud].map(host => join(host.cacheDir, 'shared', OWNER)) as [string, string]
+    const pointers = await Promise.all(folders.map(async folder =>
+      (await readdir(join(folder, 'by-file'), { recursive: true })).filter(name => name.endsWith('.txt'))))
+    expect(pointers.map(names => names.length)).toEqual([1, 1])
+    expect(pointers[0]).not.toEqual(pointers[1])
+
+    await cp(folders[0], folders[1], { recursive: true, force: false, preserveTimestamps: true })
+    await cp(folders[1], folders[0], { recursive: true, force: false, preserveTimestamps: true })
+    for (const host of [desktop, cloud]) {
+      host.here.delete(path)
+      // Without the file, each device answers the picture stored last.
+      expect(idOf(await host.ask(path))).toBe(drawnInCloud)
+      expect((await host.ask(path, { id: drawnOnDesktop })).status).toBe(200)
+    }
   })
 })
 

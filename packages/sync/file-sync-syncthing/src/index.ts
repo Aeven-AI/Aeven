@@ -356,7 +356,8 @@ export default class SyncthingFileSync extends FileSync {
   /** @inheritdoc */
   async share(folder: FileSyncFolder): Promise<void> {
     const known = this.folders.get(folder.id)
-    if (!this.unapplied && known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return
+    if (!this.unapplied && known?.path === folder.path && known.owner === folder.owner && known.derived === folder.derived
+      && samePeers(known.peers, folder.peers)) return
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
     this.ended.delete(folder.id)
     await mkdir(folder.path, { recursive: true })
@@ -365,6 +366,16 @@ export default class SyncthingFileSync extends FileSync {
       await this.applyFolder(running, folder)
       await this.refreshStatus(running, folder.id)
     })
+    if (folder.derived === true) await this.dropConflictCopies(folder)
+  }
+
+  /** Remove the conflict copies in a folder whose files a Host makes again; a failure leaves them for the next start. */
+  private async dropConflictCopies(folder: FileSyncFolder): Promise<void> {
+    try {
+      for (const { copy } of await this.conflicts(folder.id)) await rm(join(folder.path, ...copy.split('/')), { force: true })
+    } catch (error) {
+      this.ctx.logger('file-sync').warn(`file-sync: removing the conflict copies of ${folder.id} failed: ${String(error)}`)
+    }
   }
 
   /** @inheritdoc */
@@ -759,6 +770,8 @@ export default class SyncthingFileSync extends FileSync {
       ignorePerms: this.config.ignorePerms,
       // What a conversation just wrote arrives before an older backlog that is still downloading.
       order: 'newestFirst',
+      // Syncthing keeps this many conflict copies of a file; with none, the newer change replaces the other.
+      ...folder.derived === true ? { maxConflicts: 0 } : {},
       versioning: {
         type: 'staggered',
         params: { maxAge: String(this.config.versionRetentionDays * 86_400), cleanInterval: '3600' },
@@ -858,7 +871,6 @@ function wantedFromPeers(info: unknown): boolean {
   return local === null || local === undefined || local.deleted === true || JSON.stringify(local.version) !== JSON.stringify(global.version)
 }
 
-/** Syncthing's name for the other version of a conflicting file: `<name>.sync-conflict-<date>-<time>-<device><ext>`. */
 /** Directories Syncthing keeps in every folder for itself, which never sync. */
 const SYNCTHING_DIRECTORIES = ['.stversions', '.stfolder']
 
@@ -881,6 +893,7 @@ function ignoredNames(patterns: readonly string[]): string[] {
   return patterns.map(pattern => pattern.replace(/^(?:\(\?[di]\))+/u, '')).filter(name => name !== '' && !/[*?[\]{}/\\!#]/u.test(name))
 }
 
+/** Syncthing's name for the other version of a conflicting file: `<name>.sync-conflict-<date>-<time>-<device><ext>`. */
 const CONFLICT_COPY = /^(?<dir>(?:.*\/)?)(?<stem>[^/]*?)\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}(?<ext>(?:\.[^./]*)?)$/u
 
 /** The file a conflict copy stands beside, or undefined for any other path. */
