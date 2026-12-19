@@ -95,9 +95,6 @@
     },
     "@aeven/device": {
       "optional": true
-    },
-    "@aeven/sync": {
-      "optional": true
     }
   }
 }

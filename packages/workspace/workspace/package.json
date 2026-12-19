@@ -49,9 +49,6 @@
     "@deepseek-ai/cordis": "workspace:^"
   },
   "peerDependenciesMeta": {
-    "@aeven/sync": {
-      "optional": true
-    },
     "@aeven/session-handoff": {
       "optional": true
     }
