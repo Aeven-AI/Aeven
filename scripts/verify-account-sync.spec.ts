@@ -63,6 +63,7 @@ describe('checking descriptions', () => {
   })
 })
 
+// Parses every package's source, which a busy machine does not finish within the default limit.
 it('describes every store in this repository', () => {
   expect(scanRepository()).toEqual([])
-})
+}, 60_000)

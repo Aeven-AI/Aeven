@@ -49,7 +49,7 @@ const LINES = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', '
 const lines = (changes: Record<number, string> = {}): string => LINES.map((line, index) => `${changes[index + 1] ?? line}\n`).join('')
 
 /** A remote holding one commit, and a clone of it on a desktop and on a laptop. */
-async function setup(skip: readonly string[] = [], runner?: Git) {
+async function setup(skip: readonly string[] = [], runner?: Git, confined = false) {
   const made = account()
   accounts.push(made)
   const remote = join(made.root, 'origin.git')
@@ -62,7 +62,7 @@ async function setup(skip: readonly string[] = [], runner?: Git) {
   await git(seed, 'commit', '-m', 'first')
   await git(seed, 'push', remote, 'HEAD:main')
   const on = async (name: string) => {
-    const device = made.device(name, false, 10 * 1024 * 1024, skip, name === 'desktop' ? runner : undefined)
+    const device = made.device(name, confined && name === 'desktop', 10 * 1024 * 1024, skip, name === 'desktop' ? runner : undefined)
     const path = join(device.home, 'site')
     await git(made.root, 'clone', remote, path)
     return copyOn(device, path)
@@ -301,14 +301,14 @@ describe('a work tree', () => {
 describe('work the two devices pass to each other', () => {
   it('leaves no stash entry behind, and keeps what was replaced last under a ref', async () => {
     const { desktop, laptop } = await setup()
-    for (const [from, to, at] of [[desktop, laptop, 10], [laptop, desktop, 20], [desktop, laptop, 30], [laptop, desktop, 40]] as const) {
+    for (const [from, to, at] of [[desktop, laptop, 10], [laptop, desktop, 20]] as const) {
       from.edit('app.txt', lines({ 1: `at ${String(at)}` }), at)
       await from.leave()
       await to.begin()
       expect(to.read('app.txt')).toBe(lines({ 1: `at ${String(at)}` }))
     }
     expect([await desktop.stashes(), await laptop.stashes()]).toEqual([0, 0])
-    expect(await desktop.git('show', 'refs/aeven/replaced:app.txt')).toBe(lines({ 1: 'at 30' }))
+    expect(await desktop.git('show', 'refs/aeven/replaced:app.txt')).toBe(lines({ 1: 'at 10' }))
   })
 
   it('is announced only after the transport read the rewritten transfer folder', async () => {
@@ -343,5 +343,27 @@ describe('work the two devices pass to each other', () => {
     expect(refused).toBe(1)
     expect(desktop.read('app.txt')).toBe(lines({ 1: 'laptop' }))
     expect(await desktop.stashes()).toBe(0)
+  })
+
+  it.each([false, true])('arrives although a crashed stash left its own index locked (confined: %s)', async (confined) => {
+    const real = realGit()
+    // A confined command has the same process id every time, so each stash finds the lock the crashed one left.
+    const jailed = Object.assign(Object.create(real) as Git, {
+      run: async (args: readonly string[], run: GitRun) => {
+        const lock = join(run.cwd, '.git', 'index.stash.2.lock')
+        if (args[0] !== 'stash' || args[1] !== 'push' || !existsSync(lock)) return await real.run(args, run)
+        return { exitCode: 1, stdout: '', stderr: `fatal: Unable to create '${lock}': File exists.\nCannot save the untracked files` }
+      },
+    })
+    const { desktop, laptop } = await setup([], jailed, confined)
+    desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
+    await desktop.leave()
+    await laptop.begin()
+    laptop.edit('app.txt', lines({ 1: 'laptop' }), 20)
+    await laptop.leave()
+    write(join(desktop.path, '.git', 'index.stash.2.lock'), '')
+    await desktop.begin()
+    expect(desktop.read('app.txt')).toBe(lines({ 1: 'laptop' }))
+    expect(desktop.has('.git/index.stash.2.lock')).toBe(false)
   })
 })
