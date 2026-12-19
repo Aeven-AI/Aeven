@@ -359,7 +359,8 @@ export default class SyncthingFileSync extends FileSync {
   /** @inheritdoc */
   async share(folder: FileSyncFolder): Promise<void> {
     const known = this.folders.get(folder.id)
-    if (!this.unapplied && known?.path === folder.path && known.owner === folder.owner && known.derived === folder.derived
+    if (!this.unapplied && known?.path === folder.path && known.owner === folder.owner
+      && known.derived === folder.derived && known.exact === folder.exact
       && samePeers(known.peers, folder.peers)) return
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
     this.ended.delete(folder.id)
@@ -473,8 +474,7 @@ export default class SyncthingFileSync extends FileSync {
     const folder = this.folders.get(id)
     if (folder === undefined) return []
     // A directory the ignore patterns name never syncs, so a copy in it is no conflict and its tree is not read.
-    const ignores = ignoredNames(this.ignoreSettings?.get().ignores ?? this.config.ignores)
-    const skipped = new Set([...SYNCTHING_DIRECTORIES, ...HOST_DIRECTORIES, ...ignores])
+    const skipped = new Set([...SYNCTHING_DIRECTORIES, ...HOST_DIRECTORIES, ...ignoredNames(this.ignoresOf(folder))])
     const conflicts: FileSyncConflict[] = []
     const pending = ['']
     for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
@@ -814,6 +814,12 @@ export default class SyncthingFileSync extends FileSync {
     return [...new Set([...this.peers.values()].flat())].filter(peer => peer !== running.peer)
   }
 
+  /** The ignore patterns of one folder: none for a folder that carries exactly its files. */
+  private ignoresOf(folder: FileSyncFolder): string[] {
+    if (folder.exact === true) return []
+    return [...HOST_DIRECTORIES, ...this.ignoreSettings?.get().ignores ?? this.config.ignores]
+  }
+
   /** Write one folder's configuration and ignore patterns, shared with this device and its account's peers. */
   private async applyFolder(running: Running, folder: FileSyncFolder): Promise<void> {
     const only = folder.peers === undefined ? undefined : new Set(folder.peers)
@@ -845,8 +851,7 @@ export default class SyncthingFileSync extends FileSync {
       },
       paused: this.pausedOwners.has(folder.owner),
     })
-    const ignores = this.ignoreSettings?.get().ignores ?? this.config.ignores
-    await running.rest.request('POST', `/rest/db/ignores?folder=${encodeURIComponent(folder.id)}`, { ignore: [...HOST_DIRECTORIES, ...ignores] })
+    await running.rest.request('POST', `/rest/db/ignores?folder=${encodeURIComponent(folder.id)}`, { ignore: this.ignoresOf(folder) })
   }
 
   private async refreshStatus(running: Running, id: FileSyncFolderId): Promise<void> {

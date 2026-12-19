@@ -55,6 +55,11 @@ export interface FileSyncFolder {
    * an earlier version left in the folder are removed. Absent, a conflict keeps both versions.
    */
   derived?: boolean
+  /**
+   * The folder carries files a Host chose one by one, such as the work of a repository, so every file in it travels.
+   * Every device sharing it sets this. Absent, files the user's ignore patterns name stay behind.
+   */
+  exact?: boolean
 }
 
 /** Where one shared folder stands on this device. */
