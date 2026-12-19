@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync, type Stats } from 'node:fs'
 import { cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, posix, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap } from 'yjs'
 import { brandString } from '@aeven/brand'
@@ -817,9 +817,12 @@ export class WorkState {
     if (missing.length > 0) this.warn(`untracked files of another device did not arrive in ${path}: ${missing.join(', ').slice(0, 300)}`)
     const here = files.filter((_, index) => found[index] === true)
     if (this.options.confined) {
-      // A confined copy keeps files the work tree already has, as the loop below does for this device's own user.
+      // A confined copy keeps files the work tree already has, as the loop below does for this device's own user. The
+      // directories come first: once GNU `cp` made one itself, it fails for every later file that is already there.
       for (const batch of batches(here)) {
-        const copied = await this.git.tool(
+        const directories = [...new Set(batch.map(entry => posix.dirname(entry)))]
+        const made = await this.git.tool(['mkdir', '-p', '--', ...directories], { cwd: path })
+        const copied = made.exitCode !== 0 ? made : await this.git.tool(
           ['cp', '--parents', '--update=none', '--no-dereference', '-t', path, '--', ...batch], { cwd: from, roots: [path] },
         )
         if (copied.exitCode === 0) continue

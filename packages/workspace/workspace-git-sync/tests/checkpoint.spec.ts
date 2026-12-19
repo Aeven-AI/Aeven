@@ -142,7 +142,13 @@ describe('work from another device', () => {
         if (!argv.includes('--parents')) cpSync(argv.at(-2) ?? '', join(run.cwd, argv.at(-1) ?? ''), { recursive: true, force: false })
         else {
           const to = argv[argv.indexOf('-t') + 1] ?? ''
-          for (const entry of argv.slice(argv.indexOf('--') + 1)) cpSync(join(run.cwd, entry), join(to, entry), { force: false })
+          let made = false
+          for (const entry of argv.slice(argv.indexOf('--') + 1)) {
+            // Once it made a directory, it takes no later file for one that is already there.
+            if (made && existsSync(join(to, entry))) return { exitCode: 1, stdout: '', stderr: `cp: cannot create regular file '${entry}': File exists` }
+            made ||= !existsSync(dirname(join(to, entry)))
+            cpSync(join(run.cwd, entry), join(to, entry), { force: false })
+          }
         }
         return { exitCode: 0, stdout: '', stderr: '' }
       },
@@ -150,14 +156,18 @@ describe('work from another device', () => {
     const host = made.device('host', confined, 10 * 1024 * 1024, [], jailed)
     const here = await clone(join(desktop.home, 'site'))
     write(join(here, 'notes', 'new.md'), 'notes\n')
+    write(join(here, 'zoom.md'), 'zoom\n')
     await desktop.state.checkpoint('owner', workspace, here)
     // The transport brought the file's old name back from a receiver.
     const folders = join(desktop.home, 'transfer', 'checkpoints')
     for (const folder of readdirSync(folders)) write(join(folders, folder, 'untracked', 'notes', 'old.md'), 'notes\n')
 
     const there = await clone(join(host.home, 'copy'))
+    // The copy of an interrupted apply: one file came, the other's folder did not.
+    write(join(there, 'zoom.md'), 'zoom\n')
     await host.state.apply('owner', workspace, there, signal)
     expect(readdirSync(join(there, 'notes'))).toEqual(['new.md'])
+    expect(made.warnings.filter(warning => warning.includes('failed'))).toEqual([])
   })
 
   it('reaches a new copy that replaced one where it was already applied', async () => {

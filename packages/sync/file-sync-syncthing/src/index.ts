@@ -23,7 +23,9 @@ import { credentialRef } from '@aeven/credentials'
 import type { SettingsScope } from '@aeven/settings'
 import type {} from '@aeven/sync'
 import type { SubprocessHandle } from '@aeven/subprocess'
-import { folderSummarySchema, SyncthingRequestError, SyncthingRest, type FolderSummary, type SyncthingEvent } from './rest.ts'
+import {
+  folderSummarySchema, localChangesSchema, SyncthingRequestError, SyncthingRest, type FolderSummary, type SyncthingEvent,
+} from './rest.ts'
 
 /** Provider configuration. */
 export interface Config {
@@ -45,6 +47,8 @@ export interface Config {
   pullerDelayS: number
   /** Full rescan interval of shared folders, in seconds; the watcher reports changes in between. */
   rescanIntervalS: number
+  /** Interval between full scans of a folder nothing watches, because watching it would end another folder's watch, in seconds. */
+  unwatchedRescanIntervalS: number
   /** Days a file replaced or deleted by a peer is kept in the folder's `.stversions`. */
   versionRetentionDays: number
   /**
@@ -99,7 +103,10 @@ const IGNORE_SETTINGS = Schema.object({
 })
 
 /** Events that change a folder's status. */
-const FOLDER_EVENTS = ['StateChanged', 'FolderSummary', 'FolderErrors'] as const
+const FOLDER_EVENTS = ['StateChanged', 'FolderSummary', 'FolderErrors', 'LocalIndexUpdated'] as const
+
+/** Changed paths one scan request names, which keeps its URL short. */
+const SCAN_BATCH = 100
 
 /** Syncthing's folder states mapped to the capability's. */
 function folderState(state: string): FileSyncFolderState {
@@ -168,6 +175,7 @@ export default class SyncthingFileSync extends FileSync {
     watcherDelayS: Schema.natural().min(1).default(1),
     pullerDelayS: Schema.natural().default(0),
     rescanIntervalS: Schema.natural().min(60).default(3_600),
+    unwatchedRescanIntervalS: Schema.natural().min(10).default(60),
     versionRetentionDays: Schema.natural().min(1).default(30),
     ignorePerms: Schema.boolean().default(false),
     ignores: Schema.array(Schema.string()).default([
@@ -212,6 +220,12 @@ export default class SyncthingFileSync extends FileSync {
   private restartTimer: NodeJS.Timeout | undefined
   /** Folders shared through {@link share}, by id. */
   private readonly folders = new Map<FileSyncFolderId, FileSyncFolder>()
+  /** The operating system, whose file watching decides {@link watchOf}. */
+  private readonly platform: NodeJS.Platform = process.platform
+  /** Whether each folder watches its files itself, as last configured. */
+  private readonly watches = new Map<FileSyncFolderId, boolean>()
+  /** Folders an earlier run shared that this one found configured and has not shared. */
+  private readonly left = new Set<FileSyncFolderId>()
   /** Folders {@link unshare} ended whose removal Syncthing has yet to take. */
   private readonly ended = new Set<FileSyncFolderId>()
   /** Each account's peers, as {@link setPeers} last listed them. */
@@ -277,6 +291,7 @@ export default class SyncthingFileSync extends FileSync {
       for (const folder of this.folders.values()) {
         if (folder.owner === owner) await this.applyFolder(running, folder)
       }
+      await this.turnWatches(running, true)
     })
   }
 
@@ -364,6 +379,7 @@ export default class SyncthingFileSync extends FileSync {
       && samePeers(known.peers, folder.peers)) return
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
     this.ended.delete(folder.id)
+    this.left.delete(folder.id)
     await mkdir(folder.path, { recursive: true })
     this.demand()
     await this.write(async (running) => {
@@ -385,13 +401,15 @@ export default class SyncthingFileSync extends FileSync {
 
   /** @inheritdoc */
   async unshare(id: FileSyncFolderId): Promise<void> {
-    const known = this.folders.delete(id)
+    const known = this.folders.delete(id) || this.left.delete(id)
     // A folder whose removal failed is gone from the map already; applying everything again removes it.
     if (!known && !this.unapplied) return
     this.statuses.delete(id)
+    this.watches.delete(id)
     if (known) this.ended.add(id)
     await this.write(async (running) => {
       if (this.ended.has(id)) await this.removeFolder(running, id)
+      await this.turnWatches(running, true)
     })
     this.notifyFolder(id)
   }
@@ -470,13 +488,13 @@ export default class SyncthingFileSync extends FileSync {
   }
 
   /** @inheritdoc */
-  async conflicts(id: FileSyncFolderId): Promise<FileSyncConflict[]> {
+  async conflicts(id: FileSyncFolderId, inside = ''): Promise<FileSyncConflict[]> {
     const folder = this.folders.get(id)
     if (folder === undefined) return []
     // A directory the ignore patterns name never syncs, so a copy in it is no conflict and its tree is not read.
     const skipped = new Set([...SYNCTHING_DIRECTORIES, ...HOST_DIRECTORIES, ...ignoredNames(this.ignoresOf(folder))])
     const conflicts: FileSyncConflict[] = []
-    const pending = ['']
+    const pending = [inside]
     for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
       let entries
       try {
@@ -686,7 +704,25 @@ export default class SyncthingFileSync extends FileSync {
       await running.rest.request('POST', '/rest/system/restart')
       throw new Error('syncthing restarts to apply its options')
     }
+    await this.separateWatches(running)
     await this.applyAll(running)
+  }
+
+  /**
+   * Turn off the watch of every folder inside another watched one, as earlier versions configured both. Syncthing
+   * already started both, and on macOS ending the inner watch ends the outer one, so it then restarts.
+   */
+  private async separateWatches(running: Running): Promise<void> {
+    if (this.platform !== 'darwin') return
+    const watching = (await running.rest.folders())
+      .filter(folder => folder.label.startsWith(LABEL_PREFIX) && folder.fsWatcherEnabled && !folder.paused)
+    const inner = watching.filter(folder => watching.some(outer => reports(outer.path, folder.path, [])))
+    if (inner.length === 0) return
+    for (const folder of inner) {
+      await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, { fsWatcherEnabled: false })
+    }
+    await running.rest.request('POST', '/rest/system/restart')
+    throw new Error('syncthing restarts so that no two folders watch the same files')
   }
 
   /**
@@ -700,7 +736,10 @@ export default class SyncthingFileSync extends FileSync {
       const id = brandString<FileSyncFolderId>(folder.id)
       if (!folder.label.startsWith(LABEL_PREFIX) || this.folders.has(id)) continue
       if (this.ended.has(id) || !await directoryExists(folder.path)) await this.removeFolder(running, id)
-      else if (!folder.paused) await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, { paused: true })
+      else {
+        this.left.add(id)
+        if (!folder.paused) await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, { paused: true })
+      }
     }
     await this.applyDevices(running)
     for (const folder of this.folders.values()) {
@@ -820,6 +859,56 @@ export default class SyncthingFileSync extends FileSync {
     return [...HOST_DIRECTORIES, ...this.ignoreSettings?.get().ignores ?? this.config.ignores]
   }
 
+  /** The outermost shared folder that reports the changes inside another one ({@link passOn}). */
+  private around(folder: FileSyncFolder): FileSyncFolder | undefined {
+    if (folder.exact === true) return undefined
+    let found: FileSyncFolder | undefined
+    for (const outer of this.folders.values()) {
+      if (this.pausedOwners.has(outer.owner) || !reports(outer.path, folder.path, this.ignoresOf(outer))) continue
+      if (found === undefined || outer.path.length < found.path.length) found = outer
+    }
+    return found
+  }
+
+  /**
+   * Whether a folder watches its files itself, and how often all of it is scanned. On macOS Syncthing 2 stops noticing
+   * changes in a folder and in another one inside it once the inner one's watch ends, as whenever its configuration
+   * changes, and reports no error; so of the two only the outer one watches, and one whose files the outer one ignores
+   * is scanned often instead. The Consumer of an `exact` folder scans it after each change.
+   */
+  private watchOf(folder: FileSyncFolder): { fsWatcherEnabled: boolean; rescanIntervalS: number } {
+    const { rescanIntervalS, unwatchedRescanIntervalS } = this.config
+    if (folder.exact === true || this.around(folder) !== undefined) return { fsWatcherEnabled: false, rescanIntervalS }
+    const inside = this.platform === 'darwin' && [...this.folders.values()]
+      .some(outer => !this.pausedOwners.has(outer.owner) && outer.exact !== true && reports(outer.path, folder.path, []))
+    return inside ? { fsWatcherEnabled: false, rescanIntervalS: unwatchedRescanIntervalS } : { fsWatcherEnabled: true, rescanIntervalS }
+  }
+
+  /**
+   * Turn the watches of configured folders on or off where the shared folders around them changed.
+   * @param enabled - which way to turn them: the inner folders' watches end before an outer one starts.
+   */
+  private async turnWatches(running: Running, enabled: boolean): Promise<void> {
+    for (const folder of this.folders.values()) {
+      const watch = this.watchOf(folder)
+      if (this.watches.get(folder.id) !== !enabled || watch.fsWatcherEnabled !== enabled) continue
+      await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, watch)
+      this.watches.set(folder.id, enabled)
+    }
+  }
+
+  /** Scan what changed in an outer folder in each folder inside it that does not watch its files itself. */
+  private async passOn(id: FileSyncFolderId, changed: readonly string[]): Promise<void> {
+    const outer = this.folders.get(id)
+    if (outer === undefined) return
+    for (const folder of this.folders.values()) {
+      if (this.around(folder) !== outer) continue
+      const prefix = `${relativePath(outer.path, folder.path).split(sep).join('/')}/`
+      const paths = changed.map(name => name.replaceAll('\\', '/')).filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length))
+      for (let start = 0; start < paths.length; start += SCAN_BATCH) await this.scan(folder.id, paths.slice(start, start + SCAN_BATCH))
+    }
+  }
+
   /** Write one folder's configuration and ignore patterns, shared with this device and its account's peers. */
   private async applyFolder(running: Running, folder: FileSyncFolder): Promise<void> {
     const only = folder.peers === undefined ? undefined : new Set(folder.peers)
@@ -830,16 +919,18 @@ export default class SyncthingFileSync extends FileSync {
     const encrypted = cloud === undefined || sync === undefined
       ? []
       : [{ deviceID: cloud.peer, encryptionPassword: sync.secret(folder.owner, `file-sync/folder/${folder.id}`) }]
+    // The folders inside this one stop watching before it starts to.
+    await this.turnWatches(running, false)
+    const watch = this.watchOf(folder)
     await running.rest.request('PUT', `/rest/config/folders/${encodeURIComponent(folder.id)}`, {
       id: folder.id,
       label: `${LABEL_PREFIX}${folder.id}`,
       path: folder.path,
       type: 'sendreceive',
       devices: [...[running.peer, ...peers].map(deviceID => ({ deviceID })), ...encrypted],
-      fsWatcherEnabled: true,
+      ...watch,
       fsWatcherDelayS: this.config.watcherDelayS,
       pullerDelayS: this.config.pullerDelayS,
-      rescanIntervalS: this.config.rescanIntervalS,
       ignorePerms: this.config.ignorePerms,
       // What a conversation just wrote arrives before an older backlog that is still downloading.
       order: 'newestFirst',
@@ -851,6 +942,7 @@ export default class SyncthingFileSync extends FileSync {
       },
       paused: this.pausedOwners.has(folder.owner),
     })
+    this.watches.set(folder.id, watch.fsWatcherEnabled)
     await running.rest.request('POST', `/rest/db/ignores?folder=${encodeURIComponent(folder.id)}`, { ignore: this.ignoresOf(folder) })
   }
 
@@ -896,6 +988,15 @@ export default class SyncthingFileSync extends FileSync {
       this.notifyFolder(id)
       return
     }
+    if (event.type === 'LocalIndexUpdated') {
+      const parsed = localChangesSchema.safeParse(data)
+      if (!parsed.success) return
+      // Not awaited: a scan answers once it is done, and later events wait for this one.
+      void this.passOn(id, parsed.data.filenames).catch((error: unknown) => {
+        this.ctx.logger('file-sync').warn(`file-sync: passing on changes inside ${id} failed: ${String(error)}`)
+      })
+      return
+    }
     // A state change or error list carries no sizes; reading the summary keeps both consistent.
     await this.refreshStatus(running, id)
   }
@@ -923,6 +1024,17 @@ export default class SyncthingFileSync extends FileSync {
 /** Whether a directory exists; one that cannot be read counts as existing, so its folder is kept. */
 async function directoryExists(path: string): Promise<boolean> {
   return stat(path).then(entry => entry.isDirectory(), (error: unknown) => (error as NodeJS.ErrnoException).code !== 'ENOENT')
+}
+
+/**
+ * Whether a watched folder reports the changes inside another directory: the directory lies in it, and not in one that
+ * never syncs.
+ */
+function reports(outer: string, inner: string, ignores: readonly string[]): boolean {
+  const inside = relativePath(outer, inner)
+  if (inside === '' || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return false
+  const skipped = new Set([...SYNCTHING_DIRECTORIES, ...ignoredNames(ignores)])
+  return !inside.split(sep).some(name => skipped.has(name))
 }
 
 /** A version's change counter per device, from Syncthing's `<device>:<value>` entries. */

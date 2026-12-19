@@ -29,6 +29,7 @@ function desktop(...names: string[]) {
   const unshare = vi.fn(() => Promise.resolve())
   const setFileStatus = vi.fn()
   const ctx = {
+    bail: () => undefined,
     workspaceRegistry: {
       list: () => workspaces, get: (id: string) => workspaces.find(each => each.id === id), filesPaused: () => false, setFileStatus,
     },

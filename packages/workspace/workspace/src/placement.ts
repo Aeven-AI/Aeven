@@ -160,7 +160,7 @@ export async function markedDirectory(
 ): Promise<string | undefined> {
   for (const candidate of placementCandidates(title, hint, root)) {
     if (!existsSync(candidate)) continue
-    if (await readMarker(candidate) === workspace) return candidate
+    if (await namesWorkspace(candidate, workspace)) return candidate
   }
   return undefined
 }
@@ -175,6 +175,16 @@ export async function writeMarker(directory: string, workspace: string): Promise
     // `wx` refuses an existing marker, which stays: it may name a workspace this directory held first.
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
   })
+}
+
+/**
+ * Whether a directory's marker names a workspace, so the directory holds the workspace's files.
+ * @param directory - the directory, which may not exist.
+ * @param workspace - the workspace id.
+ * @returns whether the marker is there and names it.
+ */
+export async function namesWorkspace(directory: string, workspace: string): Promise<boolean> {
+  return await readMarker(directory) === workspace
 }
 
 /** The workspace id a directory's marker names, or undefined without a readable marker. */

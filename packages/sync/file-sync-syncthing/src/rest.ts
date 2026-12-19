@@ -34,7 +34,7 @@ export type SyncthingEvent = z.infer<typeof eventSchema>
 const eventsSchema = z.array(eventSchema)
 
 /** `data` of a `LocalIndexUpdated` event: the files whose entries in this device's index changed. */
-const localChangesSchema = z.object({ folder: z.string(), filenames: z.array(z.string()) })
+export const localChangesSchema = z.object({ folder: z.string(), filenames: z.array(z.string()) })
 
 /** One side of a `/rest/db/file` answer; a version counter is `<device>:<value>`. */
 const fileEntrySchema = z.object({ deleted: z.boolean().optional(), version: z.array(z.string()).nullable().optional() })
@@ -43,7 +43,13 @@ const fileSchema = z.object({ local: fileEntrySchema.nullable().optional(), glob
 /** What Syncthing knows of one file: this device's entry and the newest one of the folder's devices. */
 export type FileEntries = z.infer<typeof fileSchema>
 
-const folderConfigSchema = z.object({ id: z.string(), label: z.string(), path: z.string(), paused: z.boolean().default(false) })
+const folderConfigSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  path: z.string(),
+  paused: z.boolean().default(false),
+  fsWatcherEnabled: z.boolean().default(false),
+})
 const deviceConfigSchema = z.object({ deviceID: z.string(), name: z.string() })
 
 const connectionsSchema = z.object({ connections: z.record(z.string(), z.object({ connected: z.boolean() })) })
@@ -124,7 +130,7 @@ export class SyncthingRest {
 
   /**
    * List configured folders.
-   * @returns their ids, labels, directories, and whether each is paused.
+   * @returns their ids, labels, directories, and whether each is paused and watched.
    */
   async folders(): Promise<FolderConfig[]> {
     return z.array(folderConfigSchema).parse(await this.request('GET', '/rest/config/folders'))
