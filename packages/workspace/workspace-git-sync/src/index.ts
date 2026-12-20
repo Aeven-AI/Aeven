@@ -71,6 +71,8 @@ export interface Config {
   discoveryTimeoutMs: number
   /** How long the list of directories under the discovery roots is reused. */
   discoveryCacheMs: number
+  /** Directories one search reads at once. */
+  discoveryConcurrency: number
   /** Which files Git ignores travel as environment files. */
   envFiles: {
     /** File-name patterns that travel, with `*` and `?` wildcards. */
@@ -155,6 +157,7 @@ export const Config: Schema<Config> = Schema.object({
   discoveryDepth: Schema.natural().min(1).default(2),
   discoveryTimeoutMs: Schema.natural().min(1).default(500),
   discoveryCacheMs: Schema.natural().default(600_000),
+  discoveryConcurrency: Schema.natural().min(1).default(16),
   envFiles: Schema.object({
     patterns: Schema.array(Schema.string()).default(['.env', '.env.*', '.dev.vars', '.envrc']),
     exclude: Schema.array(Schema.string()).default(['*.example', '*.sample', '*.template']),
@@ -213,6 +216,7 @@ export function apply(ctx: Context, config: Config): void {
     depth: config.discoveryDepth,
     timeoutMs: config.discoveryTimeoutMs,
     cacheMs: config.discoveryCacheMs,
+    concurrency: config.discoveryConcurrency,
   })
   const repositories = new WorkspaceRepositories(ctx, git, discovery, config)
   const warn = (error: unknown): void => {

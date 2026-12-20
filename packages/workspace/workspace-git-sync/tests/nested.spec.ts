@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { WorkspaceRepositories, type SyncedRepository, type WorkspaceRepositoriesOptions } from '../src/repositories.ts'
 import type { CheckoutDiscovery } from '../src/discovery.ts'
-import type { Git, GitRun } from '../src/git.ts'
+import { OutputLimitError, type Git, type GitRun } from '../src/git.ts'
 import { nestedRepositories } from '../src/nested.ts'
 import { git, networkRemotes, realGit, write } from './devices.ts'
 
@@ -259,6 +259,70 @@ describe('a repository inside a repository workspace', () => {
   })
 })
 
+describe('a pass over a work tree nothing changed in', () => {
+  /** Real Git that notes each command's folder and subcommand and, as this device's Git does, never refreshes an index. */
+  function noting() {
+    const real = realGit()
+    const calls: string[] = []
+    const noted = (args: readonly string[], run: GitRun): GitRun => {
+      calls.push(`${run.cwd} ${args[0] ?? ''}`)
+      return { ...run, env: { ...run.env, GIT_OPTIONAL_LOCKS: '0' } }
+    }
+    const runner = Object.assign(Object.create(real) as Git, {
+      run: (args: readonly string[], run: GitRun) => real.run(args, noted(args, run)),
+      output: (args: readonly string[], run: GitRun) => real.output(args, noted(args, run)),
+    })
+    return { runner, calls }
+  }
+
+  it('lists its nested repositories, its environment files, and its state, and asks Git nothing else', async () => {
+    const made = account()
+    const { folder } = await website(made)
+    const { runner, calls } = noting()
+    const desktop = made.device('desktop', folder, runner)
+    await desktop.repositories.attach(OWNER)
+    await desktop.pass()
+    calls.length = 0
+    await desktop.pass()
+    const of = (path: string): string[] => calls.filter(call => call.startsWith(`${path} `)).map(call => call.slice(path.length + 1)).sort()
+    expect(of(folder)).toEqual(['ls-files', 'ls-files', 'status'])
+    // The folder inside is asked whether its arrival here is complete.
+    expect(of(join(folder, 'site'))).toEqual(['config', 'ls-files', 'status'])
+  })
+
+  it('still publishes a remote, a branch, and a commit entry that changed since', async () => {
+    const made = account()
+    const { folder } = await website(made)
+    const desktop = made.device('desktop', folder)
+    await desktop.repositories.attach(OWNER)
+    await desktop.pass()
+    await git(folder, 'remote', 'set-url', 'origin', 'https://git.example.invalid/moved.git')
+    await git(join(folder, 'site'), 'switch', '-c', 'menu')
+    // A commit entry in a folder Git tracks is listed by the index alone.
+    await git(folder, 'clone', join(folder, 'site'), 'coming-soon/inner')
+    await git(folder, 'add', 'coming-soon/inner')
+    await desktop.pass()
+    expect(desktop.description()?.remote).toBe('https://git.example.invalid/moved.git')
+    expect(desktop.description()?.nested?.map(({ path, branch }) => [path, branch])).toEqual([['coming-soon/inner', 'menu'], ['site', 'menu']])
+  })
+
+  it('finds committed and staged commit entries where the index is too long for one listing', async () => {
+    const made = account()
+    const { folder } = await website(made)
+    await git(folder, 'add', 'site')
+    await git(folder, 'commit', '-m', 'site')
+    await git(folder, 'clone', join(folder, 'site'), 'coming-soon/inner')
+    await git(folder, 'add', 'coming-soon/inner')
+    const real = realGit()
+    const runner = Object.assign(Object.create(real) as Git, {
+      run: (args: readonly string[], run: GitRun) => args.includes('--stage')
+        ? Promise.reject(new OutputLimitError('git ls-files printed more than 1 bytes of output'))
+        : real.run(args, run),
+    })
+    expect(await nestedRepositories(runner, folder)).toEqual(['coming-soon/inner', 'site'])
+  })
+})
+
 describe('a repository inside a workspace whose arrival was cut short', () => {
   /** A cloud copy of the website folder, whose description names the site on `branch`. */
   async function arriving(branch: string) {
@@ -377,6 +441,8 @@ describe('a turn on one device', () => {
     write(desktop.page, 'changed\n')
     desktop.repositories.turnEnded(SESSION)
     await vi.waitFor(() => { expect(readFileSync(cloud.page, 'utf8')).toBe('changed\n') }, 10_000)
+    // Git still writes in the copy when the file appears: the pass ends after the apply.
+    await cloud.pass()
   })
 
   it('is waited for by the next turn and by a publish on the other device', async () => {

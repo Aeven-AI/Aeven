@@ -70,6 +70,7 @@ export {
   SHARED_WORKSPACES_MAP, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP,
 } from './shared-projects.ts'
 export type { ProjectPeer, SharedProjectRole, SharedWorkspace } from './shared-projects.ts'
+export { AccountPasses } from './passes.ts'
 export { byRecentUse, onBatteryPower } from './power.ts'
 
 /** The device-local account value that records whether the user paused file sync here. */

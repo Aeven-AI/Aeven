@@ -101,6 +101,9 @@ export async function removeTransfer(git: Pick<Git, 'tool'> | undefined, folder:
   }
 }
 
+/** A command printed more standard output than `outputMaxBytes`. */
+export class OutputLimitError extends Error {}
+
 /** No Git on this device, or the platform's installer could not install it. */
 export class GitUnavailableError extends Error {}
 
@@ -156,7 +159,7 @@ export class Git {
    * @param args - arguments after `git`.
    * @param run - directory, time limit, and cancellation.
    * @returns the result; a non-zero exit is data, not an error.
-   * @throws {Error} when the command printed more standard output than `outputMaxBytes`, which would leave it incomplete.
+   * @throws {OutputLimitError} when the command printed more standard output than `outputMaxBytes`, which would leave it incomplete.
    */
   async run(args: readonly string[], run: GitRun): Promise<GitResult> {
     const executable = await this.require()
@@ -209,7 +212,7 @@ export class Git {
     const outcome = await child.done
     const stdout = child.collected.stdout?.readFrom(0)
     // Callers parse standard output as listings and object names; only the error output's tail is useful on its own.
-    if (stdout?.lossy === true) throw new Error(`${label} printed more than ${String(this.options.outputMaxBytes)} bytes of output`)
+    if (stdout?.lossy === true) throw new OutputLimitError(`${label} printed more than ${String(this.options.outputMaxBytes)} bytes of output`)
     return {
       exitCode: outcome.signal === null ? outcome.exitCode : null,
       stdout: stdout?.text ?? '',

@@ -2,12 +2,13 @@
  * Work done on one device reaches another device's copy of the repository through a checkpoint, with real Git on both:
  * tracked changes, untracked files, and commits no remote has, in every copy the receiving device makes.
  */
+import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { brandString } from '@aeven/brand'
 import type { WorkspaceId } from '@aeven/workspace'
-import type { Git, GitRun } from '../src/git.ts'
+import { OutputLimitError, type Git, type GitRun } from '../src/git.ts'
 import { repositoryUnit } from '../src/nested.ts'
 import { travels } from '../src/work-state.ts'
 import { account, git, realGit, write } from './devices.ts'
@@ -57,6 +58,58 @@ describe('work from another device', () => {
     expect(readFileSync(join(there, 'src', 'nav.jsx'), 'utf8')).toBe('export const nav = 1\n')
     expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 2\n')
     expect(readFileSync(join(there, '.shots', 'menu.png'), 'utf8')).toBe('pixels')
+  })
+
+  it.each([['without skipped folders', []], ['with skipped folders', ['.npm']]] as const)(
+    'is looked for in an unchanged work tree with one listing of it %s, and keeps the checkpoint\'s id', async (_name, skip) => {
+      const { made, clone } = await setup()
+      const real = realGit()
+      const calls: string[] = []
+      const runner = Object.assign(Object.create(real) as Git, {
+        output: (args: readonly string[], run: GitRun) => {
+          calls.push(args[0] ?? '')
+          return real.output(args, run)
+        },
+        run: (args: readonly string[], run: GitRun) => {
+          calls.push(args[0] ?? '')
+          return real.run(args, run)
+        },
+      })
+      const desktop = made.device('counted', false, 4096, skip, runner)
+      const here = await clone(join(desktop.home, 'site'))
+      await desktop.state.checkpoint('owner', workspace, here)
+      const checkpoints = made.doc.getMap<{ id: string }>('checkpoints')
+      const first = checkpoints.get(`${workspace}/counted`)
+      // Devices of every version compare these ids.
+      expect(first?.id).toBe(createHash('sha256').update(`${(await git(here, 'rev-parse', 'HEAD')).trim()}\nmain\n`).digest('hex'))
+      calls.length = 0
+      expect(await desktop.state.checkpoint('owner', workspace, here)).toBe(true)
+      expect(calls).toEqual(skip.length === 0 ? ['status'] : ['status', 'ls-files'])
+      expect(checkpoints.get(`${workspace}/counted`)).toEqual(first)
+      write(join(here, '.npm', 'log'), 'log')
+      write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
+      await desktop.state.checkpoint('owner', workspace, here)
+      expect(checkpoints.get(`${workspace}/counted`)?.id).not.toBe(first?.id)
+    },
+  )
+
+  it('travels when the work tree has more changes than one listing holds', async () => {
+    const { made, cloud, clone } = await setup()
+    const real = realGit()
+    const runner = Object.assign(Object.create(real) as Git, {
+      output: (args: readonly string[], run: GitRun) => args.includes('--porcelain=v2')
+        ? Promise.reject(new OutputLimitError('git status printed more than 1 bytes of output'))
+        : real.output(args, run),
+    })
+    const desktop = made.device('full', false, 4096, [], runner)
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
+    write(join(here, 'new.txt'), 'new\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+    const there = await clone(join(cloud.home, 'copy'))
+    await cloud.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 2\n')
+    expect(readFileSync(join(there, 'new.txt'), 'utf8')).toBe('new\n')
   })
 
   it('leaves untracked files inside skipped folders on the device, wherever they lie, and carries the rest', async () => {

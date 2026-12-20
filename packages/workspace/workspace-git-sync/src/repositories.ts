@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync } from 'node:fs'
 import { mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
@@ -16,15 +16,15 @@ import type { DeviceId } from '@aeven/sync-vault'
 import type { SessionId } from '@aeven/session'
 import type {} from '@aeven/shell'
 import {
-  byRecentUse, fitsDisk, hintedDirectory, locationHint, MANAGED_PROJECTS_FOLDER, MANAGED_TRANSFER_FOLDER, onBatteryPower,
+  AccountPasses, byRecentUse, fitsDisk, hintedDirectory, locationHint, MANAGED_PROJECTS_FOLDER, MANAGED_TRANSFER_FOLDER, onBatteryPower,
   placeManagedProject, placeManagedWorkspace, placeWorkspace, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP, WorkspaceFileStatusReport,
 } from '@aeven/workspace'
 import type { SessionFilesHolder, Workspace, WorkspaceFileFailure, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
 import { CheckoutDiscovery, parentsOf } from './discovery.ts'
 import { EnvFileNames, readEnvFiles, restoreEnvFiles, type EnvFileOptions } from './env-files.ts'
 import { COPY_MISSING, GitUnavailableError, openTransfer, removeTransfer, type Git } from './git.ts'
-import { lacksIndex } from './metadata.ts'
-import { isNestedPath, isUnitOf, nestedRepositories, repositoryUnit, type RepositoryUnit } from './nested.ts'
+import { gitStamp, lacksIndex } from './metadata.ts'
+import { isNestedPath, isUnitOf, nestedRepositories, repositoryUnit, type CommitEntries, type RepositoryUnit } from './nested.ts'
 import { httpsRemote, publicRemote, remoteKey } from './remote.ts'
 import { untilFolder } from './wait.ts'
 import { checkpointMap, WorkState, type Checkpoint } from './work-state.ts'
@@ -207,6 +207,15 @@ interface Served {
   timer: NodeJS.Timeout
 }
 
+/** The sync scope a workspace's repository travels in, and its key there. */
+interface Place { scope: string; key: WorkspaceId; projectId?: string }
+
+/** A work tree's remote, branch, and size. */
+interface Description { remote?: string; branch?: string; bytes: number }
+
+/** The files of `.git` that change with a work tree's {@link Description}: a commit, a checkout, a fetch, a new remote. */
+const DESCRIBING: readonly string[] = ['HEAD', 'index', 'config', 'logs/HEAD', 'objects/pack']
+
 /** One pass's account, and the work trees it described. */
 interface Described {
   owner: string
@@ -216,9 +225,8 @@ interface Described {
 /** Keeps each account's repository workspaces present on every device that syncs the account. */
 export class WorkspaceRepositories {
   private readonly accounts = new Map<string, Promise<Account | undefined>>()
-  private readonly passes = new Map<string, Promise<void>>()
-  /** Each account's pass that is queued and has not started; it covers every request made until it starts. */
-  private readonly queued = new Map<string, Promise<void>>()
+  /** Each account's reconciliations, whose first one waits for {@link WorkspaceRepositories.started}. */
+  private readonly passes: AccountPasses
   private readonly serving = new Map<string, Promise<void>>()
   private readonly env = new Map<WorkspaceId, EnvFiles>()
   /** When a workspace's repository, or one inside it, may next be tried after a failed clone or copy. */
@@ -236,6 +244,14 @@ export class WorkspaceRepositories {
    * at: listing it reads every file's object, so a work tree whose HEAD and index did not change keeps its total.
    */
   private readonly trackedSizes = new Map<string, { owner: string; fingerprint: string; bytes: number }>()
+  /** Each described work tree's description, with the stamp of the `.git` files it was read at. */
+  private readonly descriptions = new Map<string, { owner: string; stamp: string; description: Description }>()
+  /** Each work tree's commit entries as its index listed them last. */
+  private readonly commitEntries: CommitEntries = new Map()
+  /** Workspaces a reader or a turn waits for, whose status a pass that does not know them yet leaves alone. */
+  private readonly asked = new Set<WorkspaceId>()
+  /** Each attached account once nothing of a previous run is left in its document and transfer folders. */
+  private readonly prepared = new Map<string, Promise<Account | undefined>>()
   /** Each work tree's applies of other devices' work, one at a time; the last one queued settles last. */
   private readonly applying = new Map<string, Promise<void>>()
   /** Each repository's arrivals here, one at a time: several accounts' passes bring one shared project's work tree. */
@@ -277,6 +293,10 @@ export class WorkspaceRepositories {
       this.releaseStart = resolve
       this.startTimer = setTimeout(resolve, options.startDelayMs)
     })
+    this.passes = new AccountPasses(async (owner) => {
+      if (this.disposed) return
+      await this.reconcileNow(owner).catch((error: unknown) => { this.warn(`reconciling repositories failed: ${String(error)}`) })
+    }, this.started)
     this.statuses = new WorkspaceFileStatusReport(ctx.workspaceRegistry)
     this.workState = new WorkState(ctx, git, {
       transferRoot: owner => this.transferRootOf(owner),
@@ -579,7 +599,7 @@ export class WorkspaceRepositories {
   private async units(
     workspace: WorkspaceId, path: string, found?: Promise<string[]>,
   ): Promise<Array<{ unit: RepositoryUnit; path: string }>> {
-    const nested = await (found ?? nestedRepositories(this.git, path))
+    const nested = await (found ?? nestedRepositories(this.git, path, this.commitEntries))
     return [
       { unit: repositoryUnit(workspace), path },
       ...nested.map(inner => ({ unit: repositoryUnit(workspace, inner), path: join(path, ...inner.split('/')) })),
@@ -609,11 +629,31 @@ export class WorkspaceRepositories {
 
   private async fetch(workspace: Workspace, signal: AbortSignal): Promise<void> {
     if (workspace.kind !== 'remote' || workspace.owner === undefined) return
-    const pass = this.reconcile(workspace.owner)
-    await Promise.race([pass, new Promise<void>((resolve) => {
+    await Promise.race([this.bring(workspace, workspace.owner), new Promise<void>((resolve) => {
       if (signal.aborted) resolve()
       else signal.addEventListener('abort', () => { resolve() }, { once: true })
     })])
+  }
+
+  /**
+   * Bring one workspace's repository here at once, ahead of the first pass and of the account's other workspaces. An
+   * account or a project that does not sync here yet, and a repository nobody described, wait for a pass.
+   */
+  private async bring(workspace: Workspace, owner: string): Promise<void> {
+    this.asked.add(workspace.id)
+    try {
+      const place = this.placeOf(workspace, owner)
+      const account = await this.prepared.get(owner)
+      const scoped = account === undefined || place?.projectId === undefined ? account : await this.project(place.scope)
+      if (place !== undefined && scoped !== undefined && !this.disposed && !this.syncsAsFolder(workspace, owner)
+        && await this.arrive(workspace, owner, place, scoped) !== 'undescribed') return
+    } catch (error) {
+      this.warn(`getting the repository of ${workspace.title} failed: ${String(error)}`)
+      return
+    } finally {
+      this.asked.delete(workspace.id)
+    }
+    await this.reconcile(owner)
   }
 
   /** The directory this device's transfer folders for an account or shared project live in. */
@@ -662,7 +702,7 @@ export class WorkspaceRepositories {
    * Undefined while this device does not sync the project a workspace is linked to for the account: what the members
    * share then travels nowhere, rather than in the account's own scope.
    */
-  private placeOf(workspace: Workspace, owner: string): { scope: string; key: WorkspaceId; projectId?: string } | undefined {
+  private placeOf(workspace: Workspace, owner: string): Place | undefined {
     const projectId = this.ctx.bail('workspace/shared-project', workspace.id)
     if (projectId === undefined) return { scope: owner, key: workspace.id }
     if (!this.ctx.sync.projectMembers(projectId).has(owner)) return undefined
@@ -750,14 +790,18 @@ export class WorkspaceRepositories {
    */
   async attach(owner: string): Promise<void> {
     if (this.accounts.has(owner)) return
-    const account = await this.account(owner)
-    if (account === undefined) return
-    const requests = requestMap(account)
-    for (const key of [...requests.keys()]) {
-      if (key.endsWith(`/${account.device}`)) requests.delete(key)
-    }
-    // Transfer folders live only while a copy travels; what a previous run left is never resumed.
-    if (this.options.managedRoot !== undefined) await removeTransfer(this.git, this.transferRootOf(owner))
+    const prepared = this.account(owner).then(async (account) => {
+      if (account === undefined) return undefined
+      const requests = requestMap(account)
+      for (const key of [...requests.keys()]) {
+        if (key.endsWith(`/${account.device}`)) requests.delete(key)
+      }
+      // Transfer folders live only while a copy travels; what a previous run left is never resumed.
+      if (this.options.managedRoot !== undefined) await removeTransfer(this.git, this.transferRootOf(owner))
+      return account
+    })
+    this.prepared.set(owner, prepared)
+    if (await prepared === undefined) return
     await this.reconcile(owner)
     await this.serve(owner)
   }
@@ -804,6 +848,7 @@ export class WorkspaceRepositories {
   async reset(owner: string): Promise<void> {
     const opening = this.accounts.get(owner)
     this.accounts.delete(owner)
+    this.prepared.delete(owner)
     const account = await opening
     this.close(owner, account)
     for (const [workspace, files] of this.env) {
@@ -819,7 +864,7 @@ export class WorkspaceRepositories {
     this.ending.abort()
     clearTimeout(this.startTimer)
     this.releaseStart()
-    await Promise.all([...this.passes.values(), ...this.serving.values()])
+    await Promise.all([this.passes.settled(), ...this.serving.values(), ...this.arrivals.values()])
     await this.workState.dispose()
     for (const key of [...this.served.keys()]) await this.stopServing(key)
     for (const owner of [...this.accounts.keys()]) await this.reset(owner)
@@ -888,19 +933,7 @@ export class WorkspaceRepositories {
   }
 
   private reconcile(owner: string): Promise<void> {
-    if (this.disposed) return Promise.resolve()
-    // A burst of workspace changes runs one pass after the current one, not one pass per change.
-    const waiting = this.queued.get(owner)
-    if (waiting !== undefined) return waiting
-    const pass = (this.passes.get(owner) ?? this.started).then(() => {
-      this.queued.delete(owner)
-      return this.disposed ? undefined : this.reconcileNow(owner)
-    }).catch((error: unknown) => {
-      this.warn(`reconciling repositories failed: ${String(error)}`)
-    })
-    this.queued.set(owner, pass)
-    this.passes.set(owner, pass)
-    return pass
+    return this.disposed ? Promise.resolve() : this.passes.run(owner)
   }
 
   /**
@@ -916,91 +949,17 @@ export class WorkspaceRepositories {
     const arriving = new Set<WorkspaceId>()
     const described: Described = { owner, paths: new Set<string>() }
     for (const workspace of workspaces) {
-      const place = this.placeOf(workspace, owner)
-      const projectId = place?.projectId
-      const repoAccount = place === undefined || projectId === undefined ? account : await this.project(place.scope)
-      if (place === undefined || repoAccount === undefined) {
-        // The project's scope does not sync here yet; its first status runs a pass again.
-        if (workspace.kind === 'folder') held.add(workspace.id)
-        continue
-      }
-      const { scope: repoScope, key: repoKey } = place
-      const repoMap = repositoryMap(repoAccount)
-      const repoHolders = holderMap(repoAccount)
-      if (this.syncsAsFolder(workspace, owner)) {
-        // Another device's description stays its own to withdraw; an older Æven there would only write it again.
-        if (repoHolders.has(`${repoKey}/${repoAccount.device}`)) repoHolders.delete(`${repoKey}/${repoAccount.device}`)
-        if (repoMap.get(repoKey)?.device === repoAccount.device) repoMap.delete(repoKey)
-        continue
-      }
-      if (workspace.kind === 'folder' && workspace.path !== undefined && isWorkTree(workspace.path)) {
-        held.add(workspace.id)
-        const path = workspace.path
-        // The repositories inside the work tree, listed once for the description and the checkpoints of this pass.
-        let inside: Promise<string[]> | undefined
-        const found = (): Promise<string[]> => inside ??= nestedRepositories(this.git, path)
-        const key = `${repoKey}/${repoAccount.device}`
-        if (repoHolders.get(key) !== true) repoHolders.set(key, true)
-        // One holder describes a repository: the hint and the size differ on every device, so holders that each wrote
-        // their own description would replace each other's on every pass without end.
-        const published = repoMap.get(repoKey)
-        if (published === undefined || published.device === repoAccount.device || repoHolders.get(`${repoKey}/${published.device}`) !== true) {
-          const next: SyncedRepository = { ...await this.describe(path, await found(), described), device: repoAccount.device }
-          if (JSON.stringify(published) !== JSON.stringify(next)) repoMap.set(repoKey, next)
-        }
-        // Paused file sync publishes no file content, environment files included.
-        if (this.ctx.workspaceRegistry.filesPaused(owner)) continue
-        // A managed Host reads no file of a work tree itself; its copies take environment files and publish none.
-        if (projectId === undefined) {
-          if (this.options.managedRoot === undefined) await this.publishEnv(owner, workspace.id, path)
-          else if (!this.env.has(workspace.id)) {
-            // Files published while this Host was off; the document then reports later ones.
-            await this.restoreEnv(owner, workspace.id, path).catch((error: unknown) => {
-              this.warn(`restoring environment files failed: ${String(error)}`)
-            })
-          }
-        }
-        await this.oneArrivalAtATime(repoKey, () => this.arriveNested(workspace, path, repoMap.get(repoKey)?.nested ?? []))
-        // The pass also catches work done outside a turn; an unchanged work tree writes nothing.
-        const units = await this.units(repoKey, path, found())
-        const written = units.map(unit => this.workState.checkpoint(repoScope, unit.unit, unit.path))
-        void Promise.all(written).then(async () => {
-          // A turn this device was switched off in left its work in the checkpoint just written.
-          for (const [session, turn] of [...turnMap(repoAccount).entries()]) {
-            if (turn.repository !== repoKey || turn.device !== repoAccount.device) continue
-            if (!this.isTurning(brandString<SessionId>(session))) turnMap(repoAccount).delete(session)
-          }
-          await this.bringIn(workspace, path, owner, this.ending.signal, units)
-        }).catch((error: unknown) => { this.warn(String(error)) })
-      } else if (workspace.kind === 'remote') {
-        await this.oneArrivalAtATime(repoKey, async () => {
-          // Another account's pass may have brought the project's one copy on this Host.
-          if (projectId !== undefined && this.options.managedRoot !== undefined) {
-            const sharedDir = await placeManagedProject(this.options.managedRoot, projectId)
-            if (existsSync(join(sharedDir, STAGED.arrived))) await this.moveIn(sharedDir)
-            if (isWorkTree(sharedDir)) {
-              await this.ctx.workspaceRegistry.bind(workspace.id, await realpath(sharedDir))
-              this.statuses.set(workspace.id, undefined)
-              return
-            }
-          }
-          const entry = repoMap.get(repoKey)
-          if (entry === undefined) return
-          arriving.add(workspace.id)
-          if (this.ctx.workspaceRegistry.filesPaused(owner)) {
-            this.statuses.set(workspace.id, { state: 'stopped' })
-            return
-          }
-          if (Date.now() >= (this.retryAt.get(workspace.id) ?? 0)) {
-            await this.materialize(repoAccount, repoScope, repoKey, workspace, entry, projectId)
-          }
-        })
+      // One repository that Git cannot read keeps none of the others from their turn.
+      try {
+        await this.reconcileOne(workspace, account, described, held, arriving)
+      } catch (error) {
+        this.warn(`reconciling the repository of ${workspace.title} failed: ${String(error)}`)
       }
     }
     // Another account's workspaces keep their statuses; a deleted or bound workspace's status goes.
     this.statuses.retain((id) => {
       const other = this.ctx.workspaceRegistry.get(id)
-      return other !== undefined && (other.owner !== owner || arriving.has(id) || this.preparing.has(id))
+      return other !== undefined && (other.owner !== owner || arriving.has(id) || this.preparing.has(id) || this.asked.has(id))
     })
     for (const key of [...holders.keys()]) {
       const [workspace, device] = key.split('/')
@@ -1016,11 +975,126 @@ export class WorkspaceRepositories {
     for (const [path, size] of this.trackedSizes) {
       if (size.owner === owner && !described.paths.has(path)) this.trackedSizes.delete(path)
     }
+    for (const [path, known] of this.descriptions) {
+      if (known.owner === owner && !described.paths.has(path)) this.descriptions.delete(path)
+    }
+    const bound = this.ctx.workspaceRegistry.list().flatMap(workspace => workspace.path === undefined ? [] : [workspace.path])
+    for (const path of this.commitEntries.keys()) {
+      if (!bound.some(top => path === top || path.startsWith(join(top, sep)))) this.commitEntries.delete(path)
+    }
     for (const [workspace, files] of this.env) {
       if (files.owner !== owner || held.has(workspace)) continue
       files.document.close()
       this.env.delete(workspace)
     }
+  }
+
+  /**
+   * One workspace's part of a pass.
+   * @param account - the account's documents.
+   * @param described - the pass's account, and the work trees it described.
+   * @param held - receives the workspace when its repository is here.
+   * @param arriving - receives the workspace when its repository is still to come.
+   */
+  private async reconcileOne(
+    workspace: Workspace, account: Account, described: Described, held: Set<WorkspaceId>, arriving: Set<WorkspaceId>,
+  ): Promise<void> {
+    const { owner } = described
+    const place = this.placeOf(workspace, owner)
+    const projectId = place?.projectId
+    const repoAccount = place === undefined || projectId === undefined ? account : await this.project(place.scope)
+    if (place === undefined || repoAccount === undefined) {
+      // The project's scope does not sync here yet; its first status runs a pass again.
+      if (workspace.kind === 'folder') held.add(workspace.id)
+      return
+    }
+    const { scope: repoScope, key: repoKey } = place
+    const repoMap = repositoryMap(repoAccount)
+    const repoHolders = holderMap(repoAccount)
+    if (this.syncsAsFolder(workspace, owner)) {
+      // Another device's description stays its own to withdraw; an older Æven there would only write it again.
+      if (repoHolders.has(`${repoKey}/${repoAccount.device}`)) repoHolders.delete(`${repoKey}/${repoAccount.device}`)
+      if (repoMap.get(repoKey)?.device === repoAccount.device) repoMap.delete(repoKey)
+      return
+    }
+    if (workspace.kind === 'folder' && workspace.path !== undefined && isWorkTree(workspace.path)) {
+      held.add(workspace.id)
+      const path = workspace.path
+      // The repositories inside the work tree, listed once for the description and the checkpoints of this pass.
+      let inside: Promise<string[]> | undefined
+      const found = (): Promise<string[]> => inside ??= nestedRepositories(this.git, path, this.commitEntries)
+      const key = `${repoKey}/${repoAccount.device}`
+      if (repoHolders.get(key) !== true) repoHolders.set(key, true)
+      // One holder describes a repository: the hint and the size differ on every device, so holders that each wrote
+      // their own description would replace each other's on every pass without end.
+      const published = repoMap.get(repoKey)
+      if (published === undefined || published.device === repoAccount.device || repoHolders.get(`${repoKey}/${published.device}`) !== true) {
+        const next: SyncedRepository = { ...await this.describe(path, await found(), described), device: repoAccount.device }
+        if (JSON.stringify(published) !== JSON.stringify(next)) repoMap.set(repoKey, next)
+      }
+      // Paused file sync publishes no file content, environment files included.
+      if (this.ctx.workspaceRegistry.filesPaused(owner)) return
+      // A managed Host reads no file of a work tree itself; its copies take environment files and publish none.
+      if (projectId === undefined) {
+        if (this.options.managedRoot === undefined) await this.publishEnv(owner, workspace.id, path)
+        else if (!this.env.has(workspace.id)) {
+          // Files published while this Host was off; the document then reports later ones.
+          await this.restoreEnv(owner, workspace.id, path).catch((error: unknown) => {
+            this.warn(`restoring environment files failed: ${String(error)}`)
+          })
+        }
+      }
+      await this.oneArrivalAtATime(repoKey, () => this.arriveNested(workspace, path, repoMap.get(repoKey)?.nested ?? []))
+      // The pass also catches work done outside a turn; an unchanged work tree writes nothing.
+      const units = await this.units(repoKey, path, found())
+      const written = units.map(unit => this.workState.checkpoint(repoScope, unit.unit, unit.path))
+      void Promise.all(written).then(async () => {
+        // A turn this device was switched off in left its work in the checkpoint just written.
+        for (const [session, turn] of [...turnMap(repoAccount).entries()]) {
+          if (turn.repository !== repoKey || turn.device !== repoAccount.device) continue
+          if (!this.isTurning(brandString<SessionId>(session))) turnMap(repoAccount).delete(session)
+        }
+        await this.bringIn(workspace, path, owner, this.ending.signal, units)
+      }).catch((error: unknown) => { this.warn(String(error)) })
+    } else if (workspace.kind === 'remote') {
+      // Also one whose clone fails, which keeps its status.
+      if (repoMap.has(repoKey)) arriving.add(workspace.id)
+      if (await this.arrive(workspace, owner, place, repoAccount) === 'arriving') arriving.add(workspace.id)
+    }
+  }
+
+  /**
+   * Get one workspace's repository, after the arrivals already queued for it: another account's pass may have brought a
+   * shared project's one copy on this Host, and somebody who waits for the workspace may have asked ahead of a pass.
+   * @returns `undescribed` when no device described it yet, `arriving` when it is still to come, or `here`.
+   */
+  private async arrive(
+    workspace: Workspace, owner: string, place: Place, account: Account,
+  ): Promise<'undescribed' | 'arriving' | 'here'> {
+    const registry = this.ctx.workspaceRegistry
+    let state: 'undescribed' | 'arriving' | 'here' = 'here'
+    await this.oneArrivalAtATime(place.key, async () => {
+      if (this.disposed || registry.get(workspace.id)?.kind !== 'remote') return
+      if (place.projectId !== undefined && this.options.managedRoot !== undefined) {
+        const sharedDir = await placeManagedProject(this.options.managedRoot, place.projectId)
+        if (existsSync(join(sharedDir, STAGED.arrived))) await this.moveIn(sharedDir)
+        if (isWorkTree(sharedDir)) {
+          await registry.bind(workspace.id, await realpath(sharedDir))
+          this.statuses.set(workspace.id, undefined)
+          return
+        }
+      }
+      const entry = repositoryMap(account).get(place.key)
+      state = entry === undefined ? 'undescribed' : 'arriving'
+      if (entry === undefined) return
+      if (registry.filesPaused(owner)) {
+        this.statuses.set(workspace.id, { state: 'stopped' })
+        return
+      }
+      if (Date.now() < (this.retryAt.get(workspace.id) ?? 0)) return
+      await this.materialize(account, place.scope, place.key, workspace, entry, place.projectId)
+    })
+    return state
   }
 
   /**
@@ -1043,9 +1117,19 @@ export class WorkspaceRepositories {
     }
   }
 
-  /** One work tree's remote, branch, and size. */
-  private async describeOne(path: string, described: Described): Promise<{ remote?: string; branch?: string; bytes: number }> {
+  /** One work tree's remote, branch, and size, read again only once a file of `.git` they follow from changed. */
+  private async describeOne(path: string, described: Described): Promise<Description> {
     described.paths.add(path)
+    const stamp = await gitStamp(path, DESCRIBING)
+    const known = this.descriptions.get(path)
+    if (stamp !== undefined && known?.stamp === stamp) return known.description
+    const description = await this.read(path, described.owner)
+    if (stamp !== undefined) this.descriptions.set(path, { owner: described.owner, stamp, description })
+    return description
+  }
+
+  /** Read one work tree's remote, branch, and size. */
+  private async read(path: string, owner: string): Promise<Description> {
     const names = (await this.git.output(['remote'], { cwd: path })).split('\n').filter(name => name !== '')
     const name = names.includes('origin') ? 'origin' : names[0]
     // The configured URL, not `git remote get-url`: that one applies `url.<base>.insteadOf`, which on a Host that
@@ -1056,7 +1140,7 @@ export class WorkspaceRepositories {
     return {
       ...remote === undefined ? {} : { remote },
       ...branch === '' ? {} : { branch },
-      bytes: await this.size(path, described.owner),
+      bytes: await this.size(path, owner),
     }
   }
 

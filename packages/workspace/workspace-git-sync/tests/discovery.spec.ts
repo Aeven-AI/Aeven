@@ -10,6 +10,7 @@ import { CheckoutDiscovery } from '../src/discovery.ts'
 import { remoteKey } from '../src/remote.ts'
 
 const slow = vi.hoisted(() => ({ root: '' }))
+const reading = vi.hoisted(() => ({ now: 0, most: 0 }))
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
@@ -17,6 +18,14 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     readdir: async (...args: Parameters<typeof actual.readdir>) => {
       if (String(args[0]) === slow.root) await new Promise((resolve) => { setTimeout(resolve, 200) })
       return actual.readdir(...args)
+    },
+    readFile: async (...args: Parameters<typeof actual.readFile>) => {
+      reading.most = Math.max(reading.most, ++reading.now)
+      try {
+        return await actual.readFile(...args)
+      } finally {
+        reading.now--
+      }
     },
   }
 })
@@ -33,7 +42,7 @@ it('finds the checkout its hint names before the discovery roots are listed', as
   writeFileSync(join(hinted, '.git', 'index'), 'DIRC')
   slow.root = join(root, 'Code')
   mkdirSync(slow.root)
-  const discovery = new CheckoutDiscovery({ roots: [slow.root], depth: 2, timeoutMs: 50, cacheMs: 0 })
+  const discovery = new CheckoutDiscovery({ roots: [slow.root], depth: 2, timeoutMs: 50, cacheMs: 0, concurrency: 4 })
   const key = remoteKey('https://git.example/org/site.git') ?? ''
   expect(await discovery.find(key, [hinted], [], new Set())).toBe(hinted)
 })
@@ -47,6 +56,21 @@ it('passes over a clone that was killed before its files were checked out', asyn
     writeFileSync(join(place, '.git', 'config'), '[remote "origin"]\n\turl = https://git.example/org/site.git\n')
   }
   writeFileSync(join(root, 'whole', '.git', 'index'), 'DIRC')
-  const discovery = new CheckoutDiscovery({ roots: [], depth: 1, timeoutMs: 5_000, cacheMs: 0 })
+  const discovery = new CheckoutDiscovery({ roots: [], depth: 1, timeoutMs: 5_000, cacheMs: 0, concurrency: 4 })
   expect(await discovery.find(remoteKey('https://git.example/org/site.git') ?? '', places, [], new Set())).toBe(join(root, 'whole'))
+})
+
+it('reads several candidates at once, and returns the first of two that match', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'avn-git-discovery-'))
+  roots.push(root)
+  const names = Array.from({ length: 10 }, (_, index) => `p${String(index)}`)
+  for (const [index, name] of names.entries()) {
+    mkdirSync(join(root, name, '.git'), { recursive: true })
+    writeFileSync(join(root, name, '.git', 'config'), `[remote "origin"]\n\turl = https://git.example/org/${index < 6 ? name : 'site'}.git\n`)
+    writeFileSync(join(root, name, '.git', 'index'), 'DIRC')
+  }
+  reading.most = 0
+  const discovery = new CheckoutDiscovery({ roots: [root], depth: 1, timeoutMs: 5_000, cacheMs: 0, concurrency: 4 })
+  expect(await discovery.find(remoteKey('https://git.example/org/site.git') ?? '', [], [], new Set())).toBe(join(root, 'p6'))
+  expect(reading.most).toBe(4)
 })
