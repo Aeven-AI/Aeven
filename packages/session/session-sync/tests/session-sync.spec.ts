@@ -35,6 +35,19 @@ function mirror(device: MemorySyncDevice, persistence: MemoryPersistence, warn =
   return { mirror: created, warn }
 }
 
+/** A device on which reading one conversation's stream takes until `release` is called. */
+function slowToOpen(network: MemorySyncNetwork, id: string): { device: ReturnType<MemorySyncDevice['asSync']>; release: () => void } {
+  const device = network.device().asSync()
+  const read = device.readStream.bind(device)
+  let release!: () => void
+  const released = new Promise<void>((resolve) => { release = resolve })
+  vi.spyOn(device, 'readStream').mockImplementation(async (...args) => {
+    if (args[1] === `sessions/${id}`) await released
+    return read(...args)
+  })
+  return { device, release }
+}
+
 const count = (persistence: MemoryPersistence, id: string): number => persistence.logs.get(id)?.events.length ?? 0
 
 describe('session mirror', () => {
@@ -181,6 +194,70 @@ describe('session mirror', () => {
     await b.fetch('archived-history' as never)
     expect(count(homeB, 'archived-history')).toBe(4)
     expect(homeB.logs.get('archived-history')!.events).toEqual(homeA.logs.get('archived-history')!.events)
+  })
+
+  it('opens a conversation whose background import waits for another one being opened', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('opened-first', Date.now() - 90 * DAY, 2)
+    const a = mirror(network.device(), homeA).mirror
+    const { device, release } = slowToOpen(network, 'opened-first')
+    const homeB = new MemoryPersistence()
+    const b = new SessionMirror(OWNER, device, homeB as never, tuning, vi.fn())
+    mirrors.push(b)
+    await a.start()
+    await a.publish()
+    await b.start()
+    await vi.waitFor(() => { expect(b.catalog().map(entry => entry.header.id)).toContain('opened-first') })
+    const first = b.fetch('opened-first' as never)
+    try {
+      const read = vi.spyOn(homeB, 'snapshot')
+      homeA.start('opened-second', Date.now(), 3)
+      await a.publish()
+      // Its background import has begun, and waits for the conversation being opened.
+      await vi.waitFor(() => { expect(read.mock.calls.map(([id]) => id)).toContain('opened-second') })
+      await new Promise((resolve) => { setTimeout(resolve, 50) })
+      expect(count(homeB, 'opened-second')).toBe(0)
+      const opened = b.fetch('opened-second' as never).then(() => 'opened')
+      expect(await Promise.race([opened, new Promise((resolve) => { setTimeout(() => { resolve('waits') }, 2_000) })])).toBe('opened')
+      expect(count(homeB, 'opened-second')).toBe(3)
+    } finally {
+      release()
+    }
+    await first
+    expect(count(homeB, 'opened-first')).toBe(2)
+  })
+
+  it('takes and ends a turn while another conversation is being opened', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('opening', Date.now() - 90 * DAY, 2)
+    const a = mirror(network.device(), homeA).mirror
+    const { device, release } = slowToOpen(network, 'opening')
+    const homeB = new MemoryPersistence()
+    homeB.start('answering', Date.now(), 3)
+    const b = new SessionMirror(OWNER, device, homeB as never, tuning, vi.fn())
+    mirrors.push(b)
+    await a.start()
+    await a.publish()
+    await b.start()
+    await b.publish()
+    await vi.waitFor(() => { expect(b.catalog().map(entry => entry.header.id)).toContain('opening') })
+    const opening = b.fetch('opening' as never)
+    try {
+      const turn = async (): Promise<string> => {
+        expect(await b.claim('answering' as never)).toEqual({ claimed: true })
+        await b.holdRunner('answering' as never, true)
+        homeB.add('answering', 2)
+        await b.holdRunner('answering' as never, false)
+        return 'ended'
+      }
+      expect(await Promise.race([turn(), new Promise((resolve) => { setTimeout(() => { resolve('waits') }, 2_000) })])).toBe('ended')
+    } finally {
+      release()
+    }
+    await opening
+    expect(count(homeB, 'opening')).toBe(2)
   })
 
   it('takes the next turn at once while the finished turn\'s account publication is still running', async () => {

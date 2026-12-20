@@ -1190,7 +1190,7 @@ export class SessionMirror {
       try {
         if (entry !== undefined && holder !== undefined) {
           current = true
-          await this.fold(sessionId, entry).catch((error: unknown) => {
+          await this.awaiting(sessionId, () => this.fold(sessionId, entry)).catch((error: unknown) => {
             current = false
             this.warn(`session sync: reading ${sessionId} before a turn failed; continuing on the local log: ${String(error)}`)
           })
@@ -1332,7 +1332,7 @@ export class SessionMirror {
         this.returnProjectChat(sessionId)
         // The fold confirms the turn landed, or rewrites it and asks its prompts again.
         if (entry !== undefined && this.sync.status(this.owner).state === 'online') {
-          await this.fold(sessionId, entry).catch((error: unknown) => {
+          await this.awaiting(sessionId, () => this.fold(sessionId, entry)).catch((error: unknown) => {
             this.warn(`session sync: confirming a finished turn failed: ${String(error)}`)
           })
         }
@@ -1472,10 +1472,10 @@ export class SessionMirror {
   private readonly publications = new Map<string, Promise<void>>()
   /** Stops observing late workspace filing. */
   private offLateFiling: (() => void) | undefined
-  /** Conversations a caller is waiting to open. */
-  private readonly opening = new Set<string>()
-  /** Background imports waiting for {@link opening} to empty. */
-  private readonly openingDone: (() => void)[] = []
+  /** How many callers wait for a conversation's history: one opening it, taking its next turn, or ending one. */
+  private readonly awaited = new Map<string, number>()
+  /** Background imports waiting for {@link awaited} to change. */
+  private readonly awaitedChanged: (() => void)[] = []
   /** Sessions whose committed events wait for their live publication. */
   private readonly live = new Map<string, ReturnType<typeof setTimeout>>()
   /** Another device's live state of a session, re-read once that device's confirmation of it lapses. */
@@ -2279,31 +2279,50 @@ export class SessionMirror {
     const opened = entry
     const stored = local.has(sessionId) || this.created.has(sessionId)
     if (stored && (this.unreachable(sessionId, opened) || await this.knownHead(sessionId, local, revisions) >= opened.next)) return
-    const importing = this.fold(sessionId, opened).then(async () => {
+    const importing = async (): Promise<void> => {
+      await this.fold(sessionId, opened)
       await this.file(sessionId, opened)
-    })
+    }
     if (stored && !current) {
-      importing.catch((error: unknown) => { this.warn(`session sync: importing an opened session failed: ${String(error)}`) })
+      importing().catch((error: unknown) => { this.warn(`session sync: importing an opened session failed: ${String(error)}`) })
       return
     }
-    // Background import of other conversations waits while this one downloads.
-    this.opening.add(sessionId)
-    try {
-      await importing
-    } finally {
-      this.opening.delete(sessionId)
-      if (this.opening.size === 0) for (const resume of this.openingDone.splice(0)) resume()
-    }
+    await this.awaiting(sessionId, importing)
     signal?.throwIfAborted()
   }
 
   /**
-   * Wait while conversations other than `id` are being opened, so the one on screen gets the connection first.
+   * Read a conversation's history for a caller that waits for it. Background import of other conversations waits
+   * meanwhile. An import of this one that waits for others goes on at once, since the caller's read queues behind it.
+   * @param id - the conversation.
+   * @param work - the read.
+   * @returns when the read ends.
+   */
+  private async awaiting(id: string, work: () => Promise<void>): Promise<void> {
+    this.awaited.set(id, (this.awaited.get(id) ?? 0) + 1)
+    this.resumeImports()
+    try {
+      await work()
+    } finally {
+      const others = (this.awaited.get(id) ?? 1) - 1
+      if (others > 0) this.awaited.set(id, others)
+      else this.awaited.delete(id)
+      this.resumeImports()
+    }
+  }
+
+  /** Let every waiting background import check again whether it may go on. */
+  private resumeImports(): void {
+    for (const resume of this.awaitedChanged.splice(0)) resume()
+  }
+
+  /**
+   * Wait while callers wait for conversations other than `id`, so those get the connection first.
    * @param id - the conversation about to import.
    */
-  private async yieldToOpening(id: string): Promise<void> {
-    while (this.opening.size > 0 && !this.opening.has(id) && !this.isClosed()) {
-      await new Promise<void>((resolve) => { this.openingDone.push(resolve) })
+  private async yieldToAwaited(id: string): Promise<void> {
+    while (this.awaited.size > 0 && !this.awaited.has(id) && !this.isClosed()) {
+      await new Promise<void>((resolve) => { this.awaitedChanged.push(resolve) })
     }
   }
 
@@ -4116,7 +4135,7 @@ export class SessionMirror {
           return accepted
         }
         reading: for (;;) {
-          await this.yieldToOpening(id)
+          await this.yieldToAwaited(id)
           const { batches, more } = await this.sync.readStream(this.owner, streamName(id), fold.cursor)
           if (this.isClosed()) return
           for (const { seq, payload } of batches) {
@@ -4816,7 +4835,7 @@ export class SessionMirror {
   async dispose(): Promise<void> {
     this.closed = true
     this.offLateFiling?.()
-    for (const resume of this.openingDone.splice(0)) resume()
+    this.resumeImports()
     for (const timer of [this.timer, this.inputTimer, this.liveTimer]) if (timer !== undefined) clearInterval(timer)
     for (const timer of [this.markTimer, this.fullRetryTimer, this.settleTimer]) if (timer !== undefined) clearTimeout(timer)
     this.marked.clear()
