@@ -23,6 +23,12 @@ export const CACHED_ROUTES: readonly string[] = [
 /** The address the index of kept copies is stored under, inside the cache it describes. */
 export const INDEX_KEY = '/__aeven-file-cache-index'
 
+/**
+ * Response header in which the Host repeats a file's `ETag`, as `@aeven/api-workspace-files` sends it: Cloudflare
+ * removes the `ETag` of every HTML file on its way here.
+ */
+const ENTITY_TAG_HEADER = 'x-aeven-entity-tag'
+
 /** The part of the Cache API the file cache uses. */
 export interface CacheLike {
   match(key: string): Promise<Response | undefined>
@@ -123,7 +129,7 @@ export class FileCache {
       await this.touch(key)
       return await ranged(kept, range)
     }
-    const etag = kept.headers.get('etag')
+    const etag = kept.headers.get(ENTITY_TAG_HEADER) ?? kept.headers.get('etag')
     let fresh: Response
     try {
       fresh = await this.options.fetch(new Request(key, { headers: etag === null ? {} : { 'If-None-Match': etag }, credentials: 'same-origin' }))

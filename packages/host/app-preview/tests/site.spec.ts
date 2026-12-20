@@ -27,7 +27,7 @@ import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type AppP
 import { SiteNames, type SiteRecord } from '../src/names.ts'
 import { MemorySyncNetwork } from '../../../sync/sync/tests/memory.ts'
 import { PageCopies } from '../src/page-copies.ts'
-import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, entryDocument } from '../src/pages.ts'
+import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER, entryDocument } from '../src/pages.ts'
 
 const dirs: string[] = []
 const servers: Server[] = []
@@ -1170,6 +1170,20 @@ describe('served builds', () => {
     const routed = await call(port, hostname, '/assets/gone-D8qoXu0F.js', { headers: page })
     expect(routed.body).toContain('<body>built page</body>')
     expect(routed.cache).toBe('private, no-cache')
+  })
+
+  it('states a page\'s version beside its ETag, and answers 304 for it, also in the weak form a proxy gives it', async () => {
+    const { port, hostname, credential } = await enter(PROJECT)
+    const page = { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'document' }
+    const root = await call(port, hostname, '/', { headers: page })
+    const tag = root.headers[PAGE_TAG_HEADER] as string
+    expect(tag).toBe(root.headers.etag)
+    for (const held of [tag, `W/${tag}`]) {
+      const unchanged = await call(port, hostname, '/', { headers: { ...page, 'if-none-match': held } })
+      expect(unchanged.status).toBe(304)
+      expect(unchanged.body).toBe('')
+    }
+    expect((await call(port, hostname, '/', { headers: { ...page, 'if-none-match': '"other"' } })).status).toBe(200)
   })
 
   it('names the page script by its version, which the browser keeps', async () => {

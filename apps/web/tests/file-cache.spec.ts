@@ -106,6 +106,16 @@ describe('kept copies', () => {
     expect(await text(await files.respond(new Request(url)))).toBe('body 2')
   })
 
+  it('checks an HTML copy, whose ETag a proxy removed, with the tag the Host repeats beside it', async () => {
+    const { files, fetch } = mount(request => request.headers.get('if-none-match') === '"v1"'
+      ? new Response(null, { status: 304 })
+      : new Response('<h1>Game</h1>', { headers: { 'Cache-Control': 'private, no-cache', 'X-Aeven-Entity-Tag': '"v1"' } }))
+    const url = `${ORIGIN}/api/workspace-file?sessionId=s1&path=%2Fgame.html`
+    expect(await text(await files.respond(new Request(url)))).toBe('<h1>Game</h1>')
+    expect(await text(await files.respond(new Request(url)))).toBe('<h1>Game</h1>')
+    expect(fetch.mock.calls[1]?.[0].headers.get('if-none-match')).toBe('"v1"')
+  })
+
   it('serves the copy while the Host cannot be reached, and drops it when the Host says the file is gone', async () => {
     let mode: 'up' | 'down' | 'gone' = 'up'
     const { files, keys } = mount(() => {
