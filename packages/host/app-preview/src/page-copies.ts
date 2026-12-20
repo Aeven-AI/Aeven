@@ -518,7 +518,8 @@ export class PageCopies {
       this.lists.delete(path)
       return undefined
     }
-    const stamp = `${String(entry.mtimeMs)}:${String(entry.size)}`
+    // Every write replaces the file, so two writes within the clock's step still differ in their inode.
+    const stamp = `${String(entry.ino)}:${String(entry.mtimeMs)}:${String(entry.size)}`
     const known = this.lists.get(path)
     if (known?.stamp === stamp) return known.listed
     const listed = listedIn(await readFile(path, 'utf8').catch(() => ''))

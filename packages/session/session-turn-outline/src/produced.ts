@@ -33,7 +33,7 @@ export interface ProducedPath {
   /** Whether a command declared the file as an output, rather than a file tool writing it. */
   readonly declared?: true | undefined
   /**
-   * Whether the path was read from a shell command's own redirections, as a command that records no files wrote it:
+   * Whether the path was read from a shell command's own text, as a command that records no files wrote it:
    * a guess from the command text, which only an app's changed files list.
    */
   readonly shell?: true | undefined
@@ -87,13 +87,52 @@ const HEREDOC = /<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][\w-]*))/g
 const CD = /(?:^|&&|\|\||;|\(|\bthen\b|\bdo\b)\s*cd\s+(?:'([^']+)'|"([^"]+)"|([^\s;&|)]+))/g
 /** A file a command writes: an output redirection or `tee`, not a descriptor duplication such as `2>&1`. */
 const WRITE = /(?:(?<![\d&<>=])>>?(?!&)|\btee\s+(?:-a\s+)?)\s*(?:'([^']+)'|"([^"]+)"|([^\s;&|()<>]+))/dg
+/** A command that writes the file its last word names: a copy, a move, or an edit in place. */
+const LAST_WORD_WRITE = new RegExp([
+  String.raw`(?:^|&&|\|\||;|\(|\bthen\b|\bdo\b)\s*(?:cp|mv|sed\s+(?:-\w+\s+)*-i\S*)\s+[^;&|()<>]*?`,
+  String.raw`(?:'([^']+)'|"([^"]+)"|([^\s;&|()<>'"]+))\s*(?=$|[;&|()<>]|\d>)`,
+].join(''), 'dg')
+/** A path with a hidden part or one in `node_modules`, such as `.env` or `.cache/shot.png`, which no reader opens. */
+const HIDDEN = /(?:^|\/)(?:\.[^./]|node_modules\/)/
+/** A line that runs its here-document as a Python or Node script. */
+const SCRIPT = /\b(?:python[\d.]*|node)\b[^;&|]*<</
+/**
+ * The places a script's text names a file and writes it: a `Path` kept in a variable, a write through such a variable,
+ * a write on a `Path` itself, `open` for writing, and Node's `writeFile`.
+ */
+const SCRIPT_WRITE = new RegExp([
+  String.raw`\b(\w+)\s*=\s*(?:pathlib\.)?Path\(\s*(['"])([^'"\n]+)\2\s*\)(?!\s*[./])`,
+  String.raw`\b(\w+)\.write_(?:text|bytes)\(`,
+  String.raw`\bPath\(\s*(['"])([^'"\n]+)\5\s*\)\.write_(?:text|bytes)\(`,
+  String.raw`\bopen\(\s*(['"])([^'"\n]+)\7\s*,\s*['"][wax]`,
+  String.raw`\bwriteFile(?:Sync)?\(\s*(['"\x60])([^'"\x60$\n]+)\9`,
+].join('|'), 'g')
 /** A quoted string, whose `>` and `cd` are text, not shell syntax. */
 const QUOTED = /'[^']*'|"(?:[^"\\]|\\.)*"/g
 
 /**
- * The files a shell command's text writes through redirections and `tee`, each resolved against the folder the
- * command is in at that point: its `workdir`, then each `cd` it makes. Here-document bodies are skipped, and device
- * and temporary paths are left out.
+ * The files a script's text writes by name.
+ * @param script - the script, as a command's here-document carries it.
+ * @returns the paths as the script spells them, in order.
+ */
+function scriptWrites(script: string): string[] {
+  const paths = new Map<string, string>()
+  const written: string[] = []
+  for (const match of script.matchAll(SCRIPT_WRITE)) {
+    if (match[1] !== undefined && match[3] !== undefined) {
+      paths.set(match[1], match[3])
+      continue
+    }
+    const path = match[4] === undefined ? match[6] ?? match[8] ?? match[10] : paths.get(match[4])
+    if (path !== undefined && !HIDDEN.test(path)) written.push(path)
+  }
+  return written
+}
+
+/**
+ * The files a shell command's text writes through redirections, `tee`, copies, moves, edits in place, and the Python
+ * and Node scripts it carries, each resolved against the folder the command is in at that point: its `workdir`, then
+ * each `cd` it makes. Other here-document bodies are skipped, and device and temporary paths are left out.
  * @param command - the command text.
  * @param workdir - the folder the command starts in, when the call named one.
  * @returns the written paths, relative to the starting folder unless absolute, in order and once each.
@@ -111,10 +150,22 @@ export function shellWrites(command: string, workdir?: string): string[] {
   }
   let folder = workdir ?? ''
   const written: string[] = []
+  const write = (target: string): void => {
+    const path = join(folder, target)
+    if (/^\/(?:dev|tmp|private\/tmp|var\/folders)\//.test(path) || written.includes(path)) return
+    written.push(path)
+  }
   const ends: string[] = []
+  let script: string[] | undefined
   for (const line of command.split('\n')) {
     if (ends.length > 0) {
-      if (line.replace(/^\t+/, '') === ends[0]) ends.shift()
+      if (line.replace(/^\t+/, '') !== ends[0]) {
+        script?.push(line)
+        continue
+      }
+      ends.shift()
+      for (const path of scriptWrites(script?.join('\n') ?? '')) write(path)
+      script = undefined
       continue
     }
     // Quoted text is blanked for matching and read back by position, so only a quoted target keeps its text.
@@ -135,18 +186,21 @@ export function shellWrites(command: string, workdir?: string): string[] {
       const target = original(match)
       if (target !== undefined && !target.includes('$')) events.push({ at: match.index, write: target })
     }
+    for (const match of masked.matchAll(LAST_WORD_WRITE)) {
+      const target = original(match)
+      // A copy into a folder names no file, as a path without an extension does.
+      const named = target !== undefined && !/[$*`]/.test(target) && /[^/]\.\w+$/.test(target) && !HIDDEN.test(target)
+      if (named) events.push({ at: match.index, write: target })
+    }
     for (const event of events.sort((a, b) => a.at - b.at)) {
       if (event.cd !== undefined) folder = join(folder, event.cd)
-      else if (event.write !== undefined) {
-        const path = join(folder, event.write)
-        if (/^\/(?:dev|tmp|private\/tmp|var\/folders)\//.test(path) || written.includes(path)) continue
-        written.push(path)
-      }
+      else if (event.write !== undefined) write(event.write)
     }
     for (const match of line.matchAll(HEREDOC)) {
       const end = match[1] ?? match[2] ?? match[3]
       if (end !== undefined) ends.push(end)
     }
+    script = ends.length > 0 && SCRIPT.test(line) ? [] : undefined
   }
   return written
 }

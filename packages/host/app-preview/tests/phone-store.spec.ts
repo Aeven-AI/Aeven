@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AppStoreUnreachableError, type AppStoreKey } from '../src/app-store.ts'
 import type { PhoneBuildJob, PhoneBuilds, PhoneBuildState } from '../src/phone-builds.ts'
-import { changeListing, diskFiles, ensureIdentifier, readListing } from '../src/phone-listing.ts'
+import { changeListing, diskFiles, ensureIdentifier, readListing, type AppFiles } from '../src/phone-listing.ts'
 import { PhoneStore, type PhoneStoreOptions, type StoreApp } from '../src/phone-store.ts'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
@@ -70,7 +70,30 @@ describe('a phone app\'s store listing', () => {
   })
 })
 
+describe('a phone app\'s icon', () => {
+  it('is none of its own outside its folder, however the path is written', async () => {
+    await writeFile(join(root, 'icon.png'), PNG)
+    for (const icon of ['..\\..\\icon.png', 'assets\\..\\..\\icon.png', 'C:\\icon.png', 'C:/icon.png', '\\\\server\\icon.png', '../icon.png']) {
+      await writeFile(join(root, 'app.json'), JSON.stringify({ expo: { name: 'App', icon } }))
+      const asked: string[] = []
+      const files = diskFiles(root)
+      const watched: AppFiles = { ...files, look: (place) => { asked.push(place); return files.look(place) } }
+      expect((await readListing(watched)).icon).toBeUndefined()
+      expect(asked.filter(place => place.includes('icon'))).toEqual([])
+    }
+    await writeFile(join(root, 'app.json'), '{"expo":{"name":"App","icon":".\\\\icon.png"}}')
+    expect((await readListing(diskFiles(root))).icon).toBeDefined()
+  })
+})
+
 describe('a phone app\'s identifier', () => {
+  it('takes no underscore for Apple from the Android package it follows', async () => {
+    await writeFile(join(root, 'app.json'), '{"expo":{"name":"Own","android":{"package":"com.me.my_app"}}}')
+    expect(await ensureIdentifier(diskFiles(root), 'chat\0BiteCount')).toBe('com.me.my-app')
+    expect((await json('app.json')).expo).toMatchObject({ ios: { bundleIdentifier: 'com.me.my-app' }, android: { package: 'com.me.my_app' } })
+  })
+
+
   it('is the same on two devices and never replaces the app\'s own', async () => {
     const first = await ensureIdentifier(diskFiles(root), 'chat\0BiteCount')
     expect(first).toMatch(/^app\.aeven\.bitecount[0-9a-f]{8}$/)
@@ -97,6 +120,10 @@ describe('the way to TestFlight', () => {
   let refusedPosts: Map<string, number>
   let groups: Array<{ id: string; attributes: object }>
   let versions: Array<{ id: string; attributes: object }>
+  let testers: Array<{ id: string }>
+  /** Whether Apple's answers break off before they end, and what runs as a request reaches Apple. */
+  let cuts: boolean
+  let onAsked: () => void
   let stored: AppStoreKey | undefined
   let jobs: PhoneBuildJob[]
   let state: PhoneBuildState
@@ -110,6 +137,9 @@ describe('the way to TestFlight', () => {
     refusedPosts = new Map()
     groups = []
     versions = []
+    testers = []
+    cuts = false
+    onAsked = () => {}
     stored = undefined
     jobs = []
     state = { state: 'none' }
@@ -119,6 +149,12 @@ describe('the way to TestFlight', () => {
       request.once('end', () => { answered(request, response, Buffer.concat(chunks).toString('utf8')) })
     })
     const answered = (request: IncomingMessage, response: ServerResponse, text: string): void => {
+      onAsked()
+      if (cuts) {
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' }).write('{"data":')
+        setImmediate(() => { response.destroy() })
+        return
+      }
       const [head, body, signature] = (request.headers.authorization ?? '').replace('Bearer ', '').split('.') as [string, string, string]
       const verified = createVerify('sha256').update(`${head}.${body}`).verify({ key: publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url'))
       const send = (status: number, value: unknown): void => { response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value)) }
@@ -136,6 +172,7 @@ describe('the way to TestFlight', () => {
       else if (path === '/v1/users') send(200, { data: [{ id: 'u', attributes: { username: 'me@example.test', firstName: 'A', lastName: 'B' } }] })
       else if (path === '/v1/betaTesters') send(200, { data: [{ id: 'tester' }] })
       else if (path.endsWith('/betaGroups')) send(200, { data: groups })
+      else if (path.startsWith('/v1/betaGroups/')) send(200, { data: testers })
       else if (path.endsWith('/appStoreVersions')) send(200, { data: versions })
       else send(200, { data: [] })
     }
@@ -144,6 +181,7 @@ describe('the way to TestFlight', () => {
   })
   afterEach(async () => {
     apple.close()
+    apple.closeAllConnections()
     await once(apple, 'close')
   })
 
@@ -188,12 +226,49 @@ describe('the way to TestFlight', () => {
     const way = store()
     records = [{ id: '42', attributes: { bundleId: await ensureIdentifier(diskFiles(root), 'chat\0app') } }]
     builds = [{ id: 'b', attributes: { version: '1', processingState: 'VALID' } }]
-    state = { state: 'sent', version: '2' }
+    state = { state: 'sent', version: '2', at: Date.parse('2026-12-20T10:00:00Z') }
     expect(await way.state(app(), signal)).toEqual({ step: 'processing' })
     builds = [{ id: 'b', attributes: { version: '2', processingState: 'PROCESSING' } }]
     expect(await way.state(app(), signal)).toEqual({ step: 'processing' })
     builds = [{ id: 'b', attributes: { version: '2', processingState: 'VALID' } }]
     expect(await way.state(app(), signal)).toMatchObject({ step: 'testing', url: 'https://apps.apple.com/app/testflight/id899247664', app: '42' })
+  })
+
+  it('follows a build another computer sent after the one sent here, which Apple may never list', async () => {
+    stored = key
+    records = [{ id: '42', attributes: { bundleId: await ensureIdentifier(diskFiles(root), 'chat\0app') } }]
+    state = { state: 'sent', version: '2', at: Date.parse('2026-12-20T10:00:00Z') }
+    builds = [{ id: 'b', attributes: { version: '1', processingState: 'VALID', uploadedDate: '2026-12-20T01:59:00-08:00' } }]
+    expect(await store().state(app(), signal)).toEqual({ step: 'processing' })
+    builds = [{ id: 'c', attributes: { version: '7', processingState: 'VALID', uploadedDate: '2026-12-20T02:30:00-08:00' } }]
+    expect(await store().state(app(), signal)).toMatchObject({ step: 'testing' })
+  })
+
+  it('adds the account holder to the testers where an earlier start stopped before it did', async () => {
+    stored = key
+    records = [{ id: '42', attributes: { bundleId: await ensureIdentifier(diskFiles(root), 'chat\0app') } }]
+    groups = [{ id: 'own', attributes: { name: 'Team', isInternalGroup: true, hasAccessToAllBuilds: true } }]
+    await store().start(app(), signal)
+    expect(posted).toContain('/v1/betaTesters')
+    expect(posted).not.toContain('/v1/betaGroups')
+    expect(sent.get('/v1/betaTesters')).toMatchObject({ data: { relationships: { betaGroups: { data: [{ id: 'own' }] } } } })
+    // A group that has its tester is left alone.
+    posted = []
+    state = { state: 'none' }
+    testers = [{ id: 'tester' }]
+    await store().start(app(), signal)
+    expect(posted.filter(path => path.startsWith('/v1/beta'))).toEqual([])
+  })
+
+  it('ends with the request that asked, and tells that Apple was not reached only where it was not', async () => {
+    stored = key
+    await ensureIdentifier(diskFiles(root), 'chat\0app')
+    const asking = new AbortController()
+    cuts = true
+    onAsked = () => { asking.abort() }
+    await expect(store().state(app(), asking.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    onAsked = () => {}
+    await expect(store().state(app(), signal)).rejects.toBeInstanceOf(AppStoreUnreachableError)
   })
 
   it('keeps no key Apple refuses, and tells what Apple said of anything else', async () => {

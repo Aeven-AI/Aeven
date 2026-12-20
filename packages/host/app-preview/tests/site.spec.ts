@@ -79,7 +79,9 @@ function localFs() {
     reads,
     service: {
       stat: async (target: FsTarget) => await infoOf(target.displayPath),
-      readBytes: async (target: FsTarget) => {
+      readBytes: async (target: FsTarget, signal?: AbortSignal, maxBytes = Infinity) => {
+        if (signal?.aborted === true) throw Object.assign(new Error('the read was aborted'), { code: 'FS_ABORTED' })
+        if ((await stat(target.displayPath)).size > maxBytes) throw Object.assign(new Error('the file is too large'), { code: 'FS_TOO_LARGE' })
         reads.push(target.displayPath)
         return new Uint8Array(await readFile(target.displayPath))
       },
@@ -126,6 +128,8 @@ async function mount(options: {
   services?: Record<string, unknown>
   registry?: unknown
   workspace?: string
+  /** Runs before a file of the workspace is looked up, with the lookup's signal. */
+  locating?: (signal: AbortSignal | undefined) => Promise<void>
 } = {}) {
   const state = await scratch()
   const workspace = options.workspace ?? await scratch()
@@ -202,7 +206,8 @@ async function mount(options: {
         if (sessionId !== SESSION) throw Object.assign(new Error('no such conversation'), { code: 'session/not-found' })
         return Promise.resolve(path.startsWith(`${workspace}/`) ? path.slice(workspace.length + 1) : undefined)
       },
-      locateFile: async (sessionId: string, path: string) => {
+      locateFile: async (sessionId: string, path: string, signal?: AbortSignal) => {
+        await options.locating?.(signal)
         if (sessionId !== SESSION) throw Object.assign(new Error('no such conversation'), { code: 'session/not-found' })
         if (path.startsWith('/') && !path.startsWith(`${workspace}/`)) return undefined
         lookups.push(path)
@@ -421,6 +426,33 @@ describe('a deleted conversation', () => {
     expect(listener(state, 'api-session/published-apps')(HEADER)).toBeUndefined()
   })
 
+  it('keeps both published sites of a folder that each conversation published, with their databases', async () => {
+    const api = await siteApi()
+    const registry = { ...REGISTRY, sites: [...REGISTRY.sites, registered('session-moved', 'moved-live', 'site', 'owner-a', true)] }
+    const state = await mount({
+      registry, config: { apiUrl: api.url }, services: { identityUsers: identity({ id: 'owner-a' }), credentials: { resolve: async () => ({ value: 'token-a' }) } },
+    })
+    listener(state, 'session-persistence/erased')(HEADER, [], 'local', 'session-moved')
+    await vi.waitFor(async () => {
+      const stored = JSON.parse(await readFile(state.registryFile, 'utf8')) as { sites: Array<{ name: string; sessionId: string }> }
+      expect(stored.sites.map(site => [site.name, site.sessionId]).sort()).toEqual([
+        ['alpha-draft', 'session-moved'], ['alpha-live', SESSION], ['bravo-live', 'session-b'], ['moved-live', 'session-moved'],
+      ])
+    })
+    expect(api.calls.filter(call => call.startsWith('DELETE'))).toEqual([])
+  })
+
+  it('has forgotten its unpublished sites once the plugin ended, also while the account directory answers', async () => {
+    const api = await siteApi()
+    const state = await mount({
+      registry: REGISTRY, config: { apiUrl: api.url }, services: { credentials: { resolve: async () => ({ value: 'token-a' }) } },
+    })
+    listener(state, 'session-persistence/erased')(HEADER, [], 'local')
+    for (const dispose of disposers.splice(0).reverse()) await dispose()
+    const stored = JSON.parse(await readFile(state.registryFile, 'utf8')) as { sites: Array<{ name: string }> }
+    expect(stored.sites.map(site => site.name)).not.toContain('alpha-draft')
+  })
+
   it('keeps a published site the new conversation has for a folder, and forgets the unpublished one moved onto it', async () => {
     const registry = { ...REGISTRY, sites: [...REGISTRY.sites, registered('session-moved', 'moved-live', 'draft', 'owner-a', true)] }
     const state = await mount({ registry, services: { identityUsers: identity({ id: 'owner-a' }) } })
@@ -540,8 +572,8 @@ async function post(host: Awaited<ReturnType<typeof mount>>, route: string, fiel
 
 /**
  * The Aeven API's account directory on a loopback port this spec owns: it holds the files it was sent, answers a
- * publish at `https://desk-live.sites.test/`, keeps the invitations it was sent and admits `owner-a` and every invited
- * reader to any site as `owner-a`'s, and records every call.
+ * publish at `https://desk-live.sites.test/`, keeps the invitations it was sent until one is withdrawn, admits `owner-a`
+ * and every invited reader to any site as `owner-a`'s, and records every call.
  */
 async function siteApi(): Promise<{ url: string; calls: string[]; held: Set<string>; invited: Array<{ email: string; url: string }> }> {
   const calls: string[] = []
@@ -568,6 +600,9 @@ async function siteApi(): Promise<{ url: string; calls: string[]; held: Set<stri
       } else if (req.method === 'POST' && path.endsWith('/invites')) {
         invited.push(JSON.parse(Buffer.concat(chunks).toString('utf8')) as { email: string; url: string })
         json({ invites: invited.map(({ email }) => ({ email, member: true })) })
+      } else if (req.method === 'DELETE' && path.includes('/invites/')) {
+        invited.length = 0
+        json({ invites: [] })
       } else if (req.method === 'GET' && path.startsWith('/api/sites/access/')) {
         json({ allowed: true, owner: false, siteOwner: 'owner-a' })
       } else {
@@ -2014,6 +2049,17 @@ describe('kept page copies', () => {
     })
   })
 
+  it('tells nothing more of a publish the desktop ended once the site was unpublished here', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
+    expect(await forwardedOutcome(cloud)).toMatchObject({ state: 'published' })
+    expect((await post(cloud, '/api/app-preview/unpublish', { path: 'water/index.html' })).status).toBe(200)
+    expect(await (await post(cloud, '/api/app-preview/progress', { path: 'water/index.html' })).json()).toEqual({ progress: null })
+  })
+
   it('shows the desktop the unpublish made on Aeven Web the next time it opens the page', async () => {
     const copiesDir = await scratch()
     const api = await siteApi()
@@ -2538,5 +2584,209 @@ describe("a shared project's app", () => {
       expect((await versionsOf(here)).map(entry => entry.version)).toEqual([version])
       expect(here.restores).toEqual([])
     })
+  })
+})
+
+describe('what a site answers', () => {
+  const OWNER: User = { id: 'owner-a' }
+  const TOKEN = { resolve: async () => ({ value: 'token-a' }) }
+  type Host = Awaited<ReturnType<typeof mount>>
+
+  /** Exchange a grant for the credential a site's requests carry. */
+  const exchange = (port: number, hostname: string, grant: string): Promise<SiteResponse> =>
+    call(port, hostname, GRANT_PATH, { method: 'POST', body: JSON.stringify({ grant }) })
+  /** Open a page as the app does, and ask its site for files as the reader's browser then does. */
+  const browse = async (host: Host, page: string) => {
+    const opened = await (await open(host, page)).json() as AppPreviewOpened
+    const port = await listen(host.host())
+    const hostname = `${opened.name}${opened.hostSuffix}`
+    const { credential } = JSON.parse((await exchange(port, hostname, opened.grant)).body) as { credential: string }
+    const headers = (dest: string): Record<string, string> => ({ [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': dest })
+    return {
+      port, hostname, headers,
+      ask: (path: string, dest: string, more: Record<string, string> = {}) =>
+        call(port, hostname, path, { headers: { ...headers(dest), ...more } }),
+    }
+  }
+
+  it('lets nobody into a folder through a name another account holds by now', async () => {
+    const api = await siteApi()
+    const registry = { format: 2, sites: [registered(SESSION, 'calm-sea', 'site', 'owner-before', false)] }
+    const host = await mount({ registry, config: { apiUrl: api.url }, services: { identityUsers: identity({ id: 'friend' }), credentials: TOKEN } })
+    await files(host.workspace, { 'site/index.html': 'private' })
+    expect((await post(host, '/api/app-preview/enter', { site: 'calm-sea', to: '/' })).status).toBe(404)
+  })
+
+  it('lets an invited reader into a site a shared project\'s member holds in the directory', async () => {
+    const api = await siteApi()
+    const registry = { format: 2, sites: [registered(SESSION, 'calm-sea', 'site', 'owner-b', false)] }
+    const reached: unknown[] = []
+    const host = await mount({
+      registry, config: { apiUrl: api.url },
+      services: {
+        identityUsers: { ...identity({ id: 'friend' }), mayReach: (header: unknown, user: unknown) => { reached.push([header, user]); return true } },
+        sessions: { get: () => ({ header: { id: SESSION, owner: 'owner-b', project: 'shared' } }) }, credentials: TOKEN,
+      },
+    })
+    await files(host.workspace, { 'site/index.html': 'shared' })
+    expect((await post(host, '/api/app-preview/enter', { site: 'calm-sea', to: '/' })).status).toBe(200)
+    expect(reached).toContainEqual([{ owner: 'owner-b', project: 'shared' }, { id: 'owner-a' }])
+  })
+
+  it('refuses the grant a reader got before their invitation was withdrawn', async () => {
+    const api = await siteApi()
+    let reader = OWNER
+    const users = { ...identity(undefined), resolve: () => reader, actingUser: () => reader }
+    const host = await mount({ config: { apiUrl: api.url, appUrl: 'https://chat.test' }, services: { identityUsers: users, credentials: TOKEN } })
+    await files(host.workspace, { 'site/index.html': 'shared' })
+    const invitation = { path: 'site/index.html', email: 'friend@example.test' }
+    const { link } = await (await post(host, '/api/app-preview/invite', invitation)).json() as { link: string }
+    const site = /#!site=([a-z0-9-]+)/.exec(link)?.[1] as string
+    reader = { id: 'friend' }
+    const { url, grant } = await (await post(host, '/api/app-preview/enter', { site, to: '/' })).json() as { url: string; grant: string }
+    reader = OWNER
+    expect((await post(host, '/api/app-preview/uninvite', invitation)).status).toBe(200)
+    const port = await listen(host.host())
+    const refused = await exchange(port, new URL(url).hostname, grant)
+    expect(refused.status).toBeGreaterThanOrEqual(400)
+    expect(refused.body).not.toContain('credential')
+  })
+
+  it('serves a build whose first request closed before its folder was read', async () => {
+    let lookedUp = (): void => {}
+    let holding = false
+    const locating = async (signal: AbortSignal | undefined): Promise<void> => {
+      if (!holding || signal === undefined) return
+      lookedUp()
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) resolve()
+        else signal.addEventListener('abort', () => { resolve() }, { once: true })
+      })
+      throw Object.assign(new Error('the lookup was aborted'), { code: 'FS_ABORTED' })
+    }
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity(OWNER) }, locating })
+    await files(host.workspace, PROJECT)
+    const site = await browse(host, 'app/index.html')
+    const looking = new Promise<void>((resolve) => { lookedUp = resolve })
+    holding = true
+    const closed = httpRequest({ host: '127.0.0.1', port: site.port, path: '/', agent: false, headers: { host: site.hostname, ...site.headers('document') } })
+    closed.on('error', () => {})
+    closed.end()
+    await looking
+    closed.destroy()
+    holding = false
+    // The closed request is over for the Host, too, before the browser asks for a file of the build.
+    await vi.waitFor(async () => {
+      const script = await site.ask('/assets/app.js', 'script')
+      expect([script.status, script.body]).toEqual([200, PROJECT['app/dist/assets/app.js']])
+    })
+  })
+
+  it('answers a client route with the index page of a build only the kept copy holds', async () => {
+    const copiesDir = await scratch()
+    const built = PROJECT['app/dist/index.html']
+    await new PageCopies(copiesDir).keep(OWNER.id, PageCopies.keyOf(SESSION, 'app'), [{
+      path: 'dist/index.html', hash: createHash('sha256').update(built).digest('hex'), size: Buffer.byteLength(built),
+    }], () => Promise.resolve(Buffer.from(built)))
+    const host = await mount({ config: { copiesDir, serveBuilds: true }, services: { identityUsers: identity(OWNER) } })
+    // The project's source is here, its build is not.
+    await files(host.workspace, { 'app/package.json': PROJECT['app/package.json'], 'app/index.html': PROJECT['app/index.html'] })
+    const site = await browse(host, 'app/index.html')
+    for (const route of ['/', '/about', '/goals/today']) {
+      const page = await site.ask(route, 'document')
+      expect([page.status, page.type]).toEqual([200, 'text/html; charset=utf-8'])
+      expect(page.body).toContain('built page')
+    }
+    expect((await site.ask('/missing.js', 'script')).status).toBe(404)
+  })
+
+  it('states the same headers for a page past the size it reads whole', async () => {
+    const host = await mount({ config: { maxFileBytes: 200, frameAncestors: ['https://chat.test'] }, services: { identityUsers: identity(OWNER) } })
+    await files(host.workspace, { 'site/index.html': `<html><head></head><body>${'long '.repeat(100)}</body></html>`, 'site/small.html': '<html><head></head></html>' })
+    const site = await browse(host, 'site/index.html')
+    const stated = ({ headers }: SiteResponse): unknown[] =>
+      ['content-security-policy', 'x-content-type-options', 'referrer-policy', 'x-robots-tag'].map(name => headers[name])
+    const large = await site.ask('/', 'document')
+    expect(large.body).toContain('long long')
+    expect(stated(large)).toEqual(["frame-ancestors 'self' https://chat.test", 'nosniff', 'no-referrer', 'noindex, nofollow'])
+    expect(stated(await site.ask('/small.html', 'document'))).toEqual(stated(large))
+  })
+
+  it('answers an empty file whole where a part of it is asked for', async () => {
+    const host = await mount({ services: { identityUsers: identity(OWNER) } })
+    await files(host.workspace, { 'site/index.html': 'page', 'site/empty.txt': '' })
+    const site = await browse(host, 'site/index.html')
+    for (const range of ['bytes=-5', 'bytes=0-', 'bytes=0-9']) {
+      const empty = await site.ask('/empty.txt', 'empty', { range })
+      expect([empty.status, empty.headers['content-length'], empty.headers['content-range']]).toEqual([200, '0', undefined])
+    }
+  })
+})
+
+describe('a publish from this Host', () => {
+  const OWNER: User = { id: 'owner-a' }
+
+  it('says that a file is too large, and not that the page is gone', async () => {
+    const host = await mount({ config: { maxFileBytes: 20 }, services: { identityUsers: identity(OWNER) } })
+    await files(host.workspace, { 'site/index.html': 'page', 'site/film.js': 'x'.repeat(40) })
+    const refused = await post(host, '/api/app-preview/publish', { path: 'site/index.html' })
+    expect([refused.status, await refused.json()]).toEqual([413, { error: 'file-too-large' }])
+  })
+
+  it('copies no packages but those its page loads', async () => {
+    const host = await mount({ registry: REGISTRY, services: { identityUsers: identity(OWNER) } })
+    await files(host.workspace, {
+      'site/index.html': '<script type="module" src="./node_modules/used/index.js"></script>',
+      'site/node_modules/used/index.js': 'go()', 'site/node_modules/unused/index.js': 'export default 0',
+    })
+    expect((await post(host, '/api/app-preview/publish', { path: 'site/index.html' })).status).toBe(200)
+    const live = join(host.state, 'published', 'alpha-live', 'current', 'node_modules')
+    expect(await readdir(live)).toEqual(['used'])
+  })
+
+  it('is taken down by a member of the shared project while its owner is signed in nowhere here', async () => {
+    const api = await siteApi()
+    const registry = { format: 2, sites: [{ ...registered(SESSION, 'desk-live', 'site', 'owner-a', true), claimed: true }] }
+    for (const route of ['/api/app-preview/unpublish', '/api/app-preview/unpublish-session']) {
+      const host = await mount({
+        registry, config: { apiUrl: api.url },
+        services: {
+          identityUsers: { ...identity({ id: 'owner-b' }), mayReach: () => true },
+          sessions: { get: () => ({ header: { id: SESSION, owner: 'owner-a', project: 'shared' } }) },
+          credentials: { resolve: async (_ref: unknown, account: string) => account === 'owner-b' ? { value: 'token-b' } : undefined },
+        },
+      })
+      await files(host.workspace, { 'site/index.html': 'page' })
+      const removed = await post(host, route, { path: 'site/index.html' })
+      expect([removed.status, await removed.json()]).toEqual([200, { published: false }])
+      expect(api.calls.splice(0)).toContain('DELETE /api/sites/id-desk-live/publish')
+    }
+  })
+})
+
+describe('a build for Google Play', () => {
+  it('is refused for an app that is no phone app before anything of it changes', async () => {
+    const devices = { androidBuildTools: () => ({ sdkRoot: '/sdk', javaHome: '/java' }), snapshot: () => ({ devices: [] }) }
+    const spawned: Array<readonly string[]> = []
+    const subprocess = {
+      resolveExecutable: (command: string) => Promise.resolve(command),
+      spawn: (spec: { argv: readonly string[] }) => {
+        spawned.push(spec.argv)
+        throw new Error('nothing runs here')
+      },
+    }
+    const host = await mount({
+      config: { devServers: true, phoneBuildsDir: await scratch() }, services: { identityUsers: identity({ id: 'owner-a' }), devices, subprocess },
+    })
+    await files(host.workspace, PROJECT)
+    const response = await host.routes.get('/api/app-preview/phone-build')!.fetch(new Request('http://host/api/app-preview/phone-build', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: SESSION, path: 'app/index.html', target: 'play', start: true }),
+    }))
+    expect([response.status, await response.json()]).toEqual([409, { error: 'not-phone-app' }])
+    expect(await stat(join(host.workspace, 'app/app.json')).catch(() => undefined)).toBeUndefined()
+    expect(host.restores).toEqual([])
+    // No signing key was made for it either.
+    expect(spawned.filter(argv => argv.includes('-genkeypair'))).toEqual([])
   })
 })

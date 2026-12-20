@@ -1947,11 +1947,11 @@ function filmOfFolder(folder: string): string {
 
 /**
  * The folder holding a file.
- * @param path - absolute file path.
- * @returns the path without its last segment.
+ * @param path - file path, absolute or relative to the workspace.
+ * @returns the path without its last segment, empty for a file at the workspace root.
  */
 function folderOfPath(path: string): string {
-  return path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')))
+  return path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'), 0))
 }
 
 /** How a pane shows its file, as it reports it to the sidebar opener. */

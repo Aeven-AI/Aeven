@@ -240,8 +240,11 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
                         readOnly={busy}
                         onChange={(event) => { setName(event.target.value); setStatus('idle') }}
                         onKeyDown={(event) => {
+                          if (event.key === 'Escape') event.stopPropagation()
+                          // The name being saved is the one in the field until the Host answered.
+                          if (busy) return
                           if (event.key === 'Enter') void rename()
-                          else if (event.key === 'Escape') { event.stopPropagation(); cancel() }
+                          else if (event.key === 'Escape') cancel()
                         }}
                       />
                       <span className={css.publishSuffix}>{site.hostSuffix}</span>

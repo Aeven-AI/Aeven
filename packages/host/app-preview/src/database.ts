@@ -371,26 +371,121 @@ function sqlErrorText(answer: Readonly<Record<string, unknown>>): string {
 }
 
 /**
+ * One piece of SQL as PostgreSQL reads it: a line comment, the start of a block comment, an escape string, a string, a
+ * quoted name, the start of a dollar-quoted string, a word or number, or any other character.
+ */
+const SQL_PIECE = new RegExp([
+  String.raw`--[^\n]*`, String.raw`\/\*`,
+  String.raw`[eE]'[^'\\]*(?:(?:\\[\s\S]|'')[^'\\]*)*'`, String.raw`'[^']*(?:''[^']*)*'`, String.raw`"[^"]*(?:""[^"]*)*"`,
+  String.raw`\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$`,
+  String.raw`[\w\u0080-\uffff][\w$\u0080-\uffff]*`, String.raw`[\s\S]`,
+].join('|'), 'gy')
+
+/** What stands before a quoted text that is itself code: the body of a `do` block or of a function. */
+const BODY_FOLLOWS = /\b(?:as|do(?:\s+language\s+\w+)?)\s*$/i
+
+/** SQL taken apart by {@link readSql}. */
+interface SqlParts {
+  /** The code, with comments and every quoted text and name left out. */
+  readonly code: string
+  /** The bodies of `do` blocks and functions. */
+  readonly bodies: readonly string[]
+  /** Every other quoted text. */
+  readonly texts: readonly string[]
+}
+
+/** Tell the code of SQL from its comments, strings, quoted names and bodies. */
+function readSql(sql: string): SqlParts {
+  let code = ''
+  const bodies: string[] = []
+  const texts: string[] = []
+  const quoted = (text: string): void => {
+    (BODY_FOLLOWS.test(code.slice(-80)) ? bodies : texts).push(text)
+    code += " '' "
+  }
+  let at = 0
+  while (at < sql.length) {
+    SQL_PIECE.lastIndex = at
+    const piece = SQL_PIECE.exec(sql)?.[0] ?? sql.charAt(at)
+    const start = at
+    at += piece.length
+    if (piece.startsWith('--')) code += ' '
+    else if (piece === '/*') {
+      // Block comments nest.
+      for (let depth = 1; depth > 0 && at < sql.length;) {
+        if (sql.startsWith('/*', at)) depth += 1
+        else if (sql.startsWith('*/', at)) depth -= 1
+        else {
+          at += 1
+          continue
+        }
+        at += 2
+      }
+      code += ' '
+    } else if (piece.length > 1 && piece.startsWith('$')) {
+      const end = sql.indexOf(piece, at)
+      quoted(sql.slice(at, end < 0 ? sql.length : end))
+      at = end < 0 ? sql.length : end + piece.length
+    } else if (piece.length > 1 && /^[eE]?'/.test(piece)) {
+      quoted(sql.slice(start, at).replace(/^[eE]?'|'$/g, '').replaceAll("''", "'"))
+    } else code += piece.length > 1 && piece.startsWith('"') ? ' "" ' : piece
+  }
+  return { code, bodies, texts }
+}
+
+/**
  * Whether SQL can delete data wholesale or take access away: a statement that drops, truncates or revokes, or a
- * `delete` without a `where` in its statement. A `delete` that names its rows with `where`, such as one removing the
- * rows a test just inserted, does not count. Comments, quoted text and quoted names are left out of the check, so a
- * word inside a string literal or a policy's name does not count. Neither do the places where `delete` names an
- * operation without running one: a foreign key's `on delete` action, a policy's `for delete`, and the privileges of
- * a `grant`.
+ * `delete` that no `where` of its own follows, inside the parentheses it stands in. A `delete` that names its rows with
+ * `where`, such as one removing the rows a test just inserted, does not count. SQL is read as PostgreSQL reads it, so a
+ * word inside a comment, a string or a quoted name does not count, while the body of a `do` block or a function does,
+ * with the texts a body hands to `execute`. The places where `delete` names an operation without running one do not
+ * count: a foreign key's `on delete` action, a policy's `for delete`, and the privileges of a `grant`.
  * @param sql - the statements.
  * @returns true when the user approves the call before it runs.
  */
 export function deletesData(sql: string): boolean {
-  const code = sql
-    .replace(/--[^\n]*/g, ' ')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/'(?:[^']|'')*'/g, "''")
-    .replace(/\$([A-Za-z_]*)\$[\s\S]*?\$\1\$/g, ' ')
-    .replace(/"(?:[^"]|"")*"/g, '""')
-    .replace(/\b(?:on|for)\s+delete\b/gi, ' ')
-    .replace(/\bgrant\b[^;]*/gi, ' ')
-  return code.split(';').some(statement => /\b(?:drop|truncate|revoke)\b/i.test(statement)
-    || (/\bdelete\b/i.test(statement) && !/\bwhere\b/i.test(statement)))
+  const { code, bodies } = readSql(sql)
+  // With this setting off a backslash escapes a quote, so where strings end cannot be told from the text.
+  if (/\bstandard_conforming_strings\b/i.test(code)) return true
+  if (bodies.some(body => deletesData(body) || (/\bexecute\b/i.test(body) && readSql(body).texts.some(deletesData)))) return true
+  // For each open parenthesis, whether a `delete` inside it still lacks its `where`.
+  let open = [false]
+  let granting = false
+  let before = ''
+  for (const [token] of code.matchAll(/[A-Za-z_][\w$]*|[();]/g)) {
+    const word = token.toLowerCase()
+    switch (word) {
+      case '(':
+        open.push(false)
+        break
+      case ')':
+        if (open.length > 1 && open.pop() === true) return true
+        break
+      case ';':
+        if (open.includes(true)) return true
+        open = [false]
+        granting = false
+        break
+      case 'grant':
+        granting = true
+        break
+      case 'drop':
+      case 'truncate':
+      case 'revoke':
+        if (!granting) return true
+        break
+      case 'delete':
+        if (granting || before === 'on' || before === 'for') break
+        if (open.at(-1) === true) return true
+        open[open.length - 1] = true
+        break
+      case 'where':
+        open[open.length - 1] = false
+        break
+    }
+    before = word
+  }
+  return open.includes(true)
 }
 
 /** Where a conversation's relative paths start, and the roots its sites' folders are stated against. */
@@ -400,6 +495,9 @@ export interface FolderBases {
   /** The conversation's workspace root, then any other absolute root its paths may begin with. */
   readonly roots: readonly (string | undefined)[]
 }
+
+/** A drive at the start of a Windows path with forward slashes, such as `C:/apps` or `C:` for the drive itself. */
+const DRIVE = /^[A-Za-z]:(?:\/|$)/
 
 /**
  * An app folder the model names, as a site's folder is stated: inside the conversation's workspace, relative to it;
@@ -412,13 +510,16 @@ export interface FolderBases {
 export function appFolder(app: string, bases: FolderBases): string {
   const forward = (path: string): string => path.replaceAll('\\', '/').replace(/\/+$/, '')
   const named = forward(app.trim())
-  const absolute = named.startsWith('/') || /^[A-Za-z]:\//.test(named)
+  const absolute = named.startsWith('/') || DRIVE.test(named)
   const joined = absolute || bases.cwd === undefined ? named : `${forward(bases.cwd)}/${named}`
   const parts: string[] = []
+  // A Windows path's first part is its drive, which `..` never leaves.
+  const fixed = DRIVE.test(joined) ? 1 : 0
   for (const part of joined.split('/')) {
     if (part === '' || part === '.') continue
     if (part === '..') {
-      if (parts.pop() === undefined) throw new Error(`the app folder "${app}" climbs above the filesystem root`)
+      if (parts.length <= fixed) throw new Error(`the app folder "${app}" climbs above the filesystem root`)
+      parts.pop()
       continue
     }
     parts.push(part)

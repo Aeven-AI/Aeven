@@ -83,8 +83,8 @@ export class PhoneStore {
       const id = identifier === undefined ? undefined : await store.app(identifier, signal)
       if (id === undefined) return { step: 'start' }
       const [newest, state] = await Promise.all([store.newestBuild(id, signal), store.storeState(id, signal)])
-      // A build Apple just received takes a while to show in its list.
-      if (build.state === 'sent' && newest?.version !== build.version) return { step: 'processing' }
+      // A build Apple just received takes a while to show in its list; one another device or Xcode sent later replaces it.
+      if (build.state === 'sent' && newest?.version !== build.version && (newest?.uploaded ?? 0) < build.at) return { step: 'processing' }
       switch (newest?.state) {
         case undefined: return { step: 'start', added: true }
         case 'processing': return { step: 'processing' }

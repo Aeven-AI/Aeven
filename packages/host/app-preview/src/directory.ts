@@ -249,13 +249,17 @@ export class SiteDirectory {
     }
     try {
       const response = await fetch(`${this.options.apiUrl.replace(/\/+$/, '')}${path}`, init)
-      const parsed = await response.json() as Readonly<Record<string, unknown>> | null
-      if (response.ok) return parsed
+      const parsed = await response.json().catch((error: unknown) => {
+        if (!(error instanceof SyntaxError)) throw error
+        // A page a proxy answered with states nothing but its status.
+        return undefined
+      }) as Readonly<Record<string, unknown>> | null | undefined
       if (response.status === 401) return 'signed-out'
+      if (response.ok) return parsed === undefined ? 'unavailable' : parsed
       if (response.status === 413 && parsed?.error === undefined) return 'too-large'
       return typeof parsed?.error === 'string' && STATED.has(parsed.error) ? parsed.error as DirectoryRefusal : 'unavailable'
     } catch {
-      // A network failure, a timeout, or an answer that is not JSON: the directory cannot be asked now.
+      // A network failure or a timeout: the directory cannot be asked now.
       return 'unavailable'
     }
   }

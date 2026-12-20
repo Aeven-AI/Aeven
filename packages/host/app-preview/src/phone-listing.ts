@@ -179,8 +179,8 @@ export async function readListing(files: AppFiles): Promise<PhoneListing> {
   const name = textOf(texts.title) || textOf(expo.name)
   const description = textOf(texts.description)
   // An icon outside the app's folder is none of its own.
-  const iconPlace = posix.normalize(textOf(expo.icon))
-  const icon = /^(?:\.$|\.\.(?:\/|$)|\/)/.test(iconPlace) ? undefined : await picture(files, iconPlace)
+  const iconPlace = posix.normalize(textOf(expo.icon).replaceAll('\\', '/'))
+  const icon = /^(?:\.$|\.\.(?:\/|$)|\/|[A-Za-z]:)/.test(iconPlace) ? undefined : await picture(files, iconPlace)
   const names = (await files.list(SCREENSHOTS)).filter(file => /\.(?:png|jpe?g)$/i.test(file))
     .sort((left, right) => left.localeCompare(right, 'en', { numeric: true }))
   const screenshots: Array<ListedPicture & { readonly file: string }> = []
@@ -248,13 +248,14 @@ async function changeApp(files: AppFiles, change: (expo: Fields) => Fields): Pro
 }
 
 /**
- * The identifier the stores know an app by.
+ * The identifier the App Store knows an app by, which follows from its Android package while it has none of its own.
  * @param files - the app's files.
  * @returns the identifier, or undefined while the app has none.
  */
 export async function readIdentifier(files: AppFiles): Promise<string | undefined> {
   const expo = fields((await readFields(files, 'app.json'))?.expo)
-  return textOf(fields(expo.ios).bundleIdentifier) || textOf(fields(expo.android).package) || undefined
+  // Apple takes no underscore in an identifier, which Android does.
+  return textOf(fields(expo.ios).bundleIdentifier) || textOf(fields(expo.android).package).replace(/_/g, '-') || undefined
 }
 
 /**

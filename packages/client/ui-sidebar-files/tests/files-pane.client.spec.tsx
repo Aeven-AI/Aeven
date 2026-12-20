@@ -11,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ClientRemote } from '@aeven/api-remotes/client'
 import { FilesPane, type FilesPaneProps } from '../src/client/FilesPane.tsx'
+import { phoneDeviceAccess } from '../src/client/PhoneFrame.tsx'
 import { en } from '../src/client/locales.ts'
 import { setShareLinks } from '../src/client/ShareDialog.tsx'
 
@@ -533,6 +534,101 @@ describe('the bar of a phone app', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  /** Answer one route of the Host as given, and leave the others to the answers set before. */
+  function answering(route: string, answer: (body: Record<string, unknown>, init: RequestInit) => Promise<Response>): void {
+    type Transport = { fetch: (input: URL, init: RequestInit) => Promise<Response> }
+    const transport = (window as unknown as { __AVN_TRANSPORT__: Transport }).__AVN_TRANSPORT__
+    const others = transport.fetch
+    transport.fetch = (input, init) => input.pathname.endsWith(`/${route}`)
+      ? answer(JSON.parse(init.body as string) as Record<string, unknown>, init)
+      : others(input, init)
+  }
+  const json = (value: unknown, status = 200): Response =>
+    new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+
+  it('says once that the App Store cannot be asked, and shows the steps as soon as it can', async () => {
+    const after = window.setTimeout.bind(window)
+    const soon = (run: () => void, ms?: number): number => after(run, ms === 2000 ? 5 : ms)
+    const timers = vi.spyOn(window, 'setTimeout').mockImplementation(soon as typeof window.setTimeout)
+    onTestFinished(() => { timers.mockRestore() })
+    phoneHost({})
+    let reads = 0
+    let reachable = false
+    answering('phone-store', () => {
+      reads += 1
+      return Promise.resolve(reachable ? json({ step: 'key' }) : json({ error: 'unreachable' }, 502))
+    })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    expect(await readProblem()).toBe(en['publish.failed'])
+    const told = reads
+    await waitFor(() => { expect(reads).toBeGreaterThan(told + 1) })
+    expect(screen.getAllByRole('dialog')).toEqual([sheet])
+    reachable = true
+    expect(await within(sheet).findByRole('textbox', { name: en['appStore.issuerId'] })).toBeTruthy()
+  })
+
+  it.each([['', en['publish.failed']], ['No signing key.', 'No signing key.']])('says why a build ended before it began: "%s"', async (detail, shown) => {
+    phoneHost({ 'phone-build': [[200, { state: 'none' }], [200, { state: 'failed', detail }]], 'phone-store': [[200, { step: 'key' }]] })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    fireEvent.click(within(sheet).getByRole('button', { name: en['install.android'] }))
+    for (let press = 0; press < 2; press += 1) {
+      fireEvent.click(within(sheet).getByRole('button', { name: en['install.start'] }))
+      expect(await readProblem()).toBe(shown)
+      expect(screen.getAllByRole('dialog')).toEqual([sheet])
+    }
+  })
+
+  it('keeps a change of the store page over the read the window began with', async () => {
+    const listing = { name: 'BiteCount', description: '', screenshots: [], missing: [] }
+    phoneHost({ 'phone-listing': [[200, listing]], 'phone-store': [[200, { step: 'key' }]] })
+    const sessionId = `session-${String(Math.random())}`
+    mount({ sessionId })
+    fireEvent.click(within(await openSheet(en['launch.button'])).getByRole('button', { name: en['publish.close'] }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    const first = Promise.withResolvers<Response>()
+    answering('phone-listing', body => 'name' in body ? Promise.resolve(json({ ...listing, name: 'Bites' })) : first.promise)
+    const sheet = await openSheet(en['launch.button'])
+    const name = await within(sheet).findByRole('textbox', { name: en['launch.name'] })
+    fireEvent.change(name, { target: { value: 'Bites' } })
+    fireEvent.blur(name)
+    expect(await within(sheet).findByRole('heading', { name: 'Launch Bites' })).toBeTruthy()
+    await act(async () => {
+      first.resolve(json(listing))
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    expect(within(sheet).getByRole('heading', { name: 'Launch Bites' })).toBeTruthy()
+  })
+
+  it('says that the devices could not be read where the connection closed under the question, and can be asked again', async () => {
+    phoneHost({})
+    answering('app-preview', () => Promise.resolve(json({ ...sitePage(false), app: true, phone: { devices: true } })))
+    const list = vi.fn<Parameters<typeof phoneDeviceAccess>[0]>(() => Promise.reject(new Error('the connection closed')))
+    mount({ devices: phoneDeviceAccess(list, () => {}) })
+    const button = await screen.findByRole('button', { name: en['phone.device'] }) as HTMLButtonElement
+    await waitFor(() => { expect(list).toHaveBeenCalledOnce() })
+    for (let press = 0; press < 2; press += 1) {
+      fireEvent.click(button)
+      expect(await readProblem()).toBe(en['publish.failed'])
+      expect(button.disabled).toBe(false)
+    }
+    expect(list).toHaveBeenCalledTimes(3)
+  })
+
+  it('shows the code of an app that is the workspace itself, under the name of its folder', async () => {
+    FILES['index.html'] = '<!doctype html>\n'
+    FILES['src/app/index.tsx'] = 'export default 1\n'
+    onTestFinished(() => { delete FILES['index.html']; delete FILES['src/app/index.tsx'] })
+    phoneHost({})
+    const { reads } = mount({ requestedFile: { path: 'index.html' } })
+    fireEvent.click(await screen.findByRole('button', { name: en['file.source'] }))
+    expect(await screen.findByRole('button', { name: en['file.preview'] })).toBeTruthy()
+    expect(reads.filter(path => path.startsWith('index.htm/'))).toEqual([])
+    const sheet = await openSheet(en['install.install'])
+    expect(sheet.getAttribute('aria-label')).toBe(t('install.title', { name: 'W' }))
+  })
+
   it('ends with the same controls in the same order beside the app and beside its code', async () => {
     FILES['site/package.json'] = '{}'
     FILES['site/src/app/index.tsx'] = 'export default 1\n'
@@ -805,6 +901,38 @@ describe('a site another device of the account changed', () => {
     await waitFor(() => { expect(screen.getByText(/Dec 9, 2026/)).toBeTruthy() })
     expect(screen.getByText('bright-heron-glides')).toBeTruthy()
     expect(host.opens()).toBe(before + 1)
+  })
+})
+
+describe('the name of a site in the Publish dialog', () => {
+  it('stays as it was entered while the Host saves it, whichever key is pressed', async () => {
+    const saved = Promise.withResolvers<Response>()
+    const renames: string[] = []
+    const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+    const fetch = (input: URL, init: RequestInit) => {
+      switch (input.pathname) {
+        case '/api/app-preview/rename':
+          renames.push((JSON.parse(init.body as string) as { name: string }).name)
+          return saved.promise
+        case '/api/app-preview/stage': return Promise.resolve(json({ error: 'not found' }, 404))
+        default: return Promise.resolve(json(sitePage(true)))
+      }
+    }
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: en['publish.editName'] }))
+    const field = await screen.findByRole('textbox', { name: en['publish.address'] }) as HTMLInputElement
+    fireEvent.change(field, { target: { value: 'calm-sea' } })
+    for (const key of ['Enter', 'Enter', 'Escape', 'Enter']) fireEvent.keyDown(field, { key })
+    expect(renames).toEqual(['calm-sea'])
+    expect(field.value).toBe('calm-sea')
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    await act(async () => {
+      saved.resolve(json({ ...sitePage(true), name: 'calm-sea', address: 'https://calm-sea.aeven.test/' }))
+      await Promise.resolve()
+    })
+    await waitFor(() => { expect(screen.queryByRole('textbox', { name: en['publish.address'] })).toBeNull() })
   })
 })
 

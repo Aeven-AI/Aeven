@@ -6,7 +6,7 @@
  */
 
 /** Files a page's code and data are written in; pictures, fonts and media hold no text a key is pasted into. */
-const TEXT = /\.(?:html?|[cm]?[jt]sx?|css|json|map|txt|md|xml|svg|ya?ml|toml|ini|env|pem|key)$/i
+const TEXT = /\.(?:html?|[cm]?[jt]sx?|css|json|map|txt|md|xml|svg|ya?ml|toml|ini|env|pem|p8|key)$/i
 
 /** What each credential looks like: a prefix its issuer gives to no public value, and enough characters after it to be a real one. */
 const CREDENTIALS: ReadonlyArray<readonly [name: string, form: RegExp]> = [

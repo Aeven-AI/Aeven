@@ -147,6 +147,41 @@ describe('undeclared generated documents', () => {
     }
   })
 
+  it('records the sources of an app a command changes by their paths from the folder above, also beside its declared outputs', async () => {
+    const ctx = await setup()
+    const root = mkdtempSync(join(import.meta.dirname, 'detected-above-'))
+    const fsFiber = await ctx.plugin(LocalFileSystem)
+    const app = (...parts: string[]): string => join(root, 'salon', ...parts)
+    const producedBy = async (args: Record<string, unknown>): Promise<unknown> =>
+      ((await call(ctx, 'bash', { description: 'Change the app', workdir: root, ...args })).meta as { producedFiles: unknown[] } | undefined)?.producedFiles
+    try {
+      mkdirSync(app('src', 'lib'), { recursive: true })
+      mkdirSync(join(root, 'plain'))
+      writeFileSync(app('index.html'), 'page')
+      writeFileSync(app('src', 'lib', 'cart.ts'), 'one')
+      writeFileSync(join(root, 'draft.ts'), 'two, longer')
+      // A folder that is no app is named too, and what changes there is none of an app's code.
+      expect(await producedBy({ command: 'cp draft.ts salon/src/lib/cart.ts && cp draft.ts plain/a.ts' })).toEqual([
+        { path: app('src', 'lib', 'cart.ts'), created: false, source: true },
+      ])
+      expect(await producedBy({ command: "sh <<'EOF'\nprintf css > salon/src/theme.css\nEOF" })).toEqual([
+        { path: app('src', 'theme.css'), created: true, source: true },
+      ])
+      const declared = await producedBy({
+        command: 'printf three > salon/src/lib/cart.ts && printf png > salon/icon.png', output_files: ['salon/icon.png'],
+      })
+      expect(declared).toEqual([
+        { path: app('icon.png'), created: true },
+        { path: app('src', 'lib', 'cart.ts'), created: false, source: true },
+      ])
+      // A command that only reads the app changes nothing of it.
+      expect(await producedBy({ command: 'cat salon/src/lib/cart.ts' })).toBeUndefined()
+    } finally {
+      await fsFiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('records an app built in a workspace that lies below a hidden folder, as a shared project\'s folder does', async () => {
     const ctx = await setup()
     const root = mkdtempSync(join(import.meta.dirname, 'detected-project-'))

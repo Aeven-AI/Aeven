@@ -83,7 +83,9 @@ export function usePhoneBuild(
     if (told === undefined) fail(t('publish.failed'))
     else if (told.state === 'no-tools') fail(t('install.noTools'))
     else {
-      watched.current ||= told.state === 'building'
+      // A build the Host answers as ended already is told here, so the watch above does not tell it again.
+      watched.current = told.state === 'building' || (watched.current && told.state !== 'failed')
+      if (told.state === 'failed') fail(told.detail === '' ? t('publish.failed') : told.detail)
       heard.current?.(told)
       setBuild(told)
     }

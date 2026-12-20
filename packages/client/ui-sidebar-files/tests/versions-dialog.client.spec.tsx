@@ -73,6 +73,38 @@ describe('a file\'s earlier versions', () => {
     expect(onRestore).toHaveBeenCalledExactlyOnceWith('one\nzero\n')
   })
 
+  it.each([
+    ['refuses', () => Promise.resolve({ ok: false, error: { code: 'workspace-file/not-found', message: 'missing' } })],
+    ['is gone during', () => Promise.reject(new Error('the connection closed'))],
+  ])('opens the error dialog where the Host %s the read, and reads the version again once it is chosen again', async (_, failed) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let fails = true
+    const onClose = vi.fn()
+    const remote = {
+      workspaceFiles: {
+        fileHistory: () => Promise.resolve({ ok: true, value: { available: true, entries: ENTRIES } }),
+        historyVersion: () => fails ? failed() : Promise.resolve({ ok: true, value: { text: 'one\nzero\n' } }),
+      },
+    } as unknown as ClientRemote
+    render(
+      <HistoryDialog
+        sessionId="session-1" path="notes.txt" name="notes.txt" current={'one\ntwo\n'} prefer="latest" writable
+        remote={remote} t={t} onClose={onClose} onRestore={() => {}}
+      />,
+    )
+    const problem = await screen.findByText(t('publish.failed'))
+    expect(problem.closest('[role="dialog"], [role="alertdialog"]')).not.toBeNull()
+    expect(screen.queryByRole('status', { name: t('history.loading') })).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByText(t('publish.failed'))).toBeNull() })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Restore this version' })).toHaveProperty('disabled', true)
+    fails = false
+    fireEvent.click(screen.getByRole('button', { name: /Before Æven’s edit/ }))
+    expect(await screen.findByRole('region', { name: 'notes.txt' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Restore this version' })).toHaveProperty('disabled', false)
+  })
+
   it('offers no restore for a file that cannot be written', async () => {
     mount(false)
     await screen.findByRole('list', { name: 'Today' })
@@ -118,6 +150,23 @@ describe('an app\'s earlier versions', () => {
   it('says so when only pictures or other files without text changed', async () => {
     mount(true, [])
     await screen.findByText('No text has changed since this version.')
+  })
+
+  it('opens the error dialog when a version\'s changes cannot be read, and reads them again once it is chosen again', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { onClose } = mount(true)
+    const host = fetch
+    let fails = true
+    vi.stubGlobal('fetch', vi.fn((url: string | URL, init?: RequestInit) =>
+      fails && String(url).endsWith('/versions/changes') ? Promise.resolve(Response.json({ error: 'not found' }, { status: 404 })) : host(url, init)))
+    await screen.findByText(t('publish.failed'))
+    expect(screen.queryByRole('status', { name: t('history.loading') })).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByText(t('publish.failed'))).toBeNull() })
+    expect(onClose).not.toHaveBeenCalled()
+    fails = false
+    fireEvent.click(screen.getByRole('button', { name: /Before Æven’s edit/ }))
+    expect(await screen.findByRole('region', { name: 'src/goals.ts' })).toBeTruthy()
   })
 
   it('opens the error dialog over the versions when the Host refuses the restore', async () => {

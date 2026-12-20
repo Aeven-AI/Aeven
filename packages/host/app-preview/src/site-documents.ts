@@ -83,7 +83,8 @@ export class SiteDocuments {
       if (this.open.get(scope) === opening) this.changedNow(scope)
       return handle
     }, (error: unknown) => {
-      this.open.delete(scope)
+      // A document closed and opened anew meanwhile keeps its place.
+      if (this.open.get(scope) === opening) this.open.delete(scope)
       this.ctx.logger.warn(`app-preview: opening the synced site records failed: ${String(error)}`)
       return undefined
     })

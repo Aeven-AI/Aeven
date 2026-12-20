@@ -38,6 +38,11 @@ describe('credentialIn', () => {
 })
 
 describe('holdsText', () => {
+  it('reads the private key App Store Connect gives out', () => {
+    expect(holdsText('keys/AuthKey_ABCDE12345.p8')).toBe(true)
+  })
+
+
   it('reads code, pages and data, and no pictures or fonts', () => {
     expect(['index.html', 'assets/app.js', 'data.json', 'app.js.map', 'a.MJS'].every(holdsText)).toBe(true)
     expect(['photo.jpg', 'font.woff2', 'clip.mp4', 'LICENSE'].some(holdsText)).toBe(false)

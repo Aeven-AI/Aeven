@@ -23,6 +23,8 @@ export interface AppStoreBuild {
   readonly version: string
   /** Apple still prepares it, testers can install it, or Apple refused it. */
   readonly state: 'processing' | 'ready' | 'refused'
+  /** When Apple received it, in milliseconds since the epoch; 0 while Apple states no time. */
+  readonly uploaded: number
 }
 
 /** An answer of App Store Connect that is no success. */
@@ -153,6 +155,7 @@ export class AppStore {
     return {
       version: typeof build.attributes?.version === 'string' ? build.attributes.version : '',
       state: state === 'VALID' ? 'ready' : state === 'PROCESSING' ? 'processing' : 'refused',
+      uploaded: Date.parse(String(build.attributes?.uploadedDate)) || 0,
     }
   }
 
@@ -179,19 +182,11 @@ export class AppStore {
    */
   async testOwnBuilds(app: string, signal: AbortSignal): Promise<void> {
     const groups = await this.list(`/v1/apps/${app}/betaGroups?limit=200`, signal)
-    if (groups.some(group => group.attributes?.isInternalGroup === true && group.attributes.hasAccessToAllBuilds === true)) return
+    const own = groups.find(group => group.attributes?.isInternalGroup === true && group.attributes.hasAccessToAllBuilds === true)
+    // A group an earlier start made has no tester when adding the account holder failed.
+    if (own !== undefined && (await this.list(`/v1/betaGroups/${own.id}/betaTesters?limit=1`, signal)).length > 0) return
     const holder = (await this.list('/v1/users?filter[roles]=ACCOUNT_HOLDER&limit=1', signal))[0]?.attributes
-    // A group of another kind may have the name already, which Apple takes once per app.
-    const names = new Set(groups.map(group => group.attributes?.name))
-    let name = 'Team'
-    for (let number = 2; names.has(name); number += 1) name = `Team ${String(number)}`
-    const group = (await this.request('POST', '/v1/betaGroups', signal, {
-      data: {
-        type: 'betaGroups',
-        attributes: { name, isInternalGroup: true, hasAccessToAllBuilds: true },
-        relationships: { app: { data: { type: 'apps', id: app } } },
-      },
-    }) as { readonly data: Resource }).data
+    const group = own ?? await this.ownGroup(app, groups, signal)
     if (typeof holder?.username !== 'string') return
     const ofGroup = [{ type: 'betaGroups', id: group.id }]
     try {
@@ -211,6 +206,21 @@ export class AppStore {
     }
   }
 
+  /** Make the group whose testers get every build of an app. */
+  private async ownGroup(app: string, groups: readonly Resource[], signal: AbortSignal): Promise<Resource> {
+    // A group of another kind may have the name already, which Apple takes once per app.
+    const names = new Set(groups.map(group => group.attributes?.name))
+    let name = 'Team'
+    for (let number = 2; names.has(name); number += 1) name = `Team ${String(number)}`
+    return (await this.request('POST', '/v1/betaGroups', signal, {
+      data: {
+        type: 'betaGroups',
+        attributes: { name, isInternalGroup: true, hasAccessToAllBuilds: true },
+        relationships: { app: { data: { type: 'apps', id: app } } },
+      },
+    }) as { readonly data: Resource }).data
+  }
+
   /** Read a list's first page. */
   private async list(path: string, signal: AbortSignal): Promise<readonly Resource[]> {
     const { data } = await this.request('GET', path, signal) as { readonly data?: unknown }
@@ -228,8 +238,15 @@ export class AppStore {
       ...body === undefined ? {} : { body: JSON.stringify(body) },
       signal: AbortSignal.any([signal, AbortSignal.timeout(this.options.timeoutMs)]),
     })
-    const response = await asked.catch((error: unknown) => { throw new AppStoreUnreachableError(error) })
-    const answer = await response.json().catch(() => null) as
+    const unanswered = (error: unknown): never => {
+      signal.throwIfAborted()
+      throw new AppStoreUnreachableError(error)
+    }
+    const response = await asked.catch(unanswered)
+    const answer = await response.json().catch((error: unknown) => {
+      // An answer that is not JSON, such as an empty one, says nothing but its status.
+      return error instanceof SyntaxError ? null : unanswered(error)
+    }) as
       { readonly errors?: ReadonlyArray<{ detail?: unknown; title?: unknown }> } | null
     if (response.ok) return answer ?? {}
     const said = answer?.errors?.[0]

@@ -69,4 +69,22 @@ describe('SiteDocuments', () => {
     expect((await documents.read(OWNER))?.sites.size).toBe(0)
     expect(documents.has(OWNER)).toBe(true)
   })
+
+  it('keeps the document opened anew when an earlier opening of it fails late', async () => {
+    const sync = new MemorySyncNetwork().device().asSync()
+    const open = sync.openDocument.bind(sync)
+    const failing = Promise.withResolvers<never>()
+    const opens = vi.spyOn(sync, 'openDocument').mockReturnValueOnce(failing.promise).mockImplementation(open)
+    const ctx = { get: () => sync, logger: { warn: () => {} } } as unknown as Context
+    const documents = new SiteDocuments(ctx, () => {})
+    const early = documents.read(OWNER)
+    const closed = documents.close(OWNER)
+    await documents.keep(OWNER, site)
+    failing.reject(new Error('the key was replaced'))
+    expect(await early).toBeUndefined()
+    await closed
+    expect(documents.has(OWNER)).toBe(true)
+    expect((await documents.read(OWNER))?.sites.get(KEY)).toEqual(site)
+    expect(opens).toHaveBeenCalledTimes(2)
+  })
 })
