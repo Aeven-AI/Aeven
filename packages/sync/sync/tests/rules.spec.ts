@@ -54,8 +54,10 @@ describe('device presence', () => {
   it('tells a connected device, one that is gone, and one that says nothing', () => {
     const recent = Date.now() - 100
     const old = Date.now() - 10_000
-    const answers = [undefined, {}, { seenAt: recent }, { seenAt: old }, { seenAt: recent, offline: true }, { alwaysOn: true }, { seenAt: old, alwaysOn: true }]
-      .map(entry => [devicePresent(entry, 1_000), deviceGone(entry, 1_000)])
+    const answers = [
+      undefined, {}, { seenAt: recent }, { seenAt: old }, { seenAt: recent, offline: true }, { alwaysOn: true },
+      { seenAt: old, alwaysOn: true },
+    ].map(entry => [devicePresent(entry, 1_000), deviceGone(entry, 1_000)])
     expect(answers).toEqual([
       [false, false], [false, false], [true, false], [false, true], [false, true], [false, false], [false, false],
     ])
