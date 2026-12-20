@@ -156,6 +156,28 @@ describe('the Yjs sync provider', () => {
     theirs.close()
   })
 
+  it('receives on request what another device knows to be sent before the relay pushed it', async () => {
+    const account = owner()
+    const first = await host()
+    const second = await host()
+    await second.sync.receive(account)
+    first.signIn(account)
+    second.signIn(account)
+    await online(first, account)
+    await online(second, account)
+    await first.sync.synchronize(account)
+    await second.sync.synchronize(account)
+    const mine = await first.sync.openDocument(account, 'sent')
+    const theirs = await second.sync.openDocument(account, 'sent')
+    cleanups.push(() => { mine.close(); theirs.close(); relay.pushDelayMs = 0 })
+    relay.pushDelayMs = 60_000
+    mine.doc.getMap('m').set('k', 'sent')
+    await vi.waitFor(() => { expect(first.sync.status(account).pending).toBe(0) })
+    expect(theirs.doc.getMap('m').get('k')).toBeUndefined()
+    await Promise.all([second.sync.receive(account), second.sync.receive(account)])
+    expect(theirs.doc.getMap('m').get('k')).toBe('sent')
+  })
+
   it('publishes a saved change after a transient refusal without another edit', async () => {
     const account = owner()
     const first = await host()

@@ -358,6 +358,11 @@ export interface Config {
    * for, in milliseconds. A page published as files is then published from its copy; a project's publish fails.
    */
   readonly forwardAckMs: number
+  /**
+   * Longest a publish waits for what the account's other devices have already sent, such as that one of them just
+   * changed the page, before it goes on with what is here.
+   */
+  readonly receiveMs: number
   /** How long a Host waits for a publish another device started for it to end, in milliseconds. */
   readonly forwardTimeoutMs: number
   /** How often a Host waiting on another device's publish reads its answer, in milliseconds. */
@@ -415,6 +420,7 @@ export const Config: z<Config> = z.object({
   copiesDir: z.string(),
   keepCopies: z.boolean().default(false),
   forwardAckMs: z.natural().min(1).default(15_000),
+  receiveMs: z.natural().min(1).default(5_000),
   forwardTimeoutMs: z.natural().min(1).default(10 * 60 * 1000),
   forwardPollMs: z.natural().min(1).default(500),
   requestPollMs: z.natural().min(1).default(2_000),
@@ -3565,6 +3571,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const forwardings = new Map<string, Forwarding>()
 
   /**
+   * Take what the conversation's other devices have sent, up to `receiveMs`: one of them may have said a moment ago
+   * that it changed the page, and that reaches this device later than the other knows it to be sent.
+   */
+  const receiveSent = async (sessionId: SessionId, account: string | undefined, signal: AbortSignal): Promise<void> => {
+    const sync = ctx.get('sync')
+    if (sync === undefined) return
+    const scopes = new Set([await siteBucketFor(sessionId, account), account].filter(scope => scope !== undefined))
+    const ended = AbortSignal.any([signal, AbortSignal.timeout(config.receiveMs)])
+    const over = Promise.withResolvers<void>()
+    const end = (): void => { over.resolve() }
+    ended.addEventListener('abort', end, { once: true })
+    const received = Promise.all([...scopes].map(scope => sync.receive(scope))).catch((error: unknown) => {
+      ctx.logger.debug(`app-preview: publishing without asking for newer changes: ${String(error)}`)
+    })
+    await Promise.race([received, over.promise])
+    ended.removeEventListener('abort', end)
+  }
+
+  /**
    * The device whose changes to a conversation's files have yet to arrive here, after a wait for them, or undefined
    * when all are here. Publishing without them would put the version before them online.
    */
@@ -3810,6 +3835,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
   ): ReturnType<typeof publishElsewhere> => {
     const { folder } = placeOf(path)
+    await receiveSent(sessionId, account, signal)
     // The device that holds the folder publishes its files as they are now, so nothing waits for them to arrive here.
     if (await heldFolder(sessionId, folder, signal) === undefined && await holderPresent(sessionId, folder, account)) {
       return await publishElsewhere(sessionId, path, signal, account)

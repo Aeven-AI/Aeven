@@ -71,7 +71,7 @@ const entry = (device: Device, session: string = chat) => device.doc.getMap<{ pe
 describe('the files a conversation\'s last turn left', () => {
   it('holds the next device back until they arrived', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/app.html')
     await mac.turns.ended(chat)
     let here = false
@@ -85,7 +85,7 @@ describe('the files a conversation\'s last turn left', () => {
 
   it('waits from the moment the turn runs, before its files are listed', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     await expect.poll(() => entry(laptop)?.running).toBe(true)
     let ended = false
     setTimeout(() => {
@@ -100,10 +100,10 @@ describe('the files a conversation\'s last turn left', () => {
 
   it('leaves the entry of a device that changed files while this one listed its own', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/app.html')
     const listed = mac.turns.ended(chat)
-    laptop.turns.began(chat, '/aeven/chats')
+    await laptop.turns.began(chat, '/aeven/chats')
     await listed
     expect(entry(mac)).toMatchObject({ peer: 'laptop', running: true })
     laptop.write('chats/app.html')
@@ -116,7 +116,7 @@ describe('the files a conversation\'s last turn left', () => {
     const at = Date.now()
     mac.write('chats/app.html')
     await new Promise(resolve => setTimeout(resolve, 5))
-    mac.turns.began(chat, '/aeven/chats', at)
+    await mac.turns.began(chat, '/aeven/chats', at)
     expect(entry(laptop)?.running).toBe(true)
     await mac.turns.ended(chat)
     expect(await laptop.turns.missing(chat, never)).toBe('mac')
@@ -124,7 +124,7 @@ describe('the files a conversation\'s last turn left', () => {
 
   it('names the device whose files did not come, and waits for them only once', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/app.html')
     await mac.turns.ended(chat)
     expect(await laptop.turns.missing(chat, never)).toBe('mac')
@@ -135,7 +135,7 @@ describe('the files a conversation\'s last turn left', () => {
 
   it('names a device that is off at once when no device can bring its files', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/app.html')
     await mac.turns.ended(chat)
     mac.online = false
@@ -146,7 +146,7 @@ describe('the files a conversation\'s last turn left', () => {
 
   it('waits for a device that comes back after it was found off', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/app.html')
     await mac.turns.ended(chat)
     mac.online = false
@@ -159,7 +159,7 @@ describe('the files a conversation\'s last turn left', () => {
   it('waits again for a device that connects after a wait on the others ran out', async () => {
     const [mac, laptop] = await pair()
     laptop.others.push(new Device('cloud'))
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/app.html')
     await mac.turns.ended(chat)
     mac.online = false
@@ -171,7 +171,7 @@ describe('the files a conversation\'s last turn left', () => {
 
   it('accepts the files from any device, so one that is off holds nothing back', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/app.html')
     await mac.turns.ended(chat)
     mac.deliver(laptop)
@@ -185,11 +185,11 @@ describe('the files a conversation\'s last turn left', () => {
     for (const device of [mac, laptop]) device.others.push(cloud)
     cloud.others.push(mac, laptop)
     await cloud.open()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/one.html')
     await mac.turns.ended(chat)
     mac.deliver(laptop)
-    laptop.turns.began(chat, '/aeven/chats')
+    await laptop.turns.began(chat, '/aeven/chats')
     laptop.write('chats/two.html')
     await laptop.turns.ended(chat)
     cloud.files.set('chats/two.html', { ...laptop.files.get('chats/two.html') })
@@ -198,7 +198,7 @@ describe('the files a conversation\'s last turn left', () => {
 
   it('lists a turn the device was switched off in when it starts again', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     await expect.poll(() => entry(laptop)?.running).toBe(true)
     mac.write('chats/app.html')
     const restarted = new Device('mac')
@@ -212,10 +212,10 @@ describe('the files a conversation\'s last turn left', () => {
 
   it('is nothing for a directory no folder sync carries, and is forgotten with the conversation', async () => {
     const [mac, laptop] = await pair()
-    mac.turns.began(chat, '/elsewhere')
+    await mac.turns.began(chat, '/elsewhere')
     await mac.turns.ended(chat)
     expect(entry(laptop)).toBeUndefined()
-    mac.turns.began(chat, '/aeven/chats')
+    await mac.turns.began(chat, '/aeven/chats')
     mac.write('chats/app.html')
     await mac.turns.ended(chat)
     expect(entry(laptop)).toBeDefined()
@@ -227,7 +227,7 @@ describe('the files a conversation\'s last turn left', () => {
     const mac = new Device('mac', { turnsKept: 2 })
     await mac.open()
     for (const name of ['a', 'b', 'c']) {
-      mac.turns.began(name as SessionId, '/aeven/chats')
+      await mac.turns.began(name as SessionId, '/aeven/chats')
       await new Promise(resolve => setTimeout(resolve, 2))
       await mac.turns.ended(name as SessionId)
     }

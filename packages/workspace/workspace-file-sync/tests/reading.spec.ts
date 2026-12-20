@@ -54,15 +54,33 @@ describe('a reader of a session\'s folder workspace', () => {
 
 describe('a change in the Files pane', () => {
   it('is stated before the save answers, and several at once are listed together', async () => {
-    const began = vi.spyOn(TurnFiles.prototype, 'began').mockReturnValue(undefined)
+    const began = vi.spyOn(TurnFiles.prototype, 'began').mockResolvedValue(undefined)
     const ended = vi.spyOn(TurnFiles.prototype, 'ended').mockResolvedValue(undefined)
     const { ctx, fiber } = await harness({ scanDelayMs: 20 })
     const saved = Date.now()
-    ctx.emit('workspace-files/changed', SessionId('s1'), 'index.html')
+    void ctx.parallel('workspace-files/changed', SessionId('s1'), 'index.html')
     expect(began).toHaveBeenCalledWith('s1', '/aeven/site', expect.any(Number))
     expect(began.mock.calls[0]?.[2]).toBeLessThanOrEqual(saved)
-    ctx.emit('workspace-files/changed', SessionId('s1'), 'style.css')
+    void ctx.parallel('workspace-files/changed', SessionId('s1'), 'style.css')
     await expect.poll(() => ended.mock.calls).toEqual([['s1']])
+    await fiber.dispose()
+  })
+  it('is stated before the save answers in a conversation this device only reads', async () => {
+    const began = vi.spyOn(TurnFiles.prototype, 'began').mockResolvedValue(undefined)
+    vi.spyOn(TurnFiles.prototype, 'ended').mockResolvedValue(undefined)
+    const { ctx, fiber } = await harness({ scanDelayMs: 20 })
+    vi.spyOn(ctx.workspaceRegistry, 'sessionWorkspace').mockReturnValue(undefined)
+    ctx.provide('fs')
+    ctx.set('fs', { processPath: (target: { path: string }) => target.path } as never)
+    ctx.provide('workspaceFiles')
+    ctx.set('workspaceFiles', {
+      locateFile: async () => {
+        await new Promise((resolve) => { setTimeout(resolve, 5) })
+        return { target: { path: '/aeven/chats' } }
+      },
+    } as never)
+    await ctx.parallel('workspace-files/changed', SessionId('s1'), 'page.html')
+    expect(began).toHaveBeenCalledWith('s1', '/aeven/chats', expect.any(Number))
     await fiber.dispose()
   })
 })

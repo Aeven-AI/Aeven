@@ -1822,6 +1822,51 @@ describe('kept page copies', () => {
     expect((await publish()).status).toBe(200)
   })
 
+  /** Sync of an account whose other device sent, a moment ago, that it changed the page. */
+  const syncThat = (receive: (scope: string) => Promise<void>) => ({
+    receive,
+    status: () => ({ state: 'ready', protection: { locked: false } }),
+    openDocument: () => Promise.reject(new Error('no documents in this test')),
+  })
+
+  it('takes what other devices sent before it decides that no file is missing', async () => {
+    const api = await siteApi()
+    let missing: { device: string; connected: boolean } | undefined
+    const asked: string[] = []
+    const desktop = await mount({
+      config: { apiUrl: api.url },
+      services: {
+        identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) },
+        sync: syncThat(async (scope) => {
+          asked.push(scope)
+          await Promise.resolve()
+          missing = { device: 'Studio Mac', connected: true }
+        }),
+        'workspace/session-files-missing': () => missing,
+      },
+      registry: site('desk-live', PUBLISHED),
+    })
+    await files(desktop.workspace, WATER)
+    expect((await post(desktop, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(504)
+    expect(asked).toEqual([OWNER.id])
+    expect(api.calls.some(call => call.endsWith('/publish'))).toBe(false)
+  })
+
+  it('publishes what is here when the other devices cannot be asked, or not in time', async () => {
+    for (const receive of [() => Promise.reject(new Error('the connection ended')), () => new Promise<void>(() => {})]) {
+      const api = await siteApi()
+      const desktop = await mount({
+        config: { apiUrl: api.url, receiveMs: 30 },
+        services: {
+          identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) }, sync: syncThat(receive),
+        },
+        registry: site('desk-live', PUBLISHED),
+      })
+      await files(desktop.workspace, WATER)
+      expect((await post(desktop, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(200)
+    }
+  })
+
   it("fails a project's publish that the present desktop does not start, naming it", async () => {
     const copiesDir = await scratch()
     const api = await siteApi()

@@ -173,7 +173,7 @@ export function apply(ctx: Context, config: Config): void {
       whole &&= current
     }
     if (!whole) partial.add(exec.callId)
-    if (!READING_TOOLS.has(exec.name) && directory !== undefined) files.turns.began(session.id, directory)
+    if (!READING_TOOLS.has(exec.name) && directory !== undefined) files.turns.began(session.id, directory).catch(warn)
     return next()
   })
   ctx.on('agent/status', ({ agent, status }) => {
@@ -183,31 +183,35 @@ export function apply(ctx: Context, config: Config): void {
   })
   // The reader's own changes in the Files pane reach the other devices as a turn's do, gathered as one.
   const edited = new Map<SessionId, NodeJS.Timeout>()
-  const changedIn = (sessionId: SessionId, directory: string, at: number): void => {
-    files.turns.began(sessionId, directory, at)
-    if (edited.has(sessionId)) return
-    edited.set(sessionId, setTimeout(() => {
+  const changedIn = async (sessionId: SessionId, directory: string, at: number): Promise<void> => {
+    const stated = files.turns.began(sessionId, directory, at)
+    if (!edited.has(sessionId)) edited.set(sessionId, setTimeout(() => {
       edited.delete(sessionId)
       // A turn running here lists its own files, with these among them, when it ends.
       if (ctx.get('agents')?.get(sessionId)?.status !== 'running') files.turns.ended(sessionId).catch(warn)
     }, config.scanDelayMs))
+    await stated
   }
-  ctx.on('workspace-files/changed', (sessionId) => {
+  // Stated before the save answers, so another device that publishes right after it waits for the file.
+  ctx.on('workspace-files/changed', async (sessionId) => {
     // The folder's watcher may have listed the change before this event.
     const at = Date.now() - config.scanDelayMs
     const live = ctx.get('sessions')?.get(sessionId)
     const directory = (live === undefined ? undefined : sessionDirectory(ctx, live))
       ?? ctx.workspaceRegistry.sessionWorkspace(sessionId)?.path
-    // Stated before the save answers, so another device that publishes right after it waits for the file.
-    if (directory !== undefined) {
-      changedIn(sessionId, directory, at)
-      return
-    }
-    void (async () => {
+    try {
+      if (directory !== undefined) {
+        await changedIn(sessionId, directory, at)
+        return
+      }
+      // A conversation neither open here nor in a workspace, such as one only read on this device.
       const fs = ctx.get('fs')
       const root = await ctx.get('workspaceFiles')?.locateFile(sessionId, '.', AbortSignal.timeout(config.turnWaitMs), false)
-      if (fs !== undefined && root !== undefined) changedIn(sessionId, fs.processPath(root.target), at)
-    })().catch(warn)
+      if (fs !== undefined && root !== undefined) await changedIn(sessionId, fs.processPath(root.target), at)
+    } catch (error) {
+      // The file is saved; only what the other devices hear about it is late.
+      warn(error)
+    }
   })
   ctx.effect(() => () => { for (const timer of edited.values()) clearTimeout(timer) }, 'workspace-file-sync: edits in the Files pane')
   ctx.on('workspace/session-files-missing', (sessionId, signal) => files.missingFrom(sessionId, signal))

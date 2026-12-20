@@ -249,7 +249,7 @@ export function apply(ctx: Context, config: Config): void {
     }
     return next()
   })
-  ctx.on('workspace-files/changed', (sessionId) => { repositories.edited(sessionId) })
+  ctx.on('workspace-files/changed', sessionId => repositories.edited(sessionId))
   ctx.on('workspace/session-files-missing', (sessionId, signal) => repositories.missingFrom(sessionId, signal))
   ctx.on('file-sync/folder', (folder) => { repositories.folderChanged(folder) })
   ctx.on('agent/disposed', ({ agent }) => {

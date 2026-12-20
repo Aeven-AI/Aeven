@@ -159,6 +159,24 @@ describe('announcing what the Files pane changed', () => {
   })
 })
 
+describe('what hears of a change before its caller does', () => {
+  it('lets every listener finish stating the change before the save, the copy or the new file answers', async () => {
+    const { files, ctx } = await harness({ 'app.js': 'old\n' })
+    const stated: string[] = []
+    ctx.on('workspace-files/changed', async (_sessionId, path) => {
+      await new Promise((resolve) => { setTimeout(resolve, 5) })
+      stated.push(path)
+    })
+    const doc = await files.open(session, 'app.js', signal)
+    await files.write(session, 'app.js', 'new\n', doc.version, signal)
+    expect(stated).toEqual(['app.js'])
+    const copy = await files.duplicate(session, 'app.js', signal)
+    expect(stated).toEqual(['app.js', copy.path])
+    await files.createFile(session, '', 'notes.md', signal)
+    expect(stated).toEqual(['app.js', copy.path, 'notes.md'])
+  })
+})
+
 describe('opening a file with very long lines or too large to edit', () => {
   /** Stream text in the given pieces, as the filesystem's decoder hands it over. */
   async function* pieces(...texts: string[]): AsyncIterable<string> {

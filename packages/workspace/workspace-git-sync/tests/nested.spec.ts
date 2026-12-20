@@ -509,6 +509,13 @@ describe('a turn on one device', () => {
     expect(await cloud.repositories.missingFrom(SESSION, signal)).toBeUndefined()
   })
 
+  it('made in the Files pane is stated before the save answers', async () => {
+    const { desktop } = await shared()
+    await desktop.repositories.edited(SESSION)
+    expect(desktop.turns()).toEqual([SESSION])
+    await desktop.repositories.released(OWNER, SESSION)
+  })
+
   it('that ended before the device knew its peer leaves no statement behind', async () => {
     const { desktop } = await shared()
     const peer: PromiseWithResolvers<string> = Promise.withResolvers()

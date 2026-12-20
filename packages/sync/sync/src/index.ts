@@ -451,6 +451,18 @@ export abstract class Sync extends Service {
   }
 
   /**
+   * Take everything the account's other devices had sent when this was called. A device learns that its change was
+   * sent before the others received it, so a Consumer asks this before it does something an older state would spoil,
+   * such as publishing files another device may just have changed. Documents change as usual meanwhile.
+   * @param _owner - the account, or a shared project's scope.
+   * @returns when the open documents hold it; at once while this device is not connected, or for a scope it does not
+   * sync. It rejects when the connection ends first.
+   */
+  receive(_owner: string): Promise<void> {
+    return Promise.resolve()
+  }
+
+  /**
    * Move the account key from the relay to the user's passkey: this device creates a new key, the relay keeps it
    * only wrapped under the passkey, purges what it stored under the earlier key, and every device starts over. The
    * account's other devices unlock with the passkey before they sync again. Requires a connection.

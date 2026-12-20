@@ -1525,9 +1525,20 @@ export class AccountVault {
       await this.flush()
       if (this.error === 'upload' || this.relay !== relay) throw new Error('session handover has unpublished changes')
     } while (this.store.pending() > 0)
-    await this.catchingUp
-    await this.catchUp(relay)
+    await this.receive()
     if (this.relay !== relay) throw new Error('session handover lost its connection')
+  }
+
+  /**
+   * Apply everything the relay had stored when this was called. The relay answers a writer before it has pushed the
+   * change to the other devices, so what a writer knows to be sent can still be missing here.
+   * @returns when it is applied; at once while this vault is not connected.
+   */
+  async receive(): Promise<void> {
+    const relay = this.relay
+    if (relay === undefined || this.state !== 'online') return
+    await this.catchingUp
+    if (this.relay === relay) await this.catchUp(relay)
   }
 
   /** Destroy open documents and wait for the active outbox pass to stop; no status report follows the call. */

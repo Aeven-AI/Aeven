@@ -1625,22 +1625,24 @@ Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/w
 
 ### `workspace-files/*` events
 
-<a id="workspace-fileschanged--emit"></a>
+<a id="workspace-fileschanged--parallel"></a>
 
-#### `workspace-files/changed` — emit
+#### `workspace-files/changed` — parallel
 
-The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced. The change answers its caller once every listener settled, so what a listener states about it, such as to the account's other devices, is stated by then; a listener starts longer work without returning its promise.
 
 ```ts cordis-catalog
 /**
  * The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed,
  * copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+ * The change answers its caller once every listener settled, so what a listener states about it, such as to the
+ * account's other devices, is stated by then; a listener starts longer work without returning its promise.
  * @param sessionId - the Session whose files changed.
  * @param path - the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the
  * workspace, else absolute; for a rename, the entry's new path.
- * @mode emit
+ * @mode parallel
  */
-'workspace-files/changed'(sessionId: SessionId, path: string): void
+'workspace-files/changed'(sessionId: SessionId, path: string): Promise<void> | void
 ```
 
 Types: [SessionId](core.md)
