@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   finish: undefined as (() => void) | undefined,
   starting: undefined as Promise<void> | undefined,
   opening: undefined as Promise<void> | undefined,
+  sizing: undefined as Promise<void> | undefined,
   asked: 0,
 }))
 
@@ -21,7 +22,8 @@ vi.mock('puppeteer-core', () => ({
     // Like Puppeteer, a start or a new tab whose browser is ended meanwhile may never settle.
     await state.starting
     const tab = {
-      on: () => {}, close: async () => {}, setRequestInterception: async () => {}, setViewport: async () => {}, setDefaultTimeout: () => {},
+      on: () => {}, close: async () => {}, setRequestInterception: async () => {},
+      setViewport: async () => { await state.sizing }, setDefaultTimeout: () => {},
       setContent: async () => {}, waitForNetworkIdle: async () => {}, evaluate: async () => true,
       screenshot: () => new Promise((done) => { state.finish = () => { done(new Uint8Array([1])) } }),
     }
@@ -62,6 +64,7 @@ describe('PreviewBrowser', () => {
     state.chrome = undefined
     state.starting = undefined
     state.opening = undefined
+    state.sizing = undefined
   })
 
   it('leaves no timer behind when a screenshot ends after the Host began to stop', async () => {
@@ -108,6 +111,24 @@ describe('PreviewBrowser', () => {
     const stopped = browser.dispose().then(() => 'stopped')
     expect(await Promise.race([stopped, new Promise((resolve) => { setTimeout(() => { resolve('waits') }, 500) })])).toBe('stopped')
     await drawn
+  })
+
+  it('starts no folder server for a screenshot that goes on after the Host stopped', async () => {
+    const servers = () => process.getActiveResourcesInfo().filter(kind => kind === 'TCPServerWrap').length
+    let sized = (): void => {}
+    let sizing = false
+    state.sizing = { then: (done: () => void) => { sized = done; sizing = true } } as unknown as Promise<void>
+    const browser = preview()
+    const before = servers()
+    const refused = expect(browser.screenshot(
+      { kind: 'file', path: import.meta.filename }, { width: 10, height: 10, quality: 80 }, 1_000, new AbortController().signal,
+    )).rejects.toThrow('the Host is stopping')
+    await vi.waitFor(() => { expect(sizing).toBe(true) })
+    await browser.dispose()
+    await refused
+    sized()
+    await new Promise((resolve) => { setTimeout(resolve, 50) })
+    expect(servers()).toBe(before)
   })
 
   it('starts no browser once the Host began to stop', async () => {

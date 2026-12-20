@@ -77,14 +77,16 @@ export class PreviewBrowser {
   private readonly servers = new Map<string, Promise<FolderServer>>()
 
   /** The running server of a folder, started on first use; a failed start is tried again on the next. */
-  private serverOf(folder: string): Promise<FolderServer> {
+  private async serverOf(folder: string): Promise<FolderServer> {
+    // A screenshot may go on for a moment after the stop closed the servers.
+    this.stopped.signal.throwIfAborted()
     let server = this.servers.get(folder)
     if (server === undefined) {
       server = serveFolder(folder)
       this.servers.set(folder, server)
       server.catch(() => { this.servers.delete(folder) })
     }
-    return server
+    return await server
   }
 
   /**

@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-[`PreviewBrowser`](../../../../packages/host/artifact-previews/README.zh.md) 与 Motion 审查在浏览器结束后释放它的管道，并关闭 Puppeteer 的信号处理器；dispose 会等待浏览器关闭，并结束仍在启动的浏览器。浏览器被结束后，两者都不再等待它的工作（`untilEnded`），并通过接受中止信号的 Puppeteer `waitForTarget` 打开标签页（`openTab`）；这两个函数都由 `@aeven/motion-hyperframes/browser` 导出。更新程序本身不受影响：它属于已安装的 Chrome。收到信号后，[CLI 的关闭期限](../../../../apps/cli/reference/README.zh.md)在进程真正退出前一直有效。期限本身不会让进程继续运行；到期时，它会先列出仍打开的句柄类型，再强制退出。
+[`PreviewBrowser`](../../../../packages/host/artifact-previews/README.zh.md) 与 Motion 审查在浏览器结束后释放它的管道，并关闭 Puppeteer 的信号处理器；dispose 会等待浏览器关闭，并结束仍在启动的浏览器。浏览器被结束后，两者都不再等待它的工作（`untilEnded`），并通过接受中止信号的 Puppeteer `waitForTarget` 打开标签页（`openTab`）；这两个函数都由 `@aeven/motion-hyperframes/browser` 导出。停止之后仍短暂继续的截图不会再启动文件夹服务器，否则没有任何代码会关闭它。更新程序本身不受影响：它属于已安装的 Chrome。收到信号后，[CLI 的关闭期限](../../../../apps/cli/reference/README.zh.md)在进程真正退出前一直有效。期限本身不会让进程继续运行；到期时，它会先列出仍打开的句柄类型，再强制退出。
 
 ## 考虑过的替代方案
 
