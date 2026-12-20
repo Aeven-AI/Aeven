@@ -6,7 +6,7 @@
  * preview is connected; a publish runs the project's `build` script and publishes what it writes.
  * @module
  */
-import { rm, stat } from 'node:fs/promises'
+import { readdir, rm, stat } from 'node:fs/promises'
 import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -160,8 +160,10 @@ export interface DevServersOptions {
   readonly startTimeoutMs: number
   /** How long installing a project's packages may take, in milliseconds. */
   readonly installTimeoutMs: number
-  /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
+  /** How long a dev server keeps running with no preview connected, no request and no loan, in milliseconds. */
   readonly idleMs: number
+  /** Most dev servers kept running with no preview connected, for the next opening of their app. */
+  readonly maxIdle: number
   /** How long a stopped process tree has between SIGTERM and SIGKILL, in milliseconds. */
   readonly graceMs: number
   /** Most bytes of a script's output kept for the report of a failure. */
@@ -182,14 +184,50 @@ interface Running {
   readonly sockets: Set<Duplex>
   /** Readers outside the preview holding it, such as a card picture being drawn; it keeps running while any does. */
   loans: number
+  /** Requests being answered; a first bundle can take longer than the idle time. */
+  requests: number
+  /** Whether a person opened the app on it, rather than only a card picture being drawn from it. */
+  opened: boolean
+  /** The project's settings files as it read them when it started, by {@link settingsOf}. */
+  settings: Promise<string>
+  /** Its place in the order servers were last used, once it is kept only for the next opening of its app. */
+  idleSince: number | undefined
   timer: NodeJS.Timeout | undefined
+}
+
+/** Who borrows a dev server: a `person` whose phone shows the app, or the `picture` of its card. */
+export type DevServerReader = 'person' | 'picture'
+
+/**
+ * How long an opened page may pause between two of its requests before it connects for live reload; its server counts
+ * as idle only after that, so opening another app never stops one that is still loading.
+ */
+const PAGE_PAUSE_MS = 15_000
+
+/** Files a dev server reads once, as it starts: package lists, the tools' configuration and environment files. */
+const SETTINGS = new RegExp(`^(?:${[
+  'package\\.json', 'app\\.json', '\\.babelrc', '\\.env(?:\\..+)?', '.+\\.config\\.[cm]?[jt]s',
+  ...LOCKFILES.map(([name]) => name.replaceAll('.', '\\.')),
+].join('|')})$`)
+
+/**
+ * The state of the files a dev server read as it started.
+ * @param root - the project folder.
+ * @returns a text that changes when one of them is added, removed or written.
+ */
+async function settingsOf(root: string): Promise<string> {
+  const names = (await readdir(root).catch(() => [])).filter(name => SETTINGS.test(name)).sort()
+  return (await Promise.all(names.map(async (name) => {
+    const entry = await stat(join(root, name)).catch(() => undefined)
+    return `${name}:${String(entry?.mtimeMs)}:${String(entry?.size)}`
+  }))).join('\n')
 }
 
 /** A running dev server lent to a reader outside the preview. */
 export interface DevServerLoan {
   /** Where it answers, such as `http://127.0.0.1:5173`. */
   readonly origin: string
-  /** Give it back: a server started for this loan alone stops now, any other starts its idle time. Once only. */
+  /** Give it back, which starts the server's idle time unless something else uses it. Once only. */
   release(): void
 }
 
@@ -213,7 +251,10 @@ function follow(stream: Readable | undefined, keep: number, onLine: (line: strin
 /**
  * The dev servers of the projects whose previews are open, one per project folder, each started by the first request
  * that needs it and stopped once {@link DevServersOptions.idleMs} passes with no live-reload connection, no request
- * and no loan. A site's preview and a reader outside it, such as a card picture, share one project's server.
+ * and no loan. Until then the next opening of the app finds it running; past {@link DevServersOptions.maxIdle} such
+ * servers, the ones only a card picture used stop first, then the least recently used. An idle server whose project's
+ * settings files changed is started anew. A site's preview and a reader outside it, such as a card picture, share one
+ * project's server.
  */
 export class DevServers {
   /** By project folder. */
@@ -222,6 +263,10 @@ export class DevServers {
   private readonly roots = new Map<string, string>()
   /** Running installs by project folder, which every caller of the same project waits for. */
   private readonly installs = new Map<string, Promise<boolean>>()
+  /** Servers being stopped, which the preview's own stop waits for. */
+  private readonly stopping = new Set<Promise<void>>()
+  /** Counts the servers' uses, which orders them. */
+  private uses = 0
   /** Ends the installs when the preview stops. */
   private readonly closing = new AbortController()
 
@@ -244,20 +289,36 @@ export class DevServers {
     withPage: (html: string) => string, dropped: ReadonlySet<string>,
   ): Promise<boolean> {
     this.roots.set(site, project.root)
-    const server = this.started(project.root, project)
-    let where: { host: string; port: number }
+    const server = await this.current(project)
+    server.opened = true
+    server.requests += 1
+    this.touch(server, project.root)
     try {
-      where = await server.listening
-    } catch {
-      // The start failed and was reported; the site is served as files.
-      return false
+      let where: { host: string; port: number }
+      try {
+        where = await server.listening
+      } catch {
+        // The start failed and was reported; the site is served as files.
+        return false
+      }
+      await this.pass(project.kind, where, req, res, withPage, dropped)
+      return true
+    } finally {
+      server.requests -= 1
+      this.touch(server, project.root)
     }
-    this.touch(project.root)
+  }
+
+  /** Pass one request to a dev server and its answer back, resolving once the answer ended. */
+  private async pass(
+    kind: DevProjectKind, where: { readonly host: string; readonly port: number }, req: IncomingMessage, res: ServerResponse,
+    withPage: (html: string) => string, dropped: ReadonlySet<string>,
+  ): Promise<void> {
     const headers: IncomingHttpHeaders = {}
     for (const [key, value] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(key) && !dropped.has(key)) headers[key] = value
     // An answer the page script is added to must be readable as it is.
     headers['accept-encoding'] = 'identity'
-    Object.assign(headers, localHeaders(project.kind, where.port, req.headers))
+    Object.assign(headers, localHeaders(kind, where.port, req.headers))
     await new Promise<void>((resolve) => {
       const upstream = httpRequest({ host: where.host, port: where.port, method: req.method, path: req.url, headers }, (answer) => {
         const type = answer.headers['content-type'] ?? ''
@@ -290,7 +351,6 @@ export class DevServers {
       res.once('close', () => { upstream.destroy(); resolve() })
       req.pipe(upstream)
     })
-    return true
   }
 
   /**
@@ -320,14 +380,15 @@ export class DevServers {
     if (head.byteLength > 0) upstream.write(head)
     socket.pipe(upstream).pipe(socket)
     server.sockets.add(socket)
-    this.touch(root)
+    server.opened = true
+    this.touch(server, root)
     let closed = false
     const close = (): void => {
       if (closed) return
       closed = true
       upstream.destroy()
       socket.destroy()
-      if (server.sockets.delete(socket)) this.touch(root)
+      if (server.sockets.delete(socket)) this.touch(server, root)
     }
     socket.once('close', close)
     socket.on('error', close)
@@ -337,26 +398,35 @@ export class DevServers {
   }
 
   /**
+   * Start a project's dev server ahead of the page a person is opening, when none runs, so it starts while the page's
+   * frame does. Nothing waits for it; a failed start is reported, and the page's own request tries again.
+   * @param project - the project.
+   */
+  warm(project: DevProject): void {
+    void this.current(project).then(async (server) => {
+      server.opened = true
+      if (await server.listening.then(() => true, () => false)) this.touch(server, project.root)
+    })
+  }
+
+  /**
    * Lend a project's dev server to a reader outside the preview, starting it when none runs. It keeps running until
    * the loan is given back.
    * @param project - the project.
+   * @param reader - who borrows it.
    * @returns the loan, or undefined when the server could not start, which was reported.
    */
-  async lend(project: DevProject): Promise<DevServerLoan | undefined> {
-    const fresh = !this.running.has(project.root)
-    const server = this.started(project.root, project)
+  async lend(project: DevProject, reader: DevServerReader): Promise<DevServerLoan | undefined> {
+    const server = await this.current(project)
+    if (reader === 'person') server.opened = true
     server.loans += 1
-    clearTimeout(server.timer)
-    server.timer = undefined
+    this.touch(server, project.root)
     let returned = false
     const release = (): void => {
       if (returned) return
       returned = true
       server.loans -= 1
-      if (this.running.get(project.root) !== server) return
-      // A server only this reader needed is not left running for the idle time.
-      if (fresh && server.loans === 0 && server.sockets.size === 0) void this.stop(project.root)
-      else this.touch(project.root)
+      this.touch(server, project.root)
     }
     const where = await server.listening.catch(() => undefined)
     if (where === undefined) {
@@ -471,7 +541,16 @@ export class DevServers {
   /** Stop every dev server and install, and wait until their process trees are gone. */
   async stopAll(): Promise<void> {
     this.closing.abort()
-    await Promise.all([...this.installs.values(), ...[...this.running.keys()].map(async (root) => { await this.stop(root) })])
+    for (const root of this.running.keys()) this.stop(root)
+    await Promise.all([...this.installs.values(), ...this.stopping])
+  }
+
+  /** The dev server a project's next reader uses: an idle one whose project's settings changed since is started anew. */
+  private async current(project: DevProject): Promise<Running> {
+    const known = this.running.get(project.root)
+    if (known?.idleSince !== undefined && await settingsOf(project.root) !== await known.settings
+      && this.running.get(project.root) === known && !inUse(known)) this.stop(project.root)
+    return this.started(project.root, project)
   }
 
   /** The project's running dev server, started now when none runs. */
@@ -486,6 +565,11 @@ export class DevServers {
       listening,
       sockets: new Set(),
       loans: 0,
+      requests: 0,
+      opened: false,
+      // Read once it listens, since starting it may write some of them.
+      settings: listening.then(() => settingsOf(root), () => ''),
+      idleSince: undefined,
       timer: undefined,
     }
     this.running.set(root, server)
@@ -505,6 +589,7 @@ export class DevServers {
    * exits first or prints no address within {@link DevServersOptions.startTimeoutMs}.
    */
   private async launch(project: DevProject, slot: { handle: SubprocessHandle | undefined }): Promise<{ host: string; port: number }> {
+    this.closing.signal.throwIfAborted()
     const program = await this.options.resolve(project.manager)
     const port = await freePort()
     const started = this.options.spawn({
@@ -543,26 +628,46 @@ export class DevServers {
     })
   }
 
-  /** Restart a project's idle time, which runs only while no live-reload connection is open and no loan held. */
-  private touch(root: string): void {
-    const server = this.running.get(root)
-    if (server === undefined) return
+  /** Restart a server's idle time, which runs only while nothing uses it; one that stopped meanwhile has none. */
+  private touch(server: Running, root: string): void {
+    if (this.running.get(root) !== server) return
     clearTimeout(server.timer)
-    server.timer = server.sockets.size > 0 || server.loans > 0 ? undefined : setTimeout(() => { void this.stop(root) }, this.options.idleMs)
+    server.timer = undefined
+    server.idleSince = undefined
+    if (inUse(server)) return
+    const pause = server.opened ? Math.min(PAGE_PAUSE_MS, this.options.idleMs) : 0
+    const rest = (): void => {
+      server.timer = setTimeout(() => { this.stop(root) }, this.options.idleMs - pause)
+      server.idleSince = this.uses++
+      this.trim()
+    }
+    if (pause === 0) rest()
+    else server.timer = setTimeout(rest, pause)
   }
 
-  /** Stop a project's dev server and wait until its process tree is gone. */
-  private async stop(root: string): Promise<void> {
+  /** Stop the idle servers past {@link DevServersOptions.maxIdle}: those no person opened first, then the least recently used. */
+  private trim(): void {
+    const idle = [...this.running].filter(([, server]) => server.idleSince !== undefined)
+    const order = (server: Running): number => (server.opened ? this.uses : 0) + (server.idleSince ?? 0)
+    idle.sort(([, left], [, right]) => order(left) - order(right))
+    for (const [root] of idle.slice(0, Math.max(0, idle.length - this.options.maxIdle))) this.stop(root)
+  }
+
+  /** Stop a project's dev server; {@link DevServers.stopAll} waits until its process tree is gone. */
+  private stop(root: string): void {
     const server = this.running.get(root)
     if (server === undefined) return
     this.forget(root, server)
     for (const socket of server.sockets) socket.destroy()
-    // A server still starting has no process yet when its start awaits the executable or a port.
-    await server.listening.catch(() => undefined)
-    const { handle } = server
-    if (handle === undefined) return
-    handle.terminate()
-    await handle.waitForExit()
+    const gone = (async () => {
+      // A server still starting has no process yet when its start awaits the executable or a port.
+      await server.listening.catch(() => undefined)
+      const { handle } = server
+      if (handle === undefined) return
+      handle.terminate()
+      await handle.waitForExit()
+    })().finally(() => { this.stopping.delete(gone) })
+    this.stopping.add(gone)
   }
 
   /** Drop a project's dev server from the table, with its idle timer. */
@@ -570,6 +675,11 @@ export class DevServers {
     clearTimeout(server.timer)
     this.running.delete(root)
   }
+}
+
+/** Whether a preview, a request or a loan uses a server now. */
+function inUse(server: Running): boolean {
+  return server.sockets.size > 0 || server.requests > 0 || server.loans > 0
 }
 
 /**

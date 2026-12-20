@@ -7,7 +7,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative as relativePath, sep } from 'node:path'
+import { isAbsolute, join, relative as relativePath, resolve as resolvePath, sep } from 'node:path'
 import { createServer } from 'node:net'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -24,7 +24,8 @@ import type { SettingsScope } from '@aeven/settings'
 import type {} from '@aeven/sync'
 import type { SubprocessHandle } from '@aeven/subprocess'
 import {
-  folderSummarySchema, localChangesSchema, SyncthingRequestError, SyncthingRest, type FolderSummary, type SyncthingEvent,
+  folderSummarySchema, localChangesSchema, SyncthingRequestError, SyncthingRest,
+  type FolderConfig, type FolderSummary, type SyncthingEvent,
 } from './rest.ts'
 
 /** Provider configuration. */
@@ -102,8 +103,35 @@ const IGNORE_SETTINGS = Schema.object({
   ignores: Schema.array(Schema.string()).default([]),
 })
 
-/** Events that change a folder's status. */
-const FOLDER_EVENTS = ['StateChanged', 'FolderSummary', 'FolderErrors', 'LocalIndexUpdated'] as const
+/** Events the provider follows: those that change a folder's status or files, and those that change who is connected. */
+const FOLLOWED_EVENTS = [
+  'StateChanged', 'FolderSummary', 'FolderErrors', 'LocalIndexUpdated', 'DeviceConnected', 'DeviceDisconnected',
+] as const
+
+/** The subject of the device events, among the folder ids the other events name. */
+const CONNECTIONS = ''
+
+/**
+ * Longest an answer that a file is still missing, or who is connected, stands while Syncthing reports no event about
+ * it, in milliseconds. An event ends it at once; this covers one that was lost.
+ */
+const ANSWER_STANDS_MS = 1_000
+
+/** Requests of one kind in flight at once, such as one per file of a mark; more do not answer sooner over loopback. */
+const REQUESTS_AT_ONCE = 8
+
+/** When Syncthing was asked about a subject, and how many events about it had been reported by then. */
+interface Asked {
+  running: Running
+  at: number
+  events: number
+}
+
+/** A folder as the provider writes it to `/rest/config/folders`. */
+interface WrittenFolder extends FolderWatch {
+  id: FileSyncFolderId
+  [field: string]: unknown
+}
 
 /** How a folder notices changes of its files, in Syncthing's own configuration fields. */
 interface FolderWatch {
@@ -236,6 +264,26 @@ export default class SyncthingFileSync extends FileSync {
   private readonly left = new Set<FileSyncFolderId>()
   /** Folders {@link unshare} ended whose removal Syncthing has yet to take. */
   private readonly ended = new Set<FileSyncFolderId>()
+  /** Each folder's configuration as last written to the running process, so an unchanged one is not written again. */
+  private readonly written = new Map<FileSyncFolderId, WrittenFolder>()
+  /** Folders written before a device was added, which are written again even when their own configuration is the same. */
+  private readonly outdated = new Set<FileSyncFolderId>()
+  /** Each folder's ignore patterns as last written to the running process; writing them scans the whole folder. */
+  private readonly writtenIgnores = new Map<FileSyncFolderId, string>()
+  /** Each device's configuration as last written to the running process. */
+  private readonly writtenDevices = new Map<string, string>()
+  /** The process whose events {@link followEvents} receives; while it receives none, every answer is asked for again. */
+  private followed: Running | undefined
+  /** Events reported per folder, and under {@link CONNECTIONS} for devices. */
+  private readonly reported = new Map<string, number>()
+  /** Each mark {@link holds} found incomplete: its files, those missing or not checked yet before those held. */
+  private readonly incomplete = new WeakMap<FileSyncMark, Asked & { order: string[] }>()
+  /** Files {@link prioritize} found on their way, by folder and path. */
+  private readonly onTheWay = new Map<string, Asked>()
+  /** The connected devices as last read. */
+  private connections: Asked & { devices: Set<string> } | undefined
+  /** Each shared folder's directory in the form {@link folderAt} compares. */
+  private readonly roots = new WeakMap<FileSyncFolder, string>()
   /** Each account's peers, as {@link setPeers} last listed them. */
   private readonly peers = new Map<string, readonly FileSyncPeerId[]>()
   private readonly statuses = new Map<FileSyncFolderId, FileSyncFolderStatus>()
@@ -298,9 +346,7 @@ export default class SyncthingFileSync extends FileSync {
     if (paused) this.pausedOwners.add(owner)
     else this.pausedOwners.delete(owner)
     await this.write(async (running) => {
-      for (const folder of this.folders.values()) {
-        if (folder.owner === owner) await this.applyFolder(running, folder)
-      }
+      await this.applyFolders(running, this.foldersOf(owner))
       await this.turnWatches(running, true)
     })
   }
@@ -317,9 +363,7 @@ export default class SyncthingFileSync extends FileSync {
   }
 
   private async reapplyFolders(): Promise<void> {
-    await this.write(async (running) => {
-      for (const folder of this.folders.values()) await this.applyFolder(running, folder)
-    })
+    await this.write(running => this.applyFolders(running, [...this.folders.values()]))
   }
 
   /** @inheritdoc */
@@ -340,10 +384,12 @@ export default class SyncthingFileSync extends FileSync {
     this.demand()
     await this.write(async (running) => {
       await this.applyDevices(running)
-      for (const folder of this.folders.values()) {
-        if (folder.owner === owner) await this.applyFolder(running, folder)
-      }
+      await this.applyFolders(running, this.foldersOf(owner))
     })
+  }
+
+  private foldersOf(owner: string): FileSyncFolder[] {
+    return [...this.folders.values()].filter(folder => folder.owner === owner)
   }
 
   /** @inheritdoc */
@@ -364,13 +410,28 @@ export default class SyncthingFileSync extends FileSync {
   private async connectedDevices(): Promise<Set<string>> {
     const running = this.running
     if (running === undefined) return new Set()
+    if (this.connections !== undefined && this.stands(running, CONNECTIONS, this.connections)) return this.connections.devices
     try {
-      return await running.rest.connectedDevices()
+      const asked = this.asking(running, CONNECTIONS)
+      const devices = await running.rest.connectedDevices()
+      this.connections = { ...asked, devices }
+      return devices
     } catch (error) {
       // A process that stopped or restarts answers no request, and holds no connection either.
       if (error instanceof SyncthingRequestError) return new Set()
       throw error
     }
+  }
+
+  /** Note that Syncthing is asked about a folder, or about {@link CONNECTIONS}, now. */
+  private asking(running: Running, subject: string): Asked {
+    return { running, at: Date.now(), events: this.reported.get(subject) ?? 0 }
+  }
+
+  /** Whether an answer still stands: events are followed, none about its subject came since, and it is recent. */
+  private stands(running: Running, subject: string, asked: Asked): boolean {
+    return this.followed === running && asked.running === running && asked.events === (this.reported.get(subject) ?? 0)
+      && Date.now() - asked.at < ANSWER_STANDS_MS
   }
 
   /** The other devices a folder travels to: its account's peers, or the subset it names, and the file cloud. */
@@ -396,8 +457,8 @@ export default class SyncthingFileSync extends FileSync {
     this.left.delete(folder.id)
     this.demand()
     await this.write(async (running) => {
-      await this.startOverIfReplaced(running, folder)
-      await this.applyFolder(running, folder)
+      await this.startOverIfReplaced(running, folder, (await running.rest.folders()).find(candidate => candidate.id === folder.id))
+      await this.applyFolders(running, [folder])
       await this.refreshStatus(running, folder.id)
     })
     if (folder.derived === true) await this.dropConflictCopies(folder)
@@ -437,13 +498,18 @@ export default class SyncthingFileSync extends FileSync {
 
   /** @inheritdoc */
   folderAt(path: string): FileSyncPlace | undefined {
-    let found: { folder: FileSyncFolder; relative: string } | undefined
-    for (const folder of this.folders.values()) {
-      const inside = relativePath(folder.path, path)
-      if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) continue
-      if (found === undefined || folder.path.length > found.folder.path.length) found = { folder, relative: inside.split(sep).join('/') }
+    const { folders, roots } = this
+    const at = comparable(path)
+    let found: { folder: FileSyncFolder; root: string } | undefined
+    for (const folder of folders.values()) {
+      let root = roots.get(folder)
+      if (root === undefined) roots.set(folder, root = comparable(folder.path))
+      if (!at.startsWith(root) || (at.length > root.length && !root.endsWith(sep) && at[root.length] !== sep)) continue
+      if (found === undefined || root.length > found.root.length) found = { folder, root }
     }
-    return found === undefined ? undefined : { id: found.folder.id, owner: found.folder.owner, relative: found.relative }
+    if (found === undefined) return undefined
+    const { id, owner, path: directory } = found.folder
+    return { id, owner, relative: relativePath(directory, path).split(sep).join('/') }
   }
 
   /** @inheritdoc */
@@ -457,10 +523,14 @@ export default class SyncthingFileSync extends FileSync {
     })
     const [{ sequence = 0 }, changed] = await Promise.all([running.rest.folderStatus(id), running.rest.changedFiles(id, since)])
     const mark: FileSyncMark = { peer: running.peer, sequence }
-    if (changed.size > this.config.markFiles) return mark
+    if (changed === undefined) return mark
+    // Each device's Syncthing makes its own in a folder shared inside this one, so another device's may never arrive.
+    const names = [...changed].filter(path => !path.split('/').some(name => name === IGNORE_FILE || SYNCTHING_DIRECTORIES.includes(name)))
+    if (names.length > this.config.markFiles) return mark
     const files: Record<string, FileSyncVersion> = {}
-    for (const path of changed) {
-      const local = (await running.rest.file(id, path))?.local
+    const entries = await eachOf(names, path => running.rest.file(id, path))
+    for (const [index, path] of names.entries()) {
+      const local = entries[index]?.local
       if (local !== null && local !== undefined) files[path] = versionOf(local.version)
     }
     return { ...mark, files }
@@ -470,13 +540,33 @@ export default class SyncthingFileSync extends FileSync {
   async holds(id: FileSyncFolderId, mark: FileSyncMark): Promise<boolean> {
     const running = this.running
     if (!this.folders.has(id) || running === undefined || mark.peer === running.peer) return true
-    if (mark.files === undefined) {
+    const before = this.incomplete.get(mark)
+    if (before !== undefined && this.stands(running, id, before)) return false
+    const asked = this.asking(running, id)
+    const { files } = mark
+    if (files === undefined) {
       const status = await running.rest.folderStatus(id)
-      return (status.remoteSequence?.[mark.peer] ?? 0) >= mark.sequence && status.needFiles <= (status.pullErrors ?? 0)
+      if ((status.remoteSequence?.[mark.peer] ?? 0) >= mark.sequence && status.needFiles <= (status.pullErrors ?? 0)) return true
+      this.incomplete.set(mark, { ...asked, order: [] })
+      return false
     }
-    for (const [path, version] of Object.entries(mark.files)) {
-      const here = versionOf((await running.rest.file(id, path))?.local?.version)
-      if (Object.entries(version).some(([device, count]) => (here[device] ?? 0) < count)) return false
+    // What was missing is asked for first, and every file again before the mark counts as held.
+    const order = before?.order ?? Object.keys(files)
+    for (let start = 0; start < order.length; start += REQUESTS_AT_ONCE) {
+      const batch = order.slice(start, start + REQUESTS_AT_ONCE)
+      const held = await eachOf(batch, async (path) => {
+        const here = versionOf((await running.rest.file(id, path))?.local?.version)
+        return Object.entries(files[path] ?? {}).every(([device, count]) => (here[device] ?? 0) >= count)
+      })
+      if (held.every(Boolean)) continue
+      this.incomplete.set(mark, {
+        ...asked,
+        order: [
+          ...batch.filter((_, index) => held[index] === false), ...order.slice(start + REQUESTS_AT_ONCE),
+          ...batch.filter((_, index) => held[index] === true), ...order.slice(0, start),
+        ],
+      })
+      return false
     }
     return true
   }
@@ -486,6 +576,10 @@ export default class SyncthingFileSync extends FileSync {
     if (!this.folders.has(id) || !this.started) return false
     const running = await this.ready
     const file = `folder=${encodeURIComponent(id)}&file=${encodeURIComponent(path)}`
+    const found = this.onTheWay.get(file)
+    if (found !== undefined && this.stands(running, id, found)) return true
+    const asked = this.asking(running, id)
+    this.onTheWay.delete(file)
     let info: unknown
     try {
       info = await running.rest.request('GET', `/rest/db/file?${file}`)
@@ -496,6 +590,8 @@ export default class SyncthingFileSync extends FileSync {
     }
     if (!wantedFromPeers(info)) return false
     await running.rest.request('POST', `/rest/db/prio?${file}`)
+    for (const [other, earlier] of this.onTheWay) if (asked.at - earlier.at >= ANSWER_STANDS_MS) this.onTheWay.delete(other)
+    this.onTheWay.set(file, asked)
     return true
   }
 
@@ -744,7 +840,12 @@ export default class SyncthingFileSync extends FileSync {
    * resumes it by sharing it. A folder that was unshared, or whose directory is gone, is removed.
    */
   private async applyAll(running: Running): Promise<void> {
-    for (const folder of await running.rest.folders()) {
+    // Nothing written before counts: the process may be a new one, or have refused a write.
+    this.written.clear()
+    this.writtenIgnores.clear()
+    this.writtenDevices.clear()
+    const configured = new Map((await running.rest.folders()).map(folder => [folder.id, folder]))
+    for (const folder of configured.values()) {
       const id = brandString<FileSyncFolderId>(folder.id)
       if (!folder.label.startsWith(LABEL_PREFIX) || this.folders.has(id)) continue
       if (this.ended.has(id) || !await directoryExists(folder.path)) await this.removeFolder(running, id)
@@ -754,11 +855,13 @@ export default class SyncthingFileSync extends FileSync {
       }
     }
     await this.applyDevices(running)
-    for (const folder of this.folders.values()) {
-      await this.startOverIfReplaced(running, folder)
-      await this.applyFolder(running, folder)
-      await this.refreshStatus(running, folder.id)
+    const folders = [...this.folders.values()]
+    const kept = new Set<FileSyncFolderId>()
+    for (const folder of folders) {
+      if (await this.startOverIfReplaced(running, folder, configured.get(folder.id))) kept.add(folder.id)
     }
+    await this.applyFolders(running, folders, kept)
+    await eachOf(folders, folder => this.refreshStatus(running, folder.id))
     this.unapplied = false
     this.applied = true
     clearTimeout(this.reapplyTimer)
@@ -769,13 +872,22 @@ export default class SyncthingFileSync extends FileSync {
    * next configuration starts it over. Syncthing marks a directory once and refuses one without the mark, so the
    * folder would otherwise stay stopped for good. Nothing is deleted on either side: a folder that starts over has no
    * record of files to miss, and receives what it lacks.
+   * @param configured - the folder as Syncthing has it, or undefined when it has none.
+   * @returns whether Syncthing keeps the folder it has.
    */
-  private async startOverIfReplaced(running: Running, folder: FileSyncFolder): Promise<void> {
-    const configured = (await running.rest.folders()).find(candidate => candidate.id === folder.id)
-    if (configured === undefined) return
+  private async startOverIfReplaced(running: Running, folder: FileSyncFolder, configured: FolderConfig | undefined): Promise<boolean> {
+    if (configured === undefined) return false
     const marked = await stat(join(folder.path, FOLDER_MARKER)).then(() => true, (error: unknown) => (error as NodeJS.ErrnoException).code !== 'ENOENT')
-    if (configured.path === folder.path && (marked || !await directoryExists(folder.path))) return
+    if (configured.path === folder.path && (marked || !await directoryExists(folder.path))) return true
     await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(folder.id)}`)
+    this.forgetWritten(folder.id)
+    return false
+  }
+
+  /** Have a folder's configuration and ignore patterns written again the next time it is applied. */
+  private forgetWritten(id: FileSyncFolderId): void {
+    this.written.delete(id)
+    this.writtenIgnores.delete(id)
   }
 
   private async removeFolder(running: Running, id: FileSyncFolderId): Promise<void> {
@@ -783,6 +895,7 @@ export default class SyncthingFileSync extends FileSync {
       // Not configured: there is nothing to remove.
       if (!(error instanceof SyncthingRequestError) || error.status !== 404) throw error
     })
+    this.forgetWritten(id)
     this.ended.delete(id)
   }
 
@@ -791,22 +904,27 @@ export default class SyncthingFileSync extends FileSync {
     const wanted = new Set(this.allPeers(running))
     // The cloud only ever receives encrypted folders, so it is an untrusted device.
     const clouds = new Map([...this.clouds.values()].map(cloud => [cloud.peer, cloud.addresses]))
+    const devices = new Map([
+      ...[...wanted].map(peer => ({
+        deviceID: peer, name: `${LABEL_PREFIX}${peer.slice(0, 7)}`, addresses: ['dynamic'],
+        autoAcceptFolders: false, introducer: false, untrusted: false,
+      })),
+      ...[...clouds].map(([peer, addresses]) => ({
+        deviceID: peer, name: `${LABEL_PREFIX}cloud`, addresses, autoAcceptFolders: false, introducer: false, untrusted: true,
+      })),
+    ].map(device => [device.deviceID, device]))
+    const changed = [...devices.values()].filter(device => this.writtenDevices.get(device.deviceID) !== JSON.stringify(device))
+    if (changed.length === 0 && devices.size === this.writtenDevices.size) return
+    // Syncthing takes a device it does not know out of the folders it is given, so they are written again after it.
+    for (const id of this.written.keys()) this.outdated.add(id)
     for (const device of await running.rest.devices()) {
       const id = brandString<FileSyncPeerId>(device.deviceID)
       if (device.deviceID === running.peer || wanted.has(id) || clouds.has(id)) continue
       if (device.name.startsWith(LABEL_PREFIX)) await running.rest.request('DELETE', `/rest/config/devices/${encodeURIComponent(device.deviceID)}`)
     }
-    for (const peer of wanted) {
-      await running.rest.request('PUT', `/rest/config/devices/${encodeURIComponent(peer)}`, {
-        deviceID: peer, name: `${LABEL_PREFIX}${peer.slice(0, 7)}`, addresses: ['dynamic'],
-        autoAcceptFolders: false, introducer: false, untrusted: false,
-      })
-    }
-    for (const [peer, addresses] of clouds) {
-      await running.rest.request('PUT', `/rest/config/devices/${encodeURIComponent(peer)}`, {
-        deviceID: peer, name: `${LABEL_PREFIX}cloud`, addresses, autoAcceptFolders: false, introducer: false, untrusted: true,
-      })
-    }
+    await writeConfig(running, 'devices', changed, device => device.deviceID)
+    this.writtenDevices.clear()
+    for (const [peer, device] of devices) this.writtenDevices.set(peer, JSON.stringify(device))
   }
 
   /**
@@ -835,9 +953,7 @@ export default class SyncthingFileSync extends FileSync {
         this.demand()
         await this.write(async (running) => {
           await this.applyDevices(running)
-          for (const folder of this.folders.values()) {
-            if (folder.owner === owner) await this.applyFolder(running, folder)
-          }
+          await this.applyFolders(running, this.foldersOf(owner))
         })
       })
       .catch((error: unknown) => {
@@ -911,14 +1027,18 @@ export default class SyncthingFileSync extends FileSync {
    * @param enabled - whether to start watches as well: the inner folders' watches end before an outer one starts.
    */
   private async turnWatches(running: Running, enabled: boolean): Promise<void> {
+    const turned: WrittenFolder[] = []
     for (const folder of this.folders.values()) {
       const watch = this.watchOf(folder)
       const before = this.watches.get(folder.id)
       if (before === undefined || (!enabled && watch.fsWatcherEnabled)) continue
       if (before.fsWatcherEnabled === watch.fsWatcherEnabled && before.rescanIntervalS === watch.rescanIntervalS) continue
-      await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, watch)
+      const written = this.written.get(folder.id)
+      if (written === undefined) await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, watch)
+      else turned.push({ ...written, ...watch })
       this.watches.set(folder.id, watch)
     }
+    await this.writeFolders(running, turned)
   }
 
   /**
@@ -938,8 +1058,53 @@ export default class SyncthingFileSync extends FileSync {
     }
   }
 
-  /** Write one folder's configuration and ignore patterns, shared with this device and its account's peers. */
-  private async applyFolder(running: Running, folder: FileSyncFolder): Promise<void> {
+  /**
+   * Write what changed of some folders' configuration and ignore patterns. Folders Syncthing has already take one write
+   * for those that do not watch their files and then one for those that do, so the watches of inner folders end before
+   * an outer one starts. A folder it does not have yet gets its ignore patterns right after its own write, since
+   * Syncthing starts to read it at once.
+   * @param kept - the folders Syncthing has, by default those written to the running process.
+   */
+  private async applyFolders(
+    running: Running, folders: readonly FileSyncFolder[], kept: ReadonlySet<FileSyncFolderId> = new Set(this.writtenIgnores.keys()),
+  ): Promise<void> {
+    // The folders inside these stop watching before these start to.
+    await this.turnWatches(running, false)
+    const configs = new Map(folders.map(folder => [folder.id, this.folderConfig(running, folder)]))
+    const known = [...configs.values()].filter(config => kept.has(config.id))
+    await this.writeFolders(running, known.filter(config => !config.fsWatcherEnabled))
+    await this.writeFolders(running, known.filter(config => config.fsWatcherEnabled))
+    await eachOf(folders.filter(folder => kept.has(folder.id)), folder => this.applyIgnores(running, folder))
+    for (const folder of folders) {
+      const config = configs.get(folder.id)
+      if (kept.has(folder.id) || config === undefined) continue
+      await this.writeFolders(running, [config])
+      await this.applyIgnores(running, folder)
+    }
+  }
+
+  /** Write the configurations that differ from those last written, in one write. */
+  private async writeFolders(running: Running, configs: readonly WrittenFolder[]): Promise<void> {
+    const changed = configs.filter(config => this.outdated.has(config.id)
+      || JSON.stringify(this.written.get(config.id)) !== JSON.stringify(config))
+    await writeConfig(running, 'folders', changed, config => config.id)
+    for (const config of configs) {
+      this.outdated.delete(config.id)
+      this.written.set(config.id, config)
+      this.watches.set(config.id, { fsWatcherEnabled: config.fsWatcherEnabled, rescanIntervalS: config.rescanIntervalS })
+    }
+  }
+
+  private async applyIgnores(running: Running, folder: FileSyncFolder): Promise<void> {
+    const ignore = this.ignoresOf(folder)
+    const patterns = JSON.stringify(ignore)
+    if (this.writtenIgnores.get(folder.id) === patterns) return
+    await running.rest.request('POST', `/rest/db/ignores?folder=${encodeURIComponent(folder.id)}`, { ignore })
+    this.writtenIgnores.set(folder.id, patterns)
+  }
+
+  /** One folder's configuration, shared with this device and its account's peers. */
+  private folderConfig(running: Running, folder: FileSyncFolder): WrittenFolder {
     const only = folder.peers === undefined ? undefined : new Set(folder.peers)
     const peers = (this.peers.get(folder.owner) ?? []).filter(peer => peer !== running.peer && (only?.has(peer) ?? true))
     // A workspace folder also travels, encrypted under a password only the account's devices derive, to the cloud.
@@ -948,16 +1113,13 @@ export default class SyncthingFileSync extends FileSync {
     const encrypted = cloud === undefined || sync === undefined
       ? []
       : [{ deviceID: cloud.peer, encryptionPassword: sync.secret(folder.owner, `file-sync/folder/${folder.id}`) }]
-    // The folders inside this one stop watching before it starts to.
-    await this.turnWatches(running, false)
-    const watch = this.watchOf(folder)
-    await running.rest.request('PUT', `/rest/config/folders/${encodeURIComponent(folder.id)}`, {
+    return {
       id: folder.id,
       label: `${LABEL_PREFIX}${folder.id}`,
       path: folder.path,
       type: 'sendreceive',
       devices: [...[running.peer, ...peers].map(deviceID => ({ deviceID })), ...encrypted],
-      ...watch,
+      ...this.watchOf(folder),
       fsWatcherDelayS: this.config.watcherDelayS,
       pullerDelayS: this.config.pullerDelayS,
       ignorePerms: this.config.ignorePerms,
@@ -970,14 +1132,14 @@ export default class SyncthingFileSync extends FileSync {
         params: { maxAge: String(this.config.versionRetentionDays * 86_400), cleanInterval: '3600' },
       },
       paused: this.pausedOwners.has(folder.owner),
-    })
-    this.watches.set(folder.id, watch)
-    await running.rest.request('POST', `/rest/db/ignores?folder=${encodeURIComponent(folder.id)}`, { ignore: this.ignoresOf(folder) })
+    }
   }
 
   private async refreshStatus(running: Running, id: FileSyncFolderId): Promise<void> {
     try {
-      this.statuses.set(id, folderStatus(await running.rest.folderStatus(id)))
+      const status = folderStatus(await running.rest.folderStatus(id))
+      if (!this.folders.has(id)) return
+      this.statuses.set(id, status)
       this.notifyFolder(id)
     } catch (error) {
       // A folder Syncthing has not started yet has no status; the next event reports it.
@@ -991,18 +1153,32 @@ export default class SyncthingFileSync extends FileSync {
     while (!this.disposed && this.running === running) {
       let events: SyncthingEvent[]
       try {
-        events = await running.rest.events(since, FOLDER_EVENTS, this.config.eventsWaitS)
+        // The first request answers at once: Syncthing reports every event after it, so later silence means no change.
+        events = await running.rest.events(since, FOLLOWED_EVENTS, this.followed === running ? this.config.eventsWaitS : 0)
+        this.followed = running
       } catch (error) {
+        this.followed = undefined
         if (!this.live() || this.running !== running) return
         this.ctx.logger('file-sync').debug(`file-sync: reading Syncthing events failed: ${String(error)}`)
         await new Promise((resolve) => { setTimeout(resolve, this.config.restartMs) })
         continue
       }
+      // Before any is handled, so a wait for a file sees its arrival while an earlier event is still being handled.
+      for (const event of events) this.noteEvent(event)
       for (const event of events) {
         since = Math.max(since, event.id)
         await this.applyEvent(running, event)
       }
     }
+  }
+
+  /** End the answers an event may have changed. */
+  private noteEvent(event: SyncthingEvent): void {
+    const { data } = event
+    const subject = event.type.startsWith('Device')
+      ? CONNECTIONS
+      : typeof data === 'object' && data !== null && 'folder' in data && typeof data.folder === 'string' ? data.folder : undefined
+    if (subject !== undefined) this.reported.set(subject, (this.reported.get(subject) ?? 0) + 1)
   }
 
   private async applyEvent(running: Running, event: SyncthingEvent): Promise<void> {
@@ -1048,6 +1224,38 @@ export default class SyncthingFileSync extends FileSync {
     clearTimeout(this.restartTimer)
     this.restartTimer = setTimeout(() => { void this.start() }, delay)
   }
+}
+
+/**
+ * Run one request per item, {@link REQUESTS_AT_ONCE} at a time. A failure is thrown once the requests sent with it
+ * have ended, so none of them reaches Syncthing beside a later write.
+ */
+async function eachOf<T, R>(items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = []
+  for (let start = 0; start < items.length; start += REQUESTS_AT_ONCE) {
+    for (const outcome of await Promise.allSettled(items.slice(start, start + REQUESTS_AT_ONCE).map(run))) {
+      if (outcome.status === 'rejected') throw outcome.reason
+      results.push(outcome.value)
+    }
+  }
+  return results
+}
+
+/**
+ * Add folders or devices to Syncthing's configuration, or replace those of the same id, in one write: Syncthing saves
+ * and applies its whole configuration once per write, and restarts only the folders that changed.
+ */
+async function writeConfig<T>(running: Running, kind: 'folders' | 'devices', entries: readonly T[], id: (entry: T) => string): Promise<void> {
+  const [only] = entries
+  if (only === undefined) return
+  if (entries.length > 1) await running.rest.request('PUT', `/rest/config/${kind}`, entries)
+  else await running.rest.request('PUT', `/rest/config/${kind}/${encodeURIComponent(id(only))}`, only)
+}
+
+/** A path as two are compared: absolute, and on Windows without letter case, which names the same file there. */
+function comparable(path: string): string {
+  const absolute = resolvePath(path)
+  return sep === '\\' ? absolute.toLowerCase() : absolute
 }
 
 /** Have Syncthing read the named paths of a folder again; answers once it has. */
@@ -1100,6 +1308,9 @@ function wantedFromPeers(info: unknown): boolean {
 
 /** The directory Syncthing makes in a folder when it first takes it, and requires on every later start. */
 const FOLDER_MARKER = '.stfolder'
+
+/** The file in which Syncthing keeps a folder's ignore patterns. */
+const IGNORE_FILE = '.stignore'
 
 /** Directories Syncthing keeps in every folder for itself, which never sync. */
 const SYNCTHING_DIRECTORIES = ['.stversions', FOLDER_MARKER]

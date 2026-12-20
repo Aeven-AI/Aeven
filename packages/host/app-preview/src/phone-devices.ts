@@ -83,7 +83,7 @@ export class PhoneDevices {
     if (devices === undefined || this.options.servers === undefined) return { kind: 'refused', reason: 'unavailable' }
     if (!await this.options.servers.install(project)) return { kind: 'refused', reason: 'not-installed' }
     signal.throwIfAborted()
-    const loan = await this.options.servers.lend(project)
+    const loan = await this.options.servers.lend(project, 'person')
     if (loan === undefined) return { kind: 'refused', reason: 'not-started' }
     let kept = false
     try {

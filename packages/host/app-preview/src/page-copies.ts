@@ -20,6 +20,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/p
 import { join } from 'node:path'
 import { brandString } from '@aeven/brand'
 import type { SessionId } from '@aeven/session'
+import { COPY_CONCURRENCY, FILE_CONCURRENCY, mapBounded } from './bounded.ts'
 import { SITE_NAME, type AdoptedSite } from './names.ts'
 
 /** One file of a page folder: its place in the folder with `/` separators, its sha256 as hex, and its size in bytes. */
@@ -284,16 +285,16 @@ export class PageCopies {
   ): Promise<string[]> {
     const root = this.folderOf(owner)
     if (root === undefined) return []
-    const replace = replaceFile
     const changed: string[] = []
-    for (const file of files) {
+    // Two places of a folder can hold the same bytes, which are stored once.
+    await mapBounded([...new Map(files.map(file => [file.hash, file])).values()], COPY_CONCURRENCY, async (file) => {
       const folder = join(root, 'files', file.hash.slice(0, 2))
       const held = await stat(join(folder, file.hash)).then(entry => entry.size === file.size, () => false)
-      if (held) continue
+      if (held) return
       await mkdir(folder, { recursive: true })
-      await replace(join(folder, file.hash), await read(file))
+      await replaceFile(join(folder, file.hash), await read(file))
       changed.push(`files/${file.hash.slice(0, 2)}/${file.hash}`)
-    }
+    })
     const sorted = [...files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
     const text = JSON.stringify({
       version: 1,
@@ -303,7 +304,7 @@ export class PageCopies {
     const list = join(root, 'pages', `${key}.json`)
     if (await readFile(list, 'utf8').catch(() => undefined) === text) return changed
     await mkdir(join(root, 'pages'), { recursive: true })
-    await replace(list, text)
+    await replaceFile(list, text)
     return [...changed, `pages/${key}.json`]
   }
 
@@ -483,10 +484,18 @@ export class PageCopies {
     const found = new Map<string, AdoptedSite>()
     const root = this.folderOf(owner)
     if (root === undefined) return found
-    for (const name of await readdir(join(root, 'sites')).catch(() => [])) {
-      const key = /^([0-9a-f]{40})\.json$/.exec(name)?.[1]
-      const site = key === undefined ? undefined : siteFileIn(await readFile(join(root, 'sites', name), 'utf8').catch(() => ''))
-      if (key !== undefined && site !== undefined && PageCopies.keyOf(site.sessionId, site.folder) === key) found.set(key, site)
+    const keys = (await readdir(join(root, 'sites')).catch(() => []))
+      .map(name => /^([0-9a-f]{40})\.json$/.exec(name)?.[1])
+      .filter(key => key !== undefined)
+    const read = new Map<string, AdoptedSite>()
+    await mapBounded(keys, FILE_CONCURRENCY, async (key) => {
+      const site = siteFileIn(await readFile(join(root, 'sites', `${key}.json`), 'utf8').catch(() => ''))
+      if (site !== undefined && PageCopies.keyOf(site.sessionId, site.folder) === key) read.set(key, site)
+    })
+    // In the order of their names, whichever was read first.
+    for (const key of keys) {
+      const site = read.get(key)
+      if (site !== undefined) found.set(key, site)
     }
     return found
   }

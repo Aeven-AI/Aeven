@@ -24,7 +24,7 @@ import type { Session } from '@aeven/session'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type AppProjects, type Config as ConfigValue } from '@aeven/host-app-preview'
-import type { SiteRecord } from '../src/names.ts'
+import { SiteNames, type SiteRecord } from '../src/names.ts'
 import { MemorySyncNetwork } from '../../../sync/sync/tests/memory.ts'
 import { PageCopies } from '../src/page-copies.ts'
 import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, entryDocument } from '../src/pages.ts'
@@ -140,6 +140,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   const restores: Array<{ folder: string; written: Array<[string, boolean]>; removed: Array<[string, boolean]> }> = []
   const provided = new Map<string, unknown>()
   const emitted: unknown[][] = []
+  const lookups: string[] = []
   const ctx = {
     effect: (start: () => unknown) => {
       const dispose = start()
@@ -199,6 +200,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
       locateFile: async (sessionId: string, path: string) => {
         if (sessionId !== SESSION) throw Object.assign(new Error('no such conversation'), { code: 'session/not-found' })
         if (path.startsWith('/') && !path.startsWith(`${workspace}/`)) return undefined
+        lookups.push(path)
         const absolute = path.startsWith('/') ? path : join(workspace, path)
         const info = await fs.infoOf(absolute)
         return info === undefined ? undefined : { target: fs.targetOf(absolute), info }
@@ -225,7 +227,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   } as Partial<ConfigValue> as ConfigValue)
   await apply(ctx as unknown as Context, config)
   return {
-    workspace, state, listeners, chains, routes, registryFile, tools, restores, provided, emitted, reads: fs.reads,
+    workspace, state, listeners, chains, routes, registryFile, tools, restores, provided, emitted, lookups, reads: fs.reads,
     host: () => host as WebHostRoute,
   }
 }
@@ -750,6 +752,60 @@ describe('earlier versions', () => {
     expect(await (await versionsCall(host, '', 'site/index.html')).json()).toEqual({ available: false, entries: [] })
     // Only the gate that refuses polling a published site waits on tool calls; no version is kept before one runs.
     expect(host.chains.get('tools/pre-execute')).toHaveLength(1)
+  })
+})
+
+describe('an app on its dev server', () => {
+  const mountWith = async (contents: Record<string, string>, services: Record<string, unknown> = {}) => {
+    const ran: string[][] = []
+    const ended = Promise.resolve({ exitCode: 1, signal: null })
+    const host = await mount({
+      config: { devServers: true },
+      services: {
+        identityUsers: identity({ id: 'owner-a' }),
+        subprocess: {
+          resolveExecutable: (command: string) => Promise.resolve(command),
+          spawn: (spec: SubprocessSpawnSpec) => {
+            ran.push([...spec.argv].slice(0, 3))
+            return { done: ended, collected: {}, terminate: () => {}, waitForExit: () => ended } as unknown as SubprocessHandle
+          },
+        },
+        ...services,
+      },
+    })
+    await files(host.workspace, contents)
+    return { host, ran }
+  }
+  const packages = { 'app/node_modules/vite/package.json': '{}' }
+
+  it('starts the dev server as the app opens, before its page is asked for', async () => {
+    const { host, ran } = await mountWith({ ...PROJECT, ...packages })
+    expect((await open(host, 'app/index.html')).status).toBe(200)
+    await vi.waitFor(() => { expect(ran).toEqual([['pnpm', 'run', 'dev']]) })
+  })
+
+  it("starts a phone app's dev server while its device starts", async () => {
+    let refuse = (_error: Error): void => {}
+    const devices = { open: () => new Promise((_resolve, reject) => { refuse = reject }), snapshot: () => ({ devices: [] }) }
+    const manifest = { scripts: { dev: 'expo start' }, dependencies: { expo: '1', 'react-native-web': '1' } }
+    const { host, ran } = await mountWith({ 'app/package.json': JSON.stringify(manifest), ...packages }, { devices })
+    const opening = post(host, '/api/app-preview/device', { path: 'app/index.html', hostId: 'mac', deviceId: 'phone', platform: 'ios' })
+    await vi.waitFor(() => { expect(ran).toEqual([['npm', 'run', 'dev']]) })
+    refuse(new Error('no such device'))
+    expect((await opening).status).toBe(409)
+  })
+
+  it('starts none for the Publish dialog, which shows no page', async () => {
+    const { host, ran } = await mountWith({ ...PROJECT, ...packages })
+    expect((await post(host, '/api/app-preview/routes', { path: 'app/index.html' })).status).toBe(200)
+    expect(ran).toEqual([])
+  })
+
+  it('looks for what makes the folder an app once per opening', async () => {
+    const { host } = await mountWith({ 'app/package.json': PROJECT['app/package.json'], ...packages })
+    expect((await open(host, 'app/index.html')).status).toBe(200)
+    expect(host.lookups.filter(path => path === 'app/package.json')).toHaveLength(1)
+    expect(host.lookups.filter(path => path === 'app/node_modules')).toHaveLength(1)
   })
 })
 
@@ -2155,6 +2211,93 @@ describe("a shared project's app", () => {
     expect((await stored(second))[0]?.changedAt).toBeUndefined()
     ;(second.listeners.get('session-persistence/erased') as (...args: unknown[]) => void)(HEADER, [], 'local')
     await vi.waitFor(() => { expect(api.calls).toContain('DELETE /api/sites/id-desk-live') })
+  })
+
+  describe('once its sites are settled', () => {
+    /** Two members' devices that only account sync joins, where the first has settled everything it holds. */
+    const settledDevice = async (services: Record<string, unknown> = {}, registry: unknown = registryOf(record())) => {
+      const network = new MemorySyncNetwork()
+      const copiesDir = await scratch()
+      const join = async (dir: string, own: Record<string, unknown>, sites: unknown) => {
+        const mounted = await host(OWNER, { copiesDir: dir }, { sync: network.device().asSync(), ...own }, sites)
+        await files(mounted.workspace, PAGE)
+        return mounted
+      }
+      const here = await join(copiesDir, services, registry)
+      const opening = async (): Promise<string> => (await (await open(here, 'water/index.html')).json() as AppPreviewOpened).name
+      await opening()
+      // The site files were written long ago, as on a device that was not just set up.
+      for (const scope of [SCOPE, OWNER.id]) await utimes(`${copiesDir}/${scope}/sites`, 1, 1)
+      await opening()
+      return { here, opening, copiesDir, other: () => scratch().then(dir => join(dir, {}, registryOf(record()))) }
+    }
+
+    it('opens without reading them again', async () => {
+      const { opening } = await settledDevice()
+      const reading = vi.spyOn(PageCopies.prototype, 'sites')
+      expect(await opening()).toBe('desk-live')
+      expect(reading).not.toHaveBeenCalled()
+      reading.mockRestore()
+    })
+
+    it('still opens under the name another device gave it, sent as a file or through account sync', async () => {
+      const { here, opening, copiesDir, other } = await settledDevice()
+      await new PageCopies(copiesDir).keepSite(SCOPE, record({ name: 'from-a-file', changedAt: 30 }))
+      expect(await opening()).toBe('from-a-file')
+      const second = await other()
+      expect((await post(second, '/api/app-preview/rename', { path: 'water/index.html', name: 'through-sync' })).status).toBe(200)
+      await vi.waitFor(async () => { expect((await stored(here))[0]?.name).toBe('through-sync') })
+      expect(await opening()).toBe('through-sync')
+    })
+
+    it('shares the site of a conversation that arrives on this device later', async () => {
+      const late = record({ name: 'late-site', id: 'id-late', sessionId: 'late' as SiteRecord['sessionId'] })
+      let arrived = false
+      const { opening, copiesDir } = await settledDevice({
+        sessions: { get: (id: string) => id === SESSION ? { header: HEADER } : undefined },
+        sessionPersistence: { snapshot: async () => arrived ? { header: { ...HEADER, id: 'late' } } : undefined },
+      }, registryOf(record(), late))
+      const shared = async (): Promise<boolean> => (await new PageCopies(copiesDir).sites(SCOPE)).has(PageCopies.keyOf('late', 'water'))
+      expect(await shared()).toBe(false)
+      arrived = true
+      await opening()
+      expect(await shared()).toBe(true)
+    })
+  })
+
+  it('takes over every site another device stored with one write of the registry', async () => {
+    const copiesDir = await scratch()
+    for (let n = 0; n < 20; n += 1) {
+      await new PageCopies(copiesDir).keepSite(OWNER.id, record({ name: `site-${String(n)}-x`, id: `id-${String(n)}`, folder: `folder-${String(n)}` }))
+    }
+    const own = { id: SESSION, owner: OWNER.id }
+    const writing = vi.spyOn(SiteNames.prototype as unknown as { save: () => Promise<void> }, 'save')
+    const here = await host(OWNER, { copiesDir }, { sessions: { get: () => ({ header: own }) } })
+    await files(here.workspace, PAGE)
+    expect((await open(here, 'water/index.html')).status).toBe(200)
+    expect((await stored(here)).length).toBe(21)
+    // The second write is the opened folder's own site.
+    expect(writing).toHaveBeenCalledTimes(2)
+    writing.mockRestore()
+  })
+
+  it("keeps a page's new package files without reading the page's unchanged files again", async () => {
+    const copiesDir = await scratch()
+    const desktop = await host(OWNER, { copiesDir, keepCopies: true }, { sessionHandoff: devices('desk-1') })
+    await files(desktop.workspace, {
+      ...PAGE, 'water/app.js': "import './node_modules/one/index.js'", 'water/node_modules/one/index.js': '1', 'water/node_modules/two/index.js': '2',
+    })
+    const idle = (): void => {
+      (desktop.listeners.get('agent/status') as (payload: unknown) => void)({ agent: { session: { id: SESSION, header: HEADER } }, status: 'idle' })
+    }
+    expect((await open(desktop, 'water/index.html')).status).toBe(200)
+    await vi.waitFor(async () => { expect(await listed(copiesDir, SCOPE)).toContain('node_modules/one/index.js') })
+    await files(desktop.workspace, { 'water/app.js': "import './node_modules/two/index.js'" })
+    idle()
+    await vi.waitFor(async () => { expect(await listed(copiesDir, SCOPE)).toContain('node_modules/two/index.js') })
+    expect(await listed(copiesDir, SCOPE)).not.toContain('node_modules/one/index.js')
+    // Once to find what it names, and once to keep its bytes for each of the project and the creator.
+    expect(desktop.reads.filter(path => path.endsWith('water/index.html'))).toHaveLength(3)
   })
 
   it('keeps a publish that ends while the sites are settled with an earlier record', async () => {

@@ -91,6 +91,16 @@ export interface KvUnit {
   loadAll(): Promise<{ tables: Record<string, Record<string, unknown>>; global: unknown }>
 
   /**
+   * Read only the named locations, as {@link loadAll} would return them, so applying one foreign write does not read
+   * the whole unit. Backends whose medium is one document, or that report no foreign writes, omit this member and the
+   * caller uses {@link loadAll}.
+   * @param locations - the records to read; `table: ''` and `key: ''` name the global singleton.
+   * @returns a snapshot holding the named locations only; one the medium does not hold is absent, or `null` for the
+   * global singleton.
+   */
+  readRecords?(locations: readonly ExternalChange[]): Promise<{ tables: Record<string, Record<string, unknown>>; global: unknown }>
+
+  /**
    * Upsert one record durably. Overwrite semantics: an existing key is replaced.
    * @param table - Declared table name.
    * @param key - Record key. In the `per-record` layout a key becomes a path

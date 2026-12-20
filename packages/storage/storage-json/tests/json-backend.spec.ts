@@ -545,6 +545,21 @@ describe('per-record layout', () => {
     await backend.close()
   })
 
+  it('reads only the named documents, leaving out absent, unreadable and unsafe ones', async () => {
+    const root = await freshRoot()
+    const backend = new JsonStorageBackend(root)
+    const unit = await backend.kv.open({ name: 'named', version: 1, layout: 'per-record' as const, tables: ['t'], hasGlobal: true })
+    await unit.putRecord('t', 'one', { v: 1 })
+    await unit.putRecord('t', 'two', { v: 2 })
+    await writeFile(join(root, 'named', 't', 'torn.json'), '{')
+    const named = ['one', 'gone', 'torn', '../t/two'].map(key => ({ table: 't', key }))
+    expect(await unit.readRecords?.(named)).toEqual({ tables: { t: { one: { v: 1 } } }, global: null })
+    await unit.setGlobal('G')
+    expect(await unit.readRecords?.([{ table: '', key: '' }])).toEqual({ tables: {}, global: 'G' })
+    await backend.close()
+    await expect(unit.readRecords?.(named)).rejects.toMatchObject({ code: 'closed' })
+  })
+
   it('degrades to no observation when the baseline scan cannot read the medium', async () => {
     const root = await freshRoot()
     const backend = new JsonStorageBackend(root)

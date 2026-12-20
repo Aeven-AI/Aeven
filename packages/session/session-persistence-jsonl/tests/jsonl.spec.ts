@@ -14,6 +14,9 @@ import {
 import { runPersistenceContract, meta, oneTurnLog, appendLog } from '../../session-persistence/tests/contract.ts'
 import { runCoordinatorContract, type CoordinatorFixture } from '../../session-persistence/tests/coordinator-contract.ts'
 
+/** Files opened through `node:fs/promises`, for cases that bound how many a lookup opens. */
+const opened = vi.hoisted(() => ({ count: 0 }))
+
 const statRace = vi.hoisted(() => ({
   path: undefined as string | undefined,
   reads: 0,
@@ -23,6 +26,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    open: ((...args: Parameters<typeof actual.open>) => {
+      opened.count += 1
+      return actual.open(...args)
+    }),
     stat: (async (...args: Parameters<typeof actual.stat>) => {
       const identity = await actual.stat(...args)
       if (String(args[0]) !== statRace.path || !('mtimeNs' in identity)) return identity
@@ -1455,6 +1462,27 @@ describe('JsonlSessionPersistence: edge cases', () => {
 
     await expect(ctx.sessionPersistence.load(m.id)).rejects.toThrow(/unsupported flat-file layout/)
     await expect(ctx.sessionPersistence.list()).rejects.toThrow(/unsupported flat-file layout/)
+  })
+
+  it('looks a session up among many projects without probing each, and finds one stored after a miss', async () => {
+    for (let project = 0; project < 40; project += 1) {
+      const m = meta(`stored-${String(project)}`, `/many/${String(project)}`)
+      await mkdir(sessionDir(root, m.cwd, m.id), { recursive: true })
+      await writeFile(rawLogPath(root, m.cwd, m.id), `${JSON.stringify(toHeaderLine(m))}\n`)
+    }
+    const late = meta('late', '/many/7')
+    expect(await ctx.sessionPersistence.snapshot(late.id)).toBeUndefined()
+    opened.count = 0
+    const misses = await Promise.all(Array.from({ length: 20 }, (_, index) => ctx.sessionPersistence.snapshot(SessionId(`absent-${String(index)}`))))
+    expect(misses.every(miss => miss === undefined)).toBe(true)
+    expect(opened.count).toBe(0)
+
+    // Another process stores the session while lookups of it are in flight.
+    const before = ctx.sessionPersistence.snapshot(SessionId('absent'))
+    await mkdir(sessionDir(root, late.cwd, late.id), { recursive: true })
+    await writeFile(rawLogPath(root, late.cwd, late.id), `${JSON.stringify(toHeaderLine(late))}\n`)
+    expect((await ctx.sessionPersistence.snapshot(late.id))?.header.id).toBe(late.id)
+    expect(await before).toBeUndefined()
   })
 
   it('cold-start list rejects encodingMismatch and resets rootEncodingCheck so fixing the directory succeeds', async () => {

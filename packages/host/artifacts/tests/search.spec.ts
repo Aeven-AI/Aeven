@@ -4,6 +4,10 @@
  * replaces a Session's documents whole, and forgets a removed Session.
  */
 
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createToolResultMessage, ToolCallId } from '@aeven/llm'
@@ -108,6 +112,45 @@ describe('SearchIndex', () => {
     await index.remove('s1')
     expect((await index.artifactsOf(['s1'])).get('s1')).toEqual([])
     expect([...(await index.revisions()).keys()]).toEqual(['s2'])
+  })
+
+  it('keeps the documents, revisions and texts of an index written without the per-Session table', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'artifact-search-'))
+    const file = join(directory, 'search.sqlite')
+    const old = new DatabaseSync(file)
+    old.exec(`
+      CREATE VIRTUAL TABLE docs USING fts5(
+        name, title, context, content, artifact UNINDEXED, session UNINDEXED, owner UNINDEXED, project UNINDEXED,
+        tokenize = "unicode61 remove_diacritics 2"
+      );
+      CREATE TABLE sessions (session TEXT PRIMARY KEY, revision TEXT NOT NULL);
+      CREATE TABLE texts (key TEXT PRIMARY KEY, text TEXT NOT NULL);
+      INSERT INTO docs VALUES ('report', '', '', '', 'a', 's1', 'owner-1', NULL), ('report', '', '', '', 'b', 's2', NULL, 'p1');
+      INSERT INTO sessions VALUES ('s1', 'r1'), ('s2', 'r1');
+      INSERT INTO texts VALUES ('k', 'kept');
+      PRAGMA user_version = 4;
+    `)
+    old.close()
+    const index = new SearchIndex(file)
+    try {
+      expect(await index.revisions()).toEqual(new Map([['s1', 'r1'], ['s2', 'r1']]))
+      expect(await index.text('k')).toBe('kept')
+      expect((await index.artifactsOf(['s2'])).get('s2')).toEqual([{ artifact: 'b', owner: undefined, project: 'p1' }])
+      await index.replace('s1', 'r2', [doc('a2', { name: 'report' })])
+      expect((await index.search('"report"', 10, () => true)).map(hit => hit.artifact).sort()).toEqual(['a2', 'b'])
+      await index.remove('s2')
+      expect((await index.search('"report"', 10, () => true)).map(hit => hit.artifact)).toEqual(['a2'])
+      await index.close()
+      // A Session's documents are found by index, not by reading every document.
+      const upgraded = new DatabaseSync(file)
+      const plan = upgraded.prepare('EXPLAIN QUERY PLAN SELECT artifact FROM doc_meta WHERE session = ?').all('s1') as Array<{ detail: string }>
+      expect(plan.map(step => step.detail)).toEqual([expect.stringMatching(/^SEARCH doc_meta USING INDEX/)])
+      expect(upgraded.prepare('SELECT doc_rowid AS id FROM doc_meta').all()).toEqual(upgraded.prepare('SELECT rowid AS id FROM docs').all())
+      upgraded.close()
+    } finally {
+      await index.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   it('keeps a file version\'s text, including an empty one, for the next indexing', async () => {

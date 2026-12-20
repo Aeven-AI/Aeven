@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { FileSyncFolderId } from '@aeven/file-sync'
+import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import SyncthingFileSync, { type Config } from '../src/index.ts'
 import { SyncthingRequestError } from '../src/rest.ts'
 
@@ -124,6 +124,50 @@ it('keeps no conflict copy in a folder a Host makes again, removes those left in
     expect(bodies.get(`PUT /rest/config/folders/${pictures}`)).toHaveProperty('maxConflicts', 0)
   } finally {
     await rm(path, { recursive: true, force: true })
+  }
+})
+
+it('applies every folder and device in as few writes as Syncthing takes, and writes an unchanged one not again', async () => {
+  const { sync, requests, bodies, configured, earlier } = provider('none')
+  const root = await mkdtemp(join(tmpdir(), 'file-sync-batch-'))
+  try {
+    const ids = ['f1', 'outer', 'inner', 'exact'] as FileSyncFolderId[]
+    const paths: Record<string, string> = { f1: 'f1', outer: 'aeven', inner: 'aeven/app', exact: 'transfer' }
+    const { folders } = sync as unknown as { folders: Map<string, object> }
+    for (const id of ids) {
+      const path = join(root, paths[id]!)
+      await mkdir(join(path, '.stfolder'), { recursive: true })
+      configured.add(id)
+      earlier.set(id, path)
+      folders.set(id, { id, owner: 'o1', path, ...id === 'exact' ? { exact: true } : {} })
+    }
+    const written = (kind: string) => requests.filter(request => request.startsWith(`PUT /rest/config/${kind}`))
+    const peers = ['A', 'B', 'C'] as FileSyncPeerId[]
+    ;(sync as unknown as { unapplied: boolean }).unapplied = true
+    await sync.setPeers('o1', peers)
+    expect(written('devices')).toEqual(['PUT /rest/config/devices'])
+    expect(bodies.get('PUT /rest/config/devices')).toHaveLength(3)
+    // Folders that do not watch their files are written before those that do.
+    expect(written('folders')).toEqual(['PUT /rest/config/folders', 'PUT /rest/config/folders'])
+    expect((bodies.get('PUT /rest/config/folders') as { id: string }[]).map(({ id }) => id)).toEqual(['f1', 'outer'])
+    const ignores = () => requests.filter(request => request.startsWith('POST /rest/db/ignores')).length
+    expect(ignores()).toBe(4)
+
+    // A pause writes the folders, and not their patterns, which would have each one scanned as a whole.
+    requests.length = 0
+    await sync.setPaused('o1', true)
+    expect(written('folders')).toHaveLength(2)
+    expect(written('devices')).toEqual([])
+    expect(ignores()).toBe(0)
+
+    // Syncthing drops a device it does not know from a folder, so a new device has the folders written after it.
+    requests.length = 0
+    await sync.setPeers('o1', [...peers, 'D' as FileSyncPeerId])
+    expect(written('devices')).toEqual(['PUT /rest/config/devices/D'])
+    expect(requests.findLastIndex(request => request.includes('/devices'))).toBeLessThan(requests.findIndex(request => request.includes('/folders')))
+    expect(written('folders')).toHaveLength(2)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 

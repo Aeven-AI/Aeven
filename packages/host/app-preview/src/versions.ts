@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Branded } from '@aeven/brand'
+import { FILE_CONCURRENCY, mapBounded } from './bounded.ts'
 import { replaceFile } from './page-copies.ts'
 
 /** One version of a site folder: the SHA-256 of its files' places and hashes, in place order. */
@@ -69,31 +70,6 @@ function versionOf(files: Readonly<Record<string, string>>): AppVersionId {
   const hash = createHash('sha256')
   for (const place of Object.keys(files).sort()) hash.update(`${place}\0${files[place] as string}\n`)
   return hash.digest('hex') as AppVersionId
-}
-
-/** Maximum concurrent file operations in one version scan, write, or prune pass. */
-const FILE_CONCURRENCY = 16
-
-/** Run an async operation over every item with at most `limit` in flight at once. */
-async function mapBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
-  if (items.length === 0) return
-  let next = 0
-  let failed = false
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (!failed && next < items.length) {
-      const item = items[next] as T
-      next += 1
-      try {
-        await work(item)
-      } catch (error: unknown) {
-        failed = true
-        throw error
-      }
-    }
-  })
-  const results = await Promise.allSettled(workers)
-  const rejected = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
-  if (rejected !== undefined) throw rejected.reason
 }
 
 /** A version lists a file whose content has yet to arrive here from the device that kept it. */
@@ -203,8 +179,21 @@ export class AppVersions {
    * @returns each file's hash by its place, or undefined when the store keeps no such version of the site.
    */
   async files(site: string, version: AppVersionId): Promise<Readonly<Record<string, string>> | undefined> {
-    if (!(await this.list(site)).some(entry => entry.version === version)) return undefined
-    return JSON.parse(await readFile(join(this.#folder(site), 'versions', `${version}.json`), 'utf8')) as Record<string, string>
+    return (await this.list(site)).some(entry => entry.version === version) ? await this.listed(site, version) : undefined
+  }
+
+  /**
+   * The files of a version {@link AppVersions.list} just named.
+   * @param site - the site's id.
+   * @param version - the version.
+   * @returns each file's hash by its place, or undefined for a version dropped since.
+   */
+  async listed(site: string, version: AppVersionId): Promise<Readonly<Record<string, string>> | undefined> {
+    const text = await readFile(join(this.#folder(site), 'versions', `${version}.json`), 'utf8').catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined
+      throw error
+    })
+    return text === undefined ? undefined : JSON.parse(text) as Record<string, string>
   }
 
   /**

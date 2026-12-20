@@ -88,6 +88,18 @@ describe('former chats folder', () => {
     for (const name of ['theirs.md', 'shared.md', 'unnamed.md']) expect(existsSync(join(folder, 'chats', name))).toBe(false)
   })
 
+  it('reads no chat when it holds nothing to copy', async () => {
+    const root = await scratch()
+    const legacy = join(root, 'legacy-chats')
+    await mkdir(join(legacy, 'node_modules'), { recursive: true })
+    const { ctx, service } = await mount(join(root, 'Aeven'), legacy, [{ owner: OWNER, text: `wrote ${legacy}/gone.md` }])
+    const inspect = vi.spyOn(ctx.get('sessionPersistence')!, 'inspect')
+    await service.folderOf(OWNER)
+    ctx.emit('sync/status', OWNER)
+    await vi.waitFor(() => { expect(existsSync(join(legacy, '.copied-to-aeven-folder'))).toBe(true) })
+    expect(inspect).not.toHaveBeenCalled()
+  })
+
   it('resolves a path another device wrote into its former chats folder to the copy here', async () => {
     const root = await scratch()
     const folder = join(root, 'Aeven')

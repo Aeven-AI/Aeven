@@ -41,7 +41,7 @@ function desktop(...names: string[]) {
   const folders = doc.getMap<SyncedWorkspaceFiles>('folders')
   const internals = files as unknown as { accounts: Map<string, Promise<unknown>>; reconcileNow(owner: string): Promise<void> }
   internals.accounts.set(OWNER, Promise.resolve({ device: 'mac', peers: { doc: new Y.Doc() }, folders: { doc }, shared: { doc: new Y.Doc() } }))
-  return { root, share, unshare, setFileStatus, folders, pass: () => internals.reconcileNow(OWNER) }
+  return { root, files, workspaces, share, unshare, setFileStatus, folders, internals, pass: () => internals.reconcileNow(OWNER) }
 }
 
 it('keeps a folder syncing as a folder after it became a Git work tree', async () => {
@@ -84,4 +84,23 @@ it('syncs the other folders when one fails, reports it, and keeps its sharing', 
   expect(unshare).not.toHaveBeenCalled()
   expect(folders.size).toBe(2)
   expect(existsSync(join(root, 'complete', folders.get('broken')?.folder ?? ''))).toBe(true)
+})
+
+it('runs one more pass for all the changes that come while one runs, and misses none of them', async () => {
+  const { root, files, workspaces, folders, internals } = desktop('first')
+  const run = vi.spyOn(internals, 'reconcileNow')
+  files.reconcileAll()
+  await vi.waitFor(() => { expect(run).toHaveBeenCalledTimes(1) })
+  for (let change = 0; change < 20; change += 1) {
+    const name = `later-${String(change)}`
+    mkdirSync(join(root, name))
+    workspaces.push({ ...workspaces[0]!, id: name, path: join(root, name), title: name })
+    files.reconcileAll()
+  }
+  await vi.waitFor(() => { expect(folders.size).toBe(21) })
+  expect(run).toHaveBeenCalledTimes(2)
+  // A change after those passes has a pass of its own.
+  workspaces.pop()
+  files.reconcileAll()
+  await vi.waitFor(() => { expect(run).toHaveBeenCalledTimes(3) })
 })

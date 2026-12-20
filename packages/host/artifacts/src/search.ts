@@ -11,7 +11,10 @@ import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 
 /** Format of the index; a database of another version is emptied and rebuilt from the logs. */
-const SCHEMA_VERSION = 4
+const SCHEMA_VERSION = 5
+
+/** The format without `doc_meta`; its documents stay, and `doc_meta` is filled from them. */
+const VERSION_WITHOUT_META = 4
 
 /** Maximum SQLite bind parameters per batched `IN (...)` query. */
 const SESSION_BATCH = 500
@@ -70,6 +73,32 @@ export function readableText(text: string): string {
   return text.replace(INJECTED_BLOCK, ' ').replace(/\[trace:[^\]]*\]/gu, ' ').replace(/\s+/gu, ' ').trim()
 }
 
+/**
+ * Run writes in one transaction.
+ * @param db - the index database.
+ * @param write - synchronous writes; a throw undoes every one.
+ */
+function transact(db: DatabaseSync, write: () => void): void {
+  db.exec('BEGIN')
+  try {
+    write()
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+/**
+ * Delete one Session's documents.
+ * @param db - the index database, inside a transaction.
+ * @param session - the Session.
+ */
+function deleteDocuments(db: DatabaseSync, session: string): void {
+  db.prepare('DELETE FROM docs WHERE rowid IN (SELECT doc_rowid FROM doc_meta WHERE session = ?)').run(session)
+  db.prepare('DELETE FROM doc_meta WHERE session = ?').run(session)
+}
+
 /** The FTS5 index in its own SQLite database. */
 export class SearchIndex {
   private opened: Promise<DatabaseSync> | undefined
@@ -88,9 +117,13 @@ export class SearchIndex {
       db.exec('PRAGMA synchronous = NORMAL')
       const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
       if (version !== SCHEMA_VERSION) {
-        db.exec('DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS texts')
-        db.exec(`PRAGMA user_version = ${String(SCHEMA_VERSION)}`)
+        db.exec('DROP TABLE IF EXISTS doc_meta')
+        if (version !== VERSION_WITHOUT_META) {
+          db.exec('DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS texts')
+        }
       }
+      // FTS5 finds a document by its words or its rowid only. `doc_meta` finds a Session's rowids by index and says whose
+      // a hit is without reading the document's text.
       db.exec(`
         CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(
           name, title, context, content, artifact UNINDEXED, session UNINDEXED, owner UNINDEXED, project UNINDEXED,
@@ -98,7 +131,17 @@ export class SearchIndex {
         );
         CREATE TABLE IF NOT EXISTS sessions (session TEXT PRIMARY KEY, revision TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS texts (key TEXT PRIMARY KEY, text TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS doc_meta (
+          doc_rowid INTEGER PRIMARY KEY, session TEXT NOT NULL, artifact TEXT NOT NULL, owner TEXT, project TEXT
+        );
+        CREATE INDEX IF NOT EXISTS doc_meta_session ON doc_meta (session);
       `)
+      if (version !== SCHEMA_VERSION) {
+        transact(db, () => {
+          db.exec('INSERT INTO doc_meta (doc_rowid, session, artifact, owner, project) SELECT rowid, session, artifact, owner, project FROM docs')
+          db.exec(`PRAGMA user_version = ${String(SCHEMA_VERSION)}`)
+        })
+      }
       return db
     })()
     // A failed open is tried again on the next call.
@@ -125,29 +168,30 @@ export class SearchIndex {
   async replace(session: string, revision: string, documents: readonly SearchDocument[]): Promise<void> {
     const db = await this.open()
     const insert = db.prepare('INSERT INTO docs (name, title, context, content, artifact, session, owner, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    db.exec('BEGIN')
-    try {
-      db.prepare('DELETE FROM docs WHERE session = ?').run(session)
+    const meta = db.prepare('INSERT INTO doc_meta (doc_rowid, session, artifact, owner, project) VALUES (?, ?, ?, ?, ?)')
+    transact(db, () => {
+      deleteDocuments(db, session)
       for (const doc of documents) {
-        insert.run(doc.name, doc.title, doc.context, doc.content, doc.artifact, doc.session, doc.owner ?? null, doc.project ?? null)
+        const { lastInsertRowid } = insert.run(
+          doc.name, doc.title, doc.context, doc.content, doc.artifact, doc.session, doc.owner ?? null, doc.project ?? null,
+        )
+        meta.run(lastInsertRowid, doc.session, doc.artifact, doc.owner ?? null, doc.project ?? null)
       }
       db.prepare('INSERT INTO sessions (session, revision) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET revision = excluded.revision')
         .run(session, revision)
-      db.exec('COMMIT')
-    } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
-    }
+    })
   }
 
   /**
-   * Forget a Session gone from storage.
+   * Forget a Session gone from storage, in one transaction.
    * @param session - the Session.
    */
   async remove(session: string): Promise<void> {
     const db = await this.open()
-    db.prepare('DELETE FROM docs WHERE session = ?').run(session)
-    db.prepare('DELETE FROM sessions WHERE session = ?').run(session)
+    transact(db, () => {
+      deleteDocuments(db, session)
+      db.prepare('DELETE FROM sessions WHERE session = ?').run(session)
+    })
   }
 
   /**
@@ -186,7 +230,8 @@ export class SearchIndex {
     const db = await this.open()
     const { name, title, context, content } = RANK_WEIGHTS
     const rows = db.prepare(
-      `SELECT artifact, owner, project, session FROM docs WHERE docs MATCH ? ORDER BY bm25(docs, ${String(name)}, ${String(title)}, ${String(context)}, ${String(content)})`,
+      `SELECT m.artifact, m.owner, m.project, m.session FROM docs JOIN doc_meta AS m ON m.doc_rowid = docs.rowid
+       WHERE docs MATCH ? ORDER BY bm25(docs, ${String(name)}, ${String(title)}, ${String(context)}, ${String(content)})`,
     ).iterate(match) as Iterable<{ artifact: string; owner: string | null; project: string | null; session: string }>
     const hits: Array<SearchHit & { readonly session: string }> = []
     for (const row of rows) {
@@ -213,7 +258,7 @@ export class SearchIndex {
       const batch = unique.slice(offset, offset + SESSION_BATCH)
       const placeholders = batch.map(() => '?').join(', ')
       const rows = db.prepare(
-        `SELECT session, artifact, owner, project FROM docs WHERE session IN (${placeholders}) ORDER BY rowid`,
+        `SELECT session, artifact, owner, project FROM doc_meta WHERE session IN (${placeholders}) ORDER BY doc_rowid`,
       ).all(...batch) as Array<{ session: string; artifact: string; owner: string | null; project: string | null }>
       for (const row of rows) {
         found.get(row.session)?.push({

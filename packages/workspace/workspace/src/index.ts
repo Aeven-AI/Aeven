@@ -1398,6 +1398,7 @@ export class WorkspaceRegistry extends Service {
           kept.push(id)
         }
         const known = new Set(kept)
+        const arriving: Array<SyncedWorkspaces['records'][number] & { readonly title: string }> = []
         for (const entry of projection.records) {
           if (entry.removed === true || known.has(entry.id) || entry.title === undefined) continue
           // The document is the account's own, so a workspace it lists is that account's, whatever it claims.
@@ -1405,11 +1406,18 @@ export class WorkspaceRegistry extends Service {
             this.ctx.logger('workspace').warn(`workspace: account '${owner}' lists workspace '${entry.id}' as another account's; it was not stored`)
             continue
           }
+          known.add(entry.id)
+          arriving.push({ ...entry, title: entry.title })
+        }
+        // Each new record is written as a create is: the pending marker first, then the record, then the order that
+        // lists it, so a restart between the writes finds a marker to complete instead of a record outside the order.
+        // The order write that lists one record also marks the next, so a first sync waits for the disk twice per
+        // workspace instead of three times.
+        const marker = (entry: { readonly id: WorkspaceId } | undefined): Pick<WorkspaceDomainState, 'pendingMutation'> =>
+          entry === undefined ? {} : { pendingMutation: { operation: 'create', workspaceId: entry.id } }
+        if (arriving.length > 0) await this.setState({ ...this.requireState(), ...marker(arriving[0]) })
+        for (const [index, entry] of arriving.entries()) {
           const at = entry.updatedAt ?? new Date().toISOString()
-          // Each new record is written as a create is: the pending marker first, then the record, then the order that
-          // lists it, so a restart between the writes finds a marker to complete instead of a record outside the order.
-          const before = this.requireState()
-          await this.setState({ ...before, pendingMutation: { operation: 'create', workspaceId: entry.id } })
           await table.put(entry.id, {
             kind: this.config.pathlessWorkspaces === true && entry.pathless === true ? 'virtual' : 'remote',
             title: entry.title,
@@ -1420,10 +1428,14 @@ export class WorkspaceRegistry extends Service {
             ...entry.updatedAt === undefined ? {} : { titleChangedAt: entry.updatedAt },
             ...entry.hidden === true ? { hidden: true } : {},
           })
+          const before = this.requireState()
           const listed = [...before.workspaceIds, entry.id]
           this.rebuildEntities(listed)
           try {
-            await this.setState(this.carryState(before, { initialized: before.initialized, workspaceIds: listed }))
+            await this.setState({
+              ...this.carryState(before, { initialized: before.initialized, workspaceIds: listed }),
+              ...marker(arriving[index + 1]),
+            })
           } catch (error) {
             // The marker stays durable, so the next start completes the create or drops the record.
             this.rebuildEntities()
@@ -2080,9 +2092,9 @@ export class WorkspaceRegistry extends Service {
   private async reconcileMembership(): Promise<void> {
     // Keyed per account: members of a shared project each hold a workspace on
     // the project's one folder, and each re-admits only its own account's sessions.
-    const byClaim = new Map<string, Workspace>()
+    const byClaim = new Map<string, WorkspaceEntity>()
     const accounted = new Set<SessionId>()
-    for (const workspace of this.list()) {
+    for (const workspace of this.entities.values()) {
       if (isFolderWorkspace(workspace)) {
         byClaim.set(directoryClaim(workspace.owner, workspace.path), workspace)
         // A relinked workspace still owns its earlier directories, so a session
@@ -2091,8 +2103,8 @@ export class WorkspaceRegistry extends Service {
       }
       for (const sessionId of workspace.sessionIds) accounted.add(sessionId)
     }
-    const defaultWorkspace = this.defaultWorkspaceId === undefined ? undefined : this.get(this.defaultWorkspaceId)
-    const pending: Array<{ sessionId: SessionId; workspace: Workspace; header: SessionHeader }> = []
+    const defaultWorkspace = this.defaultWorkspaceId === undefined ? undefined : this.entities.get(this.defaultWorkspaceId)
+    const pending: Array<{ sessionId: SessionId; workspace: WorkspaceEntity; header: SessionHeader }> = []
     for (const [sessionId, header] of this.headers) {
       if (header.origin === 'subagent' || accounted.has(sessionId)) continue
       const path = this.sessionPaths.get(sessionId)
@@ -2104,12 +2116,23 @@ export class WorkspaceRegistry extends Service {
     }
     // Attach prepends, so adopting oldest-first leaves the newest Session on top.
     pending.sort((left, right) => compareHeaders(right.header, left.header))
+    const byWorkspace = new Map<WorkspaceEntity, SessionId[]>()
     for (const { sessionId, workspace } of pending) {
+      const group = byWorkspace.get(workspace)
+      if (group === undefined) byWorkspace.set(workspace, [sessionId])
+      else group.push(sessionId)
+    }
+    // One write per workspace, because every write waits for the disk and this registry's start waits for all of them.
+    for (const [workspace, sessionIds] of byWorkspace) {
+      let refused: ReadonlyMap<SessionId, Error>
       try {
-        await workspace.attachSession(sessionId)
+        refused = await workspace.attachSessions(sessionIds)
       } catch (error) {
+        refused = new Map(sessionIds.map(sessionId => [sessionId, error instanceof Error ? error : new Error(String(error))]))
+      }
+      for (const [sessionId, reason] of refused) {
         this.ctx.logger.warn(
-          `workspace '${workspace.id}' could not re-admit session '${sessionId}': ${String(error)}`,
+          `workspace '${workspace.id}' could not re-admit session '${sessionId}': ${String(reason)}`,
         )
       }
     }
