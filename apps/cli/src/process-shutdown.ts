@@ -1,10 +1,21 @@
 /** Bounded, escalating process shutdown for the long-lived CLI surfaces. */
 
 import { spawn } from 'node:child_process'
+import { Socket } from 'node:net'
+import { WriteStream } from 'node:tty'
 import { FiberState, type Context, type Fiber } from '@deepseek-ai/cordis'
 
 /** Maximum time from a stop request to process exit: disposing the application tree, and what stays open after it. */
 export const PROCESS_SHUTDOWN_TIMEOUT_MS = 5_000
+
+/** How long a stopped process runs on for nothing but timers: no plugin is left that a timer could serve. */
+export const TIMERS_ONLY_GRACE_MS = 1_000
+
+/** How often a disposed process looks at what still keeps it running. */
+const OPEN_CHECK_MS = 100
+
+/** The resource kinds Node reports for timers that are due later or at once. */
+const TIMER_KINDS: ReadonlySet<string> = new Set(['Timeout', 'Immediate'])
 
 /** How long a forced `process.exit` may take before the process is killed. */
 export const FORCED_EXIT_GRACE_MS = 2_000
@@ -56,6 +67,21 @@ export function watchStopping(ctx: Context): () => string[] {
   }
 }
 
+/**
+ * The kinds of resources that can keep this process running. Node lists a pipe or terminal behind standard output or
+ * standard error as well, although neither keeps a process running.
+ * @returns the kinds, sorted, each once.
+ */
+function openKinds(): string[] {
+  const kinds = process.getActiveResourcesInfo()
+  for (const stream of [process.stdout, process.stderr]) {
+    if (!(stream instanceof Socket) || stream.destroyed) continue
+    const at = kinds.indexOf(stream instanceof WriteStream ? 'TTYWrap' : 'PipeWrap')
+    if (at >= 0) kinds.splice(at, 1)
+  }
+  return [...new Set(kinds)].sort()
+}
+
 /** Process-exit controller shared by normal completion and Unix signal handlers. */
 export interface ProcessShutdown {
   /** Start or join graceful disposal before allowing natural completion with `code`. */
@@ -73,6 +99,7 @@ export interface ProcessShutdown {
  * @param complete - Function that records the natural completion code, replaceable by tests.
  * @param timeoutMs - Grace before forced exit, replaceable by tests. After a signal it also bounds the natural exit: a
  *   handle a plugin left open, such as the pipe of a program that outlives it, would otherwise keep the process running.
+ *   A process that only timers keep running ends after {@link TIMERS_ONLY_GRACE_MS}.
  * @param warn - Reports why the process is forced to exit, replaceable by tests.
  * @param stopping - Names what disposal still waits for, for the warning before a forced exit.
  * @param open - Names the kinds of handles still open, for the warning after disposal, replaceable by tests.
@@ -85,7 +112,7 @@ export function createProcessShutdown(
   timeoutMs = PROCESS_SHUTDOWN_TIMEOUT_MS,
   warn: (message: string) => void = (message) => { process.stderr.write(`${message}\n`) },
   stopping: () => readonly string[] = () => [],
-  open: () => readonly string[] = () => [...new Set(process.getActiveResourcesInfo())].sort(),
+  open: () => readonly string[] = openKinds,
 ): ProcessShutdown {
   let pending: Promise<void> | undefined
   let timeout: ReturnType<typeof setTimeout> | undefined
@@ -105,12 +132,33 @@ export function createProcessShutdown(
     forceExit(code)
   }
 
+  const endWithTimersOnly = (code: number): void => {
+    let since: number | undefined
+    const check = setInterval(() => {
+      const kinds = open()
+      if (kinds.length === 0 || !kinds.every(kind => TIMER_KINDS.has(kind))) {
+        since = undefined
+        return
+      }
+      since ??= Date.now()
+      if (Date.now() - since < TIMERS_ONLY_GRACE_MS) return
+      clearInterval(check)
+      if (forceExited) return
+      warn('shutdown: only timers kept the process running after the application was disposed; exiting')
+      forceExitOnce(code)
+    }, OPEN_CHECK_MS)
+    // The check itself must not keep a process up that could leave.
+    check.unref()
+  }
+
   const completeOnce = (code: number): void => {
     if (completed || forceExited) return
     completed = true
     // After a signal the limit stays, without keeping the process up itself, until the process is gone.
-    if (interrupted) timeout?.unref()
-    else clearExitTimeout()
+    if (interrupted) {
+      timeout?.unref()
+      endWithTimersOnly(code)
+    } else clearExitTimeout()
     complete(code)
   }
 

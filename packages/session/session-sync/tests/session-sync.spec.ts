@@ -1720,6 +1720,23 @@ describe('attachments of synced conversations', () => {
     index.close()
   })
 
+  it('stops waiting for an attachment no device published once the mirror closes', async () => {
+    const patient = { ...tuning, attachmentWaitMs: 60_000 }
+    const device = new MemorySyncNetwork().device()
+    const mirror = new SessionMirror(
+      OWNER, device.asSync(), new MemoryPersistence() as never, patient, vi.fn(), new MemoryAttachments() as never,
+    )
+    mirrors.push(mirror)
+    await mirror.start()
+    const missing = `sha256:${'0'.repeat(64)}`
+    const fetched = mirror.fetchAttachment(missing)
+    const index = await device.asSync().openDocument(OWNER, 'sessions/index')
+    await vi.waitFor(() => { expect(index.doc.getMap('attachmentRequests').has(missing)).toBe(true) })
+    index.close()
+    await mirror.dispose()
+    await expect(fetched).resolves.toBe(false)
+  })
+
   it('answers a request the account made while the device holding the attachment was away', async () => {
     const network = new MemorySyncNetwork()
     const deviceA = network.device()

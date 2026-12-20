@@ -29,6 +29,8 @@ interface Device {
   link: MemorySyncDevice
   sync: Sync
   applied: string[]
+  /** The times this device uses, which a test can change while it runs. */
+  tuning: SessionSyncTuning
   mirror: SessionMirror
   /** While set, an input this device applies is not done before it settles. */
   working?: Promise<void>
@@ -43,9 +45,9 @@ async function devices(count: number): Promise<Device[]> {
     if (index === 0) home.start(ID, Date.now(), 3)
     const sync = link.asSync()
     const device: Device = {
-      link, sync, applied: [], mirror: undefined as never,
+      link, sync, applied: [], tuning: { ...tuning }, mirror: undefined as never,
       start: async () => {
-        device.mirror = new SessionMirror(OWNER, sync, home as never, tuning, vi.fn(), undefined, undefined, (_id, input) => {
+        device.mirror = new SessionMirror(OWNER, sync, home as never, device.tuning, vi.fn(), undefined, undefined, (_id, input) => {
           input.started?.()
           device.applied.push((input.request as { requestId: string }).requestId)
           return (device.working ?? Promise.resolve()).then(() => device.mirror.endChange(ID))
@@ -215,6 +217,21 @@ describe('a turn that answers an input the other devices have too', () => {
     abort.abort()
     await step
     finish()
+  })
+
+  it('stops waiting once this device closes its sync', async () => {
+    const { device, finish, lapse } = await working()
+    device.tuning.inputGraceMs = 60_000
+    device.link.setState('offline')
+    lapse()
+    let waits = true
+    const step = device.mirror.mayContinue(ID, new AbortController().signal).then(() => { waits = false })
+    await pastEveryWait()
+    expect(waits).toBe(true)
+    const closed = device.mirror.dispose()
+    await step
+    finish()
+    await closed
   })
 
   it('goes on without a connection when the prompt was typed on this device and never left it', async () => {

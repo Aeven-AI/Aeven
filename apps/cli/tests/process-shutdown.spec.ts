@@ -12,6 +12,7 @@ import { Config as GitSyncConfig } from '../../../packages/workspace/workspace-g
 import {
   createProcessShutdown,
   PROCESS_SHUTDOWN_TIMEOUT_MS,
+  TIMERS_ONLY_GRACE_MS,
   watchStopping,
 } from '../src/process-shutdown.ts'
 
@@ -169,6 +170,43 @@ describe('process shutdown', () => {
     expect(exit).toHaveBeenCalledWith(143)
     expect(warnings).toEqual(['shutdown: the process was still running 5000 ms after it was told to stop, with the application disposed; exiting; still open: PipeWrap'])
   })
+
+  it('ends a disposed process that only timers keep running, and leaves one alone that still does something', async () => {
+    vi.useFakeTimers()
+    const exit = vi.fn()
+    const warnings: string[] = []
+    let open = ['FSReqCallback', 'Timeout']
+    const shutdown = createProcessShutdown(
+      () => Promise.resolve(), exit, vi.fn(), undefined, (message) => { warnings.push(message) }, undefined, () => open,
+    )
+    shutdown.interrupt(0)
+    await vi.advanceTimersByTimeAsync(TIMERS_ONLY_GRACE_MS * 2)
+    expect(exit).not.toHaveBeenCalled()
+
+    open = ['Timeout']
+    await vi.advanceTimersByTimeAsync(TIMERS_ONLY_GRACE_MS + 200)
+    expect(exit).toHaveBeenCalledOnce()
+    expect(exit).toHaveBeenCalledWith(0)
+    expect(warnings).toEqual(['shutdown: only timers kept the process running after the application was disposed; exiting'])
+  })
+
+  it('ends a real process with a forgotten timer long before the limit', async () => {
+    const module = new URL('../src/process-shutdown.ts', import.meta.url).href
+    const child = spawn(process.execPath, ['--import', 'tsx/esm', '--input-type=module', '-e', [
+      `import { createProcessShutdown } from ${JSON.stringify(module)}`,
+      'const shutdown = createProcessShutdown(() => Promise.resolve(), undefined, undefined, 20_000)',
+      'process.on("SIGTERM", () => shutdown.interrupt(0))',
+      'setTimeout(() => {}, 30_000)',
+      'process.stdout.write("ready")',
+    ].join('\n')], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let said = ''
+    child.stderr.on('data', (part: Buffer) => { said += part.toString() })
+    await once(child.stdout, 'data')
+    child.kill('SIGTERM')
+    const [code] = await once(child, 'exit') as [number | null]
+    expect(code).toBe(0)
+    expect(said).toContain('only timers kept the process running')
+  }, 15_000)
 
   it('lets a process with nothing open exit at once, and ends one whose child left a program holding its pipe', async () => {
     const module = new URL('../src/process-shutdown.ts', import.meta.url).href
