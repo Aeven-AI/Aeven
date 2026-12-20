@@ -6,7 +6,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Item, Map as YMap, Transaction, YMapEvent } from 'yjs'
 import type { SyncDocument } from './index.ts'
-import { opensDocuments } from './status.ts'
+import { caughtUp, opensDocuments } from './status.ts'
+import { WaitingKeys } from './waiting.ts'
 
 /** One record as the document holds it; without a value it was removed. */
 interface RecordEntry<T> {
@@ -115,22 +116,24 @@ function replacedKnowingly(item: Item): boolean {
 /** Origin of the transaction that writes a later entry again. */
 const KEPT_LATER = Symbol('sync-kept-later')
 
-/** Device-local value that names a document's records written while the document could not open. */
-const waitingKey = (document: string): string => `${document}/waiting`
-
 /**
  * Mirror between one kind of locally stored records and each account's synced document. Construct it once in the
  * Consumer's constructor or `apply`: it follows `sync/status` and `sync/reset`, and closes its documents when the
  * Consumer's context is disposed.
  *
- * When an account's document first opens, records written here while sync did not serve the account are published,
- * the document's records are stored here, and then local records the document does not name are published, so devices
- * that held different records end with all of them.
+ * When an account's document first opens, records written here while sync did not serve the account are published with
+ * the time they were written, and the document's records are stored here. Local records the document does not name have
+ * no such time, so they are published only once the account's history arrived ({@link caughtUp}): another device's newer
+ * record or removal then stands, and devices that held different records end with all of them.
  */
 export class AccountRecords<T> {
   private readonly open = new Map<string, Promise<SyncDocument | undefined>>()
-  /** Keys written while sync did not serve the account, whose local state wins over the document's on opening. */
-  private readonly waiting = new Map<string, Set<string>>()
+  /** The open document of each account, for the time of the entry a write replaces. */
+  private readonly opened = new Map<string, SyncDocument>()
+  /** Keys written here and not published yet. */
+  private readonly waiting: WaitingKeys
+  /** Accounts whose local records the open document did not name were published. */
+  private readonly seeded = new Set<string>()
   /** The applying of each account's remote changes, one after another. */
   private readonly applying = new Map<string, Promise<void>>()
 
@@ -139,11 +142,15 @@ export class AccountRecords<T> {
    * @param options - the document and the local store.
    */
   constructor(private readonly ctx: Context, private readonly options: AccountRecordsOptions<T>) {
-    ctx.on('sync/status', (owner) => { void this.attach(owner) })
+    this.waiting = new WaitingKeys(ctx, options.document)
+    ctx.on('sync/status', (owner) => {
+      void this.attach(owner).then((handle) => { if (handle !== undefined) this.seed(owner, handle) })
+    })
     ctx.on('sync/reset', (owner) => { void this.reset(owner) })
     ctx.effect(() => async () => {
       const opened = [...this.open.values()]
       this.open.clear()
+      this.opened.clear()
       for (const opening of opened) (await opening)?.close()
       await Promise.all(this.applying.values())
     }, `sync: ${options.document} records`)
@@ -156,11 +163,9 @@ export class AccountRecords<T> {
    */
   changed(owner: string, key: string): void {
     this.ctx.emit('sync/changed', owner, this.options.kind)
-    const waiting = this.waitingOf(owner)
-    if (!waiting.has(key)) {
-      waiting.add(key)
-      this.keepWaiting(owner)
-    }
+    const opened = this.opened.get(owner)
+    // The person saw the entry the document holds, so this write counts as later whatever its writer's clock said.
+    this.waiting.add(owner, key, laterThan(opened === undefined ? undefined : this.mapOf(opened).get(key)?.changedAt))
     void this.attach(owner).then((handle) => {
       if (handle !== undefined) this.flush(owner, handle)
     })
@@ -181,18 +186,18 @@ export class AccountRecords<T> {
       // Before the waiting keys are written, so those count from the latest entry.
       keepLaterEntries(map, entry => entry.changedAt)
       this.flush(owner, handle)
+      this.opened.set(owner, handle)
       map.observe((event: YMapEvent<RecordEntry<T>>, transaction: Transaction) => {
         if (transaction.local) return
         keepLaterWrites(event, entry => entry.changedAt)
         void this.take(owner, map, [...event.keysChanged])
       })
       await this.take(owner, map, [...map.keys()])
-      for (const [key, value] of this.options.local(owner)) {
-        if (!map.has(key)) map.set(key, { value, changedAt: Date.now() })
-      }
+      this.seed(owner, handle)
       return handle
     }).catch((error: unknown) => {
       this.open.delete(owner)
+      this.opened.delete(owner)
       this.warn(`opening ${this.options.document} failed`, error)
       return undefined
     })
@@ -200,51 +205,42 @@ export class AccountRecords<T> {
     return opening
   }
 
-  /** The account's waiting keys, with those an earlier run of this Host left. */
-  private waitingOf(owner: string): Set<string> {
-    let waiting = this.waiting.get(owner)
-    if (waiting === undefined) {
-      waiting = new Set()
-      try {
-        const stored: unknown = JSON.parse(this.ctx.get('sync')?.localValue(owner, waitingKey(this.options.document)) ?? '[]')
-        if (Array.isArray(stored)) for (const key of stored) if (typeof key === 'string') waiting.add(key)
-      } catch {
-        // Sync holds nothing for the account yet, so no earlier run left a key.
+  /** Publish the local records the document does not name, once per opening and not before the history arrived. */
+  private seed(owner: string, handle: SyncDocument): void {
+    if (this.seeded.has(owner) || this.opened.get(owner) !== handle || !caughtUp(this.ctx.get('sync')?.status(owner))) return
+    this.seeded.add(owner)
+    const map = this.mapOf(handle)
+    handle.doc.transact(() => {
+      for (const [key, value] of this.options.local(owner)) {
+        if (!map.has(key)) map.set(key, { value, changedAt: Date.now() })
       }
-      this.waiting.set(owner, waiting)
-    }
-    return waiting
-  }
-
-  /** Remember the waiting keys across a restart, since the document may not open before one. */
-  private keepWaiting(owner: string): void {
-    try {
-      this.ctx.get('sync')?.setLocalValue(owner, waitingKey(this.options.document), JSON.stringify([...this.waitingOf(owner)]))
-    } catch {
-      // Sync holds nothing for the account yet; the keys stay in memory until it does.
-    }
+    })
   }
 
   private mapOf(handle: SyncDocument): YMap<RecordEntry<T>> {
     return handle.doc.getMap<RecordEntry<T>>(MAP)
   }
 
-  /** Write the waiting keys' local state into the document, where it differs. */
+  /** Write the waiting keys' local state into the document, except where another device wrote a key after it changed here. */
   private flush(owner: string, handle: SyncDocument): void {
-    const keys = [...this.waitingOf(owner)]
-    if (keys.length === 0) return
+    const waiting = [...this.waiting.of(owner)]
+    if (waiting.length === 0) return
     const map = this.mapOf(handle)
     const local = this.options.local(owner)
+    // Before the history arrived, a removal of a record the document lacks leaves its tombstone for the entry to come.
+    const complete = caughtUp(this.ctx.get('sync')?.status(owner))
+    const overtaken: string[] = []
     handle.doc.transact(() => {
-      for (const key of keys) {
+      for (const [key, at] of waiting) {
         const value = local.get(key)
         const entry = map.get(key)
-        if (entry === undefined ? value === undefined : same(entry.value, value)) continue
-        map.set(key, { ...value === undefined ? {} : { value }, changedAt: laterThan(entry?.changedAt) })
+        if (entry === undefined ? value === undefined && complete : same(entry.value, value)) continue
+        if (entry !== undefined && at !== undefined && entry.changedAt > at) overtaken.push(key)
+        else map.set(key, { ...value === undefined ? {} : { value }, changedAt: laterThan(entry?.changedAt, at) })
       }
     })
-    this.waitingOf(owner).clear()
-    this.keepWaiting(owner)
+    this.waiting.clear(owner)
+    if (overtaken.length > 0) void this.take(owner, map, overtaken)
   }
 
   /** Store the document's state of these records where it differs from the local one. */
@@ -254,7 +250,7 @@ export class AccountRecords<T> {
       for (const key of keys) {
         const entry = map.get(key)
         // A local write not published yet is newer than what the document held.
-        if (entry === undefined || this.waitingOf(owner).has(key)) continue
+        if (entry === undefined || this.waiting.of(owner).has(key)) continue
         if (same(this.options.local(owner).get(key), entry.value)) continue
         try {
           await this.options.apply(owner, key, entry.value)
@@ -273,6 +269,8 @@ export class AccountRecords<T> {
   private async reset(owner: string): Promise<void> {
     const opening = this.open.get(owner)
     this.open.delete(owner)
+    this.opened.delete(owner)
+    this.seeded.delete(owner)
     ;(await opening)?.close()
     void this.attach(owner)
   }

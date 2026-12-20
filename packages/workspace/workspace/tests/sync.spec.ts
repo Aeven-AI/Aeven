@@ -484,6 +484,33 @@ describe('a shared project\'s sessions', () => {
     expect(registry.projectSessionIds('p-1')).toEqual([])
   })
 
+  it('keeps a chat out of the archive when a device that still has it archived opens the account before its history', async () => {
+    const network = new MemorySyncNetwork()
+    const chat = (id: string): SessionHeader =>
+      ({ version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, owner: OWNER })
+    const headers = [chat('taken-out'), chat('archived-there')]
+    const sync = network.device()
+    const a = await device(sync, headers)
+    const joining = network.device('starting')
+    const b = await device(joining, headers)
+    for (const { id } of headers) await b.archiveSession(id)
+    await a.archiveSession(headers[0]!.id)
+    await a.unarchiveSession(headers[0]!.id)
+    const marks = (await sync.asSync().openDocument(OWNER, 'workspaces/2')).doc.getMap('archived')
+    await until(() => (marks.get('taken-out') as { archived: boolean } | undefined)?.archived === false ? true : undefined, 'the mark')
+    joining.state = 'offline'
+    const status = (): void => { contexts.at(-1)!.emit('sync/status', OWNER) }
+    status()
+    await b.create(await folder('b'), 'Opened', OWNER)
+    expect(b.archivedSessionIds).toEqual(headers.map(header => header.id))
+    joining.setState('online')
+    status()
+    await until(() => a.archivedSessionIds.includes(headers[1]!.id) ? true : undefined, 'the chat archived on the other device')
+    expect(a.archivedSessionIds).toEqual([headers[1]!.id])
+    await until(() => b.archivedSessionIds.length === 1 ? true : undefined, 'the chat taken out of the archive')
+    expect(b.archivedSessionIds).toEqual([headers[1]!.id])
+  })
+
   it('keeps a project chat out of the archive when one member\'s copy is deleted and another member\'s is still linked', async () => {
     const header = (id: string, over: Partial<SessionHeader>): SessionHeader =>
       ({ version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, owner: OWNER, ...over })

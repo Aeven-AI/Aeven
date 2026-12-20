@@ -628,7 +628,8 @@ export abstract class Sync extends Service {
 
 export default Sync
 
-export { opensDocuments } from './status.ts'
+export { caughtUp, opensDocuments } from './status.ts'
+export { WaitingKeys } from './waiting.ts'
 export { AccountRecords, keepLaterEntries, keepLaterWrites, laterThan } from './records.ts'
 export type { AccountRecordsOptions } from './records.ts'
 export { LeaseHolder } from './lease.ts'

@@ -6,7 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, YMapEvent, Transaction } from 'yjs'
-import { laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { caughtUp, laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
 import type { Personalization } from './types.ts'
 import { DEFAULT_PERSONALIZATION, type PersonalizationStore } from './store.ts'
 
@@ -39,16 +39,21 @@ export class PersonalizationSync {
 
   /**
    * Open the account's document once this device syncs it and take the document's preferences when
-   * another device already wrote them. An empty document is seeded only by a caught-up device whose person
-   * changed something, so a device that opens it before another device's write arrives cannot overwrite that
-   * write with defaults.
+   * another device already wrote them. A field the document lacks is published only by a caught-up device whose person
+   * changed it, so a device that opens the document before another device's write arrives cannot overwrite that write.
+   * A document opened before that asks again on each call, which the Consumer makes on every `sync/status`.
    * @param owner - the account.
    * @returns the open document, or undefined while sync does not serve the account.
    */
   /* jscpd:ignore-start -- parallel to the other account-document attachers; its empty-document seeding rules are this capability's own. */
   attach(owner: string): Promise<SyncDocument | undefined> {
     const existing = this.open.get(owner)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) {
+      existing.then((handle) => { if (handle !== undefined) this.seed(owner, handle.doc.getMap<unknown>('preferences')) }).catch((error: unknown) => {
+        this.warn(`personalization: publishing earlier preferences failed: ${error instanceof Error ? error.message : String(error)}`)
+      })
+      return existing
+    }
     const sync = this.ctx.get('sync')
     if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     // Reading or storing the account's preferences file can fail too, so the whole open settles in one handler: every
@@ -58,8 +63,7 @@ export class PersonalizationSync {
         const map = handle.doc.getMap<unknown>('preferences')
         this.flush(owner, map)
         this.take(owner, map)
-        const { state, catchingUp } = sync.status(owner)
-        if (map.size === 0 && state === 'online' && catchingUp !== true && this.customized(owner)) this.write(owner, map, FIELDS)
+        this.seed(owner, map)
         map.observe((event: YMapEvent<unknown>, transaction: Transaction) => {
           if (transaction.local) return
           try {
@@ -109,9 +113,12 @@ export class PersonalizationSync {
     if (this.store.apply(owner, next as Personalization)) this.ctx.emit('sync/changed', owner, 'personalization')
   }
 
-  private customized(owner: string): boolean {
+  /** Publish the fields changed here before sync served the account, once the document can be known to lack them. */
+  private seed(owner: string, map: YMap<unknown>): void {
+    if (FIELDS.every(field => map.has(field)) || !caughtUp(this.ctx.get('sync')?.status(owner))) return
     const current = this.store.read(owner)
-    return FIELDS.some(field => current[field] !== DEFAULT_PERSONALIZATION[field])
+    const fields = FIELDS.filter(field => !map.has(field) && current[field] !== DEFAULT_PERSONALIZATION[field])
+    if (fields.length > 0) this.write(owner, map, fields)
   }
 
   /** Write the waiting fields into the document. */

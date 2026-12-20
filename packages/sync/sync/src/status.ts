@@ -13,3 +13,15 @@ import type { SyncStatus } from './index.ts'
 export function opensDocuments(status: SyncStatus | undefined): boolean {
   return status !== undefined && status.state !== 'starting' && (status.state !== 'disabled' || status.documents === true)
 }
+
+/**
+ * Whether this device is connected and holds everything the account's other devices had sent. Documents open and change
+ * before that, so a Consumer asks this before it acts on what a document lacks, such as publishing an old local record
+ * the account does not name, and asks again at the next `sync/status`, which follows when the rest arrived. A change the
+ * person makes is published without asking.
+ * @param status - the account's status, or undefined without account sync.
+ * @returns whether what a document lacks is missing from the account.
+ */
+export function caughtUp(status: SyncStatus | undefined): boolean {
+  return status !== undefined && status.state === 'online' && status.catchingUp !== true
+}
