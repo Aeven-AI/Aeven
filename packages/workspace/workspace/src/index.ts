@@ -14,6 +14,7 @@ import z from '@deepseek-ai/schemastery'
 import type { SessionHeader, SessionId } from '@aeven/session'
 import type {} from '@aeven/session-persistence'
 import type { DomainGlobal, KvTable } from '@aeven/storage-domain'
+import { laterThan } from '@aeven/sync'
 import { WorkspaceDefaultImmutableError, WorkspaceEntity } from './entity.ts'
 import type { WorkspaceEntityHost } from './entity.ts'
 
@@ -1050,7 +1051,7 @@ export class WorkspaceRegistry extends Service {
       const { [sessionId]: _restored, ...trashedSessions } = state.trashedSessions
       await this.setState({ ...state, trashedSessions })
       // After the move even when the device that made it has a clock ahead of this one's.
-      this.markTrashedSessions([sessionId], false, Math.max(Date.now(), trashedAt + 1))
+      this.markTrashedSessions([sessionId], false, laterThan(trashedAt))
     })
   }
 
@@ -1082,7 +1083,7 @@ export class WorkspaceRegistry extends Service {
       if (entity === undefined || entity.trashedAt === undefined) return
       const trashedAt = Date.parse(entity.trashedAt)
       await entity.setTrashed(undefined)
-      this.markTrashedWorkspace(entity, false, Math.max(Date.now(), trashedAt + 1))
+      this.markTrashedWorkspace(entity, false, laterThan(trashedAt))
     })
   }
 

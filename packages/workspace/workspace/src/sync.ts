@@ -364,7 +364,7 @@ export class WorkspaceSync {
       handle.doc.getMap<SyncedWorkspace>('hidden').delete(id)
       const records = handle.doc.getMap<SyncedWorkspace>('records')
       const prior = records.get(id)
-      const at = Math.max(this.now().getTime(), laterThan(prior === undefined ? undefined : writtenAt(prior)))
+      const at = laterThan(prior === undefined ? undefined : writtenAt(prior), this.now().getTime())
       records.set(id, { removed: true, title, updatedAt: new Date(at).toISOString() })
     })
   }
@@ -432,7 +432,7 @@ export class WorkspaceSync {
     const archive = handle.doc.getMap<ArchiveMark>('archived')
     const at = this.now().getTime()
     handle.doc.transact(() => {
-      for (const id of sessionIds) archive.set(id, { archived, at: Math.max(at, (archive.get(id)?.at ?? 0) + 1) })
+      for (const id of sessionIds) archive.set(id, { archived, at: laterThan(archive.get(id)?.at, at) })
     })
   }
 
@@ -460,7 +460,7 @@ export class WorkspaceSync {
     if (handle === undefined || ids.length === 0) return
     const marks = handle.doc.getMap<TrashMark>(kind === 'sessions' ? TRASHED_SESSIONS : TRASHED_WORKSPACES)
     handle.doc.transact(() => {
-      for (const id of ids) marks.set(id, { trashed, at: Math.max(at, (marks.get(id)?.at ?? 0) + 1) })
+      for (const id of ids) marks.set(id, { trashed, at: laterThan(marks.get(id)?.at, at) })
     })
   }
 

@@ -1309,7 +1309,7 @@ export class Automations extends Service<Config> {
       const board = this.ownedBoard(domain, id)
       await domain.table('boards').delete(board.id)
       if (board.owner !== undefined) {
-        this.synced.publishRecord(board.owner, 'boards', board.id, undefined, Date.now()).catch((error: unknown) => {
+        this.synced.publishRecord(board.owner, 'boards', board.id, undefined, laterThan(Date.parse(board.updatedAt))).catch((error: unknown) => {
           this.ctx.logger.warn(`automations: the board removal was not published to the account: ${String(error)}`)
         })
       }

@@ -66,6 +66,27 @@ describe('message feedback sync', () => {
     expect(await items(a, a.fixture.session.id)).toMatchObject([{ messageId, rating: 'negative' }])
   })
 
+  it('keeps a rating changed on a device whose clock is behind the one that gave it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const network = new MemorySyncNetwork()
+      const ahead = await device(network.device(), '/a')
+      const behind = await device(network.device(), '/b')
+      behind.persistence.persist(ahead.fixture.session)
+      const messageId = ahead.fixture.assistantMessageIds[0]
+      const now = Date.now()
+      vi.setSystemTime(now + 300_000)
+      await ahead.ctx.messageFeedback.put({ sessionId: ahead.fixture.session.id, messageId, rating: 'positive', ifVersion: null })
+      await vi.waitFor(async () => { expect(await items(behind, behind.fixture.session.id)).toMatchObject([{ rating: 'positive' }]) })
+      vi.setSystemTime(now + 60_000)
+      const [given] = await items(behind, behind.fixture.session.id)
+      await behind.ctx.messageFeedback.put({ sessionId: behind.fixture.session.id, messageId, rating: 'negative', ifVersion: given!.version })
+      await vi.waitFor(async () => { expect(await items(ahead, ahead.fixture.session.id)).toMatchObject([{ rating: 'negative' }]) })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('opens with the later of two changes made apart, though the earlier one hid it before this device opened', async () => {
     const a = await device(new MemorySyncNetwork().device(), '/a')
     const messageId = a.fixture.assistantMessageIds[0]

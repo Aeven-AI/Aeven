@@ -14,6 +14,7 @@ import { deriveEventMessage, isAppendSurfaceEvent } from '@aeven/session/surface
 import type { SessionHeader, SessionId } from '@aeven/session/types'
 import type { SessionInspection } from '@aeven/session-persistence'
 import type { KvTable } from '@aeven/storage-domain'
+import { laterThan } from '@aeven/sync'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { messageFeedbackDomainSpec } from './spec.ts'
 import { FeedbackSync, type SyncedFeedback } from './sync.ts'
@@ -341,7 +342,7 @@ export class MessageFeedbackService extends TypertRemoteService {
         ...(note.value === undefined ? {} : { note: note.value }),
         version: nextVersion(),
         createdAt: existing?.createdAt ?? now,
-        updatedAt: existing === undefined ? now : Math.max(now, existing.updatedAt),
+        updatedAt: laterThan(existing?.updatedAt, now),
       })
       const nextItems = [...items]
       if (index === -1) nextItems.push(item)
@@ -391,7 +392,7 @@ export class MessageFeedbackService extends TypertRemoteService {
       this.announce({ sessionId: request.sessionId, messageId: request.messageId })
       this.publish(known.value.meta, request.messageId, {
         sessionCreatedAt: known.value.meta.createdAt,
-        changedAt: Math.max(Date.now(), existing.updatedAt + 1),
+        changedAt: laterThan(existing.updatedAt),
       })
       return success<MessageFeedbackDeleteValue>(Object.freeze({ absent: true }))
     })

@@ -7,7 +7,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import { keepLaterEntries, keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
 
 const DOCUMENT = 'capabilities'
 
@@ -15,7 +15,7 @@ const DOCUMENT = 'capabilities'
 export interface SyncedCapability {
   /** Every file of the capability keyed by its path inside the capability's directory, or absent once removed. */
   files?: Record<string, string>
-  /** Revision the files belong to; the newer revision wins, and at equal revisions the later write does. */
+  /** Revision the files belong to. It does not decide between two devices' writes; {@link changedAt} does. */
   revision?: number
   /** When the capability was written, in milliseconds since the Unix epoch. */
   changedAt: number
@@ -108,7 +108,7 @@ export class CapabilitySync {
   async forget(owner: string, name: string, changedAt: number): Promise<void> {
     const handle = await this.attach(owner)
     const map = handle?.doc.getMap<SyncedCapability>('capabilities')
-    map?.set(name, { changedAt: Math.max(changedAt, (map.get(name)?.changedAt ?? 0) + 1), removed: true })
+    map?.set(name, { changedAt: laterThan(map.get(name)?.changedAt, changedAt), removed: true })
   }
 
   /* jscpd:ignore-start -- identical in every account-document mirror; each owns its own open map and document. */
