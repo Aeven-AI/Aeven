@@ -66,7 +66,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `devServers` | `false` | 文件夹中含 Vite 或 Expo 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
 | `devServerStartTimeoutMs` | `120000` | 开发服务器打印其应答地址之前可用的时长。 |
 | `installTimeoutMs` | `300000` | 手机应用在设备上打开且其文件夹没有依赖包时，安装依赖包可用的时长。 |
-| `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长；在此时间内再次打开的应用无需等待启动。[Web 捆绑包](../../bundle/web-app/README.md)将其保留十分钟。 |
+| `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长；在此时间内再次打开的应用无需等待启动。[Web 捆绑包](../../bundle/web-app/README.zh.md)将其保留十分钟。 |
 | `maxIdleDevServers` | `2` | 没有预览连接时最多保留运行的开发服务器数量。 |
 | `devServerGraceMs` | `3000` | 停止开发服务器或构建时，SIGTERM 与 SIGKILL 之间的时间。 |
 | `devServerOutputBytes` | `16384` | 开发服务器或构建失败时，为其日志条目保留的输出最多字节数。 |

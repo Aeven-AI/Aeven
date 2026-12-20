@@ -2203,8 +2203,13 @@ export interface Config {
    * holds none, such as an app made on another device.
    */
   readonly installTimeoutMs: number
-  /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
+  /**
+   * How long a dev server keeps running with no preview connected and no request, in milliseconds; an app opened again
+   * within it shows without waiting for a start.
+   */
   readonly devServerIdleMs: number
+  /** Most dev servers kept running with no preview connected; the least recently used stop first. */
+  readonly maxIdleDevServers: number
   /** How long a stopped dev server or build has between SIGTERM and SIGKILL, in milliseconds. */
   readonly devServerGraceMs: number
   /** Most bytes of a dev server's or build's output kept for the log entry of its failure. */
