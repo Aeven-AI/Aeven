@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AccountStore } from './account-stores.ts'
-import { checkAccountStores, findAccountStores, scanRepository, type SyncSources } from './verify-account-sync.ts'
+import { checkAccountStores, checkDeviceCases, findAccountStores, scanRepository, type SyncSources } from './verify-account-sync.ts'
 
 const FILE = 'packages/host/notes/src/index.ts'
 const ids = (text: string, file = FILE): string[] => findAccountStores(file, text).map(store => store.id)
@@ -60,6 +60,29 @@ describe('checking descriptions', () => {
       'packages/host/notes: domain notes': { ...notes, devices: { document: 'gone' } },
       'packages/host/gone: domain gone': notes,
     })).toEqual([expect.stringContaining('which no source opens'), expect.stringContaining('no longer in source')])
+  })
+})
+
+describe('the device test has a case for each synced document', () => {
+  const stores = { 'packages/host/notes: domain notes': notes }
+  const read = (file: string): string | undefined => file.endsWith('notes.devices.ts') ? "'a note reaches the phone': async () => {}" : undefined
+
+  it('accepts a scenario that exists', () => {
+    expect(checkDeviceCases(stores, { notes: { file: 'notes.devices.ts', scenario: 'a note reaches the phone' } }, read)).toEqual([])
+  })
+
+  it('rejects a document without a case', () => {
+    expect(checkDeviceCases(stores, {}, read)).toEqual([expect.stringContaining('the synced document "notes" has no case')])
+  })
+
+  it('rejects a case whose scenario, spec, or document is gone', () => {
+    expect(checkDeviceCases(stores, {
+      notes: { file: 'notes.devices.ts', scenario: 'a note reaches the laptop' },
+      gone: { spec: 'packages/host/gone/tests/gone.spec.ts', because: 'no device can' },
+    }, read)).toEqual([
+      expect.stringContaining('which notes.devices.ts does not have'), expect.stringContaining('which no store names'),
+      expect.stringContaining('which does not exist'),
+    ])
   })
 })
 

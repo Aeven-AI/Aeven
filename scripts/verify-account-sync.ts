@@ -5,15 +5,17 @@
  * account elsewhere, so a missing path to the other devices, or to a page that is already open, shows only as stale
  * data on somebody's second screen. This gate finds each such store in source and looks it up in
  * {@link ACCOUNT_STORES}; a store nobody described fails, as does a description whose document, event, or listening
- * page is gone.
+ * page is gone. Each synced document also needs its case in the test that runs several devices
+ * (`apps/cli/tests/devices/store-cases.ts`), which this gate finds without starting a device.
  *
  * A store is one of: a storage domain, an `accountData` source, a synced document a plugin opens, a folder it shares
  * through file sync, or files it names by account.
  */
-import { globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import { API_REMOTE_FORWARDED_EVENTS } from '../packages/api/remotes/src/remote-events.ts'
+import { STORE_CASES, type StoreCase } from '../apps/cli/tests/devices/store-cases.ts'
 import { ACCOUNT_STORES, type AccountStore } from './account-stores.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -23,6 +25,9 @@ const PROVIDERS = [
   'packages/sync/sync/', 'packages/sync/sync-yjs/', 'packages/sync/file-sync', 'packages/util/', 'packages/experimental/',
   'packages/host/account-data/', 'packages/extensions/tool-cordis/',
 ]
+
+/** Where the test that runs several devices states its case for each synced document. */
+const DEVICE_CASES = 'apps/cli/tests/devices/store-cases.ts'
 
 /** Functions naming a file or directory after an account. */
 const ACCOUNT_PATHS = new Set(['accountHomePath', 'accountDirectoryName'])
@@ -137,6 +142,31 @@ export function checkAccountStores(
 }
 
 /**
+ * Check that the device test has a case for every synced document, and that each case it refers to is there.
+ * @param stores - the description of each store, by id.
+ * @param cases - the case of each document, by name.
+ * @param read - the text of a repository file, or undefined when there is none.
+ * @returns one message per problem; empty when every document has its case.
+ */
+export function checkDeviceCases(
+  stores: Readonly<Record<string, AccountStore>>, cases: Readonly<Record<string, StoreCase>>, read: (file: string) => string | undefined,
+): string[] {
+  const problems: string[] = []
+  const documents = new Set(Object.values(stores).flatMap(({ devices }) => 'document' in devices ? [devices.document] : []))
+  for (const document of documents) {
+    if (!Object.hasOwn(cases, document)) problems.push(`the synced document "${document}" has no case in ${DEVICE_CASES}`)
+  }
+  for (const [document, covered] of Object.entries(cases)) {
+    if (!documents.has(document)) problems.push(`${DEVICE_CASES} has a case for "${document}", which no store names`)
+    if ('spec' in covered && read(covered.spec) === undefined) problems.push(`the case of "${document}" names ${covered.spec}, which does not exist`)
+    if ('scenario' in covered && read(`apps/cli/tests/devices/${covered.file}`)?.includes(`'${covered.scenario}'`) !== true) {
+      problems.push(`the case of "${document}" names the scenario "${covered.scenario}", which ${covered.file} does not have`)
+    }
+  }
+  return problems
+}
+
+/**
  * Read the repository's sources.
  * @returns the Host and browser sources and the forwarded events.
  * @throws when a glob matches nothing, which would make the gate pass by reading nothing.
@@ -158,7 +188,11 @@ export function readSources(): SyncSources {
  */
 export function scanRepository(): string[] {
   const sources = readSources()
-  return checkAccountStores([...sources.host].flatMap(([file, text]) => findAccountStores(file, text)), ACCOUNT_STORES, sources)
+  const read = (file: string): string | undefined => existsSync(resolve(root, file)) ? readFileSync(resolve(root, file), 'utf8') : undefined
+  return [
+    ...checkAccountStores([...sources.host].flatMap(([file, text]) => findAccountStores(file, text)), ACCOUNT_STORES, sources),
+    ...checkDeviceCases(ACCOUNT_STORES, STORE_CASES, read),
+  ]
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === import.meta.filename) {
