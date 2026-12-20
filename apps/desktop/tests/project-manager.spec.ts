@@ -138,9 +138,11 @@ function writeBlockingFakePnpm(root: string, ready: string, release: string): st
   const path = join(root, 'blocking-pnpm.mjs')
   const delegate = writeFakePnpm(root)
   writeFileSync(path, `
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, renameSync, writeFileSync } from 'node:fs'
 import { setTimeout as sleep } from 'node:timers/promises'
-writeFileSync(${JSON.stringify(ready)}, String(process.pid))
+// A reader that sees the file must find the whole process id in it.
+writeFileSync(${JSON.stringify(`${ready}.part`)}, String(process.pid))
+renameSync(${JSON.stringify(`${ready}.part`)}, ${JSON.stringify(ready)})
 while (!existsSync(${JSON.stringify(release)})) await sleep(10)
 await import(${JSON.stringify(pathToFileURL(delegate).href)})
 `)
