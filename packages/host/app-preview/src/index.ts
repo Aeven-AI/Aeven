@@ -64,15 +64,15 @@ import { credentialKey, credentialRef } from '@aeven/credentials'
 import type { DeviceHostId, DeviceId, DeviceSession } from '@aeven/device'
 import { openNativeUrlApplication } from '@aeven/native-command'
 import { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
-import type { Session, SessionId } from '@aeven/session'
+import type { Session, SessionHeader, SessionId } from '@aeven/session'
 import { AppDatabases, appFolder, registerAppDatabaseTool, type AppSite, type AppTransferredSite } from './database.ts'
 import { registerAppPublishTool } from './publish-tool.ts'
 import { ServedPhoneBuilds, type ServedPhoneApp, type ServedPhoneBuildState } from './served-phone-builds.ts'
 import { zipStream } from './source-zip.ts'
-import { AppVersions, type AppVersionFile, type AppVersionId } from './versions.ts'
+import { AppVersions, VersionContentMissingError, type AppVersionFile, type AppVersionId } from './versions.ts'
 import { BUILD_OUTPUTS, DevServers, LOCKFILES, devProjectOf, type DevProject, type DevServerLoan } from './dev-server.ts'
 import { SiteDirectory, type DirectoryRefusal, type PreparedFile, type PublishFile, type SiteInvite } from './directory.ts'
-import { SITE_NAME, SiteNames, type AdoptedSite, type SiteRecord } from './names.ts'
+import { SITE_NAME, SiteNames, type AdoptedSite, type PublishedSite, type SiteRecord } from './names.ts'
 import { PageCopies, type PublishRequest } from './page-copies.ts'
 import { PhoneDevices, type PhoneOpenResult } from './phone-devices.ts'
 import { PublishedCopies } from './published.ts'
@@ -823,6 +823,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /** The file sync folder of an account's kept copies. */
   const copiesFolderId = (owner: string): FileSyncFolderId =>
     brandString<FileSyncFolderId>(`page-copies-${createHash('sha256').update(owner).digest('hex').slice(0, 20)}`)
+  /** Accounts and shared projects whose app versions file sync already shares. */
+  const sharedVersionBuckets = new Set<string>()
+  /** The file sync folder of a scope's app versions. */
+  const versionsFolderId = (scope: string): FileSyncFolderId =>
+    brandString<FileSyncFolderId>(`app-versions-${createHash('sha256').update(scope).digest('hex').slice(0, 20)}`)
+  /** Shared projects no account here is a member of any more, whose folders are not shared until one joins again. */
+  const leftScopes = new Set<string>()
   /** The account of each shared copies folder, by its file sync folder. */
   const copiesOwners = new Map<string, string>()
   /** Sync bucket for a Session's site records, page copies, and versions: `project-<id>` when shared, else the account. */
@@ -830,6 +837,31 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const live = ctx.get('sessions')?.get(sessionId)?.header.project
     const project = live ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header.project
     return project !== undefined ? `project-${project}` : fallback
+  }
+
+  /** A conversation's header, running or stored; undefined for one this Host does not hold. */
+  const headerOf = async (sessionId: SessionId): Promise<SessionHeader | undefined> =>
+    ctx.get('sessions')?.get(sessionId)?.header
+      ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
+  /**
+   * The scopes that hold a kept copy of a conversation's page folder, the copy kept last first: its shared project, the
+   * account, and its creator, where a device of an earlier version keeps a shared conversation's copies. The project's
+   * and the creator's count only for a caller who may reach the conversation.
+   * @param account - the account the copy is read for.
+   */
+  const copyScopes = async (sessionId: SessionId, folder: string, account: string | undefined): Promise<string[]> => {
+    if (pageCopies === undefined) return []
+    const header = await headerOf(sessionId)
+    const reached = header !== undefined && ctx.get('identityUsers')?.mayReach(header) !== false ? header : undefined
+    const scopes = [reached?.project === undefined ? undefined : `project-${reached.project}`, account, reached?.owner]
+    const held: Array<{ readonly scope: string; readonly at: number }> = []
+    for (const scope of new Set(scopes)) {
+      if (scope === undefined) continue
+      await shareCopies(scope)
+      const at = await pageCopies.keptAt(scope, PageCopies.keyOf(sessionId, folder))
+      if (at !== undefined) held.push({ scope, at })
+    }
+    return held.sort((left, right) => right.at - left.at).map(({ scope }) => scope)
   }
 
   /** Tell open pages and the Created list which of a conversation's sites are published now. */
@@ -850,7 +882,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const shareCopies = async (owner: string): Promise<void> => {
     const fileSync = ctx.get('fileSync')
     const path = pageCopies?.folderOf(owner)
-    if (fileSync === undefined || path === undefined || sharedCopies.has(owner)) return
+    if (fileSync === undefined || path === undefined || sharedCopies.has(owner) || leftScopes.has(owner)) return
     sharedCopies.add(owner)
     try {
       await mkdir(path, { recursive: true })
@@ -879,9 +911,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const deviceOf = (owner: string): string | undefined => ctx.get('sessionHandoff')?.devicesOf(owner)?.device
   /** Each account's settling of its sites while it runs, and whether a change asked for another once it ends. */
   const settling = new Map<string, { readonly done: Promise<void>; again: boolean }>()
-  /** Whether a synced record from another device should replace a local record of the same folder. */
+  /**
+   * Whether a synced record from another device should replace a local record of the same folder. Of one site's records
+   * of the same change, the one that knows the account directory holds the name stands.
+   */
   const preferRemote = (local: AdoptedSite, other: AdoptedSite): boolean => {
-    if (other.id === local.id) return (other.changedAt ?? 0) > (local.changedAt ?? 0)
+    if (other.id === local.id) {
+      const later = (other.changedAt ?? 0) - (local.changedAt ?? 0)
+      return later > 0 || (later === 0 && other.claimed === true && local.claimed !== true)
+    }
     if ((other.published === undefined) !== (local.published === undefined)) return other.published !== undefined
     return other.createdAt !== local.createdAt ? other.createdAt < local.createdAt : other.id < local.id
   }
@@ -942,6 +980,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const entry = shared?.sites.get(key)
         if (shared !== undefined && (entry === undefined || preferRemote(entry, site))) await documents.keep(owner, site)
       }
+      // A rename or publish made here while this settling read what is stored is later than that, and stands.
+      const takeOver = async (other: AdoptedSite, account: string): Promise<void> => {
+        const now = names.known(other.sessionId, other.folder)
+        if (now === undefined || preferRemote(now, other)) await names.adopt(other, account)
+      }
       const locals: SiteRecord[] = []
       if (owner.startsWith('project-')) {
         const projectId = owner.slice('project-'.length)
@@ -959,7 +1002,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (removed(key, local)) continue
         const other = stored.get(key)
         stored.delete(key)
-        if (other !== undefined && preferRemote(local, other)) await names.adopt(other, await adoptedOwner(owner, local, other))
+        if (other !== undefined && preferRemote(local, other)) await takeOver(other, await adoptedOwner(owner, local, other))
         await keep(key, other !== undefined && preferRemote(local, other) ? other : local)
       }
       for (const [key, other] of stored) {
@@ -967,7 +1010,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // the two records settle as one folder's do, so a member's unpublished copy never displaces a published site.
         const existing = names.known(other.sessionId, other.folder)
         const stands = existing === undefined || preferRemote(existing, other)
-        if (stands) await names.adopt(other, await adoptedOwner(owner, existing, other))
+        if (stands) await takeOver(other, await adoptedOwner(owner, existing, other))
         await keep(key, stands ? other : existing)
       }
       if (written.length > 0) await sendCopies(owner, written)
@@ -990,6 +1033,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    */
   const joinScope = (scope: string): void => {
     if (pageCopies === undefined || documents.has(scope) || !documents.served(scope)) return
+    leftScopes.delete(scope)
     detach(syncSites(scope))
     detach(versionsStoreFor(scope))
   }
@@ -999,7 +1043,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.on('sync/project-status', joinScope)
   ctx.on('sync/reset', rejoinScope)
   ctx.on('sync/project-reset', rejoinScope)
-  ctx.on('sync/project-left', scope => documents.close(scope))
+  // The chats of a left project are erased here after this, which must not remove its sites for the remaining members.
+  ctx.on('sync/project-left', async (scope) => {
+    leftScopes.add(scope)
+    sharedCopies.delete(scope)
+    sharedVersionBuckets.delete(scope)
+    copiesOwners.delete(copiesFolderId(scope))
+    await documents.close(scope)
+    for (const id of [copiesFolderId(scope), versionsFolderId(scope)]) {
+      await ctx.get('fileSync')?.unshare(id).catch((error: unknown) => {
+        ctx.logger.warn(`app-preview: ending the sharing of a left project's folder failed: ${String(error)}`)
+      })
+    }
+  })
   /** Each account's stored site files as last settled, by {@link PageCopies.sitesStamp}. */
   const settledFiles = new Map<string, number>()
   // A device of an earlier version shares its sites only as files of the kept copies.
@@ -1020,8 +1076,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const syncSessionSites = async (
     sessionId: SessionId, account: string | undefined,
   ): Promise<{ readonly bucket: string | undefined; readonly owner: string | undefined }> => {
-    const header = ctx.get('sessions')?.get(sessionId)?.header
-      ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
+    const header = await headerOf(sessionId)
     const bucket = header?.project !== undefined ? `project-${header.project}` : account
     const toSync = new Set<string>()
     if (bucket !== undefined) toSync.add(bucket)
@@ -1039,10 +1094,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const keptFile = async (
     sessionId: SessionId, folder: string, owner: string | undefined, path: string,
   ): ReturnType<PageCopies['stat']> => {
-    if (pageCopies === undefined || owner === undefined) return undefined
-    await shareCopies(owner)
     const inside = folder === '' ? path : path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : undefined
-    return inside === undefined ? undefined : await pageCopies.stat(owner, PageCopies.keyOf(sessionId, folder), inside)
+    if (pageCopies === undefined || inside === undefined) return undefined
+    for (const scope of await copyScopes(sessionId, folder, owner)) {
+      const found = await pageCopies.stat(scope, PageCopies.keyOf(sessionId, folder), inside)
+      if (found !== undefined) return found
+    }
+    return undefined
   }
   const addressOf = (site: string, path: string): string => `${originOf(site)}/${path.split('/').map(encodeURIComponent).join('/')}`
   /**
@@ -1417,10 +1475,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /**
    * Whether a path names a page a site opens: a file, or the `index.html` of a project folder that holds none, such
    * as a TanStack Start app, whose dev server or build answers the folder's address, or a page the kept copy of its
-   * folder lists for `owner`. Runs as the reader.
+   * folder lists. Runs as the reader.
+   * @param copies - the account whose copies count, with those of the conversation's project; absent, none does.
    * @returns true for such a page; a path that is absent for the reader answers false.
    */
-  const opens = async (sessionId: SessionId, path: string, signal: AbortSignal, owner?: string): Promise<boolean> => {
+  const opens = async (
+    sessionId: SessionId, path: string, signal: AbortSignal, copies?: { readonly account: string | undefined },
+  ): Promise<boolean> => {
     let located: Awaited<ReturnType<typeof locate>>
     try {
       located = await locate(sessionId, path, signal, false)
@@ -1432,19 +1493,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const { folder, page } = placeOf(path)
     if (located !== undefined) return false
     // A page this Host does not hold opens from the copy a device that holds it kept.
-    if (pageCopies !== undefined && owner !== undefined) {
-      await shareCopies(owner)
-      const key = PageCopies.keyOf(sessionId, folder)
-      if (await pageCopies.names(owner, key, page)) return true
-      // On a multi-user Host, a shared-project site's kept copy may have been written under the site's creator.
-      const creator = names.known(sessionId, folder)?.owner
-      if (creator !== undefined && creator !== owner) {
-        const header = ctx.get('sessions')?.get(sessionId)?.header
-          ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
-        if (header !== undefined && ctx.get('identityUsers')?.mayReach(header) === true) {
-          await shareCopies(creator)
-          if (await pageCopies.names(creator, key, page)) return true
-        }
+    if (pageCopies !== undefined && copies !== undefined) {
+      for (const scope of await copyScopes(sessionId, folder, copies.account)) {
+        if (await pageCopies.names(scope, PageCopies.keyOf(sessionId, folder), page)) return true
       }
     }
     return page === 'index.html' && await projectIn(sessionId, folder, signal) !== undefined
@@ -1541,6 +1592,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     return current
   }
+
+  /**
+   * The site of a conversation's folder as the account's devices and shared project record it now, held by the account
+   * directory, for a change or a publish of it.
+   * @param account - the acting account.
+   */
+  const siteFor = async (sessionId: SessionId, folder: string, account: string | undefined): Promise<SiteRecord> => {
+    const { owner } = await syncSessionSites(sessionId, account)
+    return await held(await names.of(sessionId, folder, owner))
+  }
+  /** Record a site's published copy, or that it has none, under the name the site has by now. */
+  const recordPublished = async (record: SiteRecord, published: PublishedSite | undefined): Promise<SiteRecord | undefined> =>
+    await names.publish((names.withId(record.id) ?? record).name, published)
 
   /** Headers of every response of a site. */
   const siteHeaders: Record<string, string> = {
@@ -1877,12 +1941,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return folders.length === 0 ? undefined : folders
   })
 
-  /** Tell the devices that share a site, through its owner's account or its shared project, that the folder has none. */
-  const forgetShared = async ({ sessionId, folder, owner }: SiteRecord): Promise<void> => {
-    const bucket = await siteBucketFor(sessionId, owner)
-    for (const scope of new Set([bucket, owner])) {
-      if (scope !== undefined) await documents.forget(scope, PageCopies.keyOf(sessionId, folder))
-    }
+  /**
+   * The scopes an erased conversation's sites and kept copies are removed from: its owner's account, and its shared
+   * project when the erase was asked here; another device that asked removes them there, and a device that leaves a
+   * project erases its chats here alone.
+   */
+  const erasedScopes = (record: SiteRecord, project: string | undefined, origin: 'local' | 'synced'): string[] => [
+    ...project === undefined || origin !== 'local' || leftScopes.has(`project-${project}`) ? [] : [`project-${project}`],
+    ...record.owner === undefined ? [] : [record.owner],
+  ]
+  /** Tell the devices that share a site through these scopes that its folder has none. */
+  const forgetShared = async ({ sessionId, folder }: SiteRecord, scopes: readonly string[]): Promise<void> => {
+    for (const scope of scopes) await documents.forget(scope, PageCopies.keyOf(sessionId, folder))
   }
 
   /**
@@ -1890,8 +1960,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * here and what is kept of it for the account's other devices. The device that asked for the erase tells the Aeven
    * API; every device forgets its own record. The database goes before the directory gives the site up, since the
    * API finds a database through its site.
+   * @param project - the shared project of the site's conversation.
    */
-  const removeSite = async (record: SiteRecord, origin: 'local' | 'synced'): Promise<void> => {
+  const removeSite = async (record: SiteRecord, project: string | undefined, origin: 'local' | 'synced'): Promise<void> => {
     if (origin === 'local' && record.owner !== undefined) {
       await databases?.remove(record.owner, record.id)
       if (record.claimed === true) {
@@ -1901,8 +1972,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
     }
     await names.remove(record.name)
-    await forgetShared(record)
-    if (record.owner !== undefined) await pageCopies?.forget(record.owner, PageCopies.keyOf(record.sessionId, record.folder))
+    const scopes = erasedScopes(record, project, origin)
+    await forgetShared(record, scopes)
+    for (const scope of scopes) await pageCopies?.forget(scope, PageCopies.keyOf(record.sessionId, record.folder))
   }
   /**
    * Give a moved conversation's sites, and the kept copies of their folders, to the conversation that holds its log
@@ -1910,25 +1982,30 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * already made for one of those folders, such as by opening its preview before this device heard of the move, is
    * removed as a deleted conversation's site is; a published site there stands, and the moved unpublished one goes.
    */
-  const moveSites = async (from: SessionId, to: SessionId, origin: 'local' | 'synced'): Promise<void> => {
+  const moveSites = async ({ id: from, project }: SessionHeader, to: SessionId, origin: 'local' | 'synced'): Promise<void> => {
+    const target = (await headerOf(to))?.project
     for (const record of names.ofSession(from)) {
       const displaced = names.known(to, record.folder)
       if (displaced?.published !== undefined && record.published === undefined) {
-        await removeSite(record, origin)
+        await removeSite(record, project, origin)
         continue
       }
-      if (displaced !== undefined) await removeSite(displaced, origin)
-      if (record.owner === undefined || pageCopies === undefined) continue
-      const changed = await pageCopies.move(record.owner, PageCopies.keyOf(from, record.folder), PageCopies.keyOf(to, record.folder))
-      await sendCopies(record.owner, changed)
+      if (displaced !== undefined) await removeSite(displaced, target, origin)
+      if (pageCopies === undefined) continue
+      const key = PageCopies.keyOf(from, record.folder)
+      for (const scope of erasedScopes(record, project, origin)) {
+        // A copy stays with its conversation only in a scope the conversation is still in.
+        if (scope !== record.owner && project !== target) await pageCopies.forget(scope, key)
+        else await sendCopies(scope, await pageCopies.move(scope, key, PageCopies.keyOf(to, record.folder)))
+      }
     }
-    for (const record of names.ofSession(from)) await forgetShared(record)
+    for (const record of names.ofSession(from)) await forgetShared(record, erasedScopes(record, project, origin))
     await names.moveSession(from, to)
   }
   // A published site stays public until its owner unpublishes it.
   ctx.on('session-persistence/erased', (header, _events, origin, replacedBy) => {
     if (replacedBy !== undefined) {
-      detach(moveSites(header.id, replacedBy, origin).catch((error: unknown) => {
+      detach(moveSites(header, replacedBy, origin).catch((error: unknown) => {
         ctx.logger.warn(`app-preview: the sites of moved session "${header.id}" were not given to "${replacedBy}": ${String(error)}`)
       }))
       return
@@ -1939,7 +2016,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     void (async () => {
       for (const record of records) {
         if (record.published !== undefined) continue
-        await removeSite(record, origin).catch((error: unknown) => {
+        await removeSite(record, header.project, origin).catch((error: unknown) => {
           ctx.logger.warn(`app-preview: the site "${record.name}" of erased session "${header.id}" was not removed: ${String(error)}`)
         })
       }
@@ -2125,7 +2202,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const site = names.known(sessionId, parent)
     if (site === undefined) return resolved
     const own = within(parent, site.published?.page ?? page)
-    return await opens(sessionId, own, signal, site.owner) ? own : resolved
+    return await opens(sessionId, own, signal, { account: site.owner }) ? own : resolved
   }
 
   /**
@@ -2149,19 +2226,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (users?.enforcing === true && user === undefined) return answer(401, { error: 'not signed in' })
     // Resolve the workspace path and sync any remote site records in parallel so neither waits on the other.
     const syncing = syncSessionSites(sessionId, user?.id)
-    const [path, { bucket, owner }] = await Promise.all([keyedPath(sessionId, named, request.signal, syncing), syncing])
-    if (!await opens(sessionId, path, request.signal, bucket ?? user?.id)) return answer(404, { error: 'not found' })
+    const [path, { owner }] = await Promise.all([keyedPath(sessionId, named, request.signal, syncing), syncing])
+    if (!await opens(sessionId, path, request.signal, { account: user?.id })) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(path)
-    keepCopy(sessionId, folder, bucket ?? user?.id)
+    keepCopy(sessionId, folder, user?.id)
     const record = await held(await names.of(sessionId, folder, owner))
-    if (bucket !== undefined && pageCopies !== undefined) {
-      // Syncing the site record to other devices runs in the background so opening an app never waits on Syncthing.
-      detach((async () => {
-        await shareCopies(bucket)
-        await pageCopies.keepSite(bucket, record)
-        await sendCopies(bucket, [`sites/${PageCopies.keyOf(sessionId, folder)}.json`])
-      })())
-    }
     return { record, page, user, body }
   }
 
@@ -2463,7 +2532,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   const versions = config.versionsDir === undefined ? undefined : new AppVersions(config.versionsDir, config.maxVersions)
   const scopedVersions = new Map<string, AppVersions>()
-  const sharedVersionBuckets = new Set<string>()
   const versionsStoreFor = async (bucket: string | undefined): Promise<AppVersions | undefined> => {
     if (config.versionsDir === undefined) return undefined
     if (bucket === undefined) return versions
@@ -2474,12 +2542,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       scopedVersions.set(bucket, store)
     }
     const fileSync = ctx.get('fileSync')
-    if (fileSync !== undefined && !sharedVersionBuckets.has(bucket)) {
+    if (fileSync !== undefined && !sharedVersionBuckets.has(bucket) && !leftScopes.has(bucket)) {
       sharedVersionBuckets.add(bucket)
       try {
         await mkdir(dir, { recursive: true })
-        const id = brandString<FileSyncFolderId>(`app-versions-${createHash('sha256').update(bucket).digest('hex').slice(0, 20)}`)
-        await fileSync.share({ id, owner: bucket, path: dir })
+        await fileSync.share({ id: versionsFolderId(bucket), owner: bucket, path: dir })
       } catch (error: unknown) {
         sharedVersionBuckets.delete(bucket)
         ctx.logger.warn(`app-preview: sharing app versions failed: ${String(error)}`)
@@ -2612,6 +2679,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   }), 'app-preview: /api/app-preview/versions')
 
+  /** A kept content, or undefined while it has yet to arrive from the device that kept it. */
+  const arrived = async (content: Promise<Uint8Array>): Promise<Uint8Array | undefined> => {
+    try {
+      return await content
+    } catch (error: unknown) {
+      if (error instanceof VersionContentMissingError) return undefined
+      throw error
+    }
+  }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: VERSION_CHANGES_ROUTE,
     methods: ['POST'],
@@ -2639,7 +2716,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (kept[place] === hashes[place] || build(place)) continue
         const was = kept[place]
         const file = byPlace.get(place)
-        const before = was === undefined ? null : textOf(await store.content(found.record.id, was))
+        const earlier = was === undefined ? null : await arrived(store.content(found.record.id, was))
+        if (earlier === undefined) return answer(404, { error: 'not found' })
+        const before = earlier === null ? null : textOf(earlier)
         const now = file === undefined ? null : textOf(await file.read())
         // A file that is not text on either side is put back by a restore but has no text to compare.
         if (before !== undefined && now !== undefined) changes.push({ place, before, now })
@@ -2668,14 +2747,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (store === undefined || kept === undefined) return answer(404, { error: 'not found' })
       const files = await filesNow(found.record, request.signal)
       if (files instanceof Response) return files
-      // The folder as the restore finds it stays an earlier version, so the restore itself can be undone.
-      await (primaryStore ?? store).keep(site, files, 'editor', Date.now())
       const { hashes } = await store.hashes(site, files)
       const build = await buildPlaces(found.record, request.signal)
       const written: Array<{ place: string; bytes: Uint8Array; reported: boolean }> = []
       for (const [place, hash] of Object.entries(kept)) {
-        if (hashes[place] !== hash) written.push({ place, bytes: await store.content(site, hash), reported: !build(place) })
+        if (hashes[place] === hash) continue
+        const bytes = await arrived(store.content(site, hash))
+        if (bytes === undefined) return answer(404, { error: 'not found' })
+        written.push({ place, bytes, reported: !build(place) })
       }
+      // The folder as the restore finds it stays an earlier version, so the restore itself can be undone. Keeping it can
+      // drop the oldest version, which may be the one restored, so its contents are read before.
+      await (primaryStore ?? store).keep(site, files, 'editor', Date.now())
       // A version a computer kept lists no build, since a computer builds on its own; the build here then stays.
       const listsBuild = Object.keys(kept).some(build)
       const removed = Object.keys(hashes).filter(place => kept[place] === undefined && (listsBuild || !build(place)))
@@ -3003,10 +3086,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * Keep a copy of a page folder this Host holds, as the acting user; see {@link AppProjects.keepCopy}. A request made
    * while the folder's copy is being kept, other than one under the stamp that keeping runs under, keeps it again
    * once that ends, so a change made meanwhile reaches the copy.
+   * A shared conversation's copy is kept for its project, and for its creator too, whose devices of an earlier version
+   * read it there.
    * @param folder - the folder as its site names it, empty for the workspace root.
+   * @param account - the account the copy is kept for.
    */
-  function keepCopy(sessionId: SessionId, folder: string, owner: string | undefined, stamp?: string): void {
-    if (!config.keepCopies || pageCopies === undefined || owner === undefined) return
+  function keepCopy(sessionId: SessionId, folder: string, account: string | undefined, stamp?: string): void {
+    if (!config.keepCopies || pageCopies === undefined) return
+    if (account === undefined && ctx.get('sessions')?.get(sessionId)?.header.project === undefined) return
     const key = PageCopies.keyOf(sessionId, folder)
     if (stamp !== undefined && keptUnder.get(key) === stamp) return
     const running = keeping.get(key)
@@ -3018,19 +3105,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     keeping.set(key, entry)
     const signal = stopped.signal
     const run = async (): Promise<void> => {
-      await shareCopies(owner)
+      const header = await headerOf(sessionId)
+      const scopes = header?.project === undefined ? [account] : [`project-${header.project}`, account === header.owner ? account : undefined]
+      // A turn runs as the conversation's creator, who may be no member of this device.
+      const members = header?.project === undefined ? [] : ctx.get('sync')?.projectMembers(header.project) ?? []
+      const device = [account, ...members].map(one => one === undefined ? undefined : deviceOf(one)).find(one => one !== undefined)
       const base = await locate(sessionId, folder === '' ? '.' : folder, signal, false).catch(() => undefined)
       if (base?.info.type !== 'directory') return
       // A folder file sync brought here lacks its package files; the copy the device that has them kept stays whole.
-      const files = await listFolder(base.target, signal, await keptListing(sessionId, folder, owner))
+      const files = await listFolder(base.target, signal, await keptListing(sessionId, folder, account))
       const byPath = new Map(files.map(file => [file.path, file]))
-      const changed = await pageCopies.keep(owner, key, files.map(({ path, hash, size }) => ({ path, hash, size })), async (file) => {
-        const listed = byPath.get(file.path)
-        /* v8 ignore next -- the copy asks only for files of the list it was given. */
-        if (listed === undefined) throw new Error(`no file at ${file.path}`)
-        return await listed.read(signal)
-      }, deviceOf(owner))
-      await sendCopies(owner, changed)
+      for (const scope of scopes) {
+        if (scope === undefined) continue
+        await shareCopies(scope)
+        const changed = await pageCopies.keep(scope, key, files.map(({ path, hash, size }) => ({ path, hash, size })), async (file) => {
+          const listed = byPath.get(file.path)
+          /* v8 ignore next -- the copy asks only for files of the list it was given. */
+          if (listed === undefined) throw new Error(`no file at ${file.path}`)
+          return await listed.read(signal)
+        }, device)
+        await sendCopies(scope, changed)
+      }
     }
     detach(run()
       .then(() => { tooLarge.delete(key) })
@@ -3044,7 +3139,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         keeping.delete(key)
         // A folder that could not be kept, such as one past the caps, is not read again until it changes.
         if (stamp !== undefined && !signal.aborted) keptUnder.set(key, stamp)
-        if (entry.again && !signal.aborted) keepCopy(sessionId, folder, owner)
+        if (entry.again && !signal.aborted) keepCopy(sessionId, folder, account)
       }))
   }
 
@@ -3220,38 +3315,42 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /** The files of the copy of a folder that was kept last; see {@link copyScopes}. */
+  const keptFiles = async (sessionId: SessionId, folder: string, account: string | undefined): ReturnType<PageCopies['files']> => {
+    const [scope] = await copyScopes(sessionId, folder, account)
+    return scope === undefined ? undefined : await pageCopies?.files(scope, PageCopies.keyOf(sessionId, folder))
+  }
+
   /**
    * The files of a folder's kept copy, for a caller who may reach the conversation: the shared project's copy for a
    * conversation of one, else the account's own.
    * @param folder - the folder as its site names it.
-   * @param account - the caller's account, or the bucket the folder's copy is kept under.
+   * @param account - the caller's account.
    * @returns the files by place, or undefined when no copy is kept, this Host reads none, or the conversation is not
    * the caller's.
    */
   const keptListing = async (sessionId: SessionId, folder: string, account: string | undefined): Promise<KeptListing | undefined> => {
     if (pageCopies === undefined || account === undefined) return undefined
-    const header = ctx.get('sessions')?.get(sessionId)?.header
-      ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
+    const header = await headerOf(sessionId)
     if (header !== undefined && ctx.get('identityUsers')?.mayReach(header) === false) return undefined
-    const bucket = header?.project === undefined ? account : `project-${header.project}`
-    await shareCopies(bucket)
-    const files = await pageCopies.files(bucket, PageCopies.keyOf(sessionId, folder))
+    const files = await keptFiles(sessionId, folder, account)
     return files === undefined ? undefined : new Map(files.map(file => [file.path, { ...file, read: () => file.read() }]))
   }
 
   /**
-   * The files of the copy another device of `owner` kept of a page's folder, which this Host does not hold, for the
-   * account directory to publish. A project the preview runs is published from its build, which the kept copy lacks.
+   * The files of the copy another device of `account` or of the conversation's shared project kept of a page's folder,
+   * which this Host does not hold, for the account directory to publish. A project the preview runs is published from
+   * its build, which the kept copy lacks.
    * @param path - the page, keyed as {@link keyedPath} keys it.
    * @returns the kept files, `project` for a project's folder, or undefined when no copy of the page is kept for
-   * `owner` or this Host publishes to no account directory.
+   * `account` or this Host publishes to no account directory.
    */
   const keptSource = async (
-    sessionId: SessionId, path: string, signal: AbortSignal, owner: string | undefined,
+    sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
   ): Promise<{ readonly kept: readonly ListedFile[] } | 'project' | undefined> => {
-    if (pageCopies === undefined || directory === undefined || owner === undefined) return undefined
-    if (!await opens(sessionId, path, signal, owner)) return undefined
-    const files = await pageCopies.files(owner, PageCopies.keyOf(sessionId, placeOf(path).folder))
+    if (directory === undefined || account === undefined) return undefined
+    if (!await opens(sessionId, path, signal, { account })) return undefined
+    const files = await keptFiles(sessionId, placeOf(path).folder, account)
     if (files === undefined) return undefined
     const manifest = files.find(file => file.path === 'package.json')
     if (manifest !== undefined && devProjectOf(Buffer.from(await manifest.read()).toString('utf8'), undefined) !== undefined) return 'project'
@@ -3268,12 +3367,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const publishKept = async (
     sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
   ): Promise<{ readonly published: AppPreviewPublished } | { readonly status: number; readonly error: string }> => {
-    const { bucket, owner } = await syncSessionSites(sessionId, account)
-    const kept = await keptSource(sessionId, path, signal, bucket ?? account)
+    const kept = await keptSource(sessionId, path, signal, account)
     if (kept === 'project') return { status: 422, error: 'the project did not build' }
     if (kept === undefined || account === undefined) return { status: 404, error: 'not found' }
     const { folder, page } = placeOf(path)
-    const record = await held(await names.of(sessionId, folder, owner))
+    const record = await siteFor(sessionId, folder, account)
     /* v8 ignore next -- a site named for an account has that account as its owner. */
     if (record.owner === undefined) return { status: 404, error: 'not found' }
     let done = await publishLive(record, record.owner, kept, page, signal)
@@ -3281,7 +3379,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       done = await publishLive(record, account, kept, page, signal)
     }
     if (typeof done === 'string') return { status: refusalStatus(done), error: done }
-    const live = await names.publish(record.name, { page, at: done.at, url: done.url, digest: done.digest })
+    const live = await recordPublished(record, { page, at: done.at, url: done.url, digest: done.digest })
     const published = live === undefined ? undefined : publishedOf(live)
     /* v8 ignore next -- the record was read from the registry just above, and a publish records its copy. */
     return published === undefined ? { status: 404, error: 'not found' } : { published }
@@ -3308,6 +3406,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const forwardings = new Map<string, Forwarding>()
 
   /**
+   * The device whose changes to a conversation's files have yet to arrive here, after a wait for them, or undefined
+   * when all are here. Publishing without them would put the version before them online.
+   */
+  const filesMissing = async (sessionId: SessionId, signal: AbortSignal) =>
+    await ctx.serial('workspace/session-files-missing', sessionId, signal)
+  /** Why a publish here is refused while files are missing; undefined when none is. */
+  const filesRefusal = (missing: Awaited<ReturnType<typeof filesMissing>>): ElsewhereRefusal | undefined => {
+    if (missing === undefined) return undefined
+    return missing.connected || missing.device === undefined
+      ? { status: 504, error: 'timeout' }
+      : { status: 409, error: 'desktop-offline', device: missing.device }
+  }
+
+  /**
    * Wait for the device a publish was forwarded to, as the site's owner: a device that has not started it within
    * `forwardAckMs`, or has not ended it within `forwardTimeoutMs`, loses the request. A page published as files is
    * then published from its kept copy; a project's publish fails.
@@ -3323,8 +3435,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (result?.id === request.id && result.state !== 'started') {
         if (result.state === 'published') {
           const { url, at, digest } = result.published
-          // The device stores the same record for the account's devices; this Host shows it at once.
-          await names.publish(record.name, { page: request.page, at, url, ...digest === undefined ? {} : { digest } })
+          // The device stores the same record for the account's devices; this Host shows it at once, under the name the
+          // site has by now, and leaves one that arrived with its publish as it is.
+          await syncSessionSites(record.sessionId, owner)
+          if (names.withId(record.id)?.published?.at !== at) {
+            await recordPublished(record, { page: request.page, at, url, ...digest === undefined ? {} : { digest } })
+          }
           forwarding.outcome = { published: { url, at } }
         } else {
           forwarding.outcome = { status: result.status, error: result.error, device: forwarding.device }
@@ -3342,8 +3458,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           return
         }
         const users = ctx.get('identityUsers')
-        const fallback = (): ReturnType<typeof publishKept> =>
-          publishKept(record.sessionId, within(record.folder, request.page), stopped.signal, owner)
+        const fallback = async (): Promise<Awaited<ReturnType<typeof publishKept>> | ElsewhereRefusal> =>
+          filesRefusal(await filesMissing(record.sessionId, stopped.signal))
+            ?? await publishKept(record.sessionId, within(record.folder, request.page), stopped.signal, owner)
         const done = await (users === undefined ? fallback() : users.runAs({ id: owner }, fallback))
         if (current()) forwarding.outcome = 'published' in done ? { published: done.published } : done
         return
@@ -3352,14 +3469,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
-  /** The desktop that keeps the copy of an account's folder, as this Host sees it, or undefined when none is known. */
-  const holderOf = async (key: string, account: string) => {
-    const holder = await pageCopies?.holder(account, key)
-    return holder === undefined ? undefined : ctx.get('sessionHandoff')?.devicesOf(account)?.desktops.find(one => one.device === holder)
+  /** Another desktop of the account that keeps a folder's copy, a present one first, or undefined when none is known. */
+  const holderOf = async (sessionId: SessionId, folder: string, account: string) => {
+    const desktops = ctx.get('sessionHandoff')?.devicesOf(account)?.desktops ?? []
+    const found: Array<typeof desktops[number]> = []
+    for (const scope of await copyScopes(sessionId, folder, account)) {
+      const holder = await pageCopies?.holder(scope, PageCopies.keyOf(sessionId, folder))
+      if (holder === deviceOf(account)) continue
+      found.push(...desktops.filter(one => one.device === holder))
+    }
+    return found.find(one => one.present) ?? found[0]
   }
   /** Whether a desktop that keeps a folder's copy is there to be asked to publish it. */
   const holderPresent = async (sessionId: SessionId, folder: string, account: string | undefined): Promise<boolean> =>
-    account !== undefined && (await holderOf(PageCopies.keyOf(sessionId, folder), account))?.present === true
+    account !== undefined && (await holderOf(sessionId, folder, account))?.present === true
 
   /**
    * Publish a page whose folder this Host does not hold, for the caller who owns its kept copy. When the device that
@@ -3373,19 +3496,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const publishElsewhere = async (
     sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
   ): Promise<{ readonly published: AppPreviewPublished } | { readonly forwarded: string } | ElsewhereRefusal> => {
-    // The account's own copy names the device that holds the folder; a shared project's copy serves its other members.
     const kept = await keptSource(sessionId, path, signal, account)
-      ?? await keptSource(sessionId, path, signal, await siteBucketFor(sessionId, account))
     if (kept === undefined || account === undefined || pageCopies === undefined) return { status: 404, error: 'not found' }
     const { folder, page } = placeOf(path)
     const key = PageCopies.keyOf(sessionId, folder)
-    const desktop = await holderOf(key, account)
+    const desktop = await holderOf(sessionId, folder, account)
     if (desktop?.present === true) {
-      await syncSites(account)
-      const record = await held(await names.of(sessionId, folder, account))
+      const record = await siteFor(sessionId, folder, account)
       const running = forwardings.get(record.id)
       if (running !== undefined && running.outcome === undefined) return { forwarded: running.device }
-      const request: PublishRequest = { id: randomBytes(16).toString('hex'), site: record.id, sessionId, folder, page, at: Date.now() }
+      // The request goes through the account's own copies, so only a device signed in to the account publishes for it.
+      const request: PublishRequest = {
+        id: randomBytes(16).toString('hex'), site: record.id, sessionId, folder, page, at: Date.now(), device: desktop.device,
+      }
       const forwarding: Forwarding = { request, owner: account, key, device: desktop.name, project: kept === 'project', started: false }
       forwardings.set(record.id, forwarding)
       await sendCopies(account, [await pageCopies.request(account, key, request)])
@@ -3413,8 +3536,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     for (const { key, request } of await pageCopies.requests(owner)) {
       if (serving.has(request.id) || Date.now() > request.at + config.forwardTimeoutMs) continue
       if ((await pageCopies.resultOf(owner, key))?.id === request.id) continue
-      // A request goes to the device that wrote the folder's copy; another device that holds a folder of the same name leaves it.
-      if (device === undefined || await pageCopies.holder(owner, key) !== device) continue
+      // A request names the device that wrote the folder's copy; another device that holds a folder of the same name leaves it.
+      if (device === undefined || (request.device ?? await pageCopies.holder(owner, key)) !== device) continue
       serving.add(request.id)
       const users = ctx.get('identityUsers')
       const serve = (): Promise<void> => serveRequest(owner, key, request)
@@ -3431,8 +3554,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const signal = stopped.signal
     if (await heldFolder(sessionId, request.folder, signal) === undefined) return
     await sendCopies(owner, [await pageCopies.answer(owner, key, { id: request.id, state: 'started' })])
-    // The site is published under the record the asking device settled, such as one renamed there.
-    await syncSites(owner)
     let done: Awaited<ReturnType<typeof publishSite>>
     try {
       done = await publishSite(sessionId, within(request.folder, request.page), signal, owner)
@@ -3483,7 +3604,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const source = await heldFolder(sessionId, folder, signal)
       if (source === undefined) return await publishKept(sessionId, path, signal, account)
       if (!await opens(sessionId, path, signal) || source.info.type !== 'directory') return { status: 404, error: 'not found' }
-      const record = await held(await names.of(sessionId, folder, account))
+      const record = await siteFor(sessionId, folder, account)
       const built = await builtOf(record, signal)
       if (built === 'failed') return { status: 422, error: 'the project did not build' }
       const base = built?.base ?? source
@@ -3503,12 +3624,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         }
         if (typeof done === 'string') return { status: refusalStatus(done), error: done }
         const digest = built === undefined ? done.digest : await builtDigest(record, source.target, signal)
-        live = await names.publish(record.name, { page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest } })
+        live = await recordPublished(record, { page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest } })
       } else {
         const phone = built !== undefined && (await projectOf(record, signal))?.kind === 'expo'
         await copies.replace(record.name, root => copyFolder(base.target, root, signal, phone))
         const digest = await builtDigest(record, source.target, signal)
-        live = await names.publish(record.name, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
+        live = await recordPublished(record, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
       }
       const published = live === undefined ? undefined : publishedOf(live)
       /* v8 ignore next -- the record was read from the registry just above, and a publish records its copy. */
@@ -3530,13 +3651,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
   ): ReturnType<typeof publishElsewhere> => {
     const { folder } = placeOf(path)
-    // Files another device just changed may still be on their way; publishing before they are here would put the
-    // version before them online.
-    const missing = await ctx.serial('workspace/session-files-missing', sessionId, signal)
-    if (missing !== undefined) {
-      return missing.connected || missing.device === undefined
-        ? { status: 504, error: 'timeout' }
-        : { status: 409, error: 'desktop-offline', device: missing.device }
+    // The device that holds the folder publishes its files as they are now, so nothing waits for them to arrive here.
+    if (await heldFolder(sessionId, folder, signal) === undefined && await holderPresent(sessionId, folder, account)) {
+      return await publishElsewhere(sessionId, path, signal, account)
+    }
+    const missing = await filesMissing(sessionId, signal)
+    const refusal = filesRefusal(missing)
+    if (refusal !== undefined) {
+      const holder = account === undefined ? undefined : await holderOf(sessionId, folder, account)
+      if (missing?.connected === true && holder?.present === true && holder.name === missing.device) {
+        const asked = await publishElsewhere(sessionId, path, signal, account)
+        if ('forwarded' in asked) return asked
+      }
+      return refusal
     }
     if (await heldFolder(sessionId, folder, signal) === undefined) return await publishElsewhere(sessionId, path, signal, account)
     const record = names.known(sessionId, folder)
@@ -3682,8 +3809,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const stageKept = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<Response> => {
     const caller = ctx.get('identityUsers')?.actingUser()?.id
     // The site is the one the device that holds the folder recorded.
-    const { bucket } = await syncSessionSites(sessionId, caller)
-    const kept = await keptSource(sessionId, path, signal, bucket ?? caller)
+    await syncSessionSites(sessionId, caller)
+    const kept = await keptSource(sessionId, path, signal, caller)
     if (kept === undefined || caller === undefined) return answer(404, { error: 'not found' })
     if (kept === 'project') return answer(200, { staged: false, changed: null })
     const record = names.known(sessionId, placeOf(path).folder)
@@ -3767,7 +3894,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    */
   const notOwnPage = async (asked: { sessionId: SessionId; path: string }, signal: AbortSignal): Promise<Response | undefined> => {
     const caller = ctx.get('identityUsers')?.actingUser()?.id
-    return await opens(asked.sessionId, asked.path, signal, caller) ? undefined : answer(404, { error: 'not found' })
+    return await opens(asked.sessionId, asked.path, signal, { account: caller }) ? undefined : answer(404, { error: 'not found' })
   }
 
   ctx.effect(() => ctx.connection.fetch.register({
@@ -3783,7 +3910,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (missing !== undefined) return missing
       const user = ctx.get('identityUsers')?.actingUser()
       const place = placeOf(asked.path)
-      const current = await names.of(asked.sessionId, place.folder, user?.id)
+      const { owner } = await syncSessionSites(asked.sessionId, user?.id)
+      const current = await names.of(asked.sessionId, place.folder, owner)
       const chosen = body.name.trim().toLowerCase()
       if (chosen !== current.name) {
         const refusal = names.refusal(chosen)
@@ -3800,11 +3928,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (refused === 'name-taken') return answer(409, { error: 'taken' })
         if (refused !== undefined) return answer(503, { error: refused })
       }
-      const renamed = await names.rename(current.name, chosen)
+      const named = names.withId(current.id) ?? current
+      const renamed = await names.rename(named.name, chosen, directory !== undefined && named.owner !== undefined)
       /* v8 ignore next -- the record was read from the registry just above. */
       if (renamed === undefined) return answer(404, { error: 'not found' })
       if (renamed === 'invalid' || renamed === 'taken') return answer(409, { error: renamed })
-      if (renamed.name !== current.name && directory === undefined) await copies.move(current.name, renamed.name)
+      if (renamed.name !== named.name && directory === undefined) await copies.move(named.name, renamed.name)
       return answer(200, await openedOf(renamed, place.page, user, request.signal))
     },
   }), 'app-preview: /api/app-preview/rename')
@@ -3828,18 +3957,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const owner = ctx.get('identityUsers')?.actingUser()?.id
     if (directory === undefined || owner === undefined) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(asked.path)
-    const { bucket } = await syncSessionSites(asked.sessionId, owner)
     // The folder's copy and site record go to the account's other devices, so an invited reader opens the file on the
     // app while this Host is off, as an opened page's do.
-    keepCopy(asked.sessionId, folder, bucket ?? owner)
-    const record = await held(await names.of(asked.sessionId, folder, owner))
-    if (bucket !== undefined && pageCopies !== undefined) {
-      detach((async () => {
-        await shareCopies(bucket)
-        await pageCopies.keepSite(bucket, record)
-        await sendCopies(bucket, [`sites/${PageCopies.keyOf(asked.sessionId, folder)}.json`])
-      })())
-    }
+    keepCopy(asked.sessionId, folder, owner)
+    const record = await siteFor(asked.sessionId, folder, owner)
     return { record, owner: record.owner ?? owner, page, app: appOf(request) }
   }
 
@@ -3977,7 +4098,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (directory !== undefined && record.owner !== undefined) {
       const refused = await directory.unpublish(record.owner, record.id)
       if (refused !== undefined) return answer(refusalStatus(refused), { error: refused })
-      await names.publish(record.name, undefined)
+      await recordPublished(record, undefined)
       return undefined
     }
     // The registry stops naming the copy before its files go, so no request reads a half-removed copy.
@@ -4001,9 +4122,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         page = undefined
       }
       const caller = ctx.get('identityUsers')?.actingUser()?.id
-      // A page another device of the caller holds opens from its kept copy, and its site is the one that device recorded.
-      if (page === undefined && !await opens(asked.sessionId, asked.path, request.signal, caller)) return answer(404, { error: 'not found' })
-      if (page === undefined && caller !== undefined) await syncSites(caller)
+      // A page another device holds opens from its kept copy.
+      if (page === undefined && !await opens(asked.sessionId, asked.path, request.signal, { account: caller })) return answer(404, { error: 'not found' })
+      // The site as another device published or renamed it since is the one taken down.
+      await syncSessionSites(asked.sessionId, caller)
       const record = names.known(asked.sessionId, placeOf(asked.path).folder)
       return (record === undefined ? undefined : await takeDown(record)) ?? answer(200, { published: false })
     },
@@ -4025,8 +4147,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const caller = users?.actingUser()?.id
       if (users?.enforcing === true && caller === undefined) return answer(401, { error: 'not signed in' })
       // Another device of the caller may have published, renamed or unpublished one of the sites since this Host heard.
-      if (caller !== undefined) await syncSites(caller)
       const sessionId = brandString<SessionId>(body.sessionId)
+      await syncSessionSites(sessionId, caller)
       const header = ctx.get('sessions')?.get(sessionId)?.header
         ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
       const canReach = header !== undefined && users?.mayReach(header) === true
@@ -4060,7 +4182,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     registerAppPublishTool(scope, {
       update: async (session: Session, app: string, signal: AbortSignal) => {
         const folder = folderOf(session, app)
-        const record = await held(await names.of(session.id, folder, session.header.owner))
+        const record = await siteFor(session.id, folder, session.header.owner)
         // The first publish gives the app a public address, which only the person chooses to do.
         if (record.published === undefined) return { kind: 'not-published' }
         const done = await publishSite(session.id, within(folder, record.published.page), signal, session.header.owner)
@@ -4083,7 +4205,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       registerAppDatabaseTool(scope, {
         databases,
         siteOf: async (session: Session, app: string) =>
-          appSiteOf(await held(await names.of(session.id, folderOf(session, app), session.header.owner))),
+          appSiteOf(await siteFor(session.id, folderOf(session, app), session.header.owner)),
         adoptSite: async (session: Session, app: string, site: AppTransferredSite) => {
           const owner = session.header.owner
           if (owner === undefined) return undefined

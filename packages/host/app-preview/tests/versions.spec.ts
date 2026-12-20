@@ -6,7 +6,7 @@ import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AppVersions, type AppVersionFile } from '../src/versions.ts'
+import { AppVersions, VersionContentMissingError, type AppVersionFile } from '../src/versions.ts'
 
 const dirs: string[] = []
 afterEach(async () => { for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true }) })
@@ -189,5 +189,17 @@ describe('AppVersions', () => {
     const entries = await versions.list('site')
     expect(entries).toHaveLength(1)
     expect(entries[0]?.at).toBe(2_000)
+  })
+
+  it('refuses a content that arrived cut short, and stores it whole again at the next keeping', async () => {
+    const { versions, root } = await store()
+    await versions.keep('site', folder({ 'index.html': 'one' }), 'agent', 1_000)
+    const place = [...(await filesIn(root)).keys()].find(name => /files[/\\][0-9a-f]{64}$/.test(name))!
+    const hash = place.slice(-64)
+    await writeFile(join(root, place), 'o')
+    await expect(versions.content('site', hash)).rejects.toThrow(VersionContentMissingError)
+    await new AppVersions(root, 3).keep('site', folder({ 'index.html': 'one', 'a.js': 'a' }), 'agent', 2_000)
+    expect(new TextDecoder().decode(await versions.content('site', hash))).toBe('one')
+    expect([...(await filesIn(root)).keys()].filter(name => name.endsWith('.tmp'))).toEqual([])
   })
 })

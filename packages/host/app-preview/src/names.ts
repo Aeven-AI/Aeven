@@ -211,6 +211,15 @@ export class SiteNames {
   }
 
   /**
+   * The site an identifier belongs to, whatever it is named now.
+   * @param id - a site's identifier.
+   * @returns the record, or undefined when no site here has the identifier.
+   */
+  withId(id: string): SiteRecord | undefined {
+    return [...this.byName.values()].find(record => record.id === id)
+  }
+
+  /**
    * The folders whose sites have a published copy, per conversation.
    * @param owner - the account whose sites are listed; undefined lists every site, on a Host that authenticates nobody.
    * @param include - when given, decides which sites are listed in place of the owner match.
@@ -253,7 +262,8 @@ export class SiteNames {
   }
 
   /**
-   * Record that the account directory holds a site's name, and write the file.
+   * Record that the account directory holds a site's name, and write the file. It is no change of the site, so
+   * {@link SiteRecord.changedAt} stays and a rename or publish another device made meanwhile still stands.
    * @param name - the site's name.
    * @returns the updated record, or undefined for a name never assigned.
    */
@@ -422,9 +432,10 @@ export class SiteNames {
    * Give a site the name its owner chose, and write the file. The name it had is never assigned again.
    * @param name - the site's current name.
    * @param chosen - the name asked for: lowercase letters, digits and inner hyphens, at least three characters.
+   * @param claimed - whether the account directory holds the chosen name for the site.
    * @returns the updated record, or why the name was refused; undefined for a current name never assigned.
    */
-  async rename(name: string, chosen: string): Promise<SiteRecord | RenameRefusal | undefined> {
+  async rename(name: string, chosen: string, claimed = false): Promise<SiteRecord | RenameRefusal | undefined> {
     const known = this.byName.get(name)
     if (known === undefined) return undefined
     if (chosen === name) return known
@@ -432,7 +443,7 @@ export class SiteNames {
     if (refusal !== undefined) return refusal
     this.byName.delete(name)
     this.released.add(name)
-    return this.put({ ...known, name: chosen, changedAt: changeOf(known) })
+    return this.put({ ...known, name: chosen, ...claimed ? { claimed } : {}, changedAt: changeOf(known) })
   }
 
   /** A name no site has or had, such as `todo-sprout-studio`: three words drawn at random from the BIP39 English list. */

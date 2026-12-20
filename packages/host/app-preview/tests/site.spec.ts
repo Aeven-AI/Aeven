@@ -25,6 +25,7 @@ import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type AppProjects, type Config as ConfigValue } from '@aeven/host-app-preview'
 import type { SiteRecord } from '../src/names.ts'
+import { MemorySyncNetwork } from '../../../sync/sync/tests/memory.ts'
 import { PageCopies } from '../src/page-copies.ts'
 import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, entryDocument } from '../src/pages.ts'
 
@@ -1943,5 +1944,341 @@ describe('kept page copies', () => {
     expect(opened.published).toEqual({ url: PUBLISHED.published.url, at: PUBLISHED.published.at })
     const stored = JSON.parse(await readFile(host.registryFile, 'utf8')) as { sites: unknown[] }
     expect(stored.sites).toEqual([expect.objectContaining({ name: 'desk-live', owner: OWNER.id })])
+  })
+})
+
+/** An app of a shared project, opened and published by the project's members, each on devices of their own. */
+describe("a shared project's app", () => {
+  const OWNER: User = { id: 'owner-a' }
+  const MEMBER: User = { id: 'owner-b' }
+  const SCOPE = 'project-shared'
+  const KEY = PageCopies.keyOf(SESSION, 'water')
+  const PAGE = { 'water/index.html': '<!doctype html><html><body>water<script src="app.js"></script></body></html>', 'water/app.js': 'go()\n' }
+  const HEADER = { id: SESSION, owner: OWNER.id, project: 'shared' }
+  const published = { page: 'index.html', at: 20, url: 'https://desk-live.sites.test/' }
+  const record = (fields: Partial<SiteRecord> = {}): SiteRecord => ({
+    name: 'desk-live', id: 'id-desk-live', sessionId: SESSION as SiteRecord['sessionId'], folder: 'water', createdAt: 10, owner: OWNER.id, ...fields,
+  })
+  const registryOf = (...sites: SiteRecord[]): unknown => ({ format: 2, sites })
+  const stored = async (host: Awaited<ReturnType<typeof mount>>): Promise<SiteRecord[]> =>
+    (JSON.parse(await readFile(host.registryFile, 'utf8')) as { sites: SiteRecord[] }).sites
+  /** File sync that records what is shared and what ends being shared. */
+  const transport = () => ({
+    share: vi.fn((_folder: { id: string; owner: string }) => Promise.resolve()), unshare: vi.fn((_id: string) => Promise.resolve()),
+    scan: () => Promise.resolve(),
+  })
+  /** A Host `reader` uses, with the project's conversation. */
+  const host = (
+    reader: User, config: Partial<ConfigValue>, services: Record<string, unknown> = {}, registry?: unknown,
+  ): ReturnType<typeof mount> => mount({
+    config,
+    services: {
+      identityUsers: { ...identity(reader), mayReach: () => true }, sessions: { get: () => ({ header: HEADER }) },
+      credentials: { resolve: async () => ({ value: 'token' }) }, ...services,
+    },
+    registry,
+  })
+  const devices = (device: string, desktops: unknown[] = []): Record<string, unknown> => ({
+    devicesOf: (owner: string) => owner.startsWith('project-') ? undefined : { device, name: '', alwaysOnHere: false, desktops },
+  })
+  const listed = async (copiesDir: string, scope: string): Promise<string> =>
+    await readFile(join(copiesDir, scope, 'pages', `${KEY}.json`), 'utf8').catch(() => '')
+  /** Keep the page for the project alone, as a member's desktop does. */
+  const keptForProject = async (copiesDir: string): Promise<void> => {
+    await new PageCopies(copiesDir).keep(SCOPE, KEY, Object.entries(PAGE).map(([path, text]) => ({
+      path: path.slice('water/'.length), hash: createHash('sha256').update(text).digest('hex'), size: Buffer.byteLength(text),
+    })), async file => Buffer.from(PAGE[`water/${file.path}` as keyof typeof PAGE]))
+  }
+
+  it("serves every file of a page another member's device kept", async () => {
+    const copiesDir = await scratch()
+    await keptForProject(copiesDir)
+    const member = await host(MEMBER, { copiesDir })
+    const opened = await (await open(member, 'water/index.html')).json() as AppPreviewOpened
+    const port = await listen(member.host())
+    const hostname = new URL(opened.origin).hostname
+    const exchanged = await call(port, hostname, GRANT_PATH, { method: 'POST', body: JSON.stringify({ grant: opened.grant }) })
+    const { credential } = JSON.parse(exchanged.body) as { credential: string }
+    const asset = await call(port, hostname, '/app.js', { headers: { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'empty' } })
+    expect([asset.status, asset.body]).toEqual([200, 'go()\n'])
+  })
+
+  it("updates the project's copy when a turn ends, and the creator's for devices of an earlier version", async () => {
+    const copiesDir = await scratch()
+    const desktop = await host(OWNER, { copiesDir, keepCopies: true }, { sessionHandoff: devices('desk-1') })
+    await files(desktop.workspace, PAGE)
+    expect((await open(desktop, 'water/index.html')).status).toBe(200)
+    const changed = 'changed()\n'
+    await files(desktop.workspace, { 'water/app.js': changed })
+    ;(desktop.listeners.get('agent/status') as (payload: unknown) => void)({ agent: { session: { id: SESSION, header: HEADER } }, status: 'idle' })
+    await vi.waitFor(async () => {
+      for (const scope of [SCOPE, OWNER.id]) {
+        expect(await listed(copiesDir, scope)).toContain(createHash('sha256').update(changed).digest('hex'))
+        expect(await listed(copiesDir, scope)).toContain('"device":"desk-1"')
+      }
+    })
+  })
+
+  it("asks a member's own desktop to publish the app it keeps for the project", async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await host(
+      MEMBER, { copiesDir, keepCopies: true, apiUrl: api.url, requestPollMs: 20 }, { sessionHandoff: devices('desk-b'), fileSync: transport() },
+    )
+    await files(desktop.workspace, PAGE)
+    expect((await open(desktop, 'water/index.html')).status).toBe(200)
+    await vi.waitFor(async () => { expect(await listed(copiesDir, SCOPE)).toContain('"device":"desk-b"') })
+    await files(desktop.workspace, { 'water/app.js': 'newer()\n' })
+    const cloud = await host(MEMBER, { copiesDir, apiUrl: api.url, forwardPollMs: 10, forwardAckMs: 2000 }, {
+      sessionHandoff: devices('cloud', [{ device: 'desk-b', name: 'Studio Mac', present: true }]),
+    })
+    const asked = await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })
+    expect([asked.status, await asked.json()]).toEqual([202, { forwarded: true, device: 'Studio Mac' }])
+    await vi.waitFor(() => { expect(api.held.has(createHash('sha256').update('newer()\n').digest('hex'))).toBe(true) })
+  })
+
+  it("removes a deleted conversation's site from the project, and leaves it to the others when a member leaves", async () => {
+    const copiesDir = await scratch()
+    await keptForProject(copiesDir)
+    await new PageCopies(copiesDir).keepSite(SCOPE, record())
+    const erase = (mounted: Awaited<ReturnType<typeof mount>>, origin: string): void => {
+      (mounted.listeners.get('session-persistence/erased') as (...args: unknown[]) => void)(HEADER, [], origin)
+    }
+    const leaving = await host(MEMBER, { copiesDir }, { fileSync: transport() }, registryOf(record()))
+    const left = (leaving.listeners.get('sync/project-left') as (scope: string) => Promise<void>)(SCOPE)
+    erase(leaving, 'synced')
+    await left
+    await vi.waitFor(async () => { expect(await stored(leaving)).toEqual([]) })
+    expect((await new PageCopies(copiesDir).sites(SCOPE)).has(KEY)).toBe(true)
+
+    const deleting = await host(OWNER, { copiesDir }, {}, registryOf(record()))
+    erase(deleting, 'local')
+    await vi.waitFor(async () => { expect((await new PageCopies(copiesDir).sites(SCOPE)).has(KEY)).toBe(false) })
+    expect(await listed(copiesDir, SCOPE)).toBe('')
+  })
+
+  it('stops sharing the folders of a project the last member here left', async () => {
+    const fileSync = transport()
+    const sync = {
+      status: () => ({ state: 'ready', protection: { locked: false } }),
+      openDocument: async () => { throw new Error('not here') },
+      projectMembers: () => new Set(),
+    }
+    const member = await host(MEMBER, { copiesDir: await scratch(), versionsDir: await scratch() }, { fileSync, sync })
+    ;(member.listeners.get('sync/project-status') as (scope: string) => void)(SCOPE)
+    const shared = (): string[] =>
+      fileSync.share.mock.calls.filter(([folder]) => folder.owner === SCOPE).map(([folder]) => folder.id).sort()
+    await vi.waitFor(() => { expect(shared()).toHaveLength(2) })
+    await (member.listeners.get('sync/project-left') as (scope: string) => Promise<void>)(SCOPE)
+    expect(fileSync.unshare.mock.calls.map(([id]) => id).sort()).toEqual(shared())
+  })
+
+  describe('a site another device changed', () => {
+    /** Store what another device recorded of the site for the project, after this Host last settled it. */
+    const elsewhere = async (copiesDir: string, fields: Partial<SiteRecord>): Promise<void> => {
+      await new PageCopies(copiesDir).keepSite(SCOPE, record({ changedAt: 30, ...fields }))
+    }
+
+    it('keeps its published copy through a rename here', async () => {
+      const copiesDir = await scratch()
+      const here = await host(OWNER, { copiesDir }, {}, registryOf(record()))
+      await files(here.workspace, PAGE)
+      await elsewhere(copiesDir, { published })
+      expect((await post(here, '/api/app-preview/rename', { path: 'water/index.html', name: 'calm-sea' })).status).toBe(200)
+      expect(await stored(here)).toEqual([expect.objectContaining({ name: 'calm-sea', published })])
+    })
+
+    it('is the site a publish here replaces, under the name it was given there', async () => {
+      const copiesDir = await scratch()
+      const here = await host(OWNER, { copiesDir }, {})
+      await files(here.workspace, PAGE)
+      await elsewhere(copiesDir, { name: 'calm-sea' })
+      expect((await post(here, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(200)
+      expect(await stored(here)).toEqual([expect.objectContaining({ name: 'calm-sea', id: 'id-desk-live' })])
+    })
+
+    it('is updated by publish_app', async () => {
+      const copiesDir = await scratch()
+      const here = await host(OWNER, { copiesDir }, {})
+      await files(here.workspace, PAGE)
+      await elsewhere(copiesDir, { published: { page: 'index.html', at: 20 } })
+      expect(await runTool(here, 'publish_app', { app: 'water' }, OWNER.id)).toMatch(/^The app is updated/)
+    })
+
+    it('is taken down by Unpublish, for the page and for the conversation', async () => {
+      for (const [route, fields] of [['/api/app-preview/unpublish', { path: 'water/index.html' }], ['/api/app-preview/unpublish-session', {}]] as const) {
+        const copiesDir = await scratch()
+        const api = await siteApi()
+        const here = await host(OWNER, { copiesDir, apiUrl: api.url }, {}, registryOf(record({ claimed: true })))
+        await files(here.workspace, PAGE)
+        await elsewhere(copiesDir, { claimed: true, published })
+        expect((await post(here, route, fields)).status).toBe(200)
+        expect(api.calls.filter(one => one.startsWith('DELETE'))).toHaveLength(1)
+        expect((await stored(here))[0]?.published).toBeUndefined()
+      }
+    })
+  })
+
+  it('records a forwarded publish under the name the site was given meanwhile', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    await new PageCopies(copiesDir).keep(OWNER.id, KEY, [{ path: 'index.html', hash: createHash('sha256').update('x').digest('hex'), size: 1 }], async () => Buffer.from('x'), 'desk-1')
+    const cloud = await host(OWNER, { copiesDir, apiUrl: api.url, forwardPollMs: 10, forwardAckMs: 5000 }, {
+      sessionHandoff: devices('cloud', [{ device: 'desk-1', name: 'Studio Mac', present: true }]),
+    }, registryOf(record({ claimed: true })))
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
+    const copies = new PageCopies(copiesDir)
+    const [asked] = await copies.requests(OWNER.id)
+    await copies.keepSite(OWNER.id, record({ name: 'calm-sea', claimed: true, changedAt: Date.now() + 1000 }))
+    ;(cloud.listeners.get('webserver/index-inject') as (...args: unknown[]) => void)([], undefined, PAGE_REQUEST)
+    await vi.waitFor(async () => { expect((await stored(cloud))[0]?.name).toBe('calm-sea') })
+    await copies.answer(OWNER.id, KEY, { id: asked!.request.id, state: 'published', published: { url: 'https://calm-sea.sites.test/', at: 60 } })
+    await vi.waitFor(async () => {
+      expect(await stored(cloud)).toEqual([expect.objectContaining({ name: 'calm-sea', published: expect.objectContaining({ at: 60 }) as unknown })])
+    })
+  })
+
+  it('gives up the name in the account directory when another device than the one that claimed it deletes the conversation', async () => {
+    const api = await siteApi()
+    const network = new MemorySyncNetwork()
+    // Only account sync joins the two devices, as where file sync does not run.
+    const device = async () => {
+      const config = { copiesDir: await scratch(), apiUrl: api.url }
+      const mounted = await host(OWNER, config, { sync: network.device().asSync() }, registryOf(record()))
+      await files(mounted.workspace, PAGE)
+      ;(mounted.listeners.get('sync/project-status') as (scope: string) => void)(SCOPE)
+      return mounted
+    }
+    const [first, second] = [await device(), await device()]
+    expect((await open(first, 'water/index.html')).status).toBe(200)
+    await vi.waitFor(async () => { expect(await stored(second)).toEqual([expect.objectContaining({ claimed: true })]) })
+    expect((await stored(second))[0]?.changedAt).toBeUndefined()
+    ;(second.listeners.get('session-persistence/erased') as (...args: unknown[]) => void)(HEADER, [], 'local')
+    await vi.waitFor(() => { expect(api.calls).toContain('DELETE /api/sites/id-desk-live') })
+  })
+
+  it('keeps a publish that ends while the sites are settled with an earlier record', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const copies = new PageCopies(copiesDir)
+    const own = { id: SESSION, owner: OWNER.id }
+    const other = record({ name: 'other-site', id: 'id-other', sessionId: 'other' as SiteRecord['sessionId'], claimed: true })
+    const gate = () => {
+      let open = (): void => {}
+      const opened = new Promise<void>((resolve) => { open = resolve })
+      return { open, opened }
+    }
+    const [publishing, settling] = [gate(), gate()]
+    let held = false
+    const reading = vi.fn()
+    const here = await host(OWNER, { copiesDir, apiUrl: api.url }, {
+      sessions: { get: (id: string) => id === SESSION ? { header: own } : undefined },
+      sessionPersistence: {
+        snapshot: async () => {
+          if (held) {
+            reading()
+            await settling.opened
+          }
+          return { header: { id: 'other', owner: OWNER.id } }
+        },
+      },
+      credentials: {
+        resolve: async () => {
+          await publishing.opened
+          return { value: 'token' }
+        },
+      },
+    }, registryOf(other, record({ claimed: true })))
+    await files(here.workspace, PAGE)
+    const publish = post(here, '/api/app-preview/publish', { path: 'water/index.html' })
+    await vi.waitFor(async () => { expect((await copies.sites(OWNER.id)).size).toBe(2) })
+    // Another device's records: an older site for the other folder, and an earlier change of this one.
+    await copies.keepSite(OWNER.id, { ...other, name: 'older-site', id: 'id-older', createdAt: 1 })
+    await copies.keepSite(OWNER.id, record({ claimed: true, changedAt: 30 }))
+    held = true
+    injected(here.listeners, PAGE_REQUEST)
+    await vi.waitFor(() => { expect(reading).toHaveBeenCalled() })
+    publishing.open()
+    expect((await publish).status).toBe(200)
+    settling.open()
+    await vi.waitFor(async () => { expect((await copies.sites(OWNER.id)).get(KEY)?.published?.at).toBe(50) })
+    expect((await stored(here)).find(one => one.id === 'id-desk-live')?.published?.at).toBe(50)
+  })
+
+  it('records that the account directory holds the name a rename gave', async () => {
+    const api = await siteApi()
+    const here = await host(OWNER, { apiUrl: api.url }, {}, registryOf(record()))
+    await files(here.workspace, PAGE)
+    expect((await post(here, '/api/app-preview/rename', { path: 'water/index.html', name: 'calm-sea' })).status).toBe(200)
+    expect(await stored(here)).toEqual([expect.objectContaining({ name: 'calm-sea', claimed: true })])
+  })
+
+  describe('while files another device changed are on their way', () => {
+    const missing = { 'workspace/session-files-missing': vi.fn(() => ({ device: 'Studio Mac', connected: true })) }
+    const cloudFor = async (held: Record<string, string>) => {
+      const copiesDir = await scratch()
+      const api = await siteApi()
+      const bytes = Buffer.from('<h1>older</h1>')
+      await new PageCopies(copiesDir).keep(OWNER.id, KEY, [{ path: 'index.html', hash: createHash('sha256').update(bytes).digest('hex'), size: bytes.length }], async () => bytes, 'desk-1')
+      const cloud = await host(OWNER, { copiesDir, apiUrl: api.url, forwardPollMs: 10, forwardAckMs: 50 }, {
+        ...missing, sessionHandoff: devices('cloud', [{ device: 'desk-1', name: 'Studio Mac', present: true }]),
+      })
+      await files(cloud.workspace, held)
+      return { cloud, api }
+    }
+
+    it('asks the device that has them to publish, whether or not the folder is here', async () => {
+      for (const held of [{}, PAGE]) {
+        missing['workspace/session-files-missing'].mockClear()
+        const { cloud } = await cloudFor(held)
+        const asked = await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })
+        expect([asked.status, await asked.json()]).toEqual([202, { forwarded: true, device: 'Studio Mac' }])
+      }
+    })
+
+    it('publishes no older copy when that device does not answer', async () => {
+      const { cloud, api } = await cloudFor({})
+      expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
+      await vi.waitFor(async () => {
+        expect(await (await post(cloud, '/api/app-preview/progress', { path: 'water/index.html' })).json())
+          .toEqual({ progress: null, forwarded: { state: 'failed', error: 'timeout' } })
+      })
+      expect(api.calls.some(one => one.endsWith('/publish'))).toBe(false)
+    })
+  })
+
+  describe('restoring an earlier version', () => {
+    const versionsOf = async (here: Awaited<ReturnType<typeof mount>>): Promise<Array<{ version: string }>> =>
+      (await (await post(here, '/api/app-preview/versions', { path: 'water/index.html' })).json() as { entries: Array<{ version: string }> }).entries
+    /** A conversation whose app has one earlier version, the only one the store keeps room for. */
+    const withVersion = async () => {
+      const versionsDir = await scratch()
+      const here = await host(OWNER, { versionsDir, maxVersions: 1 }, {}, registryOf(record()))
+      await files(here.workspace, PAGE)
+      const step = here.listeners.get('agent/pre-step') as (payload: unknown, next: () => Promise<unknown>) => Promise<unknown>
+      const turn = { agent: { session: { id: SESSION, header: HEADER } }, turn: 1, signal: new AbortController().signal }
+      await step(turn, () => Promise.resolve(undefined))
+      await vi.waitFor(async () => { expect((await readdir(versionsDir, { recursive: true })).some(name => name.endsWith('.json'))).toBe(true) })
+      await files(here.workspace, { 'water/app.js': 'changed again()\n' })
+      const [kept] = await versionsOf(here)
+      return { here, versionsDir, version: kept!.version }
+    }
+
+    it('restores the oldest version although keeping the folder as it is drops that one', async () => {
+      const { here, version } = await withVersion()
+      expect((await post(here, '/api/app-preview/versions/restore', { path: 'water/index.html', version })).status).toBe(200)
+      expect(await readFile(join(here.workspace, 'water/app.js'), 'utf8')).toBe('go()\n')
+    })
+
+    it('changes nothing while a file of the version has yet to arrive', async () => {
+      const { here, versionsDir, version } = await withVersion()
+      const places = await readdir(versionsDir, { recursive: true })
+      const content = places.find(name => name.endsWith(createHash('sha256').update('go()\n').digest('hex')))!
+      await rm(join(versionsDir, content))
+      expect((await post(here, '/api/app-preview/versions/restore', { path: 'water/index.html', version })).status).toBe(404)
+      expect((await post(here, '/api/app-preview/versions/changes', { path: 'water/index.html', version })).status).toBe(404)
+      expect((await versionsOf(here)).map(entry => entry.version)).toEqual([version])
+      expect(here.restores).toEqual([])
+    })
   })
 })
