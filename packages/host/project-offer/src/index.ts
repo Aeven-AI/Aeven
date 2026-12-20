@@ -27,7 +27,7 @@
  */
 
 import type { PersonProfile, ProjectRole } from '@aeven/identity-user'
-import type { SyncDocument } from '@aeven/sync'
+import { caughtUp, type SyncDocument } from '@aeven/sync'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/agent'
 import type { AttachmentId } from '@aeven/attachment/types'
@@ -452,6 +452,8 @@ export class ProjectOfferService extends TypertRemoteService {
   private readonly joinTimes = new Map<string, Map<string, number>>()
   /** Accounts whose shared projects this Host read once their sync came online since it started. */
   private readonly started = new Set<string>()
+  /** The last read notifications of each account with accepted transfers that wait for the account's history. */
+  private readonly unretired = new Map<string, Awaited<ReturnType<OfferApi['notifications']>>>()
   /** Each account's running read of its shared projects, and the read queued after it. */
   private readonly syncs = new Map<string, ProjectSync>()
   /** Each account's last read of its projects or change of its links, settled; the next one starts after it. */
@@ -489,7 +491,15 @@ export class ProjectOfferService extends TypertRemoteService {
   protected async [Service.init](): Promise<void> {
     await this.loadKnown()
     this.ctx.on('sync/project-status', (scope) => { void this.mirrorLogged(scope) })
-    this.ctx.on('sync/status', (owner) => { this.startProjects(owner) })
+    this.ctx.on('sync/status', (owner) => {
+      this.startProjects(owner)
+      const list = this.unretired.get(owner)
+      if (list !== undefined) {
+        this.retire(owner, list).catch((error: unknown) => {
+          this.ctx.logger('project-offer').warn(`an accepted transfer was not retired: ${error instanceof Error ? error.message : String(error)}`)
+        })
+      }
+    })
     this.ctx.on('sync/projects', (owner) => { this.syncProjectsLogged(owner) })
     // A restarted Host holds no access token until one of the account's pages publishes it, which may follow the
     // account's sync coming online.
@@ -1377,14 +1387,22 @@ export class ProjectOfferService extends TypertRemoteService {
   /**
    * Move to the Trash the workspace of each of the caller's transfers that its recipient accepted, once: a transfer is
    * recorded as retired in the account's synced document, so a workspace the caller restores from the Trash stays.
-   * Runs only while this device holds the account key, which the document needs.
+   * Runs only while this device holds the account key, which the document needs. While the account's history still
+   * arrives, that record may be missing here, so the list is kept and the next `sync/status` tries again; a device whose
+   * user turned sync off receives no history and acts on what it holds.
    * @param owner - the sender.
    * @param list - the caller's notifications.
    */
   private async retire(owner: string, list: Awaited<ReturnType<OfferApi['notifications']>>): Promise<void> {
     const accepted = list.items.flatMap(item =>
       item.kind === 'accepted' && item.offerKind === 'transfer' && item.workspaceId !== undefined ? [item] : [])
+    this.unretired.delete(owner)
     if (accepted.length === 0) return
+    const status = this.ctx.sync.status(owner)
+    if (status.state !== 'disabled' && !caughtUp(status)) {
+      this.unretired.set(owner, list)
+      return
+    }
     const document = await this.ctx.sync.openDocument(owner, KEYS_DOCUMENT)
     try {
       const retired = document.doc.getMap<number>('retired')

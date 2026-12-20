@@ -7,11 +7,16 @@
  * `ON DELETE CASCADE` cannot remove its children; writes made while applying them set a marker row the
  * triggers skip. A deleted row becomes a tombstone that wins over any concurrent edit.
  *
+ * A change recorded here can wait to be published while another device's changes of the same document arrive. A
+ * waiting change keeps its row against an entry this device already had, and yields to one another device wrote since.
+ * Rows carry no time of their last edit to compare: MemOS stamps `updated_at` for a new vector and not for an edit a
+ * person makes.
+ *
  * Rows carry their vectors with the embedding model that produced them; a device on another model keeps its
  * own vectors and leaves the received ones out.
  */
 import Database from 'better-sqlite3'
-import type { Map as YMap } from 'yjs'
+import { getState, type Doc, type Map as YMap } from 'yjs'
 import type { Sync, SyncDocument } from '@aeven/sync'
 
 /** A replicated table: its key columns, the shard prefix length, its vector columns, and a unique index besides the key. */
@@ -149,6 +154,20 @@ function sameColumnValue(localValue: unknown, remoteValue: unknown): boolean {
   return false
 }
 
+/** How far each writer's changes of a document are known here: the clock after its last one, by Yjs writer id. */
+type KnownWrites = Readonly<Record<string, number>>
+
+/** Every write a document holds now. */
+function writesOf(doc: Doc): KnownWrites {
+  return Object.fromEntries([...doc.store.clients.keys()].map(client => [client, getState(doc.store, client)]))
+}
+
+/** Whether the entry under a key was written after the known writes; without any, it counts as written since. */
+function writtenSince(rows: YMap<SyncedRow>, key: string, known: KnownWrites): boolean {
+  const written = rows._map.get(key)?.id
+  return written !== undefined && written.clock >= (known[String(written.client)] ?? 0)
+}
+
 /** One account's memory mirror. */
 export class MemorySyncMirror {
   private readonly db: Database.Database
@@ -217,7 +236,7 @@ export class MemorySyncMirror {
    */
   start(republish = false): void {
     this.installTriggers()
-    if (republish) this.db.prepare("DELETE FROM sync_state WHERE key = 'seeded' OR key LIKE 'applied:%'").run()
+    if (republish) this.db.prepare("DELETE FROM sync_state WHERE key = 'seeded' OR key LIKE 'applied:%' OR key LIKE 'known:%'").run()
     const seeded = this.db.prepare("SELECT value FROM sync_state WHERE key = 'seeded'").get() as { value: string } | undefined
     if (seeded === undefined) {
       this.db.transaction(() => {
@@ -327,6 +346,7 @@ export class MemorySyncMirror {
       CREATE TABLE IF NOT EXISTS sync_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS sync_applying (marker INTEGER) STRICT;
       CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+      CREATE INDEX IF NOT EXISTS sync_changes_row ON sync_changes (tbl, pk);
       DELETE FROM sync_applying;
     `)
     for (const [table, spec] of this.tables()) {
@@ -402,9 +422,24 @@ export class MemorySyncMirror {
           if (JSON.stringify(rows.get(change.pk)) !== JSON.stringify(encoded)) rows.set(change.pk, encoded)
         }
       })
+      // This device's own writes only: another device's may have arrived and not be applied here yet.
+      const id = this.sync.documentId(this.owner, shard)
+      const written = getState(handle.doc.store, handle.doc.clientID)
+      if (written > 0) this.know(id, { ...this.known(id), [String(handle.doc.clientID)]: written })
     } finally {
       handle.close()
     }
+  }
+
+  /** The writes of a document whose rows this device applied or published itself. */
+  private known(id: string): KnownWrites {
+    const stored = this.stmt('SELECT value FROM sync_state WHERE key = ?').get(`known:${id}`) as { value: string } | undefined
+    return stored === undefined ? {} : JSON.parse(stored.value) as KnownWrites
+  }
+
+  private know(id: string, writes: KnownWrites): void {
+    this.stmt('INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
+      .run(`known:${id}`, JSON.stringify(writes))
   }
 
   /**
@@ -458,7 +493,8 @@ export class MemorySyncMirror {
       const forgotten = handle.doc.getMap<boolean>('forgotten')
       if (this.isClosed()) return
       if (rows.size > 0 || forgotten.size > 0) {
-        this.apply(table, columns, rows, forgotten)
+        this.apply(table, columns, rows, forgotten, this.known(id))
+        this.know(id, writesOf(handle.doc))
         this.applied(table)
       }
       if (version !== undefined) {
@@ -472,7 +508,20 @@ export class MemorySyncMirror {
     }
   }
 
-  private apply(table: string, columns: readonly string[], rows: YMap<SyncedRow>, forgotten: YMap<boolean>): void {
+  /**
+   * Whether a change of a row recorded here and not published yet keeps the row from the document's entry. A deletion
+   * always does, since it wins everywhere once published. An edit does unless another device wrote the entry since this
+   * device last applied the document, which makes the two edits concurrent.
+   */
+  private waits(table: string, rows: YMap<SyncedRow>, key: string, known: KnownWrites): boolean {
+    const { deleted } = this.stmt("SELECT MAX(op = 'delete') AS deleted FROM sync_changes WHERE tbl = ? AND pk = ?")
+      .get(table, key) as { deleted: number | null }
+    return deleted === 1 || (deleted === 0 && !writtenSince(rows, key, known))
+  }
+
+  private apply(
+    table: string, columns: readonly string[], rows: YMap<SyncedRow>, forgotten: YMap<boolean>, known: KnownWrites,
+  ): void {
     const spec = specOf(table)
     const where = spec.key.map(column => `${column} = ?`).join(' AND ')
     const deleteRow = this.stmt(`DELETE FROM ${table} WHERE ${where}`)
@@ -487,6 +536,7 @@ export class MemorySyncMirror {
         const present = columns.filter(column => column in row && !(keepLocalVectors && spec.vectors.includes(column)))
         const local = this.readRow(table, JSON.parse(key) as unknown[])
         if (local !== undefined && present.every(column => sameColumnValue(local[column], row[column]))) continue
+        if (this.waits(table, rows, key, known)) continue
         if (this.yieldsToRival(table, spec, key, row)) continue
         const updates = present.filter(column => !spec.key.includes(column)).map(column => `${column} = excluded.${column}`)
         this.stmt(

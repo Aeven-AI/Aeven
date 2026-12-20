@@ -87,6 +87,31 @@ describe('capabilities across devices', () => {
     await until(async () => (await late.list(OWNER)).length === 1 ? true : undefined, 'the later write')
   })
 
+  it('publishes an edit and a removal made while the account\'s document could not open', async () => {
+    const network = new MemorySyncNetwork()
+    const a = device(network.device())
+    const locked = network.device()
+    const root = scratch()
+    const b = device(locked, root)
+    await a.save(OWNER, draft, options)
+    await a.save(OWNER, { ...draft, name: 'removed-there' }, options)
+    await until(async () => (await b.list(OWNER)).length === 2 ? true : undefined, 'the capabilities on the second device')
+    locked.state = 'starting'
+    const ctx = contexts.at(-1)!
+    ctx.emit('sync/reset', OWNER)
+    await b.patch(OWNER, draft.name, { oldString: 'read its log', newString: 'read the summary' }, undefined)
+    await b.remove(OWNER, 'removed-there')
+    const waiting = (): string => locked.asSync().localValue(OWNER, 'capabilities/waiting') ?? ''
+    await until(() => Promise.resolve(waiting().includes('removed-there') ? true : undefined), 'the removal that waits')
+    // A restart before the document opens keeps the removal.
+    await ctx.fiber.dispose()
+    locked.state = 'online'
+    const restarted = device(locked, root)
+    await until(async () => (await a.list(OWNER)).length === 1 ? true : undefined, 'the removal on the first device')
+    await until(async () => (await a.get(OWNER, draft.name))?.content.includes('summary') === true ? true : undefined, 'the edit')
+    expect((await restarted.list(OWNER)).map(record => record.name)).toEqual([draft.name])
+  })
+
   it('keeps this device\'s execution log when another device\'s copy arrives, and drops files the copy lacks', async () => {
     const network = new MemorySyncNetwork()
     const a = device(network.device())

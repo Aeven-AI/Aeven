@@ -80,9 +80,9 @@ export default class Capabilities extends Service {
       ctx,
       (owner, name, entry) => { this.applySynced(owner, name, entry) },
       (message) => { ctx.logger('capabilities').warn(message) },
-      async (owner, present) => {
+      async (owner, lacks) => {
         for (const record of await this.store.list(owner)) {
-          if (!present.has(record.name)) await this.publishOne(owner, record.name)
+          if (lacks(record.name, record.updatedAt)) await this.publishOne(owner, record.name)
         }
       },
     )

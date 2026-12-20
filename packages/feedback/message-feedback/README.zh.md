@@ -66,6 +66,8 @@ kind: "package-reference"
 
 当 `session-persistence/erased` 报告某个会话已在本设备或该账户的另一台设备上被抹除时，服务删除该会话的伴随记录行，并从该账户同步的 `feedback` 文档中移除该会话的每个条目，使任何设备都不会再应用它的评分。
 
+打开 `feedback` 文档时，会发布本设备持有而文档缺少、或文档中更改较早的评分，因此在该账户于此设备同步之前给出的评分会到达其他设备。在文档无法打开期间移除的评分，会在文档打开时从中移除。
+
 -----
 
 <a id="understand-the-implementation"></a>

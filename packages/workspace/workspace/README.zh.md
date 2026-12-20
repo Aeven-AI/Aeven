@@ -77,7 +77,7 @@ ctx.workspaceRegistry.list() // Chats first, then the project
 
 当会话不应再出现在分组中时隐藏它：它会从可见列表中消失，但其会话、历史与在项目中的位置都保持不变。项目不再需要时移除它：它离开列表，而其文件夹、文件与会话历史绝不受影响——这些会话会被归档。之后再次添加同一目录会从空项目开始，不会带回旧会话。
 
-用户删除会话或项目时，把它移到回收站：`trashSession(id)` 与 `trashWorkspace(id)` 让它离开回收站以外的所有列表，而其历史、文件夹与位置保持不变；`restoreSession(id)` 与 `restoreWorkspace(id)` 把它放回。经过 `trashDays`（默认 14 天）后，注册表会像 `delete(id)` 那样删除回收站中的项目，并通过 `workspace/trash-expired` 宣告回收站中的会话，由其消费方抹除；检查在启动时以及每隔 `trashSweepMs` 运行一次。启用同步的账户的项目要等到本设备已连接并同步到最新后才处理，因为另一台设备可能已在此期间恢复了其中一项。
+用户删除会话或项目时，把它移到回收站：`trashSession(id)` 与 `trashWorkspace(id)` 让它离开回收站以外的所有列表，而其历史、文件夹与位置保持不变；`restoreSession(id)` 与 `restoreWorkspace(id)` 把它放回。经过 `trashDays`（默认 14 天）后，注册表会像 `delete(id)` 那样删除回收站中的项目，并通过 `workspace/trash-expired` 宣告回收站中的会话，由其消费方抹除；检查在启动时以及每隔 `trashSweepMs` 运行一次。启用同步的账户的项目要等到本设备已连接并同步到最新后才处理，因为另一台设备可能已在此期间恢复了其中一项。在账户文档无法打开期间所做的移入回收站、恢复、归档更改或移除，会在文档打开时以其发生时间发布。
 
 -----
 
@@ -120,7 +120,7 @@ ctx.workspaceRegistry.list() // Chats first, then the project
 
 共用一个 home 的两个进程会收敛：各自通过领域层的[跨进程一致性](../../../.agents/notes/implemented/architecture/2026-09-16-cross-process-domain-coherence.zh.md)观察到对方的记录与全局写入。收敛是最终一致的，而非事务性的，因此对显示顺序或归档集合——两者都存放在单一的 `global.json` 中——的同时编辑，仍按最后写入者胜出裁决。
 
-当账户同步为该账户服务时，该账户的 workspace 也会通过同步文档 `workspaces` 在其各设备之间传递：每个 workspace 的标题与时间戳，以及该账户的显示顺序。目录路径留在打开它的设备上，因此另一台设备收到的 workspace 不会带路径，而以 `remote` 形式列出，直到本机为其登记一个目录才可打开。每台设备还在该文档 `directories` 映射中自己的键下，声明它存放每个文件夹 workspace 的目录；`locateRecordedPath(owner, path)` 把任一设备记录的路径读作其在该设备上的目录包含此路径的 workspace 以及其内的各段，`wantFiles(id, signal)` 则通过 `workspace/files-wanted` 向同步 workspace 文件的消费方请求该 workspace。注册表只把收到的 workspace 记为列出它的文档所属账户，跳过字段无法读取的条目，并以创建所用的同一挂起标记写入每个新条目，因此在两次写入之间停止后注册表仍能启动。会话账本与归档集合留在本机，因为会话正文存在于实际运行之处；只有本机持有的行会与账户的行并列保留位置。较晚的标题胜出，而删除会移除记录，但不会改动任何目录或会话日志。回收站也在同一文档中传递：每个会话与每个 workspace 最近一次移入回收站或恢复，在所有设备上胜出。
+当账户同步为该账户服务时，该账户的 workspace 也会通过同步文档 `workspaces` 在其各设备之间传递：每个 workspace 的标题与时间戳，以及该账户的显示顺序。目录路径留在打开它的设备上，因此另一台设备收到的 workspace 不会带路径，而以 `remote` 形式列出，直到本机为其登记一个目录才可打开。每台设备还在该文档 `directories` 映射中自己的键下，声明它存放每个文件夹 workspace 的目录；`locateRecordedPath(owner, path)` 把任一设备记录的路径读作其在该设备上的目录包含此路径的 workspace 以及其内的各段，`wantFiles(id, signal)` 则通过 `workspace/files-wanted` 向同步 workspace 文件的消费方请求该 workspace。注册表只把收到的 workspace 记为列出它的文档所属账户，跳过字段无法读取的条目，并以创建所用的同一挂起标记写入每个新条目，因此在两次写入之间停止后注册表仍能启动。会话账本与归档集合留在本机，因为会话正文存在于实际运行之处；只有本机持有的行会与账户的行并列保留位置。删除会移除记录，但不会改动任何目录或会话日志。若在彼此不相通的设备上分别写入了标题与删除，或两个标题，则以较晚者为准；在一台设备上删除之后又在另一台设备上改名的项目会重新列出。在本机归档而账户没有标记的会话，要等账户的历史到达之后才会被标记，因此另一台设备取消归档的会话保持未归档。回收站也在同一文档中传递：每个会话与每个 workspace 最近一次移入回收站或恢复，在所有设备上胜出。
 
 对注册表的每次已提交变更（包括从另一台设备收到的变更）都会发出 `workspace/changed`，因此像 `@aeven/workspace-file-sync` 这样的消费方无需轮询，即可对新建、绑定、重命名或删除的 workspace 作出反应。`workspace/session-files-missing` 是一个串行事件，消费方在使用某个对话的文件之前等待它：它应答最新文件尚未到达本机的那台设备；文件到齐后不应答任何内容。
 

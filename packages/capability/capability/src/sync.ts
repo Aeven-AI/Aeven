@@ -1,13 +1,14 @@
 /**
  * Keeps each account's learned capabilities the same on all of its devices through the account's synced
  * `capabilities` document, while `ctx.sync` serves the account. Opening the document publishes every local
- * capability it does not name yet. Each capability is one entry holding its files
- * keyed by path, so a procedure and its scripts reach the other devices together; a removed capability leaves a
- * tombstone, and the entry written last wins. A device's execution log stays on that device.
+ * capability it does not name yet or holds an earlier write of, and the removals made while it could not open.
+ * Each capability is one entry holding its files keyed by path, so a procedure and its scripts reach the other devices
+ * together; a removed capability leaves a tombstone, and the entry written last wins. A device's execution log stays on
+ * that device.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import { keepLaterEntries, keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, laterThan, opensDocuments, WaitingKeys, type SyncDocument } from '@aeven/sync'
 
 const DOCUMENT = 'capabilities'
 
@@ -15,7 +16,7 @@ const DOCUMENT = 'capabilities'
 export interface SyncedCapability {
   /** Every file of the capability keyed by its path inside the capability's directory, or absent once removed. */
   files?: Record<string, string>
-  /** Revision the files belong to; the newer revision wins, and at equal revisions the later write does. */
+  /** Revision the files belong to. It does not decide between two devices' writes; {@link changedAt} does. */
   revision?: number
   /** When the capability was written, in milliseconds since the Unix epoch. */
   changedAt: number
@@ -26,25 +27,33 @@ export interface SyncedCapability {
 /** Applies another device's capability or its removal on this device. */
 export type CapabilityApply = (owner: string, name: string, entry: SyncedCapability) => void
 
-/** Publishes the account's capabilities on this device that the document does not name. */
-export type CapabilitySeed = (owner: string, present: ReadonlySet<string>) => Promise<void>
+/**
+ * Publishes the account's capabilities on this device that the document lacks.
+ * @param owner - the account.
+ * @param lacks - whether the document names no write of a capability as late as the given time.
+ */
+export type CapabilitySeed = (owner: string, lacks: (name: string, changedAt: number) => boolean) => Promise<void>
 
 /** Mirror between the capability directories and each account's synced document. */
 export class CapabilitySync {
   private readonly open = new Map<string, Promise<SyncDocument | undefined>>()
+  /** Capabilities removed while the document could not open. */
+  private readonly waiting: WaitingKeys
 
   /**
    * @param ctx - the service context; `sync` is read optionally.
    * @param apply - stores another device's capability or removal.
    * @param warn - receives failures to open or seed the document.
-   * @param seed - publishes local capabilities the document does not name yet.
+   * @param seed - publishes local capabilities the document does not hold yet.
    */
   constructor(
     private readonly ctx: Context,
     private readonly apply: CapabilityApply,
     private readonly warn: (message: string) => void,
     private readonly seed: CapabilitySeed,
-  ) {}
+  ) {
+    this.waiting = new WaitingKeys(ctx, DOCUMENT)
+  }
 
   /**
    * Open the account's document once this device syncs it and apply what other devices wrote.
@@ -60,9 +69,12 @@ export class CapabilitySync {
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
       const map = handle.doc.getMap<SyncedCapability>('capabilities')
       keepLaterEntries(map, entry => entry.changedAt)
+      handle.doc.transact(() => this.waiting.publish(owner, name => map.get(name)?.changedAt, (name, changedAt) => {
+        map.set(name, { changedAt, removed: true })
+      }))
       this.take(owner, map, map.keys())
-      // Capabilities written before this device synced, or before the account's documents started over.
-      void this.seed(owner, new Set(map.keys())).catch((error: unknown) => {
+      // Capabilities written before this device synced, or while the account's documents started over.
+      void this.seed(owner, (name, changedAt) => (map.get(name)?.changedAt ?? -Infinity) < changedAt).catch((error: unknown) => {
         this.warn(`capabilities: publishing this device's capabilities failed: ${String(error)}`)
       })
       map.observe((event: YMapEvent<SyncedCapability>, transaction: Transaction) => {
@@ -107,8 +119,9 @@ export class CapabilitySync {
    */
   async forget(owner: string, name: string, changedAt: number): Promise<void> {
     const handle = await this.attach(owner)
+    if (handle === undefined) this.waiting.add(owner, name, changedAt)
     const map = handle?.doc.getMap<SyncedCapability>('capabilities')
-    map?.set(name, { changedAt: Math.max(changedAt, (map.get(name)?.changedAt ?? 0) + 1), removed: true })
+    map?.set(name, { changedAt: laterThan(map.get(name)?.changedAt, changedAt), removed: true })
   }
 
   /* jscpd:ignore-start -- identical in every account-document mirror; each owns its own open map and document. */

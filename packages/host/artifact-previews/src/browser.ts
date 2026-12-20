@@ -70,6 +70,7 @@ export class PreviewBrowser {
   private browser: Promise<Browser> | undefined
   private idle: ReturnType<typeof setTimeout> | undefined
   private open = 0
+  private disposed = false
   /** Each page folder's server, kept running while the browser is, so a later picture from that folder starts at once. */
   private readonly servers = new Map<string, Promise<FolderServer>>()
 
@@ -184,11 +185,18 @@ export class PreviewBrowser {
       }
     } finally {
       this.open -= 1
-      if (this.open === 0) this.idle = setTimeout(() => { void this.close() }, this.idleMs)
+      // A screenshot that ends while the Host stops leaves no timer behind, which would keep its process running.
+      if (this.open === 0 && !this.disposed) this.idle = setTimeout(() => { void this.close() }, this.idleMs)
     }
   }
 
-  /** Close the browser and the folder servers now. */
+  /** Close the browser and the folder servers for good; a screenshot asked for afterwards fails. */
+  async dispose(): Promise<void> {
+    this.disposed = true
+    await this.close()
+  }
+
+  /** Close the browser and the folder servers now; the next screenshot starts them again. */
   async close(): Promise<void> {
     if (this.idle !== undefined) clearTimeout(this.idle)
     this.idle = undefined
@@ -201,6 +209,7 @@ export class PreviewBrowser {
   }
 
   private launch(): Promise<Browser> {
+    if (this.disposed) return Promise.reject(new Error('artifact-previews: the Host is stopping'))
     this.browser ??= (async () => {
       try {
         const { launch } = await import('puppeteer-core')

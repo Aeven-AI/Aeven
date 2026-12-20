@@ -484,6 +484,82 @@ describe('a shared project\'s sessions', () => {
     expect(registry.projectSessionIds('p-1')).toEqual([])
   })
 
+  it('keeps a chat out of the archive when a device that still has it archived opens the account before its history', async () => {
+    const network = new MemorySyncNetwork()
+    const chat = (id: string): SessionHeader =>
+      ({ version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, owner: OWNER })
+    const headers = [chat('taken-out'), chat('archived-there')]
+    const sync = network.device()
+    const a = await device(sync, headers)
+    const joining = network.device('starting')
+    const b = await device(joining, headers)
+    for (const { id } of headers) await b.archiveSession(id)
+    await a.archiveSession(headers[0]!.id)
+    await a.unarchiveSession(headers[0]!.id)
+    const marks = (await sync.asSync().openDocument(OWNER, 'workspaces/2')).doc.getMap('archived')
+    await until(() => (marks.get('taken-out') as { archived: boolean } | undefined)?.archived === false ? true : undefined, 'the mark')
+    joining.state = 'offline'
+    const status = (): void => { contexts.at(-1)!.emit('sync/status', OWNER) }
+    status()
+    await b.create(await folder('b'), 'Opened', OWNER)
+    expect(b.archivedSessionIds).toEqual(headers.map(header => header.id))
+    joining.setState('online')
+    status()
+    await until(() => a.archivedSessionIds.includes(headers[1]!.id) ? true : undefined, 'the chat archived on the other device')
+    expect(a.archivedSessionIds).toEqual([headers[1]!.id])
+    await until(() => b.archivedSessionIds.length === 1 ? true : undefined, 'the chat taken out of the archive')
+    expect(b.archivedSessionIds).toEqual([headers[1]!.id])
+  })
+
+  it('publishes what was restored, unarchived or deleted while the account\'s document could not open', async () => {
+    const network = new MemorySyncNetwork()
+    const chat: SessionHeader = {
+      version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 1, isSeeded: false, owner: OWNER,
+    }
+    const a = await device(network.device(), [chat])
+    const locked = network.device()
+    const b = await device(locked, [chat])
+    const ctx = contexts.at(-1)!
+    const restored = await a.create(await folder('restored'), 'Restored', OWNER)
+    const deleted = await a.create(await folder('deleted'), 'Deleted', OWNER)
+    await a.archiveSession(chat.id)
+    await a.trashSession(chat.id)
+    await a.trashWorkspace(restored.id)
+    await until(() => b.get(restored.id)?.trashedAt !== undefined && Object.keys(b.trashedSessions).length === 1
+      && b.archivedSessionIds.length === 1 && b.get(deleted.id) !== undefined ? true : undefined, 'the second device')
+    locked.state = 'starting'
+    ctx.emit('sync/reset', OWNER)
+    await b.restoreSession(chat.id)
+    await b.unarchiveSession(chat.id)
+    await b.restoreWorkspace(restored.id)
+    await b.delete(deleted.id)
+    locked.state = 'online'
+    ctx.emit('sync/status', OWNER)
+    await until(() => Object.keys(a.trashedSessions).length === 0 && a.archivedSessionIds.length === 0
+      && a.get(restored.id)?.trashedAt === undefined && a.get(deleted.id) === undefined ? true : undefined, 'the changes on the first device')
+    expect([Object.keys(b.trashedSessions), b.archivedSessionIds]).toEqual([[], []])
+    expect([b.get(restored.id)?.trashedAt, b.get(deleted.id)]).toEqual([undefined, undefined])
+  })
+
+  it('lets a later change of another device stand over one made while the document could not open', async () => {
+    const network = new MemorySyncNetwork()
+    const chat: SessionHeader = {
+      version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 1, isSeeded: false, owner: OWNER,
+    }
+    const a = await device(network.device(), [chat])
+    const locked = network.device('starting')
+    const b = await device(locked, [chat])
+    const ctx = contexts.at(-1)!
+    await b.trashSession(chat.id)
+    await b.restoreSession(chat.id)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    await a.trashSession(chat.id)
+    locked.state = 'online'
+    ctx.emit('sync/status', OWNER)
+    await until(() => Object.keys(b.trashedSessions).length === 1 ? true : undefined, 'the later move to the Trash')
+    expect(Object.keys(a.trashedSessions)).toEqual([chat.id])
+  })
+
   it('keeps a project chat out of the archive when one member\'s copy is deleted and another member\'s is still linked', async () => {
     const header = (id: string, over: Partial<SessionHeader>): SessionHeader =>
       ({ version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, owner: OWNER, ...over })
@@ -599,5 +675,108 @@ describe('the Trash of a device that was away', () => {
     expect((await opened.trashMarks(OWNER))?.sessions.get('chat')).toEqual({ trashed: false, at: 2000 })
     expect((await opened.archiveMarks(OWNER))?.get('chat')).toBe(false)
     expect(earlier.getMap('trashed').get('chat')).toEqual({ trashed: false, at: 2000 })
+  })
+})
+
+describe('a project renamed or deleted on devices that are apart', () => {
+  /** Two devices that hold one project; `writers` orders their document writer ids, which settle concurrent Yjs writes. */
+  async function pair(writers: readonly [number, number]) {
+    const network = new MemorySyncNetwork()
+    const syncs = [network.device(), network.device()] as const
+    const docs: Doc[] = []
+    for (const [index, sync] of syncs.entries()) {
+      const { doc } = await sync.asSync().openDocument(OWNER, 'workspaces/2')
+      doc.clientID = writers[index] ?? 0
+      docs.push(doc)
+    }
+    const [a, b] = [await device(syncs[0]), await device(syncs[1])]
+    const { id } = await a.create(await folder('apart'), 'Original', OWNER)
+    await until(() => titles(b).includes('Original') ? true : undefined, 'the project on the second device')
+    const rename = async (registry: WorkspaceRegistry, title: string): Promise<void> => {
+      await registry.list().find(workspace => workspace.id === id)?.setTitle(title)
+      const sync = syncs[registry === a ? 0 : 1].asSync()
+      const { doc } = await sync.openDocument(OWNER, 'workspaces/2')
+      await until(() => doc.getMap<{ title?: string }>('records').get(id)?.title === title ? true : undefined, `the published title ${title}`)
+    }
+    const remove = async (registry: WorkspaceRegistry): Promise<void> => {
+      await registry.delete(id)
+      const { doc } = await syncs[registry === a ? 0 : 1].asSync().openDocument(OWNER, 'workspaces/2')
+      await until(() => doc.getMap<{ removed?: boolean }>('records').get(id)?.removed, 'the published removal')
+    }
+    const apart = async (work: () => Promise<void>): Promise<void> => {
+      for (const sync of syncs) sync.setState('offline')
+      await work()
+      for (const sync of syncs) sync.setState('online')
+    }
+    const later = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 3) })
+    return { a, b, id, rename, remove, apart, later }
+  }
+
+  it('shows the last title everywhere when an earlier one came from a device with its clock ahead', async () => {
+    const { a, b, rename } = await pair([1, 2])
+    const real = Date.now
+    const RealDate = Date
+    // `new Date()` and `Date.now()` both read the clock of the device that renames.
+    globalThis.Date = class extends RealDate {
+      constructor(...args: [] | [string | number]) { super(args[0] ?? real() + 300_000) }
+      static override now(): number { return real() + 300_000 }
+    } as DateConstructor
+    await rename(a, 'First').finally(() => { globalThis.Date = RealDate })
+    await until(() => titles(b).includes('First') ? true : undefined, 'the first title on the second device')
+    await rename(b, 'Second')
+    await until(() => titles(a).includes('Second') ? true : undefined, 'the second title on the first device')
+    expect(titles(b)).toEqual(['Second'])
+  })
+
+  it.each([[1, 2], [2, 1]] as const)('keeps the later of two titles, with writer ids %i and %i', async (...writers) => {
+    const { a, b, rename, apart, later } = await pair(writers)
+    await apart(async () => {
+      await rename(b, 'Earlier')
+      await later()
+      await rename(a, 'Later')
+    })
+    await until(() => titles(b).includes('Later') ? true : undefined, 'the later title on the second device')
+    expect(titles(a)).toEqual(['Later'])
+  })
+
+  it.each([[1, 2], [2, 1]] as const)('does not bring back a project deleted after a rename elsewhere, with writer ids %i and %i', async (...writers) => {
+    const { a, b, rename, remove, apart, later } = await pair(writers)
+    await apart(async () => {
+      await rename(b, 'Renamed')
+      await later()
+      await remove(a)
+    })
+    await until(() => titles(b).length === 0 ? true : undefined, 'the removal on the second device')
+    expect(titles(a)).toEqual([])
+  })
+
+  it.each([[1, 2], [2, 1]] as const)('keeps a project renamed after it was deleted elsewhere, with writer ids %i and %i', async (...writers) => {
+    const { a, b, rename, remove, apart, later } = await pair(writers)
+    await apart(async () => {
+      await remove(a)
+      await later()
+      await rename(b, 'Still used')
+    })
+    await until(() => titles(a).includes('Still used') ? true : undefined, 'the project on the first device')
+    expect(titles(b)).toEqual(['Still used'])
+  })
+
+  it('writes neither a removed project nor an earlier title over what arrived and is not stored here yet', async () => {
+    const network = new MemorySyncNetwork()
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('sync', network.device().asSync())
+    const mirror = new WorkspaceSync(ctx, () => {}, () => {})
+    const stale = (id: string) => ({
+      id: id as WorkspaceId, title: 'Before', owner: OWNER, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    const { doc } = await network.device().asSync().openDocument(OWNER, 'workspaces/2')
+    await mirror.attach(OWNER)
+    const removal = { removed: true, title: 'Before', updatedAt: '2026-01-02T00:00:00.000Z' }
+    doc.getMap('records').set('deleted', removal)
+    doc.getMap('records').set('renamed', { ...stale('renamed'), id: undefined, title: 'After', updatedAt: '2026-01-02T00:00:00.000Z' })
+    await mirror.publish(OWNER, { records: [stale('deleted'), stale('renamed')], order: ['deleted', 'renamed'] as WorkspaceId[] })
+    expect(doc.getMap('records').get('deleted')).toEqual(removal)
+    expect(doc.getMap<{ title: string }>('records').get('renamed')?.title).toBe('After')
   })
 })

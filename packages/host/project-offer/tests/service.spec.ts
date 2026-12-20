@@ -41,6 +41,8 @@ interface Bench {
   readonly locked: Set<string>
   /** Accounts whose synced documents cannot be opened yet. */
   readonly unready: Set<string>
+  /** Holds `history` while this Host still receives what the accounts' other devices wrote. */
+  readonly arriving: Set<string>
   /** Accounts whose access token this Host does not hold, as after a restart before any of their pages published one. */
   readonly signedOut: Set<string>
   /** The Aeven folder of each account. */
@@ -90,6 +92,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const folders = new Map([[SENDER.userId, await folder()], [RECIPIENT.userId, await folder()]])
   const locked = new Set<string>()
   const unready = new Set<string>()
+  const arriving = new Set<string>()
   const signedOut = new Set<string>()
   const created: Bench['created'] = []
   const trashed: string[] = []
@@ -199,7 +202,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
       return { doc: { getMap, transact: (change: () => void) => { change() } }, close: () => {} }
     },
     // A project scope holds its key once joined; the accounts' own scopes are ready throughout.
-    status: () => ({ state: 'online', device: 'device-1' }),
+    status: () => ({ state: 'online', device: 'device-1', ...arriving.has('history') ? { catchingUp: true } : {} }),
     joinProject: (projectId: string, member: string, key: Uint8Array) => {
       joined.set(`${projectId}/${member}`, Buffer.from(key).toString('base64url'))
       return `project-${projectId}`
@@ -240,7 +243,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const service = ctx.get('projectOffer') as ProjectOfferService
   cleanups.push(async () => { ctx.registry.delete(ProjectOfferService) })
   return {
-    ctx, service, api, project, locked, unready, signedOut, folders, created, trashed, deleted, detached, workspaces,
+    ctx, service, api, project, locked, unready, arriving, signedOut, folders, created, trashed, deleted, detached, workspaces,
     sessionProjects, documents, joined,
     sessionOwners, moves, movers, writtenElsewhere,
     failNextMove: (error) => { moveFailure = error },
@@ -466,6 +469,42 @@ describe('transferring a project with apps', () => {
     expect(await readdir(join(b.folders.get(RECIPIENT.userId)!, 'Projects'))).toEqual([])
     expect(b.api.offers.get(sent.offerId)?.status).toBe('pending')
     expect(b.api.appSites.get('abcdefghij012345')?.userId).toBe(SENDER.userId)
+  })
+
+  it('leaves a restored workspace out of the Trash on a device that reads the notifications before the account\'s history', async () => {
+    const { b } = await transferBench()
+    const sent = valueOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: sent.offerId }))
+    b.as(SENDER)
+    b.arriving.add('history')
+    expect(valueOf(await b.service.notifications()).items[0]).toMatchObject({ kind: 'accepted', offerKind: 'transfer' })
+    b.ctx.emit('sync/status', SENDER.userId)
+    expect(b.trashed).toEqual([])
+    // Another device retired it, and the person restored it there.
+    const retired = b.documents.get(`${SENDER.userId}/project-offer/keys/retired`) ?? new Map<string, unknown>()
+    b.documents.set(`${SENDER.userId}/project-offer/keys/retired`, retired.set(sent.offerId, 1))
+    b.arriving.delete('history')
+    b.ctx.emit('sync/status', SENDER.userId)
+    await b.service.notifications()
+    expect(b.trashed).toEqual([])
+  })
+
+  it('retires an accepted transfer once the account\'s history arrived, without another read of the notifications', async () => {
+    const { b } = await transferBench()
+    const sent = valueOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: sent.offerId }))
+    b.as(SENDER)
+    b.arriving.add('history')
+    await b.service.notifications()
+    expect(b.trashed).toEqual([])
+    b.arriving.delete('history')
+    b.ctx.emit('sync/status', SENDER.userId)
+    b.ctx.emit('sync/status', SENDER.userId)
+    await vi.waitFor(() => { expect(b.trashed).toEqual(['ws-plan']) })
+    await b.service.notifications()
+    expect(b.trashed).toEqual(['ws-plan'])
   })
 
   it('does not retire the workspace from a device that cannot read the sender\'s account key', async () => {

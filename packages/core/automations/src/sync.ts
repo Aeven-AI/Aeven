@@ -2,18 +2,18 @@
  * Keeps each account's automation definitions the same on all of its devices through the account's synced
  * `automations` document, while `ctx.sync` serves the account. Each definition is one map entry; a removed
  * automation leaves a tombstone, and the entry changed last wins. Opening the document publishes every local
- * definition it does not name yet. The same document's `hosts` map holds the profile of every Host that opened
- * it, keyed by the Host's runner id, so each Host can tell where the account's definitions can run. A Host that
- * stops serving the account stays listed. Manual cloud requests and their execution snapshots share this
- * document; only the addressed cloud Host admits a request, independently of the requesting client. A cloud Host
- * also enters every run it admits on its own, such as a scheduled or event run, as a request addressed to itself
- * with its snapshot, so the account's other devices list it, stop it, and remove it like a requested run. Boards and
- * handoffs are entries of their own maps, each written by the Host that changed it last, so a handoff any Host
- * stores reaches the Host that may run its receiving bot.
+ * definition it does not name yet or holds an earlier write of, and the removals made while it could not open.
+ * The same document's `hosts` map holds the profile of every Host that opened it, keyed by the Host's runner id, so
+ * each Host can tell where the account's definitions can run. A Host that stops serving the account stays listed.
+ * Manual cloud requests and their execution snapshots share this document; only the addressed cloud Host admits a
+ * request, independently of the requesting client. A cloud Host also enters every run it admits on its own, such as a
+ * scheduled or event run, as a request addressed to itself with its snapshot, so the account's other devices list it,
+ * stop it, and remove it like a requested run. Boards and handoffs are entries of their own maps, each written by the
+ * Host that changed it last, so a handoff any Host stores reaches the Host that may run its receiving bot.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import { keepLaterEntries, keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, opensDocuments, WaitingKeys, type SyncDocument } from '@aeven/sync'
 import { boardSchema, handoffSchema, runSchema } from './domain.ts'
 import type { AutomationBoard, AutomationDefinition, AutomationId, AutomationRun, AutomationRunId, AutomationRunnerId, Handoff, HostProfile } from './types.ts'
 
@@ -31,12 +31,13 @@ export interface SyncedDefinition {
 export type DefinitionApply = (id: AutomationId, entry: SyncedDefinition) => void
 
 /**
- * Publishes the account's definitions, boards, and handoffs on this device that the document does not name, and on a
- * cloud Host its retained runs; `runs` holds every run id the document names, removed ones included.
+ * Publishes the account's definitions, boards, and handoffs on this device that the document lacks, and on a cloud Host
+ * its retained runs. `lacks` tells whether the document names no write of one as late as the given time; `runs` holds
+ * every run id the document names, removed ones included.
  */
 export type DefinitionSeed = (
   owner: string,
-  present: { definitions: ReadonlySet<string>; boards: ReadonlySet<string>; handoffs: ReadonlySet<string>; runs: ReadonlySet<string> },
+  present: { lacks: (kind: 'definitions' | keyof RecordKinds, id: string, changedAt: number) => boolean; runs: ReadonlySet<string> },
 ) => Promise<void>
 
 /** One board or handoff as the document holds it; `value` is absent once it was removed. */
@@ -78,12 +79,14 @@ export class DefinitionSync {
   private readonly documents = new Map<string, SyncDocument>()
   /** The `hosts` map of each account whose document is open. */
   private readonly registered = new Map<string, YMap<HostProfile>>()
+  /** Definitions, boards, and handoffs removed while the document could not open, each as its map's name, `/`, and its id. */
+  private readonly waiting: WaitingKeys
 
   /**
    * @param ctx - the service context; `sync` is read optionally.
    * @param apply - stores another device's definition or removal.
    * @param warn - receives failures to open or seed the document.
-   * @param seed - publishes local definitions the document does not name yet.
+   * @param seed - publishes local definitions the document does not hold yet.
    * @param self - reads this Host's runner id and profile.
    * @param hostsChanged - called when another device changes the account's registered Hosts.
    * @param receiveRun - admits or removes a cloud request on its addressed Host.
@@ -100,7 +103,9 @@ export class DefinitionSync {
     private readonly receiveRun: (owner: string, id: AutomationRunId, request: CloudRunRequest | undefined) => void,
     private readonly receiveResult: (owner: string, run: AutomationRun) => void,
     private readonly applyRecord: RecordApply,
-  ) {}
+  ) {
+    this.waiting = new WaitingKeys(ctx, DOCUMENT)
+  }
 
   /**
    * The Hosts of an account that registered a profile, this one included once the document is open.
@@ -134,11 +139,22 @@ export class DefinitionSync {
       }
       hosts.observe(onHosts)
       const map = handle.doc.getMap<SyncedDefinition>('definitions')
-      keepLaterEntries(map, entry => entry.changedAt)
+      const timed = (kind: string): YMap<{ changedAt: number }> => handle.doc.getMap<{ changedAt: number }>(kind)
+      for (const kind of ['definitions', 'boards', 'handoffs']) keepLaterEntries(timed(kind), entry => entry.changedAt)
+      const removedIn = (key: string): [YMap<{ changedAt: number }>, string] => {
+        const at = key.indexOf('/')
+        return [timed(key.slice(0, at)), key.slice(at + 1)]
+      }
+      handle.doc.transact(() => this.waiting.publish(owner, (key) => {
+        const [entries, id] = removedIn(key)
+        return entries.get(id)?.changedAt
+      }, (key, changedAt) => {
+        const [entries, id] = removedIn(key)
+        entries.set(id, { changedAt })
+      }))
       this.take(map, map.keys())
       const records = (['boards', 'handoffs'] as const).map((kind) => {
         const records = handle.doc.getMap<SyncedRecord<RecordKinds[typeof kind]>>(kind)
-        keepLaterEntries(records, entry => entry.changedAt)
         const takeRecords = (keys: Iterable<string>): void => {
           for (const key of keys) {
             const entry = records.get(key)
@@ -158,11 +174,9 @@ export class DefinitionSync {
         records.observe(onRecords)
         return { records, onRecords }
       })
-      // Definitions, boards, and handoffs written before this device synced, or before the account's documents started over.
+      // Definitions, boards, and handoffs written before this device synced, or while the account's documents started over.
       void this.seed(owner, {
-        definitions: new Set(map.keys()),
-        boards: new Set(handle.doc.getMap('boards').keys()),
-        handoffs: new Set(handle.doc.getMap('handoffs').keys()),
+        lacks: (kind, id, changedAt) => (timed(kind).get(id)?.changedAt ?? -Infinity) < changedAt,
         runs: new Set(handle.doc.getMap('run-requests').keys()),
       }).catch((error: unknown) => {
         this.warn(`automations: publishing this device's definitions failed: ${String(error)}`)
@@ -265,7 +279,8 @@ export class DefinitionSync {
    */
   async forget(owner: string, id: AutomationId, changedAt: number): Promise<void> {
     const handle = await this.attach(owner)
-    handle?.doc.getMap<SyncedDefinition>('definitions').set(id, { changedAt })
+    if (handle === undefined) this.waiting.add(owner, `definitions/${id}`, changedAt)
+    else handle.doc.getMap<SyncedDefinition>('definitions').set(id, { changedAt })
   }
 
   /**
@@ -280,6 +295,7 @@ export class DefinitionSync {
     owner: string, kind: K, id: string, value: RecordKinds[K] | undefined, changedAt: number,
   ): Promise<void> {
     const handle = await this.attach(owner)
+    if (handle === undefined && value === undefined) this.waiting.add(owner, `${kind}/${id}`, changedAt)
     handle?.doc.getMap<SyncedRecord<RecordKinds[K]>>(kind).set(id, value === undefined ? { changedAt } : { value, changedAt })
   }
 

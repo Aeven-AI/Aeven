@@ -161,4 +161,93 @@ describe('AccountRecords', () => {
     device.setState('online')
     await vi.waitFor(() => { expect(a.local.get('one')).toBe('while off') })
   })
+
+  it('leaves the account\'s newer choice alone when a device that held an older one opens the document before its history', async () => {
+    const network = new MemorySyncNetwork()
+    const a = host(network.device())
+    const joining = network.device('offline')
+    const b = host(joining, { one: 'on', two: 'only here' })
+    await a.records.attach(OWNER)
+    a.write('one', 'off')
+    await vi.waitFor(async () => { expect((await a.records.attach(OWNER))?.doc.getMap('records').size).toBe(1) })
+    b.serve()
+    await b.records.attach(OWNER)
+    expect(b.local.get('one')).toBe('on')
+    joining.setState('online')
+    b.serve()
+    await vi.waitFor(() => { expect(Object.fromEntries(a.local)).toEqual({ one: 'off', two: 'only here' }) })
+    await vi.waitFor(() => { expect(Object.fromEntries(b.local)).toEqual({ one: 'off', two: 'only here' }) })
+  })
+
+  it('publishes a change made here at once, and records it only held only after the account\'s history arrived', async () => {
+    const network = new MemorySyncNetwork()
+    const a = host(network.device())
+    await a.records.attach(OWNER)
+    const device = network.device()
+    device.catchingUp = true
+    const b = host(device, { held: 'before sync' })
+    b.serve()
+    b.write('one', 'now')
+    await vi.waitFor(() => { expect(a.local.get('one')).toBe('now') })
+    expect(a.local.has('held')).toBe(false)
+    device.catchingUp = false
+    b.serve()
+    await vi.waitFor(() => { expect(a.local.get('held')).toBe('before sync') })
+  })
+
+  it('counts a change that waited for the document from when it was made, after a restart too', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const network = new MemorySyncNetwork()
+      const a = host(network.device(), { one: 'first' })
+      await a.records.attach(OWNER)
+      const start = Date.now()
+      const device = network.device('starting')
+      host(device, { one: 'first' }).write('one', 'earlier')
+      const after = host(device, { one: 'earlier' })
+      vi.setSystemTime(start + 60_000)
+      a.write('one', 'later')
+      await vi.waitFor(async () => {
+        expect((await a.records.attach(OWNER))?.doc.getMap('records').get('one')).toMatchObject({ value: 'later' })
+      })
+      vi.setSystemTime(start + 120_000)
+      device.state = 'online'
+      after.serve()
+      await vi.waitFor(() => { expect(after.local.get('one')).toBe('later') })
+      expect(a.local.get('one')).toBe('later')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a record removed here removed when its entry arrives after the removal was published', async () => {
+    const network = new MemorySyncNetwork()
+    const a = host(network.device())
+    await a.records.attach(OWNER)
+    const device = network.device('starting')
+    const b = host(device, { one: 'old' })
+    a.write('one', 'old')
+    await vi.waitFor(async () => { expect((await a.records.attach(OWNER))?.doc.getMap('records').size).toBe(1) })
+    await new Promise(resolve => setTimeout(resolve, 2))
+    b.write('one', undefined)
+    device.state = 'offline'
+    b.serve()
+    await b.records.attach(OWNER)
+    device.setState('online')
+    b.serve()
+    await vi.waitFor(() => { expect(a.local.has('one')).toBe(false) })
+    expect(b.local.has('one')).toBe(false)
+  })
+
+  it('publishes a change an earlier build left waiting without its time', async () => {
+    const network = new MemorySyncNetwork()
+    const a = host(network.device(), { one: 'old' })
+    await a.records.attach(OWNER)
+    const device = network.device()
+    device.asSync().setLocalValue(OWNER, 'things/waiting', '["one"]')
+    const b = host(device, { one: 'new' })
+    b.serve()
+    await vi.waitFor(() => { expect(a.local.get('one')).toBe('new') })
+    expect(device.asSync().localValue(OWNER, 'things/waiting')).toBe('[]')
+  })
 })

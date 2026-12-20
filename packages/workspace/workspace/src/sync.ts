@@ -5,13 +5,14 @@
  * that opened it: another device receives the workspace pathless and stores it as `remote` until it binds a
  * directory of its own. Each device states the directory it keeps each workspace in under its own key of the
  * document's `directories` map, so a path one device recorded can be read as the workspace and the place inside it.
+ * Of two changes of one workspace's record made on devices that are apart, the later one wins, a removal included.
  * Session accounting stays device-local. The archive set travels: each session's latest archive or
  * unarchive wins, so a conversation reads as archived on every device or on none. The Trash travels the same way:
  * each session's and each workspace's latest move to the Trash or restore wins.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Array as YArray, Map as YMap, Transaction, YArrayEvent, YMapEvent } from 'yjs'
-import { keepLaterEntries, keepLaterWrites, opensDocuments, type Sync, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, laterThan, opensDocuments, WaitingKeys, type Sync, type SyncDocument } from '@aeven/sync'
 import type { WorkspaceId } from './types.ts'
 
 /**
@@ -34,7 +35,7 @@ export interface SyncedWorkspace {
   owner?: string
   /** When the workspace was first registered, as a stored timestamp. */
   createdAt?: string
-  /** When the title last changed, as a stored timestamp; the later write wins. */
+  /** When the title last changed or the workspace was removed, as a stored timestamp; the later write wins. */
   updatedAt?: string
   /** Set once the workspace was removed. */
   removed?: boolean
@@ -65,6 +66,14 @@ export function syncedWorkspaceReadable(entry: unknown): entry is SyncedWorkspac
   const mark = (field: string) => value[field] === undefined || value[field] === true
   return text('title') && text('owner') && text('createdAt') && text('updatedAt') && mark('pathless') && mark('hidden')
     && (value['removed'] === undefined || typeof value['removed'] === 'boolean')
+}
+
+/** When a workspace's entry was written, or undefined for one that does not say. */
+function writtenAt(entry: SyncedWorkspace): number | undefined {
+  // Another device wrote the entry, so its fields can have any type; see {@link syncedWorkspaceReadable}.
+  const stamp: unknown = entry.updatedAt ?? entry.createdAt
+  const time = typeof stamp === 'string' ? Date.parse(stamp) : Number.NaN
+  return Number.isNaN(time) ? undefined : time
 }
 
 /** The account's workspaces as one device publishes or receives them. */
@@ -122,9 +131,17 @@ const TRASHED_SESSIONS = 'trashed'
 /** Document map of each workspace's Trash mark. */
 const TRASHED_WORKSPACES = 'trashedWorkspaces'
 
+/** The document's maps of marks, and the field of each that holds the state. */
+const MARKS = { archived: 'archived', [TRASHED_SESSIONS]: 'trashed', [TRASHED_WORKSPACES]: 'trashed' } as const
+
 /** Mirror between the workspace registry and each account's synced document. */
 export class WorkspaceSync {
   private readonly open = new Map<string, Promise<SyncDocument | undefined>>()
+  /**
+   * What changed while the document could not open: `records/<id>` for a removed workspace, and `<map>/on/<id>` or
+   * `<map>/off/<id>` for a mark of one of the maps in {@link MARKS}.
+   */
+  private readonly waiting: WaitingKeys
 
   /**
    * @param ctx - the registry context; `sync` is read optionally.
@@ -141,7 +158,9 @@ export class WorkspaceSync {
     private readonly now: () => Date = () => new Date(),
     private readonly applyArchive?: ArchiveApply,
     private readonly applyTrash?: TrashApply,
-  ) {}
+  ) {
+    this.waiting = new WaitingKeys(ctx, DOCUMENT)
+  }
 
   /**
    * Open the account's document once this device syncs it and apply what other devices wrote.
@@ -161,8 +180,10 @@ export class WorkspaceSync {
       const archive = handle.doc.getMap<ArchiveMark>('archived')
       const trashedSessions = handle.doc.getMap<TrashMark>(TRASHED_SESSIONS)
       const trashedWorkspaces = handle.doc.getMap<TrashMark>(TRASHED_WORKSPACES)
+      keepLaterEntries(records, writtenAt)
       keepLaterEntries(archive, mark => mark.at)
       for (const marks of [trashedSessions, trashedWorkspaces]) keepLaterEntries(marks, mark => mark.at)
+      this.publishWaiting(owner, handle.doc)
       const take = () => { this.take(owner, records, hidden, order) }
       take()
       // What the earlier document held arrives beside the first projection, not before it, so opening never waits.
@@ -175,8 +196,10 @@ export class WorkspaceSync {
         // The marker stays unset, so the next start carries over again.
         this.warn(`workspace: carrying the earlier synced document over failed: ${String(error)}`)
       })
-      records.observe((_event: YMapEvent<SyncedWorkspace>, transaction: Transaction) => {
-        if (!transaction.local) take()
+      records.observe((event: YMapEvent<SyncedWorkspace>, transaction: Transaction) => {
+        if (transaction.local) return
+        keepLaterWrites(event, writtenAt)
+        take()
       })
       hidden.observe((_event: YMapEvent<SyncedWorkspace>, transaction: Transaction) => {
         if (!transaction.local) take()
@@ -206,6 +229,31 @@ export class WorkspaceSync {
     return opening
   }
   /* jscpd:ignore-end */
+
+  /** Write the removals and marks made while the document could not open, where no other device's write is later. */
+  private publishWaiting(owner: string, doc: SyncDocument['doc']): void {
+    const records = doc.getMap<SyncedWorkspace>('records')
+    const parse = (key: string): { map: string; on: boolean; id: string } => {
+      const [map = '', state = '', ...rest] = key.split('/')
+      return map === 'records' ? { map, on: false, id: [state, ...rest].join('/') } : { map, on: state === 'on', id: rest.join('/') }
+    }
+    doc.transact(() => this.waiting.publish(owner, (key) => {
+      const { map, id } = parse(key)
+      const record = map === 'records' ? records.get(id) : undefined
+      return record === undefined ? doc.getMap<{ at?: number }>(map).get(id)?.at : writtenAt(record)
+    }, (key, at) => {
+      const { map, on, id } = parse(key)
+      if (map === 'records') this.remove(doc, id, records.get(id)?.title, at)
+      else if (map in MARKS) doc.getMap(map).set(id, { [MARKS[map as keyof typeof MARKS]]: on, at })
+    }))
+  }
+
+  /** Replace a workspace's record by its removal. */
+  private remove(doc: SyncDocument['doc'], id: string, title: string | undefined, at: number): void {
+    doc.getMap<SyncedWorkspace>('hidden').delete(id)
+    const entry: SyncedWorkspace = { removed: true, ...title === undefined ? {} : { title }, updatedAt: new Date(at).toISOString() }
+    doc.getMap<SyncedWorkspace>('records').set(id, entry)
+  }
 
   /**
    * Bring what only the legacy document held into this one, once per device: each workspace's record, removal
@@ -290,7 +338,8 @@ export class WorkspaceSync {
 
   /**
    * Publish one account's workspaces after a local change. A workspace this device does not hold is left as the
-   * document has it, since it may be one this device has not received yet; only {@link forget} removes one.
+   * document has it, since it may be one this device has not received yet; only {@link forget} removes one. A removal
+   * or a later title the document holds and this device has not stored yet stays.
    * @param owner - the account.
    * @param projection - its workspaces and their order.
    */
@@ -315,7 +364,13 @@ export class WorkspaceSync {
         }
         const { hidden: _hidden, ...listed } = entry
         const prior = records.get(id)
-        const next = prior?.pathless === true && listed.pathless === undefined ? { ...listed, pathless: true as const } : listed
+        if (prior?.removed === true) continue
+        const ahead = prior !== undefined && (writtenAt(prior) ?? 0) > (writtenAt(listed) ?? 0)
+        const next = {
+          ...listed,
+          ...ahead ? { title: prior.title, updatedAt: prior.updatedAt } : {},
+          ...prior?.pathless === true ? { pathless: true as const } : {},
+        }
         if (JSON.stringify(prior) !== JSON.stringify(next)) records.set(id, next)
       }
       const held = new Set(projection.order)
@@ -340,10 +395,14 @@ export class WorkspaceSync {
    */
   async forget(owner: string, id: WorkspaceId, title: string): Promise<void> {
     const handle = await this.attach(owner)
-    if (handle === undefined) return
+    const at = this.now().getTime()
+    if (handle === undefined) {
+      this.waiting.add(owner, `records/${id}`, at)
+      return
+    }
     handle.doc.transact(() => {
-      handle.doc.getMap<SyncedWorkspace>('hidden').delete(id)
-      handle.doc.getMap<SyncedWorkspace>('records').set(id, { removed: true, title, updatedAt: this.now().toISOString() })
+      const prior = handle.doc.getMap<SyncedWorkspace>('records').get(id)
+      this.remove(handle.doc, id, title, laterThan(prior === undefined ? undefined : writtenAt(prior), at))
     })
   }
 
@@ -406,11 +465,15 @@ export class WorkspaceSync {
    */
   async markArchived(owner: string, sessionIds: readonly string[], archived: boolean): Promise<void> {
     const handle = await this.attach(owner)
-    if (handle === undefined || sessionIds.length === 0) return
-    const archive = handle.doc.getMap<ArchiveMark>('archived')
     const at = this.now().getTime()
+    if (handle === undefined) {
+      for (const id of sessionIds) this.waiting.add(owner, `archived/${archived ? 'on' : 'off'}/${id}`, at)
+      return
+    }
+    if (sessionIds.length === 0) return
+    const archive = handle.doc.getMap<ArchiveMark>('archived')
     handle.doc.transact(() => {
-      for (const id of sessionIds) archive.set(id, { archived, at: Math.max(at, (archive.get(id)?.at ?? 0) + 1) })
+      for (const id of sessionIds) archive.set(id, { archived, at: laterThan(archive.get(id)?.at, at) })
     })
   }
 
@@ -435,10 +498,15 @@ export class WorkspaceSync {
    */
   async markTrashed(owner: string, kind: 'sessions' | 'workspaces', ids: readonly string[], trashed: boolean, at: number): Promise<void> {
     const handle = await this.attach(owner)
-    if (handle === undefined || ids.length === 0) return
-    const marks = handle.doc.getMap<TrashMark>(kind === 'sessions' ? TRASHED_SESSIONS : TRASHED_WORKSPACES)
+    const map = kind === 'sessions' ? TRASHED_SESSIONS : TRASHED_WORKSPACES
+    if (handle === undefined) {
+      for (const id of ids) this.waiting.add(owner, `${map}/${trashed ? 'on' : 'off'}/${id}`, at)
+      return
+    }
+    if (ids.length === 0) return
+    const marks = handle.doc.getMap<TrashMark>(map)
     handle.doc.transact(() => {
-      for (const id of ids) marks.set(id, { trashed, at: Math.max(at, (marks.get(id)?.at ?? 0) + 1) })
+      for (const id of ids) marks.set(id, { trashed, at: laterThan(marks.get(id)?.at, at) })
     })
   }
 

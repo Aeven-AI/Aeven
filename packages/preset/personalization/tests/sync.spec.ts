@@ -113,6 +113,24 @@ describe('personalization sync', () => {
     await vi.waitFor(() => { expect(plain.store.read(OWNER).notes).toBe('Prefers short answers.') })
   })
 
+  it('publishes preferences set before sync once the account\'s history arrived, beside a field another device wrote', async () => {
+    const network = new MemorySyncNetwork()
+    const other = home(network.device())
+    await other.sync.attach(OWNER)
+    other.store.update(OWNER, { masterPrompt: 'Be brief.' })
+    await other.sync.publish(OWNER, ['masterPrompt'])
+    const device = network.device()
+    device.catchingUp = true
+    const set = home(device)
+    set.store.update(OWNER, { notes: 'Call me Sam.' })
+    await set.sync.attach(OWNER)
+    expect(other.store.read(OWNER).notes).toBe('')
+    device.catchingUp = false
+    await set.sync.attach(OWNER)
+    await vi.waitFor(() => { expect(other.store.read(OWNER).notes).toBe('Call me Sam.') })
+    expect(set.store.read(OWNER)).toMatchObject({ notes: 'Call me Sam.', masterPrompt: 'Be brief.' })
+  })
+
   it('takes a document another device wrote, keeping the current voice for one it does not offer', async () => {
     const network = new MemorySyncNetwork()
     const device = network.device()

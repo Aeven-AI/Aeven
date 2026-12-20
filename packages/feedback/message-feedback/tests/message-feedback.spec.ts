@@ -163,7 +163,7 @@ describe('MessageFeedbackService public contract', () => {
       messageId,
       rating: 'negative',
       createdAt: created.createdAt,
-      updatedAt: created.updatedAt,
+      updatedAt: created.updatedAt + 1,
     })
     expect(updated.version).not.toBe(created.version)
 

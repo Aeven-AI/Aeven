@@ -14,6 +14,7 @@ import { deriveEventMessage, isAppendSurfaceEvent } from '@aeven/session/surface
 import type { SessionHeader, SessionId } from '@aeven/session/types'
 import type { SessionInspection } from '@aeven/session-persistence'
 import type { KvTable } from '@aeven/storage-domain'
+import { laterThan } from '@aeven/sync'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { messageFeedbackDomainSpec } from './spec.ts'
 import { FeedbackSync, type SyncedFeedback } from './sync.ts'
@@ -181,6 +182,8 @@ export class MessageFeedbackService extends TypertRemoteService {
   private readonly operationTails = new Map<SessionId, Promise<void>>()
   private mutationAdmissionOpen = true
   private readonly synced: FeedbackSync
+  /** The account of each rated session read so far; undefined for a session without one. */
+  private readonly owners = new Map<SessionId, string | undefined>()
 
   /**
    * @param ctx - Host context carrying persistence and the storage-domain form.
@@ -193,6 +196,15 @@ export class MessageFeedbackService extends TypertRemoteService {
       ctx,
       (owner, sessionId, messageId, entry) => { void this.applySynced(owner, sessionId, messageId, entry) },
       (message) => { ctx.logger('message-feedback').warn(message) },
+      async (owner, publish) => {
+        const table = this.requireTable()
+        for (const [id] of table.entries()) {
+          if (await this.ownerOf(id) !== owner) continue
+          // Read again after the wait: the ratings may have changed meanwhile.
+          const row = table.get(id)
+          if (row !== undefined) for (const item of row.items) publish(id, row.session.createdAt, item)
+        }
+      },
     )
   }
 
@@ -240,6 +252,20 @@ export class MessageFeedbackService extends TypertRemoteService {
         },
       }), 'message-feedback: account data')
     })
+  }
+
+  /**
+   * The account a rated session belongs to, kept once read, since every account served here looks through all rated
+   * sessions and a session's account never changes.
+   */
+  private async ownerOf(id: SessionId): Promise<string | undefined> {
+    if (!this.owners.has(id)) {
+      const header = this.ctx.sessions.get(id)?.header ?? (await this.ctx.sessionPersistence.snapshot(id))?.header
+      // A session whose log is not here yet is looked up again the next time.
+      if (header === undefined) return undefined
+      this.owners.set(id, header.owner)
+    }
+    return this.owners.get(id)
   }
 
   /**
@@ -341,7 +367,7 @@ export class MessageFeedbackService extends TypertRemoteService {
         ...(note.value === undefined ? {} : { note: note.value }),
         version: nextVersion(),
         createdAt: existing?.createdAt ?? now,
-        updatedAt: existing === undefined ? now : Math.max(now, existing.updatedAt),
+        updatedAt: laterThan(existing?.updatedAt, now),
       })
       const nextItems = [...items]
       if (index === -1) nextItems.push(item)
@@ -391,7 +417,7 @@ export class MessageFeedbackService extends TypertRemoteService {
       this.announce({ sessionId: request.sessionId, messageId: request.messageId })
       this.publish(known.value.meta, request.messageId, {
         sessionCreatedAt: known.value.meta.createdAt,
-        changedAt: Math.max(Date.now(), existing.updatedAt + 1),
+        changedAt: laterThan(existing.updatedAt),
       })
       return success<MessageFeedbackDeleteValue>(Object.freeze({ absent: true }))
     })

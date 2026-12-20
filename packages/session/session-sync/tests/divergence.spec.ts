@@ -157,6 +157,22 @@ describe('two turns written from the same position', () => {
     expect(folded(network)).toEqual(b.home.logs.get(ID)!.events)
   })
 
+  it('asks again a prompt whose device held an unpublished event below it', async () => {
+    const { all } = await devices(2)
+    // The other device published the chat, so this one's claim starts at its own turn.
+    const [b, a] = all as [Device, Device]
+    a.link.setState('offline')
+    // The end of an earlier turn, stored just before the app quit and never published.
+    log(a.home, 'assistant/message', { text: 'unpublished' })
+    await a.mirror.dispose()
+    await a.start()
+    await a.turn('from-a', 1)
+    await b.turn('from-b', 1)
+    await a.connect()
+    await vi.waitFor(() => { expect(a.said().slice(3)).toEqual(lines('from-b', 1)) })
+    await vi.waitFor(() => { expect(all.flatMap(device => device.asked)).toEqual(['from-a']) })
+  })
+
   it('delivers the turns written after a rejected one whose end lay further', async () => {
     const { all } = await devices(3)
     const [c, a, b] = all as [Device, Device, Device]

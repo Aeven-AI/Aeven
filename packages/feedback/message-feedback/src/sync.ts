@@ -1,11 +1,12 @@
 /**
  * Keeps each account's message feedback the same on all of its devices through the account's synced `feedback`
  * document, while `ctx.sync` serves the account. Each rated message is one map entry; removing a rating leaves
- * a tombstone, and the entry changed last wins.
+ * a tombstone, and the entry changed last wins. Opening the document publishes the ratings given here, and the removals
+ * made here, while it could not open.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import { keepLaterEntries, keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, opensDocuments, WaitingKeys, type SyncDocument } from '@aeven/sync'
 import type { SessionId } from '@aeven/session/types'
 import type { MessageFeedbackItem } from './types.ts'
 
@@ -24,6 +25,15 @@ export interface SyncedFeedback {
 /** Applies another device's feedback change locally. */
 export type FeedbackApply = (owner: string, sessionId: SessionId, messageId: string, entry: SyncedFeedback) => void
 
+/**
+ * Publishes the account's ratings on this device that are later than the document's, or that it does not name.
+ * @param owner - the account.
+ * @param publish - enters one item unless the document's entry for its message is as late.
+ */
+export type FeedbackSeed = (
+  owner: string, publish: (sessionId: string, sessionCreatedAt: number, item: MessageFeedbackItem) => void,
+) => Promise<void>
+
 /** Map key of one message's feedback. */
 function keyOf(sessionId: string, messageId: string): string {
   return `${sessionId}\n${messageId}`
@@ -32,17 +42,23 @@ function keyOf(sessionId: string, messageId: string): string {
 /** Mirror between the feedback table and each account's synced document. */
 export class FeedbackSync {
   private readonly open = new Map<string, Promise<SyncDocument | undefined>>()
+  /** Ratings removed while the document could not open, as the session's creation time before the map key. */
+  private readonly waiting: WaitingKeys
 
   /**
    * @param ctx - the service context; `sync` is read optionally.
    * @param apply - writes another device's change into the local table.
-   * @param warn - receives failures to open the document.
+   * @param warn - receives failures to open or seed the document.
+   * @param seed - publishes this device's ratings the document does not hold yet.
    */
   constructor(
     private readonly ctx: Context,
     private readonly apply: FeedbackApply,
     private readonly warn: (message: string) => void,
-  ) {}
+    private readonly seed: FeedbackSeed,
+  ) {
+    this.waiting = new WaitingKeys(ctx, DOCUMENT)
+  }
 
   /**
    * Open the account's document once this device syncs it and apply what other devices wrote.
@@ -58,7 +74,21 @@ export class FeedbackSync {
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
       const map = handle.doc.getMap<SyncedFeedback>('messages')
       keepLaterEntries(map, entry => entry.changedAt)
+      const split = (waiting: string): [number, string] => {
+        const at = waiting.indexOf('\n')
+        return [Number(waiting.slice(0, at)), waiting.slice(at + 1)]
+      }
+      handle.doc.transact(() => this.waiting.publish(owner, key => map.get(split(key)[1])?.changedAt, (key, changedAt) => {
+        const [sessionCreatedAt, messageKey] = split(key)
+        map.set(messageKey, { sessionCreatedAt, changedAt })
+      }))
       this.take(owner, map, map.keys())
+      void this.seed(owner, (sessionId, sessionCreatedAt, item) => {
+        const key = keyOf(sessionId, item.messageId)
+        if ((map.get(key)?.changedAt ?? -Infinity) < item.updatedAt) map.set(key, { sessionCreatedAt, item, changedAt: item.updatedAt })
+      }).catch((error: unknown) => {
+        this.warn(`message feedback: publishing this device's ratings failed: ${String(error)}`)
+      })
       map.observe((event: YMapEvent<SyncedFeedback>, transaction: Transaction) => {
         if (transaction.local) return
         keepLaterWrites(event, entry => entry.changedAt)
@@ -93,7 +123,10 @@ export class FeedbackSync {
    */
   async publish(owner: string, sessionId: SessionId, messageId: string, entry: SyncedFeedback): Promise<void> {
     const handle = await this.attach(owner)
-    handle?.doc.getMap<SyncedFeedback>('messages').set(keyOf(sessionId, messageId), entry)
+    const key = keyOf(sessionId, messageId)
+    if (handle !== undefined) handle.doc.getMap<SyncedFeedback>('messages').set(key, entry)
+    // A rating is found in the local table again when the document opens; nothing is left there of a removed one.
+    else if (entry.item === undefined) this.waiting.add(owner, `${String(entry.sessionCreatedAt)}\n${key}`, entry.changedAt)
   }
 
   /**

@@ -109,6 +109,89 @@ describe('memory sync', () => {
     })
   })
 
+  /**
+   * Two devices that hold one memory, `tr_ab11111111`, whose device B drains only when asked and, with one frame of its
+   * outbox unsent, not at all.
+   */
+  async function waitingDevice(): Promise<{
+    a: Database.Database
+    b: Database.Database
+    drainB: () => Promise<void>
+    deviceB: MemorySyncDevice
+  }> {
+    const network = new MemorySyncNetwork()
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const homeA = memos()
+    const homeB = memos()
+    insertTrace(homeA.db, 'tr_ab11111111', 'original')
+    const mirrorB = mirror(deviceB, homeB.file, MODEL, { ...TUNING, drainMs: 3_600_000, outboxLimit: 0 })
+    mirrorB.mirror.start()
+    mirror(deviceA, homeA.file).mirror.start()
+    await vi.waitFor(() => { expect(summaryOf(homeB.db, 'tr_ab11111111')).toBe('original') })
+    return { a: homeA.db, b: homeB.db, drainB: () => mirrorB.mirror.drain(), deviceB }
+  }
+
+  /** Leave one change unsent, so recorded memory changes wait behind it. */
+  async function goOffline(device: MemorySyncDevice): Promise<void> {
+    device.setState('offline')
+    const handle = await device.asSync().openDocument(OWNER, 'memory/other')
+    handle.doc.getMap('rows').set('key', 'value')
+  }
+
+  it('keeps a correction that waited offline when another memory of the same document arrives first', async () => {
+    const { a, b, drainB, deviceB } = await waitingDevice()
+    await goOffline(deviceB)
+    b.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('corrected', 'tr_ab11111111')
+    await drainB()
+    insertTrace(a, 'tr_ab22222222', 'another memory')
+    await vi.waitFor(() => { expect(a.prepare('SELECT COUNT(*) AS n FROM sync_changes').get()).toEqual({ n: 0 }) })
+    deviceB.setState('online')
+    await vi.waitFor(() => { expect(summaryOf(b, 'tr_ab22222222')).toBe('another memory') })
+    expect(summaryOf(b, 'tr_ab11111111')).toBe('corrected')
+    await drainB()
+    await vi.waitFor(() => { expect(summaryOf(a, 'tr_ab11111111')).toBe('corrected') })
+  })
+
+  it('keeps a second correction that waited behind a first one this device already sent', async () => {
+    const { a, b, drainB, deviceB } = await waitingDevice()
+    b.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('corrected once', 'tr_ab11111111')
+    await drainB()
+    await vi.waitFor(() => { expect(summaryOf(a, 'tr_ab11111111')).toBe('corrected once') })
+    await goOffline(deviceB)
+    b.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('corrected twice', 'tr_ab11111111')
+    insertTrace(a, 'tr_ab22222222', 'another memory')
+    await vi.waitFor(() => { expect(a.prepare('SELECT COUNT(*) AS n FROM sync_changes').get()).toEqual({ n: 0 }) })
+    deviceB.setState('online')
+    await vi.waitFor(() => { expect(summaryOf(b, 'tr_ab22222222')).toBe('another memory') })
+    expect(summaryOf(b, 'tr_ab11111111')).toBe('corrected twice')
+  })
+
+  it('does not put a waiting edit over an edit of the same memory another device made meanwhile', async () => {
+    const { a, b, drainB, deviceB } = await waitingDevice()
+    await goOffline(deviceB)
+    b.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('edited first, on B', 'tr_ab11111111')
+    a.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('edited later, on A', 'tr_ab11111111')
+    await vi.waitFor(() => { expect(a.prepare('SELECT COUNT(*) AS n FROM sync_changes').get()).toEqual({ n: 0 }) })
+    deviceB.setState('online')
+    await vi.waitFor(() => { expect(summaryOf(b, 'tr_ab11111111')).toBe('edited later, on A') })
+    await drainB()
+    expect(summaryOf(a, 'tr_ab11111111')).toBe('edited later, on A')
+  })
+
+  it('does not bring a memory back that was deleted here while its deletion waited', async () => {
+    const { a, b, drainB, deviceB } = await waitingDevice()
+    await goOffline(deviceB)
+    b.prepare('DELETE FROM traces WHERE id = ?').run('tr_ab11111111')
+    insertTrace(a, 'tr_ab22222222', 'another memory')
+    await vi.waitFor(() => { expect(a.prepare('SELECT COUNT(*) AS n FROM sync_changes').get()).toEqual({ n: 0 }) })
+    deviceB.setState('online')
+    await vi.waitFor(() => { expect(summaryOf(b, 'tr_ab22222222')).toBe('another memory') })
+    expect(summaryOf(b, 'tr_ab11111111')).toBeUndefined()
+    await drainB()
+    await vi.waitFor(() => { expect(summaryOf(a, 'tr_ab11111111')).toBeUndefined() })
+  })
+
   it('keeps its own vectors when the other device runs another embedding model', async () => {
     const network = new MemorySyncNetwork()
     const a = network.device()

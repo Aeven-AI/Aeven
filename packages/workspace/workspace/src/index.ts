@@ -14,6 +14,7 @@ import z from '@deepseek-ai/schemastery'
 import type { SessionHeader, SessionId } from '@aeven/session'
 import type {} from '@aeven/session-persistence'
 import type { DomainGlobal, KvTable } from '@aeven/storage-domain'
+import { caughtUp, laterThan } from '@aeven/sync'
 import { WorkspaceDefaultImmutableError, WorkspaceEntity } from './entity.ts'
 import type { WorkspaceEntityHost } from './entity.ts'
 
@@ -251,6 +252,8 @@ export class WorkspaceRegistry extends Service {
   private readonly lateFiling = new Set<() => void>()
   /** Accounts whose ownerless workspaces this process already claimed. */
   private readonly claimed = new Set<string>()
+  /** Accounts whose archive marks this process completed with the sessions archived here. */
+  private readonly archiveSeeded = new Set<string>()
   private readonly sessionPaths = new Map<SessionId, string>()
   private readonly invalidSessionPaths = new Map<SessionId, string>()
   private operationTail: Promise<void> = Promise.resolve()
@@ -333,7 +336,11 @@ export class WorkspaceRegistry extends Service {
     // The account's workspaces follow it to every device its sync vault holds, once that vault is served here.
     ctx.on('sync/status', (owner) => {
       void this.synced.attach(owner).then(async (handle) => {
-        if (handle === undefined || this.claimed.has(owner)) return
+        if (handle === undefined) return
+        if (this.claimed.has(owner)) {
+          if (!this.archiveSeeded.has(owner)) await this.seedArchive(owner)
+          return
+        }
         this.claimed.add(owner)
         await this.claimOwnerless(owner)
         await this.seedArchive(owner)
@@ -347,6 +354,7 @@ export class WorkspaceRegistry extends Service {
     // A new key starts the account's documents over; claiming again republishes this device's workspaces.
     ctx.on('sync/reset', (owner) => {
       this.claimed.delete(owner)
+      this.archiveSeeded.delete(owner)
       void this.synced.reset(owner).catch((error: unknown) => {
         ctx.logger('workspace').warn(`workspace: closing the account's workspaces document failed: ${String(error)}`)
       })
@@ -975,17 +983,22 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * Join this device's archive set with the account's once the account syncs here: a session archived here that the
-   * account has no mark for is marked archived, and every mark then applies here.
+   * Join this device's archive set with the account's once the account syncs here: every mark applies here, and a session
+   * archived here that the account has no mark for is marked archived. The archive set has no times, so that marking
+   * waits until the account's history arrived, and the next `sync/status` tries again; another device's mark that
+   * took a session out of the archive then stands.
    * @param owner - the account.
    * @returns when both sides agree.
    */
   private async seedArchive(owner: string): Promise<void> {
     const marks = await this.synced.archiveMarks(owner)
     if (marks === undefined) return
-    const unmarked = this.requireState().archivedSessionIds
-      .filter(id => !marks.has(id) && this.headers.get(id)?.owner === owner)
-    await this.synced.markArchived(owner, unmarked, true)
+    if (caughtUp(this.ctx.get('sync')?.status(owner))) {
+      this.archiveSeeded.add(owner)
+      const unmarked = this.requireState().archivedSessionIds
+        .filter(id => !marks.has(id) && this.headers.get(id)?.owner === owner)
+      await this.synced.markArchived(owner, unmarked, true)
+    }
     await this.applyArchive(owner, await this.synced.archiveMarks(owner) ?? marks)
   }
 
@@ -1050,7 +1063,7 @@ export class WorkspaceRegistry extends Service {
       const { [sessionId]: _restored, ...trashedSessions } = state.trashedSessions
       await this.setState({ ...state, trashedSessions })
       // After the move even when the device that made it has a clock ahead of this one's.
-      this.markTrashedSessions([sessionId], false, Math.max(Date.now(), trashedAt + 1))
+      this.markTrashedSessions([sessionId], false, laterThan(trashedAt))
     })
   }
 
@@ -1082,7 +1095,7 @@ export class WorkspaceRegistry extends Service {
       if (entity === undefined || entity.trashedAt === undefined) return
       const trashedAt = Date.parse(entity.trashedAt)
       await entity.setTrashed(undefined)
-      this.markTrashedWorkspace(entity, false, Math.max(Date.now(), trashedAt + 1))
+      this.markTrashedWorkspace(entity, false, laterThan(trashedAt))
     })
   }
 
@@ -1208,7 +1221,7 @@ export class WorkspaceRegistry extends Service {
   private async settledTrash(owner: string): Promise<boolean> {
     const status = this.ctx.get('sync')?.status(owner)
     if (status === undefined) return true
-    if (status.state !== 'online' || status.catchingUp === true) return false
+    if (!caughtUp(status)) return false
     try {
       const marks = await this.synced.trashMarks(owner)
       if (marks === undefined) return false
