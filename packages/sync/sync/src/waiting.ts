@@ -2,6 +2,7 @@
  * Remembers what changed here while an account's document could not open, for a Consumer that publishes it later.
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { laterThan } from './later.ts'
 
 /**
  * The keys of one document changed here while it could not open, each with the time of the change, so a change
@@ -39,13 +40,26 @@ export class WaitingKeys {
   }
 
   /**
-   * Forget the account's waiting keys once they are published.
+   * Publish the account's waiting keys and forget them. A key that another device wrote after it changed here is not
+   * published, and that device's entry stands. Call it in a transaction of the open document, after its later entries
+   * were put back and before its entries are stored here.
    * @param owner - the account.
+   * @param timeOf - when the document's entry for a key was written, or undefined when it holds none.
+   * @param write - writes a key's local state into the document with the given time.
+   * @returns the keys whose entry in the document is the later one.
    */
-  clear(owner: string): void {
-    if (this.held(owner).size === 0) return
-    this.held(owner).clear()
+  publish(owner: string, timeOf: (key: string) => number | undefined, write: (key: string, at: number) => void): string[] {
+    const held = this.held(owner)
+    if (held.size === 0) return []
+    const overtaken: string[] = []
+    for (const [key, at] of held) {
+      const written = timeOf(key)
+      if (at !== undefined && written !== undefined && written > at) overtaken.push(key)
+      else write(key, laterThan(written, at))
+    }
+    held.clear()
     this.keep(owner)
+    return overtaken
   }
 
   private held(owner: string): Map<string, number | undefined> {

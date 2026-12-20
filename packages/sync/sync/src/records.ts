@@ -6,6 +6,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Item, Map as YMap, Transaction, YMapEvent } from 'yjs'
 import type { SyncDocument } from './index.ts'
+import { laterThan } from './later.ts'
 import { caughtUp, opensDocuments } from './status.ts'
 import { WaitingKeys } from './waiting.ts'
 
@@ -38,17 +39,6 @@ export interface AccountRecordsOptions<T> {
    * @param value - the record, or undefined for one that was removed.
    */
   readonly apply: (owner: string, key: string, value: T | undefined) => void | Promise<void>
-}
-
-/**
- * A time for a write that replaces one made at `previous`: now, or just after `previous` when the clock of the device
- * that wrote it is ahead of this one's, so a write made after seeing another always counts as the later one.
- * @param previous - when the replaced state was written, in milliseconds since the Unix epoch; absent for a first write.
- * @param at - when the change was made, for one published after the fact; now when absent.
- * @returns milliseconds since the Unix epoch.
- */
-export function laterThan(previous: number | undefined, at: number = Date.now()): number {
-  return Math.max(at, (previous ?? 0) + 1)
 }
 
 /**
@@ -223,23 +213,17 @@ export class AccountRecords<T> {
 
   /** Write the waiting keys' local state into the document, except where another device wrote a key after it changed here. */
   private flush(owner: string, handle: SyncDocument): void {
-    const waiting = [...this.waiting.of(owner)]
-    if (waiting.length === 0) return
+    if (this.waiting.of(owner).size === 0) return
     const map = this.mapOf(handle)
     const local = this.options.local(owner)
     // Before the history arrived, a removal of a record the document lacks leaves its tombstone for the entry to come.
     const complete = caughtUp(this.ctx.get('sync')?.status(owner))
-    const overtaken: string[] = []
-    handle.doc.transact(() => {
-      for (const [key, at] of waiting) {
-        const value = local.get(key)
-        const entry = map.get(key)
-        if (entry === undefined ? value === undefined && complete : same(entry.value, value)) continue
-        if (entry !== undefined && at !== undefined && entry.changedAt > at) overtaken.push(key)
-        else map.set(key, { ...value === undefined ? {} : { value }, changedAt: laterThan(entry?.changedAt, at) })
-      }
-    })
-    this.waiting.clear(owner)
+    const overtaken = handle.doc.transact(() => this.waiting.publish(owner, key => map.get(key)?.changedAt, (key, changedAt) => {
+      const value = local.get(key)
+      const entry = map.get(key)
+      if (entry === undefined ? value === undefined && complete : same(entry.value, value)) return
+      map.set(key, { ...value === undefined ? {} : { value }, changedAt })
+    }))
     if (overtaken.length > 0) void this.take(owner, map, overtaken)
   }
 

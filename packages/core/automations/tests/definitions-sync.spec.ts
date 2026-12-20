@@ -255,6 +255,32 @@ describe('automation definitions across devices', () => {
     await advanceUntil(0, () => Promise.resolve(stored(ahead).length === 0 ? true : undefined), 'the removal on the first device')
   })
 
+  it('publishes a bot edited, and a bot and a board removed, while the account\'s document could not open', async () => {
+    const network = new MemorySyncNetwork()
+    const a = await device(network, network.device())
+    const locked = network.device()
+    const b = await device(network, locked)
+    const asOwner = <T>(harness: AutomationHarness, work: () => Promise<T>): Promise<T> =>
+      harness.ctx.identityUsers.runAs({ id: OWNER }, work)
+    const boards = (harness: AutomationHarness): string[] => Object.keys(harness.medium.table('automations', 'boards'))
+    const edited = await create(a, { name: 'Edited' })
+    const removed = await create(a, { name: 'Removed' })
+    const board = await asOwner(a, () => a.automations.saveBoard({ name: 'Research', members: [edited.id] }))
+    await advanceUntil(0, async () => (await names(b)).length === 2 && boards(b).length === 1 ? true : undefined, 'the second device')
+    locked.state = 'starting'
+    b.ctx.emit('sync/reset', OWNER)
+    vi.setSystemTime(Date.now() + 60_000)
+    await b.automations.update(edited.id, { name: 'Edited while locked' })
+    await b.automations.remove(removed.id)
+    await asOwner(b, () => b.automations.removeBoard(board.id))
+    locked.state = 'online'
+    b.ctx.emit('sync/status', OWNER)
+    await advanceUntil(0, async () => boards(a).length === 0 && (await names(a)).length === 1 ? true : undefined, 'the removals')
+    await advanceUntil(0, async () => (await names(a)).includes('Edited while locked') ? true : undefined, 'the edit')
+    expect(await names(b)).toEqual(['Edited while locked'])
+    expect(boards(b)).toEqual([])
+  })
+
   it('gives a synced GitHub-triggered bot an inbound key of its own on each Host, and removes it with the bot', async () => {
     const network = new MemorySyncNetwork()
     const desktop = await device(network, network.device())

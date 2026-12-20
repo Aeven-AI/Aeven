@@ -77,7 +77,7 @@ ctx.workspaceRegistry.list() // Chats first, then the project
 
 当会话不应再出现在分组中时隐藏它：它会从可见列表中消失，但其会话、历史与在项目中的位置都保持不变。项目不再需要时移除它：它离开列表，而其文件夹、文件与会话历史绝不受影响——这些会话会被归档。之后再次添加同一目录会从空项目开始，不会带回旧会话。
 
-用户删除会话或项目时，把它移到回收站：`trashSession(id)` 与 `trashWorkspace(id)` 让它离开回收站以外的所有列表，而其历史、文件夹与位置保持不变；`restoreSession(id)` 与 `restoreWorkspace(id)` 把它放回。经过 `trashDays`（默认 14 天）后，注册表会像 `delete(id)` 那样删除回收站中的项目，并通过 `workspace/trash-expired` 宣告回收站中的会话，由其消费方抹除；检查在启动时以及每隔 `trashSweepMs` 运行一次。启用同步的账户的项目要等到本设备已连接并同步到最新后才处理，因为另一台设备可能已在此期间恢复了其中一项。
+用户删除会话或项目时，把它移到回收站：`trashSession(id)` 与 `trashWorkspace(id)` 让它离开回收站以外的所有列表，而其历史、文件夹与位置保持不变；`restoreSession(id)` 与 `restoreWorkspace(id)` 把它放回。经过 `trashDays`（默认 14 天）后，注册表会像 `delete(id)` 那样删除回收站中的项目，并通过 `workspace/trash-expired` 宣告回收站中的会话，由其消费方抹除；检查在启动时以及每隔 `trashSweepMs` 运行一次。启用同步的账户的项目要等到本设备已连接并同步到最新后才处理，因为另一台设备可能已在此期间恢复了其中一项。在账户文档无法打开期间所做的移入回收站、恢复、归档更改或移除，会在文档打开时以其发生时间发布。
 
 -----
 

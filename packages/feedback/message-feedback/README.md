@@ -66,6 +66,8 @@ A rating is committed only after the message it refers to is durably stored, so 
 
 When `session-persistence/erased` reports a session erased on this device or on another device of the account, the service deletes the session's sidecar row and removes every entry of the session from the account's synced `feedback` document, so no device applies its ratings again.
 
+Opening the `feedback` document publishes the ratings this device holds that the document lacks or holds an earlier change of, so ratings given before the account synced here reach its other devices. A rating removed while the document cannot open is removed there when it opens.
+
 -----
 
 <a id="understand-the-implementation"></a>

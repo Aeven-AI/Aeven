@@ -87,6 +87,38 @@ describe('message feedback sync', () => {
     }
   })
 
+  it('publishes ratings given before the account synced here, and a removal made while its document could not open', async () => {
+    const network = new MemorySyncNetwork()
+    const early = network.device('starting')
+    const a = await device(early, '/a')
+    const b = await device(network.device(), '/b')
+    const sessionId = a.fixture.session.id
+    const [first, second] = a.fixture.assistantMessageIds
+    b.persistence.persist(a.fixture.session)
+    const other = messageFixture('not-owned', { owner: 'owner-2' })
+    a.persistence.persist(other.session)
+    await a.ctx.messageFeedback.put({ sessionId: other.session.id, messageId: other.assistantMessageIds[0], rating: 'positive', ifVersion: null })
+    await a.ctx.messageFeedback.put({ sessionId, messageId: first, rating: 'positive', ifVersion: null })
+    const given = await b.ctx.messageFeedback.put({ sessionId, messageId: second, rating: 'negative', ifVersion: null })
+    if (!given.ok) throw new Error('put failed')
+    early.state = 'online'
+    a.ctx.emit('sync/status', OWNER)
+    await vi.waitFor(async () => { expect((await items(b, sessionId)).map(item => item.messageId).sort()).toEqual([first, second].sort()) })
+    await vi.waitFor(async () => { expect(await items(a, sessionId)).toHaveLength(2) })
+    const { doc } = await early.asSync().openDocument(OWNER, 'feedback')
+    expect([...doc.getMap('messages').keys()].some(key => key.startsWith('not-owned'))).toBe(false)
+
+    // The account's documents started over, and this device waits for the new key.
+    early.state = 'starting'
+    a.ctx.emit('sync/reset', OWNER)
+    const held = (await items(a, sessionId)).find(item => item.messageId === second)
+    await a.ctx.messageFeedback.delete({ sessionId, messageId: second, ifVersion: held!.version })
+    early.state = 'online'
+    a.ctx.emit('sync/status', OWNER)
+    await vi.waitFor(async () => { expect((await items(b, sessionId)).map(item => item.messageId)).toEqual([first]) })
+    expect((await items(a, sessionId)).map(item => item.messageId)).toEqual([first])
+  })
+
   it('opens with the later of two changes made apart, though the earlier one hid it before this device opened', async () => {
     const a = await device(new MemorySyncNetwork().device(), '/a')
     const messageId = a.fixture.assistantMessageIds[0]

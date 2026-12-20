@@ -511,6 +511,55 @@ describe('a shared project\'s sessions', () => {
     expect(b.archivedSessionIds).toEqual([headers[1]!.id])
   })
 
+  it('publishes what was restored, unarchived or deleted while the account\'s document could not open', async () => {
+    const network = new MemorySyncNetwork()
+    const chat: SessionHeader = {
+      version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 1, isSeeded: false, owner: OWNER,
+    }
+    const a = await device(network.device(), [chat])
+    const locked = network.device()
+    const b = await device(locked, [chat])
+    const ctx = contexts.at(-1)!
+    const restored = await a.create(await folder('restored'), 'Restored', OWNER)
+    const deleted = await a.create(await folder('deleted'), 'Deleted', OWNER)
+    await a.archiveSession(chat.id)
+    await a.trashSession(chat.id)
+    await a.trashWorkspace(restored.id)
+    await until(() => b.get(restored.id)?.trashedAt !== undefined && Object.keys(b.trashedSessions).length === 1
+      && b.archivedSessionIds.length === 1 && b.get(deleted.id) !== undefined ? true : undefined, 'the second device')
+    locked.state = 'starting'
+    ctx.emit('sync/reset', OWNER)
+    await b.restoreSession(chat.id)
+    await b.unarchiveSession(chat.id)
+    await b.restoreWorkspace(restored.id)
+    await b.delete(deleted.id)
+    locked.state = 'online'
+    ctx.emit('sync/status', OWNER)
+    await until(() => Object.keys(a.trashedSessions).length === 0 && a.archivedSessionIds.length === 0
+      && a.get(restored.id)?.trashedAt === undefined && a.get(deleted.id) === undefined ? true : undefined, 'the changes on the first device')
+    expect([Object.keys(b.trashedSessions), b.archivedSessionIds]).toEqual([[], []])
+    expect([b.get(restored.id)?.trashedAt, b.get(deleted.id)]).toEqual([undefined, undefined])
+  })
+
+  it('lets a later change of another device stand over one made while the document could not open', async () => {
+    const network = new MemorySyncNetwork()
+    const chat: SessionHeader = {
+      version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 1, isSeeded: false, owner: OWNER,
+    }
+    const a = await device(network.device(), [chat])
+    const locked = network.device('starting')
+    const b = await device(locked, [chat])
+    const ctx = contexts.at(-1)!
+    await b.trashSession(chat.id)
+    await b.restoreSession(chat.id)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    await a.trashSession(chat.id)
+    locked.state = 'online'
+    ctx.emit('sync/status', OWNER)
+    await until(() => Object.keys(b.trashedSessions).length === 1 ? true : undefined, 'the later move to the Trash')
+    expect(Object.keys(a.trashedSessions)).toEqual([chat.id])
+  })
+
   it('keeps a project chat out of the archive when one member\'s copy is deleted and another member\'s is still linked', async () => {
     const header = (id: string, over: Partial<SessionHeader>): SessionHeader =>
       ({ version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, owner: OWNER, ...over })

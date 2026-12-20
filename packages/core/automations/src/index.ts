@@ -366,13 +366,13 @@ export class Automations extends Service<Config> {
       async (owner, present) => {
         const domain = await this.ready
         for (const [id, definition] of domain.table('definitions').entries()) {
-          if (definition.owner === owner && !present.definitions.has(id)) await this.synced.publish(owner, definition)
+          if (definition.owner === owner && present.lacks('definitions', id, Date.parse(definition.updatedAt))) await this.synced.publish(owner, definition)
         }
         for (const [id, board] of domain.table('boards').entries()) {
-          if (board.owner === owner && !present.boards.has(id)) await this.synced.publishRecord(owner, 'boards', id, board, Date.parse(board.updatedAt))
+          if (board.owner === owner && present.lacks('boards', id, Date.parse(board.updatedAt))) await this.synced.publishRecord(owner, 'boards', id, board, Date.parse(board.updatedAt))
         }
         for (const [id, handoff] of domain.table('handoffs').entries()) {
-          if (handoff.owner === owner && !present.handoffs.has(id)) await this.synced.publishRecord(owner, 'handoffs', id, handoff, Date.parse(handoff.updatedAt))
+          if (handoff.owner === owner && present.lacks('handoffs', id, Date.parse(handoff.updatedAt))) await this.synced.publishRecord(owner, 'handoffs', id, handoff, Date.parse(handoff.updatedAt))
         }
         if (this.config.placement.kind !== 'cloud') return
         for (const [id, run] of domain.table('runs').entries()) {
