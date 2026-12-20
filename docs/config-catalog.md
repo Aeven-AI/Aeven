@@ -6245,8 +6245,10 @@ export interface Config {
   churnUpdates: number
   /** The period `churnUpdates` is counted over, in milliseconds. */
   churnWindowMs: number
-  /** Share of an account store's file that free pages may take before the file is rewritten without them at open. */
+  /** Share of an account store's file that free pages may take before the file is rewritten without them. */
   reclaimFreeRatio: number
+  /** How long after a store opens its free pages are considered, and after that again while the account is busy, in milliseconds. */
+  reclaimDelayMs: number
   /** Received frames opened on the sync worker and stored in one transaction per batch. */
   applyFrames: number
   /** Pause between two batches while a backlog waits, in milliseconds; it bounds the CPU and disk share of catch-up. */
