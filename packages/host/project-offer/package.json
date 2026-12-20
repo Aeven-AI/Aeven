@@ -1,7 +1,7 @@
 {
   "name": "@aeven/host-project-offer",
   "description": "Sending an end-to-end encrypted copy of a project to another person through the Aeven API, and the account notifications",
-  "version": "0.3.95-alpha",
+  "version": "0.3.96-alpha",
   "publishConfig": {
     "access": "public"
   },
