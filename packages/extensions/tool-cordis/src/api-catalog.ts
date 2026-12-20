@@ -5106,6 +5106,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'when the outbox is acknowledged and the received documents are current.',
       },
       {
+        signature: 'receive(_owner: string): Promise<void>',
+        description: 'Take everything the account\'s other devices had sent when this was called. A device learns that its change was sent before the others received it, so a Consumer asks this before it does something an older state would spoil, such as publishing files another device may just have changed. Documents change as usual meanwhile.',
+        parameters: [{ name: '_owner', description: 'the account, or a shared project\'s scope.' }],
+        returns: 'when the open documents hold it; at once while this device is not connected, or for a scope it does not sync. It rejects when the connection ends first.',
+      },
+      {
         signature: 'protect(_owner: string, _passkey: SyncPasskey): Promise<void>',
         description: 'Move the account key from the relay to the user\'s passkey: this device creates a new key, the relay keeps it only wrapped under the passkey, purges what it stored under the earlier key, and every device starts over. The account\'s other devices unlock with the passkey before they sync again. Requires a connection.',
         parameters: [{ name: '_owner', description: 'an account whose key the relay holds.' }, { name: '_passkey', description: 'a newly created passkey\'s credential id and PRF output.' }],
@@ -7453,10 +7459,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   },
   {
     name: 'workspace-files/changed',
-    mode: 'emit',
-    signature: '\'workspace-files/changed\'(sessionId: SessionId, path: string): void',
+    mode: 'parallel',
+    signature: '\'workspace-files/changed\'(sessionId: SessionId, path: string): Promise<void> | void',
     summary: 'The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions.',
-    description: 'The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.',
+    description: 'The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced. The change answers its caller once every listener settled, so what a listener states about it, such as to the account\'s other devices, is stated by then; a listener starts longer work without returning its promise.',
     parameters: [{ name: 'sessionId', description: 'the Session whose files changed.' }, { name: 'path', description: 'the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the workspace, else absolute; for a rename, the entry\'s new path.' }],
   },
   {

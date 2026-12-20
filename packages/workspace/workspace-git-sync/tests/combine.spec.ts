@@ -241,6 +241,25 @@ describe('what one device changed since both held the same', () => {
     }
   })
 
+  it('reaches the other devices without a turn once this one knows it holds their work', async () => {
+    const { desktop, laptop } = await together()
+    laptop.edit('passing.txt', 'passing\n', 20)
+    await laptop.leave()
+    rmSync(join(laptop.path, 'passing.txt'))
+    await laptop.leave()
+
+    rmSync(join(desktop.path, 'first name.md'))
+    desktop.edit('second name.md', 'draft\n', 10)
+    await desktop.leave()
+    // To the laptop these are two separate changes until the desktop says that it holds the laptop's state too.
+    await laptop.look()
+    expect(laptop.has('second name.md')).toBe(false)
+    await desktop.look()
+    await laptop.look()
+    expect(laptop.has('first name.md')).toBe(false)
+    expect(laptop.read('second name.md')).toBe('draft\n')
+  })
+
   it.each([['a file it renamed', 'second name.md'], ['a file it deleted', undefined]] as const)(
     'stays beside new work of the other device: %s and an edit it took back', async (_what, renamed) => {
       const { desktop, laptop } = await together()

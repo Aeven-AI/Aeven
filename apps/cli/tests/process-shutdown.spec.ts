@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import SyncthingFileSync from '../../../packages/sync/file-sync-syncthing/src/index.ts'
@@ -119,22 +121,57 @@ describe('process shutdown', () => {
     expect(complete).not.toHaveBeenCalled()
   })
 
-  it('allows natural exit after signal disposal without a delayed forced exit', async () => {
+  it('exits naturally after signal disposal, and is forced to when something keeps the process running', async () => {
     vi.useFakeTimers()
     const disposal = deferred()
     const exit = vi.fn()
     const complete = vi.fn()
-    const shutdown = createProcessShutdown(() => disposal.promise, exit, complete)
+    const warnings: string[] = []
+    const shutdown = createProcessShutdown(
+      () => disposal.promise, exit, complete, undefined, (message) => { warnings.push(message) }, undefined, () => ['PipeWrap'],
+    )
 
     shutdown.interrupt(143)
     disposal.resolve()
     await shutdown.shutdown(0)
 
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(PROCESS_SHUTDOWN_TIMEOUT_MS - 1)
     expect(exit).not.toHaveBeenCalled()
     expect(complete).toHaveBeenCalledOnce()
     expect(complete).toHaveBeenCalledWith(143)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(exit).toHaveBeenCalledOnce()
+    expect(exit).toHaveBeenCalledWith(143)
+    expect(warnings).toEqual(['shutdown: the process was still running 5000 ms after it was told to stop, with the application disposed; exiting; still open: PipeWrap'])
   })
+
+  it('lets a process with nothing open exit at once, and ends one whose child left a program holding its pipe', async () => {
+    const module = new URL('../src/process-shutdown.ts', import.meta.url).href
+    const stop = async (held: boolean): Promise<{ ms: number; code: number | null; said: string }> => {
+      const child = spawn(process.execPath, ['--import', 'tsx/esm', '--input-type=module', '-e', [
+        `import { createProcessShutdown } from ${JSON.stringify(module)}`,
+        'import { spawn } from "node:child_process"',
+        ...held ? ['const left = spawn("/bin/sh", ["-c", "sleep 20 & exit 0"], { stdio: ["ignore", "pipe", "ignore"] })', 'left.stdout.resume()'] : [],
+        'const shutdown = createProcessShutdown(() => Promise.resolve(), undefined, undefined, 1_000)',
+        'process.on("SIGTERM", () => shutdown.interrupt(0))',
+        'setTimeout(() => {}, 300)',
+        'process.stdout.write("ready")',
+      ].join('\n')], { stdio: ['ignore', 'pipe', 'pipe'] })
+      let said = ''
+      child.stderr.on('data', (part: Buffer) => { said += part.toString() })
+      await once(child.stdout, 'data')
+      const from = Date.now()
+      child.kill('SIGTERM')
+      const [code] = await once(child, 'exit') as [number | null]
+      return { ms: Date.now() - from, code, said }
+    }
+    const [free, held] = await Promise.all([stop(false), stop(true)])
+    expect(free).toMatchObject({ code: 0, said: '' })
+    expect(free.ms).toBeLessThan(1_000)
+    expect(held.code).toBe(0)
+    expect(held.said).toContain('still open: PipeWrap')
+  }, 15_000)
 
   it('drains on the first signal and forces on the second signal', async () => {
     const disposal = deferred()

@@ -364,7 +364,7 @@ export function apply(ctx: Context, config: Config): void {
     config.browserIdleMs,
     { networkIdleMs: config.networkIdleMs, settleMs: config.settleMs },
   )
-  ctx.effect(() => () => { void browser.dispose() }, 'artifact-previews: browser')
+  ctx.effect(() => () => browser.dispose(), 'artifact-previews: browser')
   const picture = { width: config.width, height: config.height, quality: config.quality }
   const logger = ctx.logger(name)
   // Everything a picture depends on besides its file: a change here gives every picture a new address.

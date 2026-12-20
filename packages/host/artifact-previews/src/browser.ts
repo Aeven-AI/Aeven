@@ -5,7 +5,7 @@
  */
 import { existsSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
-import type { Browser } from 'puppeteer-core'
+import type { Browser, Page } from 'puppeteer-core'
 import type { PhonePicture } from '@aeven/host-app-preview'
 import { serveFolder, type FolderServer } from './folder-server.ts'
 
@@ -71,18 +71,22 @@ export class PreviewBrowser {
   private idle: ReturnType<typeof setTimeout> | undefined
   private open = 0
   private disposed = false
+  /** Aborted by {@link dispose}, which ends the browser at once, also one that is still starting or no longer answers. */
+  private readonly stopped = new AbortController()
   /** Each page folder's server, kept running while the browser is, so a later picture from that folder starts at once. */
   private readonly servers = new Map<string, Promise<FolderServer>>()
 
   /** The running server of a folder, started on first use; a failed start is tried again on the next. */
-  private serverOf(folder: string): Promise<FolderServer> {
+  private async serverOf(folder: string): Promise<FolderServer> {
+    // A screenshot may go on for a moment after the stop closed the servers.
+    this.stopped.signal.throwIfAborted()
     let server = this.servers.get(folder)
     if (server === undefined) {
       server = serveFolder(folder)
       this.servers.set(folder, server)
       server.catch(() => { this.servers.delete(folder) })
     }
-    return server
+    return await server
   }
 
   /**
@@ -106,7 +110,7 @@ export class PreviewBrowser {
    * @param phone - for a phone app, the phone it runs in: the app is drawn at its screen's size, and the picture shows
    * the phone with the app on its screen.
    * @returns the WebP picture and whether the page showed anything inside it.
-   * @throws Error when the page's own address answers an HTTP error.
+   * @throws Error when the page's own address answers an HTTP error, or the Host stops meanwhile.
    */
   async screenshot(
     page: ScreenshotSource,
@@ -118,71 +122,8 @@ export class PreviewBrowser {
     this.open += 1
     if (this.idle !== undefined) clearTimeout(this.idle)
     try {
-      const browser = await this.launch()
-      const tab = await browser.newPage()
-      const close = (): void => { void tab.close().catch(() => {}) }
-      signal.addEventListener('abort', close, { once: true })
-      try {
-        // The page is shot where it opened: a refresh or script that sends it on, as a redirect stub in front of a
-        // served app does, is refused, so the card shows the page itself rather than wherever it would go.
-        // A set document has no navigation of its own, so any navigation it starts is sending it on.
-        let opened = page.kind !== 'file' && page.kind !== 'url'
-        await tab.setRequestInterception(true)
-        tab.on('request', (request) => {
-          if (!request.isNavigationRequest() || request.frame() !== tab.mainFrame()) {
-            void request.continue().catch(() => {})
-            return
-          }
-          if (opened) void request.abort('aborted').catch(() => {})
-          else {
-            opened = true
-            void request.continue().catch(() => {})
-          }
-        })
-        // A page whose own address answers an error has no picture.
-        let failed: number | undefined
-        tab.on('response', (response) => {
-          const navigation = response.request().isNavigationRequest() && response.frame() === tab.mainFrame()
-          if (navigation && response.status() >= 400) failed = response.status()
-        })
-        await tab.setViewport(phone === undefined
-          ? { width: picture.width * 2, height: picture.height * 2, deviceScaleFactor: 0.5 }
-          : { ...phone.screen, deviceScaleFactor: 2 })
-        tab.setDefaultTimeout(timeoutMs)
-        if (page.kind === 'file') {
-          // Served over loopback rather than opened as a file, so the page's JavaScript modules run. An `index.html` is
-          // opened at its folder's address, the one an app's own router knows as its home page.
-          const folder = await this.serverOf(dirname(page.path))
-          const name = basename(page.path)
-          await tab.goto(`${folder.origin}/${name === 'index.html' ? '' : encodeURIComponent(name)}`, { waitUntil: 'load', timeout: timeoutMs })
-        } else if (page.kind === 'url') {
-          await tab.goto(page.url, { waitUntil: 'load', timeout: timeoutMs })
-        } else {
-          await tab.setContent(page.html, { waitUntil: 'load', timeout: timeoutMs })
-        }
-        if (phone !== undefined) await tab.addStyleTag({ content: phone.style })
-        const still = page.kind === 'html' && page.still === true
-        // A page that keeps fetching, such as one polling or streaming, is shot once the wait runs out instead.
-        if (!still) await tab.waitForNetworkIdle({ idleTime: 300, timeout: this.waits.networkIdleMs }).catch(() => {})
-        await tab.evaluate(async (settleMs: number) => {
-          await document.fonts.ready
-          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-          await new Promise(resolve => setTimeout(resolve, settleMs))
-        }, still ? 0 : this.waits.settleMs)
-        if (failed !== undefined) throw new Error(`artifact-previews: page answered HTTP ${String(failed)}`)
-        const shows = await tab.evaluate(SHOWS_ANYTHING) === true
-        const image = new Uint8Array(await tab.screenshot({ type: 'webp', quality: picture.quality, optimizeForSpeed: true }))
-        if (phone === undefined) return { image, shows }
-        // A shot's page is twice its picture's size, and the phone's picture is twice the card's.
-        const window = { width: picture.width * 2, height: picture.height * 2 }
-        const html = phone.page(`data:image/webp;base64,${Buffer.from(image).toString('base64')}`, { width: window.width * 2, height: window.height * 2 })
-        const framed = await this.screenshot({ kind: 'html', html, still: true }, { ...window, quality: picture.quality }, timeoutMs, signal)
-        // Whether the app drew anything is read off its screen, since the phone around it always shows.
-        return { image, shows, framed: framed.image }
-      } finally {
-        signal.removeEventListener('abort', close)
-        close()
-      }
+      const { untilEnded } = await import('@aeven/motion-hyperframes/browser')
+      return await untilEnded(this.draw(page, picture, timeoutMs, signal, phone), this.stopped.signal)
     } finally {
       this.open -= 1
       // A screenshot that ends while the Host stops leaves no timer behind, which would keep its process running.
@@ -190,9 +131,85 @@ export class PreviewBrowser {
     }
   }
 
-  /** Close the browser and the folder servers for good; a screenshot asked for afterwards fails. */
+  private async draw(
+    page: ScreenshotSource,
+    picture: { readonly width: number; readonly height: number; readonly quality: number },
+    timeoutMs: number,
+    signal: AbortSignal,
+    phone?: PhonePicture,
+  ): Promise<Screenshot> {
+    const browser = await this.launch()
+    const { openTab } = await import('@aeven/motion-hyperframes/browser')
+    const tab = await openTab<Page>(browser, this.stopped.signal)
+    const close = (): void => { void tab.close().catch(() => {}) }
+    signal.addEventListener('abort', close, { once: true })
+    try {
+      // The page is shot where it opened: a refresh or script that sends it on, as a redirect stub in front of a
+      // served app does, is refused, so the card shows the page itself rather than wherever it would go.
+      // A set document has no navigation of its own, so any navigation it starts is sending it on.
+      let opened = page.kind !== 'file' && page.kind !== 'url'
+      await tab.setRequestInterception(true)
+      tab.on('request', (request) => {
+        if (!request.isNavigationRequest() || request.frame() !== tab.mainFrame()) {
+          void request.continue().catch(() => {})
+          return
+        }
+        if (opened) void request.abort('aborted').catch(() => {})
+        else {
+          opened = true
+          void request.continue().catch(() => {})
+        }
+      })
+      // A page whose own address answers an error has no picture.
+      let failed: number | undefined
+      tab.on('response', (response) => {
+        const navigation = response.request().isNavigationRequest() && response.frame() === tab.mainFrame()
+        if (navigation && response.status() >= 400) failed = response.status()
+      })
+      await tab.setViewport(phone === undefined
+        ? { width: picture.width * 2, height: picture.height * 2, deviceScaleFactor: 0.5 }
+        : { ...phone.screen, deviceScaleFactor: 2 })
+      tab.setDefaultTimeout(timeoutMs)
+      if (page.kind === 'file') {
+        // Served over loopback rather than opened as a file, so the page's JavaScript modules run. An `index.html` is
+        // opened at its folder's address, the one an app's own router knows as its home page.
+        const folder = await this.serverOf(dirname(page.path))
+        const name = basename(page.path)
+        await tab.goto(`${folder.origin}/${name === 'index.html' ? '' : encodeURIComponent(name)}`, { waitUntil: 'load', timeout: timeoutMs })
+      } else if (page.kind === 'url') {
+        await tab.goto(page.url, { waitUntil: 'load', timeout: timeoutMs })
+      } else {
+        await tab.setContent(page.html, { waitUntil: 'load', timeout: timeoutMs })
+      }
+      if (phone !== undefined) await tab.addStyleTag({ content: phone.style })
+      const still = page.kind === 'html' && page.still === true
+      // A page that keeps fetching, such as one polling or streaming, is shot once the wait runs out instead.
+      if (!still) await tab.waitForNetworkIdle({ idleTime: 300, timeout: this.waits.networkIdleMs }).catch(() => {})
+      await tab.evaluate(async (settleMs: number) => {
+        await document.fonts.ready
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        await new Promise(resolve => setTimeout(resolve, settleMs))
+      }, still ? 0 : this.waits.settleMs)
+      if (failed !== undefined) throw new Error(`artifact-previews: page answered HTTP ${String(failed)}`)
+      const shows = await tab.evaluate(SHOWS_ANYTHING) === true
+      const image = new Uint8Array(await tab.screenshot({ type: 'webp', quality: picture.quality, optimizeForSpeed: true }))
+      if (phone === undefined) return { image, shows }
+      // A shot's page is twice its picture's size, and the phone's picture is twice the card's.
+      const window = { width: picture.width * 2, height: picture.height * 2 }
+      const html = phone.page(`data:image/webp;base64,${Buffer.from(image).toString('base64')}`, { width: window.width * 2, height: window.height * 2 })
+      const framed = await this.screenshot({ kind: 'html', html, still: true }, { ...window, quality: picture.quality }, timeoutMs, signal)
+      // Whether the app drew anything is read off its screen, since the phone around it always shows.
+      return { image, shows, framed: framed.image }
+    } finally {
+      signal.removeEventListener('abort', close)
+      close()
+    }
+  }
+
+  /** End the browser and close the folder servers for good; a screenshot under way or asked for afterwards fails. */
   async dispose(): Promise<void> {
     this.disposed = true
+    this.stopped.abort(new Error('artifact-previews: the Host is stopping'))
     await this.close()
   }
 
@@ -216,7 +233,19 @@ export class PreviewBrowser {
         const executablePath = await this.executable()
         // WebGL draws on the machine's GPU where it has one, several times faster for a 3D page, and in software
         // where it has none, such as a server.
-        return await launch({ executablePath, headless: true, args: ['--hide-scrollbars', '--mute-audio', '--enable-unsafe-swiftshader'] })
+        const { untilEnded } = await import('@aeven/motion-hyperframes/browser')
+        const browser = await untilEnded(launch({
+          executablePath, headless: true, args: ['--hide-scrollbars', '--mute-audio', '--enable-unsafe-swiftshader'],
+          // The Host ends on these signals by disposing its plugins, which closes the browser. Puppeteer's own handlers
+          // would kill the browser at once, and end the Host itself on SIGINT.
+          handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+          signal: this.stopped.signal,
+        }), this.stopped.signal)
+        // Chrome starts Google's updater after a while. It outlives Chrome with Chrome's output pipes, and an open pipe
+        // keeps the Host's process running, so the Host lets go of them once Chrome has ended.
+        const chrome = browser.process()
+        chrome?.once('exit', () => { for (const pipe of chrome.stdio) pipe?.destroy() })
+        return browser
       } catch (error) {
         throw new BrowserUnavailableError(error instanceof Error ? error.message : String(error), { cause: error })
       }
@@ -233,9 +262,9 @@ export class PreviewBrowser {
     }
     const { headlessShellBuildId, resolveBrowser } = await import('@aeven/motion-hyperframes/browser')
     if (this.source.browserCacheDir === undefined) {
-      return await resolveBrowser({ cacheDir: '', headlessShellBuildId: '', allowDownload: false }, AbortSignal.timeout(1000))
+      return await resolveBrowser({ cacheDir: '', headlessShellBuildId: '', allowDownload: false }, AbortSignal.any([this.stopped.signal, AbortSignal.timeout(1000)]))
     }
     const request = { cacheDir: this.source.browserCacheDir, headlessShellBuildId: await headlessShellBuildId() }
-    return await resolveBrowser(request, new AbortController().signal)
+    return await resolveBrowser(request, this.stopped.signal)
   }
 }

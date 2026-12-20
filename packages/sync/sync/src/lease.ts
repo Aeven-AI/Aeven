@@ -39,6 +39,8 @@ export class LeaseHolder {
   private heldSinceRefusal = false
   /** Set once another holder of this device replaced this one; it renews and reports nothing more. */
   private retired = false
+  /** Set by {@link dispose} and {@link retire}: a late {@link start}, as of a turn that begins while its Host stops, does nothing. */
+  private ended = false
 
   /**
    * @param sync - the account sync service.
@@ -78,9 +80,9 @@ export class LeaseHolder {
     return this.lostToOther
   }
 
-  /** Take the lease when free and keep renewing it until {@link dispose}. */
+  /** Take the lease when free and keep renewing it until {@link pause}; after {@link dispose} or {@link retire} this does nothing. */
   start(): void {
-    if (this.timer !== undefined) return
+    if (this.ended || this.timer !== undefined) return
     this.timer = setInterval(() => { void this.renew() }, this.timing.renewMs)
     void this.renew()
   }
@@ -135,6 +137,7 @@ export class LeaseHolder {
    */
   async retire(): Promise<void> {
     this.retired = true
+    this.ended = true
     if (this.timer !== undefined) clearInterval(this.timer)
     this.timer = undefined
     await this.renewing
@@ -143,10 +146,11 @@ export class LeaseHolder {
   }
 
   /**
-   * Stop renewing and give the lease up so another device can take it.
+   * End the holder: stop renewing for good and give the lease up so another device can take it.
    * @returns when the release attempt ends.
    */
   async dispose(): Promise<void> {
+    this.ended = true
     await this.pause()
     this.lostToOther = false
   }

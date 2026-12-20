@@ -344,16 +344,18 @@ export class WorkspaceRepositories {
   /**
    * Checkpoint a session's repository shortly after the reader changed a file of it in this app.
    * @param sessionId - the session whose file changed.
+   * @returns when the account's other devices can read that the session changes files here.
    */
-  edited(sessionId: SessionId): void {
+  async edited(sessionId: SessionId): Promise<void> {
     const repository = this.sessionRepository(sessionId)
     if (repository?.owner === undefined || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
     // A running turn's end checkpoints the change with the turn's.
     if (this.runsTurn(repository.path)) return
     const place = this.placeOf(repository.workspace, repository.owner)
     if (place === undefined) return
-    void this.openTurn(place.scope, place.key, sessionId).catch((error: unknown) => { this.warn(String(error)) })
+    const stated = this.openTurn(place.scope, place.key, sessionId).catch((error: unknown) => { this.warn(String(error)) })
     this.checkpointSoon(sessionId, { ...repository, owner: repository.owner })
+    await stated
   }
 
   private checkpointSoon(sessionId: SessionId, repository: { path: string; owner: string; workspace: Workspace }): void {

@@ -96,7 +96,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 ### 浏览器
 
-`PreviewBrowser` 在第一次截图时启动一个 `puppeteer-core` 浏览器，预览持续到来时复用它，最后一次预览后 `browserIdleMs` 关闭它，插件被 dispose 时也关闭它。没有 `browserPath` 时，它向 `@aeven/motion-hyperframes/browser` 请求已安装的浏览器，设置了 `browserCacheDir` 时则请求下载的无头 shell。标签页以两倍卡片尺寸、0.5 的设备缩放因子布局，等待 `load`、网络安静、字体、两个动画帧与 `settleMs`，然后截图。除打开页面的那次导航外，主框架的每次导航都会被中止，因此重定向桩页面截到的是它自身。
+`PreviewBrowser` 在第一次截图时启动一个 `puppeteer-core` 浏览器，预览持续到来时复用它，最后一次预览后 `browserIdleMs` 关闭它，插件被 dispose 时结束它，即使它仍在启动或正在打开标签页：此时所有截图都会失败，没有截图会继续等待 Puppeteer 不再给出的回应。Puppeteer 自带的信号处理器已关闭，因此收到停止信号后由 dispose 负责关闭浏览器；浏览器结束后会释放它的输出管道，因为 Chrome 启动的 Google 更新程序可能在它之后继续运行并占用这些管道。没有 `browserPath` 时，它向 `@aeven/motion-hyperframes/browser` 请求已安装的浏览器，设置了 `browserCacheDir` 时则请求下载的无头 shell。标签页以两倍卡片尺寸、0.5 的设备缩放因子布局，等待 `load`、网络安静、字体、两个动画帧与 `settleMs`，然后截图。除打开页面的那次导航外，主框架的每次导航都会被中止，因此重定向桩页面截到的是它自身。
 
 ### 页面
 

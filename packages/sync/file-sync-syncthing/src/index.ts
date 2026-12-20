@@ -136,6 +136,13 @@ interface WrittenFolder extends FolderWatch {
   [field: string]: unknown
 }
 
+/** A device as the provider writes it to `/rest/config/devices`. */
+interface WrittenDevice {
+  deviceID: string
+  paused: boolean
+  [field: string]: unknown
+}
+
 /** How a folder notices changes of its files, in Syncthing's own configuration fields. */
 interface FolderWatch {
   fsWatcherEnabled: boolean
@@ -285,6 +292,12 @@ export default class SyncthingFileSync extends FileSync {
   private readonly onTheWay = new Map<string, Asked>()
   /** The connected devices as last read. */
   private connections: Asked & { devices: Set<string> } | undefined
+  /** Accounts whose sync connection was down when last announced; their devices are dialed once it is back. */
+  private readonly offline = new Set<string>()
+  /** Accounts that came back online, whose unconnected devices the next {@link redial} dials. */
+  private readonly returned = new Set<string>()
+  /** Whether {@link redial} turned address lookups off and has not turned them on again. */
+  private lookupsOff = false
   /** Each shared folder's directory in the form {@link folderAt} compares. */
   private readonly roots = new WeakMap<FileSyncFolder, string>()
   /** Each account's peers, as {@link setPeers} last listed them. */
@@ -340,7 +353,49 @@ export default class SyncthingFileSync extends FileSync {
         this.ignoreSettings = undefined
       }, 'file-sync-syncthing: ignore settings')
     })
+    this.ctx.on('sync/status', (owner) => { this.followNetwork(owner) })
     this.demand()
+  }
+
+  /** Dial an account's devices again once its sync connection, and so this device's network, is back. */
+  private followNetwork(owner: string): void {
+    if (this.ctx.get('sync')?.status(owner).state !== 'online') {
+      this.offline.add(owner)
+      return
+    }
+    if (!this.offline.delete(owner)) return
+    this.returned.add(owner)
+    this.write(running => this.redial(running)).catch((error: unknown) => {
+      this.ctx.logger('file-sync').warn(`file-sync: dialing the devices of an account that is back online failed: ${String(error)}`)
+    })
+  }
+
+  /**
+   * Have Syncthing dial the unconnected devices of the accounts that came back online now. By itself it asks for an
+   * address again a minute after a lookup failed, and dials a known address again at its next interval. Lookups turned
+   * off and on forget the failed ones, and a device that was paused is dialed as soon as it is not.
+   */
+  private async redial(running: Running): Promise<void> {
+    const owners = [...this.returned]
+    this.returned.clear()
+    if (owners.length === 0) return
+    const connected = await running.rest.connectedDevices()
+    const wanted = new Set<string | undefined>(owners.flatMap(owner => [...this.peers.get(owner) ?? [], this.clouds.get(owner)?.peer]))
+    const devices = [...this.deviceConfigs(running).values()].filter(({ deviceID }) => wanted.has(deviceID) && !connected.has(deviceID))
+    if (devices.length === 0) return
+    if (this.config.discoveryServers.length > 0) {
+      this.lookupsOff = true
+      await running.rest.request('PATCH', '/rest/config/options', { globalAnnounceEnabled: false })
+    }
+    await writeConfig(running, 'devices', devices.map(device => ({ ...device, paused: true })), device => device.deviceID)
+    await this.turnLookupsOn(running)
+    await writeConfig(running, 'devices', devices, device => device.deviceID)
+  }
+
+  private async turnLookupsOn(running: Running): Promise<void> {
+    if (!this.lookupsOff) return
+    await running.rest.request('PATCH', '/rest/config/options', { globalAnnounceEnabled: true })
+    this.lookupsOff = false
   }
 
   /** @inheritdoc */
@@ -555,11 +610,24 @@ export default class SyncthingFileSync extends FileSync {
     }
     // What was missing is asked for first, and every file again before the mark counts as held.
     const order = before?.order ?? Object.keys(files)
+    let heard: Promise<boolean> | undefined
     for (let start = 0; start < order.length; start += REQUESTS_AT_ONCE) {
       const batch = order.slice(start, start + REQUESTS_AT_ONCE)
       const held = await eachOf(batch, async (path) => {
-        const here = versionOf((await running.rest.file(id, path))?.local?.version)
-        return Object.entries(files[path] ?? {}).every(([device, count]) => (here[device] ?? 0) >= count)
+        const entry = await running.rest.file(id, path)
+        const here = versionOf(entry?.local?.version)
+        const marked = files[path] ?? {}
+        if (includes(here, marked)) return true
+        // Syncthing records no deletion of a file this device never had, so the version the folder agreed on counts.
+        const agreed = versionOf(entry?.global?.version)
+        const gone = entry?.global?.deleted === true && (entry.local?.deleted === true || Object.keys(here).length === 0)
+        if (!gone && !sameVersion(here, agreed)) return false
+        if (includes(agreed, marked)) return true
+        // Two devices changed the file at once and Syncthing kept the other change, so the marked version never arrives.
+        // That is settled once this device has heard of the marked one.
+        if (includes(marked, agreed)) return false
+        heard ??= running.rest.folderStatus(id).then(status => (status.remoteSequence?.[mark.peer] ?? 0) >= mark.sequence)
+        return await heard
       })
       if (held.every(Boolean)) continue
       this.incomplete.set(mark, {
@@ -857,6 +925,7 @@ export default class SyncthingFileSync extends FileSync {
         if (!folder.paused) await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, { paused: true })
       }
     }
+    await this.turnLookupsOn(running)
     await this.applyDevices(running)
     const folders = [...this.folders.values()]
     const kept = new Set<FileSyncFolderId>()
@@ -902,27 +971,30 @@ export default class SyncthingFileSync extends FileSync {
     this.ended.delete(id)
   }
 
-  /** Make the configured devices exactly this device plus every account's listed peers. */
-  private async applyDevices(running: Running): Promise<void> {
-    const wanted = new Set(this.allPeers(running))
+  /** The configuration of every account's listed peers and file clouds, by device id. */
+  private deviceConfigs(running: Running): Map<string, WrittenDevice> {
     // The cloud only ever receives encrypted folders, so it is an untrusted device.
     const clouds = new Map([...this.clouds.values()].map(cloud => [cloud.peer, cloud.addresses]))
-    const devices = new Map([
-      ...[...wanted].map(peer => ({
+    return new Map([
+      ...this.allPeers(running).map(peer => ({
         deviceID: peer, name: `${LABEL_PREFIX}${peer.slice(0, 7)}`, addresses: ['dynamic'],
-        autoAcceptFolders: false, introducer: false, untrusted: false,
+        autoAcceptFolders: false, introducer: false, untrusted: false, paused: false,
       })),
       ...[...clouds].map(([peer, addresses]) => ({
-        deviceID: peer, name: `${LABEL_PREFIX}cloud`, addresses, autoAcceptFolders: false, introducer: false, untrusted: true,
+        deviceID: peer, name: `${LABEL_PREFIX}cloud`, addresses, autoAcceptFolders: false, introducer: false, untrusted: true, paused: false,
       })),
     ].map(device => [device.deviceID, device]))
+  }
+
+  /** Make the configured devices exactly this device plus every account's listed peers. */
+  private async applyDevices(running: Running): Promise<void> {
+    const devices = this.deviceConfigs(running)
     const changed = [...devices.values()].filter(device => this.writtenDevices.get(device.deviceID) !== JSON.stringify(device))
     if (changed.length === 0 && devices.size === this.writtenDevices.size) return
     // Syncthing takes a device it does not know out of the folders it is given, so they are written again after it.
     for (const id of this.written.keys()) this.outdated.add(id)
     for (const device of await running.rest.devices()) {
-      const id = brandString<FileSyncPeerId>(device.deviceID)
-      if (device.deviceID === running.peer || wanted.has(id) || clouds.has(id)) continue
+      if (device.deviceID === running.peer || devices.has(device.deviceID)) continue
       if (device.name.startsWith(LABEL_PREFIX)) await running.rest.request('DELETE', `/rest/config/devices/${encodeURIComponent(device.deviceID)}`)
     }
     await writeConfig(running, 'devices', changed, device => device.deviceID)
@@ -1289,6 +1361,16 @@ function versionOf(counters: readonly string[] | null | undefined): FileSyncVers
     const at = counter.lastIndexOf(':')
     return [counter.slice(0, at), Number(counter.slice(at + 1))]
   }))
+}
+
+/** Whether a version holds every change of another one. */
+function includes(version: FileSyncVersion, other: FileSyncVersion): boolean {
+  return Object.entries(other).every(([device, count]) => (version[device] ?? 0) >= count)
+}
+
+/** Whether two versions hold the same changes. */
+function sameVersion(left: FileSyncVersion, right: FileSyncVersion): boolean {
+  return includes(left, right) && includes(right, left)
 }
 
 /** Whether two optional peer restrictions name the same peers. */

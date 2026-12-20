@@ -19,6 +19,10 @@ function device(peer: string, folders: Record<string, string> = { [FOLDER]: '/ho
   contexts.push(ctx)
   const sync = new SyncthingFileSync(ctx, { restartMs: 60_000, ignores: [], markFiles: 2 } as unknown as Config)
   const index = new Map<string, string[]>()
+  /** The version the folder's devices agreed on, for files where it is not the Mac's. */
+  const agreed = new Map<string, string[]>()
+  /** Files another device deleted before this one had them, whose deletion Syncthing does not record here. */
+  const deleted = new Map<string, string[]>()
   const changed = new Set<string>()
   const requests: string[] = []
   /** Files whose entry was read, in order, and the most read at once. */
@@ -39,7 +43,8 @@ function device(peer: string, folders: Record<string, string> = { [FOLDER]: '/ho
       reading.most = Math.max(reading.most, reading.now)
       await Promise.resolve()
       reading.now -= 1
-      return index.has(path) ? { local: { version: index.get(path) }, global: { version: ['MAC:20'] } } : undefined
+      if (deleted.has(path)) return { local: { deleted: false, version: [] }, global: { deleted: true, version: deleted.get(path) } }
+      return index.has(path) ? { local: { version: index.get(path) }, global: { version: agreed.get(path) ?? ['MAC:20'] } } : undefined
     },
   }
   const running = { rest, peer, startedAt: Date.now() }
@@ -56,7 +61,7 @@ function device(peer: string, folders: Record<string, string> = { [FOLDER]: '/ho
   internals.ready = Promise.resolve(running)
   for (const [id, path] of Object.entries(folders)) internals.folders.set(id, { id: id as FileSyncFolderId, owner: `owner of ${id}`, path })
   return {
-    sync, index, changed, requests, status, read, reading, rest,
+    sync, index, agreed, deleted, changed, requests, status, read, reading, rest,
     /** Syncthing's events arrive from now on. */
     follow: () => { internals.followed = running },
     /** Syncthing reports that a device connected. */
@@ -82,6 +87,42 @@ describe('marks', () => {
     expect(await laptop.sync.holds(FOLDER, mark!)).toBe(true)
     laptop.index.set('chats/app.html', ['CLOUD:10', 'MAC:20', 'LAPTOP:30'])
     expect(await laptop.sync.holds(FOLDER, mark!)).toBe(true)
+  })
+
+  it('are held once another device\'s change at the same time won', async () => {
+    const laptop = device('LAPTOP')
+    const mark: FileSyncMark = { peer: 'MAC' as FileSyncPeerId, sequence: 9, files: { 'chats/one.json': { CLOUD: 10, MAC: 20 } } }
+    // Both devices changed or deleted the file; Syncthing kept the cloud's, which does not hold the Mac's change.
+    laptop.index.set('chats/one.json', ['CLOUD:30'])
+    laptop.agreed.set('chats/one.json', ['CLOUD:30'])
+    // Until the Mac's own change was heard of, it may still win.
+    laptop.status.remoteSequence = { MAC: 8 }
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
+    laptop.status.remoteSequence = { MAC: 9 }
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(true)
+  })
+
+  it('are held for a file that was deleted before it arrived here', async () => {
+    const laptop = device('LAPTOP')
+    const mark: FileSyncMark = { peer: 'MAC' as FileSyncPeerId, sequence: 9, files: { 'chats/perch/.perch.html.tmpdir': { MAC: 20 } } }
+    // The file itself was announced first, so this device may still be about to receive it.
+    laptop.agreed.set('chats/perch/.perch.html.tmpdir', ['MAC:19'])
+    laptop.index.set('chats/perch/.perch.html.tmpdir', [])
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
+    laptop.deleted.set('chats/perch/.perch.html.tmpdir', ['MAC:20'])
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(true)
+  })
+
+  it('are not held by an older file, or by one this device has yet to replace', async () => {
+    const laptop = device('LAPTOP')
+    laptop.status.remoteSequence = { MAC: 9 }
+    const mark: FileSyncMark = { peer: 'MAC' as FileSyncPeerId, sequence: 9, files: { 'chats/one.json': { CLOUD: 10, MAC: 20 } } }
+    laptop.index.set('chats/one.json', ['CLOUD:10'])
+    laptop.agreed.set('chats/one.json', ['CLOUD:10'])
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
+    laptop.index.set('chats/one.json', ['LAPTOP:30'])
+    laptop.agreed.set('chats/one.json', ['CLOUD:10', 'MAC:20'])
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
   })
 
   it('of more files than markFiles are held once the device\'s whole count arrived and is applied', async () => {

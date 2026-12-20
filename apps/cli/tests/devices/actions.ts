@@ -351,6 +351,20 @@ export async function shows(devices: readonly Device[], app: App, heading: strin
 }
 
 /**
+ * Every device holds an app's own file, which it needs to change the app while it is apart from the others. A device
+ * shows an app before that, from the copy kept of its page.
+ * @param devices - where.
+ * @param app - an app {@link make} made.
+ * @param heading - the heading the file has.
+ */
+export async function arrived(devices: readonly Device[], app: App, heading: string): Promise<void> {
+  await Promise.all(devices.map(device => until(`${device.name} holds ${app.path} with "${heading}"`, () => {
+    expect(/<h1>([^<]*)/u.exec(text(join(device.folder, 'chats', app.path)) ?? '')?.[1]).toBe(heading)
+    return true
+  })))
+}
+
+/**
  * The cards of a chat on the Created page.
  * @param device - where.
  * @param sessionId - the chat.

@@ -3,7 +3,7 @@
  * created it and imported elsewhere event for event; old sessions stay home; imported sessions are not
  * published again; gaps, offline reads, and persistence failures are reported rather than imported.
  */
-import { brotliCompressSync } from 'node:zlib'
+import { brotliCompressSync, brotliDecompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionEvent, SessionId } from '@aeven/session'
@@ -33,6 +33,19 @@ function mirror(device: MemorySyncDevice, persistence: MemoryPersistence, warn =
   const created = new SessionMirror(OWNER, device.asSync(), persistence as never, tuning, warn)
   mirrors.push(created)
   return { mirror: created, warn }
+}
+
+/** A device on which reading one conversation's stream takes until `release` is called. */
+function slowToOpen(network: MemorySyncNetwork, id: string): { device: ReturnType<MemorySyncDevice['asSync']>; release: () => void } {
+  const device = network.device().asSync()
+  const read = device.readStream.bind(device)
+  let release!: () => void
+  const released = new Promise<void>((resolve) => { release = resolve })
+  vi.spyOn(device, 'readStream').mockImplementation(async (...args) => {
+    if (args[1] === `sessions/${id}`) await released
+    return read(...args)
+  })
+  return { device, release }
 }
 
 const count = (persistence: MemoryPersistence, id: string): number => persistence.logs.get(id)?.events.length ?? 0
@@ -181,6 +194,148 @@ describe('session mirror', () => {
     await b.fetch('archived-history' as never)
     expect(count(homeB, 'archived-history')).toBe(4)
     expect(homeB.logs.get('archived-history')!.events).toEqual(homeA.logs.get('archived-history')!.events)
+  })
+
+  it('opens a conversation whose background import waits for another one being opened', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('opened-first', Date.now() - 90 * DAY, 2)
+    const a = mirror(network.device(), homeA).mirror
+    const { device, release } = slowToOpen(network, 'opened-first')
+    const homeB = new MemoryPersistence()
+    const b = new SessionMirror(OWNER, device, homeB as never, tuning, vi.fn())
+    mirrors.push(b)
+    await a.start()
+    await a.publish()
+    await b.start()
+    await vi.waitFor(() => { expect(b.catalog().map(entry => entry.header.id)).toContain('opened-first') })
+    const first = b.fetch('opened-first' as never)
+    try {
+      const read = vi.spyOn(homeB, 'snapshot')
+      homeA.start('opened-second', Date.now(), 3)
+      await a.publish()
+      // Its background import has begun, and waits for the conversation being opened.
+      await vi.waitFor(() => { expect(read.mock.calls.map(([id]) => id)).toContain('opened-second') })
+      await new Promise((resolve) => { setTimeout(resolve, 50) })
+      expect(count(homeB, 'opened-second')).toBe(0)
+      const opened = b.fetch('opened-second' as never).then(() => 'opened')
+      expect(await Promise.race([opened, new Promise((resolve) => { setTimeout(() => { resolve('waits') }, 2_000) })])).toBe('opened')
+      expect(count(homeB, 'opened-second')).toBe(3)
+    } finally {
+      release()
+    }
+    await first
+    expect(count(homeB, 'opened-first')).toBe(2)
+  })
+
+  it('takes and ends a turn while another conversation is being opened', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('opening', Date.now() - 90 * DAY, 2)
+    const a = mirror(network.device(), homeA).mirror
+    const { device, release } = slowToOpen(network, 'opening')
+    const homeB = new MemoryPersistence()
+    homeB.start('answering', Date.now(), 3)
+    const b = new SessionMirror(OWNER, device, homeB as never, tuning, vi.fn())
+    mirrors.push(b)
+    await a.start()
+    await a.publish()
+    await b.start()
+    await b.publish()
+    await vi.waitFor(() => { expect(b.catalog().map(entry => entry.header.id)).toContain('opening') })
+    const opening = b.fetch('opening' as never)
+    try {
+      const turn = async (): Promise<string> => {
+        expect(await b.claim('answering' as never)).toEqual({ claimed: true })
+        await b.holdRunner('answering' as never, true)
+        homeB.add('answering', 2)
+        await b.holdRunner('answering' as never, false)
+        return 'ended'
+      }
+      expect(await Promise.race([turn(), new Promise((resolve) => { setTimeout(() => { resolve('waits') }, 2_000) })])).toBe('ended')
+    } finally {
+      release()
+    }
+    await opening
+    expect(count(homeB, 'opening')).toBe(2)
+  })
+
+  it('continues its claim when a turn reads the history between two parts of a change being published', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('parts', Date.now(), 3)
+    const a = mirror(network.device(), homeA).mirror
+    await a.start()
+    await a.publish()
+    const device = network.device().asSync()
+    const homeB = new MemoryPersistence()
+    const released = vi.fn(() => Promise.resolve())
+    const b = new SessionMirror(OWNER, device, homeB as never, { ...tuning, publishMs: 60_000, scanMs: 60_000 }, vi.fn(),
+      undefined, undefined, undefined, undefined, released)
+    mirrors.push(b)
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'parts')).toBe(3) })
+    expect(await b.claim('parts' as never)).toEqual({ claimed: true })
+    await b.endChange('parts' as never)
+    // The turn's read of the history ends before the change is sent, and the change is sent before the turn goes on.
+    const read = device.readStream.bind(device)
+    let change: (() => Promise<void>) | undefined = async () => {
+      homeB.add('parts', 2)
+      await b.publish()
+    }
+    device.readStream = async (...args) => {
+      const answer = await read(...args)
+      const sending = change
+      change = undefined
+      await sending?.()
+      return answer
+    }
+    expect(await b.claim('parts' as never)).toEqual({ claimed: true })
+    expect(change).toBeUndefined()
+    await b.holdRunner('parts' as never, true)
+    homeB.add('parts', 2)
+    await b.holdRunner('parts' as never, false)
+    expect(released).not.toHaveBeenCalled()
+    await vi.waitFor(() => { expect(count(homeA, 'parts')).toBe(7) })
+    expect(homeA.logs.get('parts')!.events).toEqual(homeB.logs.get('parts')!.events)
+    const claims = network.streams.get('sessions/parts')!
+      .map(({ payload }) => (JSON.parse(brotliDecompressSync(payload).toString()) as { claim: string }).claim)
+    expect(new Set(claims).size).toBe(2)
+  })
+
+  it('asks a change again that its agent stored while another device took the conversation over', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('overtaken', Date.now(), 3)
+    const a = mirror(network.device(), homeA).mirror
+    await a.start()
+    await a.publish()
+    const homeB = new MemoryPersistence()
+    const selection = { provider: 'aeven', model: 'chosen' }
+    const asked: unknown[] = []
+    const b = new SessionMirror(OWNER, network.device().asSync(), homeB as never, { ...tuning, publishMs: 60_000, scanMs: 60_000 }, vi.fn(),
+      undefined, undefined, (_id, input) => {
+        asked.push(input)
+        return Promise.resolve()
+      }, undefined, () => {
+        // Stopping the agent stores what it had not stored yet.
+        homeB.add('overtaken', 1)
+        Object.assign(homeB.logs.get('overtaken')!.events.at(-1)!, { type: 'model/selection', data: selection })
+        return Promise.resolve()
+      })
+    mirrors.push(b)
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'overtaken')).toBe(3) })
+    expect(await b.claim('overtaken' as never)).toEqual({ claimed: true })
+    await b.endChange('overtaken' as never)
+    expect(await a.claim('overtaken' as never)).toEqual({ claimed: true })
+    homeA.add('overtaken', 2)
+    await a.publish()
+    await a.endChange('overtaken' as never)
+    await vi.waitFor(() => { expect(count(homeB, 'overtaken')).toBe(5) })
+    await vi.waitFor(() => {
+      expect(asked).toContainEqual(expect.objectContaining({ operation: 'select-model', request: expect.objectContaining(selection) as unknown }))
+    })
   })
 
   it('takes the next turn at once while the finished turn\'s account publication is still running', async () => {
@@ -354,6 +509,92 @@ describe('session mirror', () => {
     expect(network.leases.get('sessions/overlap')?.holder).toBe(device.id)
     await a.holdRunner('overlap' as never, true)
     expect(network.leases.get('sessions/overlap')?.holder).toBe(device.id)
+  })
+
+  it('gives a new conversation back after its first turn when a publication ran before its first message was stored', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('fresh', Date.now(), 1)
+    home.logs.get('fresh')!.events[0] = { type: 'sandbox/mode', seq: 0, time: 0, data: { mode: 'off' } } as never
+    const device = network.device()
+    const a = mirror(device, home).mirror
+    const b = mirror(network.device(), new MemoryPersistence()).mirror
+    await a.start()
+    await b.start()
+    expect(await a.claim('fresh' as never)).toEqual({ claimed: true })
+    await a.holdRunner('fresh' as never, true)
+    // The log holds initialization events only, which stay here; the turn that started keeps its lease.
+    await a.publish()
+    expect(network.leases.get('sessions/fresh')?.holder).toBe(device.id)
+    home.add('fresh', 2)
+    await a.holdRunner('fresh' as never, false)
+    expect(network.leases.get('sessions/fresh')).toBeUndefined()
+    await vi.waitFor(async () => { expect(await b.claim('fresh' as never)).toEqual({ claimed: true }) })
+  })
+
+  it('watches no turn of another device any more once it stops', async () => {
+    const network = new MemorySyncNetwork()
+    const homeB = new MemoryPersistence()
+    homeB.start('elsewhere', Date.now(), 2)
+    const a = mirror(network.device(), new MemoryPersistence()).mirror
+    const b = mirror(network.device(), homeB).mirror
+    await a.start()
+    await b.start()
+    expect(await b.claim('elsewhere' as never)).toEqual({ claimed: true })
+    await b.holdRunner('elsewhere' as never, true)
+    b.publishLive('elsewhere' as never, { step: 1 })
+    const { lapses } = a as unknown as { lapses: Map<string, unknown> }
+    await vi.waitFor(() => { expect(lapses.size).toBe(1) })
+    const stopped = a.dispose()
+    b.publishLive('elsewhere' as never, { step: 2 })
+    await stopped
+    expect(lapses.size).toBe(0)
+  })
+
+  describe('a turn that takes a conversation while a publication of it is under way', () => {
+    /** A device that starts with one conversation and stops at the publication's first read of its log. */
+    const publishing = async (change: (home: MemoryPersistence) => void) => {
+      const network = new MemorySyncNetwork()
+      const home = new MemoryPersistence()
+      home.start('underway', Date.now(), 1)
+      change(home)
+      let release!: () => void
+      const blocked = new Promise<void>((resolve) => { release = resolve })
+      const read = home.readFrom.bind(home)
+      const reads = vi.spyOn(home, 'readFrom').mockImplementationOnce(async (id, from) => {
+        const suffix = await read(id, from)
+        await blocked
+        return suffix
+      })
+      const device = network.device()
+      const a = mirror(device, home).mirror
+      await a.start()
+      await vi.waitFor(() => { expect(reads).toHaveBeenCalled() })
+      expect(await a.claim('underway' as never)).toEqual({ claimed: true })
+      await a.holdRunner('underway' as never, true)
+      release()
+      await a.publish()
+      return { network, home, device, a }
+    }
+
+    it('keeps the lease the turn renews when the publication finds nothing to send', async () => {
+      const { network, home, device, a } = await publishing((stored) => {
+        stored.logs.get('underway')!.events[0] = { type: 'sandbox/mode', seq: 0, time: 0, data: { mode: 'off' } } as never
+      })
+      expect(network.leases.get('sessions/underway')?.holder).toBe(device.id)
+      home.add('underway', 2)
+      await a.holdRunner('underway' as never, false)
+      expect(network.leases.get('sessions/underway')).toBeUndefined()
+    })
+
+    it('sends every event once', async () => {
+      const { network, home, a } = await publishing(() => {})
+      home.add('underway', 2)
+      await a.holdRunner('underway' as never, false)
+      const sent = network.streams.get('sessions/underway')!.flatMap(({ payload }) =>
+        (JSON.parse(brotliDecompressSync(payload).toString()) as { events: { seq: number }[] }).events.map(({ seq }) => seq))
+      expect(sent).toEqual([0, 1, 2])
+    })
   })
 
   it('asks a prompt again, marked as resent, when the turn that answered it never reached the account history', async () => {

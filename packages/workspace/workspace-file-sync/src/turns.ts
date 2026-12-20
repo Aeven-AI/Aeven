@@ -43,6 +43,8 @@ interface RunningTurn {
   earlier?: FileSyncMark['files']
   /** Set once the document states the turn, so an entry of another device found there later states a later change. */
   stated?: true
+  /** Settles once the document states the turn, while this device's own peer was still being read when it began. */
+  stating?: Promise<void>
 }
 
 /** Limits of {@link TurnFiles}. */
@@ -108,12 +110,14 @@ export class TurnFiles {
    * @param session - the conversation.
    * @param directory - the absolute directory it works in, read whole when the turn ends.
    * @param at - when the change began, in milliseconds since the epoch; defaults to now.
+   * @returns when it is stated; a device that knows its own peer states it before this returns.
    */
-  began(session: SessionId, directory: string, at = Date.now()): void {
+  async began(session: SessionId, directory: string, at = Date.now()): Promise<void> {
     const place = this.ctx.fileSync.folderAt(directory)
     if (place === undefined) return
     const turn = this.start(session, place.owner, place.id, at)
     turn?.paths.add(place.relative)
+    await turn?.stating
   }
 
   /**
@@ -211,7 +215,7 @@ export class TurnFiles {
     if (this.self !== undefined) {
       record(this.self)
     } else {
-      void this.ctx.fileSync.peerId().then((peer) => {
+      turn.stating = this.ctx.fileSync.peerId().then((peer) => {
         this.self = peer
         record(peer)
       })

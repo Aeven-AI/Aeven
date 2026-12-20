@@ -150,6 +150,9 @@ export interface ExecutorHost {
 const MAX_RESTARTS = 5
 const RESTART_WINDOW_MS = 60_000
 
+/** How long a closed helper may take to end on its own before it is killed. */
+const HELPER_STOP_MS = 1_000
+
 /** The Host's end of the executor helper. */
 export class Executor {
   private readonly pending = new Map<number, Partial<Launcher>>()
@@ -232,14 +235,25 @@ export class Executor {
     }
   }
 
-  /** Stop the helper and the launchers nobody took. */
+  /**
+   * Stop the helper and the launchers nobody took. The signal ends the helper, not the closed channel: while a message
+   * is arriving, such as a launcher the helper hands over, Node closes the channel only after the next one, which may
+   * never come. A helper left running reports no exit either, so every command still running would stay unsettled.
+   */
   close(): void {
     if (this.closed) return
     this.closed = true
+    const helper = this.helper
+    // The helper's exit settles the commands it started, so the Host stays up to see it.
+    helper.ref()
+    helper.kill('SIGTERM')
+    const forced = setTimeout(() => { helper.kill('SIGKILL') }, HELPER_STOP_MS)
+    helper.once('exit', () => { clearTimeout(forced) })
+    if (helper.exitCode !== null || helper.signalCode !== null) clearTimeout(forced)
     for (const launcher of this.ready.splice(0)) this.destroyLauncherStreams(launcher)
     for (const launcher of this.pending.values()) this.destroyLauncherStreams(launcher)
     this.pending.clear()
-    if (this.helper.connected) this.helper.disconnect()
+    if (helper.connected) helper.disconnect()
   }
 
   private receive(message: HelperMessage, handle: Socket | undefined): void {
@@ -322,7 +336,9 @@ export class Executor {
       const settle = (): void => {
         try {
           process.kill(-started.pid, 0)
-          setTimeout(settle, 100).unref()
+          const again = setTimeout(settle, 100)
+          // A closing Host waits for its commands to end; a serving one is kept alive by other work.
+          if (!this.closed) again.unref()
         } catch {
           // ESRCH: the command's process group is gone.
           started.abandon()

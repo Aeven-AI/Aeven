@@ -44,6 +44,9 @@ interface Link {
   readonly server: TcpServer
 }
 
+/** How long the relay takes to push a change to the other devices after it told the writer that it has it. */
+const PUSH_DELAY_MS = 50
+
 const encode = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString('base64url')
 
 /**
@@ -116,6 +119,8 @@ export class StandIns {
     }
     this.relay = await FakeRelay.start()
     this.relay.clock = () => Date.now()
+    // A change takes a moment to reach the other devices, as it does over a real network.
+    this.relay.pushDelayMs = PUSH_DELAY_MS
     for (const { access, refresh, userId } of this.people.values()) {
       this.relay.bearers.set(access, userId)
       this.relay.bearers.set(refresh, userId)

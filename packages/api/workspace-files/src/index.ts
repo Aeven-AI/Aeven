@@ -95,12 +95,14 @@ declare module '@deepseek-ai/cordis' {
     /**
      * The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed,
      * copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+     * The change answers its caller once every listener settled, so what a listener states about it, such as to the
+     * account's other devices, is stated by then; a listener starts longer work without returning its promise.
      * @param sessionId - the Session whose files changed.
      * @param path - the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the
      * workspace, else absolute; for a rename, the entry's new path.
-     * @mode emit
+     * @mode parallel
      */
-    'workspace-files/changed'(sessionId: SessionId, path: string): void
+    'workspace-files/changed'(sessionId: SessionId, path: string): Promise<void> | void
   }
 }
 
@@ -1605,7 +1607,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       const copy = this.childPath(entry.folder, name)
       try {
         await copyFile(entry.host, join(entry.parentHost, name), fsConstants.COPYFILE_EXCL)
-        this.ctx.emit('workspace-files/changed', sessionId, copy)
+        await this.ctx.parallel('workspace-files/changed', sessionId, copy)
         return { path: copy }
       } catch (error: unknown) {
         if (errnoOf(error) !== 'EEXIST') throw writeFailure(copy, error)
@@ -1663,7 +1665,7 @@ export class WorkspaceFiles extends TypertRemoteService {
         signal.throwIfAborted()
         throw new RemoteError('workspace-file/permission-denied', `"${path}" could not be moved to the trash: ${String(error)}`, { path })
       }
-      this.ctx.emit('workspace-files/changed', sessionId, entry.path)
+      await this.ctx.parallel('workspace-files/changed', sessionId, entry.path)
       return { trashed: true }
     }
     signal.throwIfAborted()
@@ -1791,7 +1793,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     } catch (error: unknown) {
       throw writeFailure(path, error)
     }
-    this.ctx.emit('workspace-files/changed', sessionId, path)
+    await this.ctx.parallel('workspace-files/changed', sessionId, path)
   }
 
   /**

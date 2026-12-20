@@ -71,6 +71,8 @@ function answer(holders: readonly StoredHolder[]): Record<string, unknown> {
 }
 
 export class FakeRelay {
+  /** How long a published frame takes to reach the other sockets once its publisher has the answer. */
+  pushDelayMs = 0
   /** Complete JSON request sizes observed after the transport accepted them. */
   readonly requests: Array<{ type: string; bytes: number }> = []
   /** Transport refusals, including oversized messages rejected before protocol handling. */
@@ -199,6 +201,15 @@ export class FakeRelay {
     if (peer.socket.readyState === peer.socket.OPEN) peer.socket.send(JSON.stringify(message))
   }
 
+  /** Push what a peer published to the account's other sockets, {@link pushDelayMs} after the publisher's answer. */
+  private deliver(peer: Peer): void {
+    const push = (): void => {
+      for (const other of peer.account.sockets) if (other !== peer && other.paging !== true) this.pump(other)
+    }
+    if (this.pushDelayMs === 0) push()
+    else setTimeout(push, this.pushDelayMs).unref()
+  }
+
   /** Send document frames after the peer's cursor, at most `limit`; returns whether more remain. */
   private pump(peer: Peer, limit = Infinity): boolean {
     if (peer.cursor === undefined) return false
@@ -293,7 +304,7 @@ export class FakeRelay {
           return account.seq
         })
         ok(Array.isArray(request.frames) ? { seqs } : { seq: seqs[0] })
-        for (const other of account.sockets) if (other !== peer && other.paging !== true) this.pump(other)
+        this.deliver(peer)
         return
       }
       case 'sync': {

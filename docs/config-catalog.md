@@ -2275,6 +2275,11 @@ export interface Config {
    * for, in milliseconds. A page published as files is then published from its copy; a project's publish fails.
    */
   readonly forwardAckMs: number
+  /**
+   * Longest a publish waits for what the account's other devices have already sent, such as that one of them just
+   * changed the page, before it goes on with what is here.
+   */
+  readonly receiveMs: number
   /** How long a Host waits for a publish another device started for it to end, in milliseconds. */
   readonly forwardTimeoutMs: number
   /** How often a Host waiting on another device's publish reads its answer, in milliseconds. */
