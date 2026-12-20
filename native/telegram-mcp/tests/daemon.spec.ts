@@ -40,6 +40,20 @@ afterEach(async () => {
 })
 
 describe('telegram daemon', () => {
+  it('stops while a request waits for an answer Telegram never gives', async () => {
+    const { daemon, login, token } = await serve()
+    const begun = Promise.withResolvers<undefined>()
+    login.begin = () => {
+      begun.resolve(undefined)
+      return new Promise(() => undefined)
+    }
+    const request = post(token, daemon, '/login/start', { phone: '31612345678' }).then(() => 'answered', () => 'ended')
+    await begun.promise
+
+    await daemon.close()
+    expect(await request).toBe('ended')
+  })
+
   it('refuses every route without the bearer token', async () => {
     const { daemon, token } = await serve()
     running.push(daemon)

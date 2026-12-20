@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/vcs/vcs-git/README.md
-README.md: 05d8b7778289ef34446b69fbc419dadaf2e5cb4f
-README.zh.md: 37aba02cdd8b2c4a95b6b161da516022c70c52aa
+README.md: 9591673d5587f97e325e5e06071b1a3589e216d2
+README.zh.md: 0f68b4ffecef08ececa044ffb2b83f05fdb35f9f

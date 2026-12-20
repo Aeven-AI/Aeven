@@ -118,7 +118,7 @@ class WorkerThreadWorkflowEngine extends WorkflowEngine {
     maxTotalAgents: z.natural().min(1).default(1000),
     maxItemsPerCall: z.natural().min(1).default(4096),
     syncTimeoutMs: z.natural().min(1).default(5000),
-    disposeGraceMs: z.natural().default(5000),
+    disposeGraceMs: z.natural().default(3_000),
   })
 
   private readonly config: ResolvedConfig

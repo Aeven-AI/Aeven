@@ -37,6 +37,9 @@ export interface DaemonHandle {
   close(): Promise<void>
 }
 
+/** How long a stopping daemon lets open requests finish; the connector allows the whole process a few seconds. */
+const DRAIN_TIMEOUT_MS = 1_000
+
 /** A request body above the cap; reported as 413 rather than as the daemon's generic failure. */
 class BodyTooLarge extends Error {}
 
@@ -199,7 +202,10 @@ export async function startDaemon(options: DaemonOptions): Promise<DaemonHandle>
           })
         }))
         sessions.clear()
-        await new Promise<void>((done) => { server.close(() => { done() }) })
+        const drained = new Promise<void>((done) => { server.close(() => { done() }) })
+        const limit = setTimeout(() => { server.closeAllConnections() }, DRAIN_TIMEOUT_MS)
+        await drained
+        clearTimeout(limit)
         await options.login.dispose?.()
       })()
       await closed

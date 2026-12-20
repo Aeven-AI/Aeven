@@ -33,7 +33,7 @@ Git 从 [`@aeven/git-executable`](../../util/git-executable/README.zh.md) 找到
 - id: vcs-git
   name: '@aeven/vcs-git'
   config:
-    graceMs: 5000
+    graceMs: 3000
     outputMaxBytes: 1000000
     diffMaxBytes: 200000
     logLimit: 20
@@ -45,7 +45,7 @@ Git 从 [`@aeven/git-executable`](../../util/git-executable/README.zh.md) 找到
 
 | 键 | 默认值 | 含义 |
 |---|---|---|
-| `graceMs` | `5000` | git 子进程在两次终止信号之间获得的宽限期 |
+| `graceMs` | `3000` | git 子进程在两次终止信号之间获得的宽限期 |
 | `outputMaxBytes` | `1000000` | 单条命令保留的最大 stdout 尾部；更长的流会被截断并报告为 truncated |
 | `diffMaxBytes` | `200000` | 返回的最大差异；更长的差异会被截断并标记为 `truncated` |
 | `logLimit` | `20` | 请求未给出时报告的提交数量 |

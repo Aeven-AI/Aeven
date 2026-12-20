@@ -33,7 +33,7 @@ Load the plugin beside the `avn-vcs` definition. It registers one provider with 
 - id: vcs-git
   name: '@aeven/vcs-git'
   config:
-    graceMs: 5000
+    graceMs: 3000
     outputMaxBytes: 1000000
     diffMaxBytes: 200000
     logLimit: 20
@@ -45,7 +45,7 @@ Load the plugin beside the `avn-vcs` definition. It registers one provider with 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `graceMs` | `5000` | Grace a git child gets between termination signals |
+| `graceMs` | `3000` | Grace a git child gets between termination signals |
 | `outputMaxBytes` | `1000000` | Largest stdout tail retained for one command; a longer stream is cut and reported as truncated |
 | `diffMaxBytes` | `200000` | Largest diff returned; a longer diff is cut and marked `truncated` |
 | `logLimit` | `20` | Commit count reported when a request omits one |

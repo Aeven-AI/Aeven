@@ -75,7 +75,7 @@ export interface Config {
 
 /** Validation and defaults for {@link Config}. */
 export const Config: z<Config> = z.object({
-  graceMs: z.number().min(100).max(60_000).default(5_000),
+  graceMs: z.number().min(100).max(60_000).default(3_000),
   outputMaxBytes: z.number().min(65_536).max(8_000_000).default(1_000_000),
   diffMaxBytes: z.number().min(1_024).max(4_000_000).default(200_000),
   logLimit: z.number().min(1).max(200).default(20),

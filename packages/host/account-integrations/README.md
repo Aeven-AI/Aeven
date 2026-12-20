@@ -154,14 +154,14 @@ Register the client id and the callback port in the profile that serves the conn
 | `maxWhatsAppAccounts` | 10 | WhatsApp numbers one account may link |
 | `maxTelegramAccounts` | 10 | Telegram accounts one account may sign in |
 | `whatsappBinaryPath` | platform package | WhatsApp daemon executable; a linked platform package whose binary was never built leaves WhatsApp unavailable |
-| `whatsappStartupTimeoutMs`, `whatsappStopGraceMs` | 15000, 5000 | Time to bind the loopback port, and to exit after stdin closes |
+| `whatsappStartupTimeoutMs`, `whatsappStopGraceMs` | 15000, 3000 | Time to bind the loopback port, and to exit after stdin closes |
 | `whatsappReadRoot` | none | Folder holding one working folder per account (`<root>/<owner>`); a linked WhatsApp number may send any file in its owner's folder there. The hosted bundle sets the jail's managed root, so a file a session made can be sent |
 | `whatsappPairingTrace` | false | Log every linking-handshake message into the Host log to diagnose a refused link; the trace names the account's number |
 | `whatsappPairingPollMs` | 1500 | Interval between QR-state reads |
 | `whatsappRestartDelayMs`, `whatsappMaxRestartDelayMs` | 1000, 60000 | Restart backoff bounds |
 | `whatsappMediaMaxBytes` | 33554432 | Largest message media file a WhatsApp card in the conversation reads; a larger one shows no preview |
 | `telegramEntryPath` | vendored package | Telegram daemon entry |
-| `telegramStartupTimeoutMs`, `telegramStopGraceMs` | 15000, 5000 | Time to bind the loopback port, and to exit after stdin closes |
+| `telegramStartupTimeoutMs`, `telegramStopGraceMs` | 15000, 3000 | Time to bind the loopback port, and to exit after stdin closes |
 | `telegramPairingPollMs` | 1500 | Interval between sign-in state reads |
 | `telegramRestartDelayMs`, `telegramMaxRestartDelayMs` | 1000, 60000 | Restart backoff bounds |
 | `maxDiscordGuilds` | 25 | Discord guilds one account may connect |

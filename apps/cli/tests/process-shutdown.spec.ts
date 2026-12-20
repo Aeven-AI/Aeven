@@ -1,8 +1,14 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import AccountIntegrations from '../../../packages/host/account-integrations/src/index.ts'
 import SyncthingFileSync from '../../../packages/sync/file-sync-syncthing/src/index.ts'
+import { Config as VcsGitConfig } from '../../../packages/vcs/vcs-git/src/index.ts'
+import WorkerThreadWorkflowEngine from '../../../packages/workflow/workflow-worker-thread/src/index.ts'
+import { Config as FileSyncConfig } from '../../../packages/workspace/workspace-file-sync/src/index.ts'
+import { Config as GitSyncConfig } from '../../../packages/workspace/workspace-git-sync/src/index.ts'
 import {
   createProcessShutdown,
   PROCESS_SHUTDOWN_TIMEOUT_MS,
@@ -25,9 +31,27 @@ afterEach(() => {
 })
 
 describe('process shutdown', () => {
-  it('leaves the other plugins time to stop after Syncthing is killed', () => {
-    const { stopGraceMs } = SyncthingFileSync.Config({ home: '/tmp/syncthing', binary: 'syncthing' } as never)
-    expect(stopGraceMs).toBeLessThanOrEqual(PROCESS_SHUTDOWN_TIMEOUT_MS - 2_000)
+  // A program that ignores its stop request is killed after its plugin's grace period. The kill, and what the plugin
+  // does after it, has to fall inside the limit of the whole Host.
+  const accounts = AccountIntegrations.Config({ reverseEngineering: {} } as never)
+  it.each([
+    ['Syncthing', SyncthingFileSync.Config({ home: '/tmp/syncthing', binary: 'syncthing' } as never).stopGraceMs],
+    ['the WhatsApp daemon', accounts.whatsappStopGraceMs],
+    ['the Telegram daemon', accounts.telegramStopGraceMs],
+    ['the reverse-engineering setup', accounts.reverseEngineering?.stopGraceMs],
+    ['git of workspace-git-sync', GitSyncConfig({} as never).stopGraceMs],
+    ['git of workspace-file-sync', FileSyncConfig({} as never).stopGraceMs],
+    ['git of vcs-git', VcsGitConfig({} as never).graceMs],
+    ['a workflow worker', WorkerThreadWorkflowEngine.Config({}).disposeGraceMs],
+  ])('kills %s early enough for the Host to stop within its limit', (_program, graceMs) => {
+    expect(graceMs).toBeLessThanOrEqual(PROCESS_SHUTDOWN_TIMEOUT_MS - 2_000)
+  })
+
+  it('keeps the grace periods the base bundle sets within the Host limit', () => {
+    const bundle = readFileSync(new URL('../../../packages/bundle/base/cordis.patch.yml', import.meta.url), 'utf8')
+    const graces = [...bundle.matchAll(/^\s*\w*[gG]raceMs: (\d+)$/gmu)].map(match => Number(match[1]))
+    expect(graces).not.toHaveLength(0)
+    expect(Math.max(...graces)).toBeLessThanOrEqual(PROCESS_SHUTDOWN_TIMEOUT_MS - 2_000)
   })
 
   it('completes naturally after disposal resolves and forces exit when it rejects', async () => {
