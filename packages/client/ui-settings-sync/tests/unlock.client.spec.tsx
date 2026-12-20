@@ -118,7 +118,7 @@ describe('the recovery key dialog', () => {
 describe('passkeys in Account → Security', () => {
   function section(view: SyncView) {
     const ops = operations(view)
-    const props = { ...ops, t } as unknown as AccountPrivacyProps
+    const props = { ...ops, t, shown: true } as unknown as AccountPrivacyProps
     render(<AccountPrivacy {...props} />)
     return ops
   }

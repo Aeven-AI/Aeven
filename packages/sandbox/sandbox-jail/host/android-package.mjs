@@ -15,6 +15,16 @@ const TABLE_PACKAGE = 0x0200
 const RESOURCE_MAP = 0x0180
 /** The longest package name a resource table holds, in characters, with its closing zero. */
 const PACKAGE_NAME_UNITS = 128
+const LINK_SCHEME = /^[a-z][a-z0-9+.-]*$/i
+
+/**
+ * The one link scheme an installed app opens on. The package holds a place for one, so of several the app gets the one
+ * Æven's sign-in page returns to, which starts with `aeven-`; without it a person who signed in would stay in the browser.
+ */
+export function linkScheme(schemes, name) {
+  const usable = [schemes].flat().filter(value => typeof value === 'string' && LINK_SCHEME.test(value))
+  return usable.find(value => value.startsWith('aeven-')) ?? usable[0] ?? name
+}
 
 /** Change the strings of a string pool chunk. Its styled strings come first and keep their places. */
 function changePool(chunk, change) {

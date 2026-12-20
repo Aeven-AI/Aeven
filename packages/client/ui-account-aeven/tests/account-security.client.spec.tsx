@@ -25,7 +25,7 @@ function show(mfa: AccountSectionProps['mfa']) {
     cloud: () => Promise.reject(new Error('unavailable')),
     cached: () => undefined,
     t: (key: keyof typeof en) => en[key],
-    renderSlot: () => null,
+    renderSlot: () => null, shown: true,
   } as unknown as AccountSectionProps} />)
 }
 

@@ -1,7 +1,7 @@
 /** Operations Settings → Sync and the sign-in popup share: reading the status and running a passkey step. */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SyncDeviceView, SyncPasskeyPurpose, SyncPasskeyStart, SyncRecoveryKey, SyncSignInUnlock, SyncView } from '@aeven/api-remotes/client'
-import { externalWindow } from '@aeven/client-ui-primitives'
+import { externalWindow, useChangesWhileShown } from '@aeven/client-ui-primitives'
 
 /** Registration-side operations over the sync Remote. */
 export interface SyncOperations {
@@ -49,13 +49,17 @@ export interface SyncOperations {
 export type SyncLoad = { readonly status: 'loading' } | { readonly status: 'error' } | { readonly status: 'ready'; readonly view: SyncView }
 
 /**
- * Keep the caller's sync status current.
+ * Keep the caller's sync status current. A view that does not show reads once when it shows again, except while a
+ * passkey step runs: its end brings the app forward (`useFocusAfterPasskey`) wherever the reader went meanwhile.
  * @param ops - the sync operations.
+ * @param shown - whether the reader sees the view.
  * @param minIntervalMs - shortest time between two reads a change report triggers; a report inside it is answered
  *   once at its end. Status reports arrive several times a second while data uploads.
  * @returns the status and a function that reads it again.
  */
-export function useSyncStatus(ops: SyncOperations, minIntervalMs = 0): { load: SyncLoad; refresh: () => Promise<void> } {
+export function useSyncStatus(
+  ops: SyncOperations, shown: boolean, minIntervalMs: number,
+): { load: SyncLoad; refresh: () => Promise<void> } {
   const [load, setLoad] = useState<SyncLoad>({ status: 'loading' })
   const generation = useRef(0)
   const lastRead = useRef(0)
@@ -70,25 +74,24 @@ export function useSyncStatus(ops: SyncOperations, minIntervalMs = 0): { load: S
       if (run === generation.current) setLoad({ status: 'error' })
     }
   }, [status])
-  useEffect(() => {
-    void refresh()
-    let trailing: ReturnType<typeof setTimeout> | undefined
-    const stop = onChange(() => {
-      const wait = lastRead.current + minIntervalMs - Date.now()
-      if (wait <= 0) {
-        void refresh()
-        return
-      }
-      trailing ??= setTimeout(() => {
-        trailing = undefined
-        void refresh()
-      }, wait)
-    })
-    return () => {
-      stop()
-      if (trailing !== undefined) clearTimeout(trailing)
+  useEffect(() => { void refresh() }, [refresh])
+  const trailing = useRef<ReturnType<typeof setTimeout>>()
+  useEffect(() => () => {
+    clearTimeout(trailing.current)
+    trailing.current = undefined
+  }, [refresh, minIntervalMs])
+  const stepRuns = load.status === 'ready' && load.view.passkey?.state === 'waiting'
+  useChangesWhileShown(shown || stepRuns, onChange, () => {
+    const wait = lastRead.current + minIntervalMs - Date.now()
+    if (wait <= 0) {
+      void refresh()
+      return
     }
-  }, [onChange, refresh, minIntervalMs])
+    trailing.current ??= setTimeout(() => {
+      trailing.current = undefined
+      void refresh()
+    }, wait)
+  })
   return { load, refresh }
 }
 

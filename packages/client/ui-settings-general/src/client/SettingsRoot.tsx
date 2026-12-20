@@ -279,6 +279,7 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
                       'settings.section',
                       {
                         close: onClose,
+                        shown: shown && id === active,
                         detail: id === active ? detail : undefined,
                         showDetail: (page?: string) => { onSelect(id, page) },
                       },

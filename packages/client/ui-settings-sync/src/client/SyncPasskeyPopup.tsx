@@ -77,7 +77,7 @@ function questionOf(view: SyncView, signedIn: boolean): SyncPasskeyQuestion | un
 export function SyncPasskeyPopup(props: SyncPasskeyPopupProps) {
   const { t } = props
   const ops: SyncPasskeyPopupInjected = props
-  const { load, refresh } = useSyncStatus(ops, STATUS_INTERVAL_MS)
+  const { load, refresh } = useSyncStatus(ops, true, STATUS_INTERVAL_MS)
   const [later, setLater] = useState<ReadonlySet<SyncPasskeyQuestion>>(new Set())
   // A step started from this popup stays in it until the step ends.
   const [started, setStarted] = useState<SyncPasskeyPurpose | undefined>(undefined)

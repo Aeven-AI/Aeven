@@ -59,7 +59,7 @@ export function SyncSection(props: SyncSectionProps) {
   const { t } = props
   const ops: SyncOperations = props
   const { devices: loadDevices, onDevicesChange } = ops
-  const { load, refresh } = useSyncStatus(ops, 500)
+  const { load, refresh } = useSyncStatus(ops, props.shown, 500)
   const [devices, setDevices] = useState<SyncDeviceView[]>([])
   const [devicesFailed, setDevicesFailed] = useState(false)
   const [deviceRetry, setDeviceRetry] = useState(0)

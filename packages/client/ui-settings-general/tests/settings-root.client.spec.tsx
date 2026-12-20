@@ -351,6 +351,22 @@ describe('SettingsPanel background sections', () => {
     expect(['general', 'models', 'agent-presets'].map(id => screen.getByTestId(`section-${id}`))).toEqual(sections)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }))
   })
+
+  it('tells a section it shows only while it is the open one in an open panel', () => {
+    vi.useFakeTimers()
+    const { close, renderSlot } = mount()
+    openPanel()
+    act(() => { vi.advanceTimersByTime(50) })
+    act(() => { vi.advanceTimersByTime(50) })
+    const shown = (): Record<string, boolean> => Object.fromEntries(renderSlot.mock.calls
+      .filter(([key]) => key === 'settings.section')
+      .map(([, owner, opts]) => [opts?.only ?? '', (owner as { shown: boolean }).shown] as const))
+    expect(shown()).toEqual({ 'general': true, 'models': false, 'agent-presets': false })
+    mountedHandle!.requestOpen('models')
+    expect(shown()).toEqual({ 'general': false, 'models': true, 'agent-presets': false })
+    act(() => { close() })
+    expect(shown()).toEqual({ 'general': false, 'models': false, 'agent-presets': false })
+  })
 })
 
 describe('SettingsPanel navigation', () => {

@@ -26,6 +26,7 @@ async function show(overrides: Partial<AccountSectionProps> = {}) {
     cached: () => undefined,
     t: (key: keyof typeof en) => en[key],
     renderSlot: () => null,
+    shown: true,
     ...overrides,
   }
   const rendered = render(<AccountSection {...props as unknown as AccountSectionProps} />)

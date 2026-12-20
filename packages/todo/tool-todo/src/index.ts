@@ -258,7 +258,8 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['jobs'], (scope: Context) => {
     scope.jobs.events.subscribe({ owners: 'scope' }, (event) => {
       if (event.type !== 'settled' || event.job.owner === undefined) return
-      const owner = scope.agents.get(event.job.owner)
+      // Optional read: this scope waits for jobs alone, and an owner whose registry left has no step to remind.
+      const owner = scope.get('agents')?.get(event.job.owner)
       if (owner !== undefined) settled.set(owner, event.job.label)
     })
   })

@@ -9,6 +9,7 @@ interface AndroidPackage {
     file: Buffer, text: (value: string) => string | undefined, number: (id: number, value: number) => number | undefined,
   ): Buffer
   changeTable(file: Buffer, text: (value: string) => string | undefined, name: string): Buffer
+  linkScheme(schemes: unknown, name: string): string
   readZip(zip: Buffer): Entry[]
   unpacked(entry: Entry): Buffer
   zipEntry(name: string, bytes: Buffer, pack?: boolean): Entry
@@ -84,6 +85,19 @@ describe('the texts and numbers of an Android app', () => {
     expect(stringsOf(made.subarray(12, at))).toEqual(['Bites'])
     expect(made.toString('utf16le', at + 12, at + 12 + 256).replace(/\0+$/, '')).toBe('com.me.bites')
     expect(() => tools.changeTable(table, () => undefined, 'a'.repeat(128))).toThrow('too long')
+  })
+})
+
+describe('the link an installed app opens on', () => {
+  it('is the one sign-in returns to, wherever the app lists it', () => {
+    expect(tools.linkScheme(['bites', 'aeven-k1'], 'com.me.bites')).toBe('aeven-k1')
+    expect(tools.linkScheme(['aeven-k1', 'bites'], 'com.me.bites')).toBe('aeven-k1')
+  })
+
+  it('is the app\'s own without sign-in, and its identifier without a usable one', () => {
+    expect(tools.linkScheme('bites', 'com.me.bites')).toBe('bites')
+    expect(tools.linkScheme(['no scheme', 'bites'], 'com.me.bites')).toBe('bites')
+    expect(tools.linkScheme(undefined, 'com.me.bites')).toBe('com.me.bites')
   })
 })
 
