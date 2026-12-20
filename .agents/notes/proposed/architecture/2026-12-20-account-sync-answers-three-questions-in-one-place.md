@@ -36,10 +36,11 @@ Each row was first reproduced by a spec that failed on the earlier code.
 | A settings section jumped back to an earlier change made apart, overruled the account's while its history arrived, was lost when changed before the document opened, or kept its value on other devices after a reset to the defaults | Each section carries its time and follows `writeField`, `keepLaterFields` and `WaitingKeys` |
 | A personalization field that waited for sync overruled a later change of another device | The waiting field counts from when it changed |
 | A Trash, archive, project, bot, board, rating or capability change made while the document could not open was lost | `WaitingKeys` publishes it when the document opens |
+| Of two moves of one project made apart, the one that arrived last stood | A folder descriptor carries the time of the move in the optional field `movedAt`, and the later move stands |
+| A file saved on one device counted as not written while a finished listing of another device arrived after it | A finished listing ends only the writes its device had seen |
+| A file renamed or deleted in a Git project, or an edit taken back there, returned from a device that still held the earlier state | A device keeps the states it published and compares both copies with the last one they shared |
 
-## Remaining steps
-
-- **Time of a move.** A folder descriptor carries the time a project was moved as an optional field, so the later of two moves made apart stands.
+## Guard against copies
 
 `folderSettled` and `missingFiles`, `devicePresent` and `deviceGone` replaced the copies of their rules. `verify-account-sync` reports a new copy: a read of `catchingUp`, a comparison of `needFiles` with `failedFiles`, or arithmetic on `seenAt` outside their owners. It does not judge a comparison of a sync state with `disabled` or `starting`, which Consumers of files and leases use to ask whether the device exchanges anything at all.
 

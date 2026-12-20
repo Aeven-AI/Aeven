@@ -205,6 +205,83 @@ describe('changes on two devices', () => {
   })
 })
 
+describe('what one device changed since both held the same', () => {
+  /** Both hold the desktop's draft and its edit, and the laptop has published them as its own state. */
+  async function together() {
+    const devices = await setup()
+    const { desktop, laptop } = devices
+    desktop.edit('first name.md', 'draft\n', 10)
+    desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
+    await desktop.leave()
+    await laptop.begin()
+    await laptop.leave()
+    return devices
+  }
+
+  it('is not undone by a copy of its own earlier state from the other device', async () => {
+    const { desktop, laptop } = await together()
+    // The laptop's copy counts as later work, though it holds what the desktop shared and nothing else.
+    laptop.edit('passing.txt', 'passing\n', 20)
+    await laptop.leave()
+    rmSync(join(laptop.path, 'passing.txt'))
+    await laptop.leave()
+
+    rmSync(join(desktop.path, 'first name.md'))
+    desktop.edit('second name.md', 'draft\n', 10)
+    await desktop.begin()
+    expect(desktop.has('first name.md')).toBe(false)
+    await desktop.leave()
+    await laptop.begin()
+    for (const copy of [desktop, laptop]) {
+      expect(copy.has('first name.md')).toBe(false)
+      expect(copy.read('second name.md')).toBe('draft\n')
+    }
+  })
+
+  it.each([['a file it renamed', 'second name.md'], ['a file it deleted', undefined]] as const)(
+    'stays beside new work of the other device: %s and an edit it took back', async (_what, renamed) => {
+      const { desktop, laptop } = await together()
+      laptop.edit('laptop.txt', 'laptop\n', 20)
+      laptop.edit('nav.txt', lines({ 3: 'laptop' }), 20)
+      await laptop.leave()
+
+      rmSync(join(desktop.path, 'first name.md'))
+      if (renamed !== undefined) desktop.edit(renamed, 'draft\n', 10)
+      await desktop.git('checkout', '--', 'app.txt')
+      await desktop.begin()
+      await desktop.leave()
+      await laptop.begin()
+      for (const copy of [desktop, laptop]) {
+        expect(copy.has('first name.md')).toBe(false)
+        expect(copy.has('second name.md')).toBe(renamed !== undefined)
+        expect(copy.read('app.txt')).toBe(lines())
+        expect(copy.read('laptop.txt')).toBe('laptop\n')
+        expect(copy.read('nav.txt')).toBe(lines({ 3: 'laptop' }))
+      }
+      expect(await desktop.stashes()).toBe(0)
+    },
+  )
+
+  it('comes in over the older state here, which new work here leaves as it was', async () => {
+    const { desktop, laptop } = await together()
+    rmSync(join(laptop.path, 'first name.md'))
+    laptop.edit('app.txt', lines({ 1: 'laptop' }), 20)
+    await laptop.leave()
+    desktop.edit('desktop.txt', 'desktop\n', 500)
+    await desktop.begin()
+    await desktop.leave()
+    await laptop.begin()
+    for (const copy of [desktop, laptop]) {
+      expect(copy.has('first name.md')).toBe(false)
+      expect(copy.read('app.txt')).toBe(lines({ 1: 'laptop' }))
+      expect(copy.read('desktop.txt')).toBe('desktop\n')
+    }
+    expect(await desktop.stashes()).toBe(0)
+    // What this device held before stays in its Git.
+    expect(await desktop.git('show', 'refs/aeven/replaced:app.txt')).toBe(lines({ 1: 'desktop' }))
+  })
+})
+
 describe('commits on two devices', () => {
   it('keep the later device\'s branch, and a ref to the earlier one\'s commits', async () => {
     const { desktop, laptop } = await setup()

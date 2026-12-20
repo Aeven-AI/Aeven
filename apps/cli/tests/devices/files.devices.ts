@@ -65,6 +65,11 @@ onDevices('files on every device', MY_DEVICES, {
       await shows(all, app, 'one')
       const document = await laptop.call<{ text: string; version: string }>('workspaceFiles/open', { ...app })
       await laptop.call('workspaceFiles/write', { ...app, text: document.text.replace('<h1>one', '<h1>two'), base: document.version })
+      // The laptop says at once that it holds a later file; whoever walks to the other computer comes after that left.
+      await until('the laptop has sent that it saved', async () => {
+        expect((await laptop.call<{ pending: number }>('sync/status')).pending).toBe(0)
+        return true
+      })
       await publish(mac, app)
       expect(await live(mac, app)).toBe('two')
       await shows(all, app, 'two')

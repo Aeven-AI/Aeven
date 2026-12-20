@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-20-account-sync-answers-three-questions-in-one-place.md
-2026-12-20-account-sync-answers-three-questions-in-one-place.md: 998abbbb351cdc1f3f0dc970659e7eaa738b70ab
-2026-12-20-account-sync-answers-three-questions-in-one-place.zh.md: d72aafbfeea58556757c49f543dc88f83cd9a1de
+2026-12-20-account-sync-answers-three-questions-in-one-place.md: b6942bdaf1cae0baacfc8c7da257fe02d008c1fc
+2026-12-20-account-sync-answers-three-questions-in-one-place.zh.md: eb35d4a8f74f837fe7f217b7ebbda8de845803fd
