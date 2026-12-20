@@ -136,7 +136,8 @@ function account() {
     const description = (): SyncedRepository | undefined =>
       copy(id, 'workspace-git/repository-holders').getMap<SyncedRepository>('repositories').get(WORKSPACE)
     const turns = (): string[] => [...copy(id, 'workspace-git/repository-holders').getMap('turns').keys()]
-    return { repositories, pass, description, turns, peerId: fileSync.peerId }
+    const checkpoints = (): string[] => [...copy(id, 'workspace-git/repository-holders').getMap('checkpoints').keys()]
+    return { repositories, pass, description, turns, checkpoints, peerId: fileSync.peerId }
   }
 
   return { root, remotes, device, warnings, offline, listed }
@@ -302,6 +303,37 @@ describe('a repository inside a workspace whose arrival was cut short', () => {
     await git(of.site, 'commit', '-am', 'changed')
     await arrive(of)
     expect(await branch(of.site)).toBe('main')
+  })
+
+  /** Leave what a clone killed while it checked files out leaves, with the given files. */
+  async function killedClone(of: Arrival, files: readonly string[]): Promise<void> {
+    await git(of.path, 'clone', '--no-checkout', '-c', 'aeven.arriving=..', of.entry.nested?.[0]?.remote ?? '', of.site)
+    for (const file of files) write(join(of.site, file), 'mine\n')
+  }
+
+  it('is cloned again after this device was killed while it cloned', async () => {
+    const of = await arriving('main')
+    await killedClone(of, [])
+    await arrive(of)
+    expect(readFileSync(join(of.site, 'index.html'), 'utf8')).toBe('<!doctype html>\n')
+    expect((await git(of.site, 'status', '--porcelain')).trim()).toBe('')
+  })
+
+  it('takes its published branch after this device was killed between its clone and that branch', async () => {
+    const of = await arriving('menu')
+    await push(of)
+    await git(of.path, 'clone', '-c', 'aeven.arriving=..', of.entry.nested?.[0]?.remote ?? '', of.site)
+    await arrive(of)
+    expect(await branch(of.site)).toBe('menu')
+  })
+
+  it('keeps the files that lie in a clone this device was killed in, and publishes none of it as deleted', async () => {
+    const of = await arriving('main')
+    await killedClone(of, ['notes.md'])
+    await arrive(of)
+    expect(readFileSync(join(of.site, 'notes.md'), 'utf8')).toBe('mine\n')
+    await of.cloud.pass()
+    expect(of.cloud.checkpoints().some(key => key.includes('site'))).toBe(false)
   })
 
   it('gets the submodules that could not be cloned with it', async () => {

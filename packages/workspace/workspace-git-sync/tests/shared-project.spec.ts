@@ -30,11 +30,11 @@ afterEach(async () => {
 interface Workspace { id: string; kind: 'remote' | 'folder'; owner: string; title: string; isBuiltIn: boolean; path?: string }
 
 /** A managed Host where `alice` and `bob` each have a workspace, both linked to one project unless `personal`. */
-function host(setup: { runner?: Git; members?: string[]; personal?: boolean; ready?: boolean } = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'avn-git-project-')))
-  roots.push(root)
+function host(setup: { runner?: Git; members?: string[]; personal?: boolean; ready?: boolean; on?: string } = {}) {
+  const root = setup.on ?? realpathSync(mkdtempSync(join(tmpdir(), 'avn-git-project-')))
+  if (setup.on === undefined) roots.push(root)
   const managedRoot = join(root, 'managed')
-  mkdirSync(managedRoot)
+  mkdirSync(managedRoot, { recursive: true })
   const members = new Set(setup.members ?? ['alice', 'bob'])
   const workspaces: Workspace[] = ['alice', 'bob'].map(owner => ({ id: `w-${owner}`, kind: 'remote', owner, title: 'Site', isBuiltIn: false }))
   const docs = new Map<string, Y.Doc>()
@@ -77,8 +77,10 @@ function host(setup: { runner?: Git; members?: string[]; personal?: boolean; rea
     envFiles: { patterns: ['.env'], exclude: [], maxBytes: 1024, maxFiles: 5, maxTotalBytes: 1024 },
   } as unknown as WorkspaceRepositoriesOptions
   const repositories = new WorkspaceRepositories(ctx, setup.runner ?? realGit(), {} as CheckoutDiscovery, options)
+  // A Host that stopped ends nothing it began.
+  const stopped = (): void => { fleet.splice(fleet.indexOf(repositories), 1) }
   fleet.push(repositories)
-  return { root, repositories, workspaces, doc, warnings, sync, members, copy: join(managedRoot, '.projects', PROJECT) }
+  return { stopped, root, repositories, workspaces, doc, warnings, sync, members, copy: join(managedRoot, '.projects', PROJECT) }
 }
 
 /** A bare repository with one commit that `https://` remotes reach, and its description. */
@@ -87,6 +89,7 @@ async function described(root: string): Promise<SyncedRepository> {
   await git(root, 'init', '--bare', bare)
   const seed = join(root, 'seed')
   write(join(seed, 'index.html'), 'site\n')
+  write(join(seed, 'src', 'app.js'), 'app\n')
   await git(root, 'init', seed)
   await git(seed, 'add', '.')
   await git(seed, 'commit', '-m', 'site')
@@ -114,10 +117,84 @@ describe('a shared project on a managed Host', () => {
     const made = host({ runner })
     made.doc(SCOPE).getMap('repositories').set(PROJECT, await described(made.root))
     await Promise.all([made.repositories.attach('alice'), made.repositories.attach('bob')])
-    expect(clones).toEqual([made.copy])
+    expect(clones).toHaveLength(1)
     expect(made.workspaces.map(({ kind, path }) => [kind, path])).toEqual([['folder', made.copy], ['folder', made.copy]])
     expect(readFileSync(join(made.copy, 'index.html'), 'utf8')).toBe('site\n')
     expect(made.warnings).toEqual([])
+  })
+
+  /** A command that never ends, as one of a Host that was killed, and the moment it got there. */
+  function killed(command: (name: string, args: readonly string[], run: GitRun) => Promise<void> | undefined) {
+    const there: PromiseWithResolvers<void> = Promise.withResolvers()
+    const real = realGit()
+    const hold = async (doing: Promise<void>): Promise<never> => {
+      await doing
+      there.resolve()
+      return await new Promise(() => {})
+    }
+    const runner = Object.assign(Object.create(real) as Git, {
+      run: async (args: readonly string[], run: GitRun) => {
+        const doing = args.includes('clone') ? command('clone', args, run) : undefined
+        return doing === undefined ? await real.run(args, run) : await hold(doing)
+      },
+      tool: async (argv: readonly string[], run: GitRun) => {
+        const doing = command(argv[0] ?? '', argv, run)
+        return doing === undefined ? await real.tool(argv, run) : await hold(doing)
+      },
+    })
+    return { runner, there: there.promise }
+  }
+
+  /** Start a Host on what a killed one left, and expect the whole repository with nothing changed in it. */
+  async function startsAgain(dead: ReturnType<typeof host>, entry: SyncedRepository) {
+    dead.stopped()
+    const next = host({ on: dead.root })
+    next.doc(SCOPE).getMap('repositories').set(PROJECT, entry)
+    await next.repositories.attach('alice')
+    expect(next.workspaces[0]?.path).toBe(next.copy)
+    expect(readFileSync(join(next.copy, 'index.html'), 'utf8')).toBe('site\n')
+    expect(readFileSync(join(next.copy, 'src', 'app.js'), 'utf8')).toBe('app\n')
+    return next
+  }
+
+  it.each([['while it fetched', false], ['while it checked files out', true]] as const)(
+    'arrives whole after the Host was killed %s', async (_when, files) => {
+      const { runner, there } = killed((name, args, run) => name !== 'clone' ? undefined : (async () => {
+        // What `git clone` has written by then; the index comes last.
+        const remote = args[args.indexOf('--') + 1] ?? ''
+        await realGit().output(['init'], run)
+        await realGit().output(['remote', 'add', 'origin', remote], run)
+        if (!files) return
+        await realGit().output(['fetch', 'origin'], run)
+        await realGit().output(['update-ref', 'refs/heads/main', 'origin/main'], run)
+        write(join(run.cwd, 'index.html'), 'si')
+      })())
+      const dead = host({ runner })
+      const entry = await described(dead.root)
+      dead.doc(SCOPE).getMap('repositories').set(PROJECT, entry)
+      void dead.repositories.attach('alice')
+      await there
+      const next = await startsAgain(dead, entry)
+      expect(await git(next.copy, 'status', '--porcelain')).toBe('')
+    },
+  )
+
+  it('arrives whole after the Host was killed while the finished clone moved in, and keeps a file made meanwhile', async () => {
+    let moves = 0
+    const { runner, there } = killed((name, argv, run) => name !== 'mv' || moves++ > 0 ? undefined : (async () => {
+      const real = realGit()
+      await real.tool(['mv', '-n', '--', argv.find(entry => entry.endsWith('index.html')) ?? '', '.'], run)
+      write(join(run.cwd, 'src', 'mine.js'), 'mine\n')
+    })())
+    const dead = host({ runner })
+    const entry = await described(dead.root)
+    dead.doc(SCOPE).getMap('repositories').set(PROJECT, entry)
+    void dead.repositories.attach('alice')
+    await there
+    expect(existsSync(join(dead.copy, '.git'))).toBe(false)
+    const next = await startsAgain(dead, entry)
+    expect(readFileSync(join(next.copy, 'src', 'mine.js'), 'utf8')).toBe('mine\n')
+    expect(await git(next.copy, 'status', '--porcelain', '--untracked-files=all')).toBe('?? src/mine.js\n')
   })
 
   it('leaves files the project\'s folder already holds without a repository', async () => {

@@ -4,8 +4,8 @@
  * @module @aeven/workspace-git-sync/repositories
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { mkdir, readdir, realpath, rm, stat } from 'node:fs/promises'
+import { existsSync, lstatSync } from 'node:fs'
+import { mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
@@ -23,6 +23,7 @@ import type { SessionFilesHolder, Workspace, WorkspaceFileFailure, WorkspaceFile
 import { CheckoutDiscovery, parentsOf } from './discovery.ts'
 import { EnvFileNames, readEnvFiles, restoreEnvFiles, type EnvFileOptions } from './env-files.ts'
 import { COPY_MISSING, GitUnavailableError, openTransfer, removeTransfer, type Git } from './git.ts'
+import { lacksIndex } from './metadata.ts'
 import { isNestedPath, isUnitOf, nestedRepositories, repositoryUnit, type RepositoryUnit } from './nested.ts'
 import { httpsRemote, publicRemote, remoteKey } from './remote.ts'
 import { untilFolder } from './wait.ts'
@@ -42,6 +43,14 @@ const BUNDLE = 'repository.bundle'
  * until it stands on its published branch with its submodules checked out.
  */
 const ARRIVING = 'aeven.arriving'
+/** The value of {@link ARRIVING} while the clone itself runs, which names no branch Git allows. */
+const CLONING = '..'
+/**
+ * Folders inside a shared project's folder on a managed Host: the repository is cloned into the first, which belongs to
+ * nobody yet, and renamed to the second once it is complete, from where its entries move into the project's folder with
+ * `.git` last. A Host that stops on the way starts the clone over or goes on moving.
+ */
+const STAGED = { arriving: '.aeven-arriving', arrived: '.aeven-arrived' } as const
 
 /**
  * Arguments and environment of a command that checks out files without their Git LFS objects, which are pulled once the
@@ -143,6 +152,9 @@ export interface WorkspaceRepositoriesOptions {
    */
   managedRoot?: string | undefined
 }
+
+/** Entries one `mv` takes, which keeps its argv well under the system's limit. */
+const MOVED_AT_ONCE = 200
 
 /** Lockfiles, the toolchain each needs, and its frozen install, in the order a repository is checked. */
 const PREPARATIONS: ReadonlyArray<{ lockfile: string; tool: string; command: string }> = [
@@ -965,6 +977,7 @@ export class WorkspaceRepositories {
           // Another account's pass may have brought the project's one copy on this Host.
           if (projectId !== undefined && this.options.managedRoot !== undefined) {
             const sharedDir = await placeManagedProject(this.options.managedRoot, projectId)
+            if (existsSync(join(sharedDir, STAGED.arrived))) await this.moveIn(sharedDir)
             if (isWorkTree(sharedDir)) {
               await this.ctx.workspaceRegistry.bind(workspace.id, await realpath(sharedDir))
               this.statuses.set(workspace.id, undefined)
@@ -1069,8 +1082,17 @@ export class WorkspaceRepositories {
         const stood = (await this.git.run(['config', '--local', '--get', ARRIVING], { cwd: folder })).stdout.trim()
         if (stood === '') continue
         this.retryAt.set(unit, Date.now() + this.options.retryMs)
-        if (await this.resumed(path, folder, branch, stood) && await this.settledNested(folder)) this.retryAt.delete(unit)
-        continue
+        if (stood !== CLONING || !lacksIndex(folder)) {
+          const left = stood === CLONING ? await this.leftAt(folder) : stood
+          if (await this.resumed(path, folder, branch, left) && await this.settledNested(folder)) this.retryAt.delete(unit)
+          continue
+        }
+        // This device stopped while it cloned: nothing but the clone's own `.git` may go.
+        if ((await readdir(folder)).length > 1) {
+          this.warn(`the repository at ${inner.path} in ${path} was only partly cloned, and its folder holds files; it stays as it is`)
+          continue
+        }
+        await this.removeInside(folder, '.git')
       }
       const remote = inner.remote === undefined || remoteKey(inner.remote) === undefined
         ? undefined
@@ -1093,10 +1115,10 @@ export class WorkspaceRepositories {
       } else {
         await mkdir(folder, { recursive: true })
       }
-      await this.clone(remote, folder)
+      await this.clone(remote, folder, ['-c', `${ARRIVING}=${CLONING}`])
       // Git keeps a clone whose submodules could not be cloned.
       if (!isWorkTree(folder)) continue
-      await this.git.run(['config', '--local', ARRIVING, await this.branchAt(folder) || 'HEAD'], { cwd: folder })
+      await this.leftAt(folder)
       if (branch !== undefined && !await this.switched(folder, branch)) continue
       if (await this.settledNested(folder)) this.retryAt.delete(unit)
     }
@@ -1143,6 +1165,51 @@ export class WorkspaceRepositories {
     await this.pullLfs(folder)
     await this.git.run(['config', '--local', '--unset', ARRIVING], { cwd: folder })
     return true
+  }
+
+  /**
+   * Record the branch a nested clone stands on before it takes its published one.
+   * @returns that branch.
+   */
+  private async leftAt(folder: string): Promise<string> {
+    const stood = await this.branchAt(folder) || 'HEAD'
+    await this.git.run(['config', '--local', ARRIVING, stood], { cwd: folder })
+    return stood
+  }
+
+  /** Delete an entry of a folder: through a confined command on a managed Host, whose own user owns no file there. */
+  private async removeInside(folder: string, entry: string): Promise<void> {
+    if (this.options.managedRoot === undefined) {
+      await rm(join(folder, entry), { recursive: true, force: true })
+      return
+    }
+    const removed = await this.git.tool(['rm', '-rf', '--', entry], { cwd: folder })
+    if (removed.exitCode !== 0) throw new Error(`removing ${entry} in ${folder} failed: ${removed.stderr.trim().slice(-300)}`)
+  }
+
+  /**
+   * Move a complete clone out of its staging folder into the shared project's folder around it, `.git` last, so that
+   * the folder is a work tree only once every file is there. An entry somebody made there meanwhile stays.
+   * @param directory - the project's folder.
+   */
+  private async moveIn(directory: string): Promise<void> {
+    const staged = join(directory, STAGED.arrived)
+    const move = async (entries: readonly string[]): Promise<void> => {
+      // `mv -n` leaves what is there already and may report that as a failure; what is missing after it says what failed.
+      const moved = await this.git.tool(['mv', '-n', '--', ...entries.map(entry => join(STAGED.arrived, entry)), '.'], { cwd: directory })
+      const missing = entries.filter(entry => lstatSync(join(directory, entry), { throwIfNoEntry: false }) === undefined)
+      if (missing.length > 0) throw new Error(`moving ${missing.join(', ').slice(0, 300)} into ${directory} failed: ${moved.stderr.trim().slice(-300)}`)
+    }
+    const entries = (await readdir(staged)).filter(entry => entry !== '.git')
+    for (let start = 0; start < entries.length; start += MOVED_AT_ONCE) await move(entries.slice(start, start + MOVED_AT_ONCE))
+    if (isWorkTree(staged)) {
+      // A folder somebody made meanwhile lacks the repository's other files of that folder.
+      if ((await readdir(staged)).length > 1) {
+        await this.git.run([`--git-dir=${join(STAGED.arrived, '.git')}`, '--work-tree=.', 'checkout-index', '--all', '--quiet'], { cwd: directory })
+      }
+      await move(['.git'])
+    }
+    await removeTransfer(this.git, directory, staged)
   }
 
   /** The branch a work tree stands on; empty on a detached `HEAD`. */
@@ -1227,16 +1294,23 @@ export class WorkspaceRepositories {
       return
     }
     this.statuses.set(workspace.id, { state: 'syncing' })
-    const directory = managed === undefined
+    const place = managed === undefined
       ? await placeWorkspace(workspace.title, entry.hint, this.options.root)
       : projectId !== undefined
         ? await placeManagedProject(managed, projectId)
         : await placeManagedWorkspace(managed, owner, workspace.id)
-    if (managed !== undefined && projectId !== undefined && (await readdir(directory)).length > 0) {
+    const staged = managed !== undefined && projectId !== undefined
+    if (staged && (await readdir(place)).some(name => name !== STAGED.arriving && name !== MANAGED_TRANSFER_FOLDER)) {
       // The members' files lie there without a repository; a clone would replace them.
-      this.warn(`the repository of a shared project was not cloned: ${directory} already holds other files`)
+      this.warn(`the repository of a shared project was not cloned: ${place} already holds other files`)
       this.statuses.set(workspace.id, { state: 'failed', reason: 'unknown' })
       return
+    }
+    const directory = staged ? join(place, STAGED.arriving) : place
+    if (staged) {
+      // What a Host that stopped while it cloned left.
+      await removeTransfer(this.git, place, directory)
+      await mkdir(directory)
     }
     try {
       const cloned = remote === undefined ? undefined : await this.clone(remote, directory)
@@ -1263,10 +1337,14 @@ export class WorkspaceRepositories {
       }
       await this.pullLfs(directory)
       if (projectId === undefined) await this.restoreEnv(owner, workspace.id, directory)
+      if (staged) {
+        await rename(directory, join(place, STAGED.arrived))
+        await this.moveIn(place)
+      }
       this.retryAt.delete(workspace.id)
-      await registry.bind(workspace.id, directory)
+      await registry.bind(workspace.id, place)
       this.statuses.set(workspace.id, undefined)
-      void this.prepare(workspace.id, directory)
+      void this.prepare(workspace.id, place)
     } catch (error) {
       await rm(directory, { recursive: true, force: true })
       this.statuses.set(workspace.id, { state: 'failed', reason: error instanceof GitUnavailableError ? 'git-install' : 'unknown' })
@@ -1276,13 +1354,16 @@ export class WorkspaceRepositories {
 
   /**
    * Clone from the remote with this device's own credentials, leaving Git LFS objects for {@link pullLfs}.
+   * @param remote - the remote.
+   * @param directory - the empty directory it fills.
+   * @param options - further arguments of `git clone`.
    * @returns true when the clone succeeded, otherwise the end of Git's error output; a failure leaves the copy from
    *   another device to try.
    */
-  private async clone(remote: string, directory: string): Promise<true | string> {
+  private async clone(remote: string, directory: string, options: readonly string[] = []): Promise<true | string> {
     // The clone fills the empty directory it runs in, which is all a confined clone may write.
     const result = await this.git.run(
-      [...LFS_LATER.args, 'clone', '--recurse-submodules', '--', remote, '.'],
+      [...LFS_LATER.args, 'clone', '--recurse-submodules', ...options, '--', remote, '.'],
       { cwd: directory, transfer: true, env: LFS_LATER.env },
     )
     if (result.exitCode === 0) return true

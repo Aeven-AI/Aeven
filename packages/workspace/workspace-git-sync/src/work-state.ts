@@ -7,7 +7,7 @@
  * @module @aeven/workspace-git-sync/work-state
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createReadStream, existsSync, type Stats } from 'node:fs'
+import { createReadStream, existsSync } from 'node:fs'
 import { cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, posix, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -18,6 +18,7 @@ import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
 import { isLocked, openTransfer, removeTransfer, type Git, type GitResult } from './git.ts'
+import { lacksIndex, stampOf } from './metadata.ts'
 import type { RepositoryUnit } from './nested.ts'
 import { folderComplete, untilFolder } from './wait.ts'
 
@@ -451,6 +452,7 @@ export class WorkState {
     const fileSync = this.ctx.get('fileSync')
     const account = await this.account(owner)
     if (fileSync === undefined || account === undefined) return false
+    if (lacksIndex(path)) return false
     const headResult = await this.git.run(['rev-parse', '--verify', 'HEAD'], { cwd: path })
     // A repository without a commit has no base for other devices to build on.
     if (headResult.exitCode !== 0) return false
@@ -1102,11 +1104,6 @@ function joined(left: Seen, right: Seen): Seen {
   const both: Record<string, number> = { ...left }
   for (const [device, at] of Object.entries(right)) both[device] = Math.max(both[device] ?? 0, at)
   return both
-}
-
-/** What changes when a file's contents may have: its size, modification and change times, and inode. */
-function stampOf(info: Stats): string {
-  return `${String(info.size)}:${String(info.mtimeMs)}:${String(info.ctimeMs)}:${String(info.ino)}`
 }
 
 /**
