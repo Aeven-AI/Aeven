@@ -356,6 +356,27 @@ describe('session mirror', () => {
     expect(network.leases.get('sessions/overlap')?.holder).toBe(device.id)
   })
 
+  it('gives a new conversation back after its first turn when a publication ran before its first message was stored', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('fresh', Date.now(), 1)
+    home.logs.get('fresh')!.events[0] = { type: 'sandbox/mode', seq: 0, time: 0, data: { mode: 'off' } } as never
+    const device = network.device()
+    const a = mirror(device, home).mirror
+    const b = mirror(network.device(), new MemoryPersistence()).mirror
+    await a.start()
+    await b.start()
+    expect(await a.claim('fresh' as never)).toEqual({ claimed: true })
+    await a.holdRunner('fresh' as never, true)
+    // The log holds initialization events only, which stay here; the turn that started keeps its lease.
+    await a.publish()
+    expect(network.leases.get('sessions/fresh')?.holder).toBe(device.id)
+    home.add('fresh', 2)
+    await a.holdRunner('fresh' as never, false)
+    expect(network.leases.get('sessions/fresh')).toBeUndefined()
+    await vi.waitFor(async () => { expect(await b.claim('fresh' as never)).toEqual({ claimed: true }) })
+  })
+
   it('asks a prompt again, marked as resent, when the turn that answered it never reached the account history', async () => {
     const network = new MemorySyncNetwork()
     const homeA = new MemoryPersistence()

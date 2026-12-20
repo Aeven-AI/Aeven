@@ -51,6 +51,28 @@ describe('LeaseHolder', () => {
     await vi.waitFor(() => { expect(network.leases.get('memory/maintenance')?.holder).toBe(device.id) })
   })
 
+  it('takes nothing more once it ended, whoever starts it late', async () => {
+    vi.useFakeTimers()
+    try {
+      const network = new MemorySyncNetwork()
+      const device = network.device()
+      const [disposed, retired] = ['work/a', 'work/b'].map(name => holder(network, device, name)) as [LeaseHolder, LeaseHolder]
+      disposed.start()
+      retired.start()
+      await Promise.all([disposed.renew(), retired.renew()])
+      await disposed.dispose()
+      await retired.retire()
+      network.leases.clear()
+      disposed.start()
+      retired.start()
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(network.leases.size).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('renews on its own while started', async () => {
     const network = new MemorySyncNetwork()
     const lease = new LeaseHolder(network.device().asSync(), 'owner', 'memory/maintenance', { ttlMs: 1_000, renewMs: 5 })
