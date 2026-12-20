@@ -310,30 +310,53 @@ export class WorkState {
     const deadline = Date.now() + this.options.handoffWaitMs
     const others = [...checkpointMap(account).entries()]
       .filter(([key, checkpoint]) => key.startsWith(`${unit}/`) && checkpoint.device !== account.device)
-      .map(([, checkpoint]) => checkpoint)
-      // Another device wrote these fields: the folder id names a directory here, and the branch reaches Git's argv.
-      .filter(({ folder, branch, head }) =>
-        /^[0-9a-f-]{36}$/u.test(folder) && branch?.startsWith('-') !== true && /^[0-9a-f]{40,64}$/u.test(head))
-      .sort((left, right) => right.at - left.at)
-    for (const checkpoint of others) {
-      if (signal.aborted) return missing
-      // One brought in before may hold this one's work as well.
-      if (!brings(this.seenOf(account, unit, checkpoint), await this.seenHere(account, unit, path))) {
-        // Shared before it brings something: the transport connects to the device again for a new folder, which the
-        // first turn that needs its work would wait for.
-        await this.follow(owner, checkpoint)
-        continue
+      .sort(([, left], [, right]) => right.at - left.at)
+    for (const [key, listed] of others) {
+      let checkpoint = listed
+      // A device may publish again while this one waits for or brings in what it published before.
+      for (;;) {
+        if (signal.aborted) return missing
+        const run = { signal, deadline, reading }
+        const arrived = !isUsable(checkpoint) || await this.applyIfNew(account, owner, unit, path, key, checkpoint, run)
+        const latest = checkpointMap(account).get(key)
+        if (latest !== undefined && latest.id !== checkpoint.id && Date.now() < deadline) {
+          checkpoint = latest
+          continue
+        }
+        if (!arrived) missing ??= brandString<FileSyncPeerId>(checkpoint.peer)
+        break
       }
-      const arrived = await this.applyOne(account, owner, unit, path, checkpoint, { signal, deadline, reading })
-      if (!arrived) missing ??= brandString<FileSyncPeerId>(checkpoint.peer)
     }
     return missing
+  }
+
+  /** Bring in one device's checkpoint unless this copy holds its work already. Returns false when it has not arrived. */
+  private async applyIfNew(
+    account: Account, owner: string, unit: RepositoryUnit, path: string, key: string, checkpoint: Checkpoint,
+    run: { signal: AbortSignal; deadline: number; reading: boolean },
+  ): Promise<boolean> {
+    // One brought in before may hold this one's work as well.
+    if (!brings(this.seenOf(account, unit, checkpoint), await this.seenHere(account, unit, path))) {
+      // Shared before it brings something: the transport connects to the device again for a new folder, which the
+      // first turn that needs its work would wait for.
+      await this.follow(owner, checkpoint)
+      return true
+    }
+    const checkpoints = checkpointMap(account)
+    const replaced = new AbortController()
+    const notice = (): void => { if (checkpoints.get(key)?.id !== checkpoint.id) replaced.abort() }
+    checkpoints.observe(notice)
+    try {
+      return await this.applyOne(account, owner, unit, path, checkpoint, { ...run, replaced: replaced.signal })
+    } finally {
+      checkpoints.unobserve(notice)
+    }
   }
 
   /** Bring in one checkpoint. Returns false when it has not arrived. */
   private async applyOne(
     account: Account, owner: string, unit: RepositoryUnit, path: string, checkpoint: Checkpoint,
-    run: { signal: AbortSignal; deadline: number; reading: boolean },
+    run: { signal: AbortSignal; replaced: AbortSignal; deadline: number; reading: boolean },
   ): Promise<boolean> {
     const carries = checkpoint.work !== false
     const incoming = join(this.options.transferRoot(owner), 'incoming', checkpoint.folder)
@@ -364,7 +387,7 @@ export class WorkState {
     const before = await this.seenHere(account, unit, path)
     if (carries && changed && whole && own?.id === checkpoint.id) {
       // Both devices hold the same work already.
-      await this.record(unit, path, joined(before, seen))
+      await this.holdsAlso(account, unit, path, joined(before, seen))
       return
     }
     const unseen = !whole || brings(before, seen)
@@ -372,7 +395,8 @@ export class WorkState {
     const base = unseen ? baseOf(states, seen) : undefined
     if (base?.id === checkpoint.id) {
       // The other device holds a state this one published and changed since: there is nothing of its own to bring in.
-      await this.record(unit, path, joined(before, seen))
+      if (whole && states.at(-1)?.id === own?.id) await this.holdsAlso(account, unit, path, joined(before, seen))
+      else await this.record(unit, path, joined(before, seen))
       return
     }
     const now = states.at(-1)
@@ -394,6 +418,20 @@ export class WorkState {
     if (brought === 'same') await this.writeCheckpoint(owner, unit, path, checkpoint)
   }
 
+  /**
+   * Record that this copy, as its published checkpoint has it, holds more work, and tell the other devices: one that
+   * does not know its work is in there takes the checkpoint for separate work and leaves its own files as they are.
+   */
+  private async holdsAlso(account: Account, unit: RepositoryUnit, path: string, seen: Seen): Promise<void> {
+    await this.record(unit, path, seen)
+    const checkpoints = checkpointMap(account)
+    const key = `${unit}/${account.device}`
+    const published = checkpoints.get(key)
+    if (published === undefined) return
+    const held = this.seenOf(account, unit, published)
+    if (brings(seen, held)) checkpoints.set(key, { ...published, seen: joined(held, seen) })
+  }
+
   /** Share a checkpoint's transfer folder with the device that writes it. */
   private async follow(owner: string, checkpoint: Checkpoint): Promise<void> {
     await this.ctx.get('fileSync')?.share({
@@ -407,7 +445,8 @@ export class WorkState {
 
   /** The description of a checkpoint's folder once the folder is complete here, waiting for it as {@link apply} states. */
   private async arrived(
-    owner: string, checkpoint: Checkpoint, incoming: string, run: { signal: AbortSignal; deadline: number },
+    owner: string, checkpoint: Checkpoint, incoming: string,
+    run: { signal: AbortSignal; replaced: AbortSignal; deadline: number },
   ): Promise<CheckpointMeta | undefined> {
     const fileSync = this.ctx.get('fileSync')
     if (fileSync === undefined) return undefined
@@ -428,10 +467,12 @@ export class WorkState {
       return (await this.absent(incoming, travels(meta.untracked))).length === 0
     }
     const missedBefore = this.missed.has(expected)
+    const over = AbortSignal.any([run.signal, run.replaced])
     const here = missedBefore || !online
       ? await folderComplete(fileSync, folder, complete)
-      : await untilFolder(this.ctx, fileSync, folder, run.deadline, complete, run.signal, this.options.handoffStallMs)
-    if (run.signal.aborted) return undefined
+      : await untilFolder(this.ctx, fileSync, folder, run.deadline, complete, over, this.options.handoffStallMs)
+    // One the device replaced meanwhile never arrives; the caller goes on with the newer one.
+    if (run.signal.aborted || (!here && run.replaced.aborted)) return undefined
     if (!here) {
       // An offline device's checkpoint is not missed: the turn after that device connects waits for it.
       if (online && !missedBefore) {
@@ -441,7 +482,9 @@ export class WorkState {
       return undefined
     }
     this.missed.delete(expected)
-    return await readMeta(incoming)
+    const meta = await readMeta(incoming)
+    // The folder may hold the next checkpoint by now, whose files belong to another commit than this one names.
+    return meta?.id === expected ? meta : undefined
   }
 
   /**
@@ -1341,6 +1384,11 @@ function answered(result: GitResult): string {
 /** Whether a commit is an ancestor of another, or the same one. */
 async function isAncestor(run: RunGit, commit: string, of: string): Promise<boolean> {
   return (await run(['merge-base', '--is-ancestor', commit, of])).exitCode === 0
+}
+
+/** Whether a checkpoint another device wrote can be used: its folder id names a directory here, and its branch reaches Git's argv. */
+function isUsable({ folder, branch, head }: Checkpoint): boolean {
+  return /^[0-9a-f-]{36}$/u.test(folder) && branch?.startsWith('-') !== true && /^[0-9a-f]{40,64}$/u.test(head)
 }
 
 /** The work two copies hold together. */

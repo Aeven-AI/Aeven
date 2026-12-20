@@ -287,6 +287,22 @@ describe('work from another device', () => {
     expect(readFileSync(join(there, 'src', 'nav.jsx'), 'utf8')).toBe('export const nav = 1\n')
   })
 
+  it('arrives as the device published it last, when it published again while this one waited', async () => {
+    const { desktop, cloud, clone } = await setup()
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+    const [folder = ''] = readdirSync(join(desktop.home, 'transfer', 'checkpoints'))
+    rmSync(join(desktop.home, 'transfer', 'checkpoints', folder, 'changes.diff'))
+
+    const there = await clone(join(cloud.home, 'copy'))
+    const applied = cloud.state.apply('owner', workspace, there, signal)
+    write(join(here, 'src', 'app.jsx'), 'export const app = 3\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+    expect(await applied).toBeUndefined()
+    expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 3\n')
+  })
+
   it('keeps local work and tries again later when the checkpoint builds on a commit this device cannot get yet', async () => {
     const { made, remote, desktop, cloud, clone } = await setup()
     const here = await clone(join(desktop.home, 'site'))

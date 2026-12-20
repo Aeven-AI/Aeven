@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
 import type { Git } from '../src/git.ts'
 import { repositoryUnit } from '../src/nested.ts'
 import { WorkState, type Checkpoint } from '../src/work-state.ts'
@@ -54,8 +55,10 @@ function fixture(connected: { value: boolean }) {
     on: () => () => {},
     logger: () => ({ warn: (message: string) => { warnings.push(message) } }),
   } as unknown as Context
-  const checkpoints = new Map([[`${workspace}/desktop`, checkpoint]])
-  const account = { device: brandString<DeviceId>('cloud'), document: { doc: { getMap: () => checkpoints } } }
+  const doc = new Y.Doc()
+  const publish = (value: Checkpoint): void => { doc.getMap<Checkpoint>('checkpoints').set(`${workspace}/desktop`, value) }
+  publish(checkpoint)
+  const account = { device: brandString<DeviceId>('cloud'), document: { doc } }
   const state = new WorkState(ctx, {} as Git, {
     transferRoot: () => join(root, 'transfer'),
     confined: false,
@@ -73,7 +76,7 @@ function fixture(connected: { value: boolean }) {
     await state.apply('owner', repositoryUnit(workspace), join(root, 'tree'), new AbortController().signal)
     return Date.now() - started
   }
-  return { apply, shared, warnings }
+  return { apply, publish, shared, warnings }
 }
 
 describe('handoff wait', () => {
@@ -91,6 +94,15 @@ describe('handoff wait', () => {
     expect(warnings).toHaveLength(1)
     expect(await apply()).toBeLessThan(WAIT_MS)
     expect(warnings).toHaveLength(1)
+  })
+
+  it('ends once the device publishes again, for a checkpoint that then never arrives', async () => {
+    const { apply, publish, shared, warnings } = fixture({ value: true })
+    const applied = apply()
+    await expect.poll(() => shared.length).toBe(1)
+    publish({ ...checkpoint, id: 'c'.repeat(64), seen: {} })
+    expect(await applied).toBeLessThan(WAIT_MS - 20)
+    expect(warnings).toEqual([])
   })
 
   it('waits on the turn after an offline publishing device connects', async () => {
