@@ -166,6 +166,28 @@ interface FaceProgramHost {
  */
 const defaultLibraryParses = new Map<string, ts.SourceFile | undefined>()
 
+/**
+ * Wrap a host's source reader so TypeScript's own `lib.*.d.ts` files parse once per process.
+ * @param base - the host's unwrapped `getSourceFile`.
+ * @param other - reader for every file outside the standard library.
+ * @returns a `getSourceFile` implementation for the host.
+ */
+function shareDefaultLibraryParses(
+  base: ts.CompilerHost['getSourceFile'],
+  other: ts.CompilerHost['getSourceFile'] = base,
+): ts.CompilerHost['getSourceFile'] {
+  return (fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile) => {
+    if (!isStandardLibraryFile(fileName)) {
+      return other(fileName, languageVersionOrOptions, onError, shouldCreateNewSourceFile)
+    }
+    const key = defaultLibraryKey(fileName, languageVersionOrOptions)
+    if (!defaultLibraryParses.has(key)) {
+      defaultLibraryParses.set(key, base(fileName, languageVersionOrOptions, onError))
+    }
+    return defaultLibraryParses.get(key)
+  }
+}
+
 function defaultLibraryKey(fileName: string, languageVersionOrOptions: ts.ScriptTarget | ts.CreateSourceFileOptions): string {
   const options = typeof languageVersionOrOptions === 'object'
     ? languageVersionOrOptions
@@ -231,17 +253,10 @@ export class WorkspaceCaches {
       // The snapshot contract makes shouldCreateNewSourceFile irrelevant: it
       // only fires under oldProgram reuse, which these fresh programs never
       // request, and invalidate() is the one supported re-read path.
-      host.getSourceFile = (fileName, languageVersionOrOptions, onError) => {
-        if (isStandardLibraryFile(fileName)) {
-          const key = defaultLibraryKey(fileName, languageVersionOrOptions)
-          if (!defaultLibraryParses.has(key)) {
-            defaultLibraryParses.set(key, base(fileName, languageVersionOrOptions, onError))
-          }
-          return defaultLibraryParses.get(key)
-        }
+      host.getSourceFile = shareDefaultLibraryParses(base, (fileName, languageVersionOrOptions, onError) => {
         if (!files.has(fileName)) files.set(fileName, base(fileName, languageVersionOrOptions, onError))
         return files.get(fileName)
-      }
+      })
       host.getModuleResolutionCache = () => resolutionCache
       entry = { host, files }
       this.hosts.set(face, entry)
@@ -380,11 +395,14 @@ export class WorkspaceAnalyzer {
   /**
    * Discover package faces from public-export-reachable Cordis augmentations
    * and explicit `@typert` roots without constructing a type-checker program.
+   * @param accepts - manifest test applied before a package's sources are read; every package passes by default.
    * @returns contributors grouped by package with deterministic face order.
    */
-  discoverPackages(): DiscoveredTypertPackage[] {
+  discoverPackages(
+    accepts: (manifest: Readonly<Record<string, unknown>>) => boolean = () => true,
+  ): DiscoveredTypertPackage[] {
     const registrations = this.loadRegistrations()
-      .filter(registration => this.options.faces.includes(registration.face))
+      .filter(registration => this.options.faces.includes(registration.face) && accepts(registration.manifest))
       .filter(registration => this.registrationHasSurface(registration))
     const packages = new Map<string, { root: string; faces: Set<TypertFace> }>()
     for (const registration of registrations) {
@@ -546,19 +564,20 @@ export class WorkspaceAnalyzer {
   private checkProject(registration: PackageRegistration): void {
     if (this.checkedProjects.has(registration.config.path)) return
     this.checkedProjects.add(registration.config.path)
-    const program = ts.createProgram({
-      rootNames: registration.config.parsed.fileNames,
-      options: {
-        ...registration.config.parsed.options,
-        composite: false,
-        incremental: false,
-        noEmit: true,
-        // Source-plane workspace aliases resolve referenced packages to source.
-        // Widen only this diagnostic program's root so those imports do not
-        // produce an artificial TS6059 before Typert checks the public edge.
-        rootDir: this.options.root,
-      },
-    })
+    const options: ts.CompilerOptions = {
+      ...registration.config.parsed.options,
+      composite: false,
+      incremental: false,
+      noEmit: true,
+      // Source-plane workspace aliases resolve referenced packages to source.
+      // Widen only this diagnostic program's root so those imports do not
+      // produce an artificial TS6059 before Typert checks the public edge.
+      rootDir: this.options.root,
+    }
+    // Package options can differ from the face's, so only standard-library parses are shared here.
+    const host = ts.createCompilerHost(options)
+    host.getSourceFile = shareDefaultLibraryParses(host.getSourceFile.bind(host))
+    const program = ts.createProgram({ rootNames: registration.config.parsed.fileNames, options, host })
     const diagnostics = [
       ...program.getSyntacticDiagnostics(),
       ...program.getSemanticDiagnostics(),

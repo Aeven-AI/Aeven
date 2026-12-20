@@ -15,7 +15,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { removeFixtureSafely, unlinkFixtureLinks } from './test-fixture-cleanup.ts'
 
 const installer = fileURLToPath(new URL('./install-lefthook.mjs', import.meta.url))
@@ -37,9 +37,10 @@ interface CommandResult {
   stdout: string
 }
 
-afterEach(() => {
+// The cases overlap, so a per-case hook would delete fixtures that others still use.
+afterAll(() => {
   for (const fixture of fixtures.splice(0)) removeFixtureSafely(fixture)
-})
+}, 90_000)
 
 function commandResult(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): CommandResult {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', env })
@@ -216,7 +217,9 @@ function runInstaller(
 // grants every case in this file, none of which carries an allowance of its own.
 // Rationale and the paired hook budget are in
 // .agents/notes/implemented/testing/2026-08-29-windows-lane-hook-and-lefthook-budget.md.
-describe('worktree-local Lefthook installer', { timeout: 90_000 }, () => {
+// Each case owns its container, HOME, and Git config, and mostly waits on child
+// processes, so the cases run concurrently.
+describe('worktree-local Lefthook installer', { timeout: 90_000, concurrent: true }, () => {
   for (const [label, extraEnv] of [
     ['CI', { CI: 'true' }],
     ['GitHub Actions', { GITHUB_ACTIONS: 'true' }],
@@ -343,7 +346,8 @@ describe('worktree-local Lefthook installer', { timeout: 90_000 }, () => {
     expect(existsSync(join(hooksPath(fixture, fixture.main), '.fake-lefthook-running'))).toBe(false)
   })
 
-  it('waits for a concurrent installer to finish publishing its lock record', async () => {
+  // Sequential: it reads the lock inside the 200 ms before the installer writes its record.
+  it('waits for a concurrent installer to finish publishing its lock record', { concurrent: false }, async () => {
     const fixture = createFixture()
     const lockPath = installLockPath(fixture)
     const publishing = runInstaller(fixture, fixture.main, {
@@ -529,7 +533,8 @@ describe('worktree-local Lefthook installer', { timeout: 90_000 }, () => {
     expect(existsSync(hooksPath(fixture, fixture.main))).toBe(false)
   })
 
-  it('does not release an installer lock whose ownership changed', async () => {
+  // Sequential: it replaces the lock inside the 250 ms the fake Lefthook runs.
+  it('does not release an installer lock whose ownership changed', { concurrent: false }, async () => {
     const fixture = createFixture()
     const lockPath = installLockPath(fixture)
     const runningPath = join(hooksPath(fixture, fixture.main), '.fake-lefthook-running')
