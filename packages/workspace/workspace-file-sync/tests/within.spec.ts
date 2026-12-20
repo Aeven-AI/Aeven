@@ -73,6 +73,8 @@ function device(at: string | undefined, entry: Partial<SyncedWorkspaceFiles> | u
     carrying: Map<string, unknown>
     accounts: Map<string, Promise<unknown>>
     reconcileNow(owner: string): Promise<void>
+    reconcile(owner: string): Promise<void>
+    watchFolders(owner: string, folders: Y.Map<SyncedWorkspaceFiles>): void
   }
   internals.accounts.set(OWNER, Promise.resolve({ device: 'here', peers: { doc: new Y.Doc(), close: () => {} }, folders: { doc, close: () => {} }, shared: { doc: new Y.Doc(), close: () => {} }, turns: { close: () => {} } }))
   /** The user moves the workspace's directory on this device. */
@@ -83,6 +85,11 @@ function device(at: string | undefined, entry: Partial<SyncedWorkspaceFiles> | u
   return {
     moveHere, root, aeven, known, files, folders, statuses, idle, bind, fileSync, setFileStatus,
     carrying: () => internals.carrying.size,
+    /** Take what another device writes, as an opened account does, without a pass of its own. */
+    watch: () => {
+      internals.reconcile = () => Promise.resolve()
+      internals.watchFolders(OWNER, folders)
+    },
     pass: () => internals.reconcileNow(OWNER),
   }
 }
@@ -219,6 +226,33 @@ it('names the new place of a workspace this device moved inside the Aeven folder
   moveHere('Aeven/work/bite')
   await pass()
   expect(folders.get('w1')?.within).toBe('work/bite')
+})
+
+it.each([[1, 2], [2, 1]])('keeps the later of two moves made on devices that were apart (%i, %i)', async (first, second) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const [mac, laptop] = [device('Aeven/chats/bite', { within: 'chats/bite' }), device('Aeven/chats/bite', undefined)]
+    mac.folders.doc!.clientID = first
+    laptop.folders.doc!.clientID = second
+    const exchange = (): void => {
+      Y.applyUpdate(laptop.folders.doc!, Y.encodeStateAsUpdate(mac.folders.doc!))
+      Y.applyUpdate(mac.folders.doc!, Y.encodeStateAsUpdate(laptop.folders.doc!))
+    }
+    for (const each of [mac, laptop]) each.watch()
+    exchange()
+    await mac.pass()
+    await laptop.pass()
+    laptop.moveHere('Aeven/earlier/bite')
+    await laptop.pass()
+    vi.setSystemTime(Date.now() + 60_000)
+    mac.moveHere('Aeven/later/bite')
+    await mac.pass()
+    exchange()
+    exchange()
+    expect([mac.folders.get('w1')?.within, laptop.folders.get('w1')?.within]).toEqual(['later/bite', 'later/bite'])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('recognizes a workspace in the Aeven folder whose path leads through a symbolic link', async () => {

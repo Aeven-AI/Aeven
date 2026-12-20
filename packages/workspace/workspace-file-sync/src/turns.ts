@@ -41,6 +41,8 @@ interface RunningTurn {
   paths: Set<string>
   /** Files of earlier turns this device held when the turn began. */
   earlier?: FileSyncMark['files']
+  /** Set once the document states the turn, so an entry of another device found there later states a later change. */
+  stated?: true
 }
 
 /** Limits of {@link TurnFiles}. */
@@ -83,7 +85,10 @@ export class TurnFiles {
     for (const [id, left] of this.entries(document)) {
       const session = id as SessionId
       if (left.running !== true || left.peer !== self || this.running.has(session)) continue
-      const turn: RunningTurn = { scope, folder: left.folder as FileSyncFolderId, at: left.at, paths: new Set(['']), ...left.mark?.files === undefined ? {} : { earlier: left.mark.files } }
+      const turn: RunningTurn = {
+        scope, folder: left.folder as FileSyncFolderId, at: left.at, paths: new Set(['']), stated: true,
+        ...left.mark?.files === undefined ? {} : { earlier: left.mark.files },
+      }
       this.running.set(session, turn)
       await this.ended(session)
     }
@@ -125,6 +130,9 @@ export class TurnFiles {
     // A turn that began while this one was being listed states its own files.
     if (document === undefined || this.running.has(session)) return
     const map = this.map(document)
+    const now = map.get(session)
+    // Another device changed files of the conversation while this turn's were listed: its entry holds readers back.
+    if (turn.stated === true && now !== undefined && now.peer !== this.self) return
     if (mark === undefined) {
       map.delete(session)
       return
@@ -198,6 +206,7 @@ export class TurnFiles {
       const map = this.map(document)
       const mark = map.get(session)?.mark
       map.set(session, { folder, peer, at: turn.at, running: true, ...mark === undefined ? {} : { mark } })
+      turn.stated = true
     }
     if (this.self !== undefined) {
       record(this.self)

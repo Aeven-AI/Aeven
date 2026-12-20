@@ -16,7 +16,7 @@ import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
 import { mapConcurrent } from '@aeven/concurrency'
 import { folderSettled, missingFiles, type FileSyncConflict, type FileSyncFolderId, type FileSyncFolderStatus, type FileSyncPeerId } from '@aeven/file-sync'
-import type { SyncDocument } from '@aeven/sync'
+import { keepLaterWrites, laterThan, type SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
 import {
   AccountPasses, byRecentUse, fitsDisk, hintedDirectory, locationHint, markedDirectory, namesWorkspace, onBatteryPower,
@@ -64,6 +64,8 @@ export interface SyncedWorkspaceFiles {
   within?: string
   /** Set when a device moved the workspace out of the Aeven folder: it syncs as a folder of its own from then on. */
   apart?: true
+  /** When a device moved the workspace, in milliseconds since the Unix epoch; the later of two moves made apart stands. */
+  movedAt?: number
   /**
    * For a shared project: the device of the owner whose copy may lie in the Aeven folder. The owner's other devices
    * keep theirs outside, so that no two of them carry one directory through both folders.
@@ -713,9 +715,7 @@ export class WorkspaceFiles {
         })
       }
     })
-    this.folderMap(account).observe((_event: YMapEvent<SyncedWorkspaceFiles>, transaction: Transaction) => {
-      if (!transaction.local) void this.reconcile(owner)
-    })
+    this.watchFolders(owner, this.folderMap(account))
     // The account's Host that joins a project writes the link; this device's own write reconciles through the registry.
     this.sharedMap(account).observe(() => {
       // Only the account's open documents speak for it; a reset account's closed ones no longer do.
@@ -726,6 +726,16 @@ export class WorkspaceFiles {
     })
     this.indexLinks(owner, this.linkedScopes(account))
     return account
+  }
+
+  /** Take the folder descriptors other devices write. */
+  private watchFolders(owner: string, folders: YMap<SyncedWorkspaceFiles>): void {
+    folders.observe((event: YMapEvent<SyncedWorkspaceFiles>, transaction: Transaction) => {
+      if (transaction.local) return
+      // A device that only counted the files writes no time, so it never hides a move.
+      keepLaterWrites(event, entry => entry.movedAt ?? 0)
+      void this.reconcile(owner)
+    })
   }
 
   /** The sync scopes of the shared projects an account links a workspace to. */
@@ -1121,7 +1131,8 @@ export class WorkspaceFiles {
       return undefined
     }
     const { within: _, ...rest } = files
-    return within === undefined ? { ...rest, apart: true } : { ...rest, within }
+    const moved = { ...rest, movedAt: laterThan(files.movedAt) }
+    return within === undefined ? { ...moved, apart: true } : { ...moved, within }
   }
 
   /**
