@@ -6,6 +6,7 @@
  */
 import * as Y from 'yjs'
 import type { DeviceId } from '@aeven/sync-vault'
+import { collectable } from '../../sync-yjs/src/frames.ts'
 import type { Sync, SyncDocument, SyncLease, SyncState, SyncStatus, SyncStreamBatch } from '../src/index.ts'
 
 const REMOTE = Symbol('memory-sync-remote')
@@ -70,6 +71,30 @@ export class MemorySyncNetwork {
   }
 
   /**
+   * Leave a document as two devices wrote one key while apart, with the earlier write shown and the later one hidden
+   * behind it, for a device that opens the document afterwards.
+   * @param owner - the account.
+   * @param name - the document's logical name.
+   * @param map - the root map.
+   * @param key - the key both wrote.
+   * @param writes - the two values.
+   * @returns the document as a device that stays online holds it.
+   */
+  async writeApart(owner: string, name: string, map: string, key: string, writes: { later: unknown; earlier: unknown }): Promise<Y.Doc> {
+    const devices = [this.device(), this.device()] as const
+    const docs = await Promise.all(devices.map(async device => (await device.asSync().openDocument(owner, name)).doc))
+    for (const device of devices) device.setState('offline')
+    // Of two writes made apart, Yjs shows the one whose writer has the higher id.
+    for (const [index, value] of [writes.later, writes.earlier].entries()) {
+      const doc = docs[index] as Y.Doc
+      doc.clientID = index + 1
+      doc.getMap(map).set(key, value)
+    }
+    for (const device of devices) device.setState('online')
+    return docs[0] as Y.Doc
+  }
+
+  /**
    * Deliver one stream batch to the subscribers of other devices linked on a local network.
    * @param from - the device that wrote the batch.
    * @param name - the stream's logical name.
@@ -112,7 +137,7 @@ export class MemorySyncDevice {
   private docOf(name: string): Y.Doc {
     let doc = this.docs.get(name)
     if (doc === undefined) {
-      doc = new Y.Doc()
+      doc = new Y.Doc({ gcFilter: collectable })
       doc.on('update', (update: Uint8Array, origin: unknown) => {
         if (origin === REMOTE) return
         if (this.state === 'online') this.network.broadcast(this, name, update)

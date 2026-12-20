@@ -5,7 +5,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import { keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
 import type { SessionId } from '@aeven/session/types'
 import type { MessageFeedbackItem } from './types.ts'
 
@@ -57,6 +57,7 @@ export class FeedbackSync {
     if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
       const map = handle.doc.getMap<SyncedFeedback>('messages')
+      keepLaterEntries(map, entry => entry.changedAt)
       this.take(owner, map, map.keys())
       map.observe((event: YMapEvent<SyncedFeedback>, transaction: Transaction) => {
         if (transaction.local) return

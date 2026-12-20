@@ -66,6 +66,20 @@ describe('message feedback sync', () => {
     expect(await items(a, a.fixture.session.id)).toMatchObject([{ messageId, rating: 'negative' }])
   })
 
+  it('opens with the later of two changes made apart, though the earlier one hid it before this device opened', async () => {
+    const a = await device(new MemorySyncNetwork().device(), '/a')
+    const messageId = a.fixture.assistantMessageIds[0]
+    const put = await a.ctx.messageFeedback.put({ sessionId: a.fixture.session.id, messageId, rating: 'positive', ifVersion: null })
+    if (!put.ok) throw new Error('put failed')
+    const network = new MemorySyncNetwork()
+    await network.writeApart(OWNER, 'feedback', 'messages', `shared\n${messageId}`, {
+      later: { sessionCreatedAt: 5, item: put.value, changedAt: put.value.updatedAt },
+      earlier: { sessionCreatedAt: 5, changedAt: put.value.updatedAt - 1 },
+    })
+    const late = await device(network.device(), '/b')
+    await vi.waitFor(async () => { expect(await items(late, late.fixture.session.id)).toMatchObject([{ messageId, rating: 'positive' }]) })
+  })
+
   it('keeps feedback on a Session without an account on its device, and waits for a vault it can open', async () => {
     const network = new MemorySyncNetwork()
     const unowned = await device(network.device(), '/a', null)

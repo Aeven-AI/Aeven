@@ -30,9 +30,23 @@ it('finds the checkout its hint names before the discovery roots are listed', as
   const hinted = join(root, 'Projects', 'site')
   mkdirSync(join(hinted, '.git'), { recursive: true })
   writeFileSync(join(hinted, '.git', 'config'), '[remote "origin"]\n\turl = https://git.example/org/site.git\n')
+  writeFileSync(join(hinted, '.git', 'index'), 'DIRC')
   slow.root = join(root, 'Code')
   mkdirSync(slow.root)
   const discovery = new CheckoutDiscovery({ roots: [slow.root], depth: 2, timeoutMs: 50, cacheMs: 0 })
   const key = remoteKey('https://git.example/org/site.git') ?? ''
   expect(await discovery.find(key, [hinted], [], new Set())).toBe(hinted)
+})
+
+it('passes over a clone that was killed before its files were checked out', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'avn-git-discovery-'))
+  roots.push(root)
+  const places = ['killed', 'whole'].map(name => join(root, name))
+  for (const place of places) {
+    mkdirSync(join(place, '.git'), { recursive: true })
+    writeFileSync(join(place, '.git', 'config'), '[remote "origin"]\n\turl = https://git.example/org/site.git\n')
+  }
+  writeFileSync(join(root, 'whole', '.git', 'index'), 'DIRC')
+  const discovery = new CheckoutDiscovery({ roots: [], depth: 1, timeoutMs: 5_000, cacheMs: 0 })
+  expect(await discovery.find(remoteKey('https://git.example/org/site.git') ?? '', places, [], new Set())).toBe(join(root, 'whole'))
 })

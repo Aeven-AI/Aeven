@@ -430,6 +430,138 @@ describe('a vault on two devices', () => {
     a.vault.setEnabled(true)
     expect(a.vault.status().state).toBe('offline')
   })
+
+  it('queues one pass for everything that falls due while another runs, and none that would write nothing', async () => {
+    const owner = `vault-owner-${String(++accounts)}`
+    const a = device(owner, { ...TUNING, compactAfter: 10, snapshotAfter: 35 })
+    await connect(owner, a)
+    const doc = a.vault.openDocument('doc')
+    const id = a.vault.documentId('doc')
+    const write = (count: number): void => { for (let index = 0; index < count; index++) doc.doc.getMap('m').set('k', index) }
+    const settled = async (): Promise<void> => { await vi.waitFor(() => { expect(a.vault.idle()).toBe(true) }) }
+    const maintain = offload.maintain.bind(offload)
+    let release = (): void => {}
+    // Each pass reads the stored updates only when released.
+    const passes = vi.spyOn(offload, 'maintain').mockImplementation(async (request) => {
+      await new Promise<void>((resolve) => { release = resolve })
+      return await maintain(request)
+    })
+    try {
+      write(11)
+      await vi.waitFor(() => { expect(passes).toHaveBeenCalledTimes(1) })
+      write(9)
+      release()
+      await settled()
+      expect(passes).toHaveBeenCalledTimes(1)
+      expect(a.store.docUpdateCount(id)).toBe(1)
+
+      // A snapshot falls due while a compaction runs: one more pass queues it.
+      write(10)
+      await vi.waitFor(() => { expect(passes).toHaveBeenCalledTimes(2) })
+      write(20)
+      release()
+      await vi.waitFor(() => { expect(passes).toHaveBeenCalledTimes(3) })
+      release()
+      await settled()
+      expect(passes).toHaveBeenCalledTimes(3)
+      expect(passes.mock.lastCall?.[0].snapshot).toBeDefined()
+      await vi.waitFor(() => { expect(relay.account(owner).snapshots).toHaveLength(1) })
+    } finally {
+      passes.mockRestore()
+      doc.close()
+    }
+  })
+
+  it('tells observers once of a received batch, with every key it changed', async () => {
+    const owner = `vault-owner-${String(++accounts)}`
+    const a = device(owner)
+    const b = device(owner)
+    await connect(owner, a)
+    await connect(owner, b)
+    const copy = b.vault.openDocument('doc')
+    const heard: Array<{ keys: string[]; local: boolean }> = []
+    copy.doc.getMap('m').observe((event, transaction) => { heard.push({ keys: [...event.keysChanged] as string[], local: transaction.local }) })
+    const source = new Y.Doc()
+    const id = b.vault.documentId('doc')
+    const accountKey = b.store.accountKey()!
+    const sender = generateDeviceId()
+    let seq = b.store.relayCursor()
+    source.on('update', (payload: Uint8Array) => {
+      seq += 1
+      b.vault.receiveFrame(seq, sealEnvelope({ kind: 'update', id, accountKey, device: sender, counter: seq, payload }))
+    })
+    // The first frame is taken at once; the others wait together behind it.
+    for (const key of ['one', 'two', 'three', 'four']) source.getMap('m').set(key, 1)
+    await vi.waitFor(() => { expect(copy.doc.getMap('m').size).toBe(4) })
+    expect(heard).toEqual([{ keys: ['one'], local: false }, { keys: ['two', 'three', 'four'], local: false }])
+    source.destroy()
+    copy.close()
+  })
+
+  it('receives again, once sync is back on, the frames it dropped when the user turned sync off while they were being applied', async () => {
+    const owner = `vault-owner-${String(++accounts)}`
+    const a = device(owner)
+    const b = device(owner, { ...TUNING, applyFrames: 1 })
+    await connect(owner, a)
+    // One document each: a later update of the same document would make the device ask the others for what it misses.
+    const written = ['one', 'two', 'three'].map(name => a.vault.openDocument(name))
+    for (const { doc } of written) doc.getMap('m').set('k', 1)
+    await vi.waitFor(() => { expect(a.store.pending()).toBe(0) })
+    let applied = 0
+    const store = b.store.setRelayCursor.bind(b.store)
+    const cursor = vi.spyOn(b.store, 'setRelayCursor').mockImplementation((seq) => {
+      store(seq)
+      applied += 1
+      if (applied === 1) queueMicrotask(() => { b.vault.setEnabled(false) })
+    })
+    const first = await connect(owner, b)
+    await first.closed
+    await vi.waitFor(() => { expect(b.vault.status().catchingUp).toBeUndefined() })
+    expect(applied).toBe(1)
+    cursor.mockRestore()
+    b.vault.setEnabled(true)
+    await connect(owner, b)
+    const copies = ['one', 'two', 'three'].map(name => b.vault.openDocument(name))
+    await vi.waitFor(() => { expect(copies.map(({ doc }) => doc.getMap('m').get('k'))).toEqual([1, 1, 1]) })
+    for (const handle of [...written, ...copies]) handle.close()
+  })
+
+  it('delivers no frame of a connection it closed, so the cursor never passes frames it dropped', async () => {
+    const owner = `vault-owner-${String(++accounts)}`
+    const a = device(owner)
+    const connection = await connect(owner, a)
+    const received = vi.spyOn(a.vault, 'receiveFrame')
+    const push = (seq: number): void => {
+      (connection as unknown as { receive: (text: string, bytes: number) => void }).receive(JSON.stringify({ t: 'frame', seq, frame: 'AA' }), 1)
+    }
+    push(1)
+    expect(received).toHaveBeenCalledTimes(1)
+    connection.close()
+    push(2)
+    expect(received).toHaveBeenCalledTimes(1)
+  })
+
+  it('synchronizes past a frame queued just as the outbox ran empty, and fails when the relay refuses one', async () => {
+    const { a } = await pair()
+    a.vault.appendStream('log', Uint8Array.of(1))
+    const outbox = a.store.outbox.bind(a.store)
+    let queued = false
+    const spy = vi.spyOn(a.store, 'outbox').mockImplementation((limit) => {
+      const frames = outbox(limit)
+      if (frames.length === 0 && !queued) {
+        queued = true
+        a.vault.appendStream('log', Uint8Array.of(2))
+      }
+      return frames
+    })
+    await a.vault.synchronize()
+    spy.mockRestore()
+    expect(queued).toBe(true)
+    expect(a.store.pending()).toBe(0)
+    relay.refusals.set('publish', ['bad-frame'])
+    a.vault.appendStream('log', Uint8Array.of(3))
+    await expect(a.vault.synchronize()).rejects.toThrow('unpublished')
+  })
 })
 
 it('names a document by an id that hides its name', () => {

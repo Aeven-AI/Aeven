@@ -161,3 +161,20 @@ it('starts a folder over that moved to another directory', async () => {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+it('shares a folder asked for again after its directory could not be created', async () => {
+  const { sync, requests } = provider('none')
+  const root = await mkdtemp(join(tmpdir(), 'file-sync-blocked-'))
+  const folder = { id: 'blocked' as FileSyncFolderId, owner: 'o1', path: join(root, 'drive', 'notes') }
+  try {
+    // A file where the directory's parent belongs, as a drive that is not mounted yet leaves nothing to create it in.
+    await writeFile(join(root, 'drive'), '')
+    await expect(sync.share(folder)).rejects.toThrow()
+    expect(sync.folderAt(folder.path)).toBeUndefined()
+    await rm(join(root, 'drive'))
+    await sync.share(folder)
+    expect(requests).toContain('PUT /rest/config/folders/blocked')
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})

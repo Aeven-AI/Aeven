@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Branded } from '@aeven/brand'
+import { replaceFile } from './page-copies.ts'
 
 /** One version of a site folder: the SHA-256 of its files' places and hashes, in place order. */
 export type AppVersionId = Branded<'AppVersionId'>
@@ -95,6 +96,9 @@ async function mapBounded<T>(items: readonly T[], limit: number, work: (item: T)
   if (rejected !== undefined) throw rejected.reason
 }
 
+/** A version lists a file whose content has yet to arrive here from the device that kept it. */
+export class VersionContentMissingError extends Error {}
+
 /** The Host's store of earlier site folder versions. */
 export class AppVersions {
   /** One promise per site, so two keepings of one site never interleave their writes. */
@@ -164,11 +168,13 @@ export class AppVersions {
       }
       await mapBounded([...uniqueByHash], FILE_CONCURRENCY, async ([hash, file]) => {
         const stored = join(folder, 'files', hash)
-        if (await exists(stored)) return
+        const size = await stat(stored).then(entry => entry.size, () => undefined)
+        if (size !== undefined && size === (read.get(hash)?.byteLength ?? size)) return
         // A file hashed by an earlier keeping whose content the store no longer holds is read again.
         const content = read.get(hash) ?? await file.read()
         if (sha256(content) !== hash) throw new Error(`${file.place} changed while its version was kept`)
-        await writeFile(stored, content)
+        // File sync sends what it finds under the name, so the content appears there whole.
+        await replaceFile(stored, content)
       })
       // In place order, so every device stores one version as the same bytes.
       const listed = Object.fromEntries(Object.keys(hashes).sort().map(place => [place, hashes[place]]))
@@ -206,10 +212,16 @@ export class AppVersions {
    * @param site - the site's id.
    * @param hash - the content's SHA-256, as a version lists it.
    * @returns the content.
+   * @throws VersionContentMissingError while the store does not hold the whole content.
    */
   async content(site: string, hash: string): Promise<Uint8Array> {
     if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error(`no kept file ${hash}`)
-    return await readFile(join(this.#folder(site), 'files', hash))
+    const content = await readFile(join(this.#folder(site), 'files', hash)).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined
+      throw error
+    })
+    if (content === undefined || sha256(content) !== hash) throw new VersionContentMissingError(`the content ${hash} is not here`)
+    return content
   }
 
   #folder(site: string): string {
@@ -278,20 +290,5 @@ export class AppVersions {
     } finally {
       if (this.#queues.get(site) === next) this.#queues.delete(site)
     }
-  }
-}
-
-/**
- * Whether a path names an existing entry.
- * @param path - the path.
- * @returns true when something is there.
- */
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path)
-    return true
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return false
-    throw error
   }
 }

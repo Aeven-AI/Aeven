@@ -337,8 +337,8 @@ it('allocates maintenance snapshot counters with their outbox insertion', async 
   for (const update of updates) a.store.appendDocUpdate(id, update)
   let last = 0
   for (let i = 0; i < 20; i++) last = a.store.nextCounter(id)
-  await offload.maintain({ path: a.store.path, doc: id, compact: true,
-    snapshot: { accountKey: key, device: a.store.deviceId(), covers: 10 } })
+  await offload.maintain({ path: a.store.path, doc: id, compact: true, accountKey: key,
+    snapshot: { device: a.store.deviceId(), covers: 10 } })
   const queued = a.store.outbox()[0]!
   const snapshotCounter = readEnvelopeHeader(queued.frame).counter
   expect(snapshotCounter).toBeGreaterThan(last)

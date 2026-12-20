@@ -31,6 +31,7 @@ export type WorkerRequest =
   | { readonly id: number; readonly method: 'entries'; readonly path: string; readonly doc: string; readonly maps: readonly string[] }
   | { readonly id: number; readonly method: 'prepare'; readonly frame: Uint8Array; readonly accountKey: Uint8Array; readonly maxBytes: number }
   | ({ readonly id: number; readonly method: 'reconcile' } & ReconcileRequest)
+  | { readonly id: number; readonly method: 'reclaim'; readonly path: string; readonly freeRatio: number }
 
 /** Queue what this device's copy of a document holds and the relay's copy lacks; the worker reads and writes the store. */
 export interface ReconcileRequest {
@@ -40,7 +41,7 @@ export interface ReconcileRequest {
   readonly doc: string
   /** The updates and snapshots of the document the relay holds that the account's other devices received. */
   readonly held: readonly Uint8Array[]
-  /** The account key the frame is sealed under. */
+  /** The account key the frame is sealed under; nothing is queued once the store holds another. */
   readonly accountKey: Uint8Array
   /** This device. */
   readonly device: DeviceId
@@ -54,9 +55,10 @@ export interface MaintainRequest {
   readonly doc: string
   /** Whether to replace the stored updates with one merged update. */
   readonly compact: boolean
+  /** The account key the store held when the request was made; nothing is written once it holds another. */
+  readonly accountKey: Uint8Array
   /** Seal input for a snapshot frame queued with the relay sequence number it covers. */
   readonly snapshot?: {
-    readonly accountKey: Uint8Array
     readonly device: DeviceId
     readonly covers: number
   }
@@ -174,6 +176,18 @@ export class SyncOffload {
    */
   async reconcile(request: ReconcileRequest): Promise<boolean> {
     return await this.request({ method: 'reconcile', ...request }) as boolean
+  }
+
+  /**
+   * Rewrite a store's file without its free pages when they exceed a share of it. Other connections read meanwhile
+   * and their writes wait. A process that ends half-way leaves the file as it was. Nothing else the worker serves is
+   * answered until it ends, so it takes a worker of its own.
+   * @param path - the store's database path.
+   * @param freeRatio - the share of free pages.
+   * @returns whether the file was rewritten.
+   */
+  async reclaim(path: string, freeRatio: number): Promise<boolean> {
+    return await this.request({ method: 'reclaim', path, freeRatio }) as boolean
   }
 
   /** Stop the worker; requests it held fail. */

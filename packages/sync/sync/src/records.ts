@@ -4,7 +4,7 @@
  * record leaves a tombstone, so a device that was away does not bring it back.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
+import type { Item, Map as YMap, Transaction, YMapEvent } from 'yjs'
 import type { SyncDocument } from './index.ts'
 import { opensDocuments } from './status.ts'
 
@@ -51,25 +51,64 @@ export function laterThan(previous: number | undefined): number {
 
 /**
  * Put back the later of two entries written at the same time on two devices. A Yjs map keeps one of them by writer id,
- * whichever was written later; the device whose entry lost writes it again when it carries the later time, and the
- * rewrite, made after both, reaches every device. Call it in the map's observer, before storing the changed entries.
+ * whichever was written later; a device that holds both writes the hidden one again when it carries the later time, and
+ * the rewrite, made after both, reaches every device. An entry whose writer had seen the other replaces it whatever
+ * their times. Call it in the map's observer, before storing the changed entries, and {@link keepLaterEntries} once
+ * when the document opens.
  * @param event - another device's change.
  * @param timeOf - when an entry was written, in milliseconds since the Unix epoch, or undefined when it does not say.
  */
 export function keepLaterWrites<T>(event: YMapEvent<T>, timeOf: (entry: T) => number | undefined): void {
+  restoreLater(event.target, event.keysChanged as Set<string>, timeOf)
+}
+
+/**
+ * Apply the rule of {@link keepLaterWrites} to every key of a map just opened: updates stored while the document was
+ * closed change it before any observer is attached. Call it before reading the map or writing to it.
+ * @param map - the map.
+ * @param timeOf - when an entry was written, in milliseconds since the Unix epoch, or undefined when it does not say.
+ */
+export function keepLaterEntries<T>(map: YMap<T>, timeOf: (entry: T) => number | undefined): void {
+  restoreLater(map, map.keys(), timeOf)
+}
+
+function restoreLater<T>(map: YMap<T>, keys: Iterable<string>, timeOf: (entry: T) => number | undefined): void {
   const restored = new Map<string, T>()
-  for (const [key, change] of event.changes.keys) {
-    if (change.action !== 'update') continue
-    const before = change.oldValue as T | undefined
-    const after = event.target.get(key)
-    if (before === undefined || before === null || after === undefined || after === null) continue
-    const [earlier, later] = [timeOf(after), timeOf(before)]
-    if (earlier !== undefined && later !== undefined && later > earlier) restored.set(key, before)
+  for (const key of keys) {
+    const later = laterHidden(map, key, timeOf)
+    if (later !== undefined) restored.set(key, later)
   }
   if (restored.size === 0) return
-  const write = (): void => { for (const [key, entry] of restored) event.target.set(key, entry) }
-  if (event.target.doc === null) write()
-  else event.target.doc.transact(write, KEPT_LATER)
+  const write = (): void => { for (const [key, entry] of restored) map.set(key, entry) }
+  if (map.doc === null) write()
+  else map.doc.transact(write, KEPT_LATER)
+}
+
+/** The latest entry under a key that a write unaware of it hides, when it is later than the visible one. */
+function laterHidden<T>(map: YMap<T>, key: string, timeOf: (entry: T) => number | undefined): T | undefined {
+  const visible = map._map.get(key)
+  const shown = map.get(key)
+  if (visible === undefined || shown === undefined || shown === null) return undefined
+  let time = timeOf(shown)
+  if (time === undefined) return undefined
+  let latest: T | undefined
+  // Every device holds a key's writes in the same order, so equal times pick the same entry everywhere.
+  for (let item = visible.left; item !== null; item = item.left) {
+    if (item.id.client === visible.id.client || replacedKnowingly(item)) continue
+    const entry = item.content.getContent().at(-1) as T | null | undefined
+    if (entry === undefined || entry === null) continue
+    const at = timeOf(entry)
+    if (at === undefined || at <= time) continue
+    time = at
+    latest = entry
+  }
+  return latest
+}
+
+/** Whether a later write under the same key was made by a device that saw this one: Yjs places it right after it. */
+function replacedKnowingly(item: Item): boolean {
+  const origin = item.right?.origin
+  return origin != null && origin.client === item.lastId.client && origin.clock === item.lastId.clock
 }
 
 /** Origin of the transaction that writes a later entry again. */
@@ -138,6 +177,8 @@ export class AccountRecords<T> {
     if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, this.options.document).then(async (handle) => {
       const map = this.mapOf(handle)
+      // Before the waiting keys are written, so those count from the latest entry.
+      keepLaterEntries(map, entry => entry.changedAt)
       this.flush(owner, handle)
       map.observe((event: YMapEvent<RecordEntry<T>>, transaction: Transaction) => {
         if (transaction.local) return

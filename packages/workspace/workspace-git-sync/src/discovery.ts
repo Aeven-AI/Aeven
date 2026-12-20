@@ -4,6 +4,7 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { lacksIndex } from './metadata.ts'
 import { remoteKey } from './remote.ts'
 
 /** Where and how long discovery looks. */
@@ -94,10 +95,10 @@ async function list(roots: readonly string[], depth: number): Promise<string[]> 
   return found
 }
 
-/** The remote keys a directory's Git configuration lists, empty when the directory is not the top of a work tree. */
+/** The remote keys a directory's Git configuration lists, empty when the directory is not the top of a checked-out work tree. */
 async function remotesOf(directory: string): Promise<string[]> {
   const config = await configPath(directory)
-  if (config === undefined) return []
+  if (config === undefined || lacksIndex(directory)) return []
   let text: string
   try {
     text = await readFile(config, 'utf8')

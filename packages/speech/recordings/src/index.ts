@@ -17,7 +17,7 @@ import { brandString } from '@aeven/brand'
 // Type-only: the Aeven folder's Context merge (ctx.aevenFolder).
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/host-account-data'
-import { keepLaterWrites, laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
 import type { Config } from './config.ts'
 import type { RecordingId, RecordingSummary, SavedRecording } from './types.ts'
 
@@ -345,6 +345,7 @@ export class Recordings extends Service {
     const opening = sync.openDocument(owner, DOCUMENT).then(async (handle) => {
       const map = handle.doc.getMap<Entry>(MAP)
       const entries = await this.load(owner)
+      keepLaterEntries(map, entry => entry.changedAt)
       let changed = false
       for (const [id, remote] of map.entries()) {
         const local = entries.get(id)
@@ -356,15 +357,16 @@ export class Recordings extends Service {
           if (remote === undefined || local.changedAt > remote.changedAt) map.set(id, local)
         }
       })
-      if (changed) {
-        await this.persist(owner)
-        this.ctx.emit('sync/changed', owner, 'recordings')
-      }
+      // Before the merged entries are written to disk: a change that arrives meanwhile is taken too.
       map.observe((event: YMapEvent<Entry>, transaction: Transaction) => {
         if (transaction.local) return
         keepLaterWrites(event, entry => entry.changedAt)
         void this.take(owner, map, event.keysChanged)
       })
+      if (changed) {
+        await this.persist(owner)
+        this.ctx.emit('sync/changed', owner, 'recordings')
+      }
       void this.settleAudio(owner)
       return handle
     }, (error: unknown) => {

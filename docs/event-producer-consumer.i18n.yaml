@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/event-producer-consumer.md
-event-producer-consumer.md: 3817fa8c45cd3d95ed284f9264aa7888ee1cf009
-event-producer-consumer.zh.md: 019b9c3325701e536caca69ed8b41caa070c4b56
+event-producer-consumer.md: 007672b06da521ba9137820b887f78af1f3e60ed
+event-producer-consumer.zh.md: d1c7d1459ce0fddb71974029569b159502db05bc

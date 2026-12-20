@@ -629,7 +629,7 @@ export abstract class Sync extends Service {
 export default Sync
 
 export { opensDocuments } from './status.ts'
-export { AccountRecords, keepLaterWrites, laterThan } from './records.ts'
+export { AccountRecords, keepLaterEntries, keepLaterWrites, laterThan } from './records.ts'
 export type { AccountRecordsOptions } from './records.ts'
 export { LeaseHolder } from './lease.ts'
 export type { LeaseHolderOptions, LeaseHolderTiming } from './lease.ts'

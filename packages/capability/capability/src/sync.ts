@@ -7,7 +7,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import { keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
 
 const DOCUMENT = 'capabilities'
 
@@ -59,6 +59,7 @@ export class CapabilitySync {
     if (sync === undefined || !opensDocuments(sync.status(owner))) return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
       const map = handle.doc.getMap<SyncedCapability>('capabilities')
+      keepLaterEntries(map, entry => entry.changedAt)
       this.take(owner, map, map.keys())
       // Capabilities written before this device synced, or before the account's documents started over.
       void this.seed(owner, new Set(map.keys())).catch((error: unknown) => {

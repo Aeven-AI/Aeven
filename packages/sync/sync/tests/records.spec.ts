@@ -103,6 +103,16 @@ describe('AccountRecords', () => {
     }
   })
 
+  it('lets a write made after seeing another replace it, though it carries an earlier time', async () => {
+    const network = new MemorySyncNetwork()
+    const a = host(network.device(), { one: 'first' })
+    await a.records.attach(OWNER)
+    const other = await network.device().asSync().openDocument(OWNER, 'things')
+    other.doc.getMap('records').set('one', { value: 'second', changedAt: 1 })
+    await vi.waitFor(() => { expect(a.local.get('one')).toBe('second') })
+    expect(other.doc.getMap('records').get('one')).toEqual({ value: 'second', changedAt: 1 })
+  })
+
   it('counts a write made after seeing another as the later one, though the other device\'s clock is ahead', async () => {
     const network = new MemorySyncNetwork()
     const a = host(network.device())

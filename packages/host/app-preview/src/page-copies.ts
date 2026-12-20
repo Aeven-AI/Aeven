@@ -67,6 +67,8 @@ export interface PublishRequest {
   readonly page: string
   /** When it was asked, in milliseconds since the Unix epoch on the asking device's clock. */
   readonly at: number
+  /** The device asked; absent from an earlier version, which asks the device that wrote the account's copy. */
+  readonly device?: string
 }
 
 /** How the device holding a folder answered a {@link PublishRequest}. */
@@ -102,7 +104,10 @@ function requestIn(text: string): PublishRequest | undefined {
     || typeof asked.page !== 'string' || asked.page === '' || typeof asked.at !== 'number') {
     return undefined
   }
-  return { id: asked.id, site: asked.site, sessionId: asked.sessionId, folder: asked.folder, page: asked.page, at: asked.at }
+  return {
+    id: asked.id, site: asked.site, sessionId: asked.sessionId, folder: asked.folder, page: asked.page, at: asked.at,
+    ...typeof asked.device === 'string' ? { device: asked.device } : {},
+  }
 }
 
 /**
@@ -135,8 +140,12 @@ function resultIn(text: string): PublishResult | undefined {
   }
 }
 
-/** Replace a file by renaming a sibling over it; file sync leaves `*.tmp` files where they are. */
-async function replaceFile(path: string, content: Uint8Array | string): Promise<void> {
+/**
+ * Replace a file by renaming a sibling over it; file sync leaves `*.tmp` files where they are.
+ * @param path - the file's absolute path.
+ * @param content - its new content.
+ */
+export async function replaceFile(path: string, content: Uint8Array | string): Promise<void> {
   const partial = `${path}.${randomBytes(4).toString('hex')}.tmp`
   await writeFile(partial, content)
   await rename(partial, path)
@@ -296,6 +305,17 @@ export class PageCopies {
     await mkdir(join(root, 'pages'), { recursive: true })
     await replace(list, text)
     return [...changed, `pages/${key}.json`]
+  }
+
+  /**
+   * When a folder's copy last changed, on the clock of the device that kept it; file sync keeps files' own times.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @returns milliseconds since the epoch, or undefined when no copy is kept.
+   */
+  async keptAt(owner: string, key: string): Promise<number | undefined> {
+    const root = this.folderOf(owner)
+    return root === undefined ? undefined : stat(join(root, 'pages', `${key}.json`)).then(entry => entry.mtimeMs, () => undefined)
   }
 
   /**

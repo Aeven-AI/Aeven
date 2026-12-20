@@ -13,7 +13,7 @@ kind: "package-reference"
 
 `joinProject` 为设备上登录的成员账户同步共享项目的文档并返回项目的作用域，每个接受 `owner` 的方法都接受该作用域；`leaveProject` 为一个成员停止同步，并在设备上没有成员再同步它时删除设备上的副本。`projectMembers` 列出设备上同步某个项目的成员。作用域的变化由 `sync/project-status`、`sync/project-document` 和 `sync/project-reset` 通告，从不使用账户事件，因此账户 Consumer 不会把项目误当成账户；`projectOf` 给出这些事件所带作用域对应的项目。设备上最后一个成员离开后，提供者先等待 `sync/project-left` 的监听器（它们仍可读取该作用域），再删除设备上的副本。没有共享项目的提供者拒绝这两个方法。
 
-`AccountRecords` 使账户的某一类本地存储记录在其各设备上保持一致，供按键存储记录的 Consumer 使用。Consumer 指定文档名、读取本地记录、存储另一台设备写入的内容，并在每次本地写入或移除后调用 `changed(owner, key)`。最后写入的条目生效，移除会留下墓碑，在账户文档能够打开之前所做的写入会在文档打开后发布，重启后也是如此，持有不同记录的设备最终都拥有全部记录。它在本地更改后以及存储另一台设备的更改后，发出带有账户和 Consumer 的 `kind` 的 `sync/changed`，由 [Remote 装配](../../api/remotes/README.zh.md#forwarded-host-events)转发给该账户已打开的页面。拥有自己文档的 Consumer 自行发出同一事件，在 `opensDocuments(status)` 成立时（包括用户关闭同步期间）打开文档，并用两个辅助函数遵守相同规则：`laterThan(previous)` 给出的写入时间总是晚于它所替换的写入，即使后者来自时钟偏快的设备；`keepLaterWrites(event, timeOf)` 在映射的观察者中最先调用，在设备彼此断开期间写入的两个条目中恢复较晚的那个。
+`AccountRecords` 使账户的某一类本地存储记录在其各设备上保持一致，供按键存储记录的 Consumer 使用。Consumer 指定文档名、读取本地记录、存储另一台设备写入的内容，并在每次本地写入或移除后调用 `changed(owner, key)`。最后写入的条目生效，移除会留下墓碑，在账户文档能够打开之前所做的写入会在文档打开后发布，重启后也是如此，持有不同记录的设备最终都拥有全部记录。它在本地更改后以及存储另一台设备的更改后，发出带有账户和 Consumer 的 `kind` 的 `sync/changed`，由 [Remote 装配](../../api/remotes/README.zh.md#forwarded-host-events)转发给该账户已打开的页面。拥有自己文档的 Consumer 自行发出同一事件，在 `opensDocuments(status)` 成立时（包括用户关闭同步期间）打开文档，并用三个辅助函数遵守相同规则：`laterThan(previous)` 给出的写入时间总是晚于它所替换的写入，即使后者来自时钟偏快的设备；`keepLaterWrites(event, timeOf)` 在映射的观察者中最先调用，在设备彼此断开期间写入的两个条目中恢复较晚的那个；`keepLaterEntries(map, timeOf)` 在文档打开时、读取映射之前调用一次，对文档关闭期间到达的条目执行同样的恢复。
 
 `sync/progress` 收集对话发布计数，包括尚未进入传输队列的已发现历史记录。这些计数与排队的中转帧分开。状态还报告下载追赶进度和失败的传输；`sync/devices` 报告设备列表的更改。
 

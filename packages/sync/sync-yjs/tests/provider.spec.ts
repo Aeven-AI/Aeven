@@ -4,15 +4,16 @@
  * switch, coordinates leases, resumes after a restart, and handles a missing session token or relay. Shared projects
  * sync as their own scopes for the member accounts that joined them.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { credentialRef } from '@aeven/credentials'
 import type { Sync } from '@aeven/sync'
-import { keyIdOf } from '@aeven/sync-vault'
+import { keyIdOf, type OpaqueId } from '@aeven/sync-vault'
 import YjsSync from '../src/index.ts'
+import { SyncStore } from '../src/store.ts'
 import { FakeRelay } from './fake-relay.ts'
 
 let relay: FakeRelay
@@ -39,7 +40,13 @@ interface Host {
 /** Owners whose token never resolves, as when no client of the account holds a session. */
 const signedOut = new Set<string>()
 
-async function host(options: { home?: string; relayUrl?: string; deviceName?: string; presenceMs?: number } = {}): Promise<Host> {
+async function host(options: {
+  home?: string
+  relayUrl?: string
+  deviceName?: string
+  presenceMs?: number
+  reclaimDelayMs?: number
+} = {}): Promise<Host> {
   const home = options.home ?? mkdtempSync(join(tmpdir(), 'sync-host-'))
   if (options.home === undefined) cleanups.push(() => { rmSync(home, { recursive: true, force: true }) })
   vi.stubEnv('AVN_HOME', home)
@@ -54,7 +61,8 @@ async function host(options: { home?: string; relayUrl?: string; deviceName?: st
     reconnectMs: 100, connectTimeoutMs: 2000, requestTimeoutMs: 2000, heartbeatMs: 0, silenceTimeoutMs: 1_000,
     trafficReportMs: 0, trafficReportBytes: 1,
     compactAfter: 50, openCompactAfter: 50, compactBytes: 8_388_608,
-    snapshotAfter: 50, churnUpdates: 10_000, churnWindowMs: 3_600_000, reclaimFreeRatio: 0.5, applyFrames: 200,
+    snapshotAfter: 50, churnUpdates: 10_000, churnWindowMs: 3_600_000,
+    reclaimFreeRatio: 0.5, reclaimDelayMs: options.reclaimDelayMs ?? 60_000, applyFrames: 200,
     applyPauseMs: 0, pageFrames: 500, statusMs: 0, publishFrames: 100, publishBytes: 2_097_152,
     lan: false, lanPort: 0, lanRetryMs: 100, lanMaxBytes: 65_536, keepConnected: false, presenceMs: options.presenceMs ?? 60_000,
     firstDocuments: [],
@@ -297,6 +305,44 @@ describe('the Yjs sync provider', () => {
     reopened.close()
     signedOut.delete(account)
     await online(again, account)
+  })
+
+  it('rewrites a store without its free pages only once the account is idle, and keeps taking writes meanwhile', async () => {
+    const first = await host()
+    const account = owner()
+    first.signIn(account)
+    await online(first, account)
+    const doc = await first.sync.openDocument(account, 'kept')
+    doc.doc.getMap('m').set('k', 1)
+    doc.close()
+    await first.sync.synchronize(account)
+    await first.fiber.dispose()
+    const path = join(first.home, 'accounts', readdirSync(join(first.home, 'accounts'))[0]!, 'sync', 'sync.db')
+    const store = new SyncStore(path, account)
+    for (let index = 0; index < 64; index++) store.appendDocUpdate('grown' as OpaqueId, new Uint8Array(65_536).fill(index))
+    store.retireDocument('grown' as OpaqueId)
+    store.close()
+    const grown = statSync(path).size
+
+    const waiting = await host({ home: first.home })
+    expect(waiting.sync.status(account).device).toBeDefined()
+    expect(statSync(path).size).toBe(grown)
+    await waiting.fiber.dispose()
+
+    const second = await host({ home: first.home, reclaimDelayMs: 1 })
+    const again = await second.sync.openDocument(account, 'kept')
+    let writes = 0
+    await vi.waitFor(() => {
+      again.doc.getMap('m').set('writes', ++writes)
+      expect(statSync(path).size).toBeLessThan(grown / 4)
+    }, { interval: 5, timeout: 10_000 })
+    again.doc.getMap('m').set('after', true)
+    again.close()
+    await second.fiber.dispose()
+    const third = await host({ home: first.home })
+    const kept = await third.sync.openDocument(account, 'kept')
+    expect(kept.doc.getMap('m').toJSON()).toEqual({ k: 1, writes, after: true })
+    kept.close()
   })
 
   it('starts with every other account when one account\'s store cannot be opened', async () => {

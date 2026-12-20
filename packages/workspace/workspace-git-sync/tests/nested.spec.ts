@@ -4,7 +4,7 @@
  * a turn. The case is a website folder that is itself a repository, with unrelated history and the same remote, holding
  * the site's repository in `site/`; a copy cloned from the remote then holds the site one folder too high.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -55,15 +55,19 @@ function account() {
   }
   const published = new Map<FileSyncFolderId, string>()
   const warnings: string[] = []
+  /** The account's devices as it lists them. */
+  const listed = [{ id: 'desktop', name: 'The desktop' }]
+  /** Devices whose file transport is not running. */
+  const offline = new Set<string>()
 
   /** A device holding the workspace's work tree at `path`, running Git through `runner`. */
-  function device(id: string, path: string, runner: Git = realGit()) {
+  function device(id: string, path: string, runner: Git = realGit(), retryMs = 60_000) {
     const home = join(root, id)
     mkdirSync(home, { recursive: true })
     const workspace = { id: WORKSPACE, kind: 'folder', path, owner: OWNER, isBuiltIn: false, updatedAt: '2026-01-01T00:00:00.000Z' }
     const fileSync = {
-      connected: () => Promise.resolve(true),
-      peerId: () => Promise.resolve(`${id}-peer`),
+      connected: (peer: string) => Promise.resolve(!offline.has(peer)),
+      peerId: vi.fn(() => Promise.resolve(`${id}-peer`)),
       share: async (folder: FileSyncFolder) => {
         const from = published.get(folder.id)
         if (from === undefined) published.set(folder.id, folder.path)
@@ -90,7 +94,7 @@ function account() {
         status: () => ({ state: 'ready', device: id }),
         openDocument: (_owner: string, name: string) => Promise.resolve({ doc: copy(id, name), close: () => {} }),
         retireDocument: () => Promise.resolve(),
-        devices: () => Promise.resolve([{ id: 'desktop', name: 'The desktop' }]),
+        devices: () => Promise.resolve(listed),
       },
       bail: () => undefined,
       get: (name: string) => name === 'fileSync' ? fileSync : undefined,
@@ -101,7 +105,7 @@ function account() {
       root: join(home, 'projects'),
       transferRoot: join(home, 'transfer'),
       startDelayMs: 0,
-      retryMs: 60_000,
+      retryMs,
       checkpointMaxBytes: 10 * 1024 * 1024,
       checkpointFileConcurrency: 4,
       checkpointSkip: [],
@@ -131,10 +135,12 @@ function account() {
     }
     const description = (): SyncedRepository | undefined =>
       copy(id, 'workspace-git/repository-holders').getMap<SyncedRepository>('repositories').get(WORKSPACE)
-    return { repositories, pass, description }
+    const turns = (): string[] => [...copy(id, 'workspace-git/repository-holders').getMap('turns').keys()]
+    const checkpoints = (): string[] => [...copy(id, 'workspace-git/repository-holders').getMap('checkpoints').keys()]
+    return { repositories, pass, description, turns, checkpoints, peerId: fileSync.peerId }
   }
 
-  return { root, remotes, device, warnings }
+  return { root, remotes, device, warnings, offline, listed }
 }
 
 /**
@@ -253,6 +259,101 @@ describe('a repository inside a repository workspace', () => {
   })
 })
 
+describe('a repository inside a workspace whose arrival was cut short', () => {
+  /** A cloud copy of the website folder, whose description names the site on `branch`. */
+  async function arriving(branch: string) {
+    const made = account()
+    const { remote, folder } = await website(made)
+    const path = join(made.root, 'cloud-home', 'copy')
+    await git(made.root, 'init', path)
+    const cloud = made.device('cloud', path, realGit(), 0)
+    const entry = { device: 'desktop', bytes: 1, nested: [{ path: 'site', remote, branch, bytes: 1 }] } as SyncedRepository
+    await cloud.repositories.attach(OWNER)
+    return { made, folder, path, cloud, entry, site: join(path, 'site') }
+  }
+  type Arrival = Awaited<ReturnType<typeof arriving>>
+  /** One try of the description's nested repositories. */
+  const arrive = (of: Arrival): Promise<void> =>
+    (of.cloud.repositories as unknown as { arriveNested(workspace: unknown, path: string, nested: unknown): Promise<void> })
+      .arriveNested({ id: WORKSPACE }, of.path, of.entry.nested)
+  const branch = async (path: string): Promise<string> => (await git(path, 'branch', '--show-current')).trim()
+  const push = (of: Arrival): Promise<string> => git(join(of.folder, 'site'), 'push', 'origin', 'HEAD:refs/heads/menu')
+
+  it('takes its published branch once the remote has it', async () => {
+    const of = await arriving('menu')
+    await arrive(of)
+    expect(await branch(of.site)).toBe('main')
+    await push(of)
+    await arrive(of)
+    expect(await branch(of.site)).toBe('menu')
+    // Arrived: the branch somebody checks out next is theirs.
+    await git(of.site, 'switch', 'main')
+    await arrive(of)
+    expect(await branch(of.site)).toBe('main')
+  })
+
+  it('stays on its branch while somebody changes or committed files in it', async () => {
+    const of = await arriving('menu')
+    await arrive(of)
+    await push(of)
+    write(join(of.site, 'index.html'), 'changed\n')
+    await arrive(of)
+    expect(await branch(of.site)).toBe('main')
+    expect(readFileSync(join(of.site, 'index.html'), 'utf8')).toBe('changed\n')
+    await git(of.site, 'commit', '-am', 'changed')
+    await arrive(of)
+    expect(await branch(of.site)).toBe('main')
+  })
+
+  /** Leave what a clone killed while it checked files out leaves, with the given files. */
+  async function killedClone(of: Arrival, files: readonly string[]): Promise<void> {
+    await git(of.path, 'clone', '--no-checkout', '-c', 'aeven.arriving=..', of.entry.nested?.[0]?.remote ?? '', of.site)
+    for (const file of files) write(join(of.site, file), 'mine\n')
+  }
+
+  it('is cloned again after this device was killed while it cloned', async () => {
+    const of = await arriving('main')
+    await killedClone(of, [])
+    await arrive(of)
+    expect(readFileSync(join(of.site, 'index.html'), 'utf8')).toBe('<!doctype html>\n')
+    expect((await git(of.site, 'status', '--porcelain')).trim()).toBe('')
+  })
+
+  it('takes its published branch after this device was killed between its clone and that branch', async () => {
+    const of = await arriving('menu')
+    await push(of)
+    await git(of.path, 'clone', '-c', 'aeven.arriving=..', of.entry.nested?.[0]?.remote ?? '', of.site)
+    await arrive(of)
+    expect(await branch(of.site)).toBe('menu')
+  })
+
+  it('keeps the files that lie in a clone this device was killed in, and publishes none of it as deleted', async () => {
+    const of = await arriving('main')
+    await killedClone(of, ['notes.md'])
+    await arrive(of)
+    expect(readFileSync(join(of.site, 'notes.md'), 'utf8')).toBe('mine\n')
+    await of.cloud.pass()
+    expect(of.cloud.checkpoints().some(key => key.includes('site'))).toBe(false)
+  })
+
+  it('gets the submodules that could not be cloned with it', async () => {
+    const of = await arriving('main')
+    const lib = join(of.made.root, 'remotes', 'lib.git')
+    await git(of.made.root, 'init', '--bare', lib)
+    await git(join(of.folder, 'site'), 'push', lib, 'HEAD:main')
+    await git(join(of.folder, 'site'), 'submodule', 'add', `${of.made.remotes}lib.git`, 'lib')
+    await git(join(of.folder, 'site'), 'commit', '-m', 'lib')
+    await git(join(of.folder, 'site'), 'push', 'origin', 'HEAD:main')
+    renameSync(lib, `${lib}.away`)
+    await arrive(of)
+    expect(existsSync(join(of.site, 'index.html'))).toBe(true)
+    expect(existsSync(join(of.site, 'lib', 'index.html'))).toBe(false)
+    renameSync(`${lib}.away`, lib)
+    await arrive(of)
+    expect(existsSync(join(of.site, 'lib', 'index.html'))).toBe(true)
+  })
+})
+
 describe('a turn on one device', () => {
   /** A repository both devices hold. */
   async function shared() {
@@ -266,7 +367,7 @@ describe('a turn on one device', () => {
       await device.pass()
       return { ...device, page: join(path, 'index.html') }
     }
-    return { desktop: await at('desktop'), cloud: await at('cloud') }
+    return { made, desktop: await at('desktop'), cloud: await at('cloud') }
   }
   const signal = new AbortController().signal
 
@@ -298,5 +399,25 @@ describe('a turn on one device', () => {
     const { desktop, cloud } = await shared()
     await desktop.repositories.beforeTurn(SESSION, signal)
     expect(await cloud.repositories.missingFrom(SESSION, signal)).toEqual({ device: 'The desktop', connected: true })
+  })
+
+  it('whose device left before it sent the work is named without a wait, unless the account no longer lists it', async () => {
+    const { made, desktop, cloud } = await shared()
+    await desktop.repositories.beforeTurn(SESSION, signal)
+    made.offline.add('desktop-peer')
+    expect(await cloud.repositories.missingFrom(SESSION, signal)).toEqual({ device: 'The desktop', connected: false })
+    made.listed.length = 0
+    expect(await cloud.repositories.missingFrom(SESSION, signal)).toBeUndefined()
+  })
+
+  it('that ended before the device knew its peer leaves no statement behind', async () => {
+    const { desktop } = await shared()
+    const peer: PromiseWithResolvers<string> = Promise.withResolvers()
+    desktop.peerId.mockImplementationOnce(() => peer.promise)
+    await desktop.repositories.beforeTurn(SESSION, signal)
+    await desktop.repositories.released(OWNER, SESSION)
+    peer.resolve('desktop-peer')
+    await new Promise(resolve => setImmediate(resolve))
+    expect(desktop.turns()).toEqual([])
   })
 })

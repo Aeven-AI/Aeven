@@ -13,7 +13,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
-import { keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, opensDocuments, type SyncDocument } from '@aeven/sync'
 import { boardSchema, handoffSchema, runSchema } from './domain.ts'
 import type { AutomationBoard, AutomationDefinition, AutomationId, AutomationRun, AutomationRunId, AutomationRunnerId, Handoff, HostProfile } from './types.ts'
 
@@ -134,9 +134,11 @@ export class DefinitionSync {
       }
       hosts.observe(onHosts)
       const map = handle.doc.getMap<SyncedDefinition>('definitions')
+      keepLaterEntries(map, entry => entry.changedAt)
       this.take(map, map.keys())
       const records = (['boards', 'handoffs'] as const).map((kind) => {
         const records = handle.doc.getMap<SyncedRecord<RecordKinds[typeof kind]>>(kind)
+        keepLaterEntries(records, entry => entry.changedAt)
         const takeRecords = (keys: Iterable<string>): void => {
           for (const key of keys) {
             const entry = records.get(key)

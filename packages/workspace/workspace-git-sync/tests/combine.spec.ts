@@ -10,7 +10,7 @@ import { brandString } from '@aeven/brand'
 import type { WorkspaceId } from '@aeven/workspace'
 import { repositoryUnit } from '../src/nested.ts'
 import type { Checkpoint } from '../src/work-state.ts'
-import type { Git, GitRun } from '../src/git.ts'
+import type { Git, GitResult, GitRun } from '../src/git.ts'
 import { account, git, realGit, write, type Device } from './devices.ts'
 
 const unit = repositoryUnit(brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111'))
@@ -298,6 +298,173 @@ describe('a work tree', () => {
   })
 })
 
+/** This machine's Git, where `hook` runs before each command and may answer it instead. */
+function hooked(hook: (args: readonly string[], run: GitRun) => Promise<GitResult | undefined>): Git {
+  const real = realGit()
+  return Object.assign(Object.create(real) as Git, {
+    run: async (args: readonly string[], run: GitRun) => await hook(args, run) ?? await real.run(args, run),
+  })
+}
+
+describe('a person\'s own stash', () => {
+  const refused: GitResult = { exitCode: 1, stdout: '', stderr: 'refused' }
+
+  /** The desktop keeps a stash of its own, and its other change is undone right before Æven stashes it. */
+  async function undone(refuse?: string) {
+    const gone = { path: '', armed: false }
+    const { desktop, laptop } = await setup([], hooked(async (args) => {
+      if (!gone.armed) return undefined
+      if (args[0] === 'stash' && args[1] === 'push') await git(gone.path, 'checkout', '--', 'nav.txt')
+      return args[0] === refuse ? refused : undefined
+    }))
+    gone.path = desktop.path
+    desktop.edit('app.txt', lines({ 3: 'mine' }), 5)
+    desktop.edit('mine.txt', 'mine\n', 5)
+    await desktop.git('stash', 'push', '--include-untracked', '-m', 'mine')
+    const own = await desktop.git('rev-parse', 'stash@{0}')
+    const untouched = async (): Promise<void> => {
+      expect(await desktop.stashes()).toBe(1)
+      expect(await desktop.git('rev-parse', 'stash@{0}')).toBe(own)
+      expect(desktop.has('mine.txt')).toBe(false)
+    }
+    return { desktop, laptop, gone, untouched }
+  }
+
+  it('stays when the changes a checkpoint already holds are undone before they are stashed', async () => {
+    const { desktop, laptop, gone, untouched } = await undone()
+    desktop.edit('nav.txt', lines({ 2: 'desktop' }), 10)
+    await desktop.leave()
+    await laptop.begin()
+    laptop.edit('nav.txt', lines({ 2: 'laptop' }), 20)
+    await laptop.leave()
+    gone.armed = true
+    await desktop.begin()
+    expect(desktop.read('nav.txt')).toBe(lines({ 2: 'laptop' }))
+    expect(desktop.read('app.txt')).toBe(lines())
+    await untouched()
+  })
+
+  it('is not put into the tree when changes to combine are undone before they are stashed', async () => {
+    const { desktop, laptop, gone, untouched } = await undone()
+    laptop.edit('nav.txt', lines({ 9: 'laptop' }), 20)
+    await laptop.leave()
+    desktop.edit('nav.txt', lines({ 2: 'desktop' }), 10)
+    gone.armed = true
+    await desktop.begin()
+    expect(desktop.read('nav.txt')).toBe(lines({ 9: 'laptop' }))
+    expect(desktop.read('app.txt')).toBe(lines())
+    await untouched()
+  })
+
+  it('stays when the checkpoint then cannot be applied', async () => {
+    const { desktop, laptop, gone, untouched } = await undone('apply')
+    laptop.edit('nav.txt', lines({ 9: 'laptop' }), 20)
+    await laptop.leave()
+    desktop.edit('nav.txt', lines({ 2: 'desktop' }), 10)
+    gone.armed = true
+    await desktop.begin()
+    expect((await desktop.git('status', '--porcelain')).trim()).toBe('')
+    await untouched()
+  })
+
+  it('names no file to delete when a checkpoint cannot be applied to a tree without changes', async () => {
+    const { desktop, laptop } = await setup(['.cache'], hooked(args => Promise.resolve(args[0] === 'apply' ? refused : undefined)))
+    desktop.edit('.cache/index', 'first\n', 5)
+    await desktop.git('stash', 'push', '--include-untracked', '-m', 'mine')
+    desktop.edit('.cache/index', 'second\n', 6)
+    laptop.edit('nav.txt', lines({ 9: 'laptop' }), 20)
+    await laptop.leave()
+    await desktop.begin()
+    expect(desktop.read('.cache/index')).toBe('second\n')
+    expect(await desktop.stashes()).toBe(1)
+  })
+
+  it('stays where it is when it is newer than the entry that held this device\'s changes', async () => {
+    // Another program stashes while the checkpoint comes in: Æven's entry is then the second one.
+    let pushed = false
+    const { desktop, laptop } = await setup([], hooked(async (args, run) => {
+      if (args[0] !== 'apply' || pushed) return undefined
+      pushed = true
+      write(join(run.cwd, 'late.txt'), 'late\n')
+      await git(run.cwd, 'stash', 'push', '--include-untracked', '-m', 'late')
+      return undefined
+    }))
+    laptop.edit('nav.txt', lines({ 9: 'laptop' }), 20)
+    await laptop.leave()
+    desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
+    await desktop.begin()
+    expect(desktop.read('app.txt')).toBe(lines({ 1: 'desktop' }))
+    expect(await desktop.git('stash', 'list', '--format=%s')).toBe('On main: late\n')
+  })
+})
+
+describe('a new file both devices made', () => {
+  /** The laptop commits `made.txt`, or only stages it, while the desktop holds another version Git does not track. */
+  async function made(committed: boolean, here: number, there: number) {
+    const { desktop, laptop } = await setup()
+    laptop.edit('made.txt', 'laptop\n', there)
+    laptop.edit('app.txt', lines({ 1: 'laptop' }), there)
+    await laptop.git('add', 'made.txt')
+    if (committed) await laptop.git('commit', '-am', 'made')
+    await laptop.leave()
+    desktop.edit('made.txt', 'desktop\n', here)
+    desktop.edit('other.txt', 'desktop\n', here)
+    return { desktop, laptop }
+  }
+
+  // Committed work counts from its checkpoint, which only a change after it follows.
+  const AFTER = 1_000_000_000
+  it.each([[true, 10, 20], [true, AFTER, 10], [false, 10, 20], [false, 20, 10]] as const)(
+    'keeps the later version where one device tracks it (committed: %s, here at %i, there at %i)',
+    async (committed, here, there) => {
+      const { desktop } = await made(committed, here, there)
+      await desktop.begin()
+      expect(desktop.read('made.txt')).toBe(here > there ? 'desktop\n' : 'laptop\n')
+      expect(desktop.read('app.txt')).toBe(lines({ 1: 'laptop' }))
+      expect(desktop.read('other.txt')).toBe('desktop\n')
+      expect(await desktop.stashes()).toBe(here > there ? 0 : 1)
+      if (here < there) expect(await desktop.git('show', 'stash@{0}^3:made.txt')).toBe('desktop\n')
+    },
+  )
+
+  it('keeps the other device\'s later version where a tracked file conflicts as well', async () => {
+    const { desktop } = await made(true, 10, 20)
+    desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
+    await desktop.begin()
+    expect(desktop.read('made.txt')).toBe('laptop\n')
+    expect(desktop.read('app.txt')).toBe(lines({ 1: 'laptop' }))
+    expect(desktop.read('other.txt')).toBe('desktop\n')
+    expect(await desktop.stashes()).toBe(1)
+  })
+
+  it.each([[10, 20], [20, 10]] as const)('keeps the later version where only this device staged it (here at %i, there at %i)', async (here, there) => {
+    const { desktop, laptop } = await setup()
+    laptop.edit('made.txt', 'laptop\n', there)
+    laptop.edit('nav.txt', lines({ 2: 'laptop' }), there)
+    await laptop.leave()
+    desktop.edit('made.txt', 'desktop\n', here)
+    await desktop.git('add', 'made.txt')
+    await desktop.begin()
+    expect(desktop.read('made.txt')).toBe(here > there ? 'desktop\n' : 'laptop\n')
+    expect(desktop.read('nav.txt')).toBe(lines({ 2: 'laptop' }))
+    expect(await desktop.stashes()).toBe(here > there ? 0 : 1)
+  })
+
+  it('stays in the stash where the other device has a folder of its name', async () => {
+    const { desktop, laptop } = await setup()
+    laptop.edit('made/inner.txt', 'laptop\n', 10)
+    await laptop.git('add', '.')
+    await laptop.git('commit', '-m', 'made')
+    await laptop.leave()
+    desktop.edit('made', 'desktop\n', 20)
+    desktop.edit('other.txt', 'desktop\n', 20)
+    await desktop.begin()
+    expect(desktop.read('made/inner.txt')).toBe('laptop\n')
+    expect(desktop.read('other.txt')).toBe('desktop\n')
+    expect(await desktop.git('show', 'stash@{0}^3:made')).toBe('desktop\n')
+  })
+})
+
 describe('work the two devices pass to each other', () => {
   it('leaves no stash entry behind, and keeps what was replaced last under a ref', async () => {
     const { desktop, laptop } = await setup()
@@ -328,7 +495,7 @@ describe('work the two devices pass to each other', () => {
         if (args[0] !== 'stash' || args[1] !== 'push') return await real.run(args, run)
         // Git stores the entry first and takes the index lock again to clear the work tree.
         refused++
-        const made = await real.output(['stash', 'create'], run)
+        const made = await real.output(['stash', 'create', args[args.indexOf('-m') + 1] ?? ''], run)
         await real.output(['stash', 'store', made.trim()], run)
         return { exitCode: 1, stdout: '', stderr: "fatal: Unable to create '.git/index.lock': File exists." }
       },

@@ -9,6 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
 import Capabilities, { type Config } from '../src/index.ts'
+import type { SyncedCapability } from '../src/sync.ts'
 
 const OWNER = 'owner-a'
 const roots: string[] = []
@@ -70,6 +71,20 @@ describe('capabilities across devices', () => {
     await a.remove(OWNER, draft.name)
     await until(async () => (await b.list(OWNER)).length === 0 ? true : undefined, 'the removal on the second device')
     expect(await b.get(OWNER, draft.name)).toBeUndefined()
+  })
+
+  it('opens with the later of two writes made apart, though the earlier one hid it before this device opened', async () => {
+    const before = new MemorySyncNetwork()
+    const writer = before.device()
+    await device(writer).save(OWNER, draft, options)
+    const saved = (await writer.asSync().openDocument(OWNER, 'capabilities')).doc.getMap<SyncedCapability>('capabilities')
+    const entry = await until(() => Promise.resolve(saved.get(draft.name)), 'the saved entry')
+    const network = new MemorySyncNetwork()
+    await network.writeApart(OWNER, 'capabilities', 'capabilities', draft.name, {
+      later: { ...entry, changedAt: 2000 }, earlier: { changedAt: 1000, removed: true },
+    })
+    const late = device(network.device())
+    await until(async () => (await late.list(OWNER)).length === 1 ? true : undefined, 'the later write')
   })
 
   it('keeps this device\'s execution log when another device\'s copy arrives, and drops files the copy lacks', async () => {

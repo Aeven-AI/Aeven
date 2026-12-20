@@ -11,7 +11,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Array as YArray, Map as YMap, Transaction, YArrayEvent, YMapEvent } from 'yjs'
-import { keepLaterWrites, opensDocuments, type Sync, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, opensDocuments, type Sync, type SyncDocument } from '@aeven/sync'
 import type { WorkspaceId } from './types.ts'
 
 /**
@@ -158,6 +158,11 @@ export class WorkspaceSync {
       const records = handle.doc.getMap<SyncedWorkspace>('records')
       const hidden = handle.doc.getMap<SyncedWorkspace>('hidden')
       const order = handle.doc.getArray<WorkspaceId>('order')
+      const archive = handle.doc.getMap<ArchiveMark>('archived')
+      const trashedSessions = handle.doc.getMap<TrashMark>(TRASHED_SESSIONS)
+      const trashedWorkspaces = handle.doc.getMap<TrashMark>(TRASHED_WORKSPACES)
+      keepLaterEntries(archive, mark => mark.at)
+      for (const marks of [trashedSessions, trashedWorkspaces]) keepLaterEntries(marks, mark => mark.at)
       const take = () => { this.take(owner, records, hidden, order) }
       take()
       // What the earlier document held arrives beside the first projection, not before it, so opening never waits.
@@ -179,14 +184,11 @@ export class WorkspaceSync {
       order.observe((_event: YArrayEvent<WorkspaceId>, transaction: Transaction) => {
         if (!transaction.local) take()
       })
-      const archive = handle.doc.getMap<ArchiveMark>('archived')
       archive.observe((event: YMapEvent<ArchiveMark>, transaction: Transaction) => {
         if (transaction.local) return
         keepLaterWrites(event, mark => mark.at)
         this.applyArchive?.(owner, marksOf(archive))
       })
-      const trashedSessions = handle.doc.getMap<TrashMark>(TRASHED_SESSIONS)
-      const trashedWorkspaces = handle.doc.getMap<TrashMark>(TRASHED_WORKSPACES)
       const trash = (event: YMapEvent<TrashMark>, transaction: Transaction): void => {
         if (transaction.local) return
         keepLaterWrites(event, mark => mark.at)
@@ -423,7 +425,8 @@ export class WorkspaceSync {
   }
 
   /**
-   * Record that this device moved sessions or workspaces of the account to the Trash, or restored them.
+   * Record that this device moved sessions or workspaces of the account to the Trash, or restored them. A mark always
+   * carries a later time than the one it replaces, whose device's clock can be ahead of this one's.
    * @param owner - the account.
    * @param kind - whether the ids name sessions or workspaces.
    * @param ids - the sessions or workspaces.
@@ -434,7 +437,9 @@ export class WorkspaceSync {
     const handle = await this.attach(owner)
     if (handle === undefined || ids.length === 0) return
     const marks = handle.doc.getMap<TrashMark>(kind === 'sessions' ? TRASHED_SESSIONS : TRASHED_WORKSPACES)
-    handle.doc.transact(() => { for (const id of ids) marks.set(id, { trashed, at }) })
+    handle.doc.transact(() => {
+      for (const id of ids) marks.set(id, { trashed, at: Math.max(at, (marks.get(id)?.at ?? 0) + 1) })
+    })
   }
 
   /**
