@@ -14,7 +14,9 @@ import (
 // simulate events.
 type fakePairDriver struct {
 	loggedIn bool
-	logoutFn func(context.Context) error
+	// connectFn, when set, replaces Connect.
+	connectFn func(context.Context) error
+	logoutFn  func(context.Context) error
 
 	qrCh   chan string
 	pairCh chan struct{}
@@ -51,6 +53,9 @@ func (f *fakePairDriver) StartPairing(ctx context.Context, onQR func(string), on
 }
 
 func (f *fakePairDriver) Connect(ctx context.Context, onLoggedOut func()) error {
+	if f.connectFn != nil {
+		return f.connectFn(ctx)
+	}
 	go func() {
 		select {
 		case <-ctx.Done():
@@ -209,5 +214,85 @@ func TestServer_LogoutErrorFromReset(t *testing.T) {
 	s := newTestServer(t, drv)
 	if err := s.cfg.Driver.Logout(context.Background()); err == nil {
 		t.Fatal("expected logout error to surface")
+	}
+}
+
+// openStream mounts an /mcp handler that streams until its client leaves, as
+// an MCP event stream does, connects one client to it, and reports the end of
+// that client's stream on the returned channel.
+func openStream(t *testing.T, s *Server) <-chan struct{} {
+	t.Helper()
+	<-s.Listening()
+	resp, err := http.Get("http://" + s.BoundAddr() + "/mcp")
+	if err != nil {
+		t.Fatalf("GET /mcp: %v", err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+	}()
+	return ended
+}
+
+func mountStream(mux *http.ServeMux) {
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
+}
+
+func expectEnd(t *testing.T, done <-chan error, stream <-chan struct{}) error {
+	t.Helper()
+	limit := time.After(drainTimeout + time.Second)
+	select {
+	case err := <-done:
+		select {
+		case <-stream:
+		case <-limit:
+			t.Fatal("the open event stream outlived the server")
+		}
+		return err
+	case <-limit:
+		t.Fatal("an open event stream kept the server from stopping")
+		return nil
+	}
+}
+
+func TestServer_StopsWithAnEventStreamOpen(t *testing.T) {
+	s := newTestServer(t, newFakePairDriver(true))
+	s.SetMCPMount(mountStream)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	stream := openStream(t, s)
+
+	cancel()
+	if err := expectEnd(t, done, stream); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+func TestServer_FailedConnectEndsWithAnEventStreamOpen(t *testing.T) {
+	drv := newFakePairDriver(true)
+	refuse := make(chan struct{})
+	refused := errors.New("refused")
+	drv.connectFn = func(context.Context) error {
+		<-refuse
+		return refused
+	}
+	s := newTestServer(t, drv)
+	s.SetMCPMount(mountStream)
+	done := make(chan error, 1)
+	go func() { done <- s.Run(context.Background()) }()
+	stream := openStream(t, s)
+
+	close(refuse)
+	if err := expectEnd(t, done, stream); !errors.Is(err, refused) {
+		t.Fatalf("want the connect error, got %v", err)
 	}
 }

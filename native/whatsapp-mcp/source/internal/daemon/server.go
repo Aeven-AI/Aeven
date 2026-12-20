@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+// drainTimeout bounds how long a stopping daemon waits for open HTTP requests.
+// An MCP client keeps an event stream open for as long as it is connected, so
+// the drain would otherwise end only with its limit, and a supervising parent
+// allows the whole process no more than a few seconds.
+const drainTimeout = time.Second
+
 // pairDriver is the minimal surface the Server needs from the underlying
 // WhatsApp client. Production wiring (cmd/whatsapp-mcp/production_driver.go)
 // satisfies this via *client.Client. Tests substitute a fake.
@@ -96,7 +102,7 @@ func (s *Server) BoundAddr() string {
 
 // Run starts the HTTP listener, begins the pairing state machine, and
 // blocks until ctx is cancelled. On cancel, performs the shutdown
-// sequence: drain HTTP → Disconnect driver.
+// sequence: drain HTTP for at most drainTimeout → Disconnect driver.
 func (s *Server) Run(ctx context.Context) error {
 	mux := http.NewServeMux()
 	handlers := newPairHandlers(s.cache, s.cfg.Driver)
@@ -135,7 +141,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	// Drive the pairing state machine.
 	if err := s.bootDriver(ctx); err != nil {
-		_ = httpSrv.Shutdown(context.Background())
+		drain(httpSrv)
 		return fmt.Errorf("boot driver: %w", err)
 	}
 
@@ -149,11 +155,19 @@ func (s *Server) Run(ctx context.Context) error {
 		}
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = httpSrv.Shutdown(shutdownCtx)
+	drain(httpSrv)
 	s.cfg.Driver.Disconnect()
 	return nil
+}
+
+// drain stops accepting requests, lets the open ones finish within
+// drainTimeout, and closes the connections that are still open after it.
+func drain(httpSrv *http.Server) {
+	ctx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+	defer cancel()
+	if err := httpSrv.Shutdown(ctx); err != nil {
+		_ = httpSrv.Close()
+	}
 }
 
 // bootDriver inspects the driver's IsLoggedIn and either starts pairing

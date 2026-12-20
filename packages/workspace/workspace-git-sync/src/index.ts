@@ -151,7 +151,7 @@ export const Config: Schema<Config> = Schema.object({
   commandTimeoutMs: Schema.natural().min(1_000).default(60_000),
   lockWaitMs: Schema.natural().default(5_000),
   transferTimeoutMs: Schema.natural().min(1_000).default(3_600_000),
-  stopGraceMs: Schema.natural().min(100).default(5_000),
+  stopGraceMs: Schema.natural().min(100).default(3_000),
   outputMaxBytes: Schema.natural().min(1_024).default(4 * 1024 ** 2),
   discoveryRoots: Schema.array(Schema.string()).default(DISCOVERY_ROOTS.map(root => join(homedir(), root))),
   discoveryDepth: Schema.natural().min(1).default(2),

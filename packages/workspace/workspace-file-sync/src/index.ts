@@ -119,7 +119,7 @@ export const Config: Schema<Config> = Schema.object({
   conflictScanMs: Schema.natural().default(30_000),
   conflictTextMaxBytes: Schema.natural().min(1).default(256 * 1024),
   conflictReadConcurrency: Schema.natural().min(1).default(8),
-  stopGraceMs: Schema.natural().min(100).default(5_000),
+  stopGraceMs: Schema.natural().min(100).default(3_000),
   managedRoot: Schema.string(),
 })
 
