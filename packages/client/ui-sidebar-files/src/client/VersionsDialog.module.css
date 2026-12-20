@@ -1,0 +1,378 @@
+/* The Earlier versions dialog, on the plan of the app's popups (PhoneSheet.module.css): a stage at the left, the
+   heading, the versions and the actions at the right, one 24px inset and one 14px body size throughout. Titles
+   (the heading, the days and the files) are weight 500, what they head is 400. */
+.card {
+  padding: 0;
+}
+
+.sheet {
+  --versions-margins: 48px;
+  --versions-inset: 24px;
+  --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  /* One height whichever version is chosen; what does not fit scrolls. */
+  height: min(680px, calc(100vh - var(--versions-margins)));
+  height: min(680px, calc(100dvh - var(--versions-margins)));
+}
+
+/* The modal starts 8px below the macOS window controls, and stays centred (PhoneSheet.module.css). */
+:global(html[data-avn-traffic-lights]) .sheet {
+  --versions-margins: calc(2 * (16px + var(--dsw-aeven-control-size)));
+}
+
+.header {
+  display: flex;
+  grid-row: 1;
+  grid-column: 2;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 24px 0;
+}
+
+.title {
+  min-width: 0;
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+  /* One line stands centred beside the 30px close disc. */
+  padding-top: 3px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.close {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 15px;
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
+  cursor: pointer;
+}
+
+/* The versions fade at both ends; each fade is the column's own padding, so nothing fades at rest. */
+.versions {
+  grid-row: 2;
+  grid-column: 2;
+  min-height: 0;
+  padding: 24px 12px;
+  overflow-y: auto;
+  /* A version brought into view stops clear of the fades. */
+  scroll-padding: 24px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+}
+
+.versions::-webkit-scrollbar,
+.changes::-webkit-scrollbar {
+  display: none;
+}
+
+.day + .day {
+  margin-top: 20px;
+}
+
+.dayName {
+  margin: 0 0 6px;
+  padding: 0 12px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.375rem;
+}
+
+.dayName::first-letter {
+  text-transform: uppercase;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A version: its time in a column of its own, so the times and the authors each line up. */
+.version {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--dsw-aeven-control-size);
+  padding: 9px 12px;
+  border: none;
+  border-radius: var(--dsw-aeven-radius-control);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.version:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.version[aria-pressed='true'] {
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.time {
+  flex: none;
+  min-width: 4.25rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.author {
+  min-width: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.version[aria-pressed='true'] .author {
+  color: var(--dsw-alias-label-primary);
+}
+
+.close:focus-visible,
+.version:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+/* The versions column clips its overflow sideways, so a row's ring sits inside its own edge. */
+.version:focus-visible {
+  outline-offset: -2px;
+}
+
+.footer {
+  display: flex;
+  grid-row: 3;
+  grid-column: 2;
+  gap: 8px;
+  padding: 4px 24px 24px;
+}
+
+.footer > :only-child,
+.restore {
+  flex: 1 1 auto;
+}
+
+.restore {
+  --avn-spinner-size: 16px;
+}
+
+.stage {
+  grid-row: 1 / 4;
+  grid-column: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+/* The changes fade into the stage at both ends, as the versions do. */
+.changes {
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  gap: 28px;
+  height: 100%;
+  padding: 24px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+}
+
+.stageNote {
+  --avn-spinner-size: 20px;
+
+  margin: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  text-align: center;
+  text-wrap: balance;
+}
+
+/* One file's changes, on the stage itself. */
+.file {
+  flex: none;
+  min-width: 0;
+  animation: appear 240ms ease;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+.fileHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 var(--versions-inset) 10px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.fileGlyph {
+  display: flex;
+  flex: none;
+}
+
+.fileGlyph svg {
+  width: 16px;
+  height: 16px;
+}
+
+.fileName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.added,
+.removed {
+  font-weight: 400;
+}
+
+.added {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.removed {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+@media (max-width: 1024px) {
+  .sheet {
+    grid-template-columns: minmax(0, 1fr) 288px;
+  }
+}
+
+/* On a narrow window the versions are a strip that scrolls sideways under the heading, each day over its own, and the
+   changes take the rest. */
+@media (max-width: 768px) {
+  .sheet {
+    --versions-inset: 20px;
+
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    height: min(800px, calc(100vh - var(--versions-margins)));
+    height: min(800px, calc(100dvh - var(--versions-margins)));
+  }
+
+  .header {
+    grid-column: 1;
+    padding: 20px 20px 0;
+  }
+
+  .versions {
+    display: flex;
+    grid-column: 1;
+    gap: 16px;
+    padding: 16px 20px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-padding: 20px;
+    mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
+  }
+
+  .day {
+    flex: none;
+  }
+
+  .day + .day {
+    margin-top: 0;
+  }
+
+  .dayName {
+    padding: 0 2px;
+  }
+
+  .list {
+    flex-direction: row;
+    gap: 6px;
+  }
+
+  /* In a strip a version needs an edge of its own; the chosen one is the filled one. */
+  .version {
+    gap: 8px;
+    width: auto;
+    padding: 9px 14px;
+    background: var(--dsw-alias-bg-module-platform);
+    white-space: nowrap;
+  }
+
+  .version[aria-pressed='true'],
+  .version[aria-pressed='true'] .author {
+    color: var(--dsw-alias-bg-layer-2);
+  }
+
+  .version[aria-pressed='true'] {
+    background: var(--dsw-alias-label-primary);
+  }
+
+  .time {
+    min-width: 0;
+  }
+
+  .stage {
+    grid-row: 3;
+  }
+
+  .changes {
+    gap: 24px;
+    padding: 20px 0;
+    mask-image: linear-gradient(to bottom, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
+  }
+
+  .footer {
+    grid-row: 4;
+    grid-column: 1;
+    padding: 12px 20px 20px;
+  }
+
+  /* The heading's close disc closes the modal; Restore takes the row. */
+  .footer > :first-child:not(:only-child) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file {
+    animation: none;
+  }
+
+  .version {
+    transition: none;
+  }
+}

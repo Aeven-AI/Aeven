@@ -39,9 +39,9 @@ async function image(): Promise<{ build: string; templates: string; app: string 
 }
 
 /** Run the script in a folder; a failed run answers its exit code and error output instead of throwing. */
-async function run(build: string, cwd: string): Promise<{ code: number; stdout: string; stderr: string }> {
+async function run(build: string, cwd: string, ...args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   try {
-    const { stdout, stderr } = await promisify(execFile)('sh', [build], { cwd })
+    const { stdout, stderr } = await promisify(execFile)('sh', [build, ...args], { cwd })
     return { code: 0, stdout, stderr }
   } catch (error) {
     const failed = error as { code: number; stdout: string; stderr: string }
@@ -62,7 +62,7 @@ describe('aeven-build', () => {
     const { build, app } = await image()
     await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'shop', ...NEW, dependencies: { ...NEW.dependencies, lodash: '4.17.21' } }))
     const result = await run(build, app)
-    expect(result.code).toBe(1)
+    expect(result.code).toBe(3)
     expect(result.stderr).toContain('differ from those Æven installed for every app')
     await expect(readlink(join(app, 'node_modules'))).rejects.toMatchObject({ code: 'ENOENT' })
   })
@@ -76,5 +76,18 @@ describe('aeven-build', () => {
     const empty = join(app, 'src')
     await mkdir(empty)
     expect(await run(build, empty)).toMatchObject({ code: 1, stderr: 'aeven-build: no app here; run it in a folder made by aeven-new-app\n' })
+  })
+
+  it('makes an Android file with what stands beside the packages the app links, and says when nothing does', async () => {
+    const { build, templates, app } = await image()
+    await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'bites', ...OLD }))
+    await writeFile(join(app, 'app.json'), '{}')
+    const android = join(templates, '1.0.0', 'android')
+    expect(await run(build, app, '--android', 'out.apk')).toMatchObject({ code: 3, stdout: '' })
+    await mkdir(android)
+    await writeFile(join(android, 'base.apk'), '')
+    await writeFile(join(android, 'make-android-app.mjs'), 'console.log("made", process.argv[2])')
+    expect(await run(build, app, '--android', 'out.apk')).toEqual({ code: 0, stdout: 'made out.apk\n', stderr: '' })
+    expect(await run(build, app, '--android')).toMatchObject({ code: 2 })
   })
 })

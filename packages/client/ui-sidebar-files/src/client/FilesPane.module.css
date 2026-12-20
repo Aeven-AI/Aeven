@@ -456,14 +456,27 @@
   height: 16px;
 }
 
-/* A phone app's controls fill the pill after its refresh button (PhoneFrame.tsx): simulator and appearance to the
-   left, the turn control at the end. */
+/* A phone app's controls fill the pill (PhoneFrame.tsx): refresh, simulator and appearance to the left, the turn
+   control at the end. Where the pane is too narrow for them all they scroll sideways on one line, as the path does,
+   fading at each end that has more. */
 .sitePhoneTools {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
   min-width: 0;
   height: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 15px;
+  scrollbar-width: none;
+}
+
+.sitePhoneTools::-webkit-scrollbar {
+  display: none;
+}
+
+.sitePhoneTools > * {
+  flex: none;
 }
 
 /* The index page's name covers its address `/`, which shows under the pointer and while typing. */
@@ -633,79 +646,6 @@
   height: 100%;
 }
 
-/* The earlier-versions dialog: the versions on the left, the changes since the chosen one on the right. */
-.historyBody {
-  display: flex;
-  gap: 12px;
-  height: min(420px, 60vh);
-  margin-top: 8px;
-}
-
-.historyList {
-  flex: 0 0 220px;
-  margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-
-.historyRow {
-  width: 100%;
-  padding: 8px 10px;
-  border: none;
-  border-radius: var(--dsw-aeven-radius-compact);
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.historyRow:hover,
-.historyRow[aria-pressed="true"] {
-  background: var(--dsw-alias-interactive-bg-hover);
-}
-
-.historyPreview {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
-  border-radius: var(--dsw-aeven-radius-compact);
-  background: var(--dsw-alias-bg-base);
-}
-
-.historyEmpty {
-  padding: 12px 0;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-}
-
-/* An app's earlier version: each changed text file under its place in the app, one after another. */
-.versionFiles {
-  gap: 12px;
-  overflow-y: auto;
-}
-
-.versionFile {
-  display: flex;
-  flex: 0 0 260px;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.versionPlace {
-  padding: 8px 10px 4px;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 0.8125rem;
-  line-height: 1.125rem;
-}
-
-
 .fileBody[hidden] {
   display: none;
 }
@@ -762,8 +702,7 @@
 }
 
 /* The open file's "Open with" split button: a black pill with a white glyph in either theme, as the tree's search is,
-   including on hover. It is 68px wide in the source and the page view alike, the width of the sidebar's toggle and
-   account buttons with their 8px gap, so it lines up under the toggle; the glyph and the chevron sit 14px in. */
+   including on hover. It is 50px wide in the source and the page view alike; the glyph and the chevron sit 8px in. */
 .openWith {
   display: flex;
   flex: none;
@@ -795,14 +734,14 @@
 }
 
 .openWithMain {
-  width: 36px;
-  padding-left: 8px;
+  width: 28px;
+  padding-left: 4px;
   border-radius: 15px 0 0 15px;
 }
 
 .openWithMore {
-  width: 32px;
-  padding-right: 8px;
+  width: 22px;
+  padding-right: 6px;
   border-radius: 0 15px 15px 0;
 }
 
@@ -978,7 +917,7 @@
 
 .heldOpenWith {
   flex: none;
-  width: 68px;
+  width: 50px;
 }
 
 .fileBar > .heldControl {
@@ -1017,6 +956,34 @@
 .fileBar > .iconButton.shareButton svg {
   width: 15px;
   height: 15px;
+}
+
+/* On a phone's own screen the bar of a phone app stands closer, so more of its address pill's controls show. */
+@media (max-width: 480px) {
+  .fileBar[data-phone-app] {
+    gap: 4px;
+  }
+}
+
+/* Launch is a black disc as the bar's other filled controls. */
+.launchButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 15px;
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
+  cursor: pointer;
+}
+
+.launchButton svg {
+  width: 16px;
+  height: 16px;
 }
 
 /* The publish dialog. The card's own gap and bottom padding give way to the dialog's rhythm: a status heading,

@@ -36,7 +36,8 @@
     "@aeven/util-values": "workspace:^",
     "@scure/bip39": "^2.4.0",
     "fflate": "0.8.3",
-    "mime-types": "^3.0.2"
+    "mime-types": "^3.0.2",
+    "uqr": "^0.1.3"
   },
   "peerDependencies": {
     "@aeven/agent": "workspace:^",
@@ -52,6 +53,7 @@
     "@aeven/native-command": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
+    "@aeven/sandbox": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@aeven/user-approval": "workspace:^",
@@ -76,6 +78,7 @@
     "@aeven/native-command": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
+    "@aeven/sandbox": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@aeven/user-approval": "workspace:^",

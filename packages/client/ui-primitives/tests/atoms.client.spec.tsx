@@ -375,6 +375,35 @@ describe('Menu', () => {
     expect(menu.style.bottom).toBe('')
   })
 
+  it('a portaled menu too tall for its place stops under the macOS window controls, and only beside them', () => {
+    const sizes = [vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(5000),
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(200)]
+    const topAt = (left: number): string => {
+      const view = render(
+        <Menu
+          portal
+          open
+          anchor={<span>trigger</span>}
+          items={items}
+          getAnchorRect={() => new DOMRect(left, 60, 50, 30)}
+          onSelect={() => {}}
+          onClose={() => {}}
+        />)
+      const { top } = screen.getByRole('menu').style
+      view.unmount()
+      return top
+    }
+    try {
+      expect(topAt(20)).toBe('12px')
+      document.documentElement.setAttribute('data-avn-traffic-lights', '')
+      expect(topAt(20)).toBe('52px')
+      expect(topAt(400)).toBe('12px')
+    } finally {
+      document.documentElement.removeAttribute('data-avn-traffic-lights')
+      for (const size of sizes) size.mockRestore()
+    }
+  })
+
   it('renders footer rows in a pinned section below the items; they still select', () => {
     const onSelect = vi.fn()
     render(

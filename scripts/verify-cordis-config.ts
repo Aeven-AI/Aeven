@@ -64,6 +64,7 @@ const pluginReferences: PluginReference[] = []
  */
 const DROPPED_CONFIG_KEYS: ReadonlyMap<string, string> = new Map([
   ['hosted-app:app-preview:devServers', 'no dev server runs on the hosted machine; a site serves its build'],
+  ['hosted-app:app-preview:phoneBuildsDir', 'an Android build runs a project\'s own code and serves the phone on the computer\'s network; the hosted machine does neither'],
   ['hosted-app:app-preview:openInApplications', 'the hosted machine has no desktop to open a browser on'],
   ['hosted-app:app-preview:appUrl', 'the app reaches the hosted Host at its public address, which invitation links keep'],
   ['hosted-app:session-sync:publishedRoutes', 'the routes are subscriptions signed in on a person\'s own device'],

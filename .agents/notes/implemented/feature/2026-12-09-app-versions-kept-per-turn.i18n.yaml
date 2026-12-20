@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-09-app-versions-kept-per-turn.md
-2026-12-09-app-versions-kept-per-turn.md: b6354d67943c856bcff4ef3d2f0c76bdb8de877c
-2026-12-09-app-versions-kept-per-turn.zh.md: 020e6a1c8a1676323e6bd3264d87f13d71a180b5
+2026-12-09-app-versions-kept-per-turn.md: 4dd9e1416054afb29d17e7d74c28345ad02f2404
+2026-12-09-app-versions-kept-per-turn.zh.md: e2908db4bcdcc23935e6e51ac6fc2725cd1ba2e8

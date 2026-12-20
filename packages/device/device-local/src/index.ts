@@ -20,7 +20,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import {
   LOCAL_DEVICE_HOST_ID,
-  type AgentDeviceEndpoint, type DeviceCommandOptions, type DeviceCommandResult, type DeviceHost,
+  type AgentDeviceEndpoint, type AndroidBuildTools, type DeviceCommandOptions, type DeviceCommandResult, type DeviceHost,
   type DeviceHostAgentReady, type DeviceHostPhaseListener, type DeviceHostReady, type DeviceHostSummary,
   type DevicePlatform, type DevicePlatformAvailability,
 } from '@aeven/device'
@@ -130,6 +130,7 @@ export class LocalDeviceHost implements DeviceHost {
   private readonly hubSpec: ToolSpec
   private readonly agentSpec: ToolSpec
   private readonly env: NodeJS.ProcessEnv
+  private readonly buildTools: AndroidBuildTools | undefined
   private running: Running | undefined
   private restartDelay = 0
   private stopped = false
@@ -155,6 +156,11 @@ export class LocalDeviceHost implements DeviceHost {
     this.hubSpec = { name: 'expo-device-hub', version: config.hubVersion, entry: ['dist', 'server', 'cli.mjs'] }
     this.agentSpec = { name: 'agent-device', version: config.agentVersion, entry: ['bin', 'agent-device.mjs'] }
     this.env = deviceEnvironment(process.env, sdk.root, javaHome)
+    this.buildTools = sdk.root === undefined || javaHome === undefined ? undefined : { sdkRoot: sdk.root, javaHome }
+  }
+
+  androidBuildTools(): AndroidBuildTools | undefined {
+    return this.buildTools
   }
 
   async platformAvailability(platform: DevicePlatform): Promise<DevicePlatformAvailability> {

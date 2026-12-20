@@ -37,7 +37,8 @@ import { once } from 'node:events'
 import { createReadStream } from 'node:fs'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, relative, sep } from 'node:path'
+import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
@@ -52,19 +53,21 @@ import type {} from '@aeven/client-connection'
 import { conflictOriginal, type FileSyncFolderId } from '@aeven/file-sync'
 import type {} from '@aeven/session-handoff'
 import type {} from '@aeven/sync'
-import type { FsTarget } from '@aeven/fs'
+import type { FsInfo, FsTarget } from '@aeven/fs'
 import type {} from '@aeven/host-webserver'
+import type {} from '@aeven/sandbox'
 import type { SubprocessRuntime } from '@aeven/subprocess'
 import type { User } from '@aeven/identity-user'
 import { brandString } from '@aeven/brand'
 import { assertNever } from '@aeven/util-values'
-import { credentialRef } from '@aeven/credentials'
+import { credentialKey, credentialRef } from '@aeven/credentials'
 import type { DeviceHostId, DeviceId, DeviceSession } from '@aeven/device'
 import { openNativeUrlApplication } from '@aeven/native-command'
 import { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
 import type { Session, SessionId } from '@aeven/session'
 import { AppDatabases, appFolder, registerAppDatabaseTool, type AppSite, type AppTransferredSite } from './database.ts'
 import { registerAppPublishTool } from './publish-tool.ts'
+import { ServedPhoneBuilds, type ServedPhoneApp, type ServedPhoneBuildState } from './served-phone-builds.ts'
 import { zipStream } from './source-zip.ts'
 import { AppVersions, type AppVersionFile, type AppVersionId } from './versions.ts'
 import { BUILD_OUTPUTS, DevServers, LOCKFILES, devProjectOf, type DevProject, type DevServerLoan } from './dev-server.ts'
@@ -78,14 +81,20 @@ import type {} from './types.ts'
 import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
-  CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, WORKER_PATH,
+  CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PHONE_APP_PREFIX,
+  WORKER_PATH,
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
-import { PHONE_PAGE_VERSION, withPhonePage } from './phone-page.ts'
+import { AppStoreUnreachableError, type AppStoreKey } from './app-store.ts'
+import { PhoneBuilds, type PhoneBuildState, type UploadKey } from './phone-builds.ts'
+import { changeListing, diskFiles, ensureIdentifier, ListingError, readListing, type AppFiles } from './phone-listing.ts'
+import { PhoneStore, type StoreApp } from './phone-store.ts'
+import { PHONE_PAGE_VERSION, PHONE_PICTURE, withPhonePage, type PhonePicture } from './phone-page.ts'
 
 export { CHANNEL } from './pages.ts'
 export type { DevProject, DevServerLoan } from './dev-server.ts'
 export type { PhoneOpenRefusal, PhoneOpenResult } from './phone-devices.ts'
+export type { PhonePicture } from './phone-page.ts'
 
 /** A page that is the `index.html` of a dev-server project on this machine's disk, such as a Vite, TanStack or Expo app. */
 export interface AppProject {
@@ -93,6 +102,8 @@ export interface AppProject {
   readonly dev: DevProject
   /** The project's last build: the first of the build outputs that holds an `index.html`, or undefined before any build. */
   readonly built: { readonly page: string; readonly mtimeMs: number; readonly size: number } | undefined
+  /** For a phone app, how its picture is taken; absent for any other app. */
+  readonly phone?: PhonePicture
 }
 
 /**
@@ -101,10 +112,10 @@ export interface AppProject {
  */
 export interface AppProjects {
   /**
-   * The project a page is the source page of.
+   * The project a page is the source page or the built page of.
    * @param page - the absolute path of a page on this machine's disk.
    * @returns the project, or undefined for a page that is not the `index.html` of a folder whose `package.json`
-   * makes it a dev-server project, one of Vite or of Expo.
+   * makes it a dev-server project, one of Vite or of Expo, nor of that project's build.
    */
   projectAt(page: string): Promise<AppProject | undefined>
   /**
@@ -289,6 +300,27 @@ export interface Config {
    */
   readonly phoneOpenTimeoutMs: number
   /**
+   * Absolute path of the directory that holds phone apps' Android builds, one native project per app. Absent, this Host
+   * builds none. Needs `devServers`.
+   */
+  readonly phoneBuildsDir?: string
+  /** How long one Android build may take, in milliseconds; the first one on a computer downloads Android's libraries. */
+  readonly phoneBuildTimeoutMs: number
+  /** How long a phone can download a finished Android build from this computer, in milliseconds. */
+  readonly phoneDownloadMs: number
+  /** Processor types an Android build runs on, as Android names them; each adds to the build's time and size. */
+  readonly androidArchitectures: string[]
+  /**
+   * Program and arguments that make the Android file of the phone app in the current folder, with the file's place
+   * added as the last argument. It runs in the jail of the account that asks. Empty, a Host with `serveBuilds` makes
+   * none. Needs `serveBuilds` and `phoneFilesDir`.
+   */
+  readonly phoneFileCommand: string[]
+  /** Absolute path of the directory that holds the files `phoneFileCommand` made while they can be downloaded. */
+  readonly phoneFilesDir?: string
+  /** Most bytes of such a file. */
+  readonly maxPhoneFileBytes: number
+  /**
    * Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for
    * the Files pane's Open with menu. Only a Host whose desktop is the reader's own turns it on.
    */
@@ -363,6 +395,13 @@ export const Config: z<Config> = z.object({
   devServerGraceMs: z.natural().min(1).default(3_000),
   devServerOutputBytes: z.natural().min(1).default(16 * 1024),
   phoneOpenTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
+  phoneBuildsDir: z.string(),
+  phoneFileCommand: z.array(z.string()).default([]),
+  phoneFilesDir: z.string(),
+  maxPhoneFileBytes: z.natural().min(1).default(200 * 1024 * 1024),
+  phoneBuildTimeoutMs: z.natural().min(1).default(45 * 60 * 1000),
+  phoneDownloadMs: z.natural().min(1).default(15 * 60 * 1000),
+  androidArchitectures: z.array(z.string()).default(['arm64-v8a']),
   openInApplications: z.boolean().default(false),
   routeScanFiles: z.natural().min(1).default(2000),
   serveBuilds: z.boolean().default(false),
@@ -475,6 +514,24 @@ const OPEN_IN_ROUTE = '/api/app-preview/open-in'
 
 /** Path of the route that opens a phone app on a simulator or emulator. */
 const DEVICE_ROUTE = '/api/app-preview/device'
+
+/** Path of the route that tells how a phone app's Android build stands, and starts one when asked to. */
+const PHONE_BUILD_ROUTE = '/api/app-preview/phone-build'
+
+/** Path of the route that answers the Android file a phone app's build made for Google Play. */
+const PHONE_FILE_ROUTE = '/api/app-preview/phone-file'
+
+/** Path of the route that tells where a phone app stands on its way to TestFlight and the App Store, and takes it further. */
+const PHONE_STORE_ROUTE = '/api/app-preview/phone-store'
+
+/** Path of the route that reads and changes a phone app's store listing. */
+const PHONE_LISTING_ROUTE = '/api/app-preview/phone-listing'
+
+/** Where App Store Connect's API answers. */
+const APP_STORE_ORIGIN = 'https://api.appstoreconnect.apple.com'
+
+/** The person's App Store Connect key, kept on the device it was entered on. */
+const APP_STORE_KEY = credentialKey('app-preview', 'app-store-connect')
 
 /** Path of the route that lists a site's addresses, for the path pill. */
 const ROUTES_ROUTE = '/api/app-preview/routes'
@@ -704,6 +761,14 @@ function isAbsent(error: unknown): boolean {
   const code = 'code' in error ? String(error.code) : ''
   return code.startsWith('FS_') || code === 'session/not-found' || code === 'workspace-file/outside-workspace'
     || ('name' in error && error.name === 'WorkingDirectoryUnavailableError')
+}
+
+/** Why the workspace file service refused to change a conversation's files; undefined for any other failure. */
+function refusedWrite(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code
+  return code === 'workspace-file/read-only' || code === 'workspace-file/unsupported' || code === 'workspace-file/outside-workspace'
+    ? code
+    : undefined
 }
 
 /**
@@ -1042,6 +1107,62 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     devices: () => ctx.get('devices'), servers: devServers, openTimeoutMs: config.phoneOpenTimeoutMs,
   })
   ctx.effect(() => () => { phones.stopAll() }, 'app-preview: apps on devices')
+  const phoneBuilds = devServers === undefined || config.phoneBuildsDir === undefined
+    ? undefined
+    : new PhoneBuilds({
+      dir: config.phoneBuildsDir,
+      servers: devServers,
+      tools: () => ctx.get('devices')?.androidBuildTools(),
+      timeoutMs: config.phoneBuildTimeoutMs,
+      downloadMs: config.phoneDownloadMs,
+      architectures: config.androidArchitectures,
+    })
+  if (phoneBuilds !== undefined) ctx.effect(() => () => phoneBuilds.stopAll(), 'app-preview: phone builds')
+  if (config.phoneFileCommand.length > 0 && (!config.serveBuilds || config.phoneFilesDir === undefined)) {
+    throw new Error('app-preview: phoneFileCommand needs serveBuilds and phoneFilesDir')
+  }
+  const servedPhones = config.phoneFileCommand.length === 0 || config.phoneFilesDir === undefined
+    ? undefined
+    : new ServedPhoneBuilds({ dir: config.phoneFilesDir, timeoutMs: config.phoneBuildTimeoutMs, downloadMs: config.phoneDownloadMs })
+  if (servedPhones !== undefined) ctx.effect(() => () => servedPhones.stopAll(), 'app-preview: phone builds in jails')
+  /** A key this plugin stored for a person, in the form it wrote it. */
+  const storedKey = async <T>(key: ReturnType<typeof credentialKey>, user: string | undefined): Promise<T | undefined> => {
+    const stored = await ctx.get('credentials')?.readRecord(key, user)
+    return stored?.kind === 'grant' ? stored.payload as T : undefined
+  }
+  let appleTools: 'ready' | undefined
+  const phoneStore = phoneBuilds === undefined || devServers === undefined
+    ? undefined
+    : new PhoneStore({
+      builds: phoneBuilds,
+      tools: async () => {
+        if (process.platform !== 'darwin') return 'no-mac'
+        // Every Mac has the command, which only works where Xcode is installed; what is missing is looked for again.
+        appleTools ??= await devServers.offers('xcodebuild', ['-version']) && await devServers.offers('pod', ['--version']) ? 'ready' : undefined
+        return appleTools ?? 'no-tools'
+      },
+      readKey: async user => await storedKey<AppStoreKey>(APP_STORE_KEY, user),
+      writeKey: async (key, user) => {
+        const store = ctx.get('credentials')
+        if (store === undefined) throw new Error('app-preview: the App Store Connect key needs the credentials service')
+        await store.modifyRecord(APP_STORE_KEY, () => Promise.resolve({ kind: 'grant', payload: key }), user)
+      },
+      origin: APP_STORE_ORIGIN,
+      timeoutMs: config.apiTimeoutMs,
+    })
+  /** The key an app's uploads to Google Play are signed with, made on the first one and kept on this device. */
+  const uploadKeyOf = async (place: string, user: string | undefined, signal: AbortSignal): Promise<UploadKey | undefined> => {
+    const store = ctx.get('credentials')
+    const javaHome = ctx.get('devices')?.androidBuildTools()?.javaHome
+    if (store === undefined || javaHome === undefined || phoneBuilds === undefined) return undefined
+    const key = credentialKey('app-preview', `play-${createHash('sha256').update(place).digest('hex').slice(0, 24)}`)
+    const record = await store.modifyRecord(key, async (current) => {
+      if (current !== undefined) return undefined
+      const made = await phoneBuilds.uploadKey(javaHome, signal)
+      return made === undefined ? undefined : { kind: 'grant', payload: made }
+    }, user)
+    return record?.kind === 'grant' ? record.payload as UploadKey : undefined
+  }
   /** Each folder's project as its `package.json` last read, by that file's modification time and size. */
   const manifests = new Map<string, { readonly stamp: string; readonly dev: DevProject | undefined }>()
   const exists = (path: string): Promise<boolean> => stat(path).then(entry => entry.isFile(), () => false)
@@ -1087,7 +1208,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
     projectAt: async (page) => {
       if (!isAbsolute(page) || basename(page) !== 'index.html') return undefined
-      const root = dirname(page)
+      const folder = dirname(page)
+      const parent = await exists(join(folder, 'package.json')) ? undefined : parentOfBuild(folder.split(sep).join('/'))
+      const root = parent === undefined ? folder : normalize(parent)
       const manifest = join(root, 'package.json')
       const entry = await stat(manifest).catch(() => undefined)
       if (entry === undefined || !entry.isFile() || entry.size > config.maxFileBytes) return undefined
@@ -1103,12 +1226,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         manifests.set(root, known)
       }
       if (known.dev === undefined) return undefined
+      const phone = known.dev.kind === 'expo' ? { phone: PHONE_PICTURE } : {}
       for (const output of BUILD_OUTPUTS) {
         const built = join(root, output, 'index.html')
         const info = await stat(built).catch(() => undefined)
-        if (info?.isFile() === true) return { dev: known.dev, built: { page: built, mtimeMs: info.mtimeMs, size: info.size } }
+        if (info?.isFile() === true) return { dev: known.dev, built: { page: built, mtimeMs: info.mtimeMs, size: info.size }, ...phone }
       }
-      return { dev: known.dev, built: undefined }
+      return { dev: known.dev, built: undefined, ...phone }
     },
     lend: async project => await devServers?.lend(project.dev),
     openOnDevice: async (session, app, device, signal) =>
@@ -1216,6 +1340,78 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ])
     const found = devProjectOf(Buffer.from(text).toString('utf8'), LOCKFILES[locks.indexOf(true)]?.[1])
     return found === undefined ? undefined : { ...found, root: dirname(ctx.fs.processPath(manifest.target)) }
+  }
+
+  /**
+   * The files of a site's folder as its reader may reach them: read under the read rule of the workspace, and written
+   * inside the workspace only, so a link the account put in the folder leads to no other account's files.
+   */
+  const servedFiles = (record: SiteRecord, signal: AbortSignal): AppFiles => {
+    const find = async (place: string): Promise<Awaited<ReturnType<typeof locate>>> => {
+      try {
+        return await locate(record.sessionId, within(record.folder, place), signal, false)
+      } catch (error: unknown) {
+        if (isAbsent(error)) return undefined
+        throw error
+      }
+    }
+    type Read = { readonly file: { readonly target: FsTarget; readonly info: FsInfo }; readonly bytes: Uint8Array }
+    const read = async (place: string): Promise<Read | undefined> => {
+      const file = await find(place)
+      return file?.info.type === 'file' && (file.info.size ?? 0) <= config.maxFileBytes
+        ? { file, bytes: await ctx.fs.readBytes(file.target, signal, config.maxFileBytes) }
+        : undefined
+    }
+    return {
+      read: async place => (await read(place))?.bytes,
+      look: async (place) => {
+        const found = await read(place)
+        if (found === undefined) return undefined
+        const { file: { target, info }, bytes } = found
+        return { path: ctx.fs.processPath(target), stamp: `${String(info.version)}:${String(info.size ?? '')}`, head: bytes }
+      },
+      list: async (folder) => {
+        const found = await find(folder)
+        return found?.info.type === 'directory' ? (await ctx.fs.listDir(found.target, signal)).map(entry => entry.name) : []
+      },
+      change: (written, removed) => ctx.workspaceFiles.restoreFiles(
+        record.sessionId, record.folder,
+        written.map(file => ({ ...file, reported: true })), removed.map(place => ({ place, reported: true })), signal,
+      ),
+    }
+  }
+
+  /** A phone app as this Host builds it: its whole build runs in the jail of the account that asks. */
+  const servedPhoneApp = (record: SiteRecord, project: DevProject, user: User | undefined): ServedPhoneApp => {
+    const file = '.cache/android/app.apk'
+    const name = basename(project.root)
+    return {
+      id: record.id,
+      name,
+      build: async (signal) => {
+        const sandbox = ctx.get('sandbox')
+        const subprocess = ctx.get('subprocess')
+        if (sandbox === undefined || subprocess === undefined) throw new Error('app-preview: phoneFileCommand needs the sandbox and subprocess services')
+        const { argv } = sandbox.confine([...config.phoneFileCommand, file], {
+          mode: 'workspace-write', workspaceRoot: project.root, sessionId: record.sessionId, ...user === undefined ? {} : { account: user.id },
+        })
+        const output = { maxBytes: config.devServerOutputBytes }
+        const handle = subprocess.spawn({
+          argv, cwd: project.root, stdio: { stdin: 'ignore', stdout: output, stderr: output }, graceMs: config.devServerGraceMs, signal,
+        })
+        const { exitCode } = await handle.done
+        const printed = `${handle.collected.stdout?.readFrom(0).text ?? ''}${handle.collected.stderr?.readFrom(0).text ?? ''}`
+        if (exitCode !== 0) ctx.logger.warn(`app-preview: the Android build of ${project.root} ended with ${String(exitCode)}:\n${printed}`)
+        // The compiler names a file by its place on this machine; the person knows it by its place in the app.
+        return { exitCode, output: printed.replaceAll(`${project.root}/`, '') }
+      },
+      read: async (signal) => {
+        const made = await locate(record.sessionId, within(record.folder, file), signal, false)
+        if (made?.info.type !== 'file') throw new Error('The build made no file.')
+        return await ctx.fs.readBytes(made.target, signal, config.maxPhoneFileBytes)
+      },
+      address: token => `${originOf(record.name)}${PHONE_APP_PREFIX}${token}/${encodeURIComponent(name)}.apk`,
+    }
   }
 
   /**
@@ -1804,6 +2000,28 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         send(res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, req.method === 'HEAD' ? undefined : entryDocument())
         return
       }
+      if (url.pathname.startsWith(PHONE_APP_PREFIX) && reads) {
+        // The address itself is the permission: a phone that scanned it is signed in nowhere.
+        const file = servedPhones?.file(url.pathname.slice(PHONE_APP_PREFIX.length).split('/')[0] ?? '')
+        if (file === undefined) {
+          plain(res, 404, 'not found')
+          return
+        }
+        const headers = {
+          'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': String(file.size), 'Cache-Control': 'private, no-store',
+          'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}.apk`,
+        }
+        if (req.method === 'HEAD') {
+          send(res, 200, headers)
+          return
+        }
+        res.writeHead(200, { ...siteHeaders, ...headers })
+        const bytes = createReadStream(file.path)
+        bytes.once('error', () => { res.destroy() })
+        res.once('close', () => { bytes.destroy() })
+        bytes.pipe(res)
+        return
+      }
       const stated = req.headers[CREDENTIAL_HEADER]
       const pass = typeof stated === 'string' ? credentials.get(stated) : undefined
       const record = names.find(site)
@@ -2008,6 +2226,123 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
     },
   }), 'app-preview: /api/app-preview/device')
+
+  /**
+   * Answer a request about a phone app. What the app's own files, the workspace's rules or Apple's silence stands in
+   * the way of is told with a status of its own.
+   */
+  const phoneAnswer = (respond: (request: Request) => Promise<Response>) => async (request: Request): Promise<Response> => {
+    try {
+      return await respond(request)
+    } catch (error: unknown) {
+      const code = refusedWrite(error)
+      if (code !== undefined) return answer(403, { error: code })
+      if (error instanceof ListingError) return answer(422, { error: error.message })
+      if (error instanceof AppStoreUnreachableError) return answer(502, { error: error.message })
+      throw error
+    }
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PHONE_BUILD_ROUTE,
+    methods: ['POST'],
+    fetch: phoneAnswer(async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      const { record } = found
+      const project = await projectOf(record, request.signal)
+      const target = found.body.target === 'play' ? 'play' : 'android'
+      const told = (state: ServedPhoneBuildState): Response => state.state === 'elsewhere'
+        ? answer(409, { error: 'unavailable' })
+        : answer(200, state.state === 'made' ? { state: 'made' } : state)
+      if (servedPhones !== undefined && project?.kind === 'expo' && target === 'android') {
+        const start = found.body.start === true
+        const state = start ? servedPhones.start(servedPhoneApp(record, project, found.user)) : servedPhones.state(record.id)
+        // The page says where the app is built, and that its address is no computer's.
+        return state.state === 'elsewhere' ? told(state) : answer(200, { ...state, cloud: true })
+      }
+      // A folder another device holds is built there: this Host has no project to build.
+      if (project === undefined || phoneBuilds === undefined) return answer(409, { error: 'unavailable' })
+      if (found.body.start !== true) return told(phoneBuilds.state(project, target))
+      if (ctx.get('devices')?.androidBuildTools() === undefined) return answer(409, { error: 'no-android-tools' })
+      let state: ReturnType<PhoneBuilds['start']>
+      if (target === 'android') state = phoneBuilds.start(project, basename(project.root), { target })
+      else {
+        const place = `${record.sessionId}\0${record.folder}`
+        await ensureIdentifier(diskFiles(project.root), place)
+        const key = await uploadKeyOf(place, found.user?.id, request.signal)
+        if (key === undefined) return answer(200, { state: 'failed', detail: '' } satisfies PhoneBuildState)
+        state = phoneBuilds.start(project, basename(project.root), { target, key })
+      }
+      return typeof state === 'string' ? answer(409, { error: state }) : told(state)
+    }),
+  }), 'app-preview: /api/app-preview/phone-build')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PHONE_FILE_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      const project = await projectOf(found.record, request.signal)
+      const build = phoneBuilds?.state(project, 'play')
+      if (project === undefined || build?.state !== 'made') return answer(404, { error: 'not found' })
+      const size = await stat(build.file).then(file => file.size, () => undefined)
+      if (size === undefined) return answer(404, { error: 'not found' })
+      const name = encodeURIComponent(basename(project.root))
+      return new Response(Readable.toWeb(createReadStream(build.file)) as ReadableStream<Uint8Array>, {
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': String(size),
+          'Content-Disposition': `attachment; filename*=UTF-8''${name}.aab`,
+          'Cache-Control': 'private, no-store',
+        },
+      })
+    },
+  }), 'app-preview: /api/app-preview/phone-file')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PHONE_STORE_ROUTE,
+    methods: ['POST'],
+    fetch: phoneAnswer(async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      const { record, body, user } = found
+      const project = await projectOf(record, request.signal)
+      if (project?.kind !== 'expo' || phoneStore === undefined) return answer(409, { error: 'unavailable' })
+      const app: StoreApp = {
+        project, name: (await readListing(diskFiles(project.root))).name, place: `${record.sessionId}\0${record.folder}`, user: user?.id,
+      }
+      const { issuerId, keyId, privateKey } = body
+      if (typeof issuerId === 'string' && typeof keyId === 'string' && typeof privateKey === 'string') {
+        return answer(200, await phoneStore.enter(app, { issuerId: issuerId.trim(), keyId: keyId.trim(), privateKey }, request.signal))
+      }
+      return answer(200, await (body.start === true ? phoneStore.start(app, request.signal) : phoneStore.state(app, request.signal)))
+    }),
+  }), 'app-preview: /api/app-preview/phone-store')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PHONE_LISTING_ROUTE,
+    methods: ['POST'],
+    fetch: phoneAnswer(async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      const { body } = found
+      const project = await projectOf(found.record, request.signal)
+      if (project?.kind !== 'expo') return answer(409, { error: 'unavailable' })
+      const text = (value: unknown): string | undefined => typeof value === 'string' ? value : undefined
+      const bytes = (value: unknown): Uint8Array | undefined => typeof value === 'string' ? Buffer.from(value, 'base64') : undefined
+      const change = {
+        name: text(body.name)?.trim(), description: text(body.description)?.trim(), icon: bytes(body.icon),
+        addScreenshot: bytes(body.addScreenshot), removeScreenshot: text(body.removeScreenshot),
+      }
+      // A computer's own Host reads the folder directly, wherever it is. One that serves the builds of several accounts
+      // reaches it through the services that keep each of them to files of its own.
+      const files = config.serveBuilds ? servedFiles(found.record, request.signal) : diskFiles(project.root)
+      await changeListing(files, Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)))
+      return answer(200, await readListing(files))
+    }),
+  }), 'app-preview: /api/app-preview/phone-listing')
 
   /**
    * The addresses of a site: for an app that runs on its dev server, the routes its source files declare with a
@@ -2348,10 +2683,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       try {
         await ctx.workspaceFiles.restoreFiles(found.record.sessionId, found.record.folder, written, removed, request.signal)
       } catch (error: unknown) {
-        const code = (error as { code?: unknown } | null)?.code
-        if (code === 'workspace-file/read-only' || code === 'workspace-file/unsupported' || code === 'workspace-file/outside-workspace') {
-          return answer(403, { error: code })
-        }
+        const code = refusedWrite(error)
+        if (code !== undefined) return answer(403, { error: code })
         throw error
       }
       return answer(200, { restored: true })

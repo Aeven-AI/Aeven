@@ -208,10 +208,10 @@ The projects of pages on this machine's disk, and whether a page's site is publi
 
 ```ts cordis-catalog
 /**
- * The project a page is the source page of.
+ * The project a page is the source page or the built page of.
  * @param page - the absolute path of a page on this machine's disk.
  * @returns the project, or undefined for a page that is not the `index.html` of a folder whose `package.json`
- * makes it a dev-server project, one of Vite or of Expo.
+ * makes it a dev-server project, one of Vite or of Expo, nor of that project's build.
  */
 projectAt(page: string): Promise<AppProject | undefined>
 

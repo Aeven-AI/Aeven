@@ -363,7 +363,7 @@ export function OpenWithButton({ path, remote, t, ready, site, folder }: {
       }}
       anchor={(
         <span className={css.openWith} aria-busy={!ready || undefined}>
-          <Tooltip label={label} side="bottom" anchor="icon">
+          <Tooltip label={label} side="top" anchor="icon">
             <button
               type="button"
               className={css.openWithMain}
@@ -382,7 +382,7 @@ export function OpenWithButton({ path, remote, t, ready, site, folder }: {
             </button>
           </Tooltip>
           {/* The open menu replaces the bubble, which would otherwise cover its first item. */}
-          <Tooltip label={t('openWith.more')} side="bottom" anchor="icon" disabled={open}>
+          <Tooltip label={t('openWith.more')} side="top" anchor="icon" disabled={open}>
             <button
               type="button"
               className={css.openWithMore}

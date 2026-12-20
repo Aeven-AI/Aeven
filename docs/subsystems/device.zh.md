@@ -136,6 +136,12 @@ async agentTarget(sessionId: SessionId, device: DeviceSummary): Promise<AgentDev
 async readiness(hostId?: DeviceHostId): Promise<DeviceReadiness>
 
 /**
+ * What builds Android apps on the machine this Host runs on. It needs no consent: nothing is installed or started.
+ * @returns the SDK and Java runtime, or undefined where one is missing.
+ */
+androidBuildTools(): AndroidBuildTools | undefined
+
+/**
  * {@link readiness} only when the host can run at least one platform; a
  * machine without a simulator toolchain never installs or starts anything.
  * @param hostId - the host.

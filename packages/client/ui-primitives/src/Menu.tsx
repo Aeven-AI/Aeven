@@ -65,6 +65,10 @@ function isStatus(entry: MenuEntry): entry is MenuStatus {
 /** Unplaced portal card: hidden but laid out at a fixed origin so offsetWidth/offsetHeight are real. */
 const MEASURE_STYLE: CSSProperties = { visibility: 'hidden', left: 0, top: 0 }
 
+/* Where the macOS desktop shell draws its window controls over the page's top-left corner: the right end and the foot
+   of their row, with a menu's 4px gap (desktop main.ts `trafficLightPosition`, `--dsw-aeven-window-controls-gutter`). */
+const WINDOW_CONTROLS = { right: 84, bottom: 52 }
+
 /* Gap between a submenu card and its row: the parent card's own 8px pad plus
    2px, so the two outer edges read as one step rather than touching. */
 const SUBMENU_GAP = 10
@@ -180,7 +184,10 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       }
 
       if (lw > 0) x = Math.min(Math.max(x, MARGIN), vw - lw - MARGIN)
-      if (lh > 0) y = Math.min(Math.max(y, MARGIN), vh - lh - MARGIN)
+      // A card that reaches up beside the window controls stops under them; `.scrollable` leaves it the height for that.
+      const top = x < WINDOW_CONTROLS.right && document.documentElement.hasAttribute('data-avn-traffic-lights')
+        ? WINDOW_CONTROLS.bottom : MARGIN
+      if (lh > 0) y = Math.max(Math.min(y, vh - lh - MARGIN), top)
 
       setFixedPos({ left: x, top: y })
     }

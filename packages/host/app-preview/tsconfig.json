@@ -51,6 +51,9 @@
       "path": "../../identity/user"
     },
     {
+      "path": "../../sandbox/sandbox"
+    },
+    {
       "path": "../../subprocess/subprocess"
     },
     {

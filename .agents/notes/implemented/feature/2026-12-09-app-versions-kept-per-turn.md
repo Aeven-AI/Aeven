@@ -16,6 +16,8 @@ Versions are kept before each turn's first tool runs. The keeping starts in an `
 
 `@aeven/api-workspace-files` keeps the newest `historyTurnFiles` files the conversation produced, read from the `turnDeliverables` projection, in the same way, through `FileHistory.keep`, which does not merge a new turn into the previous turn's burst. `fileHistory` leaves out versions equal to the file now.
 
+One dialog shows the versions of a file and of an app, grouped by day beside the changes since the chosen one. The changes are one read-only text with the removed lines above the ones that took their place and long unchanged runs folded, drawn by `@codemirror/merge`, so the change marks of the source view serve only changes that arrive while a file is open. A restore the Host refuses opens the error dialog over the versions, which stay open to try again.
+
 ## Consequences
 
 Each turn's first tool call can wait for the keeping when the model answers faster than the folders are read. Each turn stats every file of the conversation's sites and up to 200 produced files, and reads only the files that changed. A restore can be undone from the same list. A file the conversation never produced, changed by a command, still keeps no version; nor does a site folder past the publish caps.

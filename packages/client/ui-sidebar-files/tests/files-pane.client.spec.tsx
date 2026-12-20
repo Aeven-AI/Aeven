@@ -126,6 +126,7 @@ beforeAll(() => {
   const rects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList
   Range.prototype.getClientRects = rects
   Range.prototype.getBoundingClientRect = () => new DOMRect()
+  HTMLElement.prototype.scrollIntoView = () => {}
   URL.createObjectURL = () => 'blob:preview'
   URL.revokeObjectURL = () => {}
 })
@@ -188,6 +189,333 @@ describe('the Publish button of an HTML file', () => {
     mount({ sessionId: PUBLISHED_SESSION })
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Published' })).toBeNull()
+  })
+})
+
+describe('the bar of a phone app', () => {
+  type Answer = readonly [number, Record<string, unknown>]
+
+  /** Answer the open route with a phone app, and each other route with its answers in turn, the last one for good. */
+  function phoneHost(
+    answers: Readonly<Record<string, readonly Answer[]>>,
+  ): { readonly asked: (route: string) => Array<Record<string, unknown>> } {
+    const requests: Array<{ readonly route: string; readonly body: Record<string, unknown> }> = []
+    const fetch = (input: URL, init: RequestInit) => {
+      const route = input.pathname.split('/').pop() as string
+      const body = JSON.parse(init.body as string) as Record<string, unknown>
+      // A read changes nothing, so the answers advance with what the reader does.
+      const acted = requests.filter(request => request.route === route && Object.keys(request.body).some(name => !['sessionId', 'path', 'target'].includes(name))).length
+      requests.push({ route, body })
+      const acts = Object.keys(body).some(name => !['sessionId', 'path', 'target'].includes(name))
+      const list = answers[route]
+      const [status, value] = list === undefined
+        ? [200, { ...sitePage(false), app: true, phone: { devices: false } }]
+        : list[Math.min(acted + (acts ? 1 : 0), list.length - 1)] as Answer
+      return Promise.resolve(new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } }))
+    }
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+    return { asked: route => requests.filter(request => request.route === route).map(request => request.body) }
+  }
+
+  /** Open the modal of one of the app's two buttons. */
+  async function openSheet(button: string): Promise<HTMLElement> {
+    fireEvent.click(await screen.findByRole('button', { name: button }))
+    return await screen.findByRole('dialog')
+  }
+
+  /** Read the error dialog that stands over the modal, and close it. */
+  async function readProblem(): Promise<string | null> {
+    const dialog = await screen.findByRole('dialog', { name: en['publish.failedTitle'] })
+    const text = dialog.querySelector('p')?.textContent ?? null
+    fireEvent.click(within(dialog).getByRole('button', { name: en['publish.dismiss'] }))
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: en['publish.failedTitle'] })).toBeNull() })
+    return text
+  }
+
+  /** The heading of each step that stands open. */
+  const openSteps = (sheet: HTMLElement): Array<string | null | undefined> =>
+    [...sheet.querySelectorAll('[aria-current="step"]')].map(step => step.querySelector('h3')?.textContent)
+
+  it('scrolls the phone controls in a narrow pane, fading each end that has more', async () => {
+    phoneHost({})
+    mount()
+    const strip = (await screen.findByRole('button', { name: en['phone.rotate'] })).parentElement as HTMLElement
+    expect(within(strip).getByRole('button', { name: en['view.reloadPage'] })).toBeTruthy()
+    const faded = (): boolean[] => ['fadeLeft', 'fadeRight'].map(name => strip.className.includes(name))
+    expect(faded()).toEqual([false, false])
+    Object.defineProperties(strip, { clientWidth: { value: 88 }, scrollWidth: { value: 120 } })
+    fireEvent.scroll(strip)
+    expect(faded()).toEqual([false, true])
+    strip.scrollLeft = 16
+    fireEvent.scroll(strip)
+    expect(faded()).toEqual([true, true])
+    strip.scrollLeft = 32
+    fireEvent.scroll(strip)
+    expect(faded()).toEqual([true, false])
+  })
+
+  it('loads the picture both modals show when the bar appears, before either is opened', async () => {
+    phoneHost({})
+    const loaded: string[] = []
+    const asked = vi.spyOn(window.Image.prototype as HTMLImageElement, 'src', 'set').mockImplementation((address) => { loaded.push(address) })
+    try {
+      mount()
+      await screen.findByRole('button', { name: en['install.install'] })
+      await waitFor(() => { expect(loaded.some(address => address.includes('api/artifact-preview'))).toBe(true) })
+      expect(screen.queryByRole('dialog')).toBeNull()
+    } finally {
+      asked.mockRestore()
+    }
+  })
+
+  it('installs on an iPhone or an Android phone, and offers no publish to the web', async () => {
+    const host = phoneHost({
+      'phone-build': [[200, { state: 'none' }], [200, { state: 'ready', qr: '<svg/>' }]],
+      'phone-store': [[200, { step: 'testing', qr: '<svg id="ios"/>', app: '42' }]],
+    })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    expect(await within(sheet).findByRole('img', { name: en['appStore.code'] })).toBeTruthy()
+    expect(openSteps(sheet)).toEqual([en['appStore.try']])
+    expect(screen.queryByRole('button', { name: en['publish.publish'] })).toBeNull()
+    fireEvent.click(within(sheet).getByRole('button', { name: en['install.android'] }))
+    // It can be pressed before the Host has said whether a build runs.
+    const start = within(sheet).getByRole('button', { name: en['install.start'] }) as HTMLButtonElement
+    expect(start.disabled).toBe(false)
+    fireEvent.click(start)
+    const code = await within(sheet).findByRole('img', { name: en['install.code'] })
+    expect(code.getAttribute('src')).toBe(`data:image/svg+xml,${encodeURIComponent('<svg/>')}`)
+    expect(openSteps(sheet)).toEqual([en['install.scan']])
+    expect(host.asked('phone-build').filter(body => body.start === true)).toHaveLength(1)
+    fireEvent.click(within(sheet).getByRole('button', { name: en['publish.close'] }))
+    fireEvent.click(screen.getByRole('button', { name: en['file.options'] }))
+    await screen.findByText(en['file.downloadSource'])
+    expect(screen.queryByText(en['publish.tooltip'])).toBeNull()
+  })
+
+  it('says in an error dialog what is missing on a computer without the Android tools, and where the app is on another Host', async () => {
+    phoneHost({ 'phone-build': [[200, { state: 'none' }], [409, { error: 'no-android-tools' }]], 'phone-store': [[409, { error: 'unavailable' }]] })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    expect(await within(sheet).findByText(en['install.elsewhere'])).toBeTruthy()
+    fireEvent.click(within(sheet).getByRole('button', { name: en['install.android'] }))
+    // It can be pressed before the Host has said whether a build runs.
+    const start = within(sheet).getByRole('button', { name: en['install.start'] }) as HTMLButtonElement
+    expect(start.disabled).toBe(false)
+    fireEvent.click(start)
+    expect(await readProblem()).toBe(en['install.noTools'])
+    expect(screen.getAllByRole('dialog')).toEqual([sheet])
+  })
+
+  it('takes the App Store Connect key, then shows the bundle ID the person adds, then builds', async () => {
+    const host = phoneHost({ 'phone-store': [[200, { step: 'key' }], [200, { step: 'record', identifier: 'app.aeven.bite' }], [200, { step: 'building' }]] })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    fireEvent.change(await within(sheet).findByRole('textbox', { name: en['appStore.issuerId'] }), { target: { value: 'an issuer' } })
+    fireEvent.change(within(sheet).getByRole('textbox', { name: en['appStore.keyId'] }), { target: { value: 'a key' } })
+    const go = within(sheet).getByRole('button', { name: en['appStore.continue'] }) as HTMLButtonElement
+    expect(go.disabled).toBe(true)
+    const file = Object.assign(new File(['the key'], 'AuthKey.p8'), { text: () => Promise.resolve('the key') })
+    fireEvent.change(document.querySelector('input[accept=".p8"]') as HTMLInputElement, { target: { files: [file] } })
+    await waitFor(() => { expect(go.disabled).toBe(false) })
+    fireEvent.click(go)
+    expect(await within(sheet).findByText('app.aeven.bite')).toBeTruthy()
+    expect(openSteps(sheet)).toEqual([en['appStore.add']])
+    expect(host.asked('phone-store').at(-1)).toMatchObject({ issuerId: 'an issuer', keyId: 'a key', privateKey: 'the key' })
+    fireEvent.click(within(sheet).getByRole('button', { name: en['appStore.continue'] }))
+    expect((await within(sheet).findByRole('status')).textContent).toBe(en['install.building'])
+    expect(openSteps(sheet)).toEqual([en['appStore.send']])
+  })
+
+  it('goes on to the build once the app is in App Store Connect, and says in an error dialog why a build failed', async () => {
+    const host = phoneHost({ 'phone-store': [[200, { step: 'start', added: true }], [200, { step: 'failed', detail: 'No profiles were found.' }]] })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    fireEvent.click(await within(sheet).findByRole('button', { name: en['appStore.start'] }))
+    const error = await screen.findByRole('dialog', { name: en['publish.failedTitle'] })
+    // Escape closes the dialog on top and leaves the modal below.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => { expect(error.isConnected).toBe(false) })
+    expect(openSteps(sheet)).toEqual([en['appStore.send']])
+    // The failure was read, so the modal opens without it the next time.
+    fireEvent.click(within(sheet).getByRole('button', { name: en['publish.close'] }))
+    await waitFor(() => { expect(sheet.isConnected).toBe(false) })
+    const reads = host.asked('phone-store').length
+    const again = await openSheet(en['install.install'])
+    expect(openSteps(again)).toEqual([en['appStore.send']])
+    await waitFor(() => { expect(host.asked('phone-store').length).toBeGreaterThan(reads) })
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getAllByRole('dialog')).toEqual([again])
+  })
+
+  it('launches the app from a modal of its own: its store page, the App Store and the file for Google Play', async () => {
+    const listing = { name: 'BiteCount', description: 'Count bites.', screenshots: [], missing: ['icon', 'screenshots'] }
+    const host = phoneHost({
+      'phone-listing': [[200, listing], [200, { ...listing, name: 'Bites', missing: [] }]],
+      'phone-store': [[200, { step: 'testing', qr: '<svg/>', app: '42', store: 'IN_REVIEW' }]],
+      'phone-build': [[200, { state: 'none' }], [200, { state: 'building' }]],
+    })
+    mount()
+    const sheet = await openSheet(en['launch.button'])
+    expect(await within(sheet).findByText(en['launch.state.inReview'])).toBeTruthy()
+    expect(await within(sheet).findByText('Still needed: an icon, 2 screenshots')).toBeTruthy()
+    expect(within(sheet).getByRole('heading', { name: 'Launch BiteCount' })).toBeTruthy()
+    fireEvent.click(within(sheet).getByRole('button', { name: en['launch.playStore'] }))
+    expect(openSteps(sheet)).toEqual([en['launch.file']])
+    const name = within(sheet).getByRole('textbox', { name: en['launch.name'] })
+    fireEvent.change(name, { target: { value: 'Bites' } })
+    fireEvent.blur(name)
+    await waitFor(() => { expect(within(sheet).queryByText(/^Still needed/)).toBeNull() })
+    expect(host.asked('phone-listing').at(-1)).toMatchObject({ name: 'Bites', description: 'Count bites.' })
+    fireEvent.click(within(sheet).getByRole('button', { name: en['launch.download'] }))
+    await waitFor(() => { expect(host.asked('phone-build')).toContainEqual(expect.objectContaining({ target: 'play', start: true })) })
+  })
+
+  it('shows the chosen screenshot in the phone, and loads each from the app\'s folder by its stamp', async () => {
+    const shot = (file: string) => ({ file, path: `/w/site/store/screenshots/${file}`, stamp: `stamp-${file}` })
+    const listing = { name: 'BiteCount', description: 'Count bites.', screenshots: [shot('1.png'), shot('2.png')], missing: ['icon'] }
+    const host = phoneHost({
+      'phone-listing': [[200, listing], [200, { ...listing, screenshots: [shot('2.png')] }]], 'phone-store': [[200, { step: 'key' }]],
+    })
+    mount()
+    const sheet = await openSheet(en['launch.button'])
+    const second = await within(sheet).findByRole('button', { name: 'Screenshot 2' })
+    const sources = (): string[] => [...sheet.querySelectorAll('img')].map(image => new URL(image.src).searchParams.get('v') ?? '')
+    expect(sources()).toEqual(['stamp-1.png', 'stamp-1.png', 'stamp-2.png'])
+    fireEvent.click(second)
+    expect(sources()[0]).toBe('stamp-2.png')
+    fireEvent.click(within(sheet).getAllByRole('button', { name: en['launch.removeScreenshot'] })[0] as HTMLElement)
+    await waitFor(() => { expect(sources()).toEqual(['stamp-2.png', 'stamp-2.png']) })
+    expect(host.asked('phone-listing').at(-1)).toMatchObject({ removeScreenshot: '1.png' })
+  })
+
+  it('edits the store page on a Host that builds no phone apps, and says where each store goes on', async () => {
+    const listing = { name: 'BiteCount', description: '', screenshots: [], missing: ['icon'] }
+    const host = phoneHost({
+      'phone-listing': [[200, listing], [200, { ...listing, name: 'Bites' }]],
+      'phone-store': [[409, { error: 'unavailable' }]], 'phone-build': [[409, { error: 'unavailable' }]],
+    })
+    mount()
+    const sheet = await openSheet(en['launch.button'])
+    const name = await within(sheet).findByRole('textbox', { name: en['launch.name'] })
+    expect(await within(sheet).findByText(en['install.elsewhere'])).toBeTruthy()
+    fireEvent.click(within(sheet).getByRole('button', { name: en['launch.playStore'] }))
+    expect(await within(sheet).findByText(en['install.elsewhere'])).toBeTruthy()
+    expect(within(sheet).queryByRole('button', { name: en['launch.download'] })).toBeNull()
+    fireEvent.change(name, { target: { value: 'Bites' } })
+    fireEvent.blur(name)
+    await waitFor(() => { expect(host.asked('phone-listing').at(-1)).toMatchObject({ name: 'Bites' }) })
+  })
+
+  it('hands what the store page needs to the composer, for the person to send', async () => {
+    phoneHost({
+      'phone-listing': [[200, { name: 'BiteCount', description: 'Count bites.', screenshots: [], missing: ['icon'] }]], 'phone-store': [[200, { step: 'key' }]],
+    })
+    const draft = vi.fn(() => true)
+    mount({ draft })
+    const sheet = await openSheet(en['launch.button'])
+    fireEvent.click(await within(sheet).findByRole('button', { name: en['launch.ask'] }))
+    expect(draft).toHaveBeenCalledExactlyOnceWith(t('launch.askDraft', { name: 'BiteCount', parts: en['launch.part.icon'] }))
+    await waitFor(() => { expect(sheet.isConnected).toBe(false) })
+  })
+
+  it('keeps what was typed into the store page when the modal is closed at once', async () => {
+    const host = phoneHost({
+      'phone-listing': [[200, { name: 'BiteCount', description: '', screenshots: [], missing: [] }]], 'phone-store': [[200, { step: 'key' }]],
+    })
+    mount()
+    const sheet = await openSheet(en['launch.button'])
+    const words = (): HTMLTextAreaElement => within(sheet).getByRole('textbox', { name: en['launch.description'] })
+    await within(sheet).findByRole('textbox', { name: en['launch.description'] })
+    fireEvent.change(words(), { target: { value: 'Count bites.' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: en['publish.close'] }))
+    await waitFor(() => { expect(host.asked('phone-listing').at(-1)).toMatchObject({ name: 'BiteCount', description: 'Count bites.' }) })
+  })
+
+  it('says that the cloud builds an Android app there, and asks for no shared Wi-Fi', async () => {
+    phoneHost({
+      'phone-build': [[200, { state: 'none', cloud: true }], [200, { state: 'ready', qr: '<svg/>', cloud: true }]], 'phone-store': [[409, {}]],
+    })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    fireEvent.click(within(sheet).getByRole('button', { name: en['install.android'] }))
+    expect(await within(sheet).findByText(en['install.cloudBuildHow'])).toBeTruthy()
+    fireEvent.click(within(sheet).getByRole('button', { name: en['install.start'] }))
+    expect(await within(sheet).findByText(en['install.cloudScanHow'])).toBeTruthy()
+  })
+
+  it('tells that the last words were not kept, also after the modal closed', async () => {
+    phoneHost({
+      'phone-listing': [[200, { name: 'BiteCount', description: '', screenshots: [], missing: [] }], [500, {}]], 'phone-store': [[200, { step: 'key' }]],
+    })
+    mount()
+    const sheet = await openSheet(en['launch.button'])
+    fireEvent.change(await within(sheet).findByRole('textbox', { name: en['launch.description'] }), { target: { value: 'Count bites.' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: en['publish.close'] }))
+    expect(await readProblem()).toBe(en['publish.failed'])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('ends with the same controls in the same order beside the app and beside its code', async () => {
+    FILES['site/package.json'] = '{}'
+    FILES['site/src/app/index.tsx'] = 'export default 1\n'
+    onTestFinished(() => { delete FILES['site/package.json']; delete FILES['site/src/app/index.tsx'] })
+    setShareLinks({ FileShareDialog: () => null } as unknown as Parameters<typeof setShareLinks>[0])
+    onTestFinished(() => { setShareLinks(undefined) })
+    phoneHost({})
+    mount()
+    const last = [en['share.tooltip'], en['file.options'], en['launch.button']]
+    await screen.findByRole('button', { name: en['launch.button'] })
+    await waitFor(() => { expect(barLabels()).toContain(en['file.source']) })
+    expect(barLabels().slice(-4, -1)).toEqual(last)
+    fireEvent.click(screen.getByRole('button', { name: en['file.source'] }))
+    await screen.findByRole('button', { name: en['file.preview'] })
+    await waitFor(() => { expect(barLabels().slice(-4, -1)).toEqual(last) })
+    const labels = barLabels()
+    expect(labels.indexOf(en['file.preview'])).toBeLessThan(labels.indexOf(en['share.tooltip']))
+    expect(screen.getByRole('button', { name: en['install.install'] })).toBeTruthy()
+  })
+
+  it('belongs to the app\'s own folder when its page stands in the folder it is built into', async () => {
+    FILES['site/dist/index.html'] = '<!doctype html>\n'
+    FILES['site/src/app/index.tsx'] = 'export default 1\n'
+    onTestFinished(() => { delete FILES['site/dist/index.html']; delete FILES['site/src/app/index.tsx'] })
+    phoneHost({})
+    mount({ requestedFile: { path: 'site/dist/index.html' } })
+    const sheet = await openSheet(en['install.install'])
+    expect(sheet.getAttribute('aria-label')).toBe(t('install.title', { name: 'Site' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: en['publish.close'] }))
+    // Its code is the project's, whose bar leads back to the running app.
+    fireEvent.click(screen.getByRole('button', { name: en['file.source'] }))
+    expect(await screen.findByRole('button', { name: en['file.preview'] })).toBeTruthy()
+    expect(screen.getByRole('button', { name: en['install.install'] })).toBeTruthy()
+  })
+
+  /** A pane that shows the app's page as its source, as one asked for before the Host had said what the page is. */
+  async function paneAsSource(): Promise<void> {
+    phoneHost({})
+    let control: Parameters<NonNullable<FilesPaneProps['registerControl']>>[0] | undefined
+    mount({ registerControl: (given) => { control = given; return () => {} } })
+    await screen.findByRole('button', { name: en['launch.button'] })
+    act(() => { control?.view({ html: 'source' }) })
+  }
+
+  it('shows the app\'s code, never the phone and its controls, where the source of its page was asked for', async () => {
+    FILES['site/src/app/index.tsx'] = 'export default 1\n'
+    onTestFinished(() => { delete FILES['site/src/app/index.tsx'] })
+    await paneAsSource()
+    expect(await screen.findByRole('button', { name: en['file.preview'] })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: en['view.reloadPage'] })).toBeNull()
+    expect(document.querySelector('[data-file-view]')?.getAttribute('data-file-view')).toBe('text')
+  })
+
+  it('shows an app without code here as the app alone, with no file tree beside it', async () => {
+    const page = FILES['site/index.html'] as string
+    delete FILES['site/index.html']
+    onTestFinished(() => { FILES['site/index.html'] = page })
+    await paneAsSource()
+    await waitFor(() => { expect(document.querySelector('[data-docked]')).toBeNull() })
+    expect(document.querySelector('[data-file-view]')?.getAttribute('data-file-view')).toBe('page')
   })
 })
 

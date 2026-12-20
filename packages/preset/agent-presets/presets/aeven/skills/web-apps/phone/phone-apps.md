@@ -53,4 +53,16 @@ Follow `$SKILL/database/backend.md` with these differences:
 
 ## Giving it to people
 
-`publish_app` and the preview's publish button put the browser version online, at an address that opens on any phone. Æven does not put apps in the App Store or Google Play yet. Say so when the person asks, and never ask them for an Apple or Google password.
+Three buttons above the preview do this, and the person presses them. Never ask for an Apple or Google password or key: Æven's own dialogs take what is needed.
+
+- **Install** puts the app on the person's own phone. For Android, Æven builds it on their computer and shows a code that the phone scans on the same Wi-Fi; it needs Android Studio there. In Æven's cloud it builds in about a minute and the phone needs no shared Wi-Fi. For iPhone it goes through TestFlight, which needs a Mac with Xcode and CocoaPods and a paid Apple developer account.
+- **Launch your app**, the round button beside it, prepares the stores: the App Store through the same TestFlight build, which the person then submits for review in App Store Connect, and a file to upload in Google Play Console.
+- **Share** puts the browser version online in a drawn phone, at an address that opens anywhere.
+
+The first build takes several minutes. When one fails, the dialog names the cause; fix it in the app's own files.
+
+When the person wants to launch, prepare the listing in the app's folder, and leave `ios.bundleIdentifier` and `android.package` in `app.json` as Æven wrote them:
+
+1. The icon at `assets/icon.png`, a square PNG of 1024×1024 without transparency, named as `icon` in `app.json`.
+2. `store.config.json` with the name, of up to 30 characters, and the description: `{ "configVersion": 0, "apple": { "info": { "en-US": { "title": "…", "description": "…" } } } }`.
+3. Two to eight pictures of the app's real screens in `store/screenshots`, as PNG or JPEG.

@@ -16,11 +16,11 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, redo, redoDepth, 
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 import { grammarFor } from './grammar.ts'
-import { addChangeMarks, changeMarks, changesBetween, clearChangeMarks, type ChangeMarkLabels } from './change-marks.ts'
+import { addChangeMarks, changeMarks, changesBetween, type ChangeMarkLabels } from './change-marks.ts'
 import css from './FilesPane.module.css'
 
 /** The theme's highlight palette (ui-theme highlight.css) over the grammar's tags, as highlight.js maps its classes. */
-const PALETTE = HighlightStyle.define([
+export const PALETTE = HighlightStyle.define([
   { tag: [tags.keyword, tags.typeName, tags.standard(tags.name), tags.tagName], color: 'var(--hljs-keyword)' },
   { tag: [tags.string, tags.attributeValue, tags.special(tags.string)], color: 'var(--hljs-string)' },
   { tag: [tags.comment, tags.quote], color: 'var(--hljs-comment)' },
@@ -194,7 +194,7 @@ function clippedTails(doc: Text, clipped: readonly WorkspaceClippedLine[]): Deco
 }
 
 /** The longest text the view colours by its grammar; a longer one shows uncoloured. */
-const MAX_HIGHLIGHT_CHARS = 4 * 1024 * 1024
+export const MAX_HIGHLIGHT_CHARS = 4 * 1024 * 1024
 
 /** Marks the transaction that loads the file's text, so loading is not reported as an edit. */
 const loading = Annotation.define<true>()
@@ -219,27 +219,23 @@ export interface CodeViewHandle {
 
 /**
  * Show one file's text, editable when the file can be saved.
- * @param props - whether line numbers show and long lines wrap, where an unwrapped line scrolls sideways; a right-click
- * handler for the view's menu; the numbers beside the shown lines when they differ from the file's; an earlier
- * version to mark the differences from, or null; the button labels of a change mark's review; the shortened lines,
- * which end in an ellipsis; the text to show and its load count, which a reload bumps so even an unchanged text
- * replaces the editor's own; the file name its grammar is chosen by, whether the view is on screen, its accessible
- * name, whether it takes edits, and the owner's callbacks: `onEdited` after each edit, `onSaveNow` for ⌘S/Ctrl+S,
- * and `onReady` with the handle that reads the text.
+ * @param props - whether line numbers show and long lines wrap, where an unwrapped line scrolls sideways; a
+ * right-click handler for the view's menu; the numbers beside the shown lines when they differ from the file's; the
+ * button labels of a change mark's review; the shortened lines, which end in an ellipsis; the text to show and its
+ * load count, which a reload bumps so even an unchanged text replaces the editor's own; the file name its grammar is
+ * chosen by, whether the view is on screen, its accessible name, whether it takes edits, and the owner's callbacks:
+ * `onEdited` after each edit, `onSaveNow` for ⌘S/Ctrl+S, and `onReady` with the handle that reads the text.
  * @returns the source view.
  */
 export function CodeView({
-  text, loads, baseline, name, visible, label, editable, markLabels, clipped, numberOf, reviewable = true, showLineNumbers, wrapLines,
+  text, loads, name, visible, label, editable, markLabels, clipped, numberOf, showLineNumbers, wrapLines,
   onContextMenu, onEdited, onSaveNow, onReady,
 }: {
   text: string
   showLineNumbers: boolean
   wrapLines: boolean
   onContextMenu?: ((event: ReactMouseEvent<HTMLDivElement>) => void) | undefined
-  /** Whether pressing a change bar opens its old lines with Keep and Revert; false shows the bars only. */
-  reviewable?: boolean | undefined
   numberOf?: ((line: number) => string) | undefined
-  baseline: string | null
   loads: number
   markLabels: ChangeMarkLabels
   clipped: readonly WorkspaceClippedLine[]
@@ -282,7 +278,7 @@ export function CodeView({
         doc: initial.current,
         extensions: [
           numbers.current.of(layout.current.showLineNumbers ? numberGutter(numbering) : []),
-          changeMarks(reviewable ? markLabels : null),
+          changeMarks(markLabels),
           history(),
           keymap.of([
             { key: 'Mod-s', preventDefault: true, run: () => { callbacks.current.onSaveNow?.(); return true } },
@@ -353,14 +349,6 @@ export function CodeView({
       wrapping.current.reconfigure(wrapLines ? EditorView.lineWrapping : sidewaysEdges),
     ] })
   }, [showLineNumbers, wrapLines])
-
-  // A comparison marks every run of lines that differs from the earlier version; leaving it drops the marks.
-  useEffect(() => {
-    const editor = view.current
-    if (editor === null) return
-    const marks = baseline === null ? [] : changesBetween(editor.state.toText(baseline), editor.state.doc).marks
-    editor.dispatch({ effects: [clearChangeMarks.of(null), addChangeMarks.of(marks)] })
-  }, [baseline])
 
   useLayoutEffect(() => {
     const editor = view.current

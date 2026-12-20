@@ -1733,6 +1733,23 @@ export const IconLucideTabletSmartphone = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** lucide `rectangle-vertical-arrow-down`: send a phone app on its way to the stores. */
+export const IconLucideRectangleVerticalArrowDown = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
+    <path d="M12 15V9" />
+    <path d="m15 12-3 3-3-3" />
+  </LucideSvg>
+)
+
+/** lucide `ratio`: turn a phone preview between upright and on its side. */
+export const IconLucideRatio = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <rect width="12" height="20" x="6" y="2" rx="2" />
+    <rect width="20" height="12" x="2" y="6" rx="2" />
+  </LucideSvg>
+)
+
 /** lucide `mic-audio-lines`: the meeting recorder. */
 export const IconLucideMicAudioLines = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>

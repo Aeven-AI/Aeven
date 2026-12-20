@@ -17,10 +17,11 @@
 }
 
 /* An iPhone 16 Pro: a 402×874 screen, a 9px black bezel and a 3px metal edge. It keeps this size, and the room sets
-   --phone-scale to fit it; it stands on the room's bottom edge, so its foot lines up with the chat's. */
+   --phone-scale to fit it. The foot of its black bezel stands on the room's bottom edge, level with the chat's
+   composer, and the metal edge, which barely shows on a light pane, reaches below it. */
 .phone {
   position: absolute;
-  bottom: 0;
+  bottom: calc(-3px * var(--phone-scale, 1));
   left: 50%;
   box-sizing: border-box;
   width: 426px;
@@ -141,7 +142,11 @@
 }
 
 /* The phone's controls in the address pill (FilesPane.tsx `.sitePhoneTools`), drawn as its refresh button; the
-   turn control ends the pill. */
+   turn control ends the pill. A control at work spins in the pill's own white, not in the page's ink. */
+.control {
+  --avn-spinner-color: currentColor;
+}
+
 .control svg {
   width: 16px;
   height: 16px;
