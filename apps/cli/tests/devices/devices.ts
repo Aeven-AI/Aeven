@@ -224,12 +224,18 @@ class Host {
   async stop(signal: 'SIGTERM' | 'SIGKILL' = 'SIGTERM'): Promise<void> {
     const child = this.child
     if (child === undefined || !this.running) return
-    const gone = new Promise<void>((done) => { child.once('exit', () => { done() }) })
+    // `close` follows the last line the Host wrote.
+    const gone = new Promise<void>((done) => { child.once('close', () => { done() }) })
+    let last = ''
+    child.stderr?.on('data', (part: Buffer) => { last += part.toString() })
     child.kill(signal)
     let slow: NodeJS.Timeout | undefined
     const late = new Promise<'late'>((done) => { slow = setTimeout(() => { done('late') }, STOP_MS) })
     const outcome = await Promise.race([gone, late])
     clearTimeout(slow)
+    if (signal === 'SIGTERM' && last.includes('did not finish disposing')) {
+      throw new Error(`${this.name} had to be forced to stop:\n${this.tail}`)
+    }
     if (outcome !== 'late') return
     child.kill('SIGKILL')
     await gone
