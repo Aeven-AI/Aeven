@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from 'vitest'
-import { change, chat, events, holds, make, page, projectFolders, publish, publishedAs, open, put, repository, row, run, same, say, send, shows, sidebar, text } from './actions.ts'
+import { arrived, change, chat, events, holds, make, page, projectFolders, publish, publishedAs, open, put, repository, row, run, same, say, send, shows, sidebar, text } from './actions.ts'
 import { MY_DEVICES, onDevices, until } from './devices.ts'
 
 /** Files of about the size of a small web project with pictures. */
@@ -58,6 +58,7 @@ onDevices('a device that crashes, is off, or has sync turned off', MY_DEVICES, {
     'both computers are off, the phone goes on, and they catch up': async ({ all, cloud, mac, laptop }) => {
       const app = await make(mac, 'alone', 'one')
       await shows(all, app, 'one')
+      await arrived(all, app, 'one')
       await Promise.all([mac.switchOff(), laptop.switchOff()])
       await shows([cloud], app, 'one')
       await change(cloud, app, 'one', 'two')
@@ -72,6 +73,8 @@ onDevices('a device that crashes, is off, or has sync turned off', MY_DEVICES, {
       const other = await make(mac, 'other', 'one')
       await shows(all, app, 'one')
       await shows(all, other, 'one')
+      await arrived(all, app, 'one')
+      await arrived(all, other, 'one')
       await laptop.leaveNetwork()
       await change(laptop, other, 'one', 'two')
       await change(mac, app, 'one', 'from the mac')
@@ -83,6 +86,7 @@ onDevices('a device that crashes, is off, or has sync turned off', MY_DEVICES, {
     'sync is turned off on a computer, both sides go on, and it is turned on again': async ({ all, mac, laptop }) => {
       const app = await make(mac, 'switch', 'one')
       await shows(all, app, 'one')
+      await arrived(all, app, 'one')
       await laptop.call('sync/setEnabled', { enabled: false })
       await change(laptop, app, 'one', 'two')
       const own = await make(laptop, 'private', 'one')

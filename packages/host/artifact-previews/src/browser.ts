@@ -216,7 +216,17 @@ export class PreviewBrowser {
         const executablePath = await this.executable()
         // WebGL draws on the machine's GPU where it has one, several times faster for a 3D page, and in software
         // where it has none, such as a server.
-        return await launch({ executablePath, headless: true, args: ['--hide-scrollbars', '--mute-audio', '--enable-unsafe-swiftshader'] })
+        const browser = await launch({
+          executablePath, headless: true, args: ['--hide-scrollbars', '--mute-audio', '--enable-unsafe-swiftshader'],
+          // The Host ends on these signals by disposing its plugins, which closes the browser. Puppeteer's own handlers
+          // would kill the browser at once, and end the Host itself on SIGINT.
+          handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+        })
+        // Chrome starts Google's updater after a while. It outlives Chrome with Chrome's output pipes, and an open pipe
+        // keeps the Host's process running, so the Host lets go of them once Chrome has ended.
+        const chrome = browser.process()
+        chrome?.once('exit', () => { for (const pipe of chrome.stdio) pipe?.destroy() })
+        return browser
       } catch (error) {
         throw new BrowserUnavailableError(error instanceof Error ? error.message : String(error), { cause: error })
       }

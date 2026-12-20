@@ -96,7 +96,7 @@ A picture id is the leading 40 hex characters of a SHA-256 over the renderer ver
 
 ### The browser
 
-`PreviewBrowser` launches one `puppeteer-core` browser on the first screenshot, reuses it while previews keep coming, closes it `browserIdleMs` after the last one, and closes it when the plugin is disposed. Without `browserPath` it asks `@aeven/motion-hyperframes/browser` for an installed browser, or for a downloaded headless shell when `browserCacheDir` is set. A tab lays out at twice the card size with a device scale factor of 0.5, waits for `load`, for the network to go quiet, for fonts, two animation frames, and `settleMs`, then screenshots. Every main-frame navigation other than the one that opens the page is aborted, so a redirect stub is shot as itself.
+`PreviewBrowser` launches one `puppeteer-core` browser on the first screenshot, reuses it while previews keep coming, closes it `browserIdleMs` after the last one, and closes it when the plugin is disposed, which disposal waits for. Puppeteer's own signal handlers are off, so a stop signal leaves closing to disposal, and once the browser has ended its output pipes are released, because Google's updater, which Chrome starts, can outlive it and hold them. Without `browserPath` it asks `@aeven/motion-hyperframes/browser` for an installed browser, or for a downloaded headless shell when `browserCacheDir` is set. A tab lays out at twice the card size with a device scale factor of 0.5, waits for `load`, for the network to go quiet, for fonts, two animation frames, and `settleMs`, then screenshots. Every main-frame navigation other than the one that opens the page is aborted, so a redirect stub is shot as itself.
 
 ### Pages
 

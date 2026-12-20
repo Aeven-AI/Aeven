@@ -3,6 +3,7 @@
  * return what the audit script measured. The browser is the Puppeteer that HyperFrames itself captures with.
  * @module
  */
+import type { ChildProcess } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -22,11 +23,19 @@ interface AuditPage {
 interface AuditBrowser {
   newPage(): Promise<AuditPage>
   close(): Promise<void>
+  process(): ChildProcess | null
 }
 
 /** The part of Puppeteer this module calls. */
 interface AuditPuppeteer {
-  launch(options: { executablePath: string; headless: boolean | 'shell'; args: string[] }): Promise<AuditBrowser>
+  launch(options: {
+    executablePath: string
+    headless: boolean | 'shell'
+    args: string[]
+    handleSIGINT: boolean
+    handleSIGTERM: boolean
+    handleSIGHUP: boolean
+  }): Promise<AuditBrowser>
 }
 
 /**
@@ -63,7 +72,12 @@ export async function auditComposition(
       executablePath: chromePath,
       headless: basename(chromePath).includes('headless-shell') ? 'shell' : true,
       args: ['--no-sandbox', '--disable-gpu', '--font-render-hinting=none'],
+      // The Host ends on these signals by disposing its plugins, which aborts the audit and closes the browser.
+      handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
     })
+    // A program Chrome started, such as Google's updater, may outlive it and hold its output pipes.
+    const chrome = browser.process()
+    chrome?.once('exit', () => { for (const pipe of chrome.stdio) pipe?.destroy() })
     const abort = (): void => { void browser.close() }
     signal.addEventListener('abort', abort, { once: true })
     try {

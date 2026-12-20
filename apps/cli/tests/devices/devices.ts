@@ -233,7 +233,7 @@ class Host {
     const late = new Promise<'late'>((done) => { slow = setTimeout(() => { done('late') }, STOP_MS) })
     const outcome = await Promise.race([gone, late])
     clearTimeout(slow)
-    if (signal === 'SIGTERM' && last.includes('did not finish disposing')) {
+    if (signal === 'SIGTERM' && last.includes('shutdown: the ')) {
       throw new Error(`${this.name} had to be forced to stop:\n${this.tail}`)
     }
     if (outcome !== 'late') return

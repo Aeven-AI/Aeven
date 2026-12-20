@@ -3,7 +3,7 @@
 import { spawn } from 'node:child_process'
 import { FiberState, type Context, type Fiber } from '@deepseek-ai/cordis'
 
-/** Maximum grace allowed for the application tree to dispose before process exit. */
+/** Maximum time from a stop request to process exit: disposing the application tree, and what stays open after it. */
 export const PROCESS_SHUTDOWN_TIMEOUT_MS = 5_000
 
 /** How long a forced `process.exit` may take before the process is killed. */
@@ -71,9 +71,11 @@ export interface ProcessShutdown {
  * @param dispose - Whole-application teardown that resolves at quiescence.
  * @param forceExit - Function that exits the process immediately, replaceable by tests.
  * @param complete - Function that records the natural completion code, replaceable by tests.
- * @param timeoutMs - Grace before forced exit, replaceable by tests.
+ * @param timeoutMs - Grace before forced exit, replaceable by tests. After a signal it also bounds the natural exit: a
+ *   handle a plugin left open, such as the pipe of a program that outlives it, would otherwise keep the process running.
  * @param warn - Reports why the process is forced to exit, replaceable by tests.
  * @param stopping - Names what disposal still waits for, for the warning before a forced exit.
+ * @param open - Names the kinds of handles still open, for the warning after disposal, replaceable by tests.
  * @returns A controller whose normal calls coalesce and whose repeated signal call escalates.
  */
 export function createProcessShutdown(
@@ -83,11 +85,13 @@ export function createProcessShutdown(
   timeoutMs = PROCESS_SHUTDOWN_TIMEOUT_MS,
   warn: (message: string) => void = (message) => { process.stderr.write(`${message}\n`) },
   stopping: () => readonly string[] = () => [],
+  open: () => readonly string[] = () => [...new Set(process.getActiveResourcesInfo())].sort(),
 ): ProcessShutdown {
   let pending: Promise<void> | undefined
   let timeout: ReturnType<typeof setTimeout> | undefined
   let completed = false
   let forceExited = false
+  let interrupted = false
 
   const clearExitTimeout = (): void => {
     /* v8 ignore else -- shutdown() arms the timer before any asynchronous exit path can run. */
@@ -104,13 +108,20 @@ export function createProcessShutdown(
   const completeOnce = (code: number): void => {
     if (completed || forceExited) return
     completed = true
-    clearExitTimeout()
+    // After a signal the limit stays, without keeping the process up itself, until the process is gone.
+    if (interrupted) timeout?.unref()
+    else clearExitTimeout()
     complete(code)
   }
 
   const start = (code: number): Promise<void> => {
     if (pending !== undefined) return pending
     timeout = setTimeout(() => {
+      if (completed) {
+        warn(`shutdown: the process was still running ${String(timeoutMs)} ms after it was told to stop, with the application disposed; exiting; still open: ${open().join(', ')}`)
+        forceExitOnce(code)
+        return
+      }
       const names = stopping().join(', ')
       warn(`shutdown: the application did not finish disposing within ${String(timeoutMs)} ms; exiting${names === '' ? '' : `; still stopping: ${names}`}`)
       forceExitOnce(code)
@@ -136,6 +147,7 @@ export function createProcessShutdown(
         forceExitOnce(code)
         return
       }
+      interrupted = true
       void start(code)
     },
   }
