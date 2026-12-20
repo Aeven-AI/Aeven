@@ -260,6 +260,84 @@ describe('session mirror', () => {
     expect(count(homeB, 'opening')).toBe(2)
   })
 
+  it('continues its claim when a turn reads the history between two parts of a change being published', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('parts', Date.now(), 3)
+    const a = mirror(network.device(), homeA).mirror
+    await a.start()
+    await a.publish()
+    const device = network.device().asSync()
+    const homeB = new MemoryPersistence()
+    const released = vi.fn(() => Promise.resolve())
+    const b = new SessionMirror(OWNER, device, homeB as never, { ...tuning, publishMs: 60_000, scanMs: 60_000 }, vi.fn(),
+      undefined, undefined, undefined, undefined, released)
+    mirrors.push(b)
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'parts')).toBe(3) })
+    expect(await b.claim('parts' as never)).toEqual({ claimed: true })
+    await b.endChange('parts' as never)
+    // The turn's read of the history ends before the change is sent, and the change is sent before the turn goes on.
+    const read = device.readStream.bind(device)
+    let change: (() => Promise<void>) | undefined = async () => {
+      homeB.add('parts', 2)
+      await b.publish()
+    }
+    device.readStream = async (...args) => {
+      const answer = await read(...args)
+      const sending = change
+      change = undefined
+      await sending?.()
+      return answer
+    }
+    expect(await b.claim('parts' as never)).toEqual({ claimed: true })
+    expect(change).toBeUndefined()
+    await b.holdRunner('parts' as never, true)
+    homeB.add('parts', 2)
+    await b.holdRunner('parts' as never, false)
+    expect(released).not.toHaveBeenCalled()
+    await vi.waitFor(() => { expect(count(homeA, 'parts')).toBe(7) })
+    expect(homeA.logs.get('parts')!.events).toEqual(homeB.logs.get('parts')!.events)
+    const claims = network.streams.get('sessions/parts')!
+      .map(({ payload }) => (JSON.parse(brotliDecompressSync(payload).toString()) as { claim: string }).claim)
+    expect(new Set(claims).size).toBe(2)
+  })
+
+  it('asks a change again that its agent stored while another device took the conversation over', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('overtaken', Date.now(), 3)
+    const a = mirror(network.device(), homeA).mirror
+    await a.start()
+    await a.publish()
+    const homeB = new MemoryPersistence()
+    const selection = { provider: 'aeven', model: 'chosen' }
+    const asked: unknown[] = []
+    const b = new SessionMirror(OWNER, network.device().asSync(), homeB as never, { ...tuning, publishMs: 60_000, scanMs: 60_000 }, vi.fn(),
+      undefined, undefined, (_id, input) => {
+        asked.push(input)
+        return Promise.resolve()
+      }, undefined, () => {
+        // Stopping the agent stores what it had not stored yet.
+        homeB.add('overtaken', 1)
+        Object.assign(homeB.logs.get('overtaken')!.events.at(-1)!, { type: 'model/selection', data: selection })
+        return Promise.resolve()
+      })
+    mirrors.push(b)
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'overtaken')).toBe(3) })
+    expect(await b.claim('overtaken' as never)).toEqual({ claimed: true })
+    await b.endChange('overtaken' as never)
+    expect(await a.claim('overtaken' as never)).toEqual({ claimed: true })
+    homeA.add('overtaken', 2)
+    await a.publish()
+    await a.endChange('overtaken' as never)
+    await vi.waitFor(() => { expect(count(homeB, 'overtaken')).toBe(5) })
+    await vi.waitFor(() => {
+      expect(asked).toContainEqual(expect.objectContaining({ operation: 'select-model', request: expect.objectContaining(selection) as unknown }))
+    })
+  })
+
   it('takes the next turn at once while the finished turn\'s account publication is still running', async () => {
     const network = new MemorySyncNetwork()
     const home = new MemoryPersistence()

@@ -283,6 +283,13 @@ interface Claim {
   holder?: LeaseHolder
 }
 
+/** What the relay held of a claim of this device at one moment. */
+interface Delivered {
+  readonly claim: string
+  /** One past the last `seq` it held of the claim. */
+  readonly published: number
+}
+
 /** The fold position of one session. */
 interface Fold {
   cursor: number
@@ -1163,7 +1170,7 @@ export class SessionMirror {
       const entry = this.docs?.index.doc.getMap<IndexEntry>('sessions').get(sessionId)
       if (entry !== undefined && !this.scope.belongs(entry.header)) throw this.foreign()
       let holder: LeaseHolder | undefined
-      let drained = this.drained()
+      const delivered = this.delivered(sessionId)
       let current = false
       if (this.sync.status(this.owner).state === 'online') {
         const timing = this.tuning.runnerLease
@@ -1195,7 +1202,6 @@ export class SessionMirror {
             this.warn(`session sync: reading ${sessionId} before a turn failed; continuing on the local log: ${String(error)}`)
           })
         }
-        drained &&= current
         const snapshot = await this.persistence.snapshot(sessionId)
         const stored = snapshot?.header
         if (stored !== undefined && !this.scope.belongs(stored)) throw this.foreign()
@@ -1206,7 +1212,7 @@ export class SessionMirror {
           : counted
         const fold = this.folds.get(sessionId)
         const previous = this.claims.get(sessionId)
-        const sent = entry === undefined ? undefined : this.sentClaim(sessionId, localNext, drained)
+        const sent = entry === undefined ? undefined : this.sentClaim(sessionId, localNext, current ? delivered : undefined)
         // A claim continues when nothing was accepted after it, also while its batches are still on their way to the
         // relay; otherwise a new one starts at the accepted head.
         const continued = previous !== undefined && (entry === undefined || fold === undefined || previous.published === fold.head
@@ -1237,10 +1243,17 @@ export class SessionMirror {
     })
   }
 
-  /** Whether every batch this device published reached the relay, so a fold to a stream's end has read them all. */
-  private drained(): boolean {
+  /**
+   * How far the relay holds what this device published of a session, read before a fold: a fold to the stream's end
+   * then meets every one of those events. A publication still under way counts with what it had finished sending.
+   * @param id - the session.
+   * @returns the claim and one past its last such event, or undefined while a batch is on its way or none was published.
+   */
+  private delivered(id: string): Delivered | undefined {
     const status = this.sync.status(this.owner)
-    return status.state === 'online' && status.pending === 0
+    const { mine } = this.recorded(id)
+    if (status.state !== 'online' || status.pending > 0 || mine?.published === undefined) return undefined
+    return { claim: mine.claim, published: mine.published }
   }
 
   /**
@@ -1262,19 +1275,22 @@ export class SessionMirror {
    * it; a new claim at the accepted head would repeat the batches still on their way and be rejected once they land.
    * @param id - the session.
    * @param localNext - one past the last stored `seq`.
-   * @param drained - whether the last fold read everything this device published, so a batch it did not accept is lost.
+   * @param delivered - what the relay held of the claim before the last fold, so an event of it that the history lacks is lost.
    * @returns the claim without a lease, or undefined when the next events need a new one.
    */
-  private sentClaim(id: string, localNext: number, drained: boolean): Claim | undefined {
+  private sentClaim(id: string, localNext: number, delivered: Delivered | undefined): Claim | undefined {
     const recorded = this.recorded(id)
     const { mine } = recorded
-    if (mine?.from === undefined || mine.published === undefined || mine.published > localNext) return undefined
+    if (mine?.from === undefined || mine.published === undefined) return undefined
     const { head, claim } = this.folds.get(id) ?? recorded
+    let { published } = mine
     if (head !== undefined) {
-      if (head < mine.published ? drained : head > mine.published) return undefined
       if (claim !== mine.claim && head > mine.from) return undefined
+      if (delivered?.claim === mine.claim && head < delivered.published) return undefined
+      // A publication under way, or one that ended before it was recorded, has events in the history already.
+      published = Math.max(published, head)
     }
-    return { id: mine.claim, base: mine.from, published: mine.published }
+    return published > localNext ? undefined : { id: mine.claim, base: mine.from, published }
   }
 
   /** Whether this device's claim on a session stands: a turn runs here, or the claim's lease is held and not refused. */
@@ -3692,7 +3708,7 @@ export class SessionMirror {
       if (entry === undefined || this.claims.has(id) || this.running.has(id)) continue
       const settings = await this.own(id, async () => {
         if (this.claims.has(id) || this.running.has(id)) return false
-        let drained = this.drained()
+        let delivered = this.delivered(id)
         const localNext = await this.next(id, local, revisions)
         if (this.recorded(id).head === undefined) {
           // A log the old rules already prove consistent records its position without reading the stream again.
@@ -3703,7 +3719,7 @@ export class SessionMirror {
         const behind = entry.next > localNext && !this.unreachable(id, entry)
         if (online && (recorded.head === undefined || localNext !== recorded.head || behind)) {
           await this.fold(id, entry).catch((error: unknown) => {
-            drained = false
+            delivered = undefined
             this.warn(`session sync: reading ${id} while settling failed: ${String(error)}`)
           })
         }
@@ -3714,7 +3730,7 @@ export class SessionMirror {
         // writing the entry, makes the other devices take the conversation as complete there.
         if (online && current !== undefined && head > current.next) this.entries().set(id, { ...current, next: head })
         // Events already on their way to the relay are not published again; what follows them continues their claim.
-        const claim = this.sentClaim(id, stored, drained) ?? { id: randomUUID(), base: head, published: head }
+        const claim = this.sentClaim(id, stored, delivered) ?? { id: randomUUID(), base: head, published: head }
         // Only a tail that holds a turn of this device's own travels as it is: housekeeping a copy appended while it
         // showed the conversation, such as a seed marker, a regenerated title, or closing a turn another device was
         // running, would otherwise take the head from the device writing the conversation and reject its turn.
@@ -4261,12 +4277,14 @@ export class SessionMirror {
    * @param local - sessions stored here.
    * @param held - the stored log as this pass last read it; cleared whenever the log changes.
    * @param revisions - stored log revisions, by session.
-   * @param retry - whether a refused append reads the stored length again and retries once.
+   * @param again - set when a refused append read the stored length again: the claim this device had before the first
+   *   attempt gave the session up.
    * @returns `gap` when the stored log ends before the events start, `same` when it already holds them.
    */
   private async applyAccepted(
     id: string, entry: IndexEntry, events: readonly SessionEvent[], claim: string | undefined,
-    local: ReadonlySet<string>, held: { events?: readonly SessionEvent[] }, revisions?: ReadonlyMap<string, string>, retry = true,
+    local: ReadonlySet<string>, held: { events?: readonly SessionEvent[] }, revisions?: ReadonlyMap<string, string>,
+    again?: { readonly claim: Claim | undefined },
   ): Promise<'stored' | 'same' | 'gap'> {
     const first = events[0]?.seq ?? 0
     const exists = local.has(id) || this.created.has(id)
@@ -4275,9 +4293,10 @@ export class SessionMirror {
       if (exists || first > 0) return 'gap'
     }
     const sessionId = id as SessionId
-    const own = this.claims.get(sessionId)
+    const standing = this.claims.get(sessionId)
     // Another device continued the session: a claim of this device ends, and so does its local agent.
-    if (own !== undefined && own.id !== claim) await this.releaseLocal(sessionId)
+    if (standing !== undefined && standing.id !== claim) await this.releaseLocal(sessionId)
+    const own = standing ?? again?.claim
     let fresh = events
     if (first < localNext) {
       held.events ??= (await this.persistence.readFrom(sessionId, SessionLogOffset(0))).events
@@ -4306,11 +4325,12 @@ export class SessionMirror {
     try {
       await this.persistence.append(sessionId, fresh)
     } catch (error) {
-      // A refused append means the stored length this pass compared with was stale; it is read again once.
-      if (!retry) throw error
+      // A refused append means the stored length this pass compared with was stale, as when the agent this pass stopped
+      // stored its last events; it is read again once.
+      if (again !== undefined) throw error
       this.localNext.delete(id)
       delete held.events
-      return await this.applyAccepted(id, entry, events, claim, local, held, undefined, false)
+      return await this.applyAccepted(id, entry, events, claim, local, held, undefined, { claim: own })
     }
     await this.importAttachments(fresh)
     this.localNext.set(id, after(fresh, localNext))
