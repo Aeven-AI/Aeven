@@ -11,6 +11,7 @@
 import { stat } from 'node:fs/promises'
 import type { SessionHeader, SessionId } from '@aeven/session'
 import type { KvTable } from '@aeven/storage-domain'
+import { laterThan } from '@aeven/sync'
 import type { WorkspaceRecord } from './spec.ts'
 import type { Workspace, WorkspaceId, WorkspaceKind } from './types.ts'
 import { realpathNormalize } from './paths.ts'
@@ -295,7 +296,9 @@ export class WorkspaceEntity implements Workspace {
     if (this.host.isBuiltIn(this.id)) {
       throw new WorkspaceDefaultImmutableError(this.id, 'rename')
     }
-    await this.mutate(record => ({ ...record, title, titleChangedAt: new Date().toISOString() }))
+    await this.mutate(record => ({
+      ...record, title, titleChangedAt: new Date(laterThan(Date.parse(record.titleChangedAt ?? record.createdAt))).toISOString(),
+    }))
     this.host.titleChanged()
   }
 

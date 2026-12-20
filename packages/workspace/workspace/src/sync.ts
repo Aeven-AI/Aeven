@@ -5,13 +5,14 @@
  * that opened it: another device receives the workspace pathless and stores it as `remote` until it binds a
  * directory of its own. Each device states the directory it keeps each workspace in under its own key of the
  * document's `directories` map, so a path one device recorded can be read as the workspace and the place inside it.
+ * Of two changes of one workspace's record made on devices that are apart, the later one wins, a removal included.
  * Session accounting stays device-local. The archive set travels: each session's latest archive or
  * unarchive wins, so a conversation reads as archived on every device or on none. The Trash travels the same way:
  * each session's and each workspace's latest move to the Trash or restore wins.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Array as YArray, Map as YMap, Transaction, YArrayEvent, YMapEvent } from 'yjs'
-import { keepLaterEntries, keepLaterWrites, opensDocuments, type Sync, type SyncDocument } from '@aeven/sync'
+import { keepLaterEntries, keepLaterWrites, laterThan, opensDocuments, type Sync, type SyncDocument } from '@aeven/sync'
 import type { WorkspaceId } from './types.ts'
 
 /**
@@ -34,7 +35,7 @@ export interface SyncedWorkspace {
   owner?: string
   /** When the workspace was first registered, as a stored timestamp. */
   createdAt?: string
-  /** When the title last changed, as a stored timestamp; the later write wins. */
+  /** When the title last changed or the workspace was removed, as a stored timestamp; the later write wins. */
   updatedAt?: string
   /** Set once the workspace was removed. */
   removed?: boolean
@@ -65,6 +66,14 @@ export function syncedWorkspaceReadable(entry: unknown): entry is SyncedWorkspac
   const mark = (field: string) => value[field] === undefined || value[field] === true
   return text('title') && text('owner') && text('createdAt') && text('updatedAt') && mark('pathless') && mark('hidden')
     && (value['removed'] === undefined || typeof value['removed'] === 'boolean')
+}
+
+/** When a workspace's entry was written, or undefined for one that does not say. */
+function writtenAt(entry: SyncedWorkspace): number | undefined {
+  // Another device wrote the entry, so its fields can have any type; see {@link syncedWorkspaceReadable}.
+  const stamp: unknown = entry.updatedAt ?? entry.createdAt
+  const time = typeof stamp === 'string' ? Date.parse(stamp) : Number.NaN
+  return Number.isNaN(time) ? undefined : time
 }
 
 /** The account's workspaces as one device publishes or receives them. */
@@ -161,6 +170,7 @@ export class WorkspaceSync {
       const archive = handle.doc.getMap<ArchiveMark>('archived')
       const trashedSessions = handle.doc.getMap<TrashMark>(TRASHED_SESSIONS)
       const trashedWorkspaces = handle.doc.getMap<TrashMark>(TRASHED_WORKSPACES)
+      keepLaterEntries(records, writtenAt)
       keepLaterEntries(archive, mark => mark.at)
       for (const marks of [trashedSessions, trashedWorkspaces]) keepLaterEntries(marks, mark => mark.at)
       const take = () => { this.take(owner, records, hidden, order) }
@@ -175,8 +185,10 @@ export class WorkspaceSync {
         // The marker stays unset, so the next start carries over again.
         this.warn(`workspace: carrying the earlier synced document over failed: ${String(error)}`)
       })
-      records.observe((_event: YMapEvent<SyncedWorkspace>, transaction: Transaction) => {
-        if (!transaction.local) take()
+      records.observe((event: YMapEvent<SyncedWorkspace>, transaction: Transaction) => {
+        if (transaction.local) return
+        keepLaterWrites(event, writtenAt)
+        take()
       })
       hidden.observe((_event: YMapEvent<SyncedWorkspace>, transaction: Transaction) => {
         if (!transaction.local) take()
@@ -290,7 +302,8 @@ export class WorkspaceSync {
 
   /**
    * Publish one account's workspaces after a local change. A workspace this device does not hold is left as the
-   * document has it, since it may be one this device has not received yet; only {@link forget} removes one.
+   * document has it, since it may be one this device has not received yet; only {@link forget} removes one. A removal
+   * or a later title the document holds and this device has not stored yet stays.
    * @param owner - the account.
    * @param projection - its workspaces and their order.
    */
@@ -315,7 +328,13 @@ export class WorkspaceSync {
         }
         const { hidden: _hidden, ...listed } = entry
         const prior = records.get(id)
-        const next = prior?.pathless === true && listed.pathless === undefined ? { ...listed, pathless: true as const } : listed
+        if (prior?.removed === true) continue
+        const ahead = prior !== undefined && (writtenAt(prior) ?? 0) > (writtenAt(listed) ?? 0)
+        const next = {
+          ...listed,
+          ...ahead ? { title: prior.title, updatedAt: prior.updatedAt } : {},
+          ...prior?.pathless === true ? { pathless: true as const } : {},
+        }
         if (JSON.stringify(prior) !== JSON.stringify(next)) records.set(id, next)
       }
       const held = new Set(projection.order)
@@ -343,7 +362,10 @@ export class WorkspaceSync {
     if (handle === undefined) return
     handle.doc.transact(() => {
       handle.doc.getMap<SyncedWorkspace>('hidden').delete(id)
-      handle.doc.getMap<SyncedWorkspace>('records').set(id, { removed: true, title, updatedAt: this.now().toISOString() })
+      const records = handle.doc.getMap<SyncedWorkspace>('records')
+      const prior = records.get(id)
+      const at = Math.max(this.now().getTime(), laterThan(prior === undefined ? undefined : writtenAt(prior)))
+      records.set(id, { removed: true, title, updatedAt: new Date(at).toISOString() })
     })
   }
 

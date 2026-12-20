@@ -601,3 +601,106 @@ describe('the Trash of a device that was away', () => {
     expect(earlier.getMap('trashed').get('chat')).toEqual({ trashed: false, at: 2000 })
   })
 })
+
+describe('a project renamed or deleted on devices that are apart', () => {
+  /** Two devices that hold one project; `writers` orders their document writer ids, which settle concurrent Yjs writes. */
+  async function pair(writers: readonly [number, number]) {
+    const network = new MemorySyncNetwork()
+    const syncs = [network.device(), network.device()] as const
+    const docs: Doc[] = []
+    for (const [index, sync] of syncs.entries()) {
+      const { doc } = await sync.asSync().openDocument(OWNER, 'workspaces/2')
+      doc.clientID = writers[index] ?? 0
+      docs.push(doc)
+    }
+    const [a, b] = [await device(syncs[0]), await device(syncs[1])]
+    const { id } = await a.create(await folder('apart'), 'Original', OWNER)
+    await until(() => titles(b).includes('Original') ? true : undefined, 'the project on the second device')
+    const rename = async (registry: WorkspaceRegistry, title: string): Promise<void> => {
+      await registry.list().find(workspace => workspace.id === id)?.setTitle(title)
+      const sync = syncs[registry === a ? 0 : 1].asSync()
+      const { doc } = await sync.openDocument(OWNER, 'workspaces/2')
+      await until(() => doc.getMap<{ title?: string }>('records').get(id)?.title === title ? true : undefined, `the published title ${title}`)
+    }
+    const remove = async (registry: WorkspaceRegistry): Promise<void> => {
+      await registry.delete(id)
+      const { doc } = await syncs[registry === a ? 0 : 1].asSync().openDocument(OWNER, 'workspaces/2')
+      await until(() => doc.getMap<{ removed?: boolean }>('records').get(id)?.removed, 'the published removal')
+    }
+    const apart = async (work: () => Promise<void>): Promise<void> => {
+      for (const sync of syncs) sync.setState('offline')
+      await work()
+      for (const sync of syncs) sync.setState('online')
+    }
+    const later = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 3) })
+    return { a, b, id, rename, remove, apart, later }
+  }
+
+  it('shows the last title everywhere when an earlier one came from a device with its clock ahead', async () => {
+    const { a, b, rename } = await pair([1, 2])
+    const real = Date.now
+    const RealDate = Date
+    // `new Date()` and `Date.now()` both read the clock of the device that renames.
+    globalThis.Date = class extends RealDate {
+      constructor(...args: [] | [string | number]) { super(args[0] ?? real() + 300_000) }
+      static override now(): number { return real() + 300_000 }
+    } as DateConstructor
+    await rename(a, 'First').finally(() => { globalThis.Date = RealDate })
+    await until(() => titles(b).includes('First') ? true : undefined, 'the first title on the second device')
+    await rename(b, 'Second')
+    await until(() => titles(a).includes('Second') ? true : undefined, 'the second title on the first device')
+    expect(titles(b)).toEqual(['Second'])
+  })
+
+  it.each([[1, 2], [2, 1]] as const)('keeps the later of two titles, with writer ids %i and %i', async (...writers) => {
+    const { a, b, rename, apart, later } = await pair(writers)
+    await apart(async () => {
+      await rename(b, 'Earlier')
+      await later()
+      await rename(a, 'Later')
+    })
+    await until(() => titles(b).includes('Later') ? true : undefined, 'the later title on the second device')
+    expect(titles(a)).toEqual(['Later'])
+  })
+
+  it.each([[1, 2], [2, 1]] as const)('does not bring back a project deleted after a rename elsewhere, with writer ids %i and %i', async (...writers) => {
+    const { a, b, rename, remove, apart, later } = await pair(writers)
+    await apart(async () => {
+      await rename(b, 'Renamed')
+      await later()
+      await remove(a)
+    })
+    await until(() => titles(b).length === 0 ? true : undefined, 'the removal on the second device')
+    expect(titles(a)).toEqual([])
+  })
+
+  it.each([[1, 2], [2, 1]] as const)('keeps a project renamed after it was deleted elsewhere, with writer ids %i and %i', async (...writers) => {
+    const { a, b, rename, remove, apart, later } = await pair(writers)
+    await apart(async () => {
+      await remove(a)
+      await later()
+      await rename(b, 'Still used')
+    })
+    await until(() => titles(a).includes('Still used') ? true : undefined, 'the project on the first device')
+    expect(titles(b)).toEqual(['Still used'])
+  })
+
+  it('writes neither a removed project nor an earlier title over what arrived and is not stored here yet', async () => {
+    const network = new MemorySyncNetwork()
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('sync', network.device().asSync())
+    const mirror = new WorkspaceSync(ctx, () => {}, () => {})
+    const stale = (id: string) => ({
+      id: id as WorkspaceId, title: 'Before', owner: OWNER, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    })
+    const { doc } = await network.device().asSync().openDocument(OWNER, 'workspaces/2')
+    await mirror.attach(OWNER)
+    const removal = { removed: true, title: 'Before', updatedAt: '2026-01-02T00:00:00.000Z' }
+    doc.getMap('records').set('deleted', removal)
+    doc.getMap('records').set('renamed', { ...stale('renamed'), id: undefined, title: 'After', updatedAt: '2026-01-02T00:00:00.000Z' })
+    await mirror.publish(OWNER, { records: [stale('deleted'), stale('renamed')], order: ['deleted', 'renamed'] as WorkspaceId[] })
+    expect(doc.getMap('records').get('deleted')).toEqual(removal)
+    expect(doc.getMap<{ title: string }>('records').get('renamed')?.title).toBe('After')
+  })
+})
