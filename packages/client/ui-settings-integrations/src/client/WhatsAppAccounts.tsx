@@ -66,7 +66,7 @@ export interface WhatsAppAccountsProps extends PairingAccountsProps {
  * which cannot scan a QR code shown on its own screen.
  * @returns true on a coarse primary pointer.
  */
-function prefersPhoneCode(): boolean {
+export function prefersPhoneCode(): boolean {
   return typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 }
 

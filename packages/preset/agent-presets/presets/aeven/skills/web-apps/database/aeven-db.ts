@@ -130,8 +130,19 @@ export function onUserChange(listener: (user: AevenUser | null) => void): () => 
   return () => { listeners.delete(listener) }
 }
 
-/** Send the person to Æven to sign in; they come back to this page signed in, after `finishSignIn()` runs. */
-export async function signIn(): Promise<void> {
+/** How a sign-in starts. */
+export interface SignInOptions {
+  /** The way in the app's own button names; Æven's sign-in page offers every way without it. */
+  readonly with?: 'google' | 'x' | 'apple'
+  /** Also ask the person, once, whether this app may use AI on their Æven plan, for `askAI()`. */
+  readonly ai?: boolean
+}
+
+/**
+ * Send the person to sign in, with Google, X or Apple or on Æven's page; they come back to this page signed in, after
+ * `finishSignIn()` runs.
+ */
+export async function signIn(options: SignInOptions = {}): Promise<void> {
   const { verifier, challenge, state } = await pkce()
   const redirectUri = `${location.origin}${location.pathname}`
   sessionStorage.setItem(PENDING_KEY, JSON.stringify({ verifier, state, redirectUri, back: location.href }))
@@ -142,6 +153,8 @@ export async function signIn(): Promise<void> {
     code_challenge: challenge,
     code_challenge_method: 'S256',
     state,
+    ...(options.with === undefined ? {} : { provider: options.with }),
+    ...(options.ai === true ? { scope: 'ai' } : {}),
   })
   location.assign(`${SIGN_IN_URL}?${query.toString()}`)
 }
@@ -275,6 +288,100 @@ export async function signOut(): Promise<void> {
   }).catch(() => undefined)
 }
 
+
+/** The longer side a picture is sent at, in pixels; a model reads no more detail from a larger one. */
+const PICTURE_SIZE = 1280
+
+/** A picture drawn at most `PICTURE_SIZE` large, as a JPEG data URL. */
+async function scaled(file: Blob): Promise<string> {
+  const picture = await createImageBitmap(file)
+  const scale = Math.min(1, PICTURE_SIZE / Math.max(picture.width, picture.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(picture.width * scale))
+  canvas.height = Math.max(1, Math.round(picture.height * scale))
+  canvas.getContext('2d')?.drawImage(picture, 0, 0, canvas.width, canvas.height)
+  picture.close()
+  return canvas.toDataURL('image/jpeg', 0.85)
+}
+
+/** A chosen file, or a picture's address, as the model takes it. */
+async function pictureData(picture: Blob | string): Promise<string> {
+  return await scaled(typeof picture === 'string' ? await (await fetch(picture)).blob() : picture)
+}
+
+/** Why `askAI()` gave no answer, for the app to say so in its own words. */
+export type AIProblem =
+  /** Nobody is signed in: call `signIn({ ai: true })`. */
+  | 'signed-out'
+  /** The person has not allowed this app to use AI yet: call `signIn({ ai: true })` from a button. */
+  | 'not-allowed'
+  /** The person's Æven plan has no credit left; they add some in Æven. */
+  | 'no-credit'
+  /** Too many questions at once or today. */
+  | 'too-many-requests'
+  /** A question or picture that cannot be sent. */
+  | 'invalid-request'
+  /** No usable answer, or no connection: offer to try again. */
+  | 'no-answer'
+
+/** What `askAI()` throws. */
+export class AIError extends Error {
+  readonly problem: AIProblem
+  constructor(problem: AIProblem, message: string) {
+    super(message)
+    this.name = 'AIError'
+    this.problem = problem
+  }
+}
+
+const AI_PROBLEMS: readonly string[] = ['signed-out', 'not-allowed', 'no-credit', 'too-many-requests', 'invalid-request']
+
+/** A question for Æven's model. */
+export interface AIQuestion {
+  readonly prompt: string
+  /** What the model is told with every question, such as its task and the form of its answer. */
+  readonly instructions?: string
+  /** Up to 4 pictures: chosen files, or addresses this page may read. */
+  readonly images?: readonly (Blob | string)[]
+}
+
+/** Send a question; `json` asks for an object. */
+async function question(asked: AIQuestion, json: boolean): Promise<{ text?: string; data?: unknown }> {
+  const token = await accessToken()
+  if (token === null) throw new AIError('signed-out', 'Sign in to use AI')
+  const images = await Promise.all((asked.images ?? []).map(pictureData)).catch(() => {
+    throw new AIError('invalid-request', 'The picture could not be read')
+  })
+  const response = await fetch(`${DB_URL}/ai/v1/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ prompt: asked.prompt, instructions: asked.instructions, images, json }),
+  }).catch(() => null)
+  const answer = ((await response?.json().catch(() => null)) ?? {}) as { text?: string; data?: unknown; error?: string; message?: string }
+  if (response?.ok === true) return answer
+  const problem = AI_PROBLEMS.includes(answer.error ?? '') ? (answer.error as AIProblem) : 'no-answer'
+  throw new AIError(problem, answer.message ?? 'No answer')
+}
+
+/**
+ * Ask Æven's model something, about pictures too. The signed-in person's Æven plan pays; they allow it once, with
+ * `signIn({ ai: true })`.
+ * @returns the answer's text.
+ * @throws an `AIError` whose `problem` says what to do.
+ */
+export async function askAI(asked: AIQuestion): Promise<string> {
+  return (await question(asked, false)).text ?? ''
+}
+
+/**
+ * Ask for an object, such as a meal's calories. Name every key and its type in `instructions`, and check the values
+ * before using them: a model can leave one out.
+ * @returns the object.
+ * @throws an `AIError` whose `problem` says what to do.
+ */
+export async function askAIForData<T>(asked: AIQuestion): Promise<Partial<T>> {
+  return ((await question(asked, true)).data ?? {}) as Partial<T>
+}
 
 /** A change to a table, as `onTableChange()` reports it; it names the table, not the rows. */
 export interface TableChange {

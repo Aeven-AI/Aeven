@@ -1,6 +1,6 @@
 # Phone apps
 
-How to make an app for iPhone and Android with Expo and React Native. One project runs on both, and in a browser for the preview. `$SKILL` is the web-apps skill's directory. The rules of `SKILL.md` about folders, about people who do not code, and about publishing apply here too.
+How to make an app for iPhone and Android with Expo and React Native. One project runs on both, and in a browser for the preview. `$SKILL` is the web-apps skill's directory. The rules of `SKILL.md` about folders, about people who do not code, about building the whole app in one go, and about publishing apply here too.
 
 ## When `aeven-new-app` exists
 
@@ -47,15 +47,16 @@ Follow `$SKILL/database/backend.md` with these differences:
 
 1. `<folder>/.env` already holds lines that start with `EXPO_PUBLIC_`. Write the three lines `app_database` answers above them, and keep them: the app reads its values through them. Then write `"scheme": ["app", "aeven-<key>"]` in `app.json`, with the value of `VITE_AEVEN_DB_KEY` as `<key>`, so that a sign-in finds its way back to the app once it is installed on a phone.
 2. Copy `$SKILL/database/aeven-db.expo.ts` to `<folder>/src/lib/aeven-db.ts` instead of `aeven-db.ts`. Its packages are installed.
-3. People sign in with `signIn()`, which shows Æven's sign-in page over the app and answers who signed in, or null when they closed it. Build the app's own welcome screen with one button that calls it, such as "Continue with Æven". Sign-in by a mailed link (`sendSignInLink`) and confirming a row from a mail (`confirmFromLink`) are for web apps only.
+3. People sign in with `signIn({ with: 'google' })`, `'x'` or `'apple'`, or `signIn()` for Æven's page with every way in. It opens over the app and answers who signed in, or null when they closed it. Build the app's own welcome screen with a button for each: “Continue with Google”, “Continue with X”, “Continue with Apple”, and “Continue with email” for `signIn()`. The App Store refuses an app that offers Google or X without Apple. Sign-in by a mailed link (`sendSignInLink`) and confirming a row from a mail (`confirmFromLink`) are for web apps only.
 4. Call `finishSignIn()` once when the app starts, in `src/app/_layout.tsx`, and draw the first screen after it answers.
-5. To store a photo from the phone, read it with `await (await fetch(uri)).arrayBuffer()` and pass that to `upload()` with its `contentType`.
+5. A photo tracker, such as calories from a picture of the meal, asks Æven's AI: follow “AI in the app” in `backend.md`, with the photo's `uri`.
+6. To store a photo from the phone, read it with `await (await fetch(uri)).arrayBuffer()` and pass that to `upload()` with its `contentType`.
 
 ## Giving it to people
 
 Three buttons above the preview do this, and the person presses them. Never ask for an Apple or Google password or key: Æven's own dialogs take what is needed.
 
-- **Install** puts the app on the person's own phone. For Android, Æven builds it on their computer and shows a code that the phone scans on the same Wi-Fi; it needs Android Studio there. In Æven's cloud it builds in about a minute and the phone needs no shared Wi-Fi. For iPhone it goes through TestFlight, which needs a Mac with Xcode and CocoaPods and a paid Apple developer account.
+- **Install** puts the app on the person's own phone. For Android, Æven builds it on their computer and shows a code that the phone scans on the same Wi-Fi; it needs Android Studio there. In Æven's cloud it builds in about a minute and the phone needs no shared Wi-Fi. Opened on the Android phone itself, the dialog shows no code there: the phone downloads the app when it is ready. For iPhone it goes through TestFlight, which needs a Mac with Xcode and CocoaPods and a paid Apple developer account.
 - **Launch your app**, the round button beside it, prepares the stores: the App Store through the same TestFlight build, which the person then submits for review in App Store Connect, and a file to upload in Google Play Console.
 - **Share** puts the browser version online in a drawn phone, at an address that opens anywhere.
 

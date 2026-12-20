@@ -31,7 +31,7 @@ export type PhoneStoreState =
    * The build is in TestFlight. `qr` is an SVG document of TestFlight's own address in the App Store, `app` the app's
    * id in App Store Connect, and `store` Apple's name for the state of its App Store version, once there is one.
    */
-  | { readonly step: 'testing'; readonly qr: string; readonly app: string; readonly store?: string }
+  | { readonly step: 'testing'; readonly url: string; readonly qr: string; readonly app: string; readonly store?: string }
 
 /** What {@link PhoneStore} needs from its plugin. */
 export interface PhoneStoreOptions {
@@ -90,7 +90,7 @@ export class PhoneStore {
         case 'processing': return { step: 'processing' }
         case 'refused': return { step: 'failed', detail: '' }
         case 'ready': return {
-          step: 'testing', qr: renderSVG(TESTFLIGHT, { border: 2 }), app: id, ...state === undefined ? {} : { store: state },
+          step: 'testing', url: TESTFLIGHT, qr: renderSVG(TESTFLIGHT, { border: 2 }), app: id, ...state === undefined ? {} : { store: state },
         }
       }
     })

@@ -76,6 +76,7 @@ KaTeX 接受模型所写数学公式中的字面 en dash，且不发出兼容性
 | [`src/useAnchoredPosition.ts`](src/useAnchoredPosition.ts) / [`src/useAnchoredMaxHeight.ts`](src/useAnchoredMaxHeight.ts) / [`src/useBesidePlacement.ts`](src/useBesidePlacement.ts) | 浮动面板、浮层与行旁卡片几何钩子 |
 | [`src/usePopupMotion.ts`](src/usePopupMotion.ts) / [`src/PopupMotion.module.css`](src/PopupMotion.module.css) / [`src/useDialogMotion.ts`](src/useDialogMotion.ts) / [`src/DialogMotion.module.css`](src/DialogMotion.module.css) | 弹出层与对话框打开与关闭动效 |
 | [`src/touchPress.ts`](src/touchPress.ts) | 最近一次按下是否来自手指或触控笔 |
+| [`src/phonePlatform.ts`](src/phonePlatform.ts) | 页面运行在 iPhone 或 iPad、Android 手机，还是其他设备上 |
 
 ### 流式 markdown
 

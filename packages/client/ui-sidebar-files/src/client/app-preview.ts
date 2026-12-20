@@ -203,8 +203,8 @@ export async function openOnDevice(
 export type PhoneBuild = { readonly cloud?: true } & (
   /** `made` is a finished file for Google Play, which {@link downloadPhoneFile} saves. */
   | { readonly state: 'none' | 'building' | 'made' }
-  /** `qr` is an SVG document of the address a phone downloads the app from, without `cloud` on the computer's network. */
-  | { readonly state: 'ready'; readonly qr: string }
+  /** `url` is the address a phone downloads the app from, without `cloud` on the computer's network; `qr` an SVG document of it. */
+  | { readonly state: 'ready'; readonly url: string; readonly qr: string }
   /** `detail` is what the build said went wrong, empty when it said nothing. */
   | { readonly state: 'failed'; readonly detail: string }
   /**
@@ -217,6 +217,7 @@ export type PhoneBuild = { readonly cloud?: true } & (
 /** The build route's answer, before it is checked. */
 interface BuildAnswer {
   readonly state?: unknown
+  readonly url?: unknown
   readonly qr?: unknown
   readonly detail?: unknown
   readonly error?: unknown
@@ -229,7 +230,9 @@ function buildOf(response: Response, told: BuildAnswer | null): PhoneBuild | und
   if (!response.ok) return undefined
   const cloud = told?.cloud === true ? { cloud: true as const } : {}
   if (told?.state === 'none' || told?.state === 'building' || told?.state === 'made') return { ...cloud, state: told.state }
-  if (told?.state === 'ready' && typeof told.qr === 'string') return { ...cloud, state: 'ready', qr: told.qr }
+  if (told?.state === 'ready' && typeof told.qr === 'string' && typeof told.url === 'string') {
+    return { ...cloud, state: 'ready', url: told.url, qr: told.qr }
+  }
   return told?.state === 'failed' ? { ...cloud, state: 'failed', detail: typeof told.detail === 'string' ? told.detail : '' } : undefined
 }
 
@@ -294,6 +297,26 @@ export async function phoneBuild(
   }
 }
 
+/** The addresses {@link downloadPhoneApp} has loaded, and the frame it loads them in. */
+const downloaded = new Set<string>()
+let downloads: HTMLIFrameElement | undefined
+
+/**
+ * Download a built app onto the phone this page runs on, once for each build. The address loads in a hidden frame, so
+ * one that has ended leaves the page as it is, and the download goes on when the modal closes.
+ * @param url - the address the Host serves the app at.
+ */
+export function downloadPhoneApp(url: string): void {
+  if (downloaded.has(url)) return
+  downloaded.add(url)
+  if (downloads === undefined) {
+    downloads = document.createElement('iframe')
+    downloads.hidden = true
+    document.body.append(downloads)
+  }
+  downloads.src = url
+}
+
 /**
  * Save the finished Android file for Google Play.
  * @param sessionId - the conversation whose workspace holds the app.
@@ -326,8 +349,8 @@ export type PhoneStore =
   /** The person has to add the app with this identifier in App Store Connect. */
   | { readonly step: 'record'; readonly identifier: string }
   | { readonly step: 'failed'; readonly detail: string }
-  /** `qr` is an SVG document of where an iPhone gets TestFlight, `store` Apple's name for its App Store state. */
-  | { readonly step: 'testing'; readonly qr: string; readonly app: string; readonly store?: string }
+  /** `url` is where an iPhone gets TestFlight, `qr` an SVG document of it, `store` Apple's name for its App Store state. */
+  | { readonly step: 'testing'; readonly url: string; readonly qr: string; readonly app: string; readonly store?: string }
 
 /**
  * Read where a phone app stands at Apple, or take it further.

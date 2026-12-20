@@ -24,6 +24,20 @@ describe('authenticator enrollment in settings', () => {
     await waitFor(() => { expect(request).toHaveBeenCalledWith('enable', '123456') })
   })
 
+  it('shows the setup key at once on a phone, which cannot scan its own screen', async () => {
+    const request = vi.fn<MfaFormProps['request']>().mockResolvedValue({ secret: 'TESTSETUPKEY', qrCode: 'data:image/png;base64,AA==' })
+    const key = async (): Promise<HTMLDetailsElement | null> => {
+      render(<MfaForm layout="cells" mode="setup" t={t} request={request} onDone={vi.fn()} onCancel={vi.fn()} />)
+      const details = (await screen.findByText('TESTSETUPKEY')).closest('details')
+      cleanup()
+      return details
+    }
+    expect((await key())?.open).toBe(false)
+    const named = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 16) Chrome/140 Mobile')
+    expect((await key())?.open).toBe(true)
+    named.mockRestore()
+  })
+
   it('explains a used code and lets the reader answer the same step again', async () => {
     const request = vi.fn<MfaFormProps['request']>()
       .mockResolvedValueOnce({ secret: 'TESTSETUPKEY', qrCode: 'data:image/png;base64,AA==' })

@@ -153,12 +153,20 @@ function returnAddress(): string {
   return `aeven-${DB_KEY}:///`
 }
 
+/** How a sign-in starts. */
+export interface SignInOptions {
+  /** The way in the app's own button names; Æven's sign-in page offers every way without it. */
+  readonly with?: 'google' | 'x' | 'apple'
+  /** Also ask the person, once, whether this app may use AI on their Æven plan, for `askAI()`. */
+  readonly ai?: boolean
+}
+
 /**
- * Show Æven's sign-in page. Anyone without an Æven account gets one there.
+ * Sign the person in, with Google, X or Apple or on Æven's page, over the app. Anyone without an Æven account gets one.
  * @returns the signed-in person, or null when they closed the page. In a browser the page replaces the app, and
  * `finishSignIn()` answers the person once they are back.
  */
-export async function signIn(): Promise<AevenUser | null> {
+export async function signIn(options: SignInOptions = {}): Promise<AevenUser | null> {
   const verifier = base64url(Crypto.getRandomValues(new Uint8Array(32)))
   const challenge = base64url(new Uint8Array(
     await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, new TextEncoder().encode(verifier)),
@@ -172,6 +180,8 @@ export async function signIn(): Promise<AevenUser | null> {
     code_challenge: challenge,
     code_challenge_method: 'S256',
     state: pending.state,
+    ...(options.with === undefined ? {} : { provider: options.with }),
+    ...(options.ai === true ? { scope: 'ai' } : {}),
   })
   const address = `${SIGN_IN_URL}?${query.toString()}`
   if (Platform.OS === 'web') {
@@ -210,6 +220,110 @@ export async function signOut(): Promise<void> {
   await fetch(`${DB_URL}/auth/v1/logout`, {
     method: 'POST', headers: JSON_BODY, body: JSON.stringify({ refresh_token: session.refreshToken }),
   }).catch(() => undefined)
+}
+
+/** The longer side a picture is sent at, in pixels; a model reads no more detail from a larger one. */
+const PICTURE_SIZE = 1280
+
+/** In a browser, a picture drawn at most `PICTURE_SIZE` large, as a JPEG data URL. */
+async function scaled(file: Blob): Promise<string> {
+  const picture = await createImageBitmap(file)
+  const scale = Math.min(1, PICTURE_SIZE / Math.max(picture.width, picture.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(picture.width * scale))
+  canvas.height = Math.max(1, Math.round(picture.height * scale))
+  canvas.getContext('2d')?.drawImage(picture, 0, 0, canvas.width, canvas.height)
+  picture.close()
+  return canvas.toDataURL('image/jpeg', 0.85)
+}
+
+/** The most a phone's own picture may be, in bytes; `expo-image-picker` stays under it with `quality: 0.3`. */
+const PICTURE_BYTES = 3_500_000
+
+/** A picture's `uri` as the model takes it. */
+async function pictureData(uri: string): Promise<string> {
+  const response = await fetch(uri)
+  if (Platform.OS === 'web') return await scaled(await response.blob())
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  if (bytes.length > PICTURE_BYTES) throw new Error('The picture is too large')
+  let text = ''
+  for (let at = 0; at < bytes.length; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192))
+  const type = bytes[0] === 0x89 ? 'png' : bytes[0] === 0x52 ? 'webp' : 'jpeg'
+  return `data:image/${type};base64,${btoa(text)}`
+}
+
+/** Why `askAI()` gave no answer, for the app to say so in its own words. */
+export type AIProblem =
+  /** Nobody is signed in: call `signIn({ ai: true })`. */
+  | 'signed-out'
+  /** The person has not allowed this app to use AI yet: call `signIn({ ai: true })` from a button. */
+  | 'not-allowed'
+  /** The person's Æven plan has no credit left; they add some in Æven. */
+  | 'no-credit'
+  /** Too many questions at once or today. */
+  | 'too-many-requests'
+  /** A question or picture that cannot be sent. */
+  | 'invalid-request'
+  /** No usable answer, or no connection: offer to try again. */
+  | 'no-answer'
+
+/** What `askAI()` throws. */
+export class AIError extends Error {
+  readonly problem: AIProblem
+  constructor(problem: AIProblem, message: string) {
+    super(message)
+    this.name = 'AIError'
+    this.problem = problem
+  }
+}
+
+const AI_PROBLEMS: readonly string[] = ['signed-out', 'not-allowed', 'no-credit', 'too-many-requests', 'invalid-request']
+
+/** A question for Æven's model. */
+export interface AIQuestion {
+  readonly prompt: string
+  /** What the model is told with every question, such as its task and the form of its answer. */
+  readonly instructions?: string
+  /** Up to 4 pictures by their `uri`, as `expo-image-picker` answers them with `quality: 0.3`. */
+  readonly images?: readonly string[]
+}
+
+/** Send a question; `json` asks for an object. */
+async function question(asked: AIQuestion, json: boolean): Promise<{ text?: string; data?: unknown }> {
+  const token = await accessToken()
+  if (token === null) throw new AIError('signed-out', 'Sign in to use AI')
+  const images = await Promise.all((asked.images ?? []).map(pictureData)).catch(() => {
+    throw new AIError('invalid-request', 'The picture could not be read')
+  })
+  const response = await fetch(`${DB_URL}/ai/v1/ask`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ prompt: asked.prompt, instructions: asked.instructions, images, json }),
+  }).catch(() => null)
+  const answer = ((await response?.json().catch(() => null)) ?? {}) as { text?: string; data?: unknown; error?: string; message?: string }
+  if (response?.ok === true) return answer
+  const problem = AI_PROBLEMS.includes(answer.error ?? '') ? (answer.error as AIProblem) : 'no-answer'
+  throw new AIError(problem, answer.message ?? 'No answer')
+}
+
+/**
+ * Ask Æven's model something, about pictures too. The signed-in person's Æven plan pays; they allow it once, with
+ * `signIn({ ai: true })`.
+ * @returns the answer's text.
+ * @throws an `AIError` whose `problem` says what to do.
+ */
+export async function askAI(asked: AIQuestion): Promise<string> {
+  return (await question(asked, false)).text ?? ''
+}
+
+/**
+ * Ask for an object, such as a meal's calories. Name every key and its type in `instructions`, and check the values
+ * before using them: a model can leave one out.
+ * @returns the object.
+ * @throws an `AIError` whose `problem` says what to do.
+ */
+export async function askAIForData<T>(asked: AIQuestion): Promise<Partial<T>> {
+  return ((await question(asked, true)).data ?? {}) as Partial<T>
 }
 
 /** A change to a table, as `onTableChange()` reports it; it names the table, not the rows. */

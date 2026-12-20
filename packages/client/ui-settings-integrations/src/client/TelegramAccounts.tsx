@@ -7,6 +7,7 @@ import { ConnectorAccountRows } from './ConnectorAccountRows.tsx'
 import { formatPhone, type PairingAccountsProps, type TelegramPairingOperations } from './connector-page.ts'
 import { connectorIcons } from './connector-icons.ts'
 import type { IntegrationsLocaleKey } from './locales.ts'
+import { prefersPhoneCode } from './WhatsAppAccounts.tsx'
 import css from './IntegrationsSection.module.css'
 
 /** Interval between sign-in state reads while the card waits for a step or for Telegram. */
@@ -29,8 +30,9 @@ const rejections = {
 export function TelegramAccounts(props: TelegramAccountsProps) {
   const { t, busy } = props
   const [open, setOpen] = useState(false)
-  /** The card opens on a QR code; the phone number sign-in works without the Telegram app on a phone. */
-  const [mode, setMode] = useState<'qr' | 'phone'>('qr')
+  /** The card opens on a QR code, and on a phone, which cannot scan its own screen, on the phone number. */
+  const first = prefersPhoneCode() ? 'phone' : 'qr'
+  const [mode, setMode] = useState<'qr' | 'phone'>(first)
   const [attempt, setAttempt] = useState<TelegramPairingView>()
   const [confirming, setConfirming] = useState<ConnectorId>()
   const [phone, setPhone] = useState('')
@@ -57,6 +59,10 @@ export function TelegramAccounts(props: TelegramAccountsProps) {
     setMode('qr')
     startQr()
   }
+  const openFirst = (): void => {
+    if (first === 'qr') openQr()
+    else setOpen(true)
+  }
   /** Leave the running attempt for the other way of signing in. */
   const switchTo = (next: 'qr' | 'phone'): void => {
     const id = attempt?.id
@@ -65,7 +71,7 @@ export function TelegramAccounts(props: TelegramAccountsProps) {
     setMode(next)
     if (next === 'qr') startQr()
   }
-  useEffect(() => { if (props.startWithPairing) openQr() }, [])
+  useEffect(() => { if (props.startWithPairing) openFirst() }, [])
   // An attempt left open when the page closes is abandoned rather than left waiting for a code.
   useEffect(() => () => { if (attemptId.current !== undefined) void cancelTelegramPairing(attemptId.current) }, [cancelTelegramPairing])
   useEffect(() => {
@@ -96,7 +102,7 @@ export function TelegramAccounts(props: TelegramAccountsProps) {
   const close = (): void => {
     const id = attempt?.id
     setOpen(false)
-    setMode('qr')
+    setMode(first)
     setAttempt(undefined)
     setPhone('')
     setCode('')
@@ -143,7 +149,7 @@ export function TelegramAccounts(props: TelegramAccountsProps) {
         void props.run(() => props.setConnectorEnabled(connection.id, !connection.enabled))
       })}
     </>} />
-    {!open && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) openQr() }}>{t('telegramAdd')}</button>}
+    {!open && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) openFirst() }}>{t('telegramAdd')}</button>}
     {open && <div className={css.card}>
       {mode === 'phone' && attempt === undefined
         ? <label className={css.field}>{t('telegramPhoneLabel')}

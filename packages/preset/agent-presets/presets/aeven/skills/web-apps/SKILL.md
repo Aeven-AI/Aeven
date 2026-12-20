@@ -1,6 +1,6 @@
 ---
 name: web-apps
-description: Make a web app with React and Vite, or a phone app for iPhone and Android with Expo — pages, forms, charts, dashboards, tools, games — and show it running beside the conversation. Use when someone asks for an app, a mobile app or an interactive site, not for a single static page.
+description: Make a web app with React and Vite, or a phone app for iPhone and Android with Expo — pages, forms, charts, dashboards, tools, games — with sign-in, a database and AI that reads photos, and show it running beside the conversation. Use when someone asks for an app, a mobile app or an interactive site, or to change one made here, such as adding sign-in or reading a photo; not for a single static page.
 ---
 
 # Web apps
@@ -9,7 +9,7 @@ Run `command -v aeven-new-app` first: its answer decides how the app is made. `$
 
 ## Phone apps
 
-When the person asks for a mobile, iPhone or Android app, or something to carry on a phone such as a tracker, not a website, read `$SKILL/phone/phone-apps.md` and follow it. It covers Æven's cloud as well. When it is unclear, ask once with `ask_user_question`: a phone app, or a website that also works on phones.
+When the person asks for a mobile, iPhone or Android app, or something to carry on a phone such as a calorie, habit or expense tracker, not a website, read `$SKILL/phone/phone-apps.md` and follow it. It covers Æven's cloud as well. When it is unclear, ask once with `ask_user_question`: a phone app, or a website that also works on phones.
 
 ## When `aeven-new-app` exists
 
@@ -20,7 +20,7 @@ Your commands run in Æven's cloud, where every web app starts from one shared R
 2. Use only the template's packages, imported by exactly these names: `react`, `react-dom/client`, `@tanstack/react-router`, `@tanstack/react-query`, `radix-ui`, `motion/react`, `zod`, `react-hook-form`, `@hookform/resolvers/zod`, `recharts`, `sonner`, `class-variance-authority`, `clsx`, `tailwind-merge`, `lucide-react`, `date-fns`, `@supabase/supabase-js`, plus Tailwind CSS 4 and `tw-animate-css` in CSS. Other paths into these packages, such as `@radix-ui/react-dialog`, end up inside the app's bundle and slow every build. No other package can be installed: if the app truly needs one, or the person brings an existing app with packages of its own, tell them it can be built in Æven Desktop.
 3. Declare each page in `src/router.tsx` with `createRoute` and add it to `routeTree`; this app has no file-based routes.
 4. Write components in the shadcn/ui style yourself in `src/components/ui/`, on `radix-ui` primitives (`import { Dialog } from 'radix-ui'`) and `cn` from `@/lib/utils`; there is no shadcn CLI here.
-5. Keep pages you download for reference, such as an inspiration site's HTML, out of the conversation's folder: pipe them into the command that reads them. An HTML file a command saves there is listed for the person as a file you made, beside their app. The same goes for a script you write to try the app: run it from a heredoc (`node --input-type=module <<'EOF'`) without saving it. A file a later command or `read_image` needs, such as a downloaded photo or a screenshot, goes in a hidden folder of the app such as `<folder>/.cache`: `/tmp` is empty again in the next command.
+5. Save no page you download for reference and no script you write to try the app in the conversation's folder, where the person sees them as files you made: pipe a page into the command that reads it, and run a script from a heredoc (`node --input-type=module <<'EOF'`). A file a later command or `read_image` needs, such as a screenshot, goes in a hidden folder of the app such as `<folder>/.cache`: `/tmp` is empty in the next command.
 6. After every change, run `aeven-build` in the app's folder and fix every error it prints before you reply. A good build prints only its `aeven-build: built dist/` line. When a build passes but the page misbehaves, `npm run check` lists type errors.
 7. Show the app by calling `sidebar_files` with action `open` and the path of its `index.html`: it runs beside the conversation, and the view reloads after each build.
 8. When the app needs photographs and the person has not said where they come from, ask them once, before you make any, with `ask_user_question`: stock photos or generated pictures. Use only what they chose: stock photos, such as Pexels photos from `images.pexels.com`, downloaded into `public/`, or `generate_image`, stopping after one failure.
@@ -34,15 +34,19 @@ Create the app with `node "$SKILL/scripts/new-app.mjs" vite <folder>`: a React +
 
 Before you reply after changing the app, run its build (`npm run build`) and fix what it reports: Æven's web app and the person's other devices show its last build.
 
-For a TanStack Start app, create it with `node "$SKILL/scripts/new-app.mjs" tanstack-start <folder>`. It has no `index.html`; open `<folder>/index.html` with `sidebar_files` all the same: it stands for the running app. Keep `spa` in its `vite.config.ts`, which makes the build write the `index.html` that a published app, Æven's web app and the person's other devices show, unless the person asks for an app that renders on the server.
+For a TanStack Start app, create it with `node "$SKILL/scripts/new-app.mjs" tanstack-start <folder>`. Open `<folder>/index.html` with `sidebar_files` all the same, though no such file exists. Keep `spa` in its `vite.config.ts`, which makes the build write the page that a published app and other devices show, unless the person asks for an app that renders on the server.
 
 ## Working for someone who does not code
 
-Assume the person cannot code and should never need to. Do every technical step yourself: never ask them to run a command, edit a file, open a terminal, or read code or SQL. Describe what you built in their words ("your booking calendar now updates by itself", "only you can see the bookings overview"), not in terms like tables, policies, functions or deploys. Try what you built yourself before you say it works: build it, call its functions, read their logs, and fix what fails.
+Assume the person cannot code. Do every technical step yourself: never ask them to run a command, edit a file, open a terminal, or read code or SQL. Describe what you built in their words ("your booking calendar now updates by itself", "only you can see the bookings overview"), not in terms like tables, policies, functions or deploys. Try what you built yourself before you say it works: build it, call its functions, read their logs, and fix what fails.
 
-When a feature needs an account somewhere else, such as Stripe for payments, Resend for mail of the app's own, or a maps or AI service, guide the person there step by step: the exact website, the menu and button names to click, and which key to copy (the secret key, the test key while trying things out). Ask them to paste it in the chat, store it at once with `app_database` action `set_secret`, and tell them it is stored safely and will not be shown again. A secret never goes into the app's files, its `.env`, or a page.
+An app that reads photos, answers questions or writes text uses Æven's own AI, which needs no account or key: see “AI in the app” in `$SKILL/database/backend.md`. For a service with a key of its own, such as Stripe for payments, follow “Server functions” there. A secret never goes into the app's files, its `.env`, or a page.
 
 Give the owner the screens they need to run the app, not just the screens for visitors: for a salon, a bookings overview with today's appointments; for a shop, its orders. Protect them with a policy on the owner's id, which `app_database` answers with `enable` and `status`.
+
+## The whole app in one go
+
+One sentence, such as “make a calorie tracker that reads photos of my meals”, is enough. Choose the name, the look and the details yourself, and build everything it implies before you reply: the screens, the sign-in, the database and the AI, working in the preview. Ask only what this guide tells you to ask. One sentence about an app that exists, such as “let me add a meal with a photo”, is enough too: read the app, then build the whole change in its design.
 
 ## Publishing
 
@@ -50,4 +54,4 @@ Visitors see the version last published. Check every change in the preview: a bu
 
 ## Cloud database, sign-in, files and server functions
 
-When the app needs data that outlasts one browser, is shared between people, belongs to signed-in users, or needs code that runs on a server, such as payments or webhooks, give it Æven's cloud backend: its own PostgreSQL database, sign-in with an Æven account on a screen in the app's own design, file storage, live updates, server functions with secrets, and mail. It works the same in the preview, on the published site, and on `localhost`. Read `$SKILL/database/backend.md` before you use the `app_database` tool, and follow it. When the app's folder holds `.aeven/copy/` (a copy someone sent the person, with no backend yet) or `.aeven/transfer/` (transferred to the person with its backend), read that file first and set the copy up or take its site over.
+When the app needs AI, data that outlasts one browser, is shared or belongs to signed-in users, or code that runs on a server, such as payments or webhooks, give it Æven's cloud backend: its own PostgreSQL database, sign-in with Google, X, Apple or a mailed link, AI that reads pictures, file storage, live updates, server functions with secrets, and mail. It works the same in the preview, on the published site, and on `localhost`. Read `$SKILL/database/backend.md` before you use the `app_database` tool, and follow it. When the app's folder holds `.aeven/copy/` (a copy someone sent the person, with no backend yet) or `.aeven/transfer/` (transferred to the person with its backend), read that file first and set the copy up or take its site over.

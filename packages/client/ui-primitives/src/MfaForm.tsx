@@ -1,6 +1,7 @@
 /** Shared authenticator setup and verification, with credentials supplied by the caller. */
 import { useEffect, useState } from 'react'
 import type React from 'react'
+import { phonePlatform } from './phonePlatform.ts'
 import css from './MfaForm.module.css'
 
 /** User-facing operations supported by the authenticator form. */
@@ -111,7 +112,7 @@ export function MfaForm({ mode: initialMode, t, request, onDone, onCancel, stand
     : (
       <div className={css.qrBlock}>
         <img className={css.qr} src={setup.qrCode} alt={t('mfa.scan')} />
-        <details className={css.manual}><summary>{t('mfa.manual')}</summary><code>{setup.secret}</code></details>
+        <details className={css.manual} open={phonePlatform() !== undefined}><summary>{t('mfa.manual')}</summary><code>{setup.secret}</code></details>
       </div>
     )
 

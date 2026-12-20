@@ -743,40 +743,36 @@
   }
 }
 
-/* On a narrow window all of it stands in one column that scrolls. The stage starts at the modal's top, and the heading
-   floats over it. */
-@media (max-width: 768px) {
-  .sheet {
-    --phone-sheet-height: 800px;
-
-    position: relative;
-    display: block;
-    overflow-y: auto;
-    /* A macOS bounce uncovers the scroller's own background: the stage's colour above it, the side's below it. */
-    background: linear-gradient(var(--dsw-alias-bg-module-platform) 50%, var(--dsw-alias-bg-layer-2) 50%);
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent 100%);
-  }
-
-  /* It takes no height of its own and has no colour: what scrolls under it only blurs, less towards its lower edge. */
-  .header {
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    box-sizing: border-box;
-    height: 70px;
-    margin-bottom: -70px;
-    padding: 20px;
-    pointer-events: none;
-  }
-
-  .header::before {
-    position: absolute;
+/* On a narrow window, or a phone turned sideways, the modal fills the screen as the settings do (ui-settings-general `.panel`), and all of it stands
+   in one column that scrolls under the heading. */
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+  .card {
+    position: fixed;
     inset: 0;
-    z-index: -1;
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-    mask-image: linear-gradient(to bottom, #000 60%, transparent 100%);
-    content: '';
+    width: auto !important;
+    border-radius: 30px 30px 0 0;
+    box-shadow: none;
+  }
+
+  .sheet,
+  :global(html[data-avn-traffic-lights]) .sheet {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: 100%;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+  }
+
+  /* The sheet starts below the window controls of the macOS desktop shell. */
+  :global(html[data-avn-traffic-lights]) .sheet {
+    padding-top: calc(8px + var(--dsw-aeven-control-size));
+  }
+
+  .header {
+    align-items: center;
+    box-sizing: border-box;
+    height: 56px;
+    padding: 0 16px;
   }
 
   .title {
@@ -785,56 +781,147 @@
     white-space: nowrap;
   }
 
-  .close {
-    pointer-events: auto;
-  }
-
   .room {
     display: block;
-    min-height: 100%;
-    background: var(--dsw-alias-bg-layer-2);
+    flex: 1;
+    min-height: 0;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+
+  .room::-webkit-scrollbar {
+    display: none;
   }
 
   .side {
     display: block;
-    padding-bottom: 20px;
   }
 
+  /* The upper part of the app; the stage cuts the rest. */
   .stage {
     min-height: 240px;
-    padding-top: 70px;
   }
 
+  .stage > .appPhone,
+  .view > .appPhone {
+    top: 24px;
+    height: 560px;
+  }
+
+  /* The screenshots stand side by side in a row that scrolls, as a store shows them. */
   .screens {
-    position: relative;
-    box-sizing: border-box;
-    height: 420px;
+    position: static;
+    gap: 0;
+    padding: 0;
   }
 
-  /* Its upper part, as large as the column allows; the stage cuts the rest. */
-  .stage > .appPhone {
-    top: 78px;
-    height: 640px;
+  .view {
+    flex: none;
+    height: 240px;
+    overflow: hidden;
+  }
+
+  .view[data-shots] {
+    display: none;
+  }
+
+  .screens > .addRow {
+    position: relative;
+    width: auto;
+    margin: 16px;
+  }
+
+  .strip {
+    gap: 12px;
+    padding: 16px;
+    scroll-padding: 16px;
+  }
+
+  .thumbShow,
+  .addTile {
+    width: 132px;
+    height: 286px;
+    border-radius: 18px;
+  }
+
+  .thumbShow {
+    opacity: 1;
+    pointer-events: none;
+  }
+
+  .thumbRemove {
+    top: 8px;
+    right: 8px;
+    width: 30px;
+    height: 30px;
+    border-radius: 15px;
   }
 
   .ways {
-    margin: 20px 20px 24px;
+    margin: 16px 16px 0;
   }
 
   .body {
-    padding: 0 20px;
+    padding: 24px 16px 0;
     overflow: visible;
     mask-image: none;
   }
 
-  .code {
-    width: 132px;
-    height: 132px;
-    padding: 4px;
+  /* The step's words, code and buttons take the whole width under its number and title. */
+  .step {
+    column-gap: 12px;
+    row-gap: 8px;
+    padding-bottom: 16px;
   }
 
+  .step:not(:last-child)::after {
+    display: none;
+  }
+
+  .stepBody {
+    display: contents;
+  }
+
+  .stepOpen,
   .stepOpen[data-code] {
-    column-gap: 14px;
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: stretch;
+    padding: 0 0 8px;
+  }
+
+  .code {
+    align-self: center;
+    width: 220px;
+    height: 220px;
+  }
+
+  .actions {
+    flex-direction: column;
+  }
+
+  .entry {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+  }
+
+  .name,
+  .description {
+    padding: 0;
+  }
+
+  .needs {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .actions > button,
+  .needs button {
+    width: 100%;
+    height: var(--dsw-aeven-control-size);
+    border-radius: 999px;
   }
 }
 

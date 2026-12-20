@@ -6,7 +6,8 @@
  * shows this page once the reader has a session, signing them in or up first. The API checks that the return address
  * belongs to the app before the page shows anything; the first time a reader signs in to an app the page asks once,
  * naming the app and what it receives, and afterwards it returns to the app at once. The code it returns with buys the
- * app a token that only the app's own database accepts.
+ * app a token that only the app's own database accepts. With `scope` `ai` the question also covers the app asking
+ * Aeven's model, which this account's plan pays for; `provider` is for the sign-in screen (`app-provider.ts`).
  * @module
  */
 
@@ -28,6 +29,8 @@ interface AuthorizeRequest {
   readonly codeChallenge: string
   readonly codeChallengeMethod: string
   readonly state: string | null
+  /** Whether the app asks to use AI on this account's plan. */
+  readonly ai: boolean
 }
 
 /** What `/api/app-sign-in/describe` answers. */
@@ -64,6 +67,7 @@ function requestOf(search: string): AuthorizeRequest | undefined {
     codeChallenge,
     codeChallengeMethod: query.get('code_challenge_method') ?? '',
     state: query.get('state'),
+    ai: query.get('scope') === 'ai',
   }
 }
 
@@ -122,6 +126,7 @@ export function AppAuthorize({ search, onShow, leave = replaceLocation }: AppAut
         redirect_uri: request.redirectUri,
         code_challenge: request.codeChallenge,
         code_challenge_method: request.codeChallengeMethod,
+        ...request.ai ? { scope: 'ai' } : {},
       }),
     })
       .then((answer) => { leave(returnAddress(request, { code: answer.code })) })
@@ -147,7 +152,7 @@ export function AppAuthorize({ search, onShow, leave = replaceLocation }: AppAut
       onShow()
       return
     }
-    const query = new URLSearchParams({ client_id: request.clientId, redirect_uri: request.redirectUri })
+    const query = new URLSearchParams({ client_id: request.clientId, redirect_uri: request.redirectUri, ...request.ai ? { scope: 'ai' } : {} })
     let cancelled = false
     void api.appSignIn<AppDescription>(`/describe?${query.toString()}`)
       .then((app) => {
@@ -185,6 +190,7 @@ export function AppAuthorize({ search, onShow, leave = replaceLocation }: AppAut
         <div className="form-container">
           <span className="header-text">{fill(t('apps.title'), { name: app.name })}</span>
           <span className="content-text">{fill(t('apps.body'), { name: app.name, origin: app.origin })}</span>
+          {request?.ai === true && <span className="content-text">{fill(t('apps.ai'), { name: app.name })}</span>}
           <div className="button-container">
             <Button
               ref={allowButton}

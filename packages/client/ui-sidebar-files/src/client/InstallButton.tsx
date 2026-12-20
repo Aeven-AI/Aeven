@@ -1,13 +1,14 @@
 /**
  * A phone app's Install button and its modal: the app in its phone, and the steps that put it on one's own iPhone
- * through TestFlight or on one's own Android phone with a file it downloads.
+ * through TestFlight or on one's own Android phone with a file it downloads. The phone the modal is opened on downloads
+ * the file itself; another one scans a code.
  * @module
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, Tooltip } from '@aeven/client-ui-primitives'
+import { Button, IconLucideDownload, phonePlatform, Tooltip } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
-import { loadPhoneApp } from './app-preview.ts'
-import { AppStoreSteps } from './AppStoreSteps.tsx'
+import { downloadPhoneApp, loadPhoneApp } from './app-preview.ts'
+import { AppStoreSteps, PageButton } from './AppStoreSteps.tsx'
 import { PhoneSheet, SheetNote, Step, Steps } from './PhoneSheet.tsx'
 import { AndroidMark, AppleMark } from './StoreMarks.tsx'
 import { usePhoneBuild } from './use-phone-build.ts'
@@ -33,7 +34,7 @@ export interface PhoneAppProps {
 export function InstallButton(props: PhoneAppProps): ReactNode {
   const { sessionId, path, name, t } = props
   const [open, setOpen] = useState(false)
-  const [way, setWay] = useState<'ios' | 'android'>('ios')
+  const [way, setWay] = useState<'ios' | 'android'>(() => phonePlatform() ?? 'ios')
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     loadPhoneApp(sessionId, path)
@@ -107,9 +108,13 @@ export function AppPicture({ sessionId, path }: { readonly sessionId: string; re
   )
 }
 
-/** The way to an Android phone: build, scan, install. */
+/** The way to an Android phone: build, download here or scan from there, install. */
 function AndroidSteps({ sessionId, path, t, fail }: PhoneAppProps & { readonly fail: (problem: string) => void }): ReactNode {
-  const { build, start } = usePhoneBuild(sessionId, path, 'android', t, fail)
+  const here = phonePlatform() === 'android'
+  const { build, start } = usePhoneBuild(sessionId, path, 'android', t, fail, undefined, (told) => {
+    // A browser lets only a press load a plain HTTP address of the computer's network.
+    if (here && told.state === 'ready' && told.cloud === true) downloadPhoneApp(told.url)
+  })
   if (build?.state === 'elsewhere') return <SheetNote>{t('install.elsewhere')}</SheetNote>
   const building = build?.state === 'building'
   const ready = build?.state === 'ready'
@@ -129,10 +134,15 @@ function AndroidSteps({ sessionId, path, t, fail }: PhoneAppProps & { readonly f
       <Step
         number={2}
         state={ready ? 'next' : 'later'}
-        title={t('install.scan')}
-        text={t(cloud ? 'install.cloudScanHow' : 'install.scanHow')}
-        actions={<Button variant="outline" onClick={() => { void start() }}>{t('install.again')}</Button>}
-        code={ready ? { svg: build.qr, label: t('install.code') } : undefined}
+        title={t(here ? 'install.download' : 'install.scan')}
+        text={t(here ? cloud ? 'install.cloudDownloadHow' : 'install.downloadHow' : cloud ? 'install.cloudScanHow' : 'install.scanHow')}
+        actions={(
+          <>
+            {here && ready && <PageButton page={build.url} primary icon={<IconLucideDownload />}>{t('install.downloadNow')}</PageButton>}
+            <Button variant="outline" onClick={() => { void start() }}>{t('install.again')}</Button>
+          </>
+        )}
+        code={ready && !here ? { svg: build.qr, label: t('install.code') } : undefined}
       />
       <Step number={3} state="later" title={t('install.open')} />
     </Steps>

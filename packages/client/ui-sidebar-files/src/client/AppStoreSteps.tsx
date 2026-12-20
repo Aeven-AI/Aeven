@@ -5,7 +5,7 @@
  * @module
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, IconLucideCheck, IconLucideCopy, IconLucideExternalLink, Input, Tooltip, writeClipboard } from '@aeven/client-ui-primitives'
+import { Button, IconLucideCheck, IconLucideCopy, IconLucideExternalLink, Input, phonePlatform, Tooltip, writeClipboard } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import { knownPhoneStore, phoneStore, type AppStoreKeyFields, type PhoneStore } from './app-preview.ts'
 import { SheetNote, Step, Steps } from './PhoneSheet.tsx'
@@ -31,17 +31,19 @@ const STORE_WORDS = new Map<string, 'inReview' | 'live' | 'changes'>([
 ])
 
 /**
- * A button that opens a page of a store's in the browser.
+ * A button that opens an address, such as a page of a store's, in the browser.
  * @param props.page - the page's address.
+ * @param props.icon - its glyph, an arrow out of the page unless the address is a file.
  * @param props.children - its label.
  * @returns the button.
  */
-export const PageButton = ({ page, primary = false, children }: {
+export const PageButton = ({ page, primary = false, icon = <IconLucideExternalLink />, children }: {
   readonly page: string
   readonly primary?: boolean
+  readonly icon?: ReactNode
   readonly children: string
 }): ReactNode => (
-  <Button variant={primary ? 'primary' : 'outline'} icon={<IconLucideExternalLink />} onClick={() => { window.open(page, '_blank', 'noopener,noreferrer') }}>
+  <Button variant={primary ? 'primary' : 'outline'} icon={icon} onClick={() => { window.open(page, '_blank', 'noopener,noreferrer') }}>
     {children}
   </Button>
 )
@@ -121,6 +123,7 @@ export function AppStoreSteps({ purpose, sessionId, path, fail, t }: {
   const goOn = (label: string): ReactNode => (
     <Button variant="primary" busy={busy} onClick={() => { void ask({ start: true }) }}>{label}</Button>
   )
+  const here = phonePlatform() === 'ios'
   const word = store?.step === 'testing' ? STORE_WORDS.get(store.store ?? '') : undefined
   return (
     <Steps>
@@ -153,9 +156,14 @@ export function AppStoreSteps({ purpose, sessionId, path, fail, t }: {
             number={4}
             state={stateOf(4)}
             title={t('appStore.try')}
-            text={t('appStore.tryHow')}
-            actions={<Button variant="outline" busy={busy} onClick={() => { void ask({ start: true }) }}>{t('appStore.again')}</Button>}
-            code={store?.step === 'testing' ? { svg: store.qr, label: t('appStore.code') } : undefined}
+            text={t(here ? 'appStore.tryHereHow' : 'appStore.tryHow')}
+            actions={(
+              <>
+                {here && store?.step === 'testing' && <PageButton page={store.url} primary>{t('appStore.get')}</PageButton>}
+                <Button variant="outline" busy={busy} onClick={() => { void ask({ start: true }) }}>{t('appStore.again')}</Button>
+              </>
+            )}
+            code={store?.step === 'testing' && !here ? { svg: store.qr, label: t('appStore.code') } : undefined}
           />
         )
         : (

@@ -27,14 +27,17 @@ export interface ShownBuild {
  * @param t - namespace-bound translate.
  * @param fail - told why a build or its start failed, in the reader's words.
  * @param onMade - called once when a build that ran while it was followed made its file.
+ * @param onTold - called with each answer of the Host, also one that tells nothing new.
  * @returns the build.
  */
 export function usePhoneBuild(
   sessionId: string, path: string, target: 'android' | 'play', t: TranslateNS<'sidebarFiles'>,
-  fail: (problem: string) => void, onMade?: () => void,
+  fail: (problem: string) => void, onMade?: () => void, onTold?: (build: PhoneBuild) => void,
 ): ShownBuild {
   const [build, setBuild] = useState<PhoneBuild | null>(() => knownPhoneBuild(sessionId, path, target))
   const state = build?.state
+  const heard = useRef(onTold)
+  heard.current = onTold
   // What is shown at first is what the Host said before; it is read once however fresh that is.
   const read = useRef(false)
   useEffect(() => {
@@ -44,6 +47,7 @@ export function usePhoneBuild(
       const told = await phoneBuild(sessionId, path, target, false, controller.signal)
       if (controller.signal.aborted) return
       read.current ||= told !== undefined
+      if (told !== undefined) heard.current?.(told)
       // A read that tells nothing new draws nothing.
       if (told !== undefined) setBuild(current => JSON.stringify(current) === JSON.stringify(told) ? current : told)
       // The same state keeps this effect, so it waits again; another state starts it anew.
@@ -80,6 +84,7 @@ export function usePhoneBuild(
     else if (told.state === 'no-tools') fail(t('install.noTools'))
     else {
       watched.current ||= told.state === 'building'
+      heard.current?.(told)
       setBuild(told)
     }
   }

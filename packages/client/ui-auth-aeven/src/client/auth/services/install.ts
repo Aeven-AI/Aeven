@@ -9,6 +9,7 @@
  * the real dialog where one exists and show the steps where none does.
  * @module
  */
+import { phonePlatform } from '@aeven/client-ui-primitives'
 
 /** The Chromium event that carries the install dialog. */
 interface BeforeInstallPromptEvent extends Event {
@@ -45,18 +46,6 @@ if (typeof window !== 'undefined') {
     deferred = undefined
     installedHere = true
   })
-}
-
-/**
- * The phone platform this page runs on.
- * @returns `ios` or `android`, or undefined on any other device.
- */
-function phonePlatform(): 'ios' | 'android' | undefined {
-  const agent = navigator.userAgent
-  // iPadOS reports a desktop Mac agent; touch points tell the two apart.
-  if (/iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1)) return 'ios'
-  if (/Android/.test(agent)) return 'android'
-  return undefined
 }
 
 /**
