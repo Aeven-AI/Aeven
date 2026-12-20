@@ -38,14 +38,14 @@ if (!Number.isInteger(poolSize) || poolSize < 1 || process.send === undefined) {
 const toHost = process.send.bind(process)
 
 /**
- * Send to the Host while it is connected; after it leaves, nothing is listening.
+ * Send to the Host while it is connected; after it leaves, nothing is listening. A Host that left before its
+ * disconnection was noticed fails the send, which ends the helper as the disconnection would.
  * @param message - the message.
  * @param handle - a descriptor to hand over with it.
  */
 function send(message: object, handle?: Socket): void {
   if (!process.connected) return
-  if (handle === undefined) toHost(message)
-  else toHost(message, handle, { keepOpen: false })
+  toHost(message, handle, { keepOpen: false }, (error: Error | null) => { if (error !== null) shutDown() })
 }
 
 let nextId = 0
