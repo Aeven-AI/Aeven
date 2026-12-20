@@ -352,8 +352,9 @@ describe('sending a copy of a project with apps', () => {
     await writeFile(join(b.project, 'borrowed', 'dist', 'index.js'), 'zzzzzzzzzz012345')
     b.api.appCopies.set('abcdefghij012345', {
       userId: SENDER.userId, sql: 'CREATE TABLE public.orders (id bigint);\n', functions: ['pay'], secrets: ['STRIPE_SECRET_KEY'],
+      schedules: [{ function: 'pay', cron: '0 9 * * *', timeZone: 'Europe/Amsterdam' }],
     })
-    b.api.appCopies.set('zzzzzzzzzz012345', { userId: RECIPIENT.userId, sql: 'secret', functions: [], secrets: [] })
+    b.api.appCopies.set('zzzzzzzzzz012345', { userId: RECIPIENT.userId, sql: 'secret', functions: [], secrets: [], schedules: [] })
     b.as(RECIPIENT)
     await b.service.notifications()
 
@@ -370,7 +371,10 @@ describe('sending a copy of a project with apps', () => {
     expect(await readFile(join(target, 'bakery', '.env.production.local'), 'utf8')).toBe('VITE_TITLE=Bakery\n')
     expect(await readFile(join(target, 'bakery', '.aeven', 'copy', 'structure.sql'), 'utf8')).toBe('CREATE TABLE public.orders (id bigint);\n')
     expect(JSON.parse(await readFile(join(target, 'bakery', '.aeven', 'copy', 'app.json'), 'utf8')))
-      .toEqual({ functions: ['pay'], secrets: ['STRIPE_SECRET_KEY'] })
+      .toEqual({
+        functions: ['pay'], secrets: ['STRIPE_SECRET_KEY'],
+        schedules: [{ function: 'pay', cron: '0 9 * * *', timeZone: 'Europe/Amsterdam' }],
+      })
     expect(await readFile(join(target, 'bakery', '.aeven', 'functions', 'pay.mjs'), 'utf8')).toBe('export default () => new Response("ok")')
     expect((await readdir(join(target, 'bakery'))).sort()).toEqual(['.aeven', '.env.production.local'])
     expect(await readFile(join(target, 'borrowed', '.env.local'), 'utf8')).toBe('')

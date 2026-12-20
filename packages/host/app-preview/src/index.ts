@@ -66,6 +66,7 @@ import { openNativeUrlApplication } from '@aeven/native-command'
 import { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
 import type { Session, SessionHeader, SessionId } from '@aeven/session'
 import { AppDatabases, appFolder, registerAppDatabaseTool, type AppSite, type AppTransferredSite } from './database.ts'
+import { registerPhoneAppTool, type PhoneBuildAnswer } from './phone-app-tool.ts'
 import { registerAppPublishTool } from './publish-tool.ts'
 import { ServedPhoneBuilds, type ServedPhoneApp, type ServedPhoneBuildState } from './served-phone-builds.ts'
 import { zipStream } from './source-zip.ts'
@@ -80,6 +81,7 @@ import { PublishedCopies } from './published.ts'
 import { SiteDocuments } from './site-documents.ts'
 import type {} from './types.ts'
 import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
+import { credentialIn, holdsText, PublishCredentialError } from './credentials.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
   CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER,
@@ -87,7 +89,7 @@ import {
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
 import { AppStoreUnreachableError, type AppStoreKey } from './app-store.ts'
-import { PhoneBuilds, type PhoneBuildState, type UploadKey } from './phone-builds.ts'
+import { PhoneBuilds, type UploadKey } from './phone-builds.ts'
 import { changeListing, diskFiles, ensureIdentifier, ListingError, readListing, type AppFiles } from './phone-listing.ts'
 import { PhoneStore, type StoreApp } from './phone-store.ts'
 import { PHONE_PAGE_VERSION, PHONE_PICTURE, withPhonePage, type PhonePicture } from './phone-page.ts'
@@ -199,7 +201,7 @@ export interface KeptPage {
 /** A page's app put online for a share link, or why it was not. */
 export type SharedSiteResult =
   | { readonly url: string }
-  | { readonly refused: 'signed-out' | 'not-found' | 'too-large' | 'build-failed' | 'unavailable' }
+  | { readonly refused: 'signed-out' | 'not-found' | 'too-large' | 'holds-credential' | 'build-failed' | 'unavailable' }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -1535,7 +1537,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /** A phone app as this Host builds it: its whole build runs in the jail of the account that asks. */
-  const servedPhoneApp = (record: SiteRecord, project: DevProject, user: User | undefined): ServedPhoneApp => {
+  const servedPhoneApp = (record: SiteRecord, project: DevProject, account: string | undefined): ServedPhoneApp => {
     const file = '.cache/android/app.apk'
     const name = basename(project.root)
     return {
@@ -1546,7 +1548,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const subprocess = ctx.get('subprocess')
         if (sandbox === undefined || subprocess === undefined) throw new Error('app-preview: phoneFileCommand needs the sandbox and subprocess services')
         const { argv } = sandbox.confine([...config.phoneFileCommand, file], {
-          mode: 'workspace-write', workspaceRoot: project.root, sessionId: record.sessionId, ...user === undefined ? {} : { account: user.id },
+          mode: 'workspace-write', workspaceRoot: project.root, sessionId: record.sessionId, ...account === undefined ? {} : { account },
         })
         const output = { maxBytes: config.devServerOutputBytes }
         const handle = subprocess.spawn({
@@ -2463,38 +2465,56 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /**
+   * Tell how an Android build of a phone app stands, or start one.
+   * @param account - whose jail builds it, and whose key signs it for Google Play.
+   */
+  const androidBuild = async (
+    record: SiteRecord, project: DevProject | undefined, account: string | undefined, target: 'android' | 'play', start: boolean, signal: AbortSignal,
+  ): Promise<PhoneBuildAnswer> => {
+    const told = (state: ServedPhoneBuildState, cloud: boolean): PhoneBuildAnswer =>
+      state.state === 'elsewhere' ? { refused: 'unavailable' } : { build: state, cloud }
+    if (servedPhones !== undefined && project?.kind === 'expo' && target === 'android') {
+      return told(start ? servedPhones.start(servedPhoneApp(record, project, account)) : servedPhones.state(record.id), true)
+    }
+    // A folder another device holds is built there: this Host has no project to build.
+    if (project === undefined || phoneBuilds === undefined) return { refused: 'unavailable' }
+    if (!start) return told(phoneBuilds.state(project, target), false)
+    if (ctx.get('devices')?.androidBuildTools() === undefined) return { refused: 'no-android-tools' }
+    let state: ReturnType<PhoneBuilds['start']>
+    if (target === 'android') state = phoneBuilds.start(project, basename(project.root), { target })
+    else {
+      const place = `${record.sessionId}\0${record.folder}`
+      await ensureIdentifier(diskFiles(project.root), place)
+      const key = await uploadKeyOf(place, account, signal)
+      if (key === undefined) return told({ state: 'failed', detail: '' }, false)
+      state = phoneBuilds.start(project, basename(project.root), { target, key })
+    }
+    return typeof state === 'string' ? { refused: state } : told(state, false)
+  }
+
+  /** A phone app as its way to Apple takes it, or undefined where this Host sends none. */
+  const storeApp = async (
+    record: SiteRecord, project: DevProject | undefined, account: string | undefined,
+  ): Promise<StoreApp | undefined> =>
+    project?.kind !== 'expo' || phoneStore === undefined ? undefined : {
+      project, name: (await readListing(diskFiles(project.root))).name, place: `${record.sessionId}\0${record.folder}`, user: account,
+    }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: PHONE_BUILD_ROUTE,
     methods: ['POST'],
     fetch: phoneAnswer(async (request) => {
       const found = await pageOf(request)
       if (found instanceof Response) return found
-      const { record } = found
+      const { record, body, user } = found
       const project = await projectOf(record, request.signal)
-      const target = found.body.target === 'play' ? 'play' : 'android'
-      const told = (state: ServedPhoneBuildState): Response => state.state === 'elsewhere'
-        ? answer(409, { error: 'unavailable' })
-        : answer(200, state.state === 'made' ? { state: 'made' } : state)
-      if (servedPhones !== undefined && project?.kind === 'expo' && target === 'android') {
-        const start = found.body.start === true
-        const state = start ? servedPhones.start(servedPhoneApp(record, project, found.user)) : servedPhones.state(record.id)
-        // The page says where the app is built, and that its address is no computer's.
-        return state.state === 'elsewhere' ? told(state) : answer(200, { ...state, cloud: true })
-      }
-      // A folder another device holds is built there: this Host has no project to build.
-      if (project === undefined || phoneBuilds === undefined) return answer(409, { error: 'unavailable' })
-      if (found.body.start !== true) return told(phoneBuilds.state(project, target))
-      if (ctx.get('devices')?.androidBuildTools() === undefined) return answer(409, { error: 'no-android-tools' })
-      let state: ReturnType<PhoneBuilds['start']>
-      if (target === 'android') state = phoneBuilds.start(project, basename(project.root), { target })
-      else {
-        const place = `${record.sessionId}\0${record.folder}`
-        await ensureIdentifier(diskFiles(project.root), place)
-        const key = await uploadKeyOf(place, found.user?.id, request.signal)
-        if (key === undefined) return answer(200, { state: 'failed', detail: '' } satisfies PhoneBuildState)
-        state = phoneBuilds.start(project, basename(project.root), { target, key })
-      }
-      return typeof state === 'string' ? answer(409, { error: state }) : told(state)
+      const told = await androidBuild(
+        record, project, user?.id, body.target === 'play' ? 'play' : 'android', body.start === true, request.signal,
+      )
+      if (told.refused !== undefined) return answer(409, { error: told.refused })
+      // The page says where the app is built, and that its address is no computer's; a finished file's place is the Host's own.
+      return answer(200, { ...told.build.state === 'made' ? { state: 'made' } : told.build, ...told.cloud ? { cloud: true } : {} })
     }),
   }), 'app-preview: /api/app-preview/phone-build')
 
@@ -2528,11 +2548,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const found = await pageOf(request)
       if (found instanceof Response) return found
       const { record, body, user } = found
-      const project = await projectOf(record, request.signal)
-      if (project?.kind !== 'expo' || phoneStore === undefined) return answer(409, { error: 'unavailable' })
-      const app: StoreApp = {
-        project, name: (await readListing(diskFiles(project.root))).name, place: `${record.sessionId}\0${record.folder}`, user: user?.id,
-      }
+      const app = await storeApp(record, await projectOf(record, request.signal), user?.id)
+      if (app === undefined || phoneStore === undefined) return answer(409, { error: 'unavailable' })
       const { issuerId, keyId, privateKey } = body
       if (typeof issuerId === 'string' && typeof keyId === 'string' && typeof privateKey === 'string') {
         return answer(200, await phoneStore.enter(app, { issuerId: issuerId.trim(), keyId: keyId.trim(), privateKey }, request.signal))
@@ -2540,6 +2557,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return answer(200, await (body.start === true ? phoneStore.start(app, request.signal) : phoneStore.state(app, request.signal)))
     }),
   }), 'app-preview: /api/app-preview/phone-store')
+
+  /**
+   * The files an app's store page is kept in. A computer's own Host reads the folder directly, wherever it is. One that
+   * serves the builds of several accounts reaches it through the services that keep each of them to files of its own.
+   */
+  const listingFiles = (record: SiteRecord, project: DevProject, signal: AbortSignal): AppFiles =>
+    config.serveBuilds ? servedFiles(record, signal) : diskFiles(project.root)
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: PHONE_LISTING_ROUTE,
@@ -2556,9 +2580,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         name: text(body.name)?.trim(), description: text(body.description)?.trim(), icon: bytes(body.icon),
         addScreenshot: bytes(body.addScreenshot), removeScreenshot: text(body.removeScreenshot),
       }
-      // A computer's own Host reads the folder directly, wherever it is. One that serves the builds of several accounts
-      // reaches it through the services that keep each of them to files of its own.
-      const files = config.serveBuilds ? servedFiles(found.record, request.signal) : diskFiles(project.root)
+      const files = listingFiles(found.record, project, request.signal)
       await changeListing(files, Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)))
       return answer(200, await readListing(files))
     }),
@@ -2931,6 +2953,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * `node_modules`, and anything the folder does not itself contain.
    * @param phone - whether the folder is a phone app's build, whose pages draw the phone on a computer.
    * @throws PublishLimitError when the folder passes the byte or file cap.
+   * @throws PublishCredentialError when a file holds a credential.
    */
   const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal, phone: boolean): Promise<void> => {
     const files: Array<{ readonly target: FsTarget; readonly to: string }> = []
@@ -2953,6 +2976,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const content = await ctx.fs.readBytes(file.target, signal, config.maxFileBytes)
       bytes += content.byteLength
       if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
+      const credential = holdsText(file.to) ? credentialIn(Buffer.from(content).toString('utf8')) : undefined
+      if (credential !== undefined) throw new PublishCredentialError(basename(file.to), credential)
       await writeFile(file.to, phone && file.to.endsWith('.html') ? withPhonePage(Buffer.from(content).toString('utf8'), 'online') : content)
     })
   }
@@ -3163,6 +3188,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }))
   }
 
+  /** Hashes of text files found without a credential, so a file that has not changed is not read again for the next publish. */
+  const withoutCredential = new Set<string>()
+
+  /**
+   * Refuse files everyone is about to read while one of them holds a credential.
+   * @param files - the files of a publish.
+   * @throws PublishCredentialError naming the first such file.
+   */
+  const refuseCredentials = async (files: readonly ListedFile[], signal: AbortSignal): Promise<void> => {
+    const unread = files.filter(file => holdsText(file.path) && !withoutCredential.has(file.hash))
+    await mapBounded(unread, COPY_CONCURRENCY, async (file) => {
+      const credential = credentialIn(Buffer.from(await file.read(signal)).toString('utf8'))
+      if (credential !== undefined) throw new PublishCredentialError(file.path, credential)
+      withoutCredential.add(file.hash)
+    })
+  }
+
   /**
    * List a folder and send the account directory the files it does not hold yet: what the owner's synced folder
    * holds the directory takes there, the rest is uploaded a few files at a time. A kept copy is not in the synced
@@ -3172,6 +3214,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * then takes from the synced copy of the project, where most of a build's bytes already are as `public/` files.
    * @param listing - the folder's listing when it is already being read; absent, the folder is listed here.
    * @returns the folder's files, all held by the directory once sent, or why the directory refused.
+   * @throws PublishCredentialError before anything is sent, when a file holds a credential.
    */
   const sendFolder = async (
     record: SiteRecord, owner: string, source: PublishSource, signal: AbortSignal, origin?: BuildOrigin, listing?: Promise<ListedFile[]>,
@@ -3180,6 +3223,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (directory === undefined) return 'unavailable'
     transfers.set(record.id, { sent: 0, total: undefined })
     const listed = 'kept' in source ? source.kept : await (listing ?? listFolder(source.folder, signal, source.beside))
+    await refuseCredentials(listed, signal)
     const files: PublishFile[] = listed.map(({ path, hash, size }) => ({ path, hash, size }))
     const byHash = new Map(listed.map(file => [file.hash, file]))
     const missing = origin === undefined
@@ -3780,11 +3824,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * @param path - the page, keyed as {@link keyedPath} keys it.
    * @param signal - aborts the publish.
    * @param account - the account the site is claimed for, the caller's.
-   * @returns the published copy's address and time, or the status and error to refuse with.
+   * @returns the published copy's address and time, or the status and error to refuse with, and where the error's name
+   * does not say it all, `reason` for the agent.
    */
   const publishSite = async (
     sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
-  ): Promise<{ readonly published: AppPreviewPublished } | { readonly status: number; readonly error: string }> => {
+  ): Promise<
+    { readonly published: AppPreviewPublished } | { readonly status: number; readonly error: string; readonly reason?: string }
+  > => {
     const { folder, page } = placeOf(path)
     try {
       const source = await heldFolder(sessionId, folder, signal)
@@ -3821,6 +3868,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       /* v8 ignore next -- the record was read from the registry just above, and a publish records its copy. */
       return published === undefined ? { status: 404, error: 'not found' } : { published }
     } catch (error: unknown) {
+      if (error instanceof PublishCredentialError) return { status: 422, error: 'holds-credential', reason: error.message }
       if (error instanceof PublishLimitError) {
         return { status: 413, error: error.message === 'too many files' ? 'too-many-files' : 'publish-too-large' }
       }
@@ -3967,6 +4015,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return { refused: done === 'publish-too-large' || done === 'too-many-files' || done === 'file-too-large' || done === 'too-large' ? 'too-large' : 'unavailable' }
     } catch (error: unknown) {
       if (error instanceof PublishLimitError) return { refused: 'too-large' }
+      if (error instanceof PublishCredentialError) return { refused: 'holds-credential' }
       if (isAbsent(error)) return { refused: 'not-found' }
       throw error
     }
@@ -4373,12 +4422,35 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // The first publish gives the app a public address, which only the person chooses to do.
         if (record.published === undefined) return { kind: 'not-published' }
         const done = await publishSite(session.id, within(folder, record.published.page), signal, session.header.owner)
-        return 'published' in done ? { kind: 'updated', url: done.published.url } : { kind: 'refused', reason: done.error }
+        return 'published' in done ? { kind: 'updated', url: done.published.url } : { kind: 'refused', reason: done.reason ?? done.error }
       },
       publishedHosts: sessionId => names.ofSession(sessionId).flatMap((record) => {
         const url = publishedOf(record)?.url
         return url === undefined ? [] : [new URL(url).host]
       }),
+    })
+    registerPhoneAppTool(scope, {
+      find: async (agent, app, signal) => {
+        const { session } = agent
+        const record = await siteFor(session.id, folderOf(session, app), session.header.owner)
+        const project = await projectOf(record, signal)
+        if (project?.kind !== 'expo') return undefined
+        const account = session.header.owner
+        return {
+          missing: (await readListing(listingFiles(record, project, signal))).missing,
+          android: async (target, start) => await androidBuild(record, project, account, target, start, signal),
+          apple: async (start) => {
+            const sent = await storeApp(record, project, account)
+            if (sent === undefined || phoneStore === undefined) return undefined
+            return await (start ? phoneStore.start(sent, signal) : phoneStore.state(sent, signal))
+          },
+          show: async (sheet, platform) => {
+            const page = join(project.root, 'index.html')
+            const path = await ctx.workspaceFiles.workspacePath(session.id, page, signal) ?? page
+            return await ctx.workspaceFiles.showPhoneApp(agent, { path, sheet, platform }, signal)
+          },
+        }
+      },
     })
   })
 
@@ -4402,6 +4474,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             claimed: true, changedAt: now, ...site.published === null ? {} : { published: site.published },
           }, owner)
           return record === undefined ? undefined : appSiteOf(record)
+        },
+        hasFolder: async (session: Session, app: string, signal: AbortSignal) => {
+          const found = await locate(session.id, folderOf(session, app), signal, false)
+          return found?.info.type === 'directory'
         },
         readAppFile: async (session: Session, app: string, inside: string, signal: AbortSignal) => {
           const found = await locate(session.id, within(folderOf(session, app), inside), signal, false)

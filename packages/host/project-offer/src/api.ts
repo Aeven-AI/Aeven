@@ -48,7 +48,12 @@ const projectsSchema = z.object({
     unsealed: z.array(z.object({ userId: z.string(), publicKey: z.string() })),
   })),
 })
-const appCopySchema = z.object({ sql: z.string(), functions: z.array(z.string()), secrets: z.array(z.string()) })
+const appCopySchema = z.object({
+  sql: z.string(),
+  functions: z.array(z.string()),
+  secrets: z.array(z.string()),
+  schedules: z.array(z.object({ function: z.string(), cron: z.string(), timeZone: z.string() })),
+})
 const appSiteSchema = z.object({ siteId: z.string(), name: z.string(), secrets: z.array(z.string()) })
 const keySchema = z.object({ publicKey: z.string().nullable() })
 const sentListSchema = z.object({

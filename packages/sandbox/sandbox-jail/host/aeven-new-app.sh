@@ -47,3 +47,4 @@ if [ "$KIND" = phone-template ]; then
   ' "$FOLDER"
 fi
 echo "aeven-new-app: made $FOLDER; build it with: cd $FOLDER && aeven-build"
+if [ "$KIND" = phone-template ]; then echo "It has no icon yet: make it in this same go, as “The icon” in the phone guide says."; fi

@@ -46,7 +46,7 @@ None; a name reaches a request only inside text some provider or consumer render
 
 #### What the model sees
 
-`memoryScopeOf(agent)` derives the scope a provider answers within: the owning account from the session header, the session id, the working directory, and the session's model route. A recall returns only hits that scope may see — `person`, `world`, and `experience` memories in every session of the owner, a `project` memory only in sessions of the workspace it was captured in — and a session without an owner gets no scope, so no provider returns memory for it. A recall also reports `timedOut` when its foreground budget elapsed rather than exceeding it.
+`memoryScopeOf(agent)` derives the scope a provider answers within: the owning account from the session header, the session id, the working directory, and the session's model route. A recall returns only hits that scope may see — `person`, `world`, and `experience` memories in every session of the owner, a `project` memory only in sessions of the workspace it was captured in — and a session without an owner gets no scope, so no provider returns memory for it. `withhold(sessionId)` keeps every memory out of one conversation, and the conversation out of memory, until its disposer runs, and `withheld(sessionId)` tells a consumer so; automations holds it while a run answers a person its owner does not know. A recall also reports `timedOut` when its foreground budget elapsed rather than exceeding it.
 
 #### Token effect
 

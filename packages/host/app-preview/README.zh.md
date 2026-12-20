@@ -113,11 +113,15 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 发布
 
-带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。发布会先取得账户其他设备已发送的内容，最多等待 `receiveMs`。当另一台设备刚在该对话中更改的文件尚未到达本机时，本机不会发布任何内容：该设备已连接且保存了该文件夹的副本时，发布转交给它；否则，该设备已连接时，发布应答 `504` 与 `timeout`；未连接时，应答 `409` 与 `desktop-offline` 及其名称。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。窗口重新获得焦点或重新可见时以及发布对话框打开时，窗格会再次请求打开路由，因此账户另一台设备所做的发布、更新、重命名或取消发布会在此显示。
+带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。代码、页面或数据中含有凭据（如 Stripe 密钥、私钥或数据库服务密钥，见 [`src/credentials.ts`](src/credentials.ts)）的文件夹，在发送任何内容之前应答 `422` 与 `holds-credential`，因为所有人都能读到它；为页面而设的密钥可以通过。拒绝说明文件和凭据种类，绝不给出其值。发布会先取得账户其他设备已发送的内容，最多等待 `receiveMs`。当另一台设备刚在该对话中更改的文件尚未到达本机时，本机不会发布任何内容：该设备已连接且保存了该文件夹的副本时，发布转交给它；否则，该设备已连接时，发布应答 `504` 与 `timeout`；未连接时，应答 `409` 与 `desktop-offline` 及其名称。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。窗口重新获得焦点或重新可见时以及发布对话框打开时，窗格会再次请求打开路由，因此账户另一台设备所做的发布、更新、重命名或取消发布会在此显示。
 
 发布时记录文件夹文件的摘要：按位置排序后，发布所列出的每个文件的位置与哈希的 SHA-256。本 Host 在发布时构建的项目改为按其项目文件夹列出，因为只有该构建写出要发送的内容。发布对话框打开时发送的带 `{ sessionId, path }` 的 `POST /api/app-preview/stage`，为账户目录提供的站点提前开始发送文件，并应答 `{ staged, changed }`：`changed` 表示文件夹的文件给出的摘要是否与已发布副本的不同；对没有记录摘要的站点或超过上限的文件夹为 `null`。当 `changed` 为 `true` 或 `null` 时，对话框提供“更新应用”；回答未到或为 `false` 时，提供打开已发布地址的“访问应用”。
 
 `tools` 服务存在后，本包会注册 `publish_app` 工具：它通过与路由相同的发布流程（包括项目的构建）替换模型所指应用文件夹的已发布副本。它只发布已有已发布副本的站点，从该副本发布时所用的页面发布，并应答访客读取的地址；对没有已发布副本的站点，它什么也不发布，并说明首次发布由本人在预览中完成，因为首次发布会给应用一个公开地址。每次调用都会先请本人批准：`Publish the app "<app>": everyone who opens its address sees this version.`。它不提供在本会话其余时间内有效的授权，因此每次发布都由本人决定；`never` 审批策略也仍会询问。
+
+`phone_app` 工具（[`phone-app-tool.ts`](src/phone-app-tool.ts)）在对话中完成手机应用“安装”和“上架”窗口所做的事。`install` 和 `launch` 为 `ios` 或 `android` 启动与其按钮相同的构建，并通过 `workspaceFiles.showPhoneApp` 在聊天旁打开该窗口；`status` 说明各构建的状态以及商店页面还缺什么。没有图标的应用不会构建。把应用发送给 Apple 的调用会先询问本人：`Build the app "<app>" for iPhone and send it to your App Store Connect.`。输入 App Store Connect 密钥、在那里添加应用以及提交审核仍由本人完成。
+
+`app_database` 的 `call_for_sender` 动作供 WhatsApp 消息唤醒的 Bot 使用。它调用一个带 `sender` 参数的数据库函数，用 `ctx.automations.visitorOf` 给出的写信人号码填入该参数，并把模型的 `values` 作为其他参数传入；在其中指定 `sender`，或在任何其他对话中调用，都会失败。因此由函数自己决定写信人可以读取或更改什么，写信人的任何文字都无法指定另一个人。
 
 带 `{ sessionId, path }` 的 `POST /api/app-preview/source` 应答该页面所在文件夹的 zip，供 Files 窗格的“下载源代码”使用；应用的页面以它代替“下载文件”。压缩包内是一个以站点文件夹命名的文件夹，包含除名称以点开头的条目（如 `.env`）、`leftOutFolders` 所列文件夹和应用构建输出之外的所有文件。`maxPublishFiles` 和 `maxPublishBytes` 像限制发布一样限制它，超出的文件夹应答 `413`。文件随下载读取压缩包的进度逐个读取。
 
@@ -143,7 +147,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；释放后的服务器会为应用的下一次打开等待 `devServerIdleMs`，有借用未归还期间不会停止。`devServers` 关闭时，`lend` 应答 undefined。`published(sessionId, paths)` 根据内存中的站点注册表应答某页面所在文件夹的站点是否有已发布副本；页面可以以工作区路径、绝对路径或二者同时给出。`shareSite(sessionId, path, account, signal)` 把页面所在文件夹（先按发布的方式构建）发布到一个供共享链接使用的独立站点，并应答 `{ url }`，即页面在该站点的地址；站点的名称和标识由账户、会话和文件夹派生，因此再次共享同一页面会替换该副本。页面自身的站点、记录及其发布状态保持不变，共享站点不保留也不同步任何记录。本 Host 不持有其文件夹的页面，从另一台设备为它保留的副本发布；其中的项目从保留的构建输出发布。`keptPage(sessionId, path, account, signal)` 在账户可以访问其会话时，应答这类页面本身的大小和读取器；对没有页面文件的应用，则应答其构建写出的页面，首次构建之前大小为 0。Aeven API 没有该账户的登录时应答 `{ refused }` 为 `signed-out`，账户无法读取页面时为 `not-found`，超过 `maxPublishBytes` 或 `maxPublishFiles` 时为 `too-large`，构建失败时为 `build-failed`，没有 `apiUrl` 或 API 以其他原因拒绝时为 `unavailable`。
 - 文件夹中没有 `node_modules` 的项目（例如账户的另一台设备创建的应用）不启动开发服务器：其站点像提供构建结果那样提供该项目最近一次的构建产物，没有构建产物时则把文件夹作为文件提供。每次导航都会重新读取，因此安装依赖包后开发服务器即恢复。在设备上打开这样的手机应用（`POST /api/app-preview/device`、`appProjects.openOnDevice`）时，会先用项目的包管理器在 `installTimeoutMs` 内安装依赖包；该路由在打开设备之前完成安装。同时到达的调用方共用一次安装，失败的安装会记录日志，且不留下 `node_modules`。
 - 手机应用（Expo 项目）以其开发服务器同时提供的浏览器版本预览。该服务器只应答发往 `localhost` 的请求，因此 Host 以该 `Host` 发送请求；来自站点自身源的请求，其 `Origin` 也同样替换。打开的站点随后带有 `phone: { devices }`，客户端在页面外绘制一部手机，并告知页面刘海与主屏幕指示条占用的空间。`POST /api/app-preview/device` 与 `appProjects.openOnDevice(session, app, device, signal)` 通过开发服务器自身的 `/_expo/open` 在模拟器上打开同一应用，它会在设备上安装 Expo Go。在对话关闭该设备之前，服务器持续运行。其构建的页面在发布和共享时带有一段脚本（[`phone-page.ts`](src/phone-page.ts)），在电脑上绘制同样的手机、深浅色切换和旋转，在手机大小的窗口中只显示应用本身。预览站点的页面也带有它，因此在 Æven 之外的浏览器中打开的应用同样显示手机。对本 Host 持有的没有页面文件的应用，打开的站点以 `held` 给出其文件夹和构建出的页面，客户端用其他应用打开该页面。
-- 设置 `phoneBuildsDir` 后，`POST /api/app-preview/phone-build` 告知手机应用的 Android 构建状态（`none`、`building`、`ready`、`made` 或 `failed`），请求体含 `start: true` 时启动构建；`target` 为 `android` 时用于手机，为 `play` 时用于 Google Play。同一应用的构建依次运行，已在运行的构建会继续。构建需要设备服务找到的 Android SDK 和 Java 运行时。构建在 `phoneBuildsDir` 下自己的文件夹中运行：项目文件会复制到那里，不含依赖包、构建输出和历史；其 `.env` 文件只复制 `EXPO_PUBLIC_` 行，这些值本来就包含在应用中。依赖包和原生项目在多次构建之间保留，直到清单、锁文件或 `app.json` 发生变化。状态只在内存中，不会到达其他设备。没有该应用文件夹的 Host 应答 409 `unavailable`，缺少工具的应答 `no-android-tools`。
+- 设置 `phoneBuildsDir` 后，`POST /api/app-preview/phone-build` 告知手机应用的 Android 构建状态（`none`、`building`、`ready`、`made` 或 `failed`），请求体含 `start: true` 时启动构建；`target` 为 `android` 时用于手机，为 `play` 时用于 Google Play。同一应用的构建依次运行，已在运行的构建会继续。构建需要设备服务找到的 Android SDK 和 Java 运行时。构建在 `phoneBuildsDir` 下自己的文件夹中运行：项目文件会复制到那里，不含依赖包、构建输出和历史；其 `.env` 文件只复制 `EXPO_PUBLIC_` 行，这些值本来就包含在应用中。依赖包和原生项目在多次构建之间保留，直到清单、锁文件或 `app.json` 发生变化。指定了图标但没有指定 Android 图层的应用，会在该副本中得到图层：整个图标置于其角落颜色之上，因此按自身轮廓裁剪图标的手机不会在其周围加白底。状态只在内存中，不会到达其他设备。没有该应用文件夹的 Host 应答 409 `unavailable`，缺少工具的应答 `no-android-tools`。
 - `android` 文件使用 Expo 模板的测试密钥签名，适合试用应用，不适合任何商店。这台电脑在其网络上以无法猜测的地址提供该文件，时长为 `phoneDownloadMs`，应答以二维码给出该地址。`play` 文件是应用包，使用 Java 的 `keytool` 为每个应用生成一次的上传密钥签名；`POST /api/app-preview/phone-file` 下载该文件。密钥是用户在此设备上的一项凭据，因此更新必须在同一设备上构建。其版本代码是自 1970 年以来的分钟数，无需存储即可递增。
 - 设置 `phoneFileCommand` 后，同一路由在服务多个账户的 Host 上制作 `android` 文件（[`served-phone-builds.ts`](src/served-phone-builds.ts)），其应答包含 `cloud: true`。命令在账户的监狱中、应用的文件夹内运行，因此应用的任何代码都不会在监狱外运行，其耗时计入该账户。Host 按该账户可访问的范围读取完成的文件，将其保存在 `phoneFilesDir` 中，并在 `phoneDownloadMs` 时长内于应用预览站点的 `/__aeven/phone/<128 位随机数>/<name>.apk` 提供，无需登录，因为手机没有登录状态。以状态 3 结束的命令表示其软件包与应用不同，路由应答 409 `unavailable`。`play` 文件和 iPhone 构建在用户的电脑上制作。
 - `POST /api/app-preview/phone-store` 告知手机应用在通往 iPhone 的路上处于哪一步（[`phone-store.ts`](src/phone-store.ts)），请求体含 `start: true` 时继续推进，含 `issuerId`、`keyId` 和 `privateKey` 时接收用户的 App Store Connect 密钥。Apple 接受该密钥后，它作为用户在此设备上的一项凭据存储。`start` 把应用的标识符写入 `app.json`，向 Apple 注册，让 Xcode 在不签名的情况下归档应用，再让 Xcode 用该密钥签名并上传。应用在 App Store Connect 中的记录是 Apple 不允许任何密钥完成的唯一一步，因此在用户添加之前应答为 `record`。其他状态均从 Apple 读取，因此持有密钥的每台设备给出相同的结果。构建需要装有 Xcode 和 CocoaPods 的 Mac。
@@ -167,7 +171,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 应用数据库
 
-配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL（来自 `sql` 参数，或来自 `file` 指定的应用文件夹内的文件），描述其 schema，部署服务端函数并设置其密钥。`adopt` 把转让给对话所有者的站点设为该文件夹的站点：它从文件夹的 `.env` 读取数据库引用，向 `/api/app-databases/sites/<reference>` 查询所有者持有该数据库的站点，并为该文件夹记录这个站点的 id、名称和已发布副本，取代文件夹原有的站点；在两个账户共用的 Host 上，它还会删除发送者对话仍持有的同一站点记录。会删除对象、清空表、撤销权限或不带 `where` 删行的 SQL 先通过 `ctx.approval` 征求同意（以应用的文件夹名称指明应用），只有得到 `allowed-once` 才运行；带 `where` 的 `delete`、外键的 `on delete` 动作、策略的 `for delete`、`grant` 以及带引号的名称不会征求同意。`deploy_function` 通过工作区文件服务读取 web-apps 技能的 `scripts/bundle-function.mjs` 写入 `<app>/.aeven/functions/<name>.mjs` 的 bundle，因此对话的文件访问规则同样适用。`set_secret` 把密钥的值发送给 API，API 加密存储且从不返回它。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计。
+配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL（来自 `sql` 参数，或来自 `file` 指定的应用文件夹内的文件），描述其 schema，部署服务端函数并设置其密钥。`adopt` 把转让给对话所有者的站点设为该文件夹的站点：它从文件夹的 `.env` 读取数据库引用，向 `/api/app-databases/sites/<reference>` 查询所有者持有该数据库的站点，并为该文件夹记录这个站点的 id、名称和已发布副本，取代文件夹原有的站点；在两个账户共用的 Host 上，它还会删除发送者对话仍持有的同一站点记录。会删除对象、清空表、撤销权限或不带 `where` 删行的 SQL 先通过 `ctx.approval` 征求同意（以应用的文件夹名称指明应用），只有得到 `allowed-once` 才运行；带 `where` 的 `delete`、外键的 `on delete` 动作、策略的 `for delete`、`grant` 以及带引号的名称不会征求同意。`deploy_function` 通过工作区文件服务读取 web-apps 技能的 `scripts/bundle-function.mjs` 写入 `<app>/.aeven/functions/<name>.mjs` 的 bundle，因此对话的文件访问规则同样适用；含有凭据的 bundle 会被拒绝，因为应用的副本会把它一起带走。`schedule_function` 让 API 按 cron 表达式的时间运行函数，`ai_limits` 读取或设置应用每天可向 Aeven 模型提出多少请求，费用由应用所有者支付。不持有该文件夹的对话（如 bot 的对话）改用应用的数据库 key 指明应用：API 只为对话所有者自己的数据库或其所在共享项目的数据库作答，需要读取文件夹的动作会被拒绝。`set_secret` 把密钥的值发送给 API，API 加密存储且从不返回它。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计，[另一篇](../../../.agents/notes/implemented/feature/2026-12-20-app-owners-pay-for-ai-and-bots-reach-app-data.zh.md)记录了由谁支付 AI 费用，以及 bot 和定时器如何访问应用。
 
 <a id="further-exploration"></a>
 ## 进一步探索
@@ -184,17 +188,21 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 #### 模型看到什么
 
-工具的名称、描述和下面的八个参数；生成的工具目录只覆盖 `tool-*` 包，因此不列出这个工具。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env` 以及所有者的 `auth.uid()`，随后说明应用是否已发布及其地址；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。`deploy_function` 给出函数的地址，`functions` 给出函数和密钥名称，`function_logs` 给出函数最近 20 次调用的状态和控制台输出；`adopt` 给出站点的名称和地址以及转让清除了值的密钥；任何回答都不包含密钥的值。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
+工具的名称、描述和下面的十二个参数；生成的工具目录只覆盖 `tool-*` 包，因此不列出这个工具。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env` 以及应用所有者的 `auth.uid()`（调用者是共享项目成员时还有其自己的），随后说明应用是否已发布及其地址；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。`deploy_function` 给出函数的地址，`functions` 给出函数和密钥名称，`function_logs` 给出函数最近 20 次调用的状态和控制台输出；`adopt` 给出站点的名称和地址、新所有者的 `auth.uid()` 以及转让清除了值的密钥；任何回答都不包含密钥的值。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
 
 ##### 逐字参数描述
 
 ```markdown
-action: What to do: "enable", "status", "schema", "sql", "adopt", "functions", "deploy_function", "delete_function", "function_logs", "set_secret", or "delete_secret".
-app: The app's folder: the folder holding its package.json or index.html.
+action: What to do: "enable", "status", "schema", "sql", "adopt", "functions", "deploy_function", "delete_function", "function_logs", "schedule_function", "unschedule_function", "set_secret", "delete_secret", or "ai_limits".
+app: The app's folder: the folder holding its package.json or index.html. From a conversation or bot without the folder, the app's database key: the 16 characters after AEVEN_DB_KEY= in its .env.
 name: For "enable": the app's name, shown to users on the sign-in page. Defaults to the folder name.
 sql: For "sql": one or more PostgreSQL statements, run together in one transaction.
 file: For "sql", instead of `sql`: a file inside the app's folder holding the statements, such as ".aeven/copy/structure.sql".
 function: For the function actions: the function's name, lowercase letters, digits and -, such as "book-slot".
+cron: For "schedule_function": the times as five cron fields (minute, hour, day of month, month, day of week), such as "0 9 * * 1-5", at least 5 minutes apart.
+timeZone: For "schedule_function": the time zone the times are in, such as "Europe/Amsterdam".
+questions: For "ai_limits": the most questions the app may ask AI in a day; 0 turns them off.
+pictures: For "ai_limits": the most pictures the app may have made in a day; 0 turns them off.
 secret: For "set_secret" and "delete_secret": the environment variable's name, such as "STRIPE_SECRET_KEY".
 value: For "set_secret": the secret's value, exactly as the person gave it.
 ```
@@ -206,6 +214,20 @@ value: For "set_secret": the secret's value, exactly as the person gave it.
 #### KV Cache 影响
 
 仅追加：该条目属于请求的工具列表，在各轮之间保持稳定。预览站点本身只向读者的浏览器提供文件和构建结果，不发送提供方请求。
+
+### `phone_app` 工具
+
+#### 模型看到的内容
+
+工具名称、描述和三个参数：`app` 为应用的文件夹；`action` 为 `install`、`launch` 或 `status`；`platform` 为 `ios` 或 `android`。应答为一到三句话：构建的状态或只有本人能完成的步骤、窗口是否已在聊天旁打开，以及 `launch` 时商店页面还缺什么。已启动的构建会说明窗口会跟进，模型既不等待也不再次询问。没有 Expo 项目的文件夹和没有图标的应用会以原因使调用失败。
+
+#### Token 影响
+
+固定：一个工具条目。一次调用增加其参数和一条简短的文本结果。
+
+#### KV Cache 影响
+
+仅追加：该条目在各轮之间保持稳定，结果在调用之后加入对话。
 
 ### `publish_app` 工具
 
@@ -236,7 +258,7 @@ app: The app's folder: the folder holding its package.json or index.html.
 - 浏览器若拒绝为另一个源的框架内站点注册 service worker，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
 - 保存的副本从不清理：更改后的文件会在 `copiesDir` 下加入新的字节，旧字节保留。从副本发布的页面是持有该文件夹的设备最后一次保存时的样子；此处不存在的项目文件夹不会从其副本运行、作为构建提供或发布。
 - 一个站点只持有一个已发布副本，对应一个文件夹。从另一个文件夹中的页面发布会替换它。
-- 发布之前没有任何机制扫描文件夹，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
+- 发布只检查凭据；没有任何机制扫描文件夹中的有害内容，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
 - Host 自己提供已发布文件。前置的静态文件服务器可以为不带凭据头的请求提供 `publishDir/<name>/current`，该计划出于速度要求这样做；这条代理规则尚未编写。
 - 已发布的响应仍携带 `noindex` 和配置的 `frame-ancestors`。
 - 受邀读者能打开所分享文件所在文件夹中的每个文件，而不只是该文件，因为一个站点提供一个文件夹。

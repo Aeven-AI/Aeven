@@ -419,7 +419,7 @@ export function apply(ctx: Context, config: Config): void {
         name: INVARIANTS_SECTION,
         order: INVARIANTS_ORDER,
         text: () => {
-          const owner = memoryOwnerOf(agent.session.header)
+          const owner = ctx.memory.withheld(agent.session.id) ? undefined : memoryOwnerOf(agent.session.header)
           return owner === undefined ? '' : ctx.get('memoryInvariants')?.block(owner) ?? ''
         },
       })
@@ -566,7 +566,7 @@ export function apply(ctx: Context, config: Config): void {
    * @returns the started work, or undefined when this step recalls nothing.
    */
   const startEarly = (payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }) => {
-    if (payload.step !== 1 || !config.recall || !ctx.memory.active) return undefined
+    if (payload.step !== 1 || !config.recall || !ctx.memory.active || ctx.memory.withheld(payload.agent.session.id)) return undefined
     const scope = memoryScopeOf(payload.agent)
     const userText = userTextOf(payload.messages)
     if (scope === undefined || !userText || turns.ensure(payload.agent.session, payload.turn, scope).recallAttempted) return undefined
@@ -608,7 +608,7 @@ export function apply(ctx: Context, config: Config): void {
     // The downstream decision is authoritative: a policy may have rewritten or removed claimed input.
     const decided = decision.kind === 'enter' ? userTextOf(decision.messages) : ''
     if (early !== undefined && early.userText !== decided) early.cancel()
-    if (scope === undefined) return decision
+    if (scope === undefined || ctx.memory.withheld(payload.agent.session.id)) return decision
     ownSessions.set(payload.agent.session.id, payload.agent.session)
     const state = turns.ensure(payload.agent.session, payload.turn, scope)
     if (payload.step !== 1) return decision
@@ -702,7 +702,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('session/event', (session, event) => {
     const turn = turns.observe(session, event)
-    if (turn && config.capture && ctx.memory.active) ctx.memory.capture(turn)
+    if (turn && config.capture && ctx.memory.active && !ctx.memory.withheld(session.id)) ctx.memory.capture(turn)
   })
 
   // A one-shot driver exits as soon as `session/settle` resolves, so the captures queued by this turn have to

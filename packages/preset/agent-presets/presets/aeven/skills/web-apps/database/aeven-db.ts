@@ -134,8 +134,6 @@ export function onUserChange(listener: (user: AevenUser | null) => void): () => 
 export interface SignInOptions {
   /** The way in the app's own button names; Æven's sign-in page offers every way without it. */
   readonly with?: 'google' | 'x' | 'apple'
-  /** Also ask the person, once, whether this app may use AI on their Æven plan, for `askAI()`. */
-  readonly ai?: boolean
 }
 
 /**
@@ -154,7 +152,6 @@ export async function signIn(options: SignInOptions = {}): Promise<void> {
     code_challenge_method: 'S256',
     state,
     ...(options.with === undefined ? {} : { provider: options.with }),
-    ...(options.ai === true ? { scope: 'ai' } : {}),
   })
   location.assign(`${SIGN_IN_URL}?${query.toString()}`)
 }
@@ -309,32 +306,33 @@ async function pictureData(picture: Blob | string): Promise<string> {
   return await scaled(typeof picture === 'string' ? await (await fetch(picture)).blob() : picture)
 }
 
-/** Why `askAI()` gave no answer, for the app to say so in its own words. */
+/** Why `askAI()` or `makePicture()` gave no answer, for the app to say so in its own words. */
 export type AIProblem =
-  /** Nobody is signed in: call `signIn({ ai: true })`. */
+  /** Nobody is signed in: call `signIn()`. */
   | 'signed-out'
-  /** The person has not allowed this app to use AI yet: call `signIn({ ai: true })` from a button. */
-  | 'not-allowed'
-  /** The person's Æven plan has no credit left; they add some in Æven. */
+  /** The app's owner, who pays, has no Æven credit left: say that it does not work right now. */
   | 'no-credit'
-  /** Too many questions at once or today. */
+  /** Too many at once, or today's limit of this person or the app. */
   | 'too-many-requests'
   /** A question or picture that cannot be sent. */
   | 'invalid-request'
   /** No usable answer, or no connection: offer to try again. */
   | 'no-answer'
 
-/** What `askAI()` throws. */
+/** What `askAI()` and `makePicture()` throw. */
 export class AIError extends Error {
   readonly problem: AIProblem
-  constructor(problem: AIProblem, message: string) {
+  /** Whether Æven could not be reached at all, as when a phone loses its connection for a moment. */
+  readonly offline: boolean
+  constructor(problem: AIProblem, message: string, offline = false) {
     super(message)
     this.name = 'AIError'
     this.problem = problem
+    this.offline = offline
   }
 }
 
-const AI_PROBLEMS: readonly string[] = ['signed-out', 'not-allowed', 'no-credit', 'too-many-requests', 'invalid-request']
+const AI_PROBLEMS: readonly string[] = ['signed-out', 'no-credit', 'too-many-requests', 'invalid-request']
 
 /** A question for Æven's model. */
 export interface AIQuestion {
@@ -345,27 +343,74 @@ export interface AIQuestion {
   readonly images?: readonly (Blob | string)[]
 }
 
-/** Send a question; `json` asks for an object. */
-async function question(asked: AIQuestion, json: boolean): Promise<{ text?: string; data?: unknown }> {
+/** What the AI routes answer: a question's text or object, or a picture's id and state. */
+interface AIAnswer {
+  readonly text?: string
+  readonly data?: unknown
+  readonly id?: string
+  readonly state?: string
+  readonly picture?: string
+}
+
+/** Call an AI route as the signed-in person; without a body it reads. */
+async function askRoute(path: string, body?: unknown): Promise<AIAnswer> {
   const token = await accessToken()
   if (token === null) throw new AIError('signed-out', 'Sign in to use AI')
-  const images = await Promise.all((asked.images ?? []).map(pictureData)).catch(() => {
-    throw new AIError('invalid-request', 'The picture could not be read')
-  })
-  const response = await fetch(`${DB_URL}/ai/v1/ask`, {
-    method: 'POST',
+  const response = await fetch(`${DB_URL}/ai/v1/${path}`, {
+    method: body === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ prompt: asked.prompt, instructions: asked.instructions, images, json }),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }).catch(() => null)
-  const answer = ((await response?.json().catch(() => null)) ?? {}) as { text?: string; data?: unknown; error?: string; message?: string }
+  const answer = ((await response?.json().catch(() => null)) ?? {}) as AIAnswer & { error?: string; message?: string }
   if (response?.ok === true) return answer
   const problem = AI_PROBLEMS.includes(answer.error ?? '') ? (answer.error as AIProblem) : 'no-answer'
-  throw new AIError(problem, answer.message ?? 'No answer')
+  throw new AIError(problem, answer.message ?? 'No answer', response === null)
+}
+
+/** Pictures as the model takes them. */
+async function picturesData(images: AIQuestion['images']): Promise<string[]> {
+  return await Promise.all((images ?? []).map(pictureData)).catch(() => {
+    throw new AIError('invalid-request', 'The picture could not be read')
+  })
+}
+
+/** Send a question; `json` asks for an object. */
+async function question(asked: AIQuestion, json: boolean): Promise<AIAnswer> {
+  if ((await accessToken()) === null) throw new AIError('signed-out', 'Sign in to use AI')
+  return await askRoute('ask', { prompt: asked.prompt, instructions: asked.instructions, images: await picturesData(asked.images), json })
+}
+
+/** How often a picture being made is asked for, and how long before giving up. */
+const PICTURE_ASK_MS = 2_000
+const PICTURE_WAIT_MS = 5 * 60_000
+
+/**
+ * Make a picture from words and up to 4 pictures, such as a person's photo with another haircut. It takes about half a
+ * minute and keeps the proportions of the first picture. The app's owner pays.
+ * @returns the picture as a `data:image/jpeg` address an image can show. It is kept nowhere: store it to keep it.
+ * @throws an `AIError` whose `problem` says what to do.
+ */
+export async function makePicture(asked: { readonly prompt: string; readonly images?: AIQuestion['images'] }): Promise<string> {
+  if ((await accessToken()) === null) throw new AIError('signed-out', 'Sign in to use AI')
+  const { id } = await askRoute('picture', { prompt: asked.prompt, images: await picturesData(asked.images) })
+  const until = Date.now() + PICTURE_WAIT_MS
+  let missed = 0
+  while (Date.now() < until) {
+    await new Promise(resolve => setTimeout(resolve, PICTURE_ASK_MS))
+    try {
+      const { state, picture } = await askRoute(`picture/${id ?? ''}`)
+      if (state === 'done' && picture !== undefined) return picture
+      missed = 0
+    } catch (error) {
+      // The picture is still being made while the connection is away for a moment.
+      if (!(error instanceof AIError) || !error.offline || (missed += 1) >= 15) throw error
+    }
+  }
+  throw new AIError('no-answer', 'The picture took too long')
 }
 
 /**
- * Ask Æven's model something, about pictures too. The signed-in person's Æven plan pays; they allow it once, with
- * `signIn({ ai: true })`.
+ * Ask Æven's model something, about pictures too. The app's owner pays; the person only signs in.
  * @returns the answer's text.
  * @throws an `AIError` whose `problem` says what to do.
  */

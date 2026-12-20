@@ -23,7 +23,7 @@ import { FilesPane, type ShownView } from './FilesPane.tsx'
 import { forget } from './memory.ts'
 import { pointAtPath } from './point.ts'
 import { answerExplorer, latestStatus, type ExplorerPaneControl } from './explorer.ts'
-import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types'
+import type { PhoneAppWindow, WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types'
 import { randomUUID } from '@aeven/util-crypto'
 import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.tsx'
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
@@ -232,6 +232,18 @@ export function apply(ctx: ClientContext): void {
     const controls = new Map<string, ExplorerPaneControl>()
     // A search the model asked for in a session with no Files pane, applied by the first pane of it that mounts.
     const pendingSearch = new Map<string, string>()
+    // The Install or Launch window the model asked for, by session, until the pane showing the app's page opens it.
+    const phoneWindows = new Map<string, PhoneAppWindow>()
+    const phoneListeners = new Set<() => void>()
+    const subscribePhoneWindows = (listener: () => void): (() => void) => {
+      phoneListeners.add(listener)
+      return () => { phoneListeners.delete(listener) }
+    }
+    const setPhoneWindow = (sessionId: string, window: PhoneAppWindow | undefined): void => {
+      if (window === undefined) phoneWindows.delete(sessionId)
+      else phoneWindows.set(sessionId, window)
+      for (const listener of [...phoneListeners]) listener()
+    }
     // Stored copies by session and path, named by the surface that opened the file.
     const copies = new Map<string, string>()
     // A file asked for before any Files pane of its session mounted, such as by a link opened in a new tab: which
@@ -428,6 +440,12 @@ export function apply(ctx: ClientContext): void {
             pendingSearch.set(sessionId, query)
             openFolder(sessionId, '')
           },
+          phoneApp: async (window) => {
+            setPhoneWindow(sessionId, window)
+            if (await openFile(sessionId, window.path, undefined, false) === 'shown') return true
+            setPhoneWindow(sessionId, undefined)
+            return false
+          },
         })
         return answer.kind === 'status' ? latestStatus(answer, await next()) : answer
       })
@@ -480,6 +498,7 @@ export function apply(ctx: ClientContext): void {
       })
       const sessionOpening = useSyncExternalStore(subscribeOpening, () => opening.has(props.sessionId))
       const asked = useSyncExternalStore(subscribeSources, () => sourceAsk)
+      const phoneWindow = useSyncExternalStore(subscribePhoneWindows, () => phoneWindows.get(props.sessionId))
       useEffect(() => {
         if (requested === undefined) return
         if (pending.get(props.sessionId) === requested) pending.delete(props.sessionId)
@@ -496,6 +515,9 @@ export function apply(ctx: ClientContext): void {
         takeReview: (path: string) => reviews.delete(`${props.sessionId}\u0000${path}`),
         takeSource: (path: string) => sources.delete(`${key}\u0000${path}`),
         sourceAsk: asked,
+        // Only the pill on show opens it, as two pills may show the app: one its page, one its code.
+        phoneWindow: props.active ? phoneWindow : undefined,
+        onPhoneWindow: () => { setPhoneWindow(props.sessionId, undefined) },
         openInNewTab: (path: string) => {
           pending.set(props.sessionId, { path, type: 'file' })
           scoped.sidebarContent.requestOpen(props.sessionId, 'files', true)

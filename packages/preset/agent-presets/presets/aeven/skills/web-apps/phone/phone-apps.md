@@ -15,7 +15,7 @@ Your commands run in Æven's cloud. This guide applies there too, with these dif
 
 1. On the person's own computer, create the app with `node "$SKILL/scripts/new-app.mjs" expo <folder>`, with the folder named after the app. Its packages are installed. The first one on a computer takes about half a minute, later ones a few seconds. Before your first change, tell the person in one sentence what you are making: a phone app for iPhone and Android, made with Expo.
 2. Show it by calling `sidebar_files` with action `open` and `<folder>/index.html`. No such file exists; that path stands for the running app. The Files view shows it in a phone, runs the project's dev server, and follows every saved edit. Never start `expo start` yourself.
-3. `app.json` holds the name people see under the icon (`name`). Set it to the app's real name. Keep `slug` and `scheme`.
+3. `app.json` holds the name people see under the icon (`name`). Set it to the app's real name. Keep `slug` and `scheme`. Give every new app its icon in the same go, as “The icon” below says.
 4. An app made in Æven's cloud arrives on the computer without its `node_modules`, and the preview shows its last build until they are there. Run `npm install` in its folder before you change it. Opening it on a simulator or emulator installs them too.
 
 ## Build
@@ -25,9 +25,18 @@ Your commands run in Æven's cloud. This guide applies there too, with these dif
 - Colours, spacing and fonts live in `src/constants/theme.ts`, with a light and a dark set. Give the app its own look there, and read colours with `useTheme()` so both sets work.
 - Keep content clear of the notch and the home bar with `SafeAreaView` or `useSafeAreaInsets()` from `react-native-safe-area-context`, and keep the `SafeAreaProvider` around everything in `src/app/_layout.tsx`. Make everything that can be tapped at least 44 points high, give it an `accessibilityRole` such as `button`, and keep text fields above the keyboard with `KeyboardAvoidingView`.
 - Import `@/…` for files in `src`. Installed and ready: the camera (`expo-camera`), choosing photos (`expo-image-picker`), images (`expo-image`), vibration (`expo-haptics`), location (`expo-location`), notifications (`expo-notifications`), gradients, gestures, animation (`react-native-reanimated`), drawing (`react-native-svg`), kept data (`@react-native-async-storage/async-storage`) and secrets (`expo-secure-store`).
-- Add another package with `npx expo install <package>`, which picks the version that fits. Choose only packages that work in Expo Go: a package with native code of its own does not run there. When an app truly needs one, tell the person it cannot run in Æven yet.
+- Add another package with `npx expo install <package>`, which picks the version that fits. Choose only packages that work in Expo Go: a package with native code of its own runs in the app from TestFlight or a store, and not in the preview, on a simulator or in an Android app made in Æven's cloud. Selling something digital in the app needs one: follow `$SKILL/functions/store.md`.
 - A few features have no browser version. Where one is missing, such as a vibration, do nothing in the browser (`Platform.OS === 'web'`), so the preview keeps working.
 - Data that belongs to one phone, such as a person's own list, goes in `AsyncStorage`. Data that is shared, or must survive a new phone, goes in the cloud database.
+
+## The icon
+
+An app without an icon shows the phone's own empty drawing on the home screen, so make one for every app before you reply, also for an app that exists and has no `icon` in `app.json`:
+
+1. Call `generate_image` once with size `1024x1024`: one simple, bold symbol of what the app does, in the app's own colours, centred with room around it, on a background that fills the whole square. Say in the prompt: no text, no rounded corners, no frame, no phone, not transparent.
+2. Run `node "$SKILL/scripts/app-icon.mjs" <folder> <picture>` with the path given beside the picture. It writes `assets/icon.png` and names it in `app.json`. Every build makes the whole set from it: the iPhone sizes, Android's round and layered ones, and the browser's.
+
+When no picture can be made, draw one with Python's Pillow, a plain shape on a full background, and run the same command with it. A picture or logo the person gives is the icon instead. An app already on a phone shows a new icon after it is installed again.
 
 ## Check
 
@@ -49,12 +58,12 @@ Follow `$SKILL/database/backend.md` with these differences:
 2. Copy `$SKILL/database/aeven-db.expo.ts` to `<folder>/src/lib/aeven-db.ts` instead of `aeven-db.ts`. Its packages are installed.
 3. People sign in with `signIn({ with: 'google' })`, `'x'` or `'apple'`, or `signIn()` for Æven's page with every way in. It opens over the app and answers who signed in, or null when they closed it. Build the app's own welcome screen with a button for each: “Continue with Google”, “Continue with X”, “Continue with Apple”, and “Continue with email” for `signIn()`. The App Store refuses an app that offers Google or X without Apple. Sign-in by a mailed link (`sendSignInLink`) and confirming a row from a mail (`confirmFromLink`) are for web apps only.
 4. Call `finishSignIn()` once when the app starts, in `src/app/_layout.tsx`, and draw the first screen after it answers.
-5. A photo tracker, such as calories from a picture of the meal, asks Æven's AI: follow “AI in the app” in `backend.md`, with the photo's `uri`.
+5. A photo tracker, such as calories from a picture of the meal, or a hairdresser's app that shows a client with another haircut, uses Æven's AI, which the app's owner pays for: follow “AI in the app” in `backend.md`, with the photo's `uri`.
 6. To store a photo from the phone, read it with `await (await fetch(uri)).arrayBuffer()` and pass that to `upload()` with its `contentType`.
 
 ## Giving it to people
 
-Three buttons above the preview do this, and the person presses them. Never ask for an Apple or Google password or key: Æven's own dialogs take what is needed.
+Three buttons above the preview do this, and the person presses them. When they ask you instead, such as “install it on my phone” or “put it in the App Store”, call `phone_app`: it starts the same build and opens the same dialog for them. Say what is next for them, in a sentence, and end your reply: the dialog follows the build. Never ask for an Apple or Google password or key: Æven's own dialogs take what is needed.
 
 - **Install** puts the app on the person's own phone. For Android, Æven builds it on their computer and shows a code that the phone scans on the same Wi-Fi; it needs Android Studio there. In Æven's cloud it builds in about a minute and the phone needs no shared Wi-Fi. Opened on the Android phone itself, the dialog shows no code there: the phone downloads the app when it is ready. For iPhone it goes through TestFlight, which needs a Mac with Xcode and CocoaPods and a paid Apple developer account.
 - **Launch your app**, the round button beside it, prepares the stores: the App Store through the same TestFlight build, which the person then submits for review in App Store Connect, and a file to upload in Google Play Console.
@@ -64,6 +73,6 @@ The first build takes several minutes. When one fails, the dialog names the caus
 
 When the person wants to launch, prepare the listing in the app's folder, and leave `ios.bundleIdentifier` and `android.package` in `app.json` as Æven wrote them:
 
-1. The icon at `assets/icon.png`, a square PNG of 1024×1024 without transparency, named as `icon` in `app.json`.
+1. The icon, as “The icon” above makes it.
 2. `store.config.json` with the name, of up to 30 characters, and the description: `{ "configVersion": 0, "apple": { "info": { "en-US": { "title": "…", "description": "…" } } } }`.
 3. Two to eight pictures of the app's real screens in `store/screenshots`, as PNG or JPEG.

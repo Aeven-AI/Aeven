@@ -52,14 +52,31 @@ function run(script, ...args) {
 const filesIn = folder => readdirSync(folder, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())
   .map(entry => relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/')).sort()
 
-/** The app's icon at each size the base app has one, by its place there; none for an app without an icon. */
+/**
+ * The app's icon at each size the base app has one, by its place there; none for an app without an icon. A newer phone
+ * cuts the icon to its own outline out of two layers, of which it shows the middle two thirds. An app that names no
+ * layers gets them from its icon: the whole icon in that middle, on the colour of its corner, so nothing but the
+ * corners is cut away and no white plate stands around it.
+ */
 async function iconsOf(expo, places) {
   const file = expo.android?.icon ?? expo.icon ?? expo.android?.adaptiveIcon?.foregroundImage
   if (typeof file !== 'string' || /^https?:/.test(file)) return new Map()
   const Jimp = createRequire(app.resolve('@expo/image-utils/package.json'))('jimp-compact')
   const icon = await Jimp.read(resolve(root, file))
-  return new Map(await Promise.all(places.map(async ({ place, size, round }) => {
-    const drawn = icon.clone().cover(size, size)
+  const { foregroundImage, backgroundImage, backgroundColor } = expo.android?.adaptiveIcon ?? {}
+  const [foreground, background] = await Promise.all([foregroundImage, backgroundImage].map(async layer =>
+    typeof layer === 'string' && !/^https?:/.test(layer) ? await Jimp.read(resolve(root, layer)) : undefined))
+  const ground = typeof backgroundColor === 'string' ? Jimp.cssColorToHex(backgroundColor)
+    : foreground === undefined ? (icon.getPixelColor(0, 0) | 0xff) >>> 0 : 0xffffffff
+  const layerOf = (layer, size) => {
+    if (layer === 'background') return background?.clone().cover(size, size) ?? new Jimp(size, size, ground)
+    if (foreground !== undefined) return foreground.clone().contain(size, size)
+    const shown = Math.round(size * 2 / 3)
+    const edge = Math.round((size - shown) / 2)
+    return new Jimp(size, size, 0).composite(icon.clone().cover(shown, shown), edge, edge)
+  }
+  return new Map(await Promise.all(places.map(async ({ place, size, round, layer }) => {
+    const drawn = layer === undefined ? icon.clone().cover(size, size) : layerOf(layer, size)
     return [place, await (round ? drawn.circle() : drawn).getBufferAsync(Jimp.MIME_PNG)]
   })))
 }

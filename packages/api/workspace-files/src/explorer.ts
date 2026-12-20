@@ -168,6 +168,8 @@ function doneText(action: WorkspaceExplorerAction): string {
       if (action.playing !== undefined) changes.push(action.playing ? 'playing' : 'paused')
       return `Updated ${action.path === null ? 'the Files tab on screen' : `the Files tab showing "${action.path}"`}: ${changes.join(', ')}.`
     }
+    case 'phone-app':
+      return `Showing the ${action.sheet === 'install' ? 'Install' : 'Launch'} window of "${action.path}" beside the chat.`
     default:
       return assertNever(action)
   }

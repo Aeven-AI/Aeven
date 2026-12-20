@@ -4,6 +4,9 @@ import { existsSync } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { delimiter, dirname, join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { WhatsAppMessage } from '@aeven/automations'
 import { z } from 'zod'
 import { AccountDaemon, type AccountDaemonOptions } from './account-daemon.ts'
 import type { WhatsAppMessageMedia, WhatsAppPhoneCodeView } from './types.ts'
@@ -69,6 +72,43 @@ const statusSchema = z.object({
 
 /** Daemon `/pair/phone` response. */
 const phoneCodeSchema = z.object({ code: z.string().min(1) })
+
+/** The messages `list_messages` answers beside its text. */
+const messagesSchema = z.object({
+  messages: z.array(z.object({
+    id: z.string(), chat_jid: z.string(), sender_name: z.string(), is_from_me: z.boolean(), is_group: z.boolean(),
+    timestamp: z.string(), content: z.string().optional(), media_type: z.string().optional(),
+  })).nullable(),
+})
+/** Most messages the daemon answers on one page. */
+const PAGE = 100
+/** Most pages one read asks for; a number that receives more between two checks loses the oldest. */
+const MAX_PAGES = 5
+
+/** A message as a WhatsApp source reports it, before the linked number it arrived on is named. */
+export type ReceivedMessage = Omit<WhatsAppMessage, 'account'>
+
+/**
+ * The messages people sent the owner directly, out of one page the daemon answered.
+ * @param answer - the structured content of `list_messages`.
+ * @returns the page's size, and its messages without groups, channels, status posts and the owner's own.
+ */
+export function receivedMessages(answer: unknown): { size: number; received: ReceivedMessage[] } {
+  const messages = messagesSchema.parse(answer).messages ?? []
+  return {
+    size: messages.length,
+    received: messages.flatMap((message): ReceivedMessage[] => {
+      const direct = /^(\d+)@(s\.whatsapp\.net|lid)$/.exec(message.chat_jid)
+      if (direct === null || message.is_from_me || message.is_group) return []
+      return [{
+        id: message.id, chat: message.chat_jid, name: message.sender_name, at: message.timestamp, text: message.content ?? '',
+        // A `lid` chat hides the number; the digits before it are not a phone number.
+        ...direct[2] === 'lid' ? {} : { phone: `+${String(direct[1])}` },
+        ...message.media_type === undefined || message.media_type === '' ? {} : { media: message.media_type },
+      }]
+    }),
+  }
+}
 
 /** Pairing state of one daemon. */
 export type WhatsAppDaemonStatus = z.infer<typeof statusSchema>
@@ -172,6 +212,35 @@ export class WhatsAppDaemon extends AccountDaemon {
     const data = Buffer.from(await response.arrayBuffer())
     if (data.byteLength > limits.maxBytes) return undefined
     return { contentType: response.headers.get('content-type') ?? 'application/octet-stream', base64: data.toString('base64') }
+  }
+
+  /**
+   * Read the messages people sent this number directly, from the daemon's own copy.
+   * @param since - ISO instant the messages were sent at or after.
+   * @param signal - aborts the read.
+   * @returns the messages, in no order.
+   */
+  async received(since: string, signal: AbortSignal): Promise<ReceivedMessage[]> {
+    const client = new Client({ name: 'aeven-whatsapp-events', version: '1.0.0' })
+    const options = { timeout: this.options.requestTimeoutMs, signal }
+    // The daemon compares with "later than", in whole seconds.
+    const after = new Date(Date.parse(since) - 1_000).toISOString()
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(this.endpoint), {
+        requestInit: { headers: { Authorization: `Bearer ${this.token}` } },
+      }), options)
+      const found: ReceivedMessage[] = []
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const result = await client.callTool({ name: 'list_messages', arguments: { after, limit: PAGE, page, include_context: false } }, undefined, options)
+        if (result.isError === true) throw new Error('WhatsApp did not answer its messages')
+        const { size, received } = receivedMessages(result.structuredContent)
+        found.push(...received)
+        if (size < PAGE) break
+      }
+      return found.filter(message => Date.parse(message.at) >= Date.parse(since))
+    } finally {
+      await client.close()
+    }
   }
 
   /** Remove this linked device from the WhatsApp account and clear its local session. */

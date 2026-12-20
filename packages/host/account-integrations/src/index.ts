@@ -972,6 +972,16 @@ export default class AccountIntegrations extends TypertRemoteService {
       ctx.effect(() => ctx.automations.registerCalendarSource({
         events: (owner, from, to, signal) => this.calendarEvents(owner, from, to, signal),
       }), 'account-integrations: calendar source')
+      // Incoming messages wake bots from the daemon of the owner's own linked number.
+      ctx.effect(() => ctx.automations.registerWhatsAppSource({
+        accounts: owner => this.whatsappNumbers(owner).map(([id]) => connectorServerName(id, 'whatsapp')),
+        messages: async (owner, account, since, signal) => {
+          const found = this.whatsappNumbers(owner).find(([id]) => connectorServerName(id, 'whatsapp') === account)
+          const daemon = found === undefined ? undefined : await this.linkedWhatsApp(...found)
+          if (daemon === undefined) throw new Error('the linked number is not connected')
+          return (await daemon.received(since, signal)).map(message => ({ ...message, account }))
+        },
+      }), 'account-integrations: WhatsApp message source')
     })
     // A new conversation connects its accounts while the person is still typing its first message.
     this.ctx.on('agent/created', ({ agent }) => {
@@ -2365,6 +2375,13 @@ export default class AccountIntegrations extends TypertRemoteService {
     this.invalidateSkills()
     await this.unmountConnector(id)
     await rm(this.whatsappDirectory(owner, id), { recursive: true, force: true })
+  }
+
+  /** The owner's WhatsApp numbers this Host holds a session of and may use. */
+  private whatsappNumbers(owner: string): [ConnectorId, z.infer<typeof connectorSchema>][] {
+    if (this.whatsappBinary === undefined) return []
+    return [...this.domain.table('connectors').entries()].filter(([, connector]) =>
+      connector.owner === owner && connector.provider === 'whatsapp' && connector.enabled && connector.whatsapp?.linked === true)
   }
 
   /** The running daemon of a linked number, or undefined when it cannot run or the phone removed the device. */

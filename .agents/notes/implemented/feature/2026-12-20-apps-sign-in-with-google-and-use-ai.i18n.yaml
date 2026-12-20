@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-20-apps-sign-in-with-google-and-use-ai.md
-2026-12-20-apps-sign-in-with-google-and-use-ai.md: 017126ab05549148f67e69130861e057a465e059
-2026-12-20-apps-sign-in-with-google-and-use-ai.zh.md: 2f4e6b7bb1822851ad3b5fc910765616226c4837
+2026-12-20-apps-sign-in-with-google-and-use-ai.md: cacf6f559f9b4f5d54ce8ce1fc99810ff12d0873
+2026-12-20-apps-sign-in-with-google-and-use-ai.zh.md: 50b5d4b2af5b178c6972470901f7da45e12e164f

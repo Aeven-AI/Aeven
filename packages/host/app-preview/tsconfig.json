@@ -82,6 +82,9 @@
     },
     {
       "path": "../../sync/sync"
+    },
+    {
+      "path": "../../core/automations"
     }
   ]
 }

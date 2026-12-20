@@ -5,7 +5,7 @@
  */
 
 import type {
-  WorkspaceExplorerAction, WorkspaceExplorerPane, WorkspaceExplorerResult, WorkspaceExplorerView, WorkspaceExplorerWindowId,
+  PhoneAppWindow, WorkspaceExplorerAction, WorkspaceExplorerPane, WorkspaceExplorerResult, WorkspaceExplorerView, WorkspaceExplorerWindowId,
 } from '@aeven/api-workspace-files/types'
 import type { ClipMedia } from '@aeven/client-ui-primitives'
 import { assertNever } from '@aeven/util-values'
@@ -61,6 +61,12 @@ export interface ExplorerHost {
    * @param query - the name text.
    */
   readonly searchNew: (query: string) => void
+  /**
+   * Show a phone app's page and open its Install or Launch window.
+   * @param window - the app's page and the window.
+   * @returns false for a page that cannot be shown.
+   */
+  readonly phoneApp: (window: PhoneAppWindow) => Promise<boolean>
 }
 
 /**
@@ -129,6 +135,10 @@ export async function answerExplorer(
       if (!pane.view(change)) return { kind: 'no-player' }
       host.front(pane.surfaceId)
       return { kind: 'done' }
+    }
+    case 'phone-app': {
+      const { operation: _operation, ...window } = action
+      return await host.phoneApp(window) ? { kind: 'done' } : { kind: 'not-previewable' }
     }
     default:
       return assertNever(action)

@@ -42,6 +42,9 @@
       "path": "../../mail/mail"
     },
     {
+      "path": "../../memory/memory"
+    },
+    {
       "path": "../session"
     },
     {

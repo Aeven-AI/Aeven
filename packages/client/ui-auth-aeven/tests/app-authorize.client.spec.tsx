@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** Signing in to an app site: the provider its own button named, and the one question that covers the use of AI. */
+/** Signing in to an app site: the provider its own button named, and the one question it asks. */
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppAuthorize } from '../src/client/auth/views/AppAuthorize.tsx'
@@ -62,23 +62,17 @@ describe('the question an app\'s sign-in asks', () => {
     render(<AppAuthorize search={`?${search}`} onShow={() => {}} leave={leave} />)
     return { asked, leave }
   }
-  const ai = t('apps.ai').replace('{name}', 'BiteCount')
 
-  it('names the use of AI and passes it on with the consent', async () => {
-    const { asked, leave } = show(`${REQUEST}&state=s&scope=ai`)
-    expect(await screen.findByText(ai)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: t('action.continue') }))
+  it('names the app once, and returns to it with the code', async () => {
+    const { asked, leave } = show(`${REQUEST}&state=s`)
+    fireEvent.click(await screen.findByRole('button', { name: t('action.continue') }))
     await waitFor(() => { expect(leave).toHaveBeenCalledExactlyOnceWith('https://bites.aeven.app/?code=code&state=s') })
-    expect(asked[0]?.path).toContain('scope=ai')
-    expect(asked[1]?.body).toMatchObject({ scope: 'ai' })
+    expect(asked.map(({ path }) => path.split('?')[0])).toEqual(['/describe', '/authorize'])
   })
 
-  it('says nothing of AI to an app that asks for none', async () => {
-    const { asked } = show(REQUEST)
-    expect(await screen.findByRole('button', { name: t('action.continue') })).toBeTruthy()
-    expect(screen.queryByText(ai)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: t('action.continue') }))
-    await waitFor(() => { expect(asked).toHaveLength(2) })
+  it('asks a reader who agreed before nothing, also for an app built when its readers paid for AI', async () => {
+    const { asked, leave } = show(`${REQUEST}&state=s&scope=ai`, true)
+    await waitFor(() => { expect(leave).toHaveBeenCalledExactlyOnceWith('https://bites.aeven.app/?code=code&state=s') })
     expect(asked[1]?.body).not.toHaveProperty('scope')
   })
 })

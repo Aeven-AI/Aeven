@@ -98,8 +98,8 @@ describe('OfferApi', () => {
   })
 
   it('answers what a copy of the caller\'s app needs by its database reference, and nothing for another\'s', async () => {
-    api.appCopies.set('ref0123456789abc', { userId: SENDER.userId, sql: 'create table t (id int);', functions: ['pay'], secrets: ['KEY'] })
-    expect(await client.appCopy(SENDER.userId, 'ref0123456789abc')).toEqual({ sql: 'create table t (id int);', functions: ['pay'], secrets: ['KEY'] })
+    api.appCopies.set('ref0123456789abc', { userId: SENDER.userId, sql: 'create table t (id int);', functions: ['pay'], secrets: ['KEY'], schedules: [] })
+    expect(await client.appCopy(SENDER.userId, 'ref0123456789abc')).toEqual({ sql: 'create table t (id int);', functions: ['pay'], secrets: ['KEY'], schedules: [] })
     expect(api.requests).toContain('GET /app-databases/copies/ref0123456789abc')
     expect(await client.appCopy(RECIPIENT.userId, 'ref0123456789abc')).toBeUndefined()
     expect(await client.appCopy(SENDER.userId, 'unknown')).toBeUndefined()

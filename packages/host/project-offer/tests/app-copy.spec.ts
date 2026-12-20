@@ -18,6 +18,7 @@ describe('databaseReference', () => {
     expect(databaseReference(ENV)).toBe('abcdefghij012345')
     expect(databaseReference('export VITE_AEVEN_DB_KEY="abcdefghij012345"\n')).toBe('abcdefghij012345')
     expect(databaseReference("VITE_AEVEN_DB_KEY='abc'\r\n")).toBe('abc')
+    expect(databaseReference('EXPO_PUBLIC_AEVEN_DB_KEY=abcdefghij012345\n')).toBe('abcdefghij012345')
   })
 
   it('finds none in an env without the key line', () => {
@@ -40,16 +41,25 @@ describe('withoutDatabase', () => {
     expect(withoutDatabase('A=1\r\nVITE_AEVEN_DB_KEY=x\r\nB=2')).toBe('A=1\r\nB=2')
     expect(withoutDatabase('export VITE_AEVEN_DB_URL=x\n')).toBe('')
   })
+
+  it('drops a phone app\'s own address, and keeps the line that only points at another', () => {
+    const pointing = 'EXPO_PUBLIC_AEVEN_DB_KEY=$VITE_AEVEN_DB_KEY\nEXPO_PUBLIC_AEVEN_DB_URL="${VITE_AEVEN_DB_URL}"\n'
+    expect(withoutDatabase(`${pointing}EXPO_PUBLIC_AEVEN_DB_KEY=abcdefghij012345\n`)).toBe(pointing)
+    expect(withoutDatabase('EXPO_PUBLIC_AEVEN_DB_URL=$VITE_AEVEN_DB_URL/x\n')).toBe('')
+    expect(namesDatabase(pointing)).toBe(false)
+  })
 })
 
 describe('copyFiles', () => {
-  const source = { sql: 'create table t (id int);\n', functions: ['book-slot'], secrets: ['STRIPE_SECRET_KEY'] }
+  const schedule = { function: 'book-slot', cron: '0 9 * * *', timeZone: 'Europe/Amsterdam' }
+  const source = { sql: 'create table t (id int);\n', functions: ['book-slot'], secrets: ['STRIPE_SECRET_KEY'], schedules: [schedule] }
 
-  it('places the structure and the function and secret names in the app folder\'s copy folder', () => {
-    expect([...copyFiles('apps/bakery', source)]).toEqual([
-      [`apps/bakery/${COPY_FOLDER}/${STRUCTURE_FILE}`, 'create table t (id int);\n'],
-      [`apps/bakery/${COPY_FOLDER}/${APP_FILE}`, '{\n  "functions": [\n    "book-slot"\n  ],\n  "secrets": [\n    "STRIPE_SECRET_KEY"\n  ]\n}\n'],
-    ])
+  it('places the structure and the names of functions, secrets and timed runs in the app folder\'s copy folder', () => {
+    const files = copyFiles('apps/bakery', source)
+    expect([...files.keys()]).toEqual([`apps/bakery/${COPY_FOLDER}/${STRUCTURE_FILE}`, `apps/bakery/${COPY_FOLDER}/${APP_FILE}`])
+    expect(files.get(`apps/bakery/${COPY_FOLDER}/${STRUCTURE_FILE}`)).toBe(source.sql)
+    expect(JSON.parse(files.get(`apps/bakery/${COPY_FOLDER}/${APP_FILE}`)!))
+      .toEqual({ functions: ['book-slot'], secrets: ['STRIPE_SECRET_KEY'], schedules: [schedule] })
   })
 
   it('uses the project\'s own copy folder for an app at the project root', () => {

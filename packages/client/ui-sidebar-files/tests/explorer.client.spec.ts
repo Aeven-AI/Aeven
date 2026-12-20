@@ -38,11 +38,13 @@ function control(surfaceId: string, state: Partial<WorkspaceExplorerPane>, plays
   return { pane, calls }
 }
 
-function host(): ExplorerHost & { fronts: string[]; opened: string[]; searched: string[] } {
+function host(): ExplorerHost & { fronts: string[]; opened: string[]; searched: string[]; windows: unknown[] } {
   const fronts: string[] = []
   const opened: string[] = []
   const searched: string[] = []
+  const windows: unknown[] = []
   return {
+    windows,
     fronts,
     opened,
     searched,
@@ -54,6 +56,10 @@ function host(): ExplorerHost & { fronts: string[]; opened: string[]; searched: 
     },
     front: (surfaceId) => { fronts.push(surfaceId) },
     searchNew: (query) => { searched.push(query) },
+    phoneApp: (window) => {
+      windows.push(window)
+      return Promise.resolve(window.path.endsWith('index.html'))
+    },
   }
 }
 
@@ -138,6 +144,16 @@ describe('latestStatus', () => {
 
   it('keeps this window’s status when no window after it shows the session', () => {
     expect(latestStatus(here, { kind: 'no-window' })).toBe(here)
+  })
+})
+
+describe('a phone app\'s window the model asks for', () => {
+  it('is opened on the phone it names, and refused for a page that cannot be shown', async () => {
+    const here = host()
+    const window = { path: 'bite/index.html', sheet: 'install', platform: 'android' } as const
+    expect(await answerExplorer({ operation: 'phone-app', ...window }, [], here)).toEqual({ kind: 'done' })
+    expect(here.windows).toEqual([window])
+    expect(await answerExplorer({ operation: 'phone-app', ...window, path: 'bite.zip' }, [], here)).toEqual({ kind: 'not-previewable' })
   })
 })
 

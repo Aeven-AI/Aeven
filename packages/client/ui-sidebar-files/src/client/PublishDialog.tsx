@@ -19,6 +19,7 @@ const addressCard = (control: Element): Element | null => control.closest(`.${cs
 
 /** What the dialog is doing, or the last thing that went wrong. */
 type Status = 'idle' | 'busy' | 'failed' | 'nameInvalid' | 'nameTaken' | 'needsDesktop' | 'tooLarge' | 'fileTooLarge' | 'tooManyFiles'
+  | 'holdsCredential'
 
 /**
  * The publish dialog of one workspace page.
@@ -135,7 +136,9 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
         setDesktop(answer.needsDesktop)
         setStatus('needsDesktop')
       } else if (answer !== undefined && 'limit' in answer) {
-        setStatus(answer.limit === 'file' ? 'fileTooLarge' : answer.limit === 'files' ? 'tooManyFiles' : 'tooLarge')
+        setStatus(answer.limit === 'file'
+          ? 'fileTooLarge'
+          : answer.limit === 'files' ? 'tooManyFiles' : answer.limit === 'credential' ? 'holdsCredential' : 'tooLarge')
       } else {
         setStatus('failed')
       }
@@ -175,7 +178,9 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
               ? t('publish.tooManyFiles')
               : status === 'tooLarge'
                 ? t('publish.tooLarge')
-                : null
+                : status === 'holdsCredential'
+                  ? t('publish.holdsCredential')
+                  : null
   /** Close the error dialog; a refused name stays in the field to be corrected. */
   const dismiss = (): void => { setStatus('idle') }
   // Escape reaches both dialogs' listeners in one keydown; while the error dialog shows, only it closes.

@@ -733,6 +733,10 @@ export interface Config {
    * or new event fires on time once a read has seen it.
    */
   readonly calendarPollSeconds: number
+  /** Seconds between two checks of a linked WhatsApp number a bot waits on; each reads this Host's own copy of its messages. */
+  readonly whatsappPollSeconds: number
+  /** Most times one person's WhatsApp messages wake one bot in an hour, so two automatic answers never go on forever. */
+  readonly whatsappWakesPerHour: number
   /**
    * What this Host is and which device capabilities its runs can use. A `cloud` Host runs the definitions that
    * need nothing from a computer; a `device` Host runs the ones whose requirements it provides.

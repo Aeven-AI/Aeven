@@ -1,6 +1,6 @@
 ---
 name: web-apps
-description: Make a web app with React and Vite, or a phone app for iPhone and Android with Expo — pages, forms, charts, dashboards, tools, games — with sign-in, a database and AI that reads photos, and show it running beside the conversation. Use when someone asks for an app, a mobile app or an interactive site, or to change one made here, such as adding sign-in or reading a photo; not for a single static page.
+description: Make a web app with React and Vite, or a phone app for iPhone and Android with Expo — pages, forms, charts, dashboards, tools, games — with sign-in, a database, payments, WhatsApp reminders from the person's own number and AI that reads and makes pictures, and show it running beside the conversation. Use when someone asks for an app, a mobile app or an interactive site, or to change one made here, such as adding sign-in or reading a photo; not for a single static page.
 ---
 
 # Web apps
@@ -40,7 +40,7 @@ For a TanStack Start app, create it with `node "$SKILL/scripts/new-app.mjs" tans
 
 Assume the person cannot code. Do every technical step yourself: never ask them to run a command, edit a file, open a terminal, or read code or SQL. Describe what you built in their words ("your booking calendar now updates by itself", "only you can see the bookings overview"), not in terms like tables, policies, functions or deploys. Try what you built yourself before you say it works: build it, call its functions, read their logs, and fix what fails.
 
-An app that reads photos, answers questions or writes text uses Æven's own AI, which needs no account or key: see “AI in the app” in `$SKILL/database/backend.md`. For a service with a key of its own, such as Stripe for payments, follow “Server functions” there. A secret never goes into the app's files, its `.env`, or a page.
+For AI that reads or makes pictures or text, Stripe payments, WhatsApp reminders, booking in the client's own words, work at set times, a bot that uses the app's data, or a service with a key, read `$SKILL/database/backend.md` first: it guides you to each. A secret never goes into the app's files, its `.env`, or a page.
 
 Give the owner the screens they need to run the app, not just the screens for visitors: for a salon, a bookings overview with today's appointments; for a shop, its orders. Protect them with a policy on the owner's id, which `app_database` answers with `enable` and `status`.
 
@@ -54,4 +54,4 @@ Visitors see the version last published. Check every change in the preview: a bu
 
 ## Cloud database, sign-in, files and server functions
 
-When the app needs AI, data that outlasts one browser, is shared or belongs to signed-in users, or code that runs on a server, such as payments or webhooks, give it Æven's cloud backend: its own PostgreSQL database, sign-in with Google, X, Apple or a mailed link, AI that reads pictures, file storage, live updates, server functions with secrets, and mail. It works the same in the preview, on the published site, and on `localhost`. Read `$SKILL/database/backend.md` before you use the `app_database` tool, and follow it. When the app's folder holds `.aeven/copy/` (a copy someone sent the person, with no backend yet) or `.aeven/transfer/` (transferred to the person with its backend), read that file first and set the copy up or take its site over.
+When the app needs AI, data that outlasts one browser, is shared or belongs to signed-in users, or code that runs on a server, such as payments or webhooks, give it Æven's cloud backend: its own PostgreSQL database, sign-in with Google, X, Apple or a mailed link, AI, file storage, live updates, server functions with secrets and set times, and mail. It works the same in the preview, on the published site, and on `localhost`. Read `$SKILL/database/backend.md` before you use the `app_database` tool, and follow it, “Who may see what” above all. When the app's folder holds `.aeven/copy/` (a copy someone sent the person, with no backend yet) or `.aeven/transfer/` (transferred to the person with its backend), read that file first and set the copy up or take its site over.

@@ -34,6 +34,7 @@ export interface FakeAppCopy {
   sql: string
   functions: string[]
   secrets: string[]
+  schedules: { function: string; cron: string; timeZone: string }[]
 }
 
 /** One app site a transfer can move, and whose it is. */
@@ -159,7 +160,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     if (req.method === 'GET' && (match = /^\/app-databases\/copies\/([^/]+)$/.exec(path)) !== null) {
       const copy = appCopies.get(decodeURIComponent(match[1]!))
       if (copy?.userId !== userId) return send(res, 404, { error: 'not-found' })
-      return send(res, 200, { sql: copy.sql, functions: copy.functions, secrets: copy.secrets })
+      return send(res, 200, { sql: copy.sql, functions: copy.functions, secrets: copy.secrets, schedules: copy.schedules })
     }
     if (req.method === 'GET' && (match = /^\/app-databases\/sites\/([^/]+)$/.exec(path)) !== null) {
       const site = appSites.get(decodeURIComponent(match[1]!))
