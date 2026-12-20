@@ -57,6 +57,7 @@ export interface TurnFilesOptions {
 export class TurnFiles {
   private readonly documents = new Map<string, SyncDocument>()
   private readonly running = new Map<SessionId, RunningTurn>()
+  private self: FileSyncPeerId | undefined
   /**
    * Each conversation's entry a wait ran out on, and whether the device that left it was connected then. It is waited
    * for again only once that device connects after a wait without it.
@@ -78,6 +79,7 @@ export class TurnFiles {
   async attach(scope: string, document: SyncDocument): Promise<void> {
     this.documents.set(scope, document)
     const self = await this.ctx.fileSync.peerId()
+    this.self = self
     for (const [id, left] of this.entries(document)) {
       const session = id as SessionId
       if (left.running !== true || left.peer !== self || this.running.has(session)) continue
@@ -100,11 +102,12 @@ export class TurnFiles {
    * waits for what the turn leaves.
    * @param session - the conversation.
    * @param directory - the absolute directory it works in, read whole when the turn ends.
+   * @param at - when the change began, in milliseconds since the epoch; defaults to now.
    */
-  began(session: SessionId, directory: string): void {
+  began(session: SessionId, directory: string, at = Date.now()): void {
     const place = this.ctx.fileSync.folderAt(directory)
     if (place === undefined) return
-    const turn = this.start(session, place.owner, place.id)
+    const turn = this.start(session, place.owner, place.id, at)
     turn?.paths.add(place.relative)
   }
 
@@ -182,20 +185,28 @@ export class TurnFiles {
     }
   }
 
-  private start(session: SessionId, scope: string, folder: FileSyncFolderId): RunningTurn | undefined {
+  private start(session: SessionId, scope: string, folder: FileSyncFolderId, at = Date.now()): RunningTurn | undefined {
     const current = this.running.get(session)
     if (current !== undefined) return current
     const document = this.documents.get(scope)
     if (document === undefined) return undefined
     const earlier = this.map(document).get(session)?.mark?.files
-    const turn: RunningTurn = { scope, folder, at: Date.now(), paths: new Set(), ...earlier === undefined ? {} : { earlier } }
+    const turn: RunningTurn = { scope, folder, at, paths: new Set(), ...earlier === undefined ? {} : { earlier } }
     this.running.set(session, turn)
-    void this.ctx.fileSync.peerId().then((peer) => {
+    const record = (peer: FileSyncPeerId): void => {
       if (this.running.get(session) !== turn || this.documents.get(scope) !== document) return
       const map = this.map(document)
       const mark = map.get(session)?.mark
       map.set(session, { folder, peer, at: turn.at, running: true, ...mark === undefined ? {} : { mark } })
-    })
+    }
+    if (this.self !== undefined) {
+      record(this.self)
+    } else {
+      void this.ctx.fileSync.peerId().then((peer) => {
+        this.self = peer
+        record(peer)
+      })
+    }
     return turn
   }
 

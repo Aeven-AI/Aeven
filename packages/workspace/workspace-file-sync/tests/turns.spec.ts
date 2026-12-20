@@ -98,6 +98,17 @@ describe('the files a conversation\'s last turn left', () => {
     expect(ended).toBe(true)
   })
 
+  it('covers a file written before the change was stated', async () => {
+    const [mac, laptop] = await pair()
+    const at = Date.now()
+    mac.write('chats/app.html')
+    await new Promise(resolve => setTimeout(resolve, 5))
+    mac.turns.began(chat, '/aeven/chats', at)
+    expect(entry(laptop)?.running).toBe(true)
+    await mac.turns.ended(chat)
+    expect(await laptop.turns.missing(chat, never)).toBe('mac')
+  })
+
   it('names the device whose files did not come, and waits for them only once', async () => {
     const [mac, laptop] = await pair()
     mac.turns.began(chat, '/aeven/chats')
