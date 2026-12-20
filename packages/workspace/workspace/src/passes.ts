@@ -40,7 +40,10 @@ export class AccountPasses {
     return pass
   }
 
-  /** @returns once every pass requested so far ended. */
+  /**
+   * Wait for the passes requested so far, whether they succeed or fail.
+   * @returns once every one of them ended.
+   */
   async settled(): Promise<void> {
     await Promise.allSettled(this.latest.values())
   }
