@@ -11,7 +11,7 @@ import { randomUUID } from 'node:crypto'
 import type { Map as YMap, YMapEvent, Transaction } from 'yjs'
 import type { SessionId } from '@aeven/session'
 import type { SharedDeviceJobs } from '@aeven/session-handoff'
-import type { SyncDocument } from '@aeven/sync'
+import { accountNow, type SyncDocument } from '@aeven/sync'
 
 /** The document the account's devices share their background jobs in. */
 export const JOBS = 'sessions/jobs'
@@ -131,7 +131,7 @@ export class SharedJobs {
       this.lapses.delete(device)
       if (this.closed) return
       for (const entry of this.entries().values()) if (entry.device === device) this.host.changed(entry.session as SessionId)
-    }, Math.max(0, at + this.host.ttlMs - Date.now()) + 1))
+    }, Math.max(0, at + this.host.ttlMs - accountNow()) + 1))
   }
 
   /**
@@ -149,7 +149,7 @@ export class SharedJobs {
     }
     this.handle.doc.transact(() => {
       this.entries().set(key, { device: me, session: sessionId, jobs })
-      this.seen().set(me, Date.now())
+      this.seen().set(me, accountNow())
     })
   }
 
@@ -160,7 +160,7 @@ export class SharedJobs {
    */
   of(sessionId: SessionId): readonly SharedDeviceJobs[] {
     const me = this.host.device()
-    const now = Date.now()
+    const now = accountNow()
     const shared: SharedDeviceJobs[] = []
     for (const entry of this.entries().values()) {
       if (entry.session !== sessionId || entry.device === me) continue
@@ -181,14 +181,14 @@ export class SharedJobs {
    */
   request(sessionId: SessionId, device: string, request: unknown): void {
     if (this.closed) return
-    this.requests().set(randomUUID(), { device, session: sessionId, request, at: Date.now() })
+    this.requests().set(randomUUID(), { device, session: sessionId, request, at: accountNow() })
   }
 
   /** Confirm this device's shares, and drop requests no device read within the lease. */
   renew(): void {
     const me = this.host.device()
     if (me === undefined || this.closed) return
-    const now = Date.now()
+    const now = accountNow()
     this.handle.doc.transact(() => {
       if ([...this.entries().values()].some(entry => entry.device === me)) this.seen().set(me, now)
       for (const [key, entry] of [...this.requests().entries()]) {

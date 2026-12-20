@@ -33,7 +33,7 @@ import { brotliCompress, brotliDecompress, constants } from 'node:zlib'
 import type { Map as YMap, YMapEvent, Transaction } from 'yjs'
 import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@aeven/session'
 import type { SessionEraseOrigin, SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
-import { caughtUp, deviceGone, devicePresent, LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
+import { accountNow, caughtUp, deviceGone, devicePresent, LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentError, AttachmentId, type AttachmentStore } from '@aeven/attachment'
 import type { DesktopModelGroup, HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedDeviceJobs, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
 import { JOBS, SharedJobs } from './jobs.ts'
@@ -1112,6 +1112,11 @@ export class SessionMirror {
   private readonly arrivals = new Map<string, number>()
   /** Failures already reported to this process's clients; a client connecting later reads them all. */
   private readonly reported = new Set<string>()
+  /**
+   * Per session, when the account's other devices last heard that this one applies an input of it that they may have
+   * too, by this computer's clock, and whether the input is done. Dropped once they heard that it is.
+   */
+  private readonly handed = new Map<SessionId, { readonly at: number; readonly done: boolean }>()
   /** Inbox entries being delivered now. */
   private readonly delivering = new Set<string>()
   /** Sessions this device was running when it last stopped without releasing their leases. */
@@ -1753,8 +1758,8 @@ export class SessionMirror {
     // failed never names it: the read asks the account's devices for it and waits for one to publish it.
     if (!this.published().has(id)) {
       const asked = this.requested().get(id)
-      const due = asked === undefined || Date.now() - asked >= this.tuning.attachmentWaitMs
-      if (due) this.requested().set(id, Date.now())
+      const due = asked === undefined || accountNow() - asked >= this.tuning.attachmentWaitMs
+      if (due) this.requested().set(id, accountNow())
       if (!await this.publication(id, signal)) return false
     }
     if (signal?.aborted === true) return false
@@ -1799,7 +1804,7 @@ export class SessionMirror {
     const store = this.attachments
     if (store === undefined) return
     const held: string[] = []
-    const now = Date.now()
+    const now = accountNow()
     for (const [id, asked] of [...this.requested().entries()]) {
       // A request no device answered within its lifetime, such as for an attachment erased everywhere, is dropped.
       if (this.published().has(id) || now - asked >= this.tuning.attachmentRequestTtlMs) {
@@ -2019,7 +2024,7 @@ export class SessionMirror {
    */
   private recordErasure(id: string, replacedBy?: string): void {
     this.started().index.doc.transact(() => {
-      if (replacedBy === undefined) this.tombstones().set(id, Date.now())
+      if (replacedBy === undefined) this.tombstones().set(id, accountNow())
       else this.moves().set(id, replacedBy)
       this.entries().delete(id)
     })
@@ -2348,7 +2353,7 @@ export class SessionMirror {
     for (const id of this.running) this.claims.get(id)?.holder?.start()
     const states = this.liveStates()
     for (const [id, state] of asleep) {
-      if (this.running.has(id as SessionId) && !states.has(id)) states.set(id, { ...state, at: Date.now() })
+      if (this.running.has(id as SessionId) && !states.has(id)) states.set(id, { ...state, at: accountNow() })
     }
   }
 
@@ -2366,7 +2371,7 @@ export class SessionMirror {
     if (this.devices()?.get(state.device)?.offline === true) return undefined
     // A device that stopped confirming its turn, such as one that fell asleep, no longer runs it.
     const ttl = this.tuning.runnerLease?.ttlMs ?? 0
-    if (state.at !== undefined && state.at + ttl < Date.now()) return undefined
+    if (state.at !== undefined && state.at + ttl < accountNow()) return undefined
     const name = docs.names.doc.getMap<{ name: string }>('names').get(state.device)?.name ?? ''
     return { device: state.device, name }
   }
@@ -2400,7 +2405,7 @@ export class SessionMirror {
     this.lapses.set(sessionId, setTimeout(() => {
       this.lapses.delete(sessionId)
       if (!this.isClosed()) this.liveChange?.(sessionId)
-    }, Math.max(0, state.at + ttl - Date.now()) + 1))
+    }, Math.max(0, state.at + ttl - accountNow()) + 1))
   }
 
   /**
@@ -2701,7 +2706,7 @@ export class SessionMirror {
       if (states.get(sessionId)?.device === me) states.delete(sessionId)
       return
     }
-    states.set(sessionId, { device: me, live, at: Date.now() })
+    states.set(sessionId, { device: me, live, at: accountNow() })
   }
 
   /**
@@ -2805,7 +2810,7 @@ export class SessionMirror {
   holdCredentials(key: string, credentials: Readonly<Record<string, string>>): boolean {
     const held = this.held()
     if (held === undefined) return false
-    held.set(key, { values: { ...credentials }, at: Date.now() })
+    held.set(key, { values: { ...credentials }, at: accountNow() })
     return true
   }
 
@@ -2828,7 +2833,7 @@ export class SessionMirror {
   pruneCredentials(prefix: string, keep: ReadonlySet<string>): void {
     const held = this.held()
     if (held === undefined) return
-    const now = Date.now()
+    const now = accountNow()
     for (const [key, entry] of [...held.entries()]) {
       if (key.startsWith(prefix) && !keep.has(key) && entry.at + this.tuning.inputExpiryMs < now) held.delete(key)
     }
@@ -2942,7 +2947,7 @@ export class SessionMirror {
     { to, member, moved = false }: { to?: string | undefined; member?: string | undefined; moved?: boolean } = {},
   ): void {
     // Entries apply in the order of their keys, so two queued in one millisecond still keep this device's order.
-    this.queuedAt = Math.max(Date.now(), this.queuedAt + 1)
+    this.queuedAt = Math.max(accountNow(), this.queuedAt + 1)
     const key = `${String(this.queuedAt).padStart(16, '0')}:${randomUUID()}`
     const project = this.scope.project
     const { credentials, ...rest } = input
@@ -3022,7 +3027,7 @@ export class SessionMirror {
     const entry = this.pending().get(key)
     if (entry === undefined || entry.ran !== undefined) return false
     const { taken } = entry
-    return taken === undefined || taken.device === me || this.away(taken.device) || Date.now() - taken.at >= this.tuning.inputExpiryMs
+    return taken === undefined || taken.device === me || this.away(taken.device) || accountNow() - taken.at >= this.tuning.inputExpiryMs
   }
 
   /** Apply waiting inputs this device can take, outside the change that announced them. */
@@ -3124,7 +3129,7 @@ export class SessionMirror {
     sessionId: SessionId, key: string, entry: InboxEntry, me: string, deliver: NonNullable<SessionMirror['deliver']>,
   ): Promise<void> {
     const inputs = this.pending()
-    const now = Date.now()
+    const now = accountNow()
     if (this.isClosed() || !inputs.has(key) || (this.declined.get(key)?.until ?? 0) > Date.now()) return
     const { taken } = entry
     if (taken !== undefined && taken.device !== me && !this.away(taken.device) && now - taken.at < this.tuning.inputExpiryMs) return
@@ -3247,7 +3252,12 @@ export class SessionMirror {
     const run = { ran: false }
     const { taken: _previous, ...untaken } = entry
     // An input that stays queued while it is applied says so, or another device would apply it as well.
-    const take = (): void => { if (inputs.has(key)) inputs.set(key, { ...untaken, taken: { device: me, at: Date.now() } }) }
+    const shared = repeatable && ONCE_INPUTS.has(entry.input.operation) && !this.unsentInputs().includes(key)
+    const take = (): void => {
+      if (!inputs.has(key)) return
+      inputs.set(key, { ...untaken, taken: { device: me, at: accountNow() } })
+      if (shared && this.sync.status(this.owner).state === 'online') this.handed.set(sessionId, { at: Date.now(), done: false })
+    }
     let confirm: NodeJS.Timeout | undefined
     if (repeatable || command) {
       take()
@@ -3272,7 +3282,13 @@ export class SessionMirror {
       await deliver(sessionId, { ...input, author, ...held, ...command ? { started } : {} }, member)
       if (repeatable || command) inputs.delete(key)
       this.declined.delete(key)
+      const told = this.handed.get(sessionId)
+      if (told !== undefined) {
+        this.handed.set(sessionId, { ...told, done: true })
+        void this.settleHanded(sessionId)
+      }
     } catch (error) {
+      this.handed.delete(sessionId)
       // An edit applied later would rewind past what happens meanwhile, so its device is told instead.
       if (entry.input.operation === 'edit') {
         clearInterval(confirm)
@@ -3301,6 +3317,48 @@ export class SessionMirror {
     } finally {
       clearInterval(confirm)
       this.delivering.delete(key)
+    }
+  }
+
+  /** Forget that an input of a session was handed here once the account's other devices can hear that it is done. */
+  private async settleHanded(sessionId: SessionId): Promise<void> {
+    const told = this.handed.get(sessionId)
+    try {
+      await this.sync.synchronize(this.owner)
+      // Another input of the session may have been handed here meanwhile.
+      if (this.handed.get(sessionId) === told) this.handed.delete(sessionId)
+    } catch {
+      // Without the relay they go on waiting for this device's mark; `mayContinue` reads the time of the last one.
+    }
+  }
+
+  /**
+   * Wait before a step of a turn that answers an input the account's other devices have too, while this device cannot
+   * tell them that it still works on it and they no longer wait for it: the turn continues once the relay answers, and
+   * then only if no other device took the input meanwhile. Devices linked on a local network hear each other, so a turn
+   * one of them can follow is not held up.
+   * @param sessionId - the session whose turn starts a step.
+   * @param signal - cancels the turn.
+   * @returns when the step may ask for the session.
+   */
+  async mayContinue(sessionId: SessionId, signal: AbortSignal): Promise<void> {
+    for (;;) {
+      const told = this.handed.get(sessionId)
+      if (told === undefined || signal.aborted || this.isClosed() || this.releases.has(sessionId)) return
+      if (this.sync.status(this.owner).state === 'online') {
+        if (told.done) void this.settleHanded(sessionId)
+        return
+      }
+      if (Date.now() - told.at < this.tuning.inputExpiryMs || await this.sync.linked(this.owner) > 0) return
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', done)
+          resolve()
+        }
+        const timer = setTimeout(done, this.tuning.inputGraceMs)
+        signal.addEventListener('abort', done, { once: true })
+      })
     }
   }
 
@@ -3449,7 +3507,7 @@ export class SessionMirror {
         const states = this.liveStates()
         for (const id of this.running) {
           const state = states.get(id)
-          if (state !== undefined && state.device === this.device()) states.set(id, { ...state, at: Date.now() })
+          if (state !== undefined && state.device === this.device()) states.set(id, { ...state, at: accountNow() })
         }
         // Background jobs outlive their turns, so their shares are confirmed whether or not a turn runs.
         this.sharedJobs?.renew()
@@ -3892,7 +3950,7 @@ export class SessionMirror {
       const expected = this.workspaceOf(entry)
       if (homes !== undefined && !local.has(id)
         && (expected === undefined ? this.scope.project !== undefined : !homes.has(id as SessionId))) return
-      if (this.tuning.backfillDays > 0 && entry.header.createdAt < Date.now() - this.tuning.backfillDays * DAY_MS
+      if (this.tuning.backfillDays > 0 && entry.header.createdAt < accountNow() - this.tuning.backfillDays * DAY_MS
         && !local.has(id)) return
       try {
         await this.releases.get(id)
@@ -4311,7 +4369,8 @@ export class SessionMirror {
     const local = this.localNext.has(id) || this.created.has(id)
     // A project chat waits for this device's linked workspace as an account's waits for the workspace its entry names.
     if (!local && filed === false && (this.scope.project !== undefined || entry.workspace !== undefined)) return undefined
-    if (!local && this.tuning.backfillDays > 0 && entry.header.createdAt < Date.now() - this.tuning.backfillDays * DAY_MS) return undefined
+    const oldest = accountNow() - this.tuning.backfillDays * DAY_MS
+    if (!local && this.tuning.backfillDays > 0 && entry.header.createdAt < oldest) return undefined
     return entry.next > next && !this.unreachable(id, entry)
   }
 

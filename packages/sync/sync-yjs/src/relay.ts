@@ -94,6 +94,11 @@ export interface RelayHandlers {
   frame(seq: number, frame: Uint8Array): void
   /** The account's shared projects changed and its devices should read them now; absent on a project's own connection. */
   projects?(): void
+  /**
+   * What the relay's clock read when it accepted the connection; not called for a relay that states no time.
+   * @param serverTime - milliseconds since the Unix epoch, in whole seconds.
+   */
+  time?(serverTime: number): void
   /** The connection closed, for any reason. */
   closed(): void
 }
@@ -198,6 +203,10 @@ export class RelayConnection {
         fail(response.statusCode === UNAUTHORIZED
           ? new RelayError('refused', 'relay refused the credential')
           : new RelayError('unavailable', `relay did not open the connection (HTTP ${String(response.statusCode)})`))
+      })
+      socket.once('upgrade', (response) => {
+        const serverTime = Date.parse(response.headers.date ?? '')
+        if (!Number.isNaN(serverTime)) handlers.time?.(serverTime)
       })
       socket.once('open', () => {
         socket.removeAllListeners()

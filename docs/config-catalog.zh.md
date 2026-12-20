@@ -6233,6 +6233,11 @@ export interface Config {
    * The Aeven relay pings an idle connection at least every 120 s, so a healthy connection is never this silent.
    */
   silenceTimeoutMs: number
+  /**
+   * Difference between this computer's clock and the relay's up to which the computer's clock counts as right; beyond it
+   * the relay's decides which of two devices' changes is the later one. The relay states whole seconds.
+   */
+  clockToleranceMs: number
   /** How often each account's relay traffic is checked against {@link trafficReportBytes}, in milliseconds; `0` never checks. */
   trafficReportMs: number
   /** Bytes the relay may send one account's connection within {@link trafficReportMs} before a warning itemizes them. */

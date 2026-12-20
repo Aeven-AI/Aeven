@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openDb, runMigrations } from '@deepseek-ai/memos-local-plugin/core/storage/index.js'
+import { stateServerTime } from '@aeven/sync'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
 import { MemorySyncMirror } from '../src/sync.ts'
 
@@ -177,6 +178,123 @@ describe('memory sync', () => {
     await vi.waitFor(() => { expect(summaryOf(b, 'tr_ab11111111')).toBe('edited later, on A') })
     await drainB()
     expect(summaryOf(a, 'tr_ab11111111')).toBe('edited later, on A')
+  })
+
+  describe('edited on two devices while both were apart', () => {
+    const ID = 'tr_ab11111111'
+    const tick = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 5) })
+
+    /** Two devices that hold one memory and publish into their own copies of its document, with the given Yjs writer ids. */
+    async function apart(writerA: number, writerB: number) {
+      const network = new MemorySyncNetwork()
+      const [deviceA, deviceB] = [network.device(), network.device()]
+      const [homeA, homeB] = [memos(), memos()]
+      insertTrace(homeA.db, ID, 'original')
+      const mirrors = [mirror(deviceB, homeB.file), mirror(deviceA, homeA.file)]
+      for (const { mirror: started } of mirrors) started.start()
+      await vi.waitFor(() => { expect(summaryOf(homeB.db, ID)).toBe('original') })
+      for (const [device, writer] of [[deviceA, writerA], [deviceB, writerB]] as const) {
+        (await device.asSync().openDocument(OWNER, 'memory/traces/ab')).doc.clientID = writer
+        device.setState('offline')
+      }
+      const published = async (): Promise<void> => {
+        await vi.waitFor(() => {
+          for (const { db } of [homeA, homeB]) expect(db.prepare('SELECT COUNT(*) AS n FROM sync_changes').get()).toEqual({ n: 0 })
+        })
+      }
+      const meet = (): void => { for (const device of [deviceA, deviceB]) device.setState('online') }
+      return { a: homeA.db, b: homeB.db, published, meet, mirrors }
+    }
+
+    it.each([[11, 22], [22, 11]])('keeps the later edit on both, whichever one the document kept (%i, %i)', async (writerA, writerB) => {
+      const { a, b, published, meet, mirrors } = await apart(writerA, writerB)
+      a.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('edited first', ID)
+      await tick()
+      b.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('edited later', ID)
+      await published()
+      meet()
+      await vi.waitFor(() => { expect([summaryOf(a, ID), summaryOf(b, ID)]).toEqual(['edited later', 'edited later']) })
+      await published()
+      expect([summaryOf(a, ID), summaryOf(b, ID)]).toEqual(['edited later', 'edited later'])
+      for (const { warn } of mirrors) expect(warn).not.toHaveBeenCalled()
+      // An edit made after both met replaces the kept one everywhere.
+      a.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('edited together', ID)
+      await vi.waitFor(() => { expect(summaryOf(b, ID)).toBe('edited together') })
+    })
+
+    it.each([[11, 22], [22, 11]])('keeps a correction next to a later score of the same memory (%i, %i)', async (writerA, writerB) => {
+      const { a, b, published, meet } = await apart(writerA, writerB)
+      a.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('corrected', ID)
+      await tick()
+      b.prepare('UPDATE traces SET value = 0.75 WHERE id = ?').run(ID)
+      await published()
+      meet()
+      const held = (db: Database.Database): unknown => db.prepare('SELECT summary, value FROM traces WHERE id = ?').get(ID)
+      const both = { summary: 'corrected', value: 0.75 }
+      await vi.waitFor(() => { expect([held(a), held(b)]).toEqual([both, both]) })
+    })
+
+    it('counts the edit of a device whose clock runs ahead at the account\'s time', async () => {
+      const { a, b, published, meet } = await apart(22, 11)
+      // The server says this computer is a day ahead while B records its edit and publishes it.
+      stateServerTime(Date.now() - 86_400_000, 1_000)
+      try {
+        b.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('by the corrected clock', ID)
+        await published()
+      } finally {
+        stateServerTime(Date.now(), 1_000)
+      }
+      await tick()
+      a.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('really later', ID)
+      await published()
+      meet()
+      await vi.waitFor(() => { expect([summaryOf(a, ID), summaryOf(b, ID)]).toEqual(['really later', 'really later']) })
+    })
+
+    it('takes an entry of a build that records no times as before', async () => {
+      const { a, b, meet, published } = await apart(22, 11)
+      a.prepare('UPDATE traces SET summary = ? WHERE id = ?').run('edited here', ID)
+      await published()
+      meet()
+      await vi.waitFor(() => { expect(summaryOf(b, ID)).toBe('edited here') })
+      const network = new MemorySyncNetwork()
+      const older = network.device()
+      const { doc } = await older.asSync().openDocument(OWNER, 'memory/traces/ab')
+      const row = b.prepare('SELECT * FROM traces WHERE id = ?').get(ID) as Record<string, unknown>
+      doc.getMap('rows').set(JSON.stringify([ID]), { ...row, summary: 'edited by an older build' })
+      const file = b.name
+      const reader = network.device()
+      const { mirror: reading } = mirror(reader, file)
+      reading.start()
+      reading.documentChanged('id:memory/traces/ab')
+      await vi.waitFor(() => { expect(summaryOf(b, ID)).toBe('edited by an older build') })
+    })
+  })
+
+  it('records the columns a database of an earlier build did not, and keeps what that build recorded', async () => {
+    const home = memos()
+    home.db.exec(`
+      CREATE TABLE sync_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL) STRICT;
+      CREATE TABLE sync_applying (marker INTEGER) STRICT;
+      CREATE TABLE sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+      INSERT INTO sync_state VALUES ('seeded', '1');
+      CREATE TRIGGER sync_traces_au AFTER UPDATE ON traces WHEN NOT EXISTS (SELECT 1 FROM sync_applying)
+        BEGIN INSERT INTO sync_changes (tbl, pk, op) VALUES ('traces', json_array(NEW.id), 'upsert'); END;
+    `)
+    insertTrace(home.db, 'tr_ac11111111', 'recorded')
+    home.db.prepare("UPDATE traces SET summary = 'corrected' WHERE id = 'tr_ac11111111'").run()
+    const network = new MemorySyncNetwork()
+    const device = network.device()
+    const other = memos()
+    mirror(network.device(), other.file).mirror.start()
+    const { mirror: started, warn } = mirror(device, home.file)
+    started.start()
+    await vi.waitFor(() => { expect(summaryOf(other.db, 'tr_ac11111111')).toBe('corrected') })
+    home.db.prepare("UPDATE traces SET summary = 'corrected again' WHERE id = 'tr_ac11111111'").run()
+    await vi.waitFor(() => { expect(summaryOf(other.db, 'tr_ac11111111')).toBe('corrected again') })
+    const entry = (await device.asSync().openDocument(OWNER, 'memory/traces/ac')).doc.getMap<{ $at: Record<string, number> }>('rows').get('["tr_ac11111111"]')
+    expect(Object.keys(entry?.$at ?? {})).toEqual(['summary'])
+    expect(warn).not.toHaveBeenCalled()
   })
 
   it('does not bring a memory back that was deleted here while its deletion waited', async () => {

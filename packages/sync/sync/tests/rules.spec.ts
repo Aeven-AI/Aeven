@@ -1,7 +1,7 @@
 /** The shared answers to which change wins and which device is there. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyUpdate, Doc, encodeStateAsUpdate, type YMapEvent } from 'yjs'
-import { deviceGone, devicePresent, fieldTime, keepLaterFields, writeField } from '../src/index.ts'
+import { accountNow, deviceGone, devicePresent, fieldTime, keepLaterFields, laterThan, stateServerTime, writeField } from '../src/index.ts'
 
 const timeKey = (field: string): string => `${field}At`
 beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 }) })
@@ -47,6 +47,27 @@ describe('fields with their time', () => {
     writeField(fields, 'voice', 'warm', timeKey, 5_000_000)
     writeField(fields, 'voice', 'calm', timeKey)
     expect(fieldTime(fields, 'voiceAt')).toBe(5_000_001)
+  })
+})
+
+describe('the account\'s time', () => {
+  afterEach(() => { stateServerTime(Date.now(), 0) })
+
+  it('is the server\'s on a computer whose clock is off, and this computer\'s within the tolerance', () => {
+    const times = [600_000, -600_000, 4_000, 0].map((ahead) => {
+      stateServerTime(Date.now() - ahead, 5_000)
+      return accountNow()
+    })
+    expect(times).toEqual([400_000, 1_600_000, 1_000_000, 1_000_000])
+  })
+
+  it('stamps a change and tells who is connected', () => {
+    stateServerTime(400_000, 5_000)
+    expect(laterThan(undefined)).toBe(400_000)
+    expect([devicePresent({ seenAt: 399_900 }, 1_000), deviceGone({ seenAt: 399_900 }, 1_000)]).toEqual([true, false])
+    const fields = new Doc().getMap<unknown>('fields')
+    writeField(fields, 'voice', 'warm', timeKey)
+    expect(fieldTime(fields, 'voiceAt')).toBe(400_000)
   })
 })
 

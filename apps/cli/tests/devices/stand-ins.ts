@@ -115,6 +115,7 @@ export class StandIns {
       })
     }
     this.relay = await FakeRelay.start()
+    this.relay.clock = () => Date.now()
     for (const { access, refresh, userId } of this.people.values()) {
       this.relay.bearers.set(access, userId)
       this.relay.bearers.set(refresh, userId)

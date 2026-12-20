@@ -102,6 +102,13 @@ export interface SandboxPolicy extends SandboxExecutionPolicy {
    * the session's current turn.
    */
   account?: string
+  /**
+   * The Host's own work on the workspace, which no person asked for and no session runs, such as bringing a shared
+   * project's repository up to date. A backend that confines each account apart runs it in a shared project's folder as
+   * the project itself: within the project's folder, under the project's own limits, without any member's credentials,
+   * and at no member's cost. In an account's folder it runs as any command without a session does.
+   */
+  upkeep?: boolean
 }
 
 /**

@@ -84,6 +84,8 @@ export class FakeRelay {
   legacySync = false
   /** Request types the relay leaves unanswered. */
   readonly unanswered = new Set<string>()
+  /** What the relay's clock reads, stated in the `Date` header of every accepted handshake; absent, it states none. */
+  clock: (() => number) | undefined
   /** Delay before accepting a handshake, in milliseconds. */
   handshakeDelayMs = 0
   /** Answer every handshake with this HTTP status, as a proxy does while the relay behind it restarts. */
@@ -131,6 +133,9 @@ export class FakeRelay {
     await new Promise<void>((resolve) => { server.once('listening', () => { resolve() }) })
     const { port } = server.address() as { port: number }
     relay = new FakeRelay(server, `ws://127.0.0.1:${String(port)}/sync`)
+    server.on('headers', (headers) => {
+      if (relay.clock !== undefined) headers.push(`Date: ${new Date(relay.clock()).toUTCString()}`)
+    })
     server.on('connection', (socket, request) => {
       const scope = request.headers['x-aeven-sync-scope']
       relay.connect(socket, relay.ownerOf(request.headers.authorization)!, typeof scope === 'string' ? scope : undefined)

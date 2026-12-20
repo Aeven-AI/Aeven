@@ -126,6 +126,18 @@ const LEGACY_SKIPPED: ReadonlySet<string> = new Set(['node_modules', '.git', '.v
  */
 const LEGACY_CHATS_PATH = /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)[\\/]\.aeven[\\/]chats[\\/](.+)$/u
 
+/**
+ * Where a file of the Aeven folder's former `workspaces/<workspace id>/` is now, on the device that wrote it as on every other.
+ * @param here - this device's Aeven folder.
+ * @param segments - the file's path inside the folder.
+ * @returns its place in `chats/`, or undefined for a file elsewhere, one still where it was, or one in neither place.
+ */
+function movedFromWorkspaces(here: string, segments: readonly string[]): string | undefined {
+  if (segments[0] !== 'workspaces' || segments.length <= 2 || existsSync(join(here, ...segments))) return undefined
+  const moved = join(here, 'chats', ...segments.slice(2))
+  return existsSync(moved) ? moved : undefined
+}
+
 /** The file in the former chats folder marking that its contents were copied, so the copy runs once per device. */
 const LEGACY_COPIED = '.copied-to-aeven-folder'
 
@@ -515,7 +527,7 @@ export class AevenFolder extends Service {
       return undefined
     }
     const own = relative(here, path)
-    if (own !== '' && !own.startsWith('..') && !isAbsolute(own)) return path
+    if (own !== '' && !own.startsWith('..') && !isAbsolute(own)) return movedFromWorkspaces(here, own.split(sep)) ?? path
     const legacyMatch = LEGACY_CHATS_PATH.exec(path)?.[1]
     if (legacyMatch !== undefined) {
       const segments = legacyMatch.split(/[/\\]/)
@@ -537,12 +549,7 @@ export class AevenFolder extends Service {
       if (rest === undefined || rest === '') continue
       const segments = rest.split(/[/\\]/)
       if (segments.includes('..')) return undefined
-      const local = join(here, ...segments)
-      if (segments[0] === 'workspaces' && segments.length > 2 && !existsSync(local)) {
-        const moved = join(here, 'chats', ...segments.slice(2))
-        if (existsSync(moved)) return moved
-      }
-      return local
+      return movedFromWorkspaces(here, segments) ?? join(here, ...segments)
     }
     return undefined
   }

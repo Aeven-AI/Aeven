@@ -7,17 +7,20 @@
  * `ON DELETE CASCADE` cannot remove its children; writes made while applying them set a marker row the
  * triggers skip. A deleted row becomes a tombstone that wins over any concurrent edit.
  *
- * A change recorded here can wait to be published while another device's changes of the same document arrive. A
- * waiting change keeps its row against an entry this device already had, and yields to one another device wrote since.
- * Rows carry no time of their last edit to compare: MemOS stamps `updated_at` for a new vector and not for an edit a
- * person makes.
+ * The triggers record which columns an update changed and when, and an entry carries those times as `$at`. Devices that
+ * edited one row while apart keep the later edit of each column, whichever of their entries the document kept: a device
+ * whose own edit is later than the entry's keeps it and publishes the row again. A correction a person makes on one
+ * device therefore survives a score MemOS writes for the same row on another.
+ *
+ * An entry without `$at` comes from a build that records no times. Against one, a change recorded here and not
+ * published yet keeps its row when this device already had the entry, and yields to one another device wrote since.
  *
  * Rows carry their vectors with the embedding model that produced them; a device on another model keeps its
  * own vectors and leaves the received ones out.
  */
 import Database from 'better-sqlite3'
 import { getState, type Doc, type Map as YMap } from 'yjs'
-import type { Sync, SyncDocument } from '@aeven/sync'
+import { accountNow, laterThan, type Sync, type SyncDocument } from '@aeven/sync'
 
 /** A replicated table: its key columns, the shard prefix length, its vector columns, and a unique index besides the key. */
 interface TableSpec {
@@ -55,8 +58,19 @@ function specOf(table: string): TableSpec {
   return spec
 }
 
-/** A row as it travels: column values, BLOBs as `{ $b: base64 }`, and `$model` beside any vector. */
+/**
+ * A row as it travels: column values, BLOBs as `{ $b: base64 }`, `$model` beside any vector, and `$at`, the times of
+ * its columns' last edits.
+ */
 type SyncedRow = Record<string, unknown>
+
+/** When each column of a row was last edited, in account time; a column never edited since its row was written has none. */
+type EditTimes = Readonly<Record<string, number>>
+
+/** The edit times of an entry, or undefined for one written by a build that records none. */
+function editTimesOf(row: SyncedRow): EditTimes | undefined {
+  return row.$at as EditTimes | undefined
+}
 
 interface Change {
   seq: number
@@ -121,9 +135,16 @@ function* allShards(): Generator<string> {
   }
 }
 
-/** Encode a row for a document. Every BLOB the replicated tables hold is a vector, so a BLOB marks the model. */
-function encode(row: Record<string, unknown>, model: string): SyncedRow {
+/**
+ * Encode a row for a document. Every BLOB the replicated tables hold is a vector, so a BLOB marks the model.
+ * @param row - the local row.
+ * @param times - when its columns were edited.
+ * @param model - the embedding model this device runs.
+ * @returns the entry, with its edit times in column order, so one state of a row always encodes alike.
+ */
+function encode(row: Record<string, unknown>, times: EditTimes, model: string): SyncedRow {
   const out: SyncedRow = {}
+  const at: Record<string, number> = {}
   for (const [column, value] of Object.entries(row)) {
     if (Buffer.isBuffer(value)) {
       out[column] = { $b: value.toString('base64') }
@@ -131,7 +152,10 @@ function encode(row: Record<string, unknown>, model: string): SyncedRow {
     } else {
       out[column] = value
     }
+    const time = times[column]
+    if (time !== undefined) at[column] = time
   }
+  out.$at = at
   return out
 }
 
@@ -346,21 +370,68 @@ export class MemorySyncMirror {
       CREATE TABLE IF NOT EXISTS sync_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL, pk TEXT NOT NULL, op TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS sync_applying (marker INTEGER) STRICT;
       CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS sync_edits (tbl TEXT NOT NULL, pk TEXT NOT NULL, times TEXT NOT NULL, PRIMARY KEY (tbl, pk)) STRICT, WITHOUT ROWID;
       CREATE INDEX IF NOT EXISTS sync_changes_row ON sync_changes (tbl, pk);
       DELETE FROM sync_applying;
     `)
+    const recorded = new Set((this.db.prepare("SELECT name FROM pragma_table_info('sync_changes')").all() as Array<{ name: string }>).map(row => row.name))
+    // The columns an update changed, and this computer's clock then; both null once counted in `sync_edits`.
+    if (!recorded.has('cols')) this.db.exec('ALTER TABLE sync_changes ADD COLUMN cols TEXT')
+    if (!recorded.has('made')) this.db.exec('ALTER TABLE sync_changes ADD COLUMN made INTEGER')
     for (const [table, spec] of this.tables()) {
       const key = (row: 'NEW' | 'OLD'): string => `json_array(${spec.key.map(column => `${row}.${column}`).join(', ')})`
       const guard = 'WHEN NOT EXISTS (SELECT 1 FROM sync_applying)'
       this.db.exec(`
         CREATE TRIGGER IF NOT EXISTS sync_${table}_ai AFTER INSERT ON ${table} ${guard}
           BEGIN INSERT INTO sync_changes (tbl, pk, op) VALUES ('${table}', ${key('NEW')}, 'upsert'); END;
-        CREATE TRIGGER IF NOT EXISTS sync_${table}_au AFTER UPDATE ON ${table} ${guard}
-          BEGIN INSERT INTO sync_changes (tbl, pk, op) VALUES ('${table}', ${key('NEW')}, 'upsert'); END;
         CREATE TRIGGER IF NOT EXISTS sync_${table}_ad AFTER DELETE ON ${table} ${guard}
           BEGIN INSERT INTO sync_changes (tbl, pk, op) VALUES ('${table}', ${key('OLD')}, 'delete'); END;
       `)
+      const changed = (this.columns.get(table) ?? []).filter(column => !spec.key.includes(column))
+        .map(column => `CASE WHEN NEW."${column}" IS NOT OLD."${column}" THEN '${column},' ELSE '' END`)
+      const name = `sync_${table}_au`
+      const update = `CREATE TRIGGER ${name} AFTER UPDATE ON ${table} ${guard}
+          BEGIN INSERT INTO sync_changes (tbl, pk, op, cols, made)
+            VALUES ('${table}', ${key('NEW')}, 'upsert', ${changed.join(' || ')}, CAST(unixepoch('subsec') * 1000 AS INTEGER)); END`
+      // It names every column, so one made for other columns is replaced; in one transaction, so no write goes unrecorded.
+      const installed = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?").get(name) as { sql: string } | undefined
+      if (installed?.sql !== update) {
+        this.db.transaction(() => { this.db.exec(`DROP TRIGGER IF EXISTS ${name}; ${update};`) }).immediate()
+      }
     }
+  }
+
+  /**
+   * When a row's columns were edited, counting the edits recorded since the last call. An edit of a value whose time is
+   * known counts as later than it, even when this computer's clock says otherwise.
+   * @param table - the row's table.
+   * @param key - the row's encoded key.
+   */
+  private editTimes(table: string, key: string): EditTimes {
+    const stored = this.stmt('SELECT times FROM sync_edits WHERE tbl = ? AND pk = ?').get(table, key) as { times: string } | undefined
+    const times: Record<string, number> = stored === undefined ? {} : JSON.parse(stored.times) as Record<string, number>
+    const edits = this.stmt('SELECT seq, cols, made FROM sync_changes WHERE tbl = ? AND pk = ? AND cols IS NOT NULL ORDER BY seq')
+      .all(table, key) as Array<{ seq: number; cols: string; made: number }>
+    const last = edits.at(-1)
+    if (last === undefined) return times
+    const ahead = Date.now() - accountNow()
+    for (const { cols, made } of edits) {
+      for (const column of cols.split(',')) if (column !== '') times[column] = laterThan(times[column], made - ahead)
+    }
+    this.db.transaction(() => {
+      this.keepEditTimes(table, key, times)
+      this.stmt('UPDATE sync_changes SET cols = NULL, made = NULL WHERE tbl = ? AND pk = ? AND seq <= ?').run(table, key, last.seq)
+    })()
+    return times
+  }
+
+  private keepEditTimes(table: string, key: string, times: EditTimes): void {
+    this.stmt('INSERT INTO sync_edits (tbl, pk, times) VALUES (?, ?, ?) ON CONFLICT (tbl, pk) DO UPDATE SET times = excluded.times')
+      .run(table, key, JSON.stringify(times))
+  }
+
+  private forgetEditTimes(table: string, key: string): void {
+    this.stmt('DELETE FROM sync_edits WHERE tbl = ? AND pk = ?').run(table, key)
   }
 
   private readRow(table: string, keyValues: readonly unknown[]): Record<string, unknown> | undefined {
@@ -411,14 +482,17 @@ export class MemorySyncMirror {
       const forgotten = handle.doc.getMap<boolean>('forgotten')
       handle.doc.transact(() => {
         for (const change of changes) {
+          // Times before values: an edit made between the two reads is recorded after this batch and publishes again.
+          const times = this.editTimes(change.tbl, change.pk)
           const row = change.op === 'upsert' ? this.readRow(change.tbl, JSON.parse(change.pk) as unknown[]) : undefined
           if (row === undefined) {
+            this.forgetEditTimes(change.tbl, change.pk)
             rows.delete(change.pk)
             forgotten.set(change.pk, true)
             continue
           }
           if (forgotten.get(change.pk) === true) continue
-          const encoded = encode(row, this.model)
+          const encoded = this.withLaterEdits(change.tbl, encode(row, times, this.model), rows.get(change.pk))
           if (JSON.stringify(rows.get(change.pk)) !== JSON.stringify(encoded)) rows.set(change.pk, encoded)
         }
       })
@@ -429,6 +503,30 @@ export class MemorySyncMirror {
     } finally {
       handle.close()
     }
+  }
+
+  /**
+   * A row about to be published, with the columns the document's entry holds a later edit of: another device's entry can
+   * have arrived and not be applied here yet, and publishing over it would drop its edits everywhere.
+   */
+  private withLaterEdits(table: string, encoded: SyncedRow, entry: SyncedRow | undefined): SyncedRow {
+    const theirs = entry === undefined ? undefined : editTimesOf(entry)
+    if (entry === undefined || theirs === undefined) return encoded
+    const ours = editTimesOf(encoded) ?? {}
+    const { vectors } = specOf(table)
+    const later = Object.keys(encoded).filter(column => column in entry && (theirs[column] ?? 0) > (ours[column] ?? 0)
+      && !(vectors.includes(column) && entry.$model !== this.model))
+    if (later.length === 0) return encoded
+    const merged: SyncedRow = { ...encoded }
+    const times: Record<string, number> = {}
+    for (const column of later) merged[column] = entry[column]
+    for (const column of Object.keys(encoded)) {
+      const time = later.includes(column) ? theirs[column] : ours[column]
+      if (time !== undefined) times[column] = time
+    }
+    if (vectors.some(column => later.includes(column))) merged.$model = this.model
+    merged.$at = times
+    return merged
   }
 
   /** The writes of a document whose rows this device applied or published itself. */
@@ -508,15 +606,12 @@ export class MemorySyncMirror {
     }
   }
 
-  /**
-   * Whether a change of a row recorded here and not published yet keeps the row from the document's entry. A deletion
-   * always does, since it wins everywhere once published. An edit does unless another device wrote the entry since this
-   * device last applied the document, which makes the two edits concurrent.
-   */
-  private waits(table: string, rows: YMap<SyncedRow>, key: string, known: KnownWrites): boolean {
+  /** What is recorded here for a row and not published yet; a deletion counts before an edit. */
+  private unpublished(table: string, key: string): Change['op'] | undefined {
     const { deleted } = this.stmt("SELECT MAX(op = 'delete') AS deleted FROM sync_changes WHERE tbl = ? AND pk = ?")
       .get(table, key) as { deleted: number | null }
-    return deleted === 1 || (deleted === 0 && !writtenSince(rows, key, known))
+    if (deleted === null) return undefined
+    return deleted === 1 ? 'delete' : 'upsert'
   }
 
   private apply(
@@ -529,23 +624,74 @@ export class MemorySyncMirror {
       this.stmt('INSERT INTO sync_applying (marker) VALUES (1)').run()
       for (const key of forgotten.keys()) {
         deleteRow.run(...JSON.parse(key) as unknown[])
+        this.forgetEditTimes(table, key)
       }
       for (const [key, row] of rows) {
         if (forgotten.get(key) === true) continue
         const keepLocalVectors = row.$model !== this.model
         const present = columns.filter(column => column in row && !(keepLocalVectors && spec.vectors.includes(column)))
         const local = this.readRow(table, JSON.parse(key) as unknown[])
-        if (local !== undefined && present.every(column => sameColumnValue(local[column], row[column]))) continue
-        if (this.waits(table, rows, key, known)) continue
-        if (this.yieldsToRival(table, spec, key, row)) continue
-        const updates = present.filter(column => !spec.key.includes(column)).map(column => `${column} = excluded.${column}`)
+        const theirs = editTimesOf(row)
+        const differing = local === undefined ? present : present.filter(column => !sameColumnValue(local[column], row[column]))
+        if (differing.length === 0) {
+          this.learnEditTimes(table, key, theirs, present)
+          continue
+        }
+        const pending = this.unpublished(table, key)
+        // A deletion wins everywhere once published.
+        if (pending === 'delete') continue
+        // Without times to compare, an edit recorded here stands unless another device wrote the entry since this
+        // device last applied the document, which makes the two edits concurrent.
+        const stands = pending === 'upsert' && !writtenSince(rows, key, known)
+        if (theirs === undefined && stands) continue
+        const ours = local === undefined ? {} : this.editTimes(table, key)
+        const kept = theirs === undefined || local === undefined ? [] : differing.filter((column) => {
+          const mine = ours[column] ?? 0
+          const other = theirs[column] ?? 0
+          return mine > other || (mine === other && stands)
+        })
+        const taken = differing.filter(column => !kept.includes(column))
+        // The document lost a later edit made here to a concurrent entry: the row publishes again with both.
+        if (kept.length > 0 && pending === undefined) {
+          this.stmt("INSERT INTO sync_changes (tbl, pk, op) VALUES (?, ?, 'upsert')").run(table, key)
+        }
+        if (taken.length === 0) continue
+        if (this.yieldsToRival(table, spec, key, { ...row, ...Object.fromEntries(kept.map(column => [column, local?.[column]])) })) continue
+        const updates = taken.filter(column => !spec.key.includes(column)).map(column => `${column} = excluded.${column}`)
         this.stmt(
           `INSERT INTO ${table} (${present.join(', ')}) VALUES (${present.map(() => '?').join(', ')})
            ON CONFLICT (${spec.key.join(', ')}) DO ${updates.length === 0 ? 'NOTHING' : `UPDATE SET ${updates.join(', ')}`}`,
         ).run(...present.map(column => decode(row[column])))
+        this.learnEditTimes(table, key, theirs, present.filter(column => !kept.includes(column)), taken)
       }
       this.stmt('DELETE FROM sync_applying').run()
     })()
+  }
+
+  /**
+   * Keep the edit times of values this device now shares with an entry.
+   * @param table - the row's table.
+   * @param key - the row's encoded key.
+   * @param theirs - the entry's edit times; an entry without any says nothing about the values taken from it.
+   * @param shared - columns whose local value is the entry's.
+   * @param taken - those of them whose local value the entry replaced just now.
+   */
+  private learnEditTimes(
+    table: string, key: string, theirs: EditTimes | undefined, shared: readonly string[], taken: readonly string[] = [],
+  ): void {
+    const ours = this.editTimes(table, key)
+    const times = new Map(Object.entries(ours))
+    for (const column of shared) {
+      const other = theirs?.[column]
+      if (other !== undefined && (other > (ours[column] ?? 0) || taken.includes(column))) times.set(column, other)
+      else if (other === undefined && taken.includes(column)) times.delete(column)
+    }
+    if (times.size === 0) {
+      if (Object.keys(ours).length > 0) this.forgetEditTimes(table, key)
+      return
+    }
+    const learned = Object.fromEntries(times)
+    if (JSON.stringify(learned) !== JSON.stringify(ours)) this.keepEditTimes(table, key, learned)
   }
 
   /**

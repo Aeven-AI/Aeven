@@ -175,9 +175,10 @@ export default class SessionSync extends SessionHandoff {
         progress.sessionsTotal += shared.sessionsTotal
       }
     })
-    ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
+    ctx.on('agent/pre-step', async ({ agent, messages, signal }, next) => {
       const mirror = this.mirrorOf(agent.session.header)
       if (mirror !== undefined) {
+        await mirror.mayContinue(agent.id, signal)
         const claim = await mirror.claim(agent.id)
         if (!claim.claimed) {
           // The agent took these off its queue to start this step, so no log holds them as waiting any more.

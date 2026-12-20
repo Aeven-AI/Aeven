@@ -14,7 +14,7 @@ import z from '@deepseek-ai/schemastery'
 import type { SessionHeader, SessionId } from '@aeven/session'
 import type {} from '@aeven/session-persistence'
 import type { DomainGlobal, KvTable } from '@aeven/storage-domain'
-import { caughtUp, laterThan } from '@aeven/sync'
+import { accountNow, caughtUp, laterThan } from '@aeven/sync'
 import { WorkspaceDefaultImmutableError, WorkspaceEntity } from './entity.ts'
 import type { WorkspaceEntityHost } from './entity.ts'
 
@@ -1051,7 +1051,7 @@ export class WorkspaceRegistry extends Service {
     return this.enqueueOperation(async () => {
       if (this.requireState().trashedSessions[sessionId] !== undefined) return
       if (!(await this.sessionKnown(sessionId))) throw new WorkspaceUnknownSessionError(sessionId)
-      const at = Date.now()
+      const at = accountNow()
       const state = this.requireState()
       await this.setState({ ...state, trashedSessions: { ...state.trashedSessions, [sessionId]: at } })
       this.markTrashedSessions([sessionId], true, at)
@@ -1087,7 +1087,7 @@ export class WorkspaceRegistry extends Service {
     return this.enqueueOperation(async () => {
       const entity = this.entities.get(id)
       if (entity === undefined || entity.trashedAt !== undefined) return
-      const at = Date.now()
+      const at = accountNow()
       await entity.setTrashed(new Date(at).toISOString())
       this.markTrashedWorkspace(entity, true, at)
     })
@@ -1193,7 +1193,7 @@ export class WorkspaceRegistry extends Service {
    */
   private async sweepTrash(): Promise<void> {
     if (this.state === undefined) return
-    const cutoff = Date.now() - (this.config.trashDays ?? DEFAULT_TRASH_DAYS) * DAY_MS
+    const cutoff = accountNow() - (this.config.trashDays ?? DEFAULT_TRASH_DAYS) * DAY_MS
     const due = (at: number): boolean => at <= cutoff
     const settled = new Map<string, Promise<boolean>>()
     const current = async (owner: string | undefined): Promise<boolean> => {
@@ -1440,7 +1440,7 @@ export class WorkspaceRegistry extends Service {
           entry === undefined ? {} : { pendingMutation: { operation: 'create', workspaceId: entry.id } }
         if (arriving.length > 0) await this.setState({ ...this.requireState(), ...marker(arriving[0]) })
         for (const [index, entry] of arriving.entries()) {
-          const at = entry.updatedAt ?? new Date().toISOString()
+          const at = entry.updatedAt ?? new Date(accountNow()).toISOString()
           await table.put(entry.id, {
             kind: this.config.pathlessWorkspaces === true && entry.pathless === true ? 'virtual' : 'remote',
             title: entry.title,
@@ -1583,7 +1583,7 @@ export class WorkspaceRegistry extends Service {
     const workspaceName = title ?? defaultWorkspaceTitle(canonical)
     const table = this.requireTable()
     const state = this.requireState()
-    const now = new Date().toISOString()
+    const now = new Date(accountNow()).toISOString()
     const record: WorkspaceRecord = {
       kind: 'folder',
       path: canonical,
@@ -1670,7 +1670,7 @@ export class WorkspaceRegistry extends Service {
     const table = this.requireTable()
     const state = this.requireState()
     const id = WorkspaceId(randomUUID())
-    const now = new Date().toISOString()
+    const now = new Date(accountNow()).toISOString()
     // No `path` key at all, not an explicit `undefined`: the record schema is
     // the shape that reaches durable storage, and `kind`/`path` agreement is
     // exactly what the domain refuses to violate.

@@ -17,7 +17,7 @@ import { brandString } from '@aeven/brand'
 // Type-only: the Aeven folder's Context merge (ctx.aevenFolder).
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/host-account-data'
-import { keepLaterEntries, keepLaterWrites, laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
+import { accountNow, keepLaterEntries, keepLaterWrites, laterThan, opensDocuments, type SyncDocument } from '@aeven/sync'
 import type { Config } from './config.ts'
 import type { RecordingId, RecordingSummary, SavedRecording } from './types.ts'
 
@@ -161,7 +161,7 @@ export class Recordings extends Service {
   async save(owner: string, recording: Omit<SavedRecording, 'changedAt'>): Promise<SavedRecording> {
     recordingId(recording.id)
     if (!recording.segments.some(segment => segment.text.trim() !== '')) throw new Error('A recording is saved only with transcribed speech')
-    const stored: SavedRecording = { ...recording, changedAt: Date.now() }
+    const stored: SavedRecording = { ...recording, changedAt: accountNow() }
     await this.commit(owner, stored)
     return stored
   }

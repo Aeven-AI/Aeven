@@ -25,7 +25,7 @@ import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
 import { SHIPPED_PRESET_ROOT } from '@aeven/agent-presets'
 import { aevenFolderId } from '@aeven/aeven-folder-sync'
-import type { SyncDocument } from '@aeven/sync'
+import { accountNow, type SyncDocument } from '@aeven/sync'
 import type {} from '@aeven/file-sync'
 import type {} from '@aeven/session-handoff'
 import type { SettingsScope } from '@aeven/settings'
@@ -221,7 +221,7 @@ export class MacExport extends Service {
     // The Mac exports only the content sent now, so the page leaves at once instead of at the next periodic scan.
     await this.ctx.get('fileSync')?.scan(aevenFolderId(owner), [inside.split(sep).join('/')]).catch(() => undefined)
     const id = brandString<MacExportRequestId>(randomUUID())
-    document.requests.set(id, { format, source, digest, to: mac.device, from: devices.device, at: Date.now() })
+    document.requests.set(id, { format, source, digest, to: mac.device, from: devices.device, at: accountNow() })
     try {
       const result = await this.answer(document, id, AbortSignal.any([signal, AbortSignal.timeout(this.config.answerMs)]))
       signal.throwIfAborted()
@@ -310,7 +310,7 @@ export class MacExport extends Service {
       if (current !== undefined) document.exporters.delete(me)
       return
     }
-    if (JSON.stringify(current?.formats) !== JSON.stringify(formats)) document.exporters.set(me, { formats, at: Date.now() })
+    if (JSON.stringify(current?.formats) !== JSON.stringify(formats)) document.exporters.set(me, { formats, at: accountNow() })
   }
 
   /** Whether the user allows requests from other devices; true until settings say otherwise. */
@@ -350,7 +350,7 @@ export class MacExport extends Service {
         continue
       }
       // A request older than any requester still waits for is left to the device that wrote it, which removes it.
-      if (entry.to !== me || run !== undefined || document.results.has(id) || Date.now() - entry.at > this.config.answerMs) continue
+      if (entry.to !== me || run !== undefined || document.results.has(id) || accountNow() - entry.at > this.config.answerMs) continue
       const slot: { child?: ChildProcess; stopped: boolean } = { stopped: false }
       this.running.set(id, slot)
       this.queue = this.queue.then(async () => {
@@ -371,7 +371,7 @@ export class MacExport extends Service {
   private async run(
     owner: string, entry: MacExportRequestEntry, slot: { child?: ChildProcess; stopped: boolean },
   ): Promise<MacExportResultEntry | undefined> {
-    const failed = (message: string): MacExportResultEntry => ({ state: 'failed', message, at: Date.now() })
+    const failed = (message: string): MacExportResultEntry => ({ state: 'failed', message, at: accountNow() })
     const spec = MAC_EXPORT_FORMATS[entry.format]
     if (!this.allowed()) return failed('making Pages and Keynote files for other devices is switched off on this Mac')
     if (!(await this.installedFormats()).includes(entry.format)) return failed(`${entry.format === 'pages' ? 'Pages' : 'Keynote'} is not installed on this Mac`)
@@ -416,7 +416,7 @@ export class MacExport extends Service {
     if (folder !== undefined) {
       await this.ctx.get('fileSync')?.scan(aevenFolderId(owner), [relative(folder, output).split(sep).join('/')]).catch(() => undefined)
     }
-    return { state: 'done', output, digest, at: Date.now() }
+    return { state: 'done', output, digest, at: accountNow() }
   }
 
   /**

@@ -76,7 +76,7 @@ it('resolves a conflict on a managed Host through a command in the jail of the a
   internals.shared.set(FOLDER, { bindings: new Map([[WORKSPACE, 'o1']]), path: '/managed/o1/w1' })
 
   expect(await files.resolve(WORKSPACE, conflict.copy, 'other')).toBe(true)
-  expect(confine.mock.calls[0]?.[1]).toMatchObject({ mode: 'workspace-write', workspaceRoot: '/managed/o1/w1' })
+  expect(confine.mock.calls[0]?.[1]).toMatchObject({ mode: 'workspace-write', workspaceRoot: '/managed/o1/w1', upkeep: true })
   expect(spawn.mock.calls[0]?.[0]).toMatchObject({
     argv: ['jail', '/usr/bin/env', 'mv', '-f', '--', `./${conflict.copy}`, `./${conflict.path}`], cwd: '/managed/o1/w1',
   })

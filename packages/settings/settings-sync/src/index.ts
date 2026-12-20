@@ -7,7 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import type {} from '@aeven/settings'
-import { caughtUp, fieldTime, keepLaterFields, opensDocuments, WaitingKeys, writeField, type SyncDocument } from '@aeven/sync'
+import { accountNow, caughtUp, fieldTime, keepLaterFields, opensDocuments, WaitingKeys, writeField, type SyncDocument } from '@aeven/sync'
 
 export const name = 'settings-sync'
 
@@ -115,7 +115,7 @@ export function apply(ctx: Context): void {
   })
   /** Publish a section after it changed here; a section `take` stored equals the document's and changes nothing. */
   const changed = async (owner: string, ns: string): Promise<void> => {
-    const at = Date.now()
+    const at = accountNow()
     const map = (await open.get(owner))?.doc.getMap<unknown>('sections')
     if (map !== undefined && same(map.get(ns), (await userSections(ctx, owner)).get(ns))) return
     waiting.add(owner, ns, at)

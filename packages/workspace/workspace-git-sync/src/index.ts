@@ -203,12 +203,13 @@ export function apply(ctx: Context, config: Config): void {
     graceMs: config.stopGraceMs,
     outputMaxBytes: config.outputMaxBytes,
     // A repository's configuration and hooks run with whatever runs Git, so on a Host serving many accounts Git runs
-    // in the account's jail, seeing only the work tree and the transfer folder it is handed.
+    // in the account's jail, seeing only the work tree and the transfer folder it is handed. In a shared project's
+    // folder it runs as the project's upkeep, with no member's credentials.
     confine: managedRoot === undefined ? undefined : (argv, roots) => {
       const sandbox = ctx.get('sandbox')
       if (sandbox === undefined) throw new Error('workspace-git-sync: managedRoot confines Git commands, which needs the sandbox capability')
       const [workspaceRoot = '', ...additionalWritableRoots] = roots
-      return sandbox.confine(argv, { mode: 'workspace-write', workspaceRoot, additionalWritableRoots }).argv
+      return sandbox.confine(argv, { mode: 'workspace-write', workspaceRoot, additionalWritableRoots, upkeep: true }).argv
     },
   })
   const discovery = new CheckoutDiscovery({

@@ -8,7 +8,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { wordlist } from '@scure/bip39/wordlists/english.js'
 import type { SessionId } from '@aeven/session'
-import { laterThan } from '@aeven/sync'
+import { accountNow, laterThan } from '@aeven/sync'
 
 /** The part of a site that everyone can read: a copy of its folder, taken when its owner published it. */
 export interface PublishedSite {
@@ -201,7 +201,7 @@ export class SiteNames {
     const known = this.byFolder.get(keyOf(sessionId, folder))
     if (known !== undefined) return known
     return this.put({
-      name: this.generated(), id: randomBytes(16).toString('hex'), sessionId, folder, createdAt: Date.now(),
+      name: this.generated(), id: randomBytes(16).toString('hex'), sessionId, folder, createdAt: accountNow(),
       ...owner === undefined ? {} : { owner },
     })
   }

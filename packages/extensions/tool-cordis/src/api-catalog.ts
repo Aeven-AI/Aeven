@@ -10717,7 +10717,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SandboxPolicy',
-    declaration: 'export interface SandboxPolicy extends SandboxExecutionPolicy {\n    mode: ConfinedSandboxMode;\n    ownTerminal?: boolean;\n    account?: string;\n}',
+    declaration: 'export interface SandboxPolicy extends SandboxExecutionPolicy {\n    mode: ConfinedSandboxMode;\n    ownTerminal?: boolean;\n    account?: string;\n    upkeep?: boolean;\n}',
   },
   {
     name: 'SandboxPolicyRequest',

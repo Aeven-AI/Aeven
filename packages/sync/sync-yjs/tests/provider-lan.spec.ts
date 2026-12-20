@@ -66,7 +66,7 @@ async function host(options: { lanPort?: number } = {}): Promise<{ ctx: Context;
   ctx.provide('credentials', { resolve: (_ref: unknown, owner: string) => Promise.resolve({ value: `ok-${owner}`, source: 'session' }) } as never)
   const fiber = ctx.plugin(YjsSync, {
     relayUrl: relay.url, credentialRef: 'AEVEN_TOKEN', deviceName: 'lan-host', reconnectMs: 100, connectTimeoutMs: 2000,
-    requestTimeoutMs: 2000, heartbeatMs: 0, silenceTimeoutMs: 1_000, trafficReportMs: 0, trafficReportBytes: 1,
+    requestTimeoutMs: 2000, heartbeatMs: 0, clockToleranceMs: 5_000, silenceTimeoutMs: 1_000, trafficReportMs: 0, trafficReportBytes: 1,
     publishFrames: 100, publishBytes: 2_097_152, compactAfter: 50, openCompactAfter: 50, compactBytes: 8_388_608, snapshotAfter: 50,
     churnUpdates: 10_000, churnWindowMs: 3_600_000, reclaimFreeRatio: 0.5, reclaimDelayMs: 60_000,
     applyFrames: 200, applyPauseMs: 0, pageFrames: 500, statusMs: 0, lan: true, lanPort: options.lanPort ?? 0,

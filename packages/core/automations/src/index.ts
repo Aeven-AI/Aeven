@@ -20,7 +20,7 @@ import type {} from '@aeven/host-webserver'
 import { brandString } from '@aeven/brand'
 import { boundContextSummary, createUserMessage, type TokenUsage } from '@aeven/llm'
 import { SessionId, SessionSeq, type Session } from '@aeven/session'
-import { laterThan, LeaseHolder } from '@aeven/sync'
+import { accountNow, laterThan, LeaseHolder } from '@aeven/sync'
 import type { Domain } from '@aeven/storage-domain'
 import type { ToolCallView } from '@aeven/tools'
 import { setApprovalPolicy, type ApprovalRequestId } from '@aeven/user-approval'
@@ -415,7 +415,7 @@ export class Automations extends Service<Config> {
       for (const [, handoff] of domain.table('handoffs').entries()) {
         const run = handoff.run === null ? undefined : domain.table('runs').get(handoff.run)
         if (handoff.status === 'claimed' && run !== undefined && run.status !== 'queued' && run.status !== 'running') {
-          await this.storeHandoff(domain, { ...handoff, status: run.status === 'succeeded' ? 'done' : 'failed', result: run.summary, reason: run.error, updatedAt: new Date().toISOString() })
+          await this.storeHandoff(domain, { ...handoff, status: run.status === 'succeeded' ? 'done' : 'failed', result: run.summary, reason: run.error, updatedAt: new Date(accountNow()).toISOString() })
         }
       }
       for (const [, run] of domain.table('runs').entries()) {
@@ -770,7 +770,7 @@ export class Automations extends Service<Config> {
       const { desktop: _replaced, pausedBy, ...kept } = current
       const next: AutomationDefinition = {
         ...kept, ...parsed, runOn: parsed.runOn ?? current.runOn, connectors: parsed.connectors ?? current.connectors,
-        overlap: parsed.overlap ?? current.overlap, status, revision: current.revision + 1, updatedAt: new Date().toISOString(),
+        overlap: parsed.overlap ?? current.overlap, status, revision: current.revision + 1, updatedAt: new Date(accountNow()).toISOString(),
         ...pausedBy !== undefined && patch.status === undefined ? { pausedBy } : {},
       }
       if (patch.triggers !== undefined) this.checkTriggers(domain, current.owner, current.id, next.triggers)
@@ -858,7 +858,7 @@ export class Automations extends Service<Config> {
    * @param except - the run the owner stopped, already stopping.
    */
   private async stopChain(domain: Domain<typeof automationDomain>, chain: AutomationRunId, except: AutomationRunId): Promise<void> {
-    const now = new Date().toISOString()
+    const now = new Date(accountNow()).toISOString()
     for (const [, handoff] of domain.table('handoffs').entries()) {
       if (handoff.status === 'open' && chainOfHandoff(handoff) === chain) await this.storeHandoff(domain, { ...handoff, status: 'refused', reason: CHAIN_STOPPED, updatedAt: now })
     }
@@ -1033,7 +1033,7 @@ export class Automations extends Service<Config> {
       for (const [, board] of domain.table('boards').entries()) {
         if (!board.members.includes(id)) continue
         const members = board.members.filter(member => member !== id)
-        await this.storeBoard(domain, { ...board, members, updatedAt: new Date().toISOString() })
+        await this.storeBoard(domain, { ...board, members, updatedAt: new Date(accountNow()).toISOString() })
       }
       await this.releaseHandoffs(domain, handoff => handoff.to === id, 'Its bot was removed.')
       this.arm(domain)
@@ -1165,7 +1165,7 @@ export class Automations extends Service<Config> {
     return this.transaction(async (domain) => {
       const current = this.owned(domain, id)
       const grants = current.grants.filter(grant => grant.toolName !== toolName || grant.scope !== scope)
-      const next = { ...current, grants, updatedAt: new Date().toISOString() }
+      const next = { ...current, grants, updatedAt: new Date(accountNow()).toISOString() }
       await this.store(domain, next)
       return next
     })
@@ -1285,7 +1285,7 @@ export class Automations extends Service<Config> {
       const parsed = boardInputSchema.parse(input)
       for (const member of parsed.members) this.owned(domain, member)
       const current = id === undefined ? undefined : this.ownedBoard(domain, id)
-      const now = new Date().toISOString()
+      const now = new Date(accountNow()).toISOString()
       const board: AutomationBoard = {
         id: current?.id ?? brandString<BoardId>(randomUUID()), ...owner === undefined ? {} : { owner },
         name: parsed.name, members: [...new Set(parsed.members)], budget: parsed.budget ?? {},
@@ -1348,7 +1348,7 @@ export class Automations extends Service<Config> {
   ): Promise<void> {
     for (const [, handoff] of [...domain.table('handoffs').entries()]) {
       if ((handoff.status === 'open' || handoff.status === 'claimed') && select(handoff)) {
-        await this.storeHandoff(domain, { ...handoff, status: 'released', reason, updatedAt: new Date().toISOString() })
+        await this.storeHandoff(domain, { ...handoff, status: 'released', reason, updatedAt: new Date(accountNow()).toISOString() })
       }
     }
   }
@@ -1412,7 +1412,7 @@ export class Automations extends Service<Config> {
       settle: (id, status, result) => this.transaction(async (current) => {
         const handoff = current.table('handoffs').get(id)
         if (handoff?.run !== run.id || handoff.status !== 'claimed') throw new Error('Settle only the handoff this run carries out.')
-        const settled: Handoff = { ...handoff, status, result, updatedAt: new Date().toISOString() }
+        const settled: Handoff = { ...handoff, status, result, updatedAt: new Date(accountNow()).toISOString() }
         await this.storeHandoff(current, settled)
         return settled
       }),
@@ -1444,7 +1444,7 @@ export class Automations extends Service<Config> {
     if (earlier !== undefined) return earlier
     const board = [...domain.table('boards').entries()].map(([, value]) => value)
       .find(value => value.owner === sender.owner && value.members.includes(sender.id) && value.members.includes(target.id))
-    const now = new Date().toISOString()
+    const now = new Date(accountNow()).toISOString()
     const handoff: Handoff = {
       id, ...sender.owner === undefined ? {} : { owner: sender.owner }, board: board?.id ?? null,
       from: sender.id, fromName: sender.name, fromRun: run.id, chain, to: target.id, toName: target.name, edge, mode: trigger.mode,
@@ -1506,7 +1506,7 @@ export class Automations extends Service<Config> {
         if (target === undefined) continue
         const place = eligibility(target, this.here(target.owner))
         if (place === 'never' || (place === 'fallback' && this.yields(target)) || !this.runsHere(current, target)) continue
-        const now = new Date().toISOString()
+        const now = new Date(accountNow()).toISOString()
         if (target.status !== 'active') {
           await this.storeHandoff(current, { ...handoff, status: 'refused', reason: `${target.name} is paused.`, updatedAt: now })
           continue
@@ -1561,7 +1561,7 @@ export class Automations extends Service<Config> {
       if (first === undefined || first.edge === null || trigger === undefined || target === undefined) continue
       const edge = first.edge
       const chain = chainOfHandoff(first)
-      const now = new Date().toISOString()
+      const now = new Date(accountNow()).toISOString()
       const requestedId = this.occurrenceId(target.id, edge, `join:${chain}`)
       const admitted = domain.table('runs').get(requestedId)
       const open = inputs.filter(handoff => handoff.status === 'open').sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
@@ -1640,7 +1640,7 @@ export class Automations extends Service<Config> {
     if (from === undefined) return undefined
     const board = [...domain.table('boards').entries()].map(([, value]) => value)
       .find(value => value.owner === target.owner && value.members.includes(sender) && value.members.includes(target.id))
-    const now = new Date().toISOString()
+    const now = new Date(accountNow()).toISOString()
     const absent: Handoff = {
       id, ...target.owner === undefined ? {} : { owner: target.owner }, board: board?.id ?? null,
       from: sender, fromName: from.name, fromRun, chain, to: target.id, toName: target.name, edge, mode: trigger.mode, replyTo: null,
@@ -1661,7 +1661,7 @@ export class Automations extends Service<Config> {
     if (current?.status !== 'active') return
     await this.store(domain, {
       ...current, status: 'paused', pausedBy: { runId: run.id, scheduledFor: run.scheduledFor },
-      revision: current.revision + 1, updatedAt: new Date().toISOString(),
+      revision: current.revision + 1, updatedAt: new Date(accountNow()).toISOString(),
     })
     this.arm(domain)
   }
@@ -1673,7 +1673,7 @@ export class Automations extends Service<Config> {
    * @param run - the settled run.
    */
   private async settleRun(domain: Domain<typeof automationDomain>, run: AutomationRun): Promise<void> {
-    const now = new Date().toISOString()
+    const now = new Date(accountNow()).toISOString()
     const done = run.status === 'succeeded'
     const carried = [...domain.table('handoffs').entries()].map(([, handoff]) => handoff).filter(handoff => handoff.run === run.id && handoff.status !== 'refused')
     for (const handoff of carried) {

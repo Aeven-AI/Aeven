@@ -6,7 +6,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, YMapEvent, Transaction } from 'yjs'
-import { caughtUp, fieldTime, keepLaterFields, opensDocuments, WaitingKeys, writeField, type SyncDocument } from '@aeven/sync'
+import { accountNow, caughtUp, fieldTime, keepLaterFields, opensDocuments, WaitingKeys, writeField, type SyncDocument } from '@aeven/sync'
 import type { Personalization } from './types.ts'
 import { DEFAULT_PERSONALIZATION, type PersonalizationStore } from './store.ts'
 
@@ -96,7 +96,7 @@ export class PersonalizationSync {
    * not have received them yet.
    */
   async publish(owner: string, fields: readonly Field[]): Promise<void> {
-    for (const field of fields) this.waiting.add(owner, field, Date.now())
+    for (const field of fields) this.waiting.add(owner, field, accountNow())
     const handle = await this.attach(owner)
     if (handle === undefined) return
     const map = handle.doc.getMap<unknown>('preferences')
