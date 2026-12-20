@@ -1216,10 +1216,14 @@ export class SessionMirror {
         // Without the relay, what another device sent directly counts as history; with it, only what the stream holds.
         const direct = current ? 0 : this.lanClaims.get(sessionId)?.end ?? 0
         const base = entry === undefined ? 0 : Math.min(localNext, fold === undefined ? localNext : Math.max(fold.head, direct))
-        const { id, base: from, published } = continued ?? { id: randomUUID(), base, published: base }
-        const claim: Claim = { id, base: from, published, ...holder === undefined ? {} : { holder } }
+        // A claim that continues stays the same object: a publication under way records on it what it sent, and reads
+        // from it whether a turn took its lease meanwhile.
+        const claim: Claim = continued ?? { id: randomUUID(), base, published: base }
         // The relay names a lease by device and session, so the replaced holder must not release the new one's.
-        if (previous?.holder !== undefined && previous.holder !== holder) await previous.holder.retire()
+        const replaced = previous?.holder
+        if (holder === undefined) delete claim.holder
+        else claim.holder = holder
+        await replaced?.retire()
         this.claims.set(sessionId, claim)
         // Another device taking this session over reaches this one only on the local network, so it listens for it.
         this.watch(sessionId)
@@ -4702,7 +4706,7 @@ export class SessionMirror {
       // Initialization events wait for conversation activity, so an unwritten draft never reaches the stream. A
       // conversation whose first input is forwarded has nothing else here: the device it goes to writes the rest.
       // A claim with a lease stays: the turn about to write the first message renews that lease, and its end gives it back.
-      if (entry === undefined && claim.holder === undefined) this.claims.delete(sessionId)
+      if (entry === undefined && claim.holder === undefined && this.claims.get(sessionId) === claim) this.claims.delete(sessionId)
       return
     }
     const active = claim

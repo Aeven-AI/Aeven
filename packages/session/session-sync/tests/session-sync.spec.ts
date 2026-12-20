@@ -3,7 +3,7 @@
  * created it and imported elsewhere event for event; old sessions stay home; imported sessions are not
  * published again; gaps, offline reads, and persistence failures are reported rather than imported.
  */
-import { brotliCompressSync } from 'node:zlib'
+import { brotliCompressSync, brotliDecompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionEvent, SessionId } from '@aeven/session'
@@ -394,6 +394,52 @@ describe('session mirror', () => {
     b.publishLive('elsewhere' as never, { step: 2 })
     await stopped
     expect(lapses.size).toBe(0)
+  })
+
+  describe('a turn that takes a conversation while a publication of it is under way', () => {
+    /** A device that starts with one conversation and stops at the publication's first read of its log. */
+    const publishing = async (change: (home: MemoryPersistence) => void) => {
+      const network = new MemorySyncNetwork()
+      const home = new MemoryPersistence()
+      home.start('underway', Date.now(), 1)
+      change(home)
+      let release!: () => void
+      const blocked = new Promise<void>((resolve) => { release = resolve })
+      const read = home.readFrom.bind(home)
+      const reads = vi.spyOn(home, 'readFrom').mockImplementationOnce(async (id, from) => {
+        const suffix = await read(id, from)
+        await blocked
+        return suffix
+      })
+      const device = network.device()
+      const a = mirror(device, home).mirror
+      await a.start()
+      await vi.waitFor(() => { expect(reads).toHaveBeenCalled() })
+      expect(await a.claim('underway' as never)).toEqual({ claimed: true })
+      await a.holdRunner('underway' as never, true)
+      release()
+      await a.publish()
+      return { network, home, device, a }
+    }
+
+    it('keeps the lease the turn renews when the publication finds nothing to send', async () => {
+      const { network, home, device, a } = await publishing((stored) => {
+        stored.logs.get('underway')!.events[0] = { type: 'sandbox/mode', seq: 0, time: 0, data: { mode: 'off' } } as never
+      })
+      expect(network.leases.get('sessions/underway')?.holder).toBe(device.id)
+      home.add('underway', 2)
+      await a.holdRunner('underway' as never, false)
+      expect(network.leases.get('sessions/underway')).toBeUndefined()
+    })
+
+    it('sends every event once', async () => {
+      const { network, home, a } = await publishing(() => {})
+      home.add('underway', 2)
+      await a.holdRunner('underway' as never, false)
+      const sent = network.streams.get('sessions/underway')!.flatMap(({ payload }) =>
+        (JSON.parse(brotliDecompressSync(payload).toString()) as { events: { seq: number }[] }).events.map(({ seq }) => seq))
+      expect(sent).toEqual([0, 1, 2])
+    })
   })
 
   it('asks a prompt again, marked as resent, when the turn that answered it never reached the account history', async () => {
