@@ -74,6 +74,7 @@ import { BUILD_OUTPUTS, DevServers, LOCKFILES, devProjectOf, type DevProject, ty
 import { SiteDirectory, type DirectoryRefusal, type PreparedFile, type PublishFile, type SiteInvite } from './directory.ts'
 import { SITE_NAME, SiteNames, type AdoptedSite, type PublishedSite, type SiteRecord } from './names.ts'
 import { PageCopies, type PublishRequest } from './page-copies.ts'
+import { COPY_CONCURRENCY, FILE_CONCURRENCY, mapBounded } from './bounded.ts'
 import { PhoneDevices, type PhoneOpenResult } from './phone-devices.ts'
 import { PublishedCopies } from './published.ts'
 import { SiteDocuments } from './site-documents.ts'
@@ -288,8 +289,13 @@ export interface Config {
    * holds none, such as an app made on another device.
    */
   readonly installTimeoutMs: number
-  /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
+  /**
+   * How long a dev server keeps running with no preview connected and no request, in milliseconds; an app opened again
+   * within it shows without waiting for a start.
+   */
   readonly devServerIdleMs: number
+  /** Most dev servers kept running with no preview connected; the least recently used stop first. */
+  readonly maxIdleDevServers: number
   /** How long a stopped dev server or build has between SIGTERM and SIGKILL, in milliseconds. */
   readonly devServerGraceMs: number
   /** Most bytes of a dev server's or build's output kept for the log entry of its failure. */
@@ -392,6 +398,7 @@ export const Config: z<Config> = z.object({
   devServerStartTimeoutMs: z.natural().min(1).default(120_000),
   installTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
   devServerIdleMs: z.natural().min(1).default(15_000),
+  maxIdleDevServers: z.natural().min(1).default(2),
   devServerGraceMs: z.natural().min(1).default(3_000),
   devServerOutputBytes: z.natural().min(1).default(16 * 1024),
   phoneOpenTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
@@ -808,11 +815,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     void settled.then(() => { detached.delete(settled) })
   }
   // A stored record is settled with what the account's (or shared project's) other devices recorded of the same site.
-  const names = new SiteNames(config.registryFile, (record) => {
+  const names = new SiteNames(config.registryFile, (records) => {
     detach((async () => {
-      const bucket = await siteBucketFor(record.sessionId, record.owner)
-      if (bucket !== undefined) await syncSites(bucket)
-      if (record.owner !== undefined && bucket !== record.owner) await syncSites(record.owner)
+      const buckets = new Set<string>()
+      for (const record of records) {
+        const bucket = await siteBucketFor(record.sessionId, record.owner)
+        if (bucket !== undefined) buckets.add(bucket)
+        if (record.owner !== undefined) buckets.add(record.owner)
+      }
+      for (const bucket of buckets) await syncSites(bucket)
     })())
   }, (record) => { detach(announcePublished(record)) })
   await names.load()
@@ -909,6 +920,42 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   /** This device's id in the account's vault, which publish requests of the folders it holds go to. */
   const deviceOf = (owner: string): string | undefined => ctx.get('sessionHandoff')?.devicesOf(owner)?.device
+  /** What a settling read, which need not be read again while none of it changed. */
+  interface Settled {
+    /** The registry's revision, with the sites the settling itself took over. */
+    readonly names: number
+    /** The sites folder's {@link PageCopies.sitesStamp}. */
+    readonly files: number | undefined
+    /** The synced document's {@link SiteDocuments.stamp}. */
+    readonly documents: number | undefined
+    /** For a shared project, the conversations with sites that this Host could not read. */
+    readonly unread: readonly SessionId[]
+  }
+  /** Each account's and shared project's sites as last settled. */
+  const settled = new Map<string, Settled>()
+  /** Each stored conversation's shared project, which never changes; undefined for none. */
+  const storedProjects = new Map<SessionId, string | undefined>()
+  /**
+   * A conversation's shared project, read from its log once.
+   * @returns the project's id, `none`, or undefined for a conversation this Host does not hold.
+   */
+  const projectOfSession = async (sessionId: SessionId): Promise<{ readonly id: string | undefined } | undefined> => {
+    const live = ctx.get('sessions')?.get(sessionId)
+    if (live !== undefined) return { id: live.header.project }
+    if (storedProjects.has(sessionId)) return { id: storedProjects.get(sessionId) }
+    const header = (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
+    if (header === undefined) return undefined
+    storedProjects.set(sessionId, header.project)
+    return { id: header.project }
+  }
+  /** Whether this Host now holds one of these conversations. */
+  const anyReadNow = async (sessionIds: readonly SessionId[]): Promise<boolean> => {
+    let found = false
+    await mapBounded(sessionIds, FILE_CONCURRENCY, async (sessionId) => { found ||= await projectOfSession(sessionId) !== undefined })
+    return found
+  }
+  /** Whether a site file could still be written within the folder's modification time, whose steps are up to 2 s long. */
+  const mayBeEarlier = (stamp: number | undefined): boolean => stamp !== undefined && Date.now() - stamp < 2_000
   /** Each account's settling of its sites while it runs, and whether a change asked for another once it ends. */
   const settling = new Map<string, { readonly done: Promise<void>; again: boolean }>()
   /**
@@ -946,7 +993,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * folder, under one name, published or not. A folder only another device recorded gets that site here. Of two
    * records of one site the later change stands; of two different sites for one folder the published one stands,
    * else the older, and the other device takes it over in turn. What stands here is stored for the other devices.
-   * One settling runs per account at a time; a failure is logged and the next one tries again.
+   * One settling runs per account at a time; a failure is logged and the next one tries again. While nothing it read
+   * changed since the last one, there is nothing to settle.
    */
   function syncSites(owner: string): Promise<void> {
     const store = pageCopies
@@ -958,8 +1006,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     const settle = async (): Promise<void> => {
       await shareCopies(owner)
+      const stamp = await store.sitesStamp(owner)
+      const last = settled.get(owner)
+      if (last !== undefined && last.names === names.revision && last.files === stamp
+        && last.documents !== undefined && last.documents === documents.stamp(owner)
+        && !await anyReadNow(last.unread)) return
+      settled.delete(owner)
+      const early = mayBeEarlier(stamp)
+      const read = documents.stamp(owner)
       const files = await store.sites(owner)
       const shared = await documents.read(owner)
+      let revision = names.revision
       // A site removed on another device stays removed, unless the folder was given a site again since.
       const removed = (key: string, site: AdoptedSite): boolean =>
         (shared?.removed.get(key) ?? 0) >= (site.changedAt ?? site.createdAt)
@@ -969,6 +1026,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (!removed(key, site) && (known === undefined || preferRemote(known, site))) stored.set(key, site)
       }
       const written: string[] = []
+      const standing: Array<readonly [string, AdoptedSite]> = []
       // What stands is stored wherever it is missing or an earlier record is, never over one that is as good: two
       // devices that each kept their own record would otherwise answer each other's writes without end.
       const keep = async (key: string, site: AdoptedSite): Promise<void> => {
@@ -980,19 +1038,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const entry = shared?.sites.get(key)
         if (shared !== undefined && (entry === undefined || preferRemote(entry, site))) await documents.keep(owner, site)
       }
-      // A rename or publish made here while this settling read what is stored is later than that, and stands.
-      const takeOver = async (other: AdoptedSite, account: string): Promise<void> => {
-        const now = names.known(other.sessionId, other.folder)
-        if (now === undefined || preferRemote(now, other)) await names.adopt(other, account)
-      }
+      const taken: Array<{ readonly site: AdoptedSite; readonly owner: string }> = []
       const locals: SiteRecord[] = []
+      const unread: SessionId[] = []
       if (owner.startsWith('project-')) {
         const projectId = owner.slice('project-'.length)
-        for (const record of names.all()) {
-          const live = ctx.get('sessions')?.get(record.sessionId)?.header.project
-          const project = live ?? (await ctx.get('sessionPersistence')?.snapshot(record.sessionId).catch(() => undefined))?.header.project
-          if (project === projectId) locals.push(record)
-        }
+        const all = names.all()
+        const inProject = new Set<SessionId>()
+        await mapBounded([...new Set(all.map(record => record.sessionId))], FILE_CONCURRENCY, async (sessionId) => {
+          const project = await projectOfSession(sessionId)
+          if (project === undefined) unread.push(sessionId)
+          else if (project.id === projectId) inProject.add(sessionId)
+        })
+        locals.push(...all.filter(record => inProject.has(record.sessionId)))
       } else {
         locals.push(...names.ownedBy(owner))
       }
@@ -1002,18 +1060,31 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (removed(key, local)) continue
         const other = stored.get(key)
         stored.delete(key)
-        if (other !== undefined && preferRemote(local, other)) await takeOver(other, await adoptedOwner(owner, local, other))
-        await keep(key, other !== undefined && preferRemote(local, other) ? other : local)
+        const replaced = other !== undefined && preferRemote(local, other)
+        if (replaced) taken.push({ site: other, owner: await adoptedOwner(owner, local, other) })
+        standing.push([key, replaced ? other : local])
       }
       for (const [key, other] of stored) {
         // A site of a shared conversation can be recorded here under another account, such as the project's creator;
         // the two records settle as one folder's do, so a member's unpublished copy never displaces a published site.
         const existing = names.known(other.sessionId, other.folder)
         const stands = existing === undefined || preferRemote(existing, other)
-        if (stands) await takeOver(other, await adoptedOwner(owner, existing, other))
-        await keep(key, stands ? other : existing)
+        if (stands) taken.push({ site: other, owner: await adoptedOwner(owner, existing, other) })
+        standing.push([key, stands ? other : existing])
       }
+      // A rename or publish made here while this settling read what is stored is later than that, and stands.
+      const current = taken.filter(({ site }) => {
+        const now = names.known(site.sessionId, site.folder)
+        return now === undefined || preferRemote(now, site)
+      })
+      const unchanged = names.revision === revision
+      const taking = names.adoptAll(current)
+      if (unchanged) revision = names.revision
+      await taking
+      await mapBounded(standing, FILE_CONCURRENCY, ([key, site]) => keep(key, site))
       if (written.length > 0) await sendCopies(owner, written)
+      // Files written meanwhile, here or by file sync, change the folder's stamp, which has the next settling read them.
+      if (!early) settled.set(owner, { names: revision, files: stamp, documents: read, unread })
     }
     const entry: { done: Promise<void>; again: boolean } = { done: Promise.resolve(), again: false }
     entry.done = settle()
@@ -1155,6 +1226,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       startTimeoutMs: config.devServerStartTimeoutMs,
       installTimeoutMs: config.installTimeoutMs,
       idleMs: config.devServerIdleMs,
+      maxIdle: config.maxIdleDevServers,
       graceMs: config.devServerGraceMs,
       outputBytes: config.devServerOutputBytes,
       report: (message) => { ctx.logger.warn(message) },
@@ -1292,7 +1364,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       return { dev: known.dev, built: undefined, ...phone }
     },
-    lend: async project => await devServers?.lend(project.dev),
+    lend: async project => await devServers?.lend(project.dev, 'picture'),
     openOnDevice: async (session, app, device, signal) =>
       await phones.open(device, await projectIn(session.id, folderOf(session, app), signal), signal),
     keepCopy: (sessionId, path, owner, stamp) => {
@@ -1375,13 +1447,30 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const projectOf = (record: SiteRecord, signal: AbortSignal): Promise<DevProject | undefined> =>
     projectIn(record.sessionId, record.folder, signal)
 
+  /** What each page request being answered has read of its site's folder, by the request's signal. */
+  const answering = new WeakMap<AbortSignal, Map<string, Promise<unknown>>>()
+  /** Read something of a folder, once per page request: its steps all ask for the same few files. */
+  const readOnce = <T>(signal: AbortSignal, what: string, sessionId: SessionId, folder: string, read: () => Promise<T>): Promise<T> => {
+    const known = answering.get(signal)
+    if (known === undefined) return read()
+    const key = `${what}\0${sessionId}\0${folder}`
+    const before = known.get(key) as Promise<T> | undefined
+    const reading = before ?? read()
+    if (before === undefined) known.set(key, reading)
+    return reading
+  }
+
   /**
    * Read whether a folder of a conversation's workspace is a project the preview runs. Runs as the reader.
    * @returns the project, or undefined for a folder served as files and on a Host with neither dev servers nor
    * served builds.
    */
-  const projectIn = async (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<DevProject | undefined> => {
-    if (devServers === undefined && !config.serveBuilds) return undefined
+  const projectIn = (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<DevProject | undefined> =>
+    devServers === undefined && !config.serveBuilds
+      ? Promise.resolve(undefined)
+      : readOnce(signal, 'project', sessionId, folder, () => readProject(sessionId, folder, signal))
+
+  const readProject = async (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<DevProject | undefined> => {
     const lookup = async (name: string): Promise<Awaited<ReturnType<typeof locate>>> => {
       try {
         return await locate(sessionId, within(folder, name), signal, false)
@@ -1544,13 +1633,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * Runs as the caller.
    * @returns the folder, relative to the site's folder, or undefined before a build wrote one.
    */
-  const outputOf = async (record: SiteRecord, signal: AbortSignal): Promise<string | undefined> => {
-    for (const output of BUILD_OUTPUTS) {
-      const index = await locate(record.sessionId, within(record.folder, `${output}/index.html`), signal, false).catch(() => undefined)
-      if (index?.info.type === 'file') return output
-    }
-    return undefined
-  }
+  const outputOf = ({ sessionId, folder }: SiteRecord, signal: AbortSignal): Promise<string | undefined> =>
+    readOnce(signal, 'output', sessionId, folder, async () => {
+      for (const output of BUILD_OUTPUTS) {
+        const index = await locate(sessionId, within(folder, `${output}/index.html`), signal, false).catch(() => undefined)
+        if (index?.info.type === 'file') return output
+      }
+      return undefined
+    })
+
+  /** Whether a project's folder holds its packages, without which its dev server does not run. Runs as the caller. */
+  const hasPackages = (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<boolean> =>
+    readOnce(signal, 'packages', sessionId, folder, async () =>
+      await locate(sessionId, within(folder, 'node_modules'), signal, false).catch(() => undefined) !== undefined)
 
   /**
    * With dev servers, the build an app shows while its folder holds no `node_modules`, such as one another device made.
@@ -1559,8 +1654,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    */
   const lastBuildOf = async (record: SiteRecord, signal: AbortSignal): Promise<string | undefined> => {
     if (devServers === undefined) return undefined
-    const packages = await locate(record.sessionId, within(record.folder, 'node_modules'), signal, false).catch(() => undefined)
-    return packages === undefined ? await outputOf(record, signal) : undefined
+    return await hasPackages(record.sessionId, record.folder, signal) ? undefined : await outputOf(record, signal)
   }
 
   /** Issue a pass under a new unguessable token, dropping the passes that have expired. */
@@ -2004,6 +2098,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   // A published site stays public until its owner unpublishes it.
   ctx.on('session-persistence/erased', (header, _events, origin, replacedBy) => {
+    storedProjects.delete(header.id)
     if (replacedBy !== undefined) {
       detach(moveSites(header, replacedBy, origin).catch((error: unknown) => {
         ctx.logger.warn(`app-preview: the sites of moved session "${header.id}" were not given to "${replacedBy}": ${String(error)}`)
@@ -2206,10 +2301,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /**
+   * Start the dev server of an app a person opens, so it starts while the site is settled and the page's frame loads.
+   * An app without its packages shows its last build instead. Runs as the caller.
+   */
+  const warm = async (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<void> => {
+    const project = devServers === undefined ? undefined : await projectIn(sessionId, folder, signal)
+    if (project !== undefined && await hasPackages(sessionId, folder, signal)) devServers?.warm(project)
+  }
+
+  /**
    * Resolve an open request to its site and page, as the caller: a conversation of another account reads as absent.
+   * @param shows - whether the page is about to show, so an app's dev server starts now.
    * @returns the site, page and caller, or the answer that refuses the request.
    */
-  const pageOf = async (request: Request): Promise<Response | OpenedPage> => {
+  const pageOf = async (request: Request, shows = false): Promise<Response | OpenedPage> => {
     let body: Readonly<Record<string, unknown>> | null
     try {
       body = await request.json() as Readonly<Record<string, unknown>> | null
@@ -2224,11 +2329,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const users = ctx.get('identityUsers')
     const user = users?.actingUser()
     if (users?.enforcing === true && user === undefined) return answer(401, { error: 'not signed in' })
-    // Resolve the workspace path and sync any remote site records in parallel so neither waits on the other.
+    answering.set(request.signal, new Map())
+    // The page is found while the sites other devices stored are settled, so neither waits on the other.
     const syncing = syncSessionSites(sessionId, user?.id)
-    const [path, { owner }] = await Promise.all([keyedPath(sessionId, named, request.signal, syncing), syncing])
-    if (!await opens(sessionId, path, request.signal, { account: user?.id })) return answer(404, { error: 'not found' })
-    const { folder, page } = placeOf(path)
+    const finding = (async () => {
+      const path = await keyedPath(sessionId, named, request.signal, syncing)
+      if (!await opens(sessionId, path, request.signal, { account: user?.id })) return undefined
+      const place = placeOf(path)
+      if (shows) detach(warm(sessionId, place.folder, request.signal))
+      return place
+    })()
+    const [place, { owner }] = await Promise.all([finding, syncing])
+    if (place === undefined) return answer(404, { error: 'not found' })
+    const { folder, page } = place
     keepCopy(sessionId, folder, user?.id)
     const record = await held(await names.of(sessionId, folder, owner))
     return { record, page, user, body }
@@ -2238,7 +2351,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     path: OPEN_ROUTE,
     methods: ['POST'],
     fetch: async (request) => {
-      const found = await pageOf(request)
+      const found = await pageOf(request, true)
       return found instanceof Response ? found : answer(200, await openedOf(found.record, found.page, found.user, request.signal))
     },
   }), 'app-preview: /api/app-preview')
@@ -2249,7 +2362,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     path: OPEN_IN_ROUTE,
     methods: ['POST'],
     fetch: async (request) => {
-      const found = await pageOf(request)
+      const found = await pageOf(request, true)
       if (found instanceof Response) return found
       const application = found.body.application
       if (typeof application !== 'string' || application === '') return answer(400, { error: 'an application is required' })
@@ -2277,6 +2390,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const refusal = await phones.prepare(project)
       if (refusal !== undefined) return answer(409, { error: refusal })
       request.signal.throwIfAborted()
+      // The dev server starts while the device does.
+      if (project !== undefined) devServers?.warm(project)
       let device: DeviceSession
       try {
         // Opening the device shows it beside the conversation, where its own start is drawn.
@@ -2670,11 +2785,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const sourceOnly = (listed: Readonly<Record<string, string>>): string =>
         JSON.stringify(Object.entries(listed).filter(([place]) => !build(place)).sort(([left], [right]) => (left < right ? -1 : 1)))
       const now = sourceOnly(hashes)
-      const earlier: typeof entries[number][] = []
-      for (const entry of entries) {
-        const listed = await holder.files(found.record.id, entry.version)
-        if (listed !== undefined && sourceOnly(listed) !== now) earlier.push(entry)
-      }
+      const current = new Set<AppVersionId>()
+      await mapBounded(entries, FILE_CONCURRENCY, async ({ version }) => {
+        const listed = await holder.listed(found.record.id, version)
+        if (listed === undefined || sourceOnly(listed) === now) current.add(version)
+      })
+      const earlier = entries.filter(entry => !current.has(entry.version))
       return answer(200, { available: true, entries: earlier })
     },
   }), 'app-preview: /api/app-preview/versions')
@@ -2781,7 +2897,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * @throws PublishLimitError when the folder passes the byte or file cap.
    */
   const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal, phone: boolean): Promise<void> => {
-    let files = 0
+    const files: Array<{ readonly target: FsTarget; readonly to: string }> = []
     let bytes = 0
     const walk = async (folder: FsTarget, into: string): Promise<void> => {
       for (const entry of await ctx.fs.listDir(folder, signal)) {
@@ -2791,23 +2907,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           await mkdir(join(into, entry.name))
           await walk(entry.target, join(into, entry.name))
         } else if (entry.type === 'file') {
-          files += 1
-          if (files > config.maxPublishFiles) throw new PublishLimitError('too many files')
-          const content = await ctx.fs.readBytes(entry.target, signal, config.maxFileBytes)
-          bytes += content.byteLength
-          if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
-          await writeFile(join(into, entry.name), phone && entry.name.endsWith('.html')
-            ? withPhonePage(Buffer.from(content).toString('utf8'), 'online')
-            : content)
+          if (files.length >= config.maxPublishFiles) throw new PublishLimitError('too many files')
+          files.push({ target: entry.target, to: join(into, entry.name) })
         }
       }
     }
     await walk(base, to)
+    await mapBounded(files, COPY_CONCURRENCY, async (file) => {
+      const content = await ctx.fs.readBytes(file.target, signal, config.maxFileBytes)
+      bytes += content.byteLength
+      if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
+      await writeFile(file.to, phone && file.to.endsWith('.html') ? withPhonePage(Buffer.from(content).toString('utf8'), 'online') : content)
+    })
   }
 
   const leftOut = new Set(config.leftOutFolders)
-  /** One file's hash as a folder's last listing found it, under the freshness token the file had then. */
-  interface ListedHash { readonly version: string; readonly hash: string; readonly size: number }
+  /** What a page, script or stylesheet names: its references as written, and the import maps of a page. */
+  interface Named { readonly references: readonly string[]; readonly imports: ReturnType<typeof importMapsIn> | undefined }
+  /** One file as a folder's last listing read it, under the freshness token the file had then. */
+  interface ListedHash { readonly version: string; readonly hash: string; readonly size: number; readonly named?: Named }
   /** Each folder's files as its last listing hashed them, by place, so a file that has not changed is not read again. */
   const listedHashes = new Map<string, ReadonlyMap<string, ListedHash>>()
 
@@ -2823,9 +2941,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const listFolder = async (base: FsTarget, signal: AbortSignal, beside?: KeptListing): Promise<ListedFile[]> => {
     const files: ListedFile[] = []
     const placed = new Set<string>()
-    // Text of the files whose references are followed, until they are.
-    const pending: Array<{ readonly place: string; readonly text: string }> = []
-    const decoder = new TextDecoder()
+    // The files whose references are followed, until they are.
+    let pending: Array<{ readonly place: string; readonly named: Named }> = []
+    const namedIn = (place: string, content: Uint8Array): Named | undefined => {
+      if (leftOut.size === 0 || !TRACED.test(place)) return undefined
+      const text = new TextDecoder().decode(content)
+      return { references: [...new Set(referencesIn(text))], imports: /\.html?$/i.test(place) ? importMapsIn(text, place) : undefined }
+    }
     let bytes = 0
     const known = listedHashes.get(base.targetKey)
     // Stored before the walk, so a listing a cap stops still spares the next one the files it read.
@@ -2839,12 +2961,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       placed.add(place)
     }
     const readerOf = (target: FsTarget): ListedFile['read'] => reading => ctx.fs.readBytes(target, reading, config.maxFileBytes)
-    const add = (place: string, target: FsTarget, content: Uint8Array, version?: string): void => {
-      const hash = createHash('sha256').update(content).digest('hex')
-      push(place, hash, content.byteLength, readerOf(target))
-      if (version !== undefined) hashes.set(place, { version, hash, size: content.byteLength })
-      if (TRACED.test(place)) pending.push({ place, text: decoder.decode(content) })
+    /** A file's hash, and its references where they are followed, read again only when the file changed. */
+    const hashOf = async (place: string, target: FsTarget, version: string | undefined): Promise<Omit<ListedHash, 'version'>> => {
+      const before = version === undefined ? undefined : known?.get(place)
+      if (before !== undefined && before.version === version) {
+        hashes.set(place, before)
+        return before
+      }
+      const content = await ctx.fs.readBytes(target, signal, config.maxFileBytes)
+      const named = namedIn(place, content)
+      const found = {
+        hash: createHash('sha256').update(content).digest('hex'), size: content.byteLength, ...named === undefined ? {} : { named },
+      }
+      if (version !== undefined) hashes.set(place, { version, ...found })
+      return found
     }
+    const found: Array<{ readonly place: string; readonly target: FsTarget; readonly version: string | undefined }> = []
     const walk = async (folder: FsTarget, prefix: string): Promise<void> => {
       for (const entry of await ctx.fs.listDir(folder, signal)) {
         if (!belongs(entry.name)) continue
@@ -2853,23 +2985,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (entry.type === 'directory') {
           if (!leftOut.has(entry.name)) await walk(entry.target, place)
         } else if (entry.type === 'file') {
-          // A file unchanged since the folder's last listing keeps its hash, unless its references are to be followed.
-          const version = entry.version === undefined ? undefined : String(entry.version)
-          const before = version === undefined ? undefined : known?.get(place)
-          if (before !== undefined && before.version === version && !(leftOut.size > 0 && TRACED.test(place))) {
-            push(place, before.hash, before.size, readerOf(entry.target))
-            hashes.set(place, before)
-          } else {
-            add(place, entry.target, await ctx.fs.readBytes(entry.target, signal, config.maxFileBytes), version)
-          }
+          if (found.length >= config.maxPublishFiles) throw new PublishLimitError('too many files')
+          found.push({ place, target: entry.target, version: entry.version === undefined ? undefined : String(entry.version) })
         }
       }
     }
     await walk(base, '')
-    if (leftOut.size === 0) return files
+    const read = new Map<string, Omit<ListedHash, 'version'>>()
+    let reading = 0
+    await mapBounded(found, COPY_CONCURRENCY, async ({ place, target, version }) => {
+      const file = await hashOf(place, target, version)
+      reading += file.size
+      if (reading > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
+      read.set(place, file)
+    })
     const maps = new Map<string, string>()
-    for (const { place, text } of pending) {
-      if (/\.html?$/i.test(place)) for (const [key, value] of importMapsIn(text, place)) maps.set(key, value)
+    for (const { place, target } of found) {
+      const file = read.get(place) as Omit<ListedHash, 'version'>
+      push(place, file.hash, file.size, readerOf(target))
+      if (file.named === undefined) continue
+      pending.push({ place, named: file.named })
+      for (const [key, value] of file.named.imports ?? []) maps.set(key, value)
     }
     const root = ctx.fs.processPath(base)
     const tried = new Set<string>()
@@ -2888,32 +3024,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return places
     }
     while (pending.length > 0) {
-      const { place, text } = pending.pop() as { place: string; text: string }
-      for (const wanted of referencesIn(text).flatMap(reference => placesOf(place, reference))) {
-        if (placed.has(wanted) || tried.has(wanted) || !isLeftOut(wanted, leftOut)) continue
-        tried.add(wanted)
-        if (wanted.split('/').some(segment => segment.startsWith('.'))) continue
-        const target = await ctx.fs.resolve(join(root, ...wanted.split('/')), { signal }).catch(() => undefined)
+      const wanted = pending.flatMap(({ place, named }) => named.references.flatMap(reference => placesOf(place, reference)))
+      pending = []
+      const fresh = [...new Set(wanted)].filter(place => !placed.has(place) && !tried.has(place) && isLeftOut(place, leftOut))
+      for (const place of fresh) tried.add(place)
+      await mapBounded(fresh.filter(place => !place.split('/').some(segment => segment.startsWith('.'))), COPY_CONCURRENCY, async (place) => {
+        const target = await ctx.fs.resolve(join(root, ...place.split('/')), { signal }).catch(() => undefined)
         const info = target === undefined || !ctx.fs.contains(base, target) ? undefined : await ctx.fs.stat(target, signal)
-        if (target === undefined || info?.type !== 'file') {
-          const kept = beside?.get(wanted)
-          // Bytes that have yet to arrive leave the file out, as it is left out without a copy.
-          const content = await kept?.read(signal).catch(() => undefined)
-          if (kept === undefined || content === undefined) continue
-          push(wanted, kept.hash, kept.size, kept.read)
-          if (TRACED.test(wanted)) pending.push({ place: wanted, text: decoder.decode(content) })
-          continue
+        if (target !== undefined && info?.type === 'file') {
+          const file = await hashOf(place, target, String(info.version))
+          push(place, file.hash, file.size, readerOf(target))
+          if (file.named !== undefined) pending.push({ place, named: file.named })
+          return
         }
-        const version = String(info.version)
-        const before = known?.get(wanted)
-        // A referenced file unchanged since the last listing keeps its hash, unless its own references are followed.
-        if (before !== undefined && before.version === version && !TRACED.test(wanted)) {
-          push(wanted, before.hash, before.size, readerOf(target))
-          hashes.set(wanted, before)
-        } else {
-          add(wanted, target, await ctx.fs.readBytes(target, signal, config.maxFileBytes), version)
-        }
-      }
+        const kept = beside?.get(place)
+        // Bytes that have yet to arrive leave the file out, as it is left out without a copy.
+        const content = await kept?.read(signal).catch(() => undefined)
+        if (kept === undefined || content === undefined) return
+        push(place, kept.hash, kept.size, kept.read)
+        const named = namedIn(place, content)
+        if (named !== undefined) pending.push({ place, named })
+      })
     }
     return files
   }

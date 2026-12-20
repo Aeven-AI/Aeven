@@ -79,7 +79,7 @@ function setUp(gradle: { readonly output?: string } = {}, downloadMs = 60_000, t
       return ended(mkdir(folder, { recursive: true }).then(() => writeFile(join(folder, bundle ? 'app-release.aab' : 'app-release.apk'), 'the app')), 0)
     },
     resolve: command => Promise.resolve(command.startsWith('/') ? command : `/bin/${command}`),
-    startTimeoutMs: 1000, installTimeoutMs: 1000, idleMs: 1000, graceMs: 10, outputBytes: 1024, report: () => {},
+    startTimeoutMs: 1000, installTimeoutMs: 1000, idleMs: 1000, maxIdle: 2, graceMs: 10, outputBytes: 1024, report: () => {},
   })
   builds = new PhoneBuilds({
     dir: join(root, 'builds'), servers, timeoutMs: 10_000, downloadMs, architectures: ['arm64-v8a'],

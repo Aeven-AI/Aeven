@@ -173,6 +173,8 @@ export class WorkspaceFiles {
   private readonly conflictCounts = new Map<FileSyncFolderId, { count: number; at: number }>()
   /** Serializes each account's reconciliation, so a bind it causes runs after the pass that made it. */
   private readonly passes = new Map<string, Promise<void>>()
+  /** Each account's pass that has not started yet, which reads every change made until it starts. */
+  private readonly queued = new Map<string, Promise<void>>()
   /** One local initialization at a time for the folder all members share. */
   private readonly seeding = new Map<string, Promise<void>>()
   /**
@@ -972,9 +974,16 @@ export class WorkspaceFiles {
   }
 
   private reconcile(owner: string): Promise<void> {
-    const pass = (this.passes.get(owner) ?? Promise.resolve()).then(() => this.reconcileNow(owner)).catch((error: unknown) => {
+    // A burst of changes runs one pass after the current one, not one pass per change.
+    const waiting = this.queued.get(owner)
+    if (waiting !== undefined) return waiting
+    const pass = (this.passes.get(owner) ?? Promise.resolve()).then(() => {
+      this.queued.delete(owner)
+      return this.reconcileNow(owner)
+    }).catch((error: unknown) => {
       this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: reconciling workspace files failed: ${String(error)}`)
     })
+    this.queued.set(owner, pass)
     this.passes.set(owner, pass)
     return pass
   }

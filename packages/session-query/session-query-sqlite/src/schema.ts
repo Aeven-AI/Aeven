@@ -250,8 +250,9 @@ function ensureTemporarySchema(db: DatabaseSync): void {
       source       TEXT NOT NULL,
       doc_rowid    INTEGER NOT NULL,
       phrase_count INTEGER NOT NULL,
-      match_count  INTEGER NOT NULL
-    )
+      match_count  INTEGER NOT NULL,
+      PRIMARY KEY (source, doc_rowid)
+    ) WITHOUT ROWID
   `)
   db.exec('CREATE TABLE IF NOT EXISTS temp.match_candidates (doc INTEGER PRIMARY KEY)')
   db.exec(`

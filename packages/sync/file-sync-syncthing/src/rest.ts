@@ -33,6 +33,9 @@ export type SyncthingEvent = z.infer<typeof eventSchema>
 
 const eventsSchema = z.array(eventSchema)
 
+/** Events of one kind Syncthing keeps for a reader that comes later. */
+const KEPT_EVENTS = 1_000
+
 /** `data` of a `LocalIndexUpdated` event: the files whose entries in this device's index changed. */
 export const localChangesSchema = z.object({ folder: z.string(), filenames: z.array(z.string()) })
 
@@ -74,6 +77,9 @@ export class SyncthingRequestError extends Error {
 
 /** REST client bound to one running Syncthing process. */
 export class SyncthingRest {
+  /** The ids and times of the `LocalIndexUpdated` events read so far, oldest first, so a later call skips older ones. */
+  private indexEvents: { id: number; at: number }[] = []
+
   /**
    * @param base - `http://127.0.0.1:<port>` of the process's GUI listener.
    * @param apiKey - the key the process was started with.
@@ -183,10 +189,18 @@ export class SyncthingRest {
    * from the first call on, so one call after the start makes later ones complete.
    * @param folder - the folder id.
    * @param since - the time, in milliseconds since the epoch.
-   * @returns their `/`-separated paths.
+   * @returns their `/`-separated paths, or undefined when Syncthing has dropped changes since that time.
    */
-  async changedFiles(folder: string, since: number): Promise<Set<string>> {
-    const events = eventsSchema.parse(await this.request('GET', '/rest/events?since=0&timeout=0&events=LocalIndexUpdated'))
+  async changedFiles(folder: string, since: number): Promise<Set<string> | undefined> {
+    const later = this.indexEvents.findIndex(event => event.at >= since)
+    const after = (later === -1 ? this.indexEvents.at(-1) : this.indexEvents[later - 1])?.id ?? 0
+    const events = eventsSchema.parse(await this.request('GET', `/rest/events?since=${String(after)}&timeout=0&events=LocalIndexUpdated`))
+    const last = this.indexEvents.at(-1)?.id ?? 0
+    for (const { id, time } of events) if (id > last && time !== undefined) this.indexEvents.push({ id, at: Date.parse(time) })
+    this.indexEvents = this.indexEvents.slice(-KEPT_EVENTS)
+    const [first] = events
+    // Ids count up by one, so a later first id means dropped events; they matter unless the first one kept is older.
+    if (first !== undefined && first.id > after + 1 && !(first.time !== undefined && Date.parse(first.time) < since)) return undefined
     const changed = new Set<string>()
     for (const event of events) {
       if (event.time === undefined || Date.parse(event.time) < since) continue

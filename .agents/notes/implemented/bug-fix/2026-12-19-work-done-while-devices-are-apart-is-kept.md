@@ -49,6 +49,8 @@ A stored document is compared with the same rule when it opens (`keepLaterEntrie
 
 Git sync knows its own stash entry by its commit, never by its position, so it neither drops nor applies an entry of the person. Going back removes only files the checkpoint added. Members of a shared project on one Host share one work tree, so arrivals are queued by repository and turns and applies by work tree path. While this device has not joined a project's scope, the project's data travels nowhere, rather than in the member's own account. Erasing an account ends the sharing of its folder before it deletes a file, so the deletion reaches no other device.
 
+A claim on a chat's history sends its first event in a batch of its own. Every build then accepts the turn whole or drops it whole, while a stricter acceptance rule would make devices on different builds read one stream differently. A device continues the claim it already sent instead of opening a second one, and publishes a rejected turn again under a new claim when it still continues the history. A rename or model change left at the end of a log is published under the runner lease, so it never takes the head from a turn running elsewhere. Every publication raises the position the chat's index entry names, and an entry that lost a later position to a concurrent one gets it back. A chat mirror that fails to start is closed and started again.
+
 What a chat writes waits in the outbox while sync is off, as its documents do. The Files pane asks again for a site whose request failed, loads once the app answers, and says in plain words when the app cannot be reached.
 
 ## Alternatives considered

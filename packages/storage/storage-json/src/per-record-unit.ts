@@ -240,6 +240,24 @@ export class PerRecordJsonUnit implements KvUnit {
     return { tables, global: state.global }
   }
 
+  /** Read the named documents; one that is absent, unreadable or stale is left out, as {@link loadAll} leaves it out. */
+  async readRecords(locations: readonly ExternalChange[]): Promise<{ tables: Record<string, Record<string, unknown>>; global: unknown }> {
+    this.assertOpen()
+    const versions = acceptedStamps(this.descriptor)
+    const tables: Record<string, Record<string, unknown>> = {}
+    let global: unknown = null
+    await Promise.all(locations.map(async ({ table, key }) => {
+      if (table === '') {
+        global = await readRecord(join(this.dir, 'global.json'), versions) ?? null
+        return
+      }
+      if (!SAFE_KEY_RE.test(key)) return
+      const record = await readRecord(join(this.tableDir(table), `${key}.json`), versions)
+      if (record !== undefined) (tables[table] ??= {})[key] = record
+    }))
+    return { tables, global }
+  }
+
   /** Durably replace one record: its own document, atomically. */
   async putRecord(table: string, key: string, value: unknown): Promise<void> {
     this.assertOpen()

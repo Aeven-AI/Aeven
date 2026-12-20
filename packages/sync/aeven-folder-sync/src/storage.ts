@@ -84,10 +84,14 @@ export function readSlots(limit: number): ReadSlots {
       return await read()
     } finally {
       active -= 1
-      waiting.shift()?.()
+      // The newest first: taking the oldest moves every other one, and no caller needs an order.
+      waiting.pop()?.()
     }
   }
 }
+
+/** Entries of one directory sized at once, which bounds how many wait for a slot in a directory of any size. */
+const SIZED_AT_ONCE = 256
 
 /** Errors of a directory the walk cannot list, which it counts as holding nothing. */
 const UNLISTED: ReadonlySet<unknown> = new Set(['ENOENT', 'EACCES', 'EPERM'])
@@ -119,8 +123,12 @@ export async function diskBytes(path: string, slots: ReadSlots): Promise<number>
   if (stat === undefined) return 0
   if (!stat.isDirectory()) return stat.blocks * 512
   const entries = await slots(() => entriesOf(path))
-  const sizes = await Promise.all(entries.map(entry => diskBytes(join(path, entry.name), slots)))
-  return sizes.reduce((total, size) => total + size, stat.blocks * 512)
+  let total = stat.blocks * 512
+  for (let start = 0; start < entries.length; start += SIZED_AT_ONCE) {
+    const sizes = await Promise.all(entries.slice(start, start + SIZED_AT_ONCE).map(entry => diskBytes(join(path, entry.name), slots)))
+    for (const size of sizes) total += size
+  }
+  return total
 }
 
 /** A path relative to `root` with `/` separators. */

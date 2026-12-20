@@ -270,7 +270,7 @@ export class DomainImpl {
   applyExternal(changed: readonly ExternalChange[]): Promise<void> {
     if (this.disposing || this.closed) return Promise.resolve()
     return this.enqueue(async () => {
-      const snapshot = await this.unit.loadAll()
+      const snapshot = await (this.unit.readRecords?.(changed) ?? this.unit.loadAll())
       for (const { table, key } of changed) {
         if (table === '') this.applyExternalGlobal(snapshot.global)
         else this.applyExternalRecord(table, key, snapshot.tables[table]?.[key])

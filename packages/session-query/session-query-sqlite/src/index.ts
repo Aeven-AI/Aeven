@@ -668,6 +668,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       // Whether sessions changed while this attempt observed them. Rows are keyed by revision, so an attempt that saw
       // churn is still correct as of its first listing; the next reconcile picks up what changed after it.
       let churned = false
+      let inspected = false
       if (persistence !== undefined) {
         try {
           const canReuseIndexed = this._lastPersistenceIdentity === undefined
@@ -683,6 +684,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
             // the returned observation live-preferred.
             if (initiallyLive.has(entry.header.id) || this.ctx.sessions.get(entry.header.id) !== undefined) continue
             assertNotAborted(signal)
+            inspected = true
             let loaded
             try {
               loaded = await persistence.inspect(entry.header.id, signal)
@@ -702,11 +704,13 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
             ))
           }
           assertNotAborted(signal)
-          const afterSnapshots = await persistence.listSnapshots(signal)
-          assertNotAborted(signal)
-          const after = materializePersistenceSnapshots(afterSnapshots)
+          // Reading logs takes long enough for others to change; without a read, the listing above is the current state.
+          if (inspected) {
+            const after = materializePersistenceSnapshots(await persistence.listSnapshots(signal))
+            assertNotAborted(signal)
+            churned = !samePersistenceSnapshots(persisted, after)
+          }
           if (this._persistenceBinding !== persistenceBinding) continue
-          churned = !samePersistenceSnapshots(persisted, after)
           for (const id of corrupt) persisted.delete(id)
         } catch (error: unknown) {
           if (isAbort(error) || signal?.aborted) {

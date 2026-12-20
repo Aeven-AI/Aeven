@@ -112,6 +112,8 @@ class Device {
     const push = (type: string, data: unknown): void => {
       log.events.push({ type, seq: log.events.length, time: Date.now(), data } as unknown as SessionEvent)
       log.revision++
+      // The Host reports every commit to the mirror.
+      this.mirror.appended(log.header, log.events.slice(-1))
     }
     push('user/message', { id: requestId, content: [{ type: 'text', text: requestId }], source: { kind: 'user', rpcId: requestId } })
     const mirror = this.mirror

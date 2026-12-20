@@ -1153,6 +1153,18 @@ describe('membership re-derived from cwd', () => {
     await result.fiber.dispose()
   })
 
+  it('re-admits every Session one Workspace lost in one write', async () => {
+    const dir = await makeDir('readmit-batch')
+    const id = WorkspaceId('00000000-0000-4000-8000-0000000000b1')
+    const pool = storedPool([[id, record(dir, ['kept'])]], { initialized: true, workspaceIds: [id] })
+    const result = await harness({
+      pool,
+      sessions: [header('kept', dir, 1), ...[2, 3, 4].map(at => header(`lost-${String(at)}`, dir, at))],
+    })
+    expect(storedRecord(pool, id).sessionIds).toEqual(['lost-4', 'lost-3', 'lost-2', 'kept'])
+    expect(result.initChanges.filter(change => change.table === 'workspaces')).toHaveLength(1)
+  })
+
   it('re-admits lost memberships oldest-first, so the newest Session ends up on top', async () => {
     const older = await makeDir('readmit-older')
     const newer = await makeDir('readmit-newer')
@@ -1628,5 +1640,38 @@ describe('session files wanted by a reader', () => {
     })
     await registry.wantSessionFiles(SessionId('s1'), new AbortController().signal)
     expect(order.sort()).toEqual(['folder s1', 'repository s1 false'])
+  })
+})
+
+describe('workspaces received from another device', () => {
+  const at = '2026-07-24T00:00:00.000Z'
+  const ids = [1, 2, 3].map(index => WorkspaceId(`00000000-0000-4000-8000-00000000010${String(index)}`))
+  const projection = { records: ids.map((id, index) => ({ id, title: `Received ${String(index)}`, createdAt: at, updatedAt: at })), order: ids }
+  const receive = (registry: WorkspaceRegistry): Promise<void> =>
+    (registry as unknown as { applySynced(owner: string, received: typeof projection): Promise<void> }).applySynced('owner-a', projection)
+
+  it('stores each with one record write and one order write after the first marker', async () => {
+    const result = await harness()
+    await receive(result.registry)
+    expect(result.registry.list().map(workspace => workspace.id)).toEqual(ids)
+    expect(result.changes.filter(change => change.table === 'workspaces')).toHaveLength(ids.length)
+    expect(result.changes.filter(change => change.table === '')).toHaveLength(ids.length + 1)
+    expect(storedState(result.pool).pendingMutation).toBeUndefined()
+  })
+
+  it('keeps the stored ones and receives the rest again after a restart between a record and the order that lists it', async () => {
+    const pool = new MemoryMediaPool()
+    // The first global write marks workspace 1, the second lists it and marks 2, and the third, listing 2, fails.
+    const interrupted = await harness({ pool, backend: selectiveFailureBackend(pool, { globalAt: 4 }) })
+    await receive(interrupted.registry)
+    expect(storedState(pool).workspaceIds).toEqual([ids[0]])
+    expect(storedState(pool).pendingMutation).toEqual({ operation: 'create', workspaceId: ids[1] })
+    await interrupted.fiber.dispose()
+
+    const restarted = await harness({ pool })
+    expect(restarted.registry.list().map(workspace => workspace.id)).toEqual([ids[0]])
+    expect(storedState(pool).pendingMutation).toBeUndefined()
+    await receive(restarted.registry)
+    expect(restarted.registry.list().map(workspace => workspace.id)).toEqual(ids)
   })
 })

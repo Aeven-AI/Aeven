@@ -30,7 +30,7 @@ function setUp(exitCode: number): { phones: PhoneDevices; project: DevProject } 
       return { done, collected: {}, terminate: () => {}, waitForExit: () => done } as unknown as SubprocessHandle
     },
     resolve: command => Promise.resolve(`/bin/${command}`),
-    startTimeoutMs: 1000, installTimeoutMs: 1000, idleMs: 1000, graceMs: 10, outputBytes: 1024,
+    startTimeoutMs: 1000, installTimeoutMs: 1000, idleMs: 1000, maxIdle: 2, graceMs: 10, outputBytes: 1024,
     report: (message) => { reports.push(message) },
   })
   return {

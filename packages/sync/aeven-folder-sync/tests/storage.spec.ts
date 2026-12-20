@@ -32,6 +32,26 @@ async function folderWithPrivateRender(): Promise<string> {
   return folder
 }
 
+it('sizes a directory of many files with a bounded number of them waiting to be read', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'avn-storage-many-'))
+  dirs.push(folder)
+  await Promise.all(Array.from({ length: 600 }, (_, index) => writeFile(join(folder, String(index)), 'x'.repeat(4096))))
+  const slots = readSlots(4)
+  let waiting = 0
+  let most = 0
+  const bytes = await diskBytes(folder, async (read) => {
+    waiting += 1
+    most = Math.max(most, waiting)
+    try {
+      return await slots(read)
+    } finally {
+      waiting -= 1
+    }
+  })
+  expect(bytes).toBeGreaterThanOrEqual(600 * 4096)
+  expect(most).toBeLessThan(600)
+})
+
 describe.skipIf(process.getuid?.() === 0)('a folder this Host cannot list', () => {
   it('leaves the listing whole, with the cache that holds it', async () => {
     const folder = await folderWithPrivateRender()

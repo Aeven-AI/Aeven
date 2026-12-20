@@ -71,6 +71,12 @@ const ZSTD_DECODE_YIELD_INTERVAL_MS = 500
  */
 const LIST_READ_CONCURRENCY = 32
 
+/**
+ * Project directories above which a lookup lists them instead of probing each for one session. A probe is three file
+ * calls per directory and a listing one, so the listing costs less once the probes no longer run in one round.
+ */
+const PROJECT_PROBE_LIMIT = LIST_READ_CONCURRENCY
+
 /** File beside a session's log that marks it a received copy (`true`) or this device's own (`false`). */
 const REPLICA_MARKER = 'replica.json'
 
@@ -238,6 +244,10 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private listing: Promise<ListedArtifact[]> | undefined
   /** The one listing queued behind {@link listing} for callers that arrived while it ran. */
   private listingAfter: Promise<ListedArtifact[]> | undefined
+  /** The project-entry listing in flight, shared by concurrent lookups; see `listProjectEntries`. */
+  private projectEntries: Promise<ReadonlyMap<string, readonly string[]>> | undefined
+  /** The one project-entry listing queued behind {@link projectEntries}. */
+  private projectEntriesAfter: Promise<ReadonlyMap<string, readonly string[]>> | undefined
   /** Whether {@link listed} was filled from the saved listing index of an earlier run. */
   private listingIndexLoaded = false
   /** Whether {@link listed} changed since it was last saved. */
@@ -1330,7 +1340,8 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     }
     const oppositeName = `session${logSuffix(this.oppositeCompression())}`
     const logName = `session${logSuffix(this.compression)}`
-    const projects = await this.listProjectDirs(signal)
+    const projects = await this.projectsNaming(id, await this.listProjectDirs(signal))
+    signal?.throwIfAborted()
     const found = await mapConcurrent(projects, LIST_READ_CONCURRENCY, async (project) => {
       signal?.throwIfAborted()
       await this.rejectLegacyFlatArtifact(project, id, signal)
@@ -1349,6 +1360,56 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     signal?.throwIfAborted()
     if (matches[0] !== undefined) this.listedPaths.set(id, matches[0])
     return matches[0]
+  }
+
+  /**
+   * The project directories that may hold a session: those with an entry of its name in any letter case, because a
+   * case-insensitive filesystem opens them all. The caller probes each one it gets.
+   * @param id - the session.
+   * @param projects - the project directories under the root.
+   * @returns the directories to probe; every one of them while they are few.
+   */
+  private async projectsNaming(id: SessionId, projects: readonly string[]): Promise<readonly string[]> {
+    if (projects.length <= PROJECT_PROBE_LIMIT) return projects
+    const names = await this.listProjectEntries()
+    const encoded = encodeSegment(id).toLowerCase()
+    return [...new Set([encoded, encoded + logSuffix('zstd'), encoded + logSuffix('none')].flatMap(name => names.get(name) ?? []))]
+  }
+
+  /**
+   * List every project directory's entries. Callers that ask while one listing runs share the next one, which starts
+   * after their call, so a session another process stored before the call is always found.
+   * @returns the project directories by the lower-case name of each entry.
+   */
+  private listProjectEntries(): Promise<ReadonlyMap<string, readonly string[]>> {
+    if (this.projectEntries === undefined) return this.startProjectEntries()
+    this.projectEntriesAfter ??= this.projectEntries.then(() => undefined, () => undefined).then(() => {
+      this.projectEntriesAfter = undefined
+      // A lookup that arrived after the earlier listing settled already started one that postdates every waiter.
+      return this.projectEntries ?? this.startProjectEntries()
+    })
+    return this.projectEntriesAfter
+  }
+
+  private startProjectEntries(): Promise<ReadonlyMap<string, readonly string[]>> {
+    const entries = this.readProjectEntries().finally(() => {
+      if (this.projectEntries === entries) this.projectEntries = undefined
+    })
+    this.projectEntries = entries
+    return entries
+  }
+
+  private async readProjectEntries(): Promise<ReadonlyMap<string, readonly string[]>> {
+    const byName = new Map<string, string[]>()
+    await mapConcurrent(await this.listProjectDirs(), LIST_READ_CONCURRENCY, async (project) => {
+      for (const entry of await this.sessionDirNames(project) ?? []) {
+        const name = entry.toLowerCase()
+        const holders = byName.get(name)
+        if (holders === undefined) byName.set(name, [project])
+        else holders.push(project)
+      }
+    })
+    return byName
   }
 
   /** Require an existing configured root to be a readable directory. */

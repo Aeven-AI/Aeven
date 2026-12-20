@@ -13,6 +13,8 @@ interface Suffix {
 
 /** Session persistence with JSONL's contiguity rule, held in memory. */
 export class MemoryPersistence {
+  /** How many logs were created; a log created again under an id never reuses a revision, as a rewritten file does not. */
+  private created = 0
   readonly logs = new Map<string, { header: SessionHeader; inherited: number; events: SessionEvent[]; revision: number }>()
   failSnapshots = false
 
@@ -31,7 +33,9 @@ export class MemoryPersistence {
   }
 
   create(header: SessionHeader, inherited?: number): Promise<void> {
-    if (!this.logs.has(header.id)) this.logs.set(header.id, { header, inherited: inherited ?? 0, events: [], revision: 0 })
+    if (!this.logs.has(header.id)) {
+      this.logs.set(header.id, { header, inherited: inherited ?? 0, events: [], revision: ++this.created * 1_000 })
+    }
     return Promise.resolve()
   }
 

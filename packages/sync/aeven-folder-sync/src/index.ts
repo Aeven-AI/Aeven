@@ -643,9 +643,12 @@ export class AevenFolder extends Service {
   private async copyLegacy(owner: string, legacy: string, folder: string): Promise<void> {
     const persistence = this.ctx.get('sessionPersistence')
     if (persistence === undefined) return
+    const copyable = (name: string): boolean => name !== LEGACY_COPIED && !LEGACY_SKIPPED.has(name)
+    const filled = (await readdir(legacy)).some(copyable)
     const prefix = `${legacy.replace(/[/\\]+$/u, '')}${sep}`
     const named = new Map<string, boolean>()
-    for (const snapshot of await persistence.listSnapshots()) {
+    // Reading every chat is only worth it while there is an entry one of them could name.
+    for (const snapshot of filled ? await persistence.listSnapshots() : []) {
       const { events } = await persistence.inspect(snapshot.header.id)
       const text = JSON.stringify(events)
       const ours = snapshot.header.owner === owner
@@ -662,7 +665,7 @@ export class AevenFolder extends Service {
     await mkdir(target, { recursive: true })
     let copied = 0
     for (const name of await readdir(legacy)) {
-      if (name === LEGACY_COPIED || LEGACY_SKIPPED.has(name) || named.get(name) !== true) continue
+      if (!copyable(name) || named.get(name) !== true) continue
       await cp(join(legacy, name), join(target, name), {
         recursive: true,
         force: false,

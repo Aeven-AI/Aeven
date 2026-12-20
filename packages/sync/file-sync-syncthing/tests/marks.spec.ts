@@ -21,23 +21,49 @@ function device(peer: string, folders: Record<string, string> = { [FOLDER]: '/ho
   const index = new Map<string, string[]>()
   const changed = new Set<string>()
   const requests: string[] = []
+  /** Files whose entry was read, in order, and the most read at once. */
+  const read: string[] = []
+  const reading = { now: 0, most: 0 }
   const status = { sequence: 7, remoteSequence: {} as Record<string, number>, needFiles: 0 }
   const rest = {
     request: vi.fn((method: string, path: string) => {
       requests.push(`${method} ${path}`)
-      return Promise.resolve({})
+      const file = new URL(path, 'http://syncthing').searchParams.get('file')
+      return Promise.resolve(method === 'GET' && file !== null ? { local: { version: index.get(file) }, global: { version: ['MAC:20'] } } : {})
     }),
     folderStatus: () => Promise.resolve(status),
     changedFiles: () => Promise.resolve(new Set(changed)),
-    file: (_folder: string, path: string) => Promise.resolve(index.has(path) ? { local: { version: index.get(path) } } : undefined),
+    file: async (_folder: string, path: string) => {
+      read.push(path)
+      reading.now += 1
+      reading.most = Math.max(reading.most, reading.now)
+      await Promise.resolve()
+      reading.now -= 1
+      return index.has(path) ? { local: { version: index.get(path) }, global: { version: ['MAC:20'] } } : undefined
+    },
   }
   const running = { rest, peer, startedAt: Date.now() }
-  const internals = sync as unknown as { started: boolean; running: unknown; ready: Promise<unknown>; folders: Map<string, FileSyncFolder> }
+  const internals = sync as unknown as {
+    started: boolean
+    running: unknown
+    followed: unknown
+    ready: Promise<unknown>
+    folders: Map<string, FileSyncFolder>
+    noteEvent(event: unknown): void
+  }
   internals.started = true
   internals.running = running
   internals.ready = Promise.resolve(running)
   for (const [id, path] of Object.entries(folders)) internals.folders.set(id, { id: id as FileSyncFolderId, owner: `owner of ${id}`, path })
-  return { sync, index, changed, requests, status }
+  return {
+    sync, index, changed, requests, status, read, reading, rest,
+    /** Syncthing's events arrive from now on. */
+    follow: () => { internals.followed = running },
+    /** Syncthing reports that a device connected. */
+    deviceEvent: () => { internals.noteEvent({ type: 'DeviceConnected', data: { id: 'MAC' } }) },
+    /** Syncthing reports files whose entry on this device changed. */
+    report: (...filenames: string[]) => { internals.noteEvent({ type: 'LocalIndexUpdated', data: { folder: FOLDER, filenames } }) },
+  }
 }
 
 describe('marks', () => {
@@ -72,6 +98,65 @@ describe('marks', () => {
     expect(await laptop.sync.holds(FOLDER, mark!)).toBe(true)
   })
 
+  it('are not read again while Syncthing reports no change, then from the missing files on', async () => {
+    const laptop = device('LAPTOP')
+    const names = Array.from({ length: 20 }, (_, index) => `${String(index)}.html`)
+    const mark: FileSyncMark = { peer: 'MAC' as FileSyncPeerId, sequence: 9, files: Object.fromEntries(names.map(name => [name, { MAC: 20 }])) }
+    for (const name of names.slice(0, -1)) laptop.index.set(name, ['MAC:20'])
+    // Without events, silence says nothing, so each question reads the files.
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
+    laptop.read.length = 0
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
+    expect(laptop.read).not.toHaveLength(0)
+
+    laptop.follow()
+    laptop.read.length = 0
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
+    laptop.read.length = 0
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
+    expect(laptop.read).toEqual([])
+
+    laptop.index.set('19.html', ['MAC:20'])
+    laptop.report('19.html')
+    expect(await laptop.sync.holds(FOLDER, mark)).toBe(true)
+    expect(laptop.read[0]).toBe('19.html')
+    // Every file is looked at before the mark counts as held.
+    expect([...laptop.read].sort()).toEqual([...names].sort())
+    expect(laptop.reading.most).toBeGreaterThan(1)
+    expect(laptop.reading.most).toBeLessThanOrEqual(8)
+  })
+
+  it('are asked about again after a while without an event, in case one was lost', async () => {
+    const laptop = device('LAPTOP')
+    laptop.follow()
+    const mark: FileSyncMark = { peer: 'MAC' as FileSyncPeerId, sequence: 9, files: { 'a.html': { MAC: 20 } } }
+    const now = vi.spyOn(Date, 'now')
+    try {
+      now.mockReturnValue(1_000)
+      expect(await laptop.sync.holds(FOLDER, mark)).toBe(false)
+      laptop.index.set('a.html', ['MAC:20'])
+      now.mockReturnValue(2_000)
+      expect(await laptop.sync.holds(FOLDER, mark)).toBe(true)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('leave out what each device\'s Syncthing makes for itself in a folder shared inside this one', async () => {
+    const mac = device('MAC')
+    for (const name of ['app/.stignore', 'app/.stfolder/mark.txt', 'app/index.html']) {
+      mac.changed.add(name)
+      mac.index.set(name, ['MAC:20'])
+    }
+    expect((await mac.sync.mark(FOLDER, [''], 0))?.files).toEqual({ 'app/index.html': { MAC: 20 } })
+  })
+
+  it('name no files when Syncthing dropped some of the changes', async () => {
+    const mac = device('MAC')
+    mac.rest.changedFiles = () => Promise.resolve(undefined as unknown as Set<string>)
+    expect(await mac.sync.mark(FOLDER, [''], 0)).toEqual({ peer: 'MAC', sequence: 7 })
+  })
+
   it('keep nobody waiting on the device that took them or for a folder it does not share', async () => {
     const mac = device('MAC'), other = device('OTHER', {})
     const mark: FileSyncMark = { peer: 'MAC' as FileSyncPeerId, sequence: 9, files: { 'a.txt': { MAC: 9 } } }
@@ -81,6 +166,31 @@ describe('marks', () => {
   })
 })
 
+it('reads who is connected again only once Syncthing reports a device', async () => {
+  const laptop = device('LAPTOP')
+  const connected = new Set<string>()
+  const read = vi.fn(() => Promise.resolve(new Set(connected)))
+  Object.assign(laptop.rest, { connectedDevices: read })
+  laptop.follow()
+  const mac = 'MAC' as FileSyncPeerId
+  for (let poll = 0; poll < 5; poll += 1) expect(await laptop.sync.connected(mac)).toBe(false)
+  expect(read).toHaveBeenCalledTimes(1)
+  connected.add('MAC')
+  laptop.deviceEvent()
+  expect(await laptop.sync.connected(mac)).toBe(true)
+})
+
+it('moves a file to the front once until Syncthing reports a change', async () => {
+  const laptop = device('LAPTOP')
+  laptop.follow()
+  laptop.index.set('a.html', ['MAC:10'])
+  for (let poll = 0; poll < 5; poll += 1) expect(await laptop.sync.prioritize(FOLDER, 'a.html')).toBe(true)
+  expect(laptop.requests.filter(request => request.startsWith('POST /rest/db/prio'))).toHaveLength(1)
+  laptop.index.set('a.html', ['MAC:20'])
+  laptop.report('a.html')
+  expect(await laptop.sync.prioritize(FOLDER, 'a.html')).toBe(false)
+})
+
 it('finds the innermost shared folder that contains a path', () => {
   const { sync } = device('MAC', { aeven: '/home/Aeven', project: '/home/Aeven/projects/site' })
   expect(sync.folderAt('/home/Aeven')).toEqual({ id: 'aeven', owner: 'owner of aeven', relative: '' })
@@ -88,4 +198,5 @@ it('finds the innermost shared folder that contains a path', () => {
   expect(sync.folderAt('/home/Aeven/projects/site/a.ts')).toEqual({ id: 'project', owner: 'owner of project', relative: 'a.ts' })
   expect(sync.folderAt('/home/Aeven-old/a.ts')).toBeUndefined()
   expect(sync.folderAt('/home')).toBeUndefined()
+  expect(device('MAC', { all: '/', slash: '/home/Aeven/' }).sync.folderAt('/home/Aeven')).toEqual({ id: 'slash', owner: 'owner of slash', relative: '' })
 })

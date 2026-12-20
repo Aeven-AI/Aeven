@@ -110,18 +110,24 @@ export class SiteNames {
   /** Names sites gave up; none is assigned again, so an old address never leads to another account's site. */
   private readonly released = new Set<string>()
   private writing: Promise<void> = Promise.resolve()
+  private changes = 0
 
   /**
    * @param file - absolute path of the registry file.
-   * @param changed - told each record after it is stored, such as to share it with the account's other devices.
+   * @param changed - told the records one write stored, such as to share them with the account's other devices.
    * @param shown - told a record whose conversation now has other published sites, names or addresses: the record as
    * stored, or as it was for a site that is gone.
    */
   constructor(
     private readonly file: string,
-    private readonly changed?: (record: SiteRecord) => void,
+    private readonly changed?: (records: readonly SiteRecord[]) => void,
     private readonly shown?: (record: SiteRecord) => void,
   ) {}
+
+  /** A number that grows with every change of the registry. */
+  get revision(): number {
+    return this.changes
+  }
 
   /**
    * Read the registry file.
@@ -314,6 +320,34 @@ export class SiteNames {
    * the folder's published site stands.
    */
   async adopt(site: AdoptedSite, owner: string): Promise<SiteRecord | undefined> {
+    return (await this.adoptAll([{ site, owner }]))[0]
+  }
+
+  /**
+   * Take over several folders' sites as {@link SiteNames.adopt} does each, in order, and write the file once.
+   * @param sites - each site as the other device recorded it, with the account it belongs to here.
+   * @returns the stored records, without those that changed nothing.
+   */
+  async adoptAll(sites: ReadonlyArray<{ readonly site: AdoptedSite; readonly owner: string }>): Promise<SiteRecord[]> {
+    const shown: SiteRecord[] = []
+    const stored: SiteRecord[] = []
+    for (const { site, owner } of sites) {
+      const before = this.byFolder.get(keyOf(site.sessionId, site.folder))
+      const record = this.takeOver(site, owner)
+      if (record === undefined) continue
+      this.set(record)
+      stored.push(record)
+      if (publicState(before) !== publicState(record)) shown.push(record)
+    }
+    if (stored.length === 0) return stored
+    await this.save()
+    this.changed?.(stored)
+    for (const record of shown) this.shown?.(record)
+    return stored
+  }
+
+  /** The record an adopted site gets, with the name it displaces given up; undefined when the site is refused. */
+  private takeOver(site: AdoptedSite, owner: string): SiteRecord | undefined {
     const key = keyOf(site.sessionId, site.folder)
     const named = this.byName.get(site.name)
     if (named !== undefined && keyOf(named.sessionId, named.folder) !== key) return undefined
@@ -324,14 +358,14 @@ export class SiteNames {
       this.released.add(known.name)
     }
     this.released.delete(site.name)
-    return this.put({
+    return {
       name: site.name, id: site.id, sessionId: site.sessionId, folder: site.folder, owner, createdAt: site.createdAt,
       ...site.published === undefined ? {} : { published: site.published },
       // The people invited are the site's, so they stay with a record of the same site.
       ...known?.id !== site.id || known.shared === undefined ? {} : { shared: known.shared },
       ...site.claimed === undefined ? {} : { claimed: site.claimed },
       ...site.changedAt === undefined ? {} : { changedAt: site.changedAt },
-    })
+    }
   }
 
   /**
@@ -392,8 +426,8 @@ export class SiteNames {
     }
     if (moved.length === 0 && !dropped) return moved
     await this.save()
+    if (moved.length > 0) this.changed?.(moved)
     for (const record of moved) {
-      this.changed?.(record)
       if (record.published === undefined) continue
       this.shown?.({ ...record, sessionId: from })
       this.shown?.(record)
@@ -454,19 +488,24 @@ export class SiteNames {
     return name
   }
 
+  private set(record: SiteRecord): void {
+    this.byName.set(record.name, record)
+    this.byFolder.set(keyOf(record.sessionId, record.folder), record)
+  }
+
   /** Store a record under its name and folder, and write the file. */
   private async put(record: SiteRecord): Promise<SiteRecord> {
     const before = this.byFolder.get(keyOf(record.sessionId, record.folder))
-    this.byName.set(record.name, record)
-    this.byFolder.set(keyOf(record.sessionId, record.folder), record)
+    this.set(record)
     await this.save()
-    this.changed?.(record)
+    this.changed?.([record])
     if (publicState(before) !== publicState(record)) this.shown?.(record)
     return record
   }
 
   /** Write the registry, after any write already under way, through a temporary file so a reader never sees half of it. */
   private save(): Promise<void> {
+    this.changes += 1
     const write = this.writing.then(async () => {
       await mkdir(dirname(this.file), { recursive: true })
       const temporary = `${this.file}.${randomBytes(4).toString('hex')}.tmp`

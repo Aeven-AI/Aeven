@@ -19,6 +19,7 @@ import JsonlSessionPersistence from '@aeven/session-persistence-jsonl'
 import SqliteSessionQueryEngine, {
   SESSION_QUERY_SQLITE_SCHEMA_VERSION,
 } from '@aeven/session-query-sqlite'
+import { openSearchDatabase } from '../src/schema.ts'
 import {
   SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
   SessionQueryError,
@@ -243,6 +244,30 @@ async function liveContext(config: ConstructorParameters<typeof SqliteSessionQue
 }
 
 describe('SQLite session search', () => {
+  it('lists stored sessions once for a search that reads no log', async () => {
+    TestPersistence.reset([{ meta: header('stored'), events: messageEvents('listed once') }])
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(TestPersistence)
+    await ctx.plugin(SqliteSessionQueryEngine, { path: ':memory:', openAt: 'first-search' })
+    await ctx.sessionQuery.searchSessions({ query: 'listed' })
+    TestPersistence.snapshotSignals = []
+    expect((await ctx.sessionQuery.searchSessions({ query: 'listed' })).items).toHaveLength(1)
+    expect(TestPersistence.snapshotSignals).toHaveLength(1)
+  })
+
+  it('finds a match count by its document instead of reading every one', async () => {
+    const db = await openSearchDatabase(':memory:', 'delete', 0)
+    try {
+      const plan = db.prepare('EXPLAIN QUERY PLAN UPDATE temp.match_counts SET phrase_count = ? WHERE source = ? AND doc_rowid = ?')
+        .all(1, 'live', 1) as Array<{ detail: string }>
+      expect(plan.map(step => step.detail)).toEqual([expect.stringMatching(/^SEARCH temp\.match_counts USING PRIMARY KEY/)])
+    } finally {
+      db.close()
+    }
+  })
+
   it('defaults and validates opening policy and persisted inspection concurrency through its Cordis config', async () => {
     const defaultCtx = await liveContext()
     expect((defaultCtx.sessionQuery as SqliteSessionQueryEngine).config.openAt).toBe('startup')
@@ -1253,8 +1278,8 @@ describe('SQLite reconciliation and source lifecycle', () => {
 
     await expect(ctx.sessionQuery.searchSessions({ query: 'needle' }))
       .resolves.toMatchObject({ items: [{ header: durable }] })
-    // Two attempts list twice each; the retry reuses the committed revision.
-    expect(lists).toBe(4)
+    // The first attempt reads the log and lists again after it; the retry reuses the committed revision and lists once.
+    expect(lists).toBe(3)
     expect(TestPersistence.inspections.get(durable.id)).toBe(1)
     list.mockRestore()
   })

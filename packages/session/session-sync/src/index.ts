@@ -48,6 +48,15 @@ interface ProjectMirror {
   readonly mirror: SessionMirror
 }
 
+/** A scope whose mirror failed to start and starts again later. */
+interface StartRetry {
+  readonly timer: ReturnType<typeof setTimeout>
+  /** Settles once the failed mirror closed. */
+  readonly closed: Promise<void>
+  /** The shared project's id, for a project's scope. */
+  readonly project?: string | undefined
+}
+
 /** Where one mirror's events go: the accounts that see its sessions, and how an input it hands over is applied. */
 interface Audience {
   /** @returns the accounts signed in here that see the mirror's sessions. */
@@ -123,6 +132,10 @@ export default class SessionSync extends SessionHandoff {
   private storingErasures: Promise<void> = Promise.resolve()
   /** Each scope's last seen sync state; a status event also reports progress, so only a change to online reconnects. */
   private readonly states = new Map<string, string>()
+  /** The scopes whose mirror failed to start, until the next attempt. */
+  private readonly startRetries = new Map<string, StartRetry>()
+  /** The last wait before another start of each scope's mirror, in milliseconds; dropped once one started. */
+  private readonly startWaits = new Map<string, number>()
   /** The shared project, or none, of each session whose header this process saw; a known id without a value has none. */
   private readonly sessionProjects = new Map<SessionId, string | undefined>()
 
@@ -240,6 +253,11 @@ export default class SessionSync extends SessionHandoff {
       await Promise.all(this.allMirrors().map(mirror => mirror.dispose()))
       this.mirrors.clear()
       this.projects.clear()
+      // A start that failed meanwhile finds its mirror gone and is not retried.
+      const retries = [...this.startRetries.values()]
+      for (const { timer } of retries) clearTimeout(timer)
+      this.startRetries.clear()
+      await Promise.all(retries.map(retry => retry.closed))
       await this.storingErasures
     }, 'session-sync.mirrors')
   }
@@ -429,6 +447,42 @@ export default class SessionSync extends SessionHandoff {
     return mirror.start()
   }
 
+  /**
+   * Start another mirror for a scope whose mirror failed to start, after {@link SessionSyncTuning.publishMs} and then
+   * twice the last wait. Until then no mirror serves the scope, as while its sync is off, so its sessions stay usable.
+   * @param scope - the account or the project's sync scope.
+   * @param mirror - the failed mirror, already out of the map that served it.
+   * @param start - starts another one.
+   * @param project - the shared project's id, for a project's scope.
+   */
+  private retryStart(scope: string, mirror: SessionMirror, start: () => void, project?: string): void {
+    const last = this.startWaits.get(scope)
+    const wait = last === undefined ? this.config.publishMs : last * 2
+    this.startWaits.set(scope, wait)
+    const closed = mirror.dispose().catch((error: unknown) => {
+      this.ctx.logger.warn(`session sync: closing a mirror that did not start failed: ${String(error)}`)
+    })
+    const timer = setTimeout(() => {
+      this.startRetries.delete(scope)
+      start()
+    }, wait)
+    this.startRetries.set(scope, { timer, closed, project })
+  }
+
+  /**
+   * Whether a scope still waits to start its mirror again; a connection that came back ends the wait.
+   * @param scope - the account or the project's sync scope.
+   * @param cameOnline - whether the scope just came online.
+   */
+  private awaitsStart(scope: string, cameOnline: boolean): boolean {
+    const retry = this.startRetries.get(scope)
+    if (retry === undefined) return false
+    if (!cameOnline) return true
+    clearTimeout(retry.timer)
+    this.startRetries.delete(scope)
+    return false
+  }
+
   private track(owner: string): void {
     const state = this.ctx.sync.status(owner).state
     const previous = this.states.get(owner)
@@ -439,17 +493,22 @@ export default class SessionSync extends SessionHandoff {
       return
     }
     if (state === 'disabled' || state === 'starting') return
+    if (this.awaitsStart(owner, state === 'online' && previous !== 'online')) return
     const mirror = this.createMirror(owner, {
       accounts: () => [owner],
       deliver: (sessionId, input) => this.deliver(owner, sessionId, input),
     }, sessionId => this.released(owner, sessionId), accountScope(owner))
     this.mirrors.set(owner, mirror)
     this.startMirror(mirror, owner).then(async () => {
+      this.startWaits.delete(owner)
       // The projects this account syncs here list this device under its account device entry, read from this mirror.
       for (const project of this.projectsOf(owner)) project.mirror.refreshDevice()
       await this.publishModels(owner)
     }, (error: unknown) => {
       this.ctx.logger.warn(`session sync: starting failed: ${String(error)}`)
+      if (this.mirrors.get(owner) !== mirror) return
+      this.mirrors.delete(owner)
+      this.retryStart(owner, mirror, () => { this.track(owner) })
     })
   }
 
@@ -469,6 +528,7 @@ export default class SessionSync extends SessionHandoff {
       return
     }
     if (state === 'disabled' || state === 'starting') return
+    if (this.awaitsStart(scope, state === 'online' && previous !== 'online')) return
     const projectId = this.ctx.sync.projectOf(scope)
     if (projectId === undefined) return
     const members = (): ReadonlySet<string> => this.ctx.sync.projectMembers(projectId)
@@ -500,8 +560,11 @@ export default class SessionSync extends SessionHandoff {
       },
     })
     this.projects.set(projectId, { id: projectId, scope, mirror })
-    this.startMirror(mirror, `project:${projectId}`).catch((error: unknown) => {
+    this.startMirror(mirror, `project:${projectId}`).then(() => { this.startWaits.delete(scope) }, (error: unknown) => {
       this.ctx.logger.warn(`session sync: starting a shared project's sync failed: ${String(error)}`)
+      if (this.projects.get(projectId)?.mirror !== mirror) return
+      this.projects.delete(projectId)
+      this.retryStart(scope, mirror, () => { this.trackProject(scope) }, projectId)
     })
   }
 
@@ -534,14 +597,19 @@ export default class SessionSync extends SessionHandoff {
    */
   private async leftProject(scope: string): Promise<void> {
     const left = this.projectByScope(scope)
-    if (left === undefined) return
-    this.projects.delete(left.id)
+    const retry = this.startRetries.get(scope)
+    const projectId = left?.id ?? retry?.project
+    if (projectId === undefined) return
+    clearTimeout(retry?.timer)
+    this.startRetries.delete(scope)
+    this.startWaits.delete(scope)
+    this.projects.delete(projectId)
     this.states.delete(scope)
-    if (this.waitingErasures.delete(`project:${left.id}`)) this.storeWaitingErasures()
+    if (this.waitingErasures.delete(`project:${projectId}`)) this.storeWaitingErasures()
     try {
-      await left.mirror.dispose()
+      await (left === undefined ? retry?.closed : left.mirror.dispose())
       for (const { header } of await this.ctx.sessionPersistence.listSnapshots()) {
-        if (header.project !== left.id) continue
+        if (header.project !== projectId) continue
         const owner = header.owner
         await this.eraseSynced(() => owner === undefined ? Promise.resolve() : this.released(owner, header.id), header.id, undefined)
       }

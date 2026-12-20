@@ -27,6 +27,9 @@ export interface SharedSites {
 /** The open `app-preview/sites` documents, by sync scope: an account, or `project-<id>` for a shared project. */
 export class SiteDocuments {
   private readonly open = new Map<string, Promise<SyncDocument | undefined>>()
+  /** The latest change of each open document that {@link SiteDocuments.keep} did not make, counted over them all. */
+  private readonly changes = new Map<string, number>()
+  private count = 0
 
   /**
    * @param ctx - the plugin's context; `sync` is read optionally.
@@ -52,6 +55,20 @@ export class SiteDocuments {
     return opensDocuments(this.ctx.get('sync')?.status(scope))
   }
 
+  /**
+   * A value that stays the same while a scope's document holds what {@link SiteDocuments.read} last answered and what
+   * {@link SiteDocuments.keep} added to it.
+   * @param scope - the sync scope.
+   * @returns the value, 0 while sync does not serve the scope, or undefined for a document that has yet to open.
+   */
+  stamp(scope: string): number | undefined {
+    return this.changes.get(scope) ?? (this.served(scope) ? undefined : 0)
+  }
+
+  private changedNow(scope: string): void {
+    this.changes.set(scope, ++this.count)
+  }
+
   private attach(scope: string): Promise<SyncDocument | undefined> {
     const existing = this.open.get(scope)
     if (existing !== undefined) return existing
@@ -59,8 +76,11 @@ export class SiteDocuments {
     if (sync === undefined || !this.served(scope)) return Promise.resolve(undefined)
     const opening = sync.openDocument(scope, DOCUMENT).then((handle) => {
       handle.doc.getMap<SiteEntry>(MAP).observe((_event, transaction: Transaction) => {
-        if (!transaction.local) this.arrived(scope)
+        if (transaction.local) return
+        this.changedNow(scope)
+        this.arrived(scope)
       })
+      if (this.open.get(scope) === opening) this.changedNow(scope)
       return handle
     }, (error: unknown) => {
       this.open.delete(scope)
@@ -116,6 +136,7 @@ export class SiteDocuments {
     if (map !== undefined && (entry === undefined || !('removedAt' in entry))) {
       // After the site's last change, which a device whose clock is ahead may have recorded.
       map.set(key, { removedAt: laterThan(entry === undefined ? undefined : entry.site.changedAt ?? entry.site.createdAt) })
+      this.changedNow(scope)
     }
   }
 
@@ -127,6 +148,7 @@ export class SiteDocuments {
   async close(scope: string): Promise<void> {
     const opening = this.open.get(scope)
     this.open.delete(scope)
+    this.changes.delete(scope)
     ;(await opening)?.close()
   }
 
