@@ -1,7 +1,9 @@
+import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createProcessShutdown,
   PROCESS_SHUTDOWN_TIMEOUT_MS,
+  watchStopping,
 } from '../src/process-shutdown.ts'
 
 function deferred(): { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void } {
@@ -177,5 +179,30 @@ describe('process shutdown', () => {
     expect(complete).toHaveBeenCalledOnce()
     expect(exit).toHaveBeenCalledOnce()
     expect(exit).toHaveBeenCalledWith(130)
+  })
+
+  it('names the plugins that were still stopping when it forces the exit', async () => {
+    const ctx = new Context()
+    const held = deferred()
+    await ctx.plugin({
+      name: 'parent',
+      apply: async (parent: Context) => {
+        await parent.plugin({ name: 'slow', apply: (child: Context) => { child.effect(() => () => held.promise) } })
+        await parent.plugin({ name: 'quick', apply: (child: Context) => { child.effect(() => () => Promise.resolve()) } })
+      },
+    })
+    const warnings: string[] = []
+    const exited = deferred()
+    const stopping = watchStopping(ctx)
+    const shutdown = createProcessShutdown(
+      () => ctx.fiber.dispose(), () => { exited.resolve() }, vi.fn(), 50, (message) => { warnings.push(message) }, stopping,
+    )
+    const pending = shutdown.shutdown(0)
+    await exited.promise
+
+    expect(warnings).toEqual(['shutdown: the application did not finish disposing within 50 ms; exiting; still stopping: slow'])
+    held.resolve()
+    await pending
+    expect(stopping()).toEqual([])
   })
 })
