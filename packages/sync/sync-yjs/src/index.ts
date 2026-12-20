@@ -77,8 +77,10 @@ export interface Config {
   churnUpdates: number
   /** The period `churnUpdates` is counted over, in milliseconds. */
   churnWindowMs: number
-  /** Share of an account store's file that free pages may take before the file is rewritten without them at open. */
+  /** Share of an account store's file that free pages may take before the file is rewritten without them. */
   reclaimFreeRatio: number
+  /** How long after a store opens its free pages are considered, and after that again while the account is busy, in milliseconds. */
+  reclaimDelayMs: number
   /** Received frames opened on the sync worker and stored in one transaction per batch. */
   applyFrames: number
   /** Pause between two batches while a backlog waits, in milliseconds; it bounds the CPU and disk share of catch-up. */
@@ -166,6 +168,10 @@ interface Account {
   relay?: RelayConnection
   /** Ends the connection loop's current wait early, such as after the user turned sync back on. */
   wake: () => void
+  /** Runs until the store's free pages are considered. */
+  reclaimTimer?: NodeJS.Timeout
+  /** The rewrite of the store's file, running or ended. */
+  reclaiming?: Promise<void>
   /** An access token the relay refused; it is not presented again, and a newer one replaces it. */
   refusedBearer?: string
   /** The local-network links while this device holds the account key; undefined when they failed to start. */
@@ -202,6 +208,7 @@ export default class YjsSync extends Sync {
     churnUpdates: Schema.natural().min(1).default(10_000),
     churnWindowMs: Schema.natural().min(1_000).default(3_600_000),
     reclaimFreeRatio: Schema.number().min(0).max(1).default(0.5),
+    reclaimDelayMs: Schema.natural().default(120_000),
     applyFrames: Schema.natural().min(1).default(200),
     applyPauseMs: Schema.natural().default(16),
     pageFrames: Schema.natural().min(1).default(500),
@@ -223,6 +230,8 @@ export default class YjsSync extends Sync {
   private readonly tokenRef: CredentialRef
   /** One worker thread, shared by every account, opens received frames and merges document updates. */
   private readonly offload = new SyncOffload()
+  /** The rewrites of store files, one after another. */
+  private reclaims: Promise<void> = Promise.resolve()
   private disposed = false
 
   /**
@@ -248,6 +257,7 @@ export default class YjsSync extends Sync {
         await account.loop
         await (await account.lan)?.close()
         await account.vault.dispose()
+        await this.endReclaim(account)
         account.store.close()
       }))
       this.accounts.clear()
@@ -292,7 +302,6 @@ export default class YjsSync extends Sync {
     if (account !== undefined) return account
     const path = project === undefined ? accountHomePath(owner, ...STORE_SEGMENTS) : this.projectPath(owner)
     const store = new SyncStore(path, owner)
-    store.reclaim(this.config.reclaimFreeRatio)
     const vault = new AccountVault(
       store,
       {
@@ -345,8 +354,46 @@ export default class YjsSync extends Sync {
     account = { store, vault, wake: () => {}, ...project === undefined ? {} : { project } }
     this.accounts.set(owner, account)
     account.loop = this.connectLoop(owner, account)
+    this.reclaimLater(owner, account)
     this.updateLan(owner)
     return account
+  }
+
+  /** Rewrite the account's store without its free pages once the account is idle, one store of this Host at a time. */
+  private reclaimLater(owner: string, account: Account): void {
+    account.reclaimTimer = setTimeout(() => {
+      if (!account.vault.idle()) {
+        this.reclaimLater(owner, account)
+        return
+      }
+      if (!account.store.reclaimable(this.config.reclaimFreeRatio)) return
+      this.reclaims = this.reclaims.then(() => {
+        if (!this.live(owner, account)) return
+        account.reclaiming = this.reclaim(account.store)
+        return account.reclaiming
+      })
+    }, this.config.reclaimDelayMs)
+    account.reclaimTimer.unref()
+  }
+
+  /** Rewrite one store's file on a worker of its own, so received frames of every account are still opened meanwhile. */
+  private async reclaim(store: SyncStore): Promise<void> {
+    const worker = new SyncOffload()
+    store.expectRewrite(true)
+    try {
+      await worker.reclaim(store.path, this.config.reclaimFreeRatio)
+    } catch (error) {
+      this.ctx.logger.warn('sync: recovering the free space of %s failed: %s', store.path, error)
+    } finally {
+      store.expectRewrite(false)
+      await worker.dispose()
+    }
+  }
+
+  /** Stop recovering free space for an account whose store closes next; a rewrite already running ends first. */
+  private async endReclaim(account: Account): Promise<void> {
+    clearTimeout(account.reclaimTimer)
+    await account.reclaiming
   }
 
   /** Start the account's local-network links once this device holds the account key, and stop them when it stops syncing. */
@@ -658,6 +705,7 @@ export default class YjsSync extends Sync {
     account.wake()
     await account.loop
     await account.vault.dispose()
+    await this.endReclaim(account)
     account.store.close()
     rmSync(join(this.projectPath(scope), '..'), { recursive: true, force: true })
   }

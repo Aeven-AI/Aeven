@@ -267,6 +267,11 @@ export class AccountVault {
   private queued = 0
   /** Each document's compaction and snapshot, one at a time. */
   private readonly maintenance = new Map<OpaqueId, Promise<void>>()
+  /** The pass of each document that waits for the running one; what falls due meanwhile joins it. */
+  private readonly waitingPasses = new Map<OpaqueId, {
+    readonly due: { snapshot: boolean; compact: boolean }
+    readonly settled: Promise<void>
+  }>()
   /** Sender counters accepted recently, `device:document:counter`, oldest first. */
   private readonly accepted = new Set<string>()
   /** The repair document, open while this vault serves the account. */
@@ -395,6 +400,14 @@ export class AccountVault {
       ...this.error === undefined ? {} : { error: this.error },
       ...this.protection === undefined ? {} : { protection: this.protection },
     }
+  }
+
+  /**
+   * Whether nothing of the account is being stored, sent, or merged right now.
+   * @returns true while no frame waits either way and no document's maintenance runs.
+   */
+  idle(): boolean {
+    return this.applying === undefined && this.catchingUp === undefined && this.flushing === undefined && this.maintenance.size === 0
   }
 
   private setState(state: SyncState): void {
@@ -949,7 +962,8 @@ export class AccountVault {
     for (const [id, updates] of applied) {
       const open = this.docs.get(id)
       if (open !== undefined) {
-        for (const update of updates) Y.applyUpdate(open.doc, update, REMOTE)
+        // One transaction, so observers hear of the batch once, with every key it changed.
+        open.doc.transact(() => { for (const update of updates) Y.applyUpdate(open.doc, update, REMOTE) }, REMOTE)
         this.noteMissing(id, missingClocks(open.doc))
       }
       const afterSnapshot = sinceSnapshot.get(id)
@@ -1340,10 +1354,23 @@ export class AccountVault {
       || this.store.docUpdatesSinceMerge(id).bytes > this.tuning.compactBytes
   }
 
-  /** Queue one maintenance pass of a document behind the pass already running for it. */
-  private scheduleMaintenance(id: OpaqueId, snapshotDue: boolean, compact?: boolean): Promise<void> {
-    const run = (this.maintenance.get(id) ?? Promise.resolve()).then(() => this.maintain(id, snapshotDue, compact))
+  /** Queue one maintenance pass of a document behind the pass already running for it, or join the pass that waits. */
+  private scheduleMaintenance(id: OpaqueId, snapshot: boolean, compact = false): Promise<void> {
+    const waiting = this.waitingPasses.get(id)
+    if (waiting !== undefined) {
+      waiting.due.snapshot ||= snapshot
+      waiting.due.compact ||= compact
+      return waiting.settled
+    }
+    const due = { snapshot, compact }
+    const run = (this.maintenance.get(id) ?? Promise.resolve()).then(async () => {
+      this.waitingPasses.delete(id)
+      // The pass before this one may have merged the updates this one was queued for.
+      const merge = due.compact || this.compactionDue(id)
+      if (merge || due.snapshot) await this.maintain(id, due.snapshot, merge)
+    })
     const settled = run.catch((error: unknown) => { this.warn(`sync: compacting document ${id} failed`, error) })
+    this.waitingPasses.set(id, { due, settled })
     this.maintenance.set(id, settled)
     void settled.then(() => { if (this.maintenance.get(id) === settled) this.maintenance.delete(id) })
     return settled
@@ -1385,7 +1412,7 @@ export class AccountVault {
     await this.scheduleMaintenance(id, false, true)
   }
 
-  private async maintain(id: OpaqueId, snapshotDue: boolean, compact = this.compactionDue(id)): Promise<void> {
+  private async maintain(id: OpaqueId, snapshotDue: boolean, compact: boolean): Promise<void> {
     const key = this.key()
     if (key === undefined) return
     const generation = this.generation

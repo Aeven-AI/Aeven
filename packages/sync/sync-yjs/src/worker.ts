@@ -6,7 +6,7 @@
 import { parentPort } from 'node:worker_threads'
 import Database from 'better-sqlite3'
 import { openEnvelope, sealEnvelope, toBase64Url, type OpaqueId } from '@aeven/sync-vault'
-import { compactWithMissing, counterFloor, mapEntries, missingFrom, NEXT_COUNTER_SQL, prepareFrame } from './frames.ts'
+import { compactWithMissing, counterFloor, freePagesExceed, mapEntries, missingFrom, NEXT_COUNTER_SQL, prepareFrame } from './frames.ts'
 import type { MaintainRequest, OpenedFrame, ReconcileRequest, WorkerReply, WorkerRequest } from './offload.ts'
 
 const connections = new Map<string, Database.Database>()
@@ -90,6 +90,22 @@ function reconcile(request: ReconcileRequest): boolean {
   }).immediate()
 }
 
+/** Rewrite a store's file without its free pages when they exceed a share of it, over a connection of its own. */
+function reclaim(request: Extract<WorkerRequest, { method: 'reclaim' }>): boolean {
+  const db = new Database(request.path, { fileMustExist: true })
+  try {
+    db.pragma('busy_timeout = 5000')
+    if (!freePagesExceed(db, request.freeRatio)) return false
+    db.exec('VACUUM')
+    // The first copies the rewritten pages beside other connections' writes, so the second holds writes only briefly.
+    db.pragma('wal_checkpoint(PASSIVE)')
+    db.pragma('wal_checkpoint(TRUNCATE)')
+    return true
+  } finally {
+    db.close()
+  }
+}
+
 /** Read the values a document's stored updates wrote under each key of some root maps, without integrating them. */
 function entries(request: Extract<WorkerRequest, { method: 'entries' }>): Record<string, Record<string, unknown[]>> {
   const rows = connection(request.path).prepare('SELECT data FROM doc_updates WHERE id = ? ORDER BY seq').all(request.doc) as Array<{ data: Buffer }>
@@ -115,7 +131,8 @@ parentPort?.on('message', (request: WorkerRequest) => {
       : request.method === 'prepare' ? prepareFrame(request.frame, request.accountKey, request.maxBytes)
         : request.method === 'entries' ? entries(request)
           : request.method === 'reconcile' ? reconcile(request)
-            : maintain(request)
+            : request.method === 'reclaim' ? reclaim(request)
+              : maintain(request)
     reply = { id: request.id, ok: true, value }
   } catch (error) {
     reply = { id: request.id, ok: false, message: error instanceof Error ? error.message : String(error) }

@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { brandString } from '@aeven/brand'
 import { generateVaultKey, type DeviceId, type OpaqueId } from '@aeven/sync-vault'
 import { WebSocketServer } from 'ws'
+import { SyncOffload } from '../src/offload.ts'
 import { RelayConnection, RelayError, type RelayHandlers } from '../src/relay.ts'
 import { SyncStore } from '../src/store.ts'
 import { FakeRelay } from './fake-relay.ts'
@@ -180,17 +181,28 @@ describe('SyncStore', () => {
     restarted.close()
   })
 
-  it('rewrites its file without free pages once they exceed the given share, and keeps what is stored', () => {
+  it('rewrites its file without free pages once they exceed the given share, and keeps what is stored', async () => {
     const store = new SyncStore(tempPath(), owner)
     const kept = brandString<OpaqueId>('kept')
     const grown = brandString<OpaqueId>('grown')
     store.appendDocUpdate(kept, Uint8Array.of(7))
-    expect(store.reclaim(0.5)).toBe(false)
-    for (let index = 0; index < 64; index++) store.appendDocUpdate(grown, new Uint8Array(65_536).fill(index))
-    store.retireDocument(grown)
-    expect(store.reclaim(0.5)).toBe(true)
-    expect(store.reclaim(0.5)).toBe(false)
-    expect(store.docUpdates(kept)).toEqual([Uint8Array.of(7)])
+    const worker = new SyncOffload()
+    try {
+      expect(store.reclaimable(0.5)).toBe(false)
+      expect(await worker.reclaim(store.path, 0.5)).toBe(false)
+      for (let index = 0; index < 64; index++) store.appendDocUpdate(grown, new Uint8Array(65_536).fill(index))
+      store.retireDocument(grown)
+      expect(store.reclaimable(0.5)).toBe(true)
+      store.expectRewrite(true)
+      const rewriting = worker.reclaim(store.path, 0.5)
+      store.appendDocUpdate(kept, Uint8Array.of(8))
+      expect(await rewriting).toBe(true)
+      store.expectRewrite(false)
+      expect(store.reclaimable(0.5)).toBe(false)
+      expect(store.docUpdates(kept)).toEqual([Uint8Array.of(7), Uint8Array.of(8)])
+    } finally {
+      await worker.dispose()
+    }
     store.close()
   })
 

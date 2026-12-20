@@ -89,6 +89,18 @@ export function mapEntries(updates: readonly Uint8Array[], maps: readonly string
 export const NEXT_COUNTER_SQL = 'INSERT INTO counters (id, counter) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET counter = max(counter + 1, excluded.counter) RETURNING counter'
 
 /**
+ * Whether free pages exceed a share of a database file.
+ * @param db - a connection to it.
+ * @param db.pragma - reads one pragma's value.
+ * @param freeRatio - the share.
+ * @returns whether they do.
+ */
+export function freePagesExceed(db: { pragma(source: string, options: { simple: true }): unknown }, freeRatio: number): boolean {
+  const pages = db.pragma('page_count', { simple: true }) as number
+  return pages > 0 && db.pragma('freelist_count', { simple: true }) as number / pages > freeRatio
+}
+
+/**
  * The lowest counter a frame sealed now may carry: the time in microseconds. Receivers drop a frame whose counter
  * does not exceed the last one they accepted from the same device for the same document, so a device whose stored
  * counters restarted, such as after dropping and taking back the same account key, would otherwise be refused until

@@ -8,9 +8,14 @@ import { dirname } from 'node:path'
 import Database from 'better-sqlite3'
 import type { SyncKeyMode } from '@aeven/sync'
 import { fromBase64Url, generateDeviceId, toBase64Url, type DeviceId, type EnvelopeHeader, type OpaqueId } from '@aeven/sync-vault'
-import { counterFloor, NEXT_COUNTER_SQL } from './frames.ts'
+import { counterFloor, freePagesExceed, NEXT_COUNTER_SQL } from './frames.ts'
 
 const SCHEMA_VERSION = 3
+
+/** Longest a write waits for another connection's, in milliseconds. */
+const BUSY_MS = 5_000
+/** Longest a write waits while the file is rewritten, in milliseconds; a rewrite takes seconds per 100 MB kept. */
+const REWRITE_MS = 600_000
 
 /**
  * The statements that bring a store from the version they are listed under to the next one in place, keeping
@@ -78,7 +83,7 @@ export class SyncStore {
     this.db = new Database(path)
     this.db.pragma('journal_mode = WAL')
     // The sync worker writes compactions and snapshots through its own connection.
-    this.db.pragma('busy_timeout = 5000')
+    this.db.pragma(`busy_timeout = ${String(BUSY_MS)}`)
     // In WAL mode NORMAL keeps every commit atomic; a crash loses at most the last commits, and the relay cursor
     // commits with the frames it covers, so catch-up resumes from there.
     this.db.pragma('synchronous = NORMAL')
@@ -138,19 +143,21 @@ export class SyncStore {
   }
 
   /**
-   * Rewrite the database file without its free pages when they exceed a share of it. Deleted updates leave free pages
-   * that later writes reuse but that never return to the disk, so a document that once grew large keeps the file
-   * large. The rewrite blocks until it is done.
-   * @param freeRatio - the share of free pages above which the file is rewritten.
-   * @returns whether the file was rewritten.
+   * Whether free pages exceed a share of the database file. Deleted updates leave free pages that later writes reuse
+   * but that never return to the disk, so a document that once grew large keeps the file large.
+   * @param freeRatio - the share.
+   * @returns whether rewriting the file would free more than that share of it.
    */
-  reclaim(freeRatio: number): boolean {
-    const pages = this.db.pragma('page_count', { simple: true }) as number
-    const free = this.db.pragma('freelist_count', { simple: true }) as number
-    if (pages === 0 || free / pages <= freeRatio) return false
-    this.db.exec('VACUUM')
-    this.db.pragma('wal_checkpoint(TRUNCATE)')
-    return true
+  reclaimable(freeRatio: number): boolean {
+    return freePagesExceed(this.db, freeRatio)
+  }
+
+  /**
+   * Let writes wait for another connection that rewrites the file instead of failing after {@link BUSY_MS}.
+   * @param rewriting - whether a rewrite is about to start, or ended.
+   */
+  expectRewrite(rewriting: boolean): void {
+    this.db.pragma(`busy_timeout = ${String(rewriting ? REWRITE_MS : BUSY_MS)}`)
   }
 
   /** Close the database. */
@@ -182,7 +189,7 @@ export class SyncStore {
    * @returns true once the document was retired here.
    */
   isRetired(id: OpaqueId): boolean {
-    this.retired ??= new Set((this.statement("SELECT key FROM meta WHERE key LIKE 'retired:%'").all() as Array<{ key: string }>)
+    this.retired ??= new Set((this.statement("SELECT key FROM meta WHERE key >= 'retired:' AND key < 'retired;'").all() as Array<{ key: string }>)
       .map(row => row.key.slice('retired:'.length)))
     return this.retired.has(id)
   }

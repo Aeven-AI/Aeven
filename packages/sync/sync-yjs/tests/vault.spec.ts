@@ -431,6 +431,73 @@ describe('a vault on two devices', () => {
     expect(a.vault.status().state).toBe('offline')
   })
 
+  it('queues one pass for everything that falls due while another runs, and none that would write nothing', async () => {
+    const owner = `vault-owner-${String(++accounts)}`
+    const a = device(owner, { ...TUNING, compactAfter: 10, snapshotAfter: 35 })
+    await connect(owner, a)
+    const doc = a.vault.openDocument('doc')
+    const id = a.vault.documentId('doc')
+    const write = (count: number): void => { for (let index = 0; index < count; index++) doc.doc.getMap('m').set('k', index) }
+    const settled = async (): Promise<void> => { await vi.waitFor(() => { expect(a.vault.idle()).toBe(true) }) }
+    const maintain = offload.maintain.bind(offload)
+    let release = (): void => {}
+    // Each pass reads the stored updates only when released.
+    const passes = vi.spyOn(offload, 'maintain').mockImplementation(async (request) => {
+      await new Promise<void>((resolve) => { release = resolve })
+      return await maintain(request)
+    })
+    try {
+      write(11)
+      await vi.waitFor(() => { expect(passes).toHaveBeenCalledTimes(1) })
+      write(9)
+      release()
+      await settled()
+      expect(passes).toHaveBeenCalledTimes(1)
+      expect(a.store.docUpdateCount(id)).toBe(1)
+
+      // A snapshot falls due while a compaction runs: one more pass queues it.
+      write(10)
+      await vi.waitFor(() => { expect(passes).toHaveBeenCalledTimes(2) })
+      write(20)
+      release()
+      await vi.waitFor(() => { expect(passes).toHaveBeenCalledTimes(3) })
+      release()
+      await settled()
+      expect(passes).toHaveBeenCalledTimes(3)
+      expect(passes.mock.lastCall?.[0].snapshot).toBeDefined()
+      await vi.waitFor(() => { expect(relay.account(owner).snapshots).toHaveLength(1) })
+    } finally {
+      passes.mockRestore()
+      doc.close()
+    }
+  })
+
+  it('tells observers once of a received batch, with every key it changed', async () => {
+    const owner = `vault-owner-${String(++accounts)}`
+    const a = device(owner)
+    const b = device(owner)
+    await connect(owner, a)
+    await connect(owner, b)
+    const copy = b.vault.openDocument('doc')
+    const heard: Array<{ keys: string[]; local: boolean }> = []
+    copy.doc.getMap('m').observe((event, transaction) => { heard.push({ keys: [...event.keysChanged] as string[], local: transaction.local }) })
+    const source = new Y.Doc()
+    const id = b.vault.documentId('doc')
+    const accountKey = b.store.accountKey()!
+    const sender = generateDeviceId()
+    let seq = b.store.relayCursor()
+    source.on('update', (payload: Uint8Array) => {
+      seq += 1
+      b.vault.receiveFrame(seq, sealEnvelope({ kind: 'update', id, accountKey, device: sender, counter: seq, payload }))
+    })
+    // The first frame is taken at once; the others wait together behind it.
+    for (const key of ['one', 'two', 'three', 'four']) source.getMap('m').set(key, 1)
+    await vi.waitFor(() => { expect(copy.doc.getMap('m').size).toBe(4) })
+    expect(heard).toEqual([{ keys: ['one'], local: false }, { keys: ['two', 'three', 'four'], local: false }])
+    source.destroy()
+    copy.close()
+  })
+
   it('receives again, once sync is back on, the frames it dropped when the user turned sync off while they were being applied', async () => {
     const owner = `vault-owner-${String(++accounts)}`
     const a = device(owner)
