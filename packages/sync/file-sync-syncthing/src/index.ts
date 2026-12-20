@@ -387,11 +387,13 @@ export default class SyncthingFileSync extends FileSync {
     if (!this.unapplied && known?.path === folder.path && known.owner === folder.owner
       && known.derived === folder.derived && known.exact === folder.exact
       && samePeers(known.peers, folder.peers)) return
+    // Recorded only once its directory is there: a share that failed on it is not taken for done when asked for again.
+    await mkdir(folder.path, { recursive: true })
+    const place = await realpath(folder.path)
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
+    this.places.set(folder.id, place)
     this.ended.delete(folder.id)
     this.left.delete(folder.id)
-    await mkdir(folder.path, { recursive: true })
-    this.places.set(folder.id, await realpath(folder.path))
     this.demand()
     await this.write(async (running) => {
       await this.startOverIfReplaced(running, folder)

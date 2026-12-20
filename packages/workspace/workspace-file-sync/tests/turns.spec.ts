@@ -120,6 +120,31 @@ describe('the files a conversation\'s last turn left', () => {
     expect(Date.now() - started).toBeLessThan(WAIT_MS / 2)
   })
 
+  it('waits for a device that comes back after it was found off', async () => {
+    const [mac, laptop] = await pair()
+    mac.turns.began(chat, '/aeven/chats')
+    mac.write('chats/app.html')
+    await mac.turns.ended(chat)
+    mac.online = false
+    expect(await laptop.turns.missing(chat, never)).toBe('mac')
+    mac.online = true
+    setTimeout(() => { mac.deliver(laptop) }, 60)
+    expect(await laptop.turns.missing(chat, never)).toBeUndefined()
+  })
+
+  it('waits again for a device that connects after a wait on the others ran out', async () => {
+    const [mac, laptop] = await pair()
+    laptop.others.push(new Device('cloud'))
+    mac.turns.began(chat, '/aeven/chats')
+    mac.write('chats/app.html')
+    await mac.turns.ended(chat)
+    mac.online = false
+    expect(await laptop.turns.missing(chat, never)).toBe('mac')
+    mac.online = true
+    setTimeout(() => { mac.deliver(laptop) }, 60)
+    expect(await laptop.turns.missing(chat, never)).toBeUndefined()
+  })
+
   it('accepts the files from any device, so one that is off holds nothing back', async () => {
     const [mac, laptop] = await pair()
     mac.turns.began(chat, '/aeven/chats')

@@ -157,6 +157,22 @@ export function addsTo(update: Uint8Array, held: Map<number, number>): boolean {
 }
 
 /**
+ * Whether Yjs may drop a deleted item's content. A map entry hidden by a write whose device had not seen it keeps its
+ * content while its key has a value, so a Consumer can still compare the two when it opens the document; see
+ * `keepLaterEntries` of `@aeven/sync`. An entry of the visible entry's own writer was seen by it.
+ * @param item - the deleted item.
+ * @returns false for such a hidden entry.
+ */
+export function collectable(item: Y.Item): boolean {
+  const { parentSub, right } = item
+  if (parentSub === null || right === null || !(item.content instanceof Y.ContentAny)) return true
+  if (Y.compareIDs(right.origin, item.lastId)) return true
+  const parent = item.parent as Y.AbstractType<unknown>
+  const visible = parent._map.get(parentSub)
+  return parent._item !== null || visible === undefined || visible.deleted || visible.id.client === item.id.client
+}
+
+/**
  * Collect deleted content while retaining the Yjs clocks, delete set, and unresolved dependencies.
  * @param updates - stored updates in application order.
  * @returns a complete update of the same document.
@@ -171,9 +187,10 @@ export function compactUpdates(updates: readonly Uint8Array[]): Uint8Array {
  * @returns the complete update and each writer's first missing clock, empty when nothing is pending.
  */
 export function compactWithMissing(updates: readonly Uint8Array[]): { merged: Uint8Array; missing: Array<[number, number]> } {
-  const doc = new Y.Doc()
+  const doc = new Y.Doc({ gcFilter: collectable })
   try {
-    for (const update of updates) Y.applyUpdate(doc, update)
+    // One transaction, so what may be collected is decided on the complete copy.
+    doc.transact(() => { for (const update of updates) Y.applyUpdate(doc, update) })
     return { merged: Y.encodeStateAsUpdate(doc), missing: missingClocks(doc) }
   } finally {
     doc.destroy()

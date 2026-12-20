@@ -29,7 +29,7 @@ import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
 import type {} from '@aeven/file-sync'
 import type {} from '@aeven/host-account-data'
-import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
+import type { FileSync, FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type {} from '@aeven/sync'
 import type {} from '@aeven/system-prompt'
@@ -177,6 +177,27 @@ export function aevenFolderId(owner: string): FileSyncFolderId {
   return brandString<FileSyncFolderId>(`${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`)
 }
 
+/**
+ * The folders shared on their own that lie inside a directory, such as a workspace's copy; tooling folders hold none.
+ * @param directory - the absolute directory.
+ * @param folderAt - the shared folder containing a path, as file sync answers it.
+ * @returns their ids.
+ */
+async function foldersInside(directory: string, folderAt: FileSync['folderAt']): Promise<FileSyncFolderId[]> {
+  const found: FileSyncFolderId[] = []
+  const pending = [directory]
+  for (let current = pending.pop(); current !== undefined; current = pending.pop()) {
+    for (const entry of await readdir(current, { withFileTypes: true })) {
+      if (!entry.isDirectory() || LEGACY_SKIPPED.has(entry.name)) continue
+      const path = join(current, entry.name)
+      const place = folderAt(path)
+      if (place?.relative === '') found.push(place.id)
+      pending.push(path)
+    }
+  }
+  return found
+}
+
 /** The account's Aeven folder on this device, shared through file sync while it runs. */
 export class AevenFolder extends Service {
   /** Deployment configuration; see {@link Config}. */
@@ -203,6 +224,10 @@ export class AevenFolder extends Service {
   private readonly claimed = new Map<string, string | undefined>()
   /** Each account's folder once {@link folderOf} settled, for the synchronous runtime context. */
   private readonly settled = new Map<string, string>()
+  /** Accounts whose folder the running file sync took; the others are shared on their next status change. */
+  private readonly shared = new Set<string>()
+  /** Purged accounts whose data here was erased, which get no folder again. */
+  private readonly erased = new Set<string>()
   /** Each account's last pending storage operation, which the next one waits for. */
   private readonly storageQueue = new Map<string, Promise<void>>()
 
@@ -223,8 +248,12 @@ export class AevenFolder extends Service {
         return () => { clearInterval(timer) }
       })
     }
-    ctx.on('sync/status', (owner) => {
-      void this.attach(owner).then(() => this.config.announcePeer ? this.announce(owner) : undefined)
+    ctx.on('sync/status', (owner) => { void this.follow(owner) })
+    if (config.announcePeer) ctx.on('sync/devices', (owner) => { this.refreshPeers(owner).catch(this.warn) })
+    // File sync may start after the account's sync did, and a restarted one holds neither folders nor peers.
+    ctx.inject(['fileSync'], () => {
+      this.shared.clear()
+      for (const owner of this.documents.keys()) void this.follow(owner).then(() => this.refreshPeers(owner)).catch(this.warn)
     })
     ctx.on('sync/reset', (owner) => { void this.reset(owner) })
     // A session with no folder of its own works in a folder inside this one, so the files it makes reach every device.
@@ -249,13 +278,7 @@ export class AevenFolder extends Service {
           const folder = await this.ownedFolder(owner)
           if (folder !== undefined) await out.directory('Aeven folder', folder, rel => rel === OWNER_FILE || rel.startsWith('.st'))
         },
-        erase: async (owner) => {
-          const folder = await this.ownedFolder(owner)
-          if (folder === undefined) return
-          for (const name of await readdir(folder)) await rm(join(folder, name), { recursive: true, force: true })
-          this.claimed.delete(owner)
-          this.settled.delete(owner)
-        },
+        erase: owner => this.erase(owner),
       }), 'aeven-folder-sync: account data')
     })
     if (config.advertise) ctx.inject(['systemPrompt'], (scoped) => {
@@ -274,6 +297,31 @@ export class AevenFolder extends Service {
   }
 
   /**
+   * Delete a purged account's folder here, and only here: file sync stops before any file goes, so no deletion reaches
+   * the person's other devices. The folder is then free for the device's other accounts.
+   * @param owner - the purged account.
+   * @throws when file sync keeps the folder, whose files then stay.
+   */
+  private async erase(owner: string): Promise<void> {
+    this.erased.add(owner)
+    await this.reset(owner)
+    const folder = await this.ownedFolder(owner)
+    if (folder === undefined) return
+    const fileSync = this.ctx.get('fileSync')
+    if (fileSync !== undefined) {
+      await fileSync.unshare(aevenFolderId(owner))
+      for (const id of await foldersInside(folder, path => fileSync.folderAt(path))) await fileSync.unshare(id)
+    }
+    // The owner file goes last, so a folder that still holds the account's files is never another account's to claim.
+    const names = (await readdir(folder)).filter(name => name !== OWNER_FILE)
+    for (const name of [...names, OWNER_FILE]) await rm(join(folder, name), { recursive: true, force: true })
+    this.claimed.clear()
+    this.settled.delete(owner)
+    this.shared.delete(owner)
+    for (const other of this.documents.keys()) void this.follow(other)
+  }
+
+  /**
    * The Aeven folder of an account on this device. Without `perAccount`, the first account to ask claims `path`.
    * @param owner - the account.
    * @returns its absolute directory, or undefined when another account of this device owns the folder.
@@ -289,10 +337,12 @@ export class AevenFolder extends Service {
   /**
    * {@link folderOf}, answered synchronously for directory resolution.
    * @param owner - the account.
-   * @returns its absolute directory, or undefined when another account of this device owns the folder.
+   * @returns its absolute directory, or undefined when another account of this device owns the folder or the account
+   * was erased.
    * @throws when the folder or its owner file cannot be created or read.
    */
   private folderNow(owner: string): string | undefined {
+    if (this.erased.has(owner)) return undefined
     if (this.claimed.has(owner)) return this.claimed.get(owner)
     const folder = this.config.perAccount ? join(this.config.path, owner) : this.claim(owner)
     this.claimed.set(owner, folder)
@@ -497,6 +547,17 @@ export class AevenFolder extends Service {
     return undefined
   }
 
+  /** Attach an account whose sync status changed, share its folder when file sync has not taken it yet, and announce. */
+  private async follow(owner: string): Promise<void> {
+    const attached = this.documents.has(owner)
+    const handle = await this.attach(owner)
+    const device = this.ctx.get('sync')?.status(owner).device
+    if (attached && handle !== undefined && device !== undefined && !this.shared.has(owner)) {
+      await this.publishPath(owner, device, handle).catch(this.warn)
+    }
+    if (this.config.announcePeer) await this.announce(owner)
+  }
+
   /** Open the account's paths document, publish this device's folder, and share the folder through file sync. */
   private attach(owner: string): Promise<SyncDocument | undefined> {
     const existing = this.documents.get(owner)
@@ -508,7 +569,15 @@ export class AevenFolder extends Service {
       return Promise.resolve(undefined)
     }
     const opening: Promise<SyncDocument | undefined> = sync.openDocument(owner, PATHS)
-      .then(handle => this.publishPath(owner, device, handle))
+      .then(async (handle) => {
+        try {
+          await this.publishPath(owner, device, handle)
+          return handle
+        } catch (error) {
+          handle.close()
+          throw error
+        }
+      })
       .catch((error: unknown) => {
         // A failure anywhere in the opening leaves nothing cached, so the account's next status change tries again.
         if (this.documents.get(owner) === opening) this.documents.delete(owner)
@@ -520,33 +589,26 @@ export class AevenFolder extends Service {
   }
 
   /**
-   * Publish this device's folder in the account's paths document and share the folder; a failure closes the handle.
+   * Publish this device's folder in the account's paths document and share the folder.
    * @param owner - the account.
    * @param device - this device's id in the account.
    * @param handle - the open paths document.
-   * @returns the handle.
    */
-  private async publishPath(owner: string, device: string, handle: SyncDocument): Promise<SyncDocument> {
-    try {
-      const path = await this.folderOf(owner)
-      const map: YMap<SyncedPath> = handle.doc.getMap<SyncedPath>(PATHS)
-      if (path === undefined) {
-        // Another account of this device owns the folder; this account's other devices map no path to it.
-        if (map.has(device)) map.delete(device)
-        return handle
-      }
-      const legacyChats = this.config.legacyChats !== undefined && existsSync(this.config.legacyChats) ? this.config.legacyChats : undefined
-      const published = map.get(device)
-      if (published?.path !== path || published.legacyChats !== legacyChats) {
-        map.set(device, legacyChats === undefined ? { path } : { path, legacyChats })
-      }
-      await this.share(owner, path)
-      if (legacyChats !== undefined) this.copyLegacySoon(owner, legacyChats, path)
-      return handle
-    } catch (error) {
-      handle.close()
-      throw error
+  private async publishPath(owner: string, device: string, handle: SyncDocument): Promise<void> {
+    const path = await this.folderOf(owner)
+    const map: YMap<SyncedPath> = handle.doc.getMap<SyncedPath>(PATHS)
+    if (path === undefined) {
+      // Another account of this device owns the folder; this account's other devices map no path to it.
+      if (map.has(device)) map.delete(device)
+      return
     }
+    const legacyChats = this.config.legacyChats !== undefined && existsSync(this.config.legacyChats) ? this.config.legacyChats : undefined
+    const published = map.get(device)
+    if (published?.path !== path || published.legacyChats !== legacyChats) {
+      map.set(device, legacyChats === undefined ? { path } : { path, legacyChats })
+    }
+    await this.share(owner, path)
+    if (legacyChats !== undefined) this.copyLegacySoon(owner, legacyChats, path)
   }
 
   /** The pending or running copy of the former chats folder, so it starts once per run. */
@@ -647,25 +709,17 @@ export class AevenFolder extends Service {
    * @returns the handle.
    */
   private async listPeers(owner: string, device: string, handle: SyncDocument): Promise<SyncDocument> {
-    const sync = this.ctx.get('sync')
     const fileSync = this.ctx.get('fileSync')
-    if (sync === undefined || fileSync === undefined) throw new Error('sync or file sync stopped')
+    if (fileSync === undefined) throw new Error('file sync stopped')
     const map: YMap<SyncedPeer> = handle.doc.getMap<SyncedPeer>('peers')
     const peer = await fileSync.peerId()
     if (map.get(device)?.peer !== peer || map.get(device)?.hosted !== true) map.set(device, { peer, hosted: true })
-    const refresh = async (): Promise<void> => {
-      const listed = new Set((await sync.devices(owner)).map(entry => String(entry.id)))
-      const peers = [...map.entries()]
-        .filter(([id, entry]) => id !== device && listed.has(id) && entry.hosted !== true)
-        .map(([, entry]) => brandString<FileSyncPeerId>(entry.peer))
-      await fileSync.setPeers(owner, peers)
-    }
     const observer = (_event: YMapEvent<SyncedPeer>, transaction: Transaction): void => {
-      if (!transaction.local) refresh().catch(this.warn)
+      if (!transaction.local) this.setPeers(owner, device, handle).catch(this.warn)
     }
     map.observe(observer)
     try {
-      await refresh()
+      await this.setPeers(owner, device, handle)
     } catch (error) {
       map.unobserve(observer)
       throw error
@@ -673,16 +727,39 @@ export class AevenFolder extends Service {
     return handle
   }
 
+  /** Share an announced account's folder with the devices it lists now: a removed one stops, a joined one starts. */
+  private async refreshPeers(owner: string): Promise<void> {
+    const handle = await this.peerDocuments.get(owner)
+    const device = this.ctx.get('sync')?.status(owner).device
+    if (handle !== undefined && device !== undefined) await this.setPeers(owner, device, handle)
+  }
+
+  /** Give file sync the peers of the account's listed devices, without this one and other hosted ones. */
+  private async setPeers(owner: string, device: string, handle: SyncDocument): Promise<void> {
+    const sync = this.ctx.get('sync')
+    const fileSync = this.ctx.get('fileSync')
+    if (sync === undefined || fileSync === undefined) throw new Error('sync or file sync stopped')
+    const listed = new Set((await sync.devices(owner)).map(entry => String(entry.id)))
+    const peers = [...handle.doc.getMap<SyncedPeer>('peers').entries()]
+      .filter(([id, entry]) => id !== device && listed.has(id) && entry.hosted !== true)
+      .map(([, entry]) => brandString<FileSyncPeerId>(entry.peer))
+    await fileSync.setPeers(owner, peers)
+  }
+
   private readonly warn = (error: unknown): void => {
     this.ctx.logger('aeven-folder-sync').warn(`aeven-folder-sync: ${String(error)}`)
   }
 
-  /** Share the account's Aeven folder with its other devices and its file cloud copy, when file sync runs. */
+  /**
+   * Share the account's Aeven folder with its other devices and its file cloud copy, when file sync runs; a failure is
+   * tried again on the account's next status change.
+   */
   private async share(owner: string, path: string): Promise<void> {
     const fileSync = this.ctx.get('fileSync')
     if (fileSync === undefined) return
     try {
       await fileSync.share({ id: aevenFolderId(owner), owner, path })
+      this.shared.add(owner)
     } catch (error: unknown) {
       this.ctx.logger('aeven-folder-sync').warn(`sharing the Aeven folder failed: ${String(error)}`)
     }

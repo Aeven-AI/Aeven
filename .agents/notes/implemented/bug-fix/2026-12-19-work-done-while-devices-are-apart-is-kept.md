@@ -45,6 +45,10 @@ Descriptors travel in documents and arrive before the files they describe, while
 
 What another device names is checked as foreign input: a checkpoint's paths reach `.git` under none of the names a file system knows it by, and a Host serving many accounts follows no symbolic link inside an account's folder.
 
+A stored document is compared with the same rule when it opens (`keepLaterEntries`), because a change can arrive while the document is closed, and compaction keeps the content of an entry until a write that saw it replaces it. Only writes made without seeing each other are compared by time; a write that saw the other one stands.
+
+Git sync knows its own stash entry by its commit, never by its position, so it neither drops nor applies an entry of the person. Going back removes only files the checkpoint added. Members of a shared project on one Host share one work tree, so arrivals are queued by repository and turns and applies by work tree path. While this device has not joined a project's scope, the project's data travels nowhere, rather than in the member's own account. Erasing an account ends the sharing of its folder before it deletes a file, so the deletion reaches no other device.
+
 What a chat writes waits in the outbox while sync is off, as its documents do. The Files pane asks again for a site whose request failed, loads once the app answers, and says in plain words when the app cannot be reached.
 
 ## Alternatives considered

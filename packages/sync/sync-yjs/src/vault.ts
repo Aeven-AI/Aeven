@@ -14,7 +14,7 @@ import {
 import { SyncKeyHolderMismatch, type SyncDocument, type SyncKeyHolder, type SyncKeyMode, type SyncPasskey, type SyncPasskeyDevice, type SyncProtection, type SyncState, type SyncStatus } from '@aeven/sync'
 import type { SyncOffload } from './offload.ts'
 import { publishFrameLimit, publishRequestBytes, type PublishFrame, type RelayConnection, RelayError } from './relay.ts'
-import { addsTo, missingClocks, prepareFrame } from './frames.ts'
+import { addsTo, collectable, missingClocks, prepareFrame } from './frames.ts'
 import type { SyncStore } from './store.ts'
 
 /** Logical name whose opaque id is the account's local-network tag. */
@@ -376,6 +376,7 @@ export class AccountVault {
     if (!enabled) {
       this.relay = undefined
       this.connection?.close()
+      this.dropInbound()
     }
     this.setState(!enabled ? 'disabled' : this.store.accountKey() === undefined ? 'starting' : 'offline')
   }
@@ -711,17 +712,19 @@ export class AccountVault {
     try {
       const key = this.key()
       if (key === undefined) return
+      const generation = this.generation
+      const current = (): boolean => this.relay === relay && this.generation === generation
       // Frames still queued reach the relay first, so they are not sent a second time as part of a difference.
       await this.flush()
-      if (this.relay !== relay || this.store.pending() > 0) return
+      if (!current() || this.store.pending() > 0) return
       const ids = this.store.writtenDocuments()
       for (let start = 0; start < ids.length; start += RELAY_DOCS_LIMIT) {
         const batch = ids.slice(start, start + RELAY_DOCS_LIMIT)
         const held = await this.relayCopies(relay, batch, key)
-        if (held === undefined || this.relay !== relay) return
+        if (held === undefined || !current()) return
         let queued = false
         for (const id of batch) {
-          if (this.relay !== relay) return
+          if (!current()) return
           const sent = await this.offload.reconcile({
             path: this.store.path, doc: id, held: held.get(id) ?? [], accountKey: key, device: this.device,
           })
@@ -729,6 +732,7 @@ export class AccountVault {
         }
         if (queued) void this.flush()
         await pause(this.tuning.applyPauseMs)
+        if (this.generation !== generation) return
       }
       this.store.markReconciled()
     } catch (error) {
@@ -843,6 +847,12 @@ export class AccountVault {
     this.changed()
   }
 
+  /** Drop the frames not applied yet; they stay on the relay after the stored cursor, where catch-up resumes. */
+  private dropInbound(): void {
+    this.inbound.clear()
+    this.received = this.store.relayCursor()
+  }
+
   private async applyInbound(): Promise<void> {
     while (this.inbound.size > 0) {
       try {
@@ -852,8 +862,7 @@ export class AccountVault {
         this.error = 'download'
         this.changed()
         this.warn('sync: applying received frames failed; catching up again', error)
-        this.inbound.clear()
-        this.received = this.store.relayCursor()
+        this.dropInbound()
         const relay = this.relay
         this.detach()
         relay?.close()
@@ -868,7 +877,7 @@ export class AccountVault {
   private async applyBatch(): Promise<void> {
     const key = this.key()
     if (key === undefined) {
-      this.inbound.clear()
+      this.dropInbound()
       return
     }
     const frames: Array<{ seq: number; frame: Uint8Array }> = []
@@ -1082,7 +1091,7 @@ export class AccountVault {
     const id = this.documentId(name)
     let open = this.docs.get(id)
     if (open === undefined) {
-      const doc = new Y.Doc()
+      const doc = new Y.Doc({ gcFilter: collectable })
       // One transaction for the whole replay: each update applied on its own pays a transaction's cleanup.
       doc.transact(() => {
         for (const update of this.store.docUpdates(id)) Y.applyUpdate(doc, update, REMOTE)
@@ -1379,14 +1388,18 @@ export class AccountVault {
   private async maintain(id: OpaqueId, snapshotDue: boolean, compact = this.compactionDue(id)): Promise<void> {
     const key = this.key()
     if (key === undefined) return
+    const generation = this.generation
     const missing = await this.offload.maintain({
       path: this.store.path,
       doc: id,
       compact,
+      accountKey: key,
       ...snapshotDue
-        ? { snapshot: { accountKey: key, device: this.device, covers: this.store.relayCursor() } }
+        ? { snapshot: { device: this.device, covers: this.store.relayCursor() } }
         : {},
     })
+    // The documents started over under another key meanwhile: the id names nothing kept now.
+    if (this.generation !== generation) return
     this.noteMissing(id, missing)
     if (snapshotDue) void this.flush()
   }
@@ -1480,8 +1493,11 @@ export class AccountVault {
   async synchronize(): Promise<void> {
     const relay = this.relay
     if (relay === undefined || this.state !== 'online') throw new Error('session handover needs an online vault')
-    await this.flush()
-    if (this.store.pending() > 0 || this.relay !== relay) throw new Error('session handover has unpublished changes')
+    // A frame queued as a pass ends leaves with the pass after it.
+    do {
+      await this.flush()
+      if (this.error === 'upload' || this.relay !== relay) throw new Error('session handover has unpublished changes')
+    } while (this.store.pending() > 0)
     await this.catchingUp
     await this.catchUp(relay)
     if (this.relay !== relay) throw new Error('session handover lost its connection')

@@ -25,6 +25,8 @@ function device(
     accountFolder?: string
     managedRoot?: string
     path?: string
+    /** The workspace arrived from another device and has no directory here. */
+    arriving?: boolean
     members?: ReadonlySet<string>
     paused?: boolean
     /** The account's Aeven folder here. */
@@ -34,7 +36,8 @@ function device(
   } = {},
 ) {
   const workspace = {
-    id: 'w1', kind: 'folder', path: options.path ?? '/tmp/shared-project-w1', owner, title: 'Plan', isBuiltIn: false,
+    id: 'w1', owner,
+    ...options.arriving === true ? { kind: 'remote' } : { kind: 'folder', path: options.path ?? '/tmp/shared-project-w1' }, title: 'Plan', isBuiltIn: false,
     updatedAt: '2026-12-11T00:00:00.000Z',
   }
   const bind = vi.fn(() => Promise.resolve())
@@ -229,6 +232,19 @@ describe('a workspace shared as a project', () => {
     expect(bound.share).toHaveBeenCalledWith({ id: 'f-project', owner: SCOPE, path: target })
   })
 
+  it('on a Host of many accounts, binds an arriving workspace only once the project is described as a folder', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'shared-project-arriving-')))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const members = new Set(['owner', 'member'])
+    // Git sync clones a project's repository only for a workspace bound to no directory.
+    const repository = device('member', 'member', { managedRoot: root, arriving: true, members })
+    await repository.pass()
+    expect(repository.bind).not.toHaveBeenCalled()
+    const folder = device('member', 'member', { managedRoot: root, arriving: true, members, described: true })
+    await folder.pass()
+    expect(folder.bind).toHaveBeenCalledWith('w1', join(root, '.projects', PROJECT))
+  })
+
   it('on a Host of many accounts, seeds the copy with an app\'s link to its packages', async () => {
     const root = await mkdtemp(join(tmpdir(), 'shared-project-linked-'))
     cleanups.push(() => rm(root, { recursive: true, force: true }))
@@ -258,10 +274,11 @@ describe('a workspace shared as a project', () => {
  * One Host serving the accounts `owner` and `member`, each with its own workspace bound to the project's one folder,
  * and the project's documents, counting each time they are opened and closed.
  */
-function host() {
+function host(setup: { described: boolean; arriving?: string } = { described: true }) {
   const path = '/tmp/shared-project-managed-copy'
   const workspaces = ['owner', 'member'].map(owner => ({
-    id: `w-${owner}`, kind: 'folder', path, owner, title: 'Plan', isBuiltIn: false, updatedAt: '2026-12-11T00:00:00.000Z',
+    id: `w-${owner}`, owner, title: 'Plan', isBuiltIn: false, updatedAt: '2026-12-11T00:00:00.000Z',
+    ...setup.arriving === owner ? { kind: 'remote' } : { kind: 'folder', path },
   }))
   let present = new Set(['owner', 'member'])
   const members = new Set(['owner', 'member'])
@@ -270,7 +287,7 @@ function host() {
   const project = { peers: new Y.Doc(), folders: new Y.Doc(), members: new Y.Doc() }
   project.members.getMap('members').set('owner', 'owner')
   project.members.getMap('members').set('member', 'member')
-  project.folders.getMap('folders').set(PROJECT, { folder: 'f-project', bytes: 10, files: 1 })
+  if (setup.described) project.folders.getMap('folders').set(PROJECT, { folder: 'f-project', bytes: 10, files: 1 })
   const documents: Record<string, Y.Doc> = { 'file-sync/peers': project.peers, 'file-sync/folders': project.folders, 'project/members': project.members }
   const unshare = vi.fn(() => Promise.resolve())
   const ctx = {
@@ -299,18 +316,24 @@ function host() {
   const internals = files as unknown as {
     accounts: Map<string, Promise<unknown>>
     reconcileNow(owner: string): Promise<void>
-    bindManagedProject(): Promise<boolean>
+    bindManagedProject(workspace: { id: string; kind: string }): Promise<boolean>
+    indexLinks(owner: string, scopes: ReadonlySet<string>): void
     sharedOf(workspace: string): unknown
   }
-  // Both workspaces are bound to the Host's one copy already.
-  internals.bindManagedProject = () => Promise.resolve(false)
+  // A workspace with a directory is bound to the Host's one copy already.
+  const bound: string[] = []
+  internals.bindManagedProject = (workspace) => {
+    if (workspace.kind === 'remote') bound.push(workspace.id)
+    return Promise.resolve(workspace.kind === 'remote')
+  }
   for (const owner of ['owner', 'member']) {
     const shared = new Y.Doc()
     shared.getMap('workspaces').set(`w-${owner}`, { projectId: PROJECT, scope: SCOPE })
     internals.accounts.set(owner, Promise.resolve({ device: 'd1', peers: { doc: new Y.Doc() }, folders: { doc: new Y.Doc() }, shared: { doc: shared } }))
+    internals.indexLinks(owner, new Set([SCOPE]))
   }
   return {
-    files, unshare, opened, closed, members,
+    files, unshare, opened, closed, members, bound,
     pass: (owner: string) => internals.reconcileNow(owner),
     sharedOf: (workspace: string) => internals.sharedOf(workspace),
     remove: (owner: string) => { present = new Set([...present].filter(entry => entry !== owner)) },
@@ -332,6 +355,14 @@ describe('a shared project\'s folder on a Host serving many accounts', () => {
     h.remove('owner')
     await h.pass('owner')
     expect(h.unshare).toHaveBeenCalledWith('f-project')
+  })
+
+  it('binds a member\'s arriving workspace once the owner\'s account on the same Host describes the folder', async () => {
+    const h = host({ described: false, arriving: 'member' })
+    await h.pass('member')
+    expect(h.bound).toEqual([])
+    await h.pass('owner')
+    await vi.waitFor(() => { expect(h.bound).toEqual(['w-member']) })
   })
 
   it('closes the project\'s documents and stops sharing its folder once the last member here left, and opens them afresh on a rejoin', async () => {

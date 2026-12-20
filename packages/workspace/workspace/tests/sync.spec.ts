@@ -12,9 +12,11 @@ import { Context } from '@deepseek-ai/cordis'
 import Storage from '@aeven/storage'
 import { DomainFacility } from '@aeven/storage-domain'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
+import type { Doc } from 'yjs'
 import { SESSION_FORMAT_VERSION, SessionId, type SessionHeader } from '@aeven/session'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
 import WorkspaceRegistry, { MANAGED_PROJECTS_FOLDER, WorkspaceSessionHeldError, type WorkspaceId } from '../src/index.ts'
+import { WorkspaceSync } from '../src/sync.ts'
 
 const OWNER = 'owner-a'
 const contexts: Context[] = []
@@ -555,7 +557,8 @@ describe('the Trash of a device that was away', () => {
   it('restores an item another device with a clock ahead of this one moved to the Trash', async () => {
     const network = new MemorySyncNetwork()
     const desktop = await device(network.device())
-    const phone = await device(network.device())
+    const phoneSync = network.device()
+    const phone = await device(phoneSync)
     const workspace = await desktop.create(await folder('ahead'), 'Ahead', OWNER)
     await until(() => titles(phone).includes('Ahead') ? true : undefined, 'the workspace on the phone')
     const real = Date.now
@@ -564,5 +567,37 @@ describe('the Trash of a device that was away', () => {
     await until(() => phone.list().find(entry => entry.id === workspace.id)?.trashedAt, 'the Trash on the phone')
     await phone.restoreWorkspace(workspace.id)
     await until(() => desktop.list().find(entry => entry.id === workspace.id)?.trashedAt === undefined ? true : undefined, 'the restore on the desktop')
+    // Back to the Trash: the mark counts as later than the restore it replaces, on devices of every build.
+    const marks = (await phoneSync.asSync().openDocument(OWNER, 'workspaces/2')).doc.getMap<{ trashed: boolean; at: number }>('trashedWorkspaces')
+    const restoredAt = marks.get(workspace.id)?.at ?? 0
+    await phone.trashWorkspace(workspace.id)
+    await until(() => desktop.list().find(entry => entry.id === workspace.id)?.trashedAt, 'the Trash on the desktop again')
+    expect(marks.get(workspace.id)).toEqual({ trashed: true, at: restoredAt + 1 })
+  })
+
+  it('opens with the later of the marks two devices made while apart, though the other one hid it before it opened', async () => {
+    const network = new MemorySyncNetwork()
+    const devices = [network.device(), network.device()] as const
+    const open = async (device: MemorySyncDevice, client: number): Promise<Doc> => {
+      const { doc } = await device.asSync().openDocument(OWNER, 'workspaces/2')
+      doc.clientID = client
+      return doc
+    }
+    const [later, earlier] = [await open(devices[0], 1), await open(devices[1], 2)]
+    for (const device of devices) device.setState('offline')
+    later.getMap('trashed').set('chat', { trashed: false, at: 2000 })
+    later.getMap('archived').set('chat', { archived: false, at: 2000 })
+    earlier.getMap('trashed').set('chat', { trashed: true, at: 1000 })
+    earlier.getMap('archived').set('chat', { archived: true, at: 1000 })
+    for (const device of devices) device.setState('online')
+    expect(later.getMap('trashed').get('chat')).toEqual({ trashed: true, at: 1000 })
+
+    const ctx = new Context()
+    contexts.push(ctx)
+    ctx.provide('sync', devices[0].asSync())
+    const opened = new WorkspaceSync(ctx, () => {}, () => {})
+    expect((await opened.trashMarks(OWNER))?.sessions.get('chat')).toEqual({ trashed: false, at: 2000 })
+    expect((await opened.archiveMarks(OWNER))?.get('chat')).toBe(false)
+    expect(earlier.getMap('trashed').get('chat')).toEqual({ trashed: false, at: 2000 })
   })
 })

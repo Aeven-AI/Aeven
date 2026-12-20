@@ -129,8 +129,8 @@ const DIFF = 'changes.diff'
 const UNTRACKED = 'untracked'
 /** Name of the description written last inside a checkpoint folder. */
 const META = 'checkpoint.json'
-/** The stash entry that holds a work tree's own changes while a checkpoint is brought in. */
-const STASH = 'stash@{0}'
+/** Message of the stash entry that holds a work tree's own changes while a checkpoint is brought in. */
+const STASH = 'Aeven: before applying work from another device'
 /** Keeps the changes of this device that the checkpoint brought in last already held, instead of a stash entry each time. */
 const REPLACED = 'refs/aeven/replaced'
 /** Untracked files one confined copy or one `git hash-object` takes, which keeps its argv well under the system's limit. */
@@ -603,20 +603,26 @@ export class WorkState {
     return skip.length === 0 ? [] : ['--', ':/', ...skip.map(name => `:(exclude,top,glob)**/${name}/**`)]
   }
 
-  /** Put a work tree's own changes into a stash. */
-  private async stash(path: string): Promise<void> {
+  /**
+   * Put a work tree's own changes into a stash entry, which its commit names: the person's own entries may lie before
+   * or after it.
+   * @returns the entry's commit, or undefined when the work tree had no changes left to keep.
+   */
+  private async stash(path: string): Promise<string | undefined> {
     const run = (args: string[]) => this.git.run(args, { cwd: path })
-    const entry = async (): Promise<string> => (await run(['rev-parse', '--verify', '--quiet', 'refs/stash'])).stdout.trim()
-    const before = await entry()
+    const entries = async (): Promise<string[]> => (await run(['stash', 'list', '--format=%H %s'])).stdout.split('\n')
+    const before = new Set(await entries())
+    const made = async (): Promise<string | undefined> =>
+      (await entries()).find(entry => !before.has(entry) && entry.endsWith(STASH))?.split(' ')[0]
     for (let attempt = 0; ; attempt++) {
-      const pushed = await run(
-        ['stash', 'push', '--include-untracked', '-m', 'Aeven: before applying work from another device', ...this.besidesSkipped()],
-      )
-      if (pushed.exitCode === 0) return
-      if (await entry() !== before) {
+      const pushed = await run(['stash', 'push', '--include-untracked', '-m', STASH, ...this.besidesSkipped()])
+      // Git exits 0 without an entry when there is nothing to keep.
+      const kept = await made()
+      if (pushed.exitCode === 0) return kept
+      if (kept !== undefined) {
         // Another program's lock stopped Git after it kept the changes and before it took them out of the work tree.
-        await this.discard(run, [])
-        return
+        await this.discard(run, [], kept)
+        return kept
       }
       const left = /index\.stash\.\d+\.lock/u.exec(pushed.stderr)?.[0]
       if (left !== undefined && attempt === 0) {
@@ -641,9 +647,21 @@ export class WorkState {
   }
 
   /** Let go of the stash entry whose changes the checkpoint just brought in holds; the latest one keeps a ref. */
-  private async dropIncluded(run: RunGit): Promise<void> {
-    await run(['update-ref', REPLACED, STASH])
-    await run(['stash', 'drop', STASH])
+  private async dropIncluded(run: RunGit, stashed: string): Promise<void> {
+    await run(['update-ref', REPLACED, stashed])
+    await this.dropStash(run, stashed)
+  }
+
+  /** Remove one stash entry, at whatever place it has now. */
+  private async dropStash(run: RunGit, stashed: string): Promise<void> {
+    const index = (await run(['stash', 'list', '--format=%H'])).stdout.split('\n').indexOf(stashed)
+    if (index !== -1) await run(['stash', 'drop', `stash@{${String(index)}}`])
+  }
+
+  /** Put a work tree's own changes back as they were; the entry stays when Git refuses. */
+  private async popStash(run: RunGit, stashed: string): Promise<void> {
+    if ((await run(['stash', 'apply', '--index', stashed])).exitCode === 0) await this.dropStash(run, stashed)
+    else this.warn(`putting this device's changes back failed; they are in the Git stash entry ${stashed}`)
   }
 
   /**
@@ -725,14 +743,14 @@ export class WorkState {
       // Another branch here of the same name with commits of its own is this device's work.
       if (checkpoint.branch !== undefined && await this.leaves(run, checkpoint)) return 'combined'
     }
-    if (local !== 'none') await this.stash(path)
+    const stashed = local === 'none' ? undefined : await this.stash(path)
     const moved = await this.moveTo(run, checkpoint)
     if (moved.exitCode === 0) {
-      if (local !== 'none') await this.dropIncluded(run)
+      if (stashed !== undefined) await this.dropIncluded(run, stashed)
       return 'same'
     }
     this.warn(`following another device's branch failed: ${moved.stderr.trim().slice(-300)}`)
-    if (local !== 'none') await run(['stash', 'pop', '--index'])
+    if (stashed !== undefined) await this.popStash(run, stashed)
     return 'failed'
   }
 
@@ -764,36 +782,47 @@ export class WorkState {
       this.warn(`${path} and another device each have commits the other does not; the later ones, on this device, stay`)
       return 'combined'
     }
-    if (local !== 'none') await this.stash(path)
+    const stashed = local === 'none' ? undefined : await this.stash(path)
+    // The checkpoint's files that are not in the tree yet: going back deletes no file that was there before.
+    let added: string[] = []
     const back = async (): Promise<void> => {
-      await this.discard(run, files)
+      await this.discard(run, added, stashed)
       const returned = await run(before.branch === '' ? ['checkout', '--detach', before.head] : ['checkout', '-B', before.branch, before.head])
-      if (local !== 'none' && returned.exitCode === 0) await run(['stash', 'pop', '--index'])
+      if (stashed !== undefined && returned.exitCode === 0) await this.popStash(run, stashed)
     }
-    const moved = ahead ? undefined : await this.moveTo(run, checkpoint)
-    if (moved !== undefined && moved.exitCode !== 0) {
-      this.warn(`switching to the work from another device failed: ${moved.stderr.trim().slice(-300)}`)
-      await back()
-      return 'failed'
-    }
-    if (!(await this.bring(run, path, incoming, files, ahead))) {
-      await back()
-      return 'failed'
-    }
-    if (local === 'separate') {
-      const contested = await this.unstash(run, path, incoming, files, later)
-      if (contested === undefined) {
-        await back()
+    const bringAll = async (): Promise<Brought> => {
+      const moved = ahead ? undefined : await this.moveTo(run, checkpoint)
+      if (moved !== undefined && moved.exitCode !== 0) {
+        this.warn(`switching to the work from another device failed: ${moved.stderr.trim().slice(-300)}`)
         return 'failed'
       }
-      if (contested.length > 0 && !later) {
-        this.warn(`${path}: another device changed the same lines later; this device's versions of ${contested.join(', ')} are in a Git stash`)
+      const places = await mapConcurrent(files, this.options.checkpointFileConcurrency, entry => placeIn(path, entry))
+      added = files.filter((_, index) => places[index] === 'free')
+      if (!(await this.bring(run, path, incoming, files, ahead))) return 'failed'
+      if (local === 'separate' && stashed !== undefined) {
+        const kept = await this.unstash(run, path, files, later, stashed)
+        if (kept === undefined) return 'failed'
+        if (kept.length > 0) {
+          this.warn(`${path}: another device changed the same files; this device's versions of ${kept.join(', ')} are in a Git stash`)
+        }
       }
+      return ahead || (local === 'separate' && stashed !== undefined) ? 'combined' : 'same'
+    }
+    let brought: Brought
+    try {
+      brought = await bringAll()
+    } catch (error) {
+      await back()
+      throw error
+    }
+    if (brought === 'failed') {
+      await back()
+      return 'failed'
     }
     // Applied changes stay unstaged, as the files of a work tree somebody edits are.
     await run(['reset', '--quiet'])
-    if (local === 'included') await this.dropIncluded(run)
-    return ahead || local === 'separate' ? 'combined' : 'same'
+    if (local === 'included' && stashed !== undefined) await this.dropIncluded(run, stashed)
+    return brought
   }
 
   /** Apply a checkpoint's changes, staged, and copy its untracked files into a tree without changes of its own. */
@@ -808,7 +837,7 @@ export class WorkState {
         this.warn(`applying the changes from another device failed: ${applied.stderr.trim().slice(-300)}`)
         if (!ahead) return false
         // Where the newer commits here changed the same lines, their version stays; the other files still travel.
-        if ((await this.settle(run, 'ours')).length === 0) await run(['reset', '--hard', '--quiet'])
+        if (await this.settle(run, 'ours') === undefined) await run(['reset', '--hard', '--quiet'])
       }
     }
     return await this.copyIn(path, incoming, files)
@@ -856,67 +885,89 @@ export class WorkState {
   }
 
   /**
-   * Put the stashed changes back on top of a checkpoint just brought in. Where both changed the same lines, or hold an
-   * untracked file differently, one version of the file stays. The stash is dropped once the tree holds all of it.
+   * Put the stashed changes back on top of a checkpoint just brought in. Where both changed the same lines, or hold a
+   * file differently that this device's Git does not track, one version of the file stays. The stash entry is dropped
+   * once the tree holds every version of this device that is to stay, and is kept while it alone holds one.
    * @param files - the untracked files the checkpoint brought.
    * @param later - whether the stashed versions are the ones that stay.
-   * @returns the files both changed differently, or undefined when Git refused to put the stash back.
+   * @param stashed - the stash entry's commit.
+   * @returns the files whose stashed version only the stash holds, or undefined when Git refused to put the stash back.
    */
   private async unstash(
-    run: RunGit, path: string, incoming: string, files: readonly string[], later: boolean,
+    run: RunGit, path: string, files: readonly string[], later: boolean, stashed: string,
   ): Promise<string[] | undefined> {
-    const stashed = await run(['ls-tree', '-r', '-z', `${STASH}^3`])
-    const blobs = new Map(stashed.exitCode !== 0
+    const listed = await run(['ls-tree', '-r', '-z', `${stashed}^3`])
+    // Each untracked file of the stash with its object name.
+    const blobs = new Map(listed.exitCode !== 0
       ? []
-      : stashed.stdout.split('\0').filter(line => line !== '').map((line): [string, string] => {
+      : listed.stdout.split('\0').filter(line => line !== '').map((line): [string, string] => {
         const tab = line.indexOf('\t')
         return [line.slice(tab + 1), line.slice(0, tab).split(' ')[2] ?? '']
       }))
-    const both = files.filter(file => blobs.has(file))
-    const contested: string[] = []
-    for (const batch of batches(both)) {
+    if (files.length > 0) {
+      // Git merges no new file into a tree that holds an untracked one of that name; as a staged file it conflicts.
+      const fresh = await run(['diff', '--name-only', '--no-relative', '--no-renames', '--diff-filter=A', '-z', `${stashed}^1`, stashed])
+      const names = new Set(fresh.stdout.split('\0'))
+      for (const batch of batches(files.filter(file => names.has(file)))) {
+        await run(['--literal-pathspecs', 'add', '--force', '--ignore-errors', '--', ...batch])
+      }
+    }
+    // Git puts back all untracked files or fails, so it gets the tracked changes alone and each file is placed here.
+    const tracked = blobs.size === 0 ? stashed : await this.trackedPart(run, stashed)
+    const settled = (await run(['stash', 'apply', tracked])).exitCode === 0 ? [] : await this.settle(run, later ? 'theirs' : 'ours')
+    if (settled === undefined) return undefined
+    const own = [...blobs.keys()]
+    const places = await mapConcurrent(own, this.options.checkpointFileConcurrency, entry => placeIn(path, entry))
+    const there = (place: Place): string[] => own.filter((_, index) => places[index] === place)
+    const same = new Set<string>()
+    for (const batch of batches(there('file'))) {
       const here = (await run(['hash-object', '--', ...batch])).stdout.trim().split('\n')
-      contested.push(...batch.filter((file, index) => blobs.get(file) !== here[index]))
+      for (const [index, file] of batch.entries()) if (blobs.get(file) === here[index]) same.add(file)
     }
-    // Git puts no untracked file back where one lies already.
-    await this.remove(run, both)
-    if ((await run(['stash', 'apply', STASH])).exitCode !== 0) {
-      const settled = await this.settle(run, later ? 'theirs' : 'ours')
-      if (settled.length === 0) return undefined
-      contested.push(...settled)
-      // Git may put no untracked file back once a tracked one conflicts.
-      for (const batch of batches([...blobs.keys()])) await run(['--literal-pathspecs', 'checkout', `${STASH}^3`, '--', ...batch])
+    const contested = [...there('file'), ...there('other')].filter(file => !same.has(file))
+    for (const batch of batches([...there('free'), ...later ? [...same, ...contested] : []])) {
+      if ((await run(['--literal-pathspecs', 'checkout', `${stashed}^3`, '--', ...batch])).exitCode !== 0) return undefined
     }
-    if (later || contested.length === 0) {
-      await run(['stash', 'drop', STASH])
-      return contested
-    }
-    const received = contested.filter(file => blobs.has(file))
-    await run(['reset', '--quiet'])
-    await this.remove(run, received)
-    await this.copyIn(path, incoming, received)
-    return contested
+    // A folder of the other device where this device has a file, or the reverse: both cannot stand.
+    const kept = [...there('blocked'), ...later ? [] : [...settled, ...contested]]
+    if (kept.length === 0) await this.dropStash(run, stashed)
+    return [...new Set(kept)]
+  }
+
+  /** A stash commit's changes of tracked files as a stash commit without its untracked files. */
+  private async trackedPart(run: RunGit, stashed: string): Promise<string> {
+    const made = await run([
+      '-c', 'user.name=Aeven', '-c', 'user.email=aeven@localhost',
+      'commit-tree', `${stashed}^{tree}`, '-p', `${stashed}^1`, '-p', `${stashed}^2`, '-m', STASH,
+    ])
+    if (made.exitCode !== 0) throw new Error(`reading a stash entry failed: ${made.stderr.trim().slice(-300)}`)
+    return made.stdout.trim()
   }
 
   /**
    * Keep one side's version of every file a merge left in conflict; a file that side deleted goes.
-   * @returns the files that were in conflict.
+   * @returns the files that were in conflict, or undefined when there were none.
    */
-  private async settle(run: RunGit, side: 'ours' | 'theirs'): Promise<string[]> {
+  private async settle(run: RunGit, side: 'ours' | 'theirs'): Promise<string[] | undefined> {
     const listed = await run(['diff', '--name-only', '--no-relative', '--diff-filter=U', '-z'])
     const files = [...new Set(listed.stdout.split('\0').filter(name => name !== ''))]
     for (const file of files) {
       if ((await run(['--literal-pathspecs', 'checkout', `--${side}`, '--', file])).exitCode === 0) continue
       await run(['--literal-pathspecs', 'rm', '--force', '--quiet', '--', file])
     }
-    return files
+    return files.length === 0 ? undefined : files
   }
 
-  /** Take a checkpoint just brought in out of the work tree again, with whatever part of the stash was put back. */
-  private async discard(run: RunGit, files: readonly string[]): Promise<void> {
+  /**
+   * Take a checkpoint just brought in out of the work tree again, with whatever part of the stash was put back.
+   * @param files - the untracked files the checkpoint added.
+   * @param stashed - the stash entry that holds the work tree's own changes, if it had any.
+   */
+  private async discard(run: RunGit, files: readonly string[], stashed: string | undefined): Promise<void> {
     await run(['reset', '--hard', '--quiet'])
-    const stashed = await run(['ls-tree', '-r', '-z', '--name-only', `${STASH}^3`])
-    await this.remove(run, [...new Set([...files, ...stashed.exitCode === 0 ? stashed.stdout.split('\0').filter(name => name !== '') : []])])
+    const listed = stashed === undefined ? undefined : await run(['ls-tree', '-r', '-z', '--name-only', `${stashed}^3`])
+    const own = listed?.exitCode === 0 ? listed.stdout.split('\0').filter(name => name !== '') : []
+    await this.remove(run, [...new Set([...files, ...own])])
   }
 
   /** Delete untracked files of a work tree through Git, which a confined runner keeps inside the account's jail. */
@@ -1011,6 +1062,24 @@ const PLAIN_DIFF: readonly string[] = [
   'diff', '--binary', '--no-ext-diff', '--no-textconv', '--no-color', '--no-relative', '--unified=3', '--src-prefix=a/', '--dst-prefix=b/',
   '--submodule=short', '--ignore-submodules=dirty',
 ]
+
+/**
+ * What stands at a path of a work tree: nothing, a regular file, a link or other entry a file can replace, or a folder
+ * there or a file in place of one of its folders, which a file cannot replace.
+ */
+type Place = 'free' | 'file' | 'other' | 'blocked'
+
+/** What stands at a `/`-separated path of a work tree; a link on the way to it is a file in place of a folder. */
+async function placeIn(root: string, entry: string): Promise<Place> {
+  const segments = entry.split('/')
+  for (let depth = 1; depth <= segments.length; depth++) {
+    const info = await lstat(join(root, ...segments.slice(0, depth))).catch(() => undefined)
+    if (info === undefined) return 'free'
+    if (depth < segments.length ? !info.isDirectory() : info.isDirectory()) return 'blocked'
+    if (depth === segments.length) return info.isFile() ? 'file' : 'other'
+  }
+  return 'free'
+}
 
 /** A list of paths in parts one command's argv takes. */
 function batches(files: readonly string[]): string[][] {

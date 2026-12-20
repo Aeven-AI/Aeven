@@ -830,7 +830,8 @@ export class WorkspaceFiles {
     // The members this Host syncs the project for, as the Aeven API lists them; a link names no project the account is not in.
     const members = this.ctx.sync.projectMembers(projectId)
     if (!members.has(owner)) return true
-    if (this.options.managedRoot !== undefined && await this.bindManagedProject(workspace, projectId, this.options.managedRoot)) return true
+    const managed = this.options.managedRoot
+    if (managed !== undefined && workspace.kind === 'folder' && await this.bindManagedProject(workspace, projectId, managed)) return true
     const project = await this.project(scope)
     if (project === undefined) return false
     const role = project.members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).get(owner)
@@ -856,6 +857,8 @@ export class WorkspaceFiles {
         entry = described
         if (before === undefined) await this.markComplete(brandString<FileSyncFolderId>(entry.folder))
         folders.set(projectId, entry)
+        // The other member accounts on this Host bind their workspaces once the folder is described.
+        for (const other of this.accountsOf.get(scope) ?? []) if (other !== owner) void this.reconcile(other)
       }
       if (role === 'owner' && await this.placeWithin(owner, workspace.path) !== undefined) {
         if (entry.keeper === undefined) {
@@ -881,7 +884,10 @@ export class WorkspaceFiles {
       await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path })
       await this.folderChanged(id)
     } else if (workspace.kind === 'remote' && entry !== undefined) {
-      await this.place(owner, workspace, entry, power, false)
+      // Until the owner describes the project as a folder, it may be a repository, which Git sync clones only for a
+      // workspace bound to no directory.
+      if (managed === undefined) await this.place(owner, workspace, entry, power, false)
+      else await this.bindManagedProject(workspace, projectId, managed)
     }
     return true
   }

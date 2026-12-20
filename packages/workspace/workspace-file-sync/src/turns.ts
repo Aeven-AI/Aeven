@@ -57,8 +57,11 @@ export interface TurnFilesOptions {
 export class TurnFiles {
   private readonly documents = new Map<string, SyncDocument>()
   private readonly running = new Map<SessionId, RunningTurn>()
-  /** Each conversation's entry a wait ran out on, which is not waited for again. */
-  private readonly outwaited = new Map<SessionId, string>()
+  /**
+   * Each conversation's entry a wait ran out on, and whether the device that left it was connected then. It is waited
+   * for again only once that device connects after a wait without it.
+   */
+  private readonly outwaited = new Map<SessionId, { entry: string; connected: boolean }>()
 
   /**
    * @param ctx - context providing `fileSync`.
@@ -138,7 +141,7 @@ export class TurnFiles {
 
   /**
    * Wait until this device holds the files the conversation's last turn on another device left, up to `turnWaitMs`.
-   * What a wait ran out on is not waited for again.
+   * What a wait ran out on is not waited for again, unless the device that left it was not connected then and is now.
    * @param session - the conversation.
    * @param signal - cancels the wait.
    * @returns undefined once they are here, or the device whose files are missing.
@@ -152,11 +155,14 @@ export class TurnFiles {
       if (left.running !== true && (left.mark === undefined || await this.ctx.fileSync.holds(folder, left.mark))) return undefined
       const peer = left.peer as FileSyncPeerId
       const entry = JSON.stringify(left)
-      if (this.outwaited.get(session) === entry) return peer
-      if (Date.now() >= deadline || signal.aborted || !await this.ctx.fileSync.reachable(folder)) {
+      const connected = await this.ctx.fileSync.connected(peer)
+      const outwaited = this.outwaited.get(session)
+      if (outwaited?.entry === entry && (outwaited.connected || !connected)) return peer
+      const expired = Date.now() >= deadline
+      if (expired || signal.aborted || !await this.ctx.fileSync.reachable(folder)) {
         // A device that left without listing its files says nothing about what it changed, so nothing is known missing.
-        if (left.running === true && !await this.ctx.fileSync.connected(peer)) return undefined
-        if (!signal.aborted) this.outwaited.set(session, entry)
+        if (left.running === true && !connected) return undefined
+        if (expired && !signal.aborted) this.outwaited.set(session, { entry, connected })
         return peer
       }
       await delay(this.options.readPollMs, undefined, { signal }).catch(() => undefined)

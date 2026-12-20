@@ -119,6 +119,8 @@ export class RelayConnection {
   private traffic = new Map<string, RelayTraffic>()
   /** When anything last arrived from the relay: a message, a pong, or the relay's own ping. */
   private lastInbound = Date.now()
+  /** Set by {@link close}; frames that still arrive are dropped. */
+  private closing = false
   /** Settles once the connection has closed, for any reason. */
   readonly closed: Promise<void>
 
@@ -246,6 +248,8 @@ export class RelayConnection {
       }
       case 'frame':
         this.count('frame', bytes)
+        // The owner may have dropped earlier frames when it closed: a later one would move its cursor past them.
+        if (this.closing) return
         this.handlers.frame(message.seq as number, new Uint8Array(Buffer.from(message.frame as string, 'base64url')))
         return
       case 'projects':
@@ -282,8 +286,9 @@ export class RelayConnection {
     }).finally(() => { clearTimeout(timer) })
   }
 
-  /** Close the connection. */
+  /** Close the connection; no frame is delivered after the call. */
   close(): void {
+    this.closing = true
     this.socket.close()
   }
 }

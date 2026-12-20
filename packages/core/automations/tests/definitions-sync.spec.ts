@@ -206,6 +206,26 @@ describe('automation definitions across devices', () => {
     expect(await names(b)).toEqual(['Weekly digest'])
   })
 
+  it('opens with the later of two writes made apart, though the earlier one hid it before this device opened', async () => {
+    const before = new MemorySyncNetwork()
+    const writer = before.device()
+    const desktop = await device(before, writer)
+    const created = await create(desktop)
+    const written = (await writer.asSync().openDocument(OWNER, 'automations')).doc.getMap('definitions')
+    const entry = await advanceUntil(0, () => Promise.resolve(written.get(created.id) as object | undefined), 'the published definition')
+    const at = Date.parse(created.updatedAt)
+    const network = new MemorySyncNetwork()
+    await network.writeApart(OWNER, 'automations', 'definitions', created.id, { later: { ...entry, changedAt: at }, earlier: { changedAt: at - 1 } })
+    for (const kind of ['boards', 'handoffs']) {
+      await network.writeApart(OWNER, 'automations', kind, 'one', { later: { changedAt: 2000 }, earlier: { changedAt: 1000 } })
+    }
+    const sync = network.device()
+    const late = await device(network, sync)
+    await advanceUntil(0, async () => (await names(late)).includes(created.name) ? true : undefined, 'the later definition')
+    const { doc } = await sync.asSync().openDocument(OWNER, 'automations')
+    expect(['boards', 'handoffs'].map(kind => doc.getMap(kind).get('one'))).toEqual([{ changedAt: 2000 }, { changedAt: 2000 }])
+  })
+
   it('carries an edit, keeps the newer change, and removes the automation on every device', async () => {
     const network = new MemorySyncNetwork()
     const a = await device(network, network.device())

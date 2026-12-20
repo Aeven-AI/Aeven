@@ -40,7 +40,7 @@ export interface ReconcileRequest {
   readonly doc: string
   /** The updates and snapshots of the document the relay holds that the account's other devices received. */
   readonly held: readonly Uint8Array[]
-  /** The account key the frame is sealed under. */
+  /** The account key the frame is sealed under; nothing is queued once the store holds another. */
   readonly accountKey: Uint8Array
   /** This device. */
   readonly device: DeviceId
@@ -54,9 +54,10 @@ export interface MaintainRequest {
   readonly doc: string
   /** Whether to replace the stored updates with one merged update. */
   readonly compact: boolean
+  /** The account key the store held when the request was made; nothing is written once it holds another. */
+  readonly accountKey: Uint8Array
   /** Seal input for a snapshot frame queued with the relay sequence number it covers. */
   readonly snapshot?: {
-    readonly accountKey: Uint8Array
     readonly device: DeviceId
     readonly covers: number
   }
