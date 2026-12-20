@@ -54,7 +54,8 @@
     "@aeven/user-approval": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
-    "@deepseek-ai/schemastery": "workspace:^"
+    "@deepseek-ai/schemastery": "workspace:^",
+    "@aeven/memory": "workspace:^"
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
@@ -77,6 +78,12 @@
     "@aeven/tools": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
-    "@types/luxon": "^3.7.1"
+    "@types/luxon": "^3.7.1",
+    "@aeven/memory": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/memory": {
+      "optional": true
+    }
   }
 }

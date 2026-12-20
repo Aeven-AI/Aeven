@@ -25,7 +25,7 @@ import type { ClientRemote, SessionId } from '@aeven/api-remotes/client'
 // Type-only: pulls the generated `workspaceFiles` namespace into ClientRemote.
 import type {} from '@aeven/api-workspace-files/remote'
 import type {
-  WorkspaceDirectoryEntry, WorkspaceEntryCount, WorkspaceFileChange, WorkspaceFilesAccess, WorkspaceFileText,
+  PhoneAppWindow, WorkspaceDirectoryEntry, WorkspaceEntryCount, WorkspaceFileChange, WorkspaceFilesAccess, WorkspaceFileText,
   WorkspaceClippedLine, WorkspaceFileVersion, WorkspaceSearchHit,
 } from '@aeven/api-workspace-files/types'
 import {
@@ -143,6 +143,10 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
   readonly takeSource?: ((path: string) => boolean) | undefined
   /** Changes whenever a source view is asked for, so a pane already showing the page takes the request. */
   readonly sourceAsk?: number | undefined
+  /** The Install or Launch window the model asked for, which the bar of the app it names opens. */
+  readonly phoneWindow?: PhoneAppWindow | undefined
+  /** Told once a window asked for is open. */
+  readonly onPhoneWindow?: (() => void) | undefined
   /**
    * Open a file in a new Files tab of this session.
    * @param path - the file, workspace-relative.
@@ -366,7 +370,8 @@ function fromTextField(event: ReactKeyboardEvent): boolean {
  */
 export function FilesPane({
   sessionId, surfaceId, visible, setTab, t, remote, requestedFile, opening, requestedFolder, registerReveal, registerOpen,
-  registerControl, onFileChange, copyOf, onMissing, takeReview, takeSource, sourceAsk, openInNewTab, devices, draft,
+  registerControl, onFileChange, copyOf, onMissing, takeReview, takeSource, sourceAsk, phoneWindow, onPhoneWindow,
+  openInNewTab, devices, draft,
 }: FilesPaneProps): ReactNode {
   const session = sessionId as SessionId
   const [memory, setMemory] = useState<ExplorerMemory>(() => recall(sessionId, surfaceId))
@@ -1325,6 +1330,8 @@ export function FilesPane({
               takeReview={takeReview}
               takeSource={takeSource}
               sourceAsk={sourceAsk ?? 0}
+              phoneWindow={phoneWindow}
+              onPhoneWindow={onPhoneWindow}
             />
           </div>
         )}
@@ -2020,7 +2027,8 @@ function PaneImage({ src, alt, loadingLabel }: { src: string | undefined; alt: s
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
   path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, devices, draft, sessionId, t,
-  onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, takeSource, sourceAsk, site, onNavigate,
+  onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, takeSource, sourceAsk,
+  phoneWindow, onPhoneWindow, site, onNavigate,
   onBuilds, onAppCode, onAppPreview, onAppTab,
 }: {
   path: string
@@ -2060,6 +2068,10 @@ function FileView({
   takeSource: ((path: string) => boolean) | undefined
   /** See {@link FilesPaneProps.sourceAsk}. */
   sourceAsk: number
+  /** See {@link FilesPaneProps.phoneWindow}. */
+  phoneWindow: PhoneAppWindow | undefined
+  /** See {@link FilesPaneProps.onPhoneWindow}. */
+  onPhoneWindow: (() => void) | undefined
   /** The folder of the site an HTML file belongs to, which its path pill shows paths from. */
   site: string
   /**
@@ -2691,6 +2703,8 @@ function FileView({
   // A phone app is installed, not visited, so its buttons put it on a phone and in the stores; Share links to its web
   // version. Its code and its preview have the same ones, for the one app.
   const installed = phone ? path : phonePage
+  const asked = phoneWindow === undefined || installed === null || absolutePath(root, installed) !== absolutePath(root, phoneWindow.path)
+    ? undefined : phoneWindow
   const installedName = capitalised(basename(appFolderOf(folderOfPath(installed ?? ''))) || (liveSite?.name ?? basename(root ?? '')))
   const publishLabel = installed !== null ? t('install.install') : (
     <span className={css.publishWords}>
@@ -2951,8 +2965,8 @@ function FileView({
         {optionsMenu}
         {places.publish === 'shown' && installed !== null && (
           <>
-            <LaunchButton key={`launch:${installed}`} sessionId={sessionId} path={installed} name={installedName} draft={draft} t={t} />
-            <InstallButton key={`install:${installed}`} sessionId={sessionId} path={installed} name={installedName} t={t} />
+            <LaunchButton key={`launch:${installed}`} sessionId={sessionId} path={installed} name={installedName} draft={draft} asked={asked} onAsked={onPhoneWindow} t={t} />
+            <InstallButton key={`install:${installed}`} sessionId={sessionId} path={installed} name={installedName} asked={asked} onAsked={onPhoneWindow} t={t} />
           </>
         )}
         {places.publish === 'shown' && installed === null && (

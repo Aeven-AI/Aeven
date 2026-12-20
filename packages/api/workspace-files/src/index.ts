@@ -73,7 +73,7 @@ import { scopeTarget } from '@aeven/scope'
 import { defineTool, jsonStringOutput } from '@aeven/tools'
 import type {} from './types.ts'
 import type {
-  WorkspaceDirectoryEntry, WorkspaceDirectoryListing, WorkspaceEntryCount, WorkspaceEntryRef, WorkspaceExplorerAction,
+  PhoneAppWindow, WorkspaceDirectoryEntry, WorkspaceDirectoryListing, WorkspaceEntryCount, WorkspaceEntryRef, WorkspaceExplorerAction,
   WorkspaceClippedLine, WorkspaceExplorerResult, WorkspaceFileHistory, WorkspaceExplorerWindowId, WorkspaceFileChanges,
   WorkspaceFileDocument, WorkspaceFileSaved, WorkspaceFileStamp,
   WorkspaceFilesAccess, WorkspaceFileText, WorkspaceFileVersion, WorkspaceRemovedFile, WorkspaceRestoredFile,
@@ -861,6 +861,18 @@ export class WorkspaceFiles extends TypertRemoteService {
     const status = await ask({ action: { operation: 'status' } })
     if (action.operation === 'status' || status.kind !== 'status') return status
     return await ask({ action, window: status.window })
+  }
+
+  /**
+   * Show a phone app's Install or Launch window beside the chat, in the window the reader used last.
+   * @param agent - the agent whose Session's windows answer.
+   * @param window - the app's page and the window to open.
+   * @param signal - the caller's cancellation.
+   * @returns whether a window showed it; false when none shows the chat.
+   */
+  async showPhoneApp(agent: Agent, window: PhoneAppWindow, signal: AbortSignal): Promise<boolean> {
+    const answer = await this.askExplorer(this.ctx, agent, { operation: 'phone-app', ...window }, signal, this.config.showTimeoutMs)
+    return answer.kind === 'done'
   }
 
   /**

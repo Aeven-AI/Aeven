@@ -62,7 +62,8 @@
     "@aeven/file-sync": "workspace:^",
     "@aeven/session-handoff": "workspace:^",
     "@aeven/device": "workspace:^",
-    "@aeven/sync": "workspace:^"
+    "@aeven/sync": "workspace:^",
+    "@aeven/automations": "workspace:^"
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
@@ -90,13 +91,17 @@
     "@aeven/session-handoff": "workspace:^",
     "@aeven/device": "workspace:^",
     "@aeven/sync": "workspace:^",
-    "yjs": "13.6.33"
+    "yjs": "13.6.33",
+    "@aeven/automations": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@aeven/session-handoff": {
       "optional": true
     },
     "@aeven/device": {
+      "optional": true
+    },
+    "@aeven/automations": {
       "optional": true
     }
   }

@@ -15,6 +15,7 @@ import type {} from '@aeven/session-title'
 import type {} from '@aeven/session-handoff'
 import type { Workspace } from '@aeven/workspace'
 import type {} from '@aeven/mail'
+import type {} from '@aeven/memory'
 import type {} from '@aeven/client-connection'
 import type {} from '@aeven/host-webserver'
 import { brandString } from '@aeven/brand'
@@ -28,6 +29,7 @@ import { automationDomain, webhookDomain, inputSchema, patchSchema, boardInputSc
 import { bound, connectorOf, connectorRefusal } from './connectors.ts'
 import { matchesGitHub, summarizeGitHub, verifiesGitHub } from './github.ts'
 import { describeMail, matchesMail, newMail } from './mail-events.ts'
+import { describeWhatsApp, matchesWhatsApp, namesPeople, newWhatsApp, readFrom, visitorRefusal } from './whatsapp-events.ts'
 import { runNotice } from './notice.ts'
 import { registerRunTools } from './run-tools.ts'
 import { eligibility, placementMode, placementRefusal, resolvePlacement } from './placement.ts'
@@ -35,7 +37,7 @@ import { latestDueFiring, nextFiring, SCHEDULE_KINDS } from './recurrence.ts'
 import { describeCalendar, firingOf, matchesCalendar } from './calendar-events.ts'
 import { DefinitionSync, type CloudRunRequest, type RecordKinds, type SyncedDefinition, type SyncedRecord } from './sync.ts'
 import { registerAutomationTools } from './tools.ts'
-import type { AutomationBoard, AutomationDefinition, AutomationDesktop, CalendarEvent, CalendarSource, AutomationId, AutomationInput, AutomationPlacement, AutomationRun, AutomationRunId, AutomationRunnerId, AutomationSchedule, AutomationTrigger, BoardId, BoardInput, BotTrigger, ConnectorBinding, DeviceCapability, Handoff, HandoffId, HostDevice, HostProfile, RunUsage } from './types.ts'
+import type { AutomationBoard, AutomationDefinition, AutomationDesktop, CalendarEvent, CalendarSource, AutomationId, AutomationInput, AutomationPlacement, AutomationRun, AutomationRunId, AutomationRunnerId, AutomationSchedule, AutomationTrigger, BoardId, BoardInput, BotTrigger, ConnectorBinding, DeviceCapability, Handoff, HandoffId, HostDevice, HostProfile, RunUsage, WhatsAppSender, WhatsAppSource } from './types.ts'
 
 export type * from './types.ts'
 
@@ -283,6 +285,10 @@ export interface Config {
    * or new event fires on time once a read has seen it.
    */
   readonly calendarPollSeconds: number
+  /** Seconds between two checks of a linked WhatsApp number a bot waits on; each reads this Host's own copy of its messages. */
+  readonly whatsappPollSeconds: number
+  /** Most times one person's WhatsApp messages wake one bot in an hour, so two automatic answers never go on forever. */
+  readonly whatsappWakesPerHour: number
   /**
    * What this Host is and which device capabilities its runs can use. A `cloud` Host runs the definitions that
    * need nothing from a computer; a `device` Host runs the ones whose requirements it provides.
@@ -318,6 +324,8 @@ export class Automations extends Service<Config> {
     grantLifetimeDays: z.number().min(1),
     mailPollSeconds: z.number().step(1).min(30).default(120),
     calendarPollSeconds: z.number().step(1).min(60).default(300),
+    whatsappPollSeconds: z.number().step(1).min(1).default(10),
+    whatsappWakesPerHour: z.number().step(1).min(1).default(20),
     placement: z.object({
       kind: z.union(['cloud', 'device'] as const).required(),
       provides: z.array(z.union(['files', 'browser', 'computer-use'] as const)).required(),
@@ -350,6 +358,10 @@ export class Automations extends Service<Config> {
   private readonly calendarSources = new Set<CalendarSource>()
   /** The firings the last calendar read found for each bot, in no order. */
   private readonly calendarFirings = new Map<AutomationId, readonly CalendarFiring[]>()
+  /** Registered WhatsApp sources; `whatsapp` triggers read every one of them. */
+  private readonly whatsappSources = new Set<WhatsAppSource>()
+  /** The person each run conversation answers while its run executes, when their number was not named by its trigger. */
+  private readonly visitors = new Map<SessionId, WhatsAppSender>()
   /** Aborts background reads when the Host stops; created when the scheduler starts. */
   private polls: AbortController | undefined
   /** Wakes the handoff pump at the earliest deadline of a join that is still waiting for inputs. */
@@ -446,12 +458,20 @@ export class Automations extends Service<Config> {
       }, this.config.mailPollSeconds * 1_000)
       const calendarTimer = setInterval(() => { this.readCalendarsSoon() }, this.config.calendarPollSeconds * 1_000)
       this.readCalendarsSoon()
+      let reading = false
+      const whatsappTimer = setInterval(() => {
+        if (reading) return
+        reading = true
+        this.pollWhatsApp(polls.signal).catch((error: unknown) => { ctx.logger.warn(`automations: checking WhatsApp failed: ${String(error)}`) })
+          .finally(() => { reading = false })
+      }, this.config.whatsappPollSeconds * 1_000)
       return async () => {
         this.stopped = true
         clearTimeout(this.timer)
         clearTimeout(this.joinTimer)
         clearInterval(mailTimer)
         clearInterval(calendarTimer)
+        clearInterval(whatsappTimer)
         polls.abort()
         await this.tail
         for (const entry of this.active.values()) entry.handle?.agent.cancel({ kind: 'user' })
@@ -557,7 +577,7 @@ export class Automations extends Service<Config> {
       host: HostProfile['kind']
       triggers: readonly AutomationSchedule['kind'][]
       webhook: boolean
-      events: readonly ('mail' | 'github')[]
+      events: readonly ('mail' | 'github' | 'whatsapp')[]
       /** Whether a calendar source is registered, so calendar triggers can fire on this Host. */
       calendar: boolean
       connectors: readonly string[]
@@ -584,7 +604,7 @@ export class Automations extends Service<Config> {
       webhook: hooks.table('webhooks').get(definition.id) !== undefined,
     })), runs: runs.filter(run => run.sessionId === null || !archived.has(run.sessionId)),
     boards, handoffs,
-    capabilities: { host: this.config.placement.kind, triggers: SCHEDULE_KINDS, webhook: true, events: ['mail', 'github'], calendar: this.calendarSources.size > 0, connectors: CONNECTOR_IDS },
+    capabilities: { host: this.config.placement.kind, triggers: SCHEDULE_KINDS, webhook: true, events: ['mail', 'github', ...this.whatsappSources.size > 0 ? ['whatsapp' as const] : []], calendar: this.calendarSources.size > 0, connectors: CONNECTOR_IDS },
     hosts: this.accountHosts(this.ctx.identityUsers.actingUser()?.id) }
   }
 
@@ -608,6 +628,54 @@ export class Automations extends Service<Config> {
     this.calendarSources.add(source)
     this.readCalendarsSoon()
     return () => { this.calendarSources.delete(source) }
+  }
+
+  /**
+   * Let the messages a WhatsApp source reads wake bots.
+   * @param source - reads the messages of one owner's linked numbers.
+   * @returns disposer that removes the source.
+   */
+  registerWhatsAppSource(source: WhatsAppSource): () => void {
+    this.whatsappSources.add(source)
+    return () => { this.whatsappSources.delete(source) }
+  }
+
+  /** An owner's WhatsApp numbers linked on this Host, each with the source that reads it. */
+  private whatsappAccounts(owner: string | undefined): { source: WhatsAppSource; account: string }[] {
+    if (owner === undefined) return []
+    return [...this.whatsappSources].flatMap(source => source.accounts(owner).map(account => ({ source, account })))
+  }
+
+  /**
+   * The person a conversation answers while it executes a run that anybody can wake by writing on WhatsApp.
+   * @param sessionId - any conversation.
+   * @returns the person, or undefined for every other conversation.
+   */
+  visitorOf(sessionId: SessionId): WhatsAppSender | undefined {
+    return this.visitors.get(sessionId)
+  }
+
+  /**
+   * Keep a bot that uses WhatsApp where its owner's number is linked: a bot that names WhatsApp and was not given a
+   * place runs on this desktop when the number is linked here, since another Host has no session of that number.
+   * @param owner - the account the bot belongs to.
+   * @param input - the bot as it would be saved.
+   * @returns the input, placed on this desktop when that applies.
+   * @throws when an incoming message should wake the bot, the bot runs on this Host, and no number is linked here.
+   */
+  private whereNumberIs<T extends { triggers: readonly BotTrigger[]; connectors?: ConnectorBinding | undefined; requires?: readonly DeviceCapability[] | undefined; runOn?: AutomationDefinition['runOn'] | undefined; desktop?: HostDevice }>(
+    owner: string | undefined, input: T,
+  ): T {
+    const waits = input.triggers.some(trigger => trigger.kind === 'event' && trigger.source === 'whatsapp')
+    if (!waits && (input.connectors === undefined || input.connectors === 'all' || !input.connectors.includes('whatsapp'))) return input
+    const here = this.here(owner)
+    if (this.whatsappAccounts(owner).length === 0) {
+      const runOn = input.runOn ?? 'auto'
+      if (waits && eligibility({ ...input, runOn }, here) === 'preferred') throw new Error('No WhatsApp number is linked here. The user links one in Settings → Connectors → WhatsApp first.')
+      return input
+    }
+    if (here.kind !== 'device' || (input.runOn ?? 'auto') !== 'auto') return input
+    return { ...input, runOn: 'device', ...here.device === undefined ? {} : { desktop: here.device } }
   }
 
   /**
@@ -725,7 +793,7 @@ export class Automations extends Service<Config> {
     const owner = agent?.session.header.owner ?? this.ctx.identityUsers.actingUser()?.id
     if (!this.ctx.identityUsers.mayAccess(owner)) return Promise.reject(new Error('Sign in to create an automation.'))
     return this.transaction(async (domain) => {
-      const parsed = withDesktop(inputSchema.parse(input))
+      const parsed = this.whereNumberIs(owner, withDesktop(inputSchema.parse(input)))
       const now = new Date().toISOString()
       const id = brandString<AutomationId>(randomUUID())
       this.checkTriggers(domain, owner, id, parsed.triggers, now)
@@ -757,14 +825,14 @@ export class Automations extends Service<Config> {
   update(id: AutomationId, patch: { [K in keyof AutomationInput]?: AutomationInput[K] | undefined } & { status?: 'active' | 'paused' | undefined }): Promise<AutomationDefinition> {
     return this.transaction(async (domain) => {
       const current = this.owned(domain, id)
-      const parsed = withDesktop(inputSchema.parse({
+      const parsed = this.whereNumberIs(current.owner, withDesktop(inputSchema.parse({
         name: patch.name ?? current.name, prompt: patch.prompt ?? current.prompt,
         triggers: patch.triggers ?? current.triggers, permission: patch.permission ?? current.permission,
         connectors: patch.connectors ?? current.connectors, overlap: patch.overlap ?? current.overlap,
         requires: patch.requires ?? current.requires, runOn: patch.runOn ?? current.runOn,
         // A new choice of where the bot runs replaces its desktop; an edit that names neither keeps it.
         desktop: patch.runOn === undefined && patch.desktop === undefined ? current.desktop : patch.desktop,
-      }))
+      })))
       const status = patch.status ?? current.status
       // The owner's own pause or resume replaces a pause a run made; any other edit keeps it.
       const { desktop: _replaced, pausedBy, ...kept } = current
@@ -967,13 +1035,16 @@ export class Automations extends Service<Config> {
    * @param event - the source, its event id, and the text the run reads.
    * @returns the admitted run, or the run the same event admitted before.
    */
-  private async admitEvent(domain: Domain<typeof automationDomain>, definition: AutomationDefinition, index: number, event: { source: 'mail' | 'github'; id: string; summary: string }): Promise<AutomationRun> {
+  private async admitEvent(domain: Domain<typeof automationDomain>, definition: AutomationDefinition, index: number, event: { source: 'mail' | 'github' | 'whatsapp'; id: string; summary: string; sender?: WhatsAppSender }): Promise<AutomationRun> {
     const requestedId = this.occurrenceId(definition.id, index, `event:${event.source}:${event.id}`)
     const earlier = domain.table('runs').get(requestedId)
     if (earlier !== undefined) return earlier
     return this.admit(domain, definition, {
       trigger: 'event', triggerIndex: index, scheduledFor: new Date().toISOString(), payload: event.summary,
-      event: { source: event.source, id: event.id, summary: event.summary.split('\n', 1)[0] ?? '' }, requestedId,
+      event: {
+        source: event.source, id: event.id, summary: event.summary.split('\n', 1)[0] ?? '',
+        ...event.sender === undefined ? {} : { sender: event.sender },
+      }, requestedId,
     })
   }
 
@@ -1767,6 +1838,71 @@ export class Automations extends Service<Config> {
   }
 
   /**
+   * Check every linked number a bot of this Host waits on and admit a run for what each person sent since the last
+   * check. A number nobody waits on is forgotten, so a bot that starts to wait answers only what comes after.
+   * @param signal - aborts the reads when the Host stops.
+   */
+  private async pollWhatsApp(signal: AbortSignal): Promise<void> {
+    if (this.whatsappSources.size === 0 || this.stopped) return
+    const domain = await this.ready
+    const watched = new Map<string, AutomationDefinition[]>()
+    for (const [, definition] of domain.table('definitions').entries()) {
+      if (definition.status !== 'active' || definition.owner === undefined || !definition.triggers.some(trigger => trigger.kind === 'event' && trigger.source === 'whatsapp')) continue
+      if (!this.runsHere(domain, definition) || this.yields(definition)) continue
+      watched.set(definition.owner, [...watched.get(definition.owner) ?? [], definition])
+    }
+    const cursorOf = (owner: string, account: string): string => `whatsapp\n${owner}\n${account}`
+    const kept = new Set([...watched.keys()].flatMap(owner => this.whatsappAccounts(owner).map(({ account }) => cursorOf(owner, account))))
+    const forgotten = [...domain.table('cursors').entries()].flatMap(([key]) => key.startsWith('whatsapp\n') && !kept.has(key) ? [key] : [])
+    if (forgotten.length > 0) {
+      await this.transaction(async (current) => { for (const key of forgotten) await current.table('cursors').delete(key) })
+    }
+    for (const [owner, definitions] of watched) {
+      for (const { source, account } of this.whatsappAccounts(owner)) {
+        const key = cursorOf(owner, account)
+        const cursor = domain.table('cursors').get(key)
+        const since = readFrom(cursor, Date.now())
+        let read: ReturnType<typeof newWhatsApp>
+        try {
+          read = newWhatsApp(await source.messages(owner, account, since, signal), cursor, since)
+        } catch (error) {
+          if (!signal.aborted) this.ctx.logger.warn(`automations: ${account} was not checked for new messages: ${String(error)}`)
+          continue
+        }
+        if (cursor !== undefined && read.arrivals.length === 0) continue
+        await this.transaction(async (current) => {
+          await current.table('cursors').put(key, { ...read.cursor })
+          for (const arrival of read.arrivals) {
+            for (const definition of definitions) {
+              const latest = current.table('definitions').get(definition.id)
+              if (latest?.status !== 'active') continue
+              for (const [index, trigger] of latest.triggers.entries()) {
+                if (trigger.kind !== 'event' || trigger.source !== 'whatsapp' || !matchesWhatsApp(trigger.filter, arrival)) continue
+                if (!await this.claimsScheduler(latest)) continue
+                const { chat } = arrival.sender
+                const wakes = [...current.table('runs').entries()].filter(([, run]) => run.definition.id === latest.id && run.event?.sender?.chat === chat
+                  && Date.parse(run.scheduledFor) > Date.now() - 3_600_000).length
+                if (wakes >= this.config.whatsappWakesPerHour) {
+                  this.ctx.logger.warn(`automations: ${latest.name} was woken ${wakes} times by one WhatsApp chat in an hour; later messages of it wait`)
+                  continue
+                }
+                await this.admitEvent(current, latest, index, {
+                  source: 'whatsapp', id: `${account}:${chat}:${arrival.messages.at(-1)?.id ?? ''}`,
+                  summary: describeWhatsApp(arrival, this.config.webhookMaxBodyBytes),
+                  sender: { ...arrival.sender, known: namesPeople(trigger.filter) },
+                })
+              }
+            }
+          }
+          this.drain(current)
+        }).catch((error: unknown) => {
+          if (!this.stopped) this.ctx.logger.warn(`automations: new WhatsApp messages were not admitted: ${String(error)}`)
+        })
+      }
+    }
+  }
+
+  /**
    * Read the watched calendars now, or once more after the read in progress, so two reads never overlap; a failure is
    * logged, never thrown.
    */
@@ -2352,6 +2488,7 @@ export class Automations extends Service<Config> {
     let timeout: ReturnType<typeof setTimeout> | undefined
     let timedOut = false
     let releaseGuard: (() => void) | undefined
+    let releaseMemory: (() => void) | undefined
     const sessionId = SessionId(`session-${randomUUID()}`)
     const startedAt = new Date().toISOString()
     const running: AutomationRun = { ...run, status: 'running', sessionId, startedAt }
@@ -2359,6 +2496,13 @@ export class Automations extends Service<Config> {
     const stopRequested = (): boolean => entry.stopRequested === true
     await this.storeRun(domain, running)
     this.executionSessions.add(sessionId)
+    const sender = run.event?.sender
+    const visitor = sender === undefined || sender.known ? undefined : sender
+    if (visitor !== undefined) {
+      this.visitors.set(sessionId, visitor)
+      // The owner's memories never enter a conversation anybody can steer, and what is said there teaches nothing.
+      releaseMemory = this.ctx.get('memory')?.withhold(sessionId)
+    }
     try {
       const preset = await this.ctx.agentPresets.resolve(run.definition.agentPreset)
       const workspace = await this.workspace()
@@ -2377,7 +2521,8 @@ export class Automations extends Service<Config> {
           this.bindings.set(sessionId, connectors)
           releaseGuard = agentCtx.tools.guard(exec => exec.name.startsWith('automation_') || exec.name === 'ask_user'
             ? 'Bots cannot create more unattended work or ask interactive questions.'
-            : connectorRefusal(connectors, exec.name))
+            : connectorRefusal(connectors, exec.name)
+              ?? (visitor === undefined ? undefined : visitorRefusal(visitor, exec.name, exec.arguments)))
           agentCtx.effect(() => registerRunTools(agentCtx, this.runToolsAccess(domain, run, entry)))
         },
       }))
@@ -2426,6 +2571,8 @@ export class Automations extends Service<Config> {
     } finally {
       clearTimeout(timeout)
       releaseGuard?.()
+      releaseMemory?.()
+      this.visitors.delete(sessionId)
       this.bindings.delete(sessionId)
       this.executionSessions.delete(sessionId)
       await this.prune(domain)

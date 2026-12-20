@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@aeven/session'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { describe, expect, it, vi } from 'vitest'
-import { AppDatabases, deletesData, registerAppDatabaseTool, type AppSite, type AppTransferredSite } from '../src/database.ts'
+import { AppDatabases, deletesData, registerAppDatabaseTool, senderCall, type AppSite, type AppTransferredSite } from '../src/database.ts'
 
 const OWNER_ID = 'fedcba98-7654-3210-fedc-ba9876543210'
 
@@ -175,10 +175,19 @@ describe('app_database for a bot and its app', () => {
   const NEXT = '2026-12-21T08:00:00.000Z'
 
   /** The tool in a conversation that holds the `folders`, over an account with the databases of `apps`. */
-  function tool(options: { folders?: readonly string[]; apps?: readonly string[]; files?: Record<string, string>; caller?: string } = {}) {
+  function tool(options: {
+    folders?: readonly string[]
+    apps?: readonly string[]
+    files?: Record<string, string>
+    caller?: string
+    visitor?: { phone?: string }
+  } = {}) {
     const session = { id: 'bot-1', header: { owner: options.caller ?? 'owner-1' } } as unknown as Session
     let registered: ToolDefinition | undefined
-    const ctx = { tools: { register: (definition: ToolDefinition) => { registered = definition } } } as unknown as Context
+    const ctx = {
+      tools: { register: (definition: ToolDefinition) => { registered = definition } },
+      get: (name: string) => name === 'automations' ? { visitorOf: (id: string) => id === 'bot-1' ? options.visitor : undefined } : undefined,
+    } as unknown as Context
     const databases = {
       siteOf: vi.fn(async (_owner: string, key: string) =>
         await Promise.resolve(options.apps?.includes(key) === true ? { siteId: 'site-crm', name: 'salon', published: null, secrets: [], ownerId: OWNER_ID } : undefined)),
@@ -186,10 +195,10 @@ describe('app_database for a bot and its app', () => {
       sql: vi.fn(async () => await Promise.resolve({ rows: [{ name: 'Ana' }] })),
       functions: vi.fn(async () => await Promise.resolve({
         functions: [
-          { name: 'whatsapp', url: 'https://x/whatsapp', size: 1, schedule: { cron: '0 9 * * *', timeZone: 'Europe/Amsterdam', nextRunAt: NEXT } },
+          { name: 'reminders', url: 'https://x/reminders', size: 1, schedule: { cron: '0 9 * * *', timeZone: 'Europe/Amsterdam', nextRunAt: NEXT } },
           { name: 'stripe', url: 'https://x/stripe', size: 1, schedule: null },
         ],
-        secrets: ['WHATSAPP_TOKEN'],
+        secrets: ['STRIPE_SECRET_KEY'],
       })),
       deployFunction: vi.fn(async () => await Promise.resolve({ name: 'pay', url: 'https://x', size: 2 })),
       schedule: vi.fn(async (_owner: string, _site: string, _name: string, cron: string, timeZone: string) =>
@@ -221,6 +230,16 @@ describe('app_database for a bot and its app', () => {
     expect(databases.siteOf).toHaveBeenCalledWith('owner-1', KEY)
     expect(databases.sql).toHaveBeenCalledWith('owner-1', 'site-crm', 'select name from clients')
     expect(siteOf).not.toHaveBeenCalled()
+  })
+
+  it('calls a function for the person whose message woke the run, and for nobody in any other conversation', async () => {
+    const { run, databases } = tool({ apps: [KEY], visitor: { phone: '+31612345678' } })
+    expect(await run({ action: 'call_for_sender', app: KEY, function: 'whatsapp_visits' })).toContain('Ana')
+    expect(databases.sql).toHaveBeenCalledWith('owner-1', 'site-crm', 'select * from public."whatsapp_visits"("sender" => \'+31612345678\')')
+    for (const other of [tool({ apps: [KEY] }), tool({ apps: [KEY], visitor: {} })]) {
+      await expect(other.run({ action: 'call_for_sender', app: KEY, function: 'whatsapp_visits' })).rejects.toThrow('only a bot woken by a WhatsApp message')
+      expect(other.databases.sql).not.toHaveBeenCalled()
+    }
   })
 
   it('refuses the key of an app the owner does not hold, and what needs the app\'s folder', async () => {
@@ -261,12 +280,12 @@ describe('app_database for a bot and its app', () => {
   it('turns a timer on and off, and lists when each function runs', async () => {
     const { run, databases } = tool()
 
-    expect(await run({ action: 'schedule_function', app: 'bakery', function: 'whatsapp', cron: '0 9 * * *', timeZone: 'Europe/Amsterdam' })).toContain(NEXT)
-    expect(databases.schedule).toHaveBeenCalledWith('owner-1', 'site-1', 'whatsapp', '0 9 * * *', 'Europe/Amsterdam')
+    expect(await run({ action: 'schedule_function', app: 'bakery', function: 'reminders', cron: '0 9 * * *', timeZone: 'Europe/Amsterdam' })).toContain(NEXT)
+    expect(databases.schedule).toHaveBeenCalledWith('owner-1', 'site-1', 'reminders', '0 9 * * *', 'Europe/Amsterdam')
     const listed = await run({ action: 'functions', app: 'bakery' }) as string
-    expect(listed).toMatch(/- whatsapp: .*runs by itself at "0 9 \* \* \*" \(Europe\/Amsterdam\)/)
+    expect(listed).toMatch(/- reminders: .*runs by itself at "0 9 \* \* \*" \(Europe\/Amsterdam\)/)
     expect(listed).not.toMatch(/- stripe: .*runs by itself/)
-    expect(await run({ action: 'unschedule_function', app: 'bakery', function: 'whatsapp' })).toContain('no longer runs by itself')
+    expect(await run({ action: 'unschedule_function', app: 'bakery', function: 'reminders' })).toContain('no longer runs by itself')
   })
 
   it('reads the AI limits, and changes only the one it is given', async () => {
@@ -279,21 +298,38 @@ describe('app_database for a bot and its app', () => {
   })
 })
 
+describe('a call for the person who wrote', () => {
+  it('always passes their own number, whatever else is given', () => {
+    expect(senderCall('whatsapp_visits', undefined, '+31612345678')).toBe('select * from public."whatsapp_visits"("sender" => \'+31612345678\')')
+    expect(senderCall('book', { starts_at: "2027-01-12'; drop table clients; --", guests: 2, note: null }, '+31612345678')).toBe(
+      'select * from public."book"("sender" => \'+31612345678\', '
+      + '"starts_at" => \'2027-01-12\'\'; drop table clients; --\', "guests" => \'2\', "note" => null)')
+  })
+
+  it.each([
+    ['another sender', 'book', { sender: '+31600000000' }], ['an argument that is no name', 'book', { 'a" => 1, "sender': 'x' }],
+    ['a value that is no plain one', 'book', { who: ['x'] }], ['a name that is no function', 'book"(); drop table clients; --', {}],
+    ['a function of another schema', 'auth.users', {}], ['no name', undefined, {}],
+  ])('refuses %s', (_, name, values) => {
+    expect(() => senderCall(name, values, '+31612345678')).toThrow()
+  })
+})
+
 describe('AppDatabases timers and AI limits', () => {
   it('asks the API\'s own routes', async () => {
     const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
       await Promise.resolve(new Response(JSON.stringify({ schedule: { cron: '0 9 * * *' }, removed: true, limits: {}, today: {} }))))
     vi.stubGlobal('fetch', fetch)
     const databases = new AppDatabases({ apiUrl: 'https://api.test/', timeoutMs: 1000, sessionToken: async () => await Promise.resolve('token') })
-    await databases.schedule('owner-1', 'site-1', 'whatsapp', '0 9 * * *', 'UTC')
-    await databases.unschedule('owner-1', 'site-1', 'whatsapp')
+    await databases.schedule('owner-1', 'site-1', 'reminders', '0 9 * * *', 'UTC')
+    await databases.unschedule('owner-1', 'site-1', 'reminders')
     await databases.aiUsage('owner-1', 'site-1', {})
     await databases.aiUsage('owner-1', 'site-1', { questions: 10 })
     vi.unstubAllGlobals()
     const at = 'https://api.test/api/app-databases/site-1'
     expect(fetch.mock.calls.map(([url, init]) => [init.method, url, init.body])).toEqual([
-      ['PUT', `${at}/functions/whatsapp/schedule`, '{"cron":"0 9 * * *","timeZone":"UTC"}'],
-      ['DELETE', `${at}/functions/whatsapp/schedule`, undefined],
+      ['PUT', `${at}/functions/reminders/schedule`, '{"cron":"0 9 * * *","timeZone":"UTC"}'],
+      ['DELETE', `${at}/functions/reminders/schedule`, undefined],
       ['GET', `${at}/ai`, undefined],
       ['PATCH', `${at}/ai`, '{"questions":10}'],
     ])

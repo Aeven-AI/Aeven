@@ -373,6 +373,28 @@ describe('the bar of a phone app', () => {
     await waitFor(() => { expect(host.asked('phone-build')).toContainEqual(expect.objectContaining({ target: 'play', start: true })) })
   })
 
+  it('opens the window the model asked for on the phone or store it named, once', async () => {
+    phoneHost({
+      'phone-listing': [[200, { name: 'BiteCount', description: '', screenshots: [], missing: [] }]],
+      'phone-store': [[200, { step: 'key' }]], 'phone-build': [[200, { state: 'building' }]],
+    })
+    const onPhoneWindow = vi.fn()
+    mount({ phoneWindow: { path: 'site/index.html', sheet: 'launch', platform: 'android' }, onPhoneWindow })
+    const sheet = await screen.findByRole('dialog', { name: 'Launch BiteCount' })
+    expect(openSteps(sheet)).toEqual([en['launch.file']])
+    expect((await within(sheet).findByRole('status')).textContent).toBe(en['install.building'])
+    expect(onPhoneWindow).toHaveBeenCalled()
+  })
+
+  it('leaves a window asked for another app closed', async () => {
+    phoneHost({ 'phone-store': [[200, { step: 'key' }]] })
+    const onPhoneWindow = vi.fn()
+    mount({ phoneWindow: { path: 'other/index.html', sheet: 'install', platform: 'ios' }, onPhoneWindow })
+    await screen.findByRole('button', { name: en['install.install'] })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(onPhoneWindow).not.toHaveBeenCalled()
+  })
+
   it('shows the chosen screenshot in the phone, and loads each from the app\'s folder by its stamp', async () => {
     const shot = (file: string) => ({ file, path: `/w/site/store/screenshots/${file}`, stamp: `stamp-${file}` })
     const listing = { name: 'BiteCount', description: 'Count bites.', screenshots: [shot('1.png'), shot('2.png')], missing: ['icon'] }

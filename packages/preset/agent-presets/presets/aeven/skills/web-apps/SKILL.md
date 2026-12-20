@@ -1,6 +1,6 @@
 ---
 name: web-apps
-description: Make a web app with React and Vite, or a phone app for iPhone and Android with Expo — pages, forms, charts, dashboards, tools, games — with sign-in, a database, payments, WhatsApp reminders and AI that reads and makes pictures, and show it running beside the conversation. Use when someone asks for an app, a mobile app or an interactive site, or to change one made here, such as adding sign-in or reading a photo; not for a single static page.
+description: Make a web app with React and Vite, or a phone app for iPhone and Android with Expo — pages, forms, charts, dashboards, tools, games — with sign-in, a database, payments, WhatsApp reminders from the person's own number and AI that reads and makes pictures, and show it running beside the conversation. Use when someone asks for an app, a mobile app or an interactive site, or to change one made here, such as adding sign-in or reading a photo; not for a single static page.
 ---
 
 # Web apps

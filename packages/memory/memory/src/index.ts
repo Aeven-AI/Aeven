@@ -237,6 +237,7 @@ interface ActiveHolder {
 export default class Memory extends Service {
   private provider: MemoryProvider | undefined
   private readonly holders = new Set<ActiveHolder>()
+  private readonly withholding = new Set<SessionId>()
   private readonly shipments = new Set<readonly ShippedProcedure[]>()
 
   constructor(ctx: Context) {
@@ -257,6 +258,26 @@ export default class Memory extends Service {
       this.provider = undefined
       for (const holder of this.holders) holder.stop()
     }
+  }
+
+  /**
+   * Keep every memory out of one conversation, and the conversation out of memory, while a person its owner does not
+   * know can steer it.
+   * @param sessionId - the conversation.
+   * @returns idempotent disposer that ends it.
+   */
+  withhold(sessionId: SessionId): () => void {
+    this.withholding.add(sessionId)
+    return () => { this.withholding.delete(sessionId) }
+  }
+
+  /**
+   * Whether a conversation neither reads nor teaches memory now.
+   * @param sessionId - the conversation.
+   * @returns true between {@link withhold} and its disposer.
+   */
+  withheld(sessionId: SessionId): boolean {
+    return this.withholding.has(sessionId)
   }
 
   /** True while a provider is registered. */

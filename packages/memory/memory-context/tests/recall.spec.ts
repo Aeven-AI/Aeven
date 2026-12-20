@@ -20,6 +20,18 @@ const PERSON: MemoryHit = {
 
 const PERSONAL: MemoryRecall = { hits: [PERSON], timedOut: false, lead: 'person', sharing: true }
 
+describe('a conversation kept out of memory', () => {
+  it('recalls nothing while a stranger steers it, and recalls again afterwards', async () => {
+    const { ctx, provider, session, step } = await harness()
+    const release = ctx.memory.withhold(session.id)
+    expect(await step(1)).toEqual([])
+    expect(provider.requests).toEqual([])
+    release()
+    await step(2)
+    expect(provider.requests).toHaveLength(1)
+  })
+})
+
 describe('the person\'s recent memories in a turn-start recall', () => {
   it('asks for a week of them by default', () => {
     expect(memoryContext.Config().recentPersonHours).toBe(168)

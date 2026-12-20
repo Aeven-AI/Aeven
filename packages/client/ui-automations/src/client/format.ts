@@ -96,6 +96,11 @@ export function formatters(t: Translate, data: AutomationList | null) {
           const { account, from, subject } = trigger.filter
           return [t('triggerMail'), from === undefined ? '' : t('triggerMailFrom', { from }), subject === undefined ? '' : t('triggerMailSubject', { subject }), account === undefined ? '' : t('triggerMailAccount', { account })].filter(part => part !== '').join(' ')
         }
+        if (trigger.source === 'whatsapp') {
+          const { numbers, text } = trigger.filter
+          const from = new Intl.ListFormat(undefined, { type: 'disjunction' }).format(numbers ?? [])
+          return [t('triggerWhatsapp'), from === '' ? '' : t('triggerMailFrom', { from }), text === undefined ? '' : t('triggerMailSubject', { subject: text })].filter(part => part !== '').join(' ')
+        }
         return [t('triggerGithub'), trigger.filter.repository === undefined ? '' : t('triggerGithubRepo', { repository: trigger.filter.repository }), trigger.filter.events === undefined || trigger.filter.events.length === 0 ? '' : t('triggerGithubEvents', { events: trigger.filter.events.join(', ') }), trigger.filter.actions === undefined || trigger.filter.actions.length === 0 ? '' : t('triggerGithubActions', { actions: trigger.filter.actions.join(', ') })].filter(part => part !== '').join(' ')
     }
   }

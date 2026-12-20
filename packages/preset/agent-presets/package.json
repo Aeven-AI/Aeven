@@ -90,6 +90,7 @@
     "@aeven/system-prompt": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
-    "@deepseek-ai/cordis": "workspace:^"
+    "@deepseek-ai/cordis": "workspace:^",
+    "jimp-compact": "0.16.1"
   }
 }

@@ -57,6 +57,12 @@ export const triggerSchema = z.union([
   z.object({ kind: z.literal('event'), source: z.literal('mail'), filter: z.object({ account: filterText, from: filterText, subject: filterText }).strict().default({}) }).strict(),
   z.object({ kind: z.literal('event'), source: z.literal('github'), filter: z.object({ events: z.array(text.max(80)).max(32).optional(), actions: z.array(text.max(80)).max(32).optional(), repository: filterText }).strict().default({}) }).strict(),
   z.object({
+    kind: z.literal('event'), source: z.literal('whatsapp'),
+    filter: z.object({
+      numbers: z.array(text.regex(/^\+[1-9][\d ()-]{6,24}$/, 'Write each number with its country, such as +31612345678.')).max(50).optional(), text: filterText,
+    }).strict().default({}),
+  }).strict(),
+  z.object({
     kind: z.literal('bot'),
     // A trigger stored before joins named one sender.
     from: z.union([automationId.transform(id => [id]), z.array(automationId).min(1).max(8)]),
@@ -156,7 +162,10 @@ export const runSchema: z.ZodType<AutomationRun> = z.object({
   retryOfRunId: text.transform(value => brandString<AutomationRunId>(value)).nullable(),
   triggerIndex: z.number().int().min(0).nullable().optional(),
   payload: z.string().nullable().optional(),
-  event: z.object({ source: z.enum(['mail', 'github', 'calendar']), id: text, summary: z.string() }).strict().nullable().optional(),
+  event: z.object({
+    source: z.enum(['mail', 'github', 'calendar', 'whatsapp']), id: text, summary: z.string(),
+    sender: z.object({ account: text, chat: text, phone: text.optional(), known: z.boolean() }).strict().optional(),
+  }).strict().nullable().optional(),
   handoff: z.object({
     id: handoffId, from: automationId, fromName: text, fromRun: runId, chain: runId.optional(), edge: z.number().int().min(0).nullable(),
     mode: z.enum(['wait', 'dispatch']), replyTo: handoffId.nullable(), board: boardId.nullable(), task: text,
@@ -182,7 +191,8 @@ export const automationDomain = defineDomain({ name: 'automations', version: 3, 
   boards: domainTable<BoardId, AutomationBoard>(boardSchema),
   handoffs: domainTable<HandoffId, Handoff>(handoffSchema),
   /** Per mail account of an owner, the message ids the event poller has already seen, newest first. */
-  cursors: domainTable<string, { seen: string[] }>(z.object({ seen: z.array(z.string()).max(1_000) }).strict()),
+  cursors: domainTable<string, { seen: string[]; since?: string | undefined }>(
+    z.object({ seen: z.array(z.string()).max(1_000), since: instant.optional() }).strict()),
 } })
 /**
  * Bearer secrets for inbound triggers, kept out of the definition domain so no

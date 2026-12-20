@@ -12,6 +12,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -53,8 +54,13 @@ for (const entry of readdirSync(project)) if (entry !== 'node_modules') rmSync(j
 cpSync(TEMPLATE, project, { recursive: true, filter: path => !path.endsWith('node_modules') })
 if (!fits) run('npm', ['ci', '--no-audit', '--no-fund'])
 
+// Both layers of the icon newer phones cut to their own outline, so an app's can take their places. They differ, as the
+// build keeps one copy of equal pictures. What they show is the icon of an app without one.
+const Jimp = createRequire(createRequire(join(project, 'package.json')).resolve('@expo/image-utils/package.json'))('jimp-compact')
+await new Jimp(1024, 1024, 0xe8e8eaff).writeAsync(join(project, 'background.png'))
+await new Jimp(1024, 1024, 0).composite(new Jimp(300, 300, 0xa8a8b0ff).circle(), 362, 362).writeAsync(join(project, 'foreground.png'))
 change(join(project, 'app.json'), ['"name": "app"', `"name": ${JSON.stringify(PLACEHOLDERS.name)}`],
-  ['"scheme": "app"', `"scheme": "${PLACEHOLDERS.scheme}", "android": { "package": "${PLACEHOLDERS.package}" }`],
+  ['"scheme": "app"', `"scheme": "${PLACEHOLDERS.scheme}", "android": { "package": "${PLACEHOLDERS.package}", "adaptiveIcon": { "foregroundImage": "./foreground.png", "backgroundImage": "./background.png" } }`],
   ['"version": "1.0.0"', `"version": "${PLACEHOLDERS.version}"`])
 run('node', ['node_modules/expo/bin/cli', 'prebuild', '--platform', 'android', '--no-install'])
 change(join(android, 'app/src/main/AndroidManifest.xml'), ['android:screenOrientation="portrait"', 'android:screenOrientation="nosensor"'])
@@ -104,11 +110,17 @@ const tools = join(sdk, 'build-tools')
 const aapt = join(tools, readdirSync(tools).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1), 'aapt2')
 const resources = execFileSync(aapt, ['dump', 'resources', built], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
 const SIZES = { mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192 }
-const icons = ['ic_launcher', 'ic_launcher_round'].flatMap((icon) => {
+// A layer is drawn on 108 units where the whole icon has 48.
+const LAYER = 108 / 48
+const icons = ['ic_launcher', 'ic_launcher_round', 'ic_launcher_foreground', 'ic_launcher_background'].flatMap((icon) => {
+  const layer = /_(foreground|background)$/.exec(icon)?.[1]
   const lines = new RegExp(`mipmap/${icon}\\n((?: +\\(\\w+\\) \\(file\\).*\\n)+)`).exec(resources)?.[1] ?? ''
-  return [...lines.matchAll(/\((\w+)\) \(file\) (\S+)/g)].map(([, density, place]) => ({ place, size: SIZES[density], round: icon.endsWith('round') }))
+  return [...lines.matchAll(/\((\w+)\) \(file\) (\S+)/g)].filter(([, density]) => density in SIZES)
+    .map(([, density, place]) => layer === undefined
+      ? { place, size: SIZES[density], round: icon.endsWith('_round') }
+      : { place, size: SIZES[density] * LAYER, layer })
 })
-if (icons.length !== 10) throw new Error('The built app names no launcher icon for every size; the Expo template changed.')
+if (icons.length !== 20 || new Set(icons.map(({ place }) => place)).size !== 20) throw new Error('The built app names no launcher icon for every size; the Expo template changed.')
 writeFileSync(join(output, 'base.json'), `${JSON.stringify({ ...PLACEHOLDERS, icons }, null, 2)}\n`)
 // The template's own code is not in what an app is put into.
 const left = new Set(['assets/index.android.bundle', 'assets/app.config'])

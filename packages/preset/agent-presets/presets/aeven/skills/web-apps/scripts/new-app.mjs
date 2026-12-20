@@ -128,3 +128,4 @@ cpSync(prepared, folder, {
 })
 rename(folder)
 console.log(`new-app: made ${target} from the ${name} template, with its packages installed`)
+if (name === 'expo') console.log('It has no icon yet: make it in this same go, as “The icon” in the phone guide says.')

@@ -1,5 +1,5 @@
 /** The server functions the web-apps skill copies into apps: who may call each one, and what it does with the app's rows. */
-import { createHmac } from 'node:crypto'
+import { createHash, createSign, generateKeyPairSync } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const FUNCTIONS = new URL('../presets/aeven/skills/web-apps/functions/', import.meta.url)
@@ -63,7 +63,7 @@ function calling(path: string, options: Call = {}): Request {
 beforeEach(() => {
   for (const [name, value] of Object.entries({
     AEVEN_DB_URL: DB, AEVEN_DB_KEY: 'abcdefghij012345', AEVEN_SERVICE_TOKEN: 'service', AEVEN_OWNER_ID: OWNER,
-    WHATSAPP_TOKEN: 'token', WHATSAPP_PHONE_ID: '999', WHATSAPP_APP_SECRET: 'app', WHATSAPP_VERIFY_TOKEN: 'word', STRIPE_SECRET_KEY: 'stripe',
+    STRIPE_SECRET_KEY: 'stripe',
   })) vi.stubEnv(name, value)
   vi.spyOn(console, 'log').mockImplementation(() => {})
 })
@@ -72,90 +72,6 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
-})
-
-describe('whatsapp', () => {
-  const META = 'POST https://graph.facebook.com/'
-  const DUE = [{ client_id: 7, phone: '+31612345678', name: 'Ana', last_visit: '2026-11-01T10:00:00+00:00' }]
-  /** What Meta delivers, signed as Meta signs it unless `signature` is given. */
-  const delivery = (value: object, signature?: string): Request => {
-    const body = JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: '999' }, ...value } }] }] })
-    return calling('whatsapp', { body, headers: { 'x-hub-signature-256': signature ?? `sha256=${createHmac('sha256', 'app').update(body).digest('hex')}` } })
-  }
-  const REMINDING = {
-    'DELETE /rest/v1/whatsapp_messages': [], 'POST /rest/v1/rpc/whatsapp_reminders_due': DUE,
-    'PATCH /rest/v1/whatsapp_reminders': [], 'DELETE /rest/v1/whatsapp_reminders': [], 'POST /rest/v1/whatsapp_messages': [{}],
-  }
-
-  it.each([['a stranger', {}], ['a signed-in client', { as: CLIENT }]])('refuses %s every action', async (_, who) => {
-    const sent = answering({})
-    const handler = await load('whatsapp')
-    for (const action of ['due', 'remind', 'answer']) {
-      expect((await handler(calling('whatsapp', { ...who, body: { action, phone: '+31612345678', text: 'Hi' } }))).status).toBe(403)
-    }
-    expect(sent).toEqual([])
-  })
-
-  it('refuses a delivery Meta did not sign', async () => {
-    const sent = answering({})
-    const handler = await load('whatsapp')
-    expect((await handler(delivery({ messages: [] }, `sha256=${'0'.repeat(64)}`))).status).toBe(403)
-    expect((await handler(delivery({ messages: [] }, ''))).status).toBe(403)
-    expect(sent).toEqual([])
-  })
-
-  it('confirms its address only to who knows the word', async () => {
-    const handler = await load('whatsapp')
-    const asked = async (word: string): Promise<Response> =>
-      await handler(calling(`whatsapp?hub.mode=subscribe&hub.verify_token=${word}&hub.challenge=4711`, { method: 'GET' }))
-    expect(await (await asked('word')).text()).toBe('4711')
-    expect((await asked('other')).status).toBe(403)
-  })
-
-  it('claims a visit before it reminds the client, and keeps old conversations no longer than it says', async () => {
-    const sent = answering({ ...REMINDING, 'POST /rest/v1/whatsapp_reminders': [{}], [META]: { messages: [{ id: 'm1' }] } })
-    expect(await (await (await load('whatsapp'))(calling('whatsapp', { timer: true }))).json()).toEqual({ sent: 1, left: 0 })
-    expect(sent.map(({ at }) => at.split('?')[0])).toEqual([
-      'DELETE /rest/v1/whatsapp_messages', 'POST /rest/v1/rpc/whatsapp_reminders_due', 'POST /rest/v1/whatsapp_reminders',
-      'POST https://graph.facebook.com/v26.0/999/messages', 'PATCH /rest/v1/whatsapp_reminders', 'POST /rest/v1/whatsapp_messages',
-    ])
-    expect(sent[0]?.at).toContain('created_at=lt.')
-    expect(sent[3]?.body).toMatchObject({ to: '31612345678', type: 'template' })
-  })
-
-  it('sends nothing for a visit another run claimed', async () => {
-    const sent = answering({ ...REMINDING, 'POST /rest/v1/whatsapp_reminders': [] })
-    expect(await (await (await load('whatsapp'))(calling('whatsapp', { timer: true }))).json()).toEqual({ sent: 0, left: 0 })
-    expect(sent.some(({ at }) => at.startsWith(META))).toBe(false)
-  })
-
-  it.each([
-    ['leaves the client due when Meta refuses the business', 190, 'DELETE', true],
-    ['keeps the reason when Meta refuses the number', 131026, 'PATCH', false],
-  ])('%s', async (_, code, method, stops) => {
-    const refused = new Response(JSON.stringify({ error: { code, message: 'no' } }), { status: 400 })
-    const sent = answering({ ...REMINDING, 'POST /rest/v1/whatsapp_reminders': [{}], [META]: refused })
-    const answer = (await load('whatsapp'))(calling('whatsapp', { timer: true }))
-    if (stops) await expect(answer).rejects.toThrow('stopped after 0 reminders')
-    else expect(await (await answer).json()).toEqual({ sent: 0, left: 0 })
-    expect(sent.at(-1)?.at).toContain(`${method} /rest/v1/whatsapp_reminders?client_id=eq.7`)
-  })
-
-  it.each(['STOP', 'stop.', ' afmelden '])('takes “%s” for a stop, once', async (body) => {
-    const sent = answering({ 'POST /rest/v1/whatsapp_messages': [{}], 'POST /rest/v1/rpc/whatsapp_stop': null })
-    expect((await (await load('whatsapp'))(delivery({ messages: [{ id: 'in1', from: '31612345678', text: { body } }] }))).status).toBe(200)
-    expect(sent.at(-1)).toEqual({ at: 'POST /rest/v1/rpc/whatsapp_stop', body: { sender: '31612345678' } })
-  })
-
-  it('does nothing about a message that came before, and about another number of the same Meta app', async () => {
-    const again = answering({ 'POST /rest/v1/whatsapp_messages': [] })
-    const handler = await load('whatsapp')
-    await handler(delivery({ messages: [{ id: 'in1', from: '31612345678', text: { body: 'stop' } }] }))
-    expect(again).toHaveLength(1)
-    const other = answering({})
-    await handler(delivery({ metadata: { phone_number_id: '1' }, messages: [{ id: 'in2', from: '3', text: { body: 'stop' } }] }))
-    expect(other).toEqual([])
-  })
 })
 
 describe('stripe', () => {
@@ -280,5 +196,115 @@ describe('what a database refusal says', () => {
     expect(error?.code).toBe('23505')
     expect(error?.message).toContain('duplicate key')
     expect(error?.message).not.toContain('612345678')
+  })
+})
+
+describe('store', () => {
+  /** One DER value. */
+  const der = (tag: number, ...parts: Uint8Array[]): Buffer => {
+    const body = Buffer.concat(parts)
+    const size = body.length < 128 ? [body.length] : body.length < 256 ? [0x81, body.length] : [0x82, body.length >> 8, body.length & 255]
+    return Buffer.concat([Buffer.from([tag, ...size]), body])
+  }
+  const hex = (value: string): Buffer => Buffer.from(value, 'hex')
+  const ECDSA_SHA256 = der(0x30, hex('06082a8648ce3d040302'))
+  const name = (word: string): Buffer => der(0x30, der(0x31, der(0x30, hex('0603550403'), der(0x0c, Buffer.from(word)))))
+  const time = (at: number): Buffer => der(0x18, Buffer.from(new Date(at).toISOString().replace(/[-:T]|\.\d+/g, '')))
+  const pair = () => generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  type Pair = ReturnType<typeof pair>
+  const DAY = 86_400_000
+  /** A certificate for `subject`, signed by `issuer`, carrying the mark `extension` when one is given. */
+  const certificate = (subject: string, key: Pair, issuer: string, signer: Pair, extension?: string, until = Date.now() + DAY): Buffer => {
+    const body = der(0x30, der(0xa0, hex('020102')), hex('020101'), ECDSA_SHA256, name(issuer), der(0x30, time(Date.now() - DAY), time(until)),
+      name(subject), key.publicKey.export({ type: 'spki', format: 'der' }),
+      ...extension === undefined ? [] : [der(0xa3, der(0x30, der(0x30, hex(extension), der(0x04, hex('0500')))))])
+    return der(0x30, body, ECDSA_SHA256, der(0x03, hex('00'), createSign('sha256').update(body).sign(signer.privateKey)))
+  }
+  const SIGNER = '060a2a864886f76364060b01'
+  const ISSUER = '060a2a864886f76364060201'
+  /** What an authority like Apple's signs, and the fingerprint of its root. */
+  const authority = (change: { signer?: string; issuer?: string; until?: number } = {}) => {
+    const [top, middle, leaf] = [pair(), pair(), pair()]
+    const chain = [
+      certificate('leaf', leaf, 'middle', middle, change.signer ?? SIGNER, change.until), certificate('middle', middle, 'top', top, change.issuer ?? ISSUER),
+      certificate('top', top, 'top', top),
+    ]
+    const part = (value: object): string => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const sign = (payload: object): string => {
+      const text = `${part({ alg: 'ES256', x5c: chain.map(one => one.toString('base64')) })}.${part(payload)}`
+      return `${text}.${createSign('sha256').update(text).sign({ key: leaf.privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url')}`
+    }
+    return { sign, root: createHash('sha256').update(chain[2] ?? '').digest('hex').toUpperCase() }
+  }
+  const signedByApple = async (signed: string, root?: string): Promise<unknown> =>
+    ((await import(new URL('store.ts', FUNCTIONS).href)) as { signedByApple: (signed: string, root?: string) => unknown }).signedByApple(signed, root)
+
+  it('believes what Apple signed, and nothing that was changed or signed by another', async () => {
+    const { sign, root } = authority()
+    const signed = sign({ productId: 'premium_month' })
+    expect(await signedByApple(signed, root)).toEqual({ productId: 'premium_month' })
+    const [head, , signature] = signed.split('.')
+    const changed = `${String(head)}.${Buffer.from('{"productId":"gold"}').toString('base64url')}.${String(signature)}`
+    await expect(signedByApple(changed, root)).rejects.toThrow('Apple did not sign this')
+    await expect(signedByApple(authority().sign({}), root)).rejects.toThrow('Apple did not sign this')
+    // Without a root named, only Apple's own is taken.
+    await expect(signedByApple(signed)).rejects.toThrow('Apple did not sign this')
+    await expect(signedByApple('no purchase', root)).rejects.toThrow('Apple did not sign this')
+  })
+
+  it.each([
+    ['a certificate Apple gave for another purpose', { signer: '060a2a864886f76364060b02' }], ['an issuer without Apple\'s mark', { issuer: '060a2a864886f76364060b02' }],
+    ['a certificate that ended', { until: Date.now() - 1000 }],
+  ])('refuses %s', async (_, change) => {
+    const { sign, root } = authority(change)
+    await expect(signedByApple(sign({}), root)).rejects.toThrow('Apple did not sign this')
+  })
+
+  it('keeps no purchase of a stranger, and none the store does not confirm', async () => {
+    const sent = answering({})
+    const handler = await load('store')
+    expect((await handler(calling('store', { body: { store: 'apple', token: 'x' } }))).status).toBe(403)
+    expect((await handler(calling('store', { as: CLIENT, body: { store: 'apple', token: authority().sign({ bundleId: 'com.example.app' }) } }))).status).toBe(400)
+    expect((await handler(calling('store/apple', { body: { signedPayload: authority().sign({}) } }))).status).toBe(400)
+    expect(sent).toEqual([])
+  })
+
+  describe('a Google Play purchase', () => {
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
+    const GOOGLE = 'GET https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.example.app/purchases/'
+    const ACCESS = { 'POST https://oauth2.googleapis.com/token': { access_token: 'access' } }
+    const renewing = (person: string, state = 'SUBSCRIPTION_STATE_ACTIVE') => ({
+      subscriptionState: state, lineItems: [{ productId: 'premium_month', expiryTime: '2099-01-01T00:00:00Z' }],
+      externalAccountIdentifiers: { obfuscatedExternalAccountId: person },
+    })
+    const buying = { as: CLIENT, body: { store: 'google', token: 'tok' } }
+
+    beforeEach(() => { vi.stubEnv('GOOGLE_PLAY_KEY', JSON.stringify({ client_email: 'app@example.com', private_key: privateKey })) })
+
+    it('is written as Google tells it, for the person who bought it', async () => {
+      const sent = answering({ ...ACCESS, [`${GOOGLE}subscriptionsv2/tokens/tok`]: renewing(CLIENT), 'POST /rest/v1/purchases': [], 'PATCH /rest/v1/purchases': [{}] })
+      expect(await (await (await load('store'))(calling('store', buying))).json()).toEqual({ id: 'google:tok', paid: true })
+      expect(sent.find(({ at }) => at.startsWith('POST /rest/v1/purchases'))?.body).toMatchObject({
+        id: 'google:tok', user_id: CLIENT, product: 'premium_month', paid_until: '2099-01-01T00:00:00Z', revoked: false, test: false,
+      })
+      expect(sent.at(-1)?.at).toContain(`user_id=eq.${CLIENT}`)
+    })
+
+    it('opens nothing for somebody else\'s payment', async () => {
+      const bought = answering({ ...ACCESS, [`${GOOGLE}subscriptionsv2/tokens/tok`]: renewing(OWNER) })
+      const handler = await load('store')
+      expect((await handler(calling('store', buying))).status).toBe(403)
+      expect(bought.some(({ at }) => at.includes('/rest/v1/purchases'))).toBe(false)
+      // A purchase somebody showed before stays theirs: the row of this person does not exist.
+      answering({ ...ACCESS, [`${GOOGLE}subscriptionsv2/tokens/tok`]: { ...renewing(OWNER), externalAccountIdentifiers: {} }, 'POST /rest/v1/purchases': [], 'PATCH /rest/v1/purchases': [] })
+      expect((await handler(calling('store', buying))).status).toBe(403)
+    })
+
+    it('is asked about again by the timer, and ends when Google no longer knows it', async () => {
+      const gone = new Response('{}', { status: 410 })
+      const sent = answering({ ...ACCESS, 'GET /rest/v1/purchases': [{ id: 'google:tok' }], [`${GOOGLE}subscriptionsv2`]: gone, [`${GOOGLE}productsv2`]: gone, 'PATCH /rest/v1/purchases': [{}] })
+      expect(await (await (await load('store'))(calling('store', { timer: true }))).json()).toEqual({ asked: 1 })
+      expect(sent.at(-1)).toMatchObject({ body: { revoked: true } })
+    })
   })
 })

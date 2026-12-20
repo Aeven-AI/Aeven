@@ -66,6 +66,7 @@ import { openNativeUrlApplication } from '@aeven/native-command'
 import { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
 import type { Session, SessionHeader, SessionId } from '@aeven/session'
 import { AppDatabases, appFolder, registerAppDatabaseTool, type AppSite, type AppTransferredSite } from './database.ts'
+import { registerPhoneAppTool, type PhoneBuildAnswer } from './phone-app-tool.ts'
 import { registerAppPublishTool } from './publish-tool.ts'
 import { ServedPhoneBuilds, type ServedPhoneApp, type ServedPhoneBuildState } from './served-phone-builds.ts'
 import { zipStream } from './source-zip.ts'
@@ -88,7 +89,7 @@ import {
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
 import { AppStoreUnreachableError, type AppStoreKey } from './app-store.ts'
-import { PhoneBuilds, type PhoneBuildState, type UploadKey } from './phone-builds.ts'
+import { PhoneBuilds, type UploadKey } from './phone-builds.ts'
 import { changeListing, diskFiles, ensureIdentifier, ListingError, readListing, type AppFiles } from './phone-listing.ts'
 import { PhoneStore, type StoreApp } from './phone-store.ts'
 import { PHONE_PAGE_VERSION, PHONE_PICTURE, withPhonePage, type PhonePicture } from './phone-page.ts'
@@ -1536,7 +1537,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /** A phone app as this Host builds it: its whole build runs in the jail of the account that asks. */
-  const servedPhoneApp = (record: SiteRecord, project: DevProject, user: User | undefined): ServedPhoneApp => {
+  const servedPhoneApp = (record: SiteRecord, project: DevProject, account: string | undefined): ServedPhoneApp => {
     const file = '.cache/android/app.apk'
     const name = basename(project.root)
     return {
@@ -1547,7 +1548,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const subprocess = ctx.get('subprocess')
         if (sandbox === undefined || subprocess === undefined) throw new Error('app-preview: phoneFileCommand needs the sandbox and subprocess services')
         const { argv } = sandbox.confine([...config.phoneFileCommand, file], {
-          mode: 'workspace-write', workspaceRoot: project.root, sessionId: record.sessionId, ...user === undefined ? {} : { account: user.id },
+          mode: 'workspace-write', workspaceRoot: project.root, sessionId: record.sessionId, ...account === undefined ? {} : { account },
         })
         const output = { maxBytes: config.devServerOutputBytes }
         const handle = subprocess.spawn({
@@ -2464,38 +2465,56 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
 
+  /**
+   * Tell how an Android build of a phone app stands, or start one.
+   * @param account - whose jail builds it, and whose key signs it for Google Play.
+   */
+  const androidBuild = async (
+    record: SiteRecord, project: DevProject | undefined, account: string | undefined, target: 'android' | 'play', start: boolean, signal: AbortSignal,
+  ): Promise<PhoneBuildAnswer> => {
+    const told = (state: ServedPhoneBuildState, cloud: boolean): PhoneBuildAnswer =>
+      state.state === 'elsewhere' ? { refused: 'unavailable' } : { build: state, cloud }
+    if (servedPhones !== undefined && project?.kind === 'expo' && target === 'android') {
+      return told(start ? servedPhones.start(servedPhoneApp(record, project, account)) : servedPhones.state(record.id), true)
+    }
+    // A folder another device holds is built there: this Host has no project to build.
+    if (project === undefined || phoneBuilds === undefined) return { refused: 'unavailable' }
+    if (!start) return told(phoneBuilds.state(project, target), false)
+    if (ctx.get('devices')?.androidBuildTools() === undefined) return { refused: 'no-android-tools' }
+    let state: ReturnType<PhoneBuilds['start']>
+    if (target === 'android') state = phoneBuilds.start(project, basename(project.root), { target })
+    else {
+      const place = `${record.sessionId}\0${record.folder}`
+      await ensureIdentifier(diskFiles(project.root), place)
+      const key = await uploadKeyOf(place, account, signal)
+      if (key === undefined) return told({ state: 'failed', detail: '' }, false)
+      state = phoneBuilds.start(project, basename(project.root), { target, key })
+    }
+    return typeof state === 'string' ? { refused: state } : told(state, false)
+  }
+
+  /** A phone app as its way to Apple takes it, or undefined where this Host sends none. */
+  const storeApp = async (
+    record: SiteRecord, project: DevProject | undefined, account: string | undefined,
+  ): Promise<StoreApp | undefined> =>
+    project?.kind !== 'expo' || phoneStore === undefined ? undefined : {
+      project, name: (await readListing(diskFiles(project.root))).name, place: `${record.sessionId}\0${record.folder}`, user: account,
+    }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: PHONE_BUILD_ROUTE,
     methods: ['POST'],
     fetch: phoneAnswer(async (request) => {
       const found = await pageOf(request)
       if (found instanceof Response) return found
-      const { record } = found
+      const { record, body, user } = found
       const project = await projectOf(record, request.signal)
-      const target = found.body.target === 'play' ? 'play' : 'android'
-      const told = (state: ServedPhoneBuildState): Response => state.state === 'elsewhere'
-        ? answer(409, { error: 'unavailable' })
-        : answer(200, state.state === 'made' ? { state: 'made' } : state)
-      if (servedPhones !== undefined && project?.kind === 'expo' && target === 'android') {
-        const start = found.body.start === true
-        const state = start ? servedPhones.start(servedPhoneApp(record, project, found.user)) : servedPhones.state(record.id)
-        // The page says where the app is built, and that its address is no computer's.
-        return state.state === 'elsewhere' ? told(state) : answer(200, { ...state, cloud: true })
-      }
-      // A folder another device holds is built there: this Host has no project to build.
-      if (project === undefined || phoneBuilds === undefined) return answer(409, { error: 'unavailable' })
-      if (found.body.start !== true) return told(phoneBuilds.state(project, target))
-      if (ctx.get('devices')?.androidBuildTools() === undefined) return answer(409, { error: 'no-android-tools' })
-      let state: ReturnType<PhoneBuilds['start']>
-      if (target === 'android') state = phoneBuilds.start(project, basename(project.root), { target })
-      else {
-        const place = `${record.sessionId}\0${record.folder}`
-        await ensureIdentifier(diskFiles(project.root), place)
-        const key = await uploadKeyOf(place, found.user?.id, request.signal)
-        if (key === undefined) return answer(200, { state: 'failed', detail: '' } satisfies PhoneBuildState)
-        state = phoneBuilds.start(project, basename(project.root), { target, key })
-      }
-      return typeof state === 'string' ? answer(409, { error: state }) : told(state)
+      const told = await androidBuild(
+        record, project, user?.id, body.target === 'play' ? 'play' : 'android', body.start === true, request.signal,
+      )
+      if (told.refused !== undefined) return answer(409, { error: told.refused })
+      // The page says where the app is built, and that its address is no computer's; a finished file's place is the Host's own.
+      return answer(200, { ...told.build.state === 'made' ? { state: 'made' } : told.build, ...told.cloud ? { cloud: true } : {} })
     }),
   }), 'app-preview: /api/app-preview/phone-build')
 
@@ -2529,11 +2548,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const found = await pageOf(request)
       if (found instanceof Response) return found
       const { record, body, user } = found
-      const project = await projectOf(record, request.signal)
-      if (project?.kind !== 'expo' || phoneStore === undefined) return answer(409, { error: 'unavailable' })
-      const app: StoreApp = {
-        project, name: (await readListing(diskFiles(project.root))).name, place: `${record.sessionId}\0${record.folder}`, user: user?.id,
-      }
+      const app = await storeApp(record, await projectOf(record, request.signal), user?.id)
+      if (app === undefined || phoneStore === undefined) return answer(409, { error: 'unavailable' })
       const { issuerId, keyId, privateKey } = body
       if (typeof issuerId === 'string' && typeof keyId === 'string' && typeof privateKey === 'string') {
         return answer(200, await phoneStore.enter(app, { issuerId: issuerId.trim(), keyId: keyId.trim(), privateKey }, request.signal))
@@ -2541,6 +2557,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return answer(200, await (body.start === true ? phoneStore.start(app, request.signal) : phoneStore.state(app, request.signal)))
     }),
   }), 'app-preview: /api/app-preview/phone-store')
+
+  /**
+   * The files an app's store page is kept in. A computer's own Host reads the folder directly, wherever it is. One that
+   * serves the builds of several accounts reaches it through the services that keep each of them to files of its own.
+   */
+  const listingFiles = (record: SiteRecord, project: DevProject, signal: AbortSignal): AppFiles =>
+    config.serveBuilds ? servedFiles(record, signal) : diskFiles(project.root)
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: PHONE_LISTING_ROUTE,
@@ -2557,9 +2580,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         name: text(body.name)?.trim(), description: text(body.description)?.trim(), icon: bytes(body.icon),
         addScreenshot: bytes(body.addScreenshot), removeScreenshot: text(body.removeScreenshot),
       }
-      // A computer's own Host reads the folder directly, wherever it is. One that serves the builds of several accounts
-      // reaches it through the services that keep each of them to files of its own.
-      const files = config.serveBuilds ? servedFiles(found.record, request.signal) : diskFiles(project.root)
+      const files = listingFiles(found.record, project, request.signal)
       await changeListing(files, Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)))
       return answer(200, await readListing(files))
     }),
@@ -4407,6 +4428,29 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const url = publishedOf(record)?.url
         return url === undefined ? [] : [new URL(url).host]
       }),
+    })
+    registerPhoneAppTool(scope, {
+      find: async (agent, app, signal) => {
+        const { session } = agent
+        const record = await siteFor(session.id, folderOf(session, app), session.header.owner)
+        const project = await projectOf(record, signal)
+        if (project?.kind !== 'expo') return undefined
+        const account = session.header.owner
+        return {
+          missing: (await readListing(listingFiles(record, project, signal))).missing,
+          android: async (target, start) => await androidBuild(record, project, account, target, start, signal),
+          apple: async (start) => {
+            const sent = await storeApp(record, project, account)
+            if (sent === undefined || phoneStore === undefined) return undefined
+            return await (start ? phoneStore.start(sent, signal) : phoneStore.state(sent, signal))
+          },
+          show: async (sheet, platform) => {
+            const page = join(project.root, 'index.html')
+            const path = await ctx.workspaceFiles.workspacePath(session.id, page, signal) ?? page
+            return await ctx.workspaceFiles.showPhoneApp(agent, { path, sheet, platform }, signal)
+          },
+        }
+      },
     })
   })
 

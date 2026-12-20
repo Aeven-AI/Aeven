@@ -254,7 +254,8 @@ export interface WorkspaceExplorerPane {
  * - `close` closes the viewer of one file, or of every file when `path` is null, leaving the tree;
  * - `search` fills the search field of the pane on screen, or of the first Files pane;
  * - `view` changes the pane showing `path` (the pane on screen when null): an HTML file's page or source view, the
- *   docked tree, and a film's, video's, or audio file's playhead and playback.
+ *   docked tree, and a film's, video's, or audio file's playhead and playback;
+ * - `phone-app` shows a phone app's page and opens its Install or Launch window on one phone's way.
  */
 export type WorkspaceExplorerAction =
   | { readonly operation: 'status' }
@@ -269,6 +270,17 @@ export type WorkspaceExplorerAction =
     readonly seconds?: number | undefined
     readonly playing?: boolean | undefined
   }
+  | ({ readonly operation: 'phone-app' } & PhoneAppWindow)
+
+/** The window a phone app is installed on one's own phone from, or brought into a store from. */
+export interface PhoneAppWindow {
+  /** The app's page: the `index.html` its folder's address stands for, workspace-relative or absolute. */
+  readonly path: string
+  /** `install` for one's own phone, `launch` for the stores. */
+  readonly sheet: 'install' | 'launch'
+  /** iPhone and the App Store, or Android and Google Play. */
+  readonly platform: 'ios' | 'android'
+}
 
 /** One window showing a Session, as its explorer status names it; fresh per page load. */
 export type WorkspaceExplorerWindowId = Branded<'WorkspaceExplorerWindowId'>

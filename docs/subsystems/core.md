@@ -840,7 +840,7 @@ Built-in automation service; schedules never authorize additional tool access.
  * account's registered Hosts, its `nextRunAt` is the earliest next occurrence of its schedule triggers, and its
  * `webhook` says an inbound credential exists; the secret itself never enters this projection.
  */
-async list(): Promise<{ definitions: (AutomationDefinition & { placement: AutomationPlacement nextRunAt: string | null lastRun: AutomationRun | null webhook: boolean })[] runs: AutomationRun[] boards: AutomationBoard[] handoffs: Handoff[] capabilities: { host: HostProfile['kind'] triggers: readonly AutomationSchedule['kind'][] webhook: boolean events: readonly ('mail' | 'github')[] /** Whether a calendar source is registered, so calendar triggers can fire on this Host. */ calendar: boolean connectors: readonly string[] } hosts: { cloud: boolean; desktops: AutomationDesktop[] } }>
+async list(): Promise<{ definitions: (AutomationDefinition & { placement: AutomationPlacement nextRunAt: string | null lastRun: AutomationRun | null webhook: boolean })[] runs: AutomationRun[] boards: AutomationBoard[] handoffs: Handoff[] capabilities: { host: HostProfile['kind'] triggers: readonly AutomationSchedule['kind'][] webhook: boolean events: readonly ('mail' | 'github' | 'whatsapp')[] /** Whether a calendar source is registered, so calendar triggers can fire on this Host. */ calendar: boolean connectors: readonly string[] } hosts: { cloud: boolean; desktops: AutomationDesktop[] } }>
 
 /**
  * Let a calendar source's events fire calendar triggers.
@@ -848,6 +848,20 @@ async list(): Promise<{ definitions: (AutomationDefinition & { placement: Automa
  * @returns disposer that removes the source; firings it reported stay until the next read.
  */
 registerCalendarSource(source: CalendarSource): () => void
+
+/**
+ * Let the messages a WhatsApp source reads wake bots.
+ * @param source - reads the messages of one owner's linked numbers.
+ * @returns disposer that removes the source.
+ */
+registerWhatsAppSource(source: WhatsAppSource): () => void
+
+/**
+ * The person a conversation answers while it executes a run that anybody can wake by writing on WhatsApp.
+ * @param sessionId - any conversation.
+ * @returns the person, or undefined for every other conversation.
+ */
+visitorOf(sessionId: SessionId): WhatsAppSender | undefined
 
 /**
  * The connectors a conversation may use while it executes a bot's run, so a connector provider can leave the

@@ -1604,6 +1604,7 @@ flowchart TD
   pkg_automations --> pkg_identity_user
   pkg_automations --> pkg_llm
   pkg_automations --> pkg_mail
+  pkg_automations --> pkg_memory
   pkg_automations --> pkg_permission_presets
   pkg_automations --> pkg_session
   pkg_automations --> pkg_session_handoff
@@ -1637,28 +1638,6 @@ flowchart TD
   pkg_session_reference --> pkg_session_query
   pkg_session_reference --> pkg_session_title
   pkg_session_reference --> pkg_typert_protocol
-  pkg_host_app_preview --> pkg_aeven_folder_sync
-  pkg_host_app_preview --> pkg_agent
-  pkg_host_app_preview --> pkg_api_session_controller
-  pkg_host_app_preview --> pkg_api_workspace_files
-  pkg_host_app_preview --> pkg_brand
-  pkg_host_app_preview --> pkg_client_connection
-  pkg_host_app_preview --> pkg_credentials
-  pkg_host_app_preview --> pkg_device
-  pkg_host_app_preview --> pkg_file_sync
-  pkg_host_app_preview --> pkg_fs
-  pkg_host_app_preview --> pkg_host_webserver
-  pkg_host_app_preview --> pkg_identity_user
-  pkg_host_app_preview --> pkg_native_command
-  pkg_host_app_preview --> pkg_sandbox
-  pkg_host_app_preview --> pkg_session
-  pkg_host_app_preview --> pkg_session_handoff
-  pkg_host_app_preview --> pkg_session_persistence
-  pkg_host_app_preview --> pkg_subprocess
-  pkg_host_app_preview --> pkg_sync
-  pkg_host_app_preview --> pkg_tools
-  pkg_host_app_preview --> pkg_user_approval
-  pkg_host_app_preview --> pkg_working_directory
   pkg_host_project_offer --> pkg_aeven_folder_sync
   pkg_host_project_offer --> pkg_agent
   pkg_host_project_offer --> pkg_api_session_controller
@@ -1756,11 +1735,6 @@ flowchart TD
   pkg_compaction_tool_result_pruner --> pkg_llm
   pkg_compaction_tool_result_pruner --> pkg_session
   pkg_compaction_tool_result_pruner --> pkg_token_meter
-  pkg_tool_device --> pkg_attachment
-  pkg_tool_device --> pkg_device
-  pkg_tool_device --> pkg_host_app_preview
-  pkg_tool_device --> pkg_llm
-  pkg_tool_device --> pkg_tools
   pkg_host_account_integrations --> pkg_agent
   pkg_host_account_integrations --> pkg_agent_presets
   pkg_host_account_integrations --> pkg_automations
@@ -1778,6 +1752,53 @@ flowchart TD
   pkg_host_account_integrations --> pkg_tools
   pkg_host_account_integrations --> pkg_typert_protocol
   pkg_host_account_integrations --> pkg_workspace
+  pkg_host_app_preview --> pkg_aeven_folder_sync
+  pkg_host_app_preview --> pkg_agent
+  pkg_host_app_preview --> pkg_api_session_controller
+  pkg_host_app_preview --> pkg_api_workspace_files
+  pkg_host_app_preview --> pkg_automations
+  pkg_host_app_preview --> pkg_brand
+  pkg_host_app_preview --> pkg_client_connection
+  pkg_host_app_preview --> pkg_credentials
+  pkg_host_app_preview --> pkg_device
+  pkg_host_app_preview --> pkg_file_sync
+  pkg_host_app_preview --> pkg_fs
+  pkg_host_app_preview --> pkg_host_webserver
+  pkg_host_app_preview --> pkg_identity_user
+  pkg_host_app_preview --> pkg_native_command
+  pkg_host_app_preview --> pkg_sandbox
+  pkg_host_app_preview --> pkg_session
+  pkg_host_app_preview --> pkg_session_handoff
+  pkg_host_app_preview --> pkg_session_persistence
+  pkg_host_app_preview --> pkg_subprocess
+  pkg_host_app_preview --> pkg_sync
+  pkg_host_app_preview --> pkg_tools
+  pkg_host_app_preview --> pkg_user_approval
+  pkg_host_app_preview --> pkg_working_directory
+  pkg_push_notify --> pkg_agent
+  pkg_push_notify --> pkg_automations
+  pkg_push_notify --> pkg_credentials
+  pkg_push_notify --> pkg_session
+  pkg_push_notify --> pkg_session_title
+  pkg_push_notify --> pkg_tool_location
+  pkg_push_notify --> pkg_user_approval
+  pkg_push_notify --> pkg_user_questions
+  pkg_webhook_github --> pkg_credentials
+  pkg_webhook_github --> pkg_host_webserver
+  pkg_webhook_github --> pkg_session
+  pkg_webhook_github --> pkg_webhook
+  pkg_compaction_basic --> pkg_agent
+  pkg_compaction_basic --> pkg_commands
+  pkg_compaction_basic --> pkg_compaction
+  pkg_compaction_basic --> pkg_compaction_tool_result_pruner
+  pkg_compaction_basic --> pkg_llm
+  pkg_compaction_basic --> pkg_session
+  pkg_compaction_basic --> pkg_token_meter
+  pkg_tool_device --> pkg_attachment
+  pkg_tool_device --> pkg_device
+  pkg_tool_device --> pkg_host_app_preview
+  pkg_tool_device --> pkg_llm
+  pkg_tool_device --> pkg_tools
   pkg_host_artifact_previews --> pkg_api_workspace_files
   pkg_host_artifact_previews --> pkg_attachment
   pkg_host_artifact_previews --> pkg_brand
@@ -1791,14 +1812,6 @@ flowchart TD
   pkg_host_artifact_previews --> pkg_session_persistence
   pkg_host_artifact_previews --> pkg_sync
   pkg_host_artifact_previews --> pkg_timeout
-  pkg_push_notify --> pkg_agent
-  pkg_push_notify --> pkg_automations
-  pkg_push_notify --> pkg_credentials
-  pkg_push_notify --> pkg_session
-  pkg_push_notify --> pkg_session_title
-  pkg_push_notify --> pkg_tool_location
-  pkg_push_notify --> pkg_user_approval
-  pkg_push_notify --> pkg_user_questions
   pkg_tool_bash --> pkg_agent
   pkg_tool_bash --> pkg_attachment
   pkg_tool_bash --> pkg_fs
@@ -1814,17 +1827,6 @@ flowchart TD
   pkg_tool_bash --> pkg_tools
   pkg_tool_bash --> pkg_user_approval
   pkg_tool_bash --> pkg_working_directory
-  pkg_webhook_github --> pkg_credentials
-  pkg_webhook_github --> pkg_host_webserver
-  pkg_webhook_github --> pkg_session
-  pkg_webhook_github --> pkg_webhook
-  pkg_compaction_basic --> pkg_agent
-  pkg_compaction_basic --> pkg_commands
-  pkg_compaction_basic --> pkg_compaction
-  pkg_compaction_basic --> pkg_compaction_tool_result_pruner
-  pkg_compaction_basic --> pkg_llm
-  pkg_compaction_basic --> pkg_session
-  pkg_compaction_basic --> pkg_token_meter
   pkg_host_artifacts --> pkg_aeven_folder_sync
   pkg_host_artifacts --> pkg_api_session_controller
   pkg_host_artifacts --> pkg_api_workspace_files
@@ -2220,13 +2222,12 @@ flowchart TD
 | [`workspace-git-sync`](../packages/workspace/workspace-git-sync) | `workspace` | [`agent`](../packages/core/agent), [`api-workspace-files`](../packages/api/workspace-files), [`file-sync`](../packages/sync/file-sync), [`sandbox`](../packages/sandbox/sandbox), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`shell`](../packages/shell/shell), [`subprocess`](../packages/subprocess/subprocess), [`sync`](../packages/sync/sync), [`sync-vault`](../packages/sync/sync-vault), [`workspace`](../packages/workspace/workspace) |
 | [`llm-claude-code`](../packages/llm/llm-claude-code) | `llm` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`session`](../packages/core/session), [`subagent-claude-code`](../packages/subagent/subagent-claude-code), [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`working-directory`](../packages/session/working-directory) |
 | [`token-meter`](../packages/llm/token-meter) | `llm` | [`compaction`](../packages/compaction/compaction), [`llm`](../packages/llm/llm), [`llm-cache-warm`](../packages/llm/llm-cache-warm), [`llm-retry`](../packages/llm/llm-retry), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection) |
-| [`automations`](../packages/core/automations) | `core` | [`agent`](../packages/core/agent), [`agent-default-model`](../packages/core/agent-default-model), [`agent-presets`](../packages/preset/agent-presets), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`mail`](../packages/mail/mail), [`permission-presets`](../packages/interaction/permission-presets), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain), [`sync`](../packages/sync/sync), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`workspace`](../packages/workspace/workspace) |
+| [`automations`](../packages/core/automations) | `core` | [`agent`](../packages/core/agent), [`agent-default-model`](../packages/core/agent-default-model), [`agent-presets`](../packages/preset/agent-presets), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`mail`](../packages/mail/mail), [`memory`](../packages/memory/memory), [`permission-presets`](../packages/interaction/permission-presets), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-title`](../packages/session/session-title), [`storage-domain`](../packages/storage/storage-domain), [`sync`](../packages/sync/sync), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`workspace`](../packages/workspace/workspace) |
 | [`command-goal`](../packages/goal/command-goal) | `goal` | [`api-session-controller`](../packages/api/session-controller), [`commands`](../packages/interaction/commands), [`goal`](../packages/goal/goal), [`llm`](../packages/llm/llm), [`permission-presets`](../packages/interaction/permission-presets) |
 | [`subagent-fork-in-process`](../packages/subagent/subagent-fork-in-process) | `subagent` | [`agent`](../packages/core/agent), [`session`](../packages/core/session), [`subagent`](../packages/subagent/subagent), [`subagent-in-process-driver`](../packages/subagent/subagent-in-process-driver) |
 | [`subagent-spawn-in-process`](../packages/subagent/subagent-spawn-in-process) | `subagent` | [`subagent`](../packages/subagent/subagent), [`subagent-in-process-driver`](../packages/subagent/subagent-in-process-driver) |
 | [`command-compact`](../packages/compaction/command-compact) | `compaction` | [`commands`](../packages/interaction/commands), [`compaction`](../packages/compaction/compaction) |
 | [`session-reference`](../packages/context/session-reference) | `context` | [`agent`](../packages/core/agent), [`compaction`](../packages/compaction/compaction), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`output-retention`](../packages/util/output-retention), [`session`](../packages/core/session), [`session-projection`](../packages/session/session-projection), [`session-projection-cache`](../packages/session/session-projection-cache), [`session-query`](../packages/session-query/session-query), [`session-title`](../packages/session/session-title), [`typert-protocol`](../packages/typert/protocol) |
-| [`host-app-preview`](../packages/host/app-preview) | `host` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`agent`](../packages/core/agent), [`api-session-controller`](../packages/api/session-controller), [`api-workspace-files`](../packages/api/workspace-files), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`credentials`](../packages/credentials/credentials), [`device`](../packages/device/device), [`file-sync`](../packages/sync/file-sync), [`fs`](../packages/fs/fs), [`host-webserver`](../packages/host/webserver), [`identity-user`](../packages/identity/user), [`native-command`](../packages/util/native-command), [`sandbox`](../packages/sandbox/sandbox), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-persistence`](../packages/session/session-persistence), [`subprocess`](../packages/subprocess/subprocess), [`sync`](../packages/sync/sync), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`working-directory`](../packages/session/working-directory) |
 | [`host-project-offer`](../packages/host/project-offer) | `host` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`agent`](../packages/core/agent), [`api-session-controller`](../packages/api/session-controller), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`credentials`](../packages/credentials/credentials), [`file-sync`](../packages/sync/file-sync), [`home-paths`](../packages/util/home-paths), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`session-title`](../packages/session/session-title), [`sync`](../packages/sync/sync), [`sync-vault`](../packages/sync/sync-vault), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |
 | [`api-motion`](../packages/motion/api-motion) | `motion` | [`api-session-controller`](../packages/api/session-controller), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`llm`](../packages/llm/llm), [`motion`](../packages/motion/motion), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`session`](../packages/core/session), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory) |
 | [`tool-motion`](../packages/motion/tool-motion) | `motion` | [`attachment`](../packages/attachment/attachment), [`fs`](../packages/fs/fs), [`motion`](../packages/motion/motion), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`skill`](../packages/skill/skill), [`tool-media`](../packages/media/tool-media), [`tools`](../packages/core/tools), [`working-directory`](../packages/session/working-directory) |
@@ -2239,12 +2240,13 @@ flowchart TD
 | [`subagent-avn-sdk`](../packages/subagent/subagent-avn-sdk) | `subagent` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`sdk-client`](../packages/sdk/client), [`session`](../packages/core/session), [`subagent`](../packages/subagent/subagent), [`subprocess`](../packages/subprocess/subprocess), [`working-directory`](../packages/session/working-directory) |
 | [`acp`](../packages/acp/acp) | `acp` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`llm`](../packages/llm/llm), [`mcp-client`](../packages/mcp/mcp-client), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`token-meter`](../packages/llm/token-meter), [`user-approval`](../packages/interaction/user-approval) |
 | [`compaction-tool-result-pruner`](../packages/compaction/compaction-tool-result-pruner) | `compaction` | [`compaction`](../packages/compaction/compaction), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`token-meter`](../packages/llm/token-meter) |
-| [`tool-device`](../packages/device/tool-device) | `device` | [`attachment`](../packages/attachment/attachment), [`device`](../packages/device/device), [`host-app-preview`](../packages/host/app-preview), [`llm`](../packages/llm/llm), [`tools`](../packages/core/tools) |
 | [`host-account-integrations`](../packages/host/account-integrations) | `host` | [`agent`](../packages/core/agent), [`agent-presets`](../packages/preset/agent-presets), [`automations`](../packages/core/automations), [`credentials`](../packages/credentials/credentials), [`host-account-data`](../packages/host/account-data), [`host-webserver`](../packages/host/webserver), [`identity-user`](../packages/identity/user), [`mail`](../packages/mail/mail), [`mcp-client`](../packages/mcp/mcp-client), [`sandbox-jail`](../packages/sandbox/sandbox-jail), [`skill`](../packages/skill/skill), [`skill-catalog`](../packages/skill/skill-catalog), [`storage-domain`](../packages/storage/storage-domain), [`sync`](../packages/sync/sync), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |
-| [`host-artifact-previews`](../packages/host/artifact-previews) | `host` | [`api-workspace-files`](../packages/api/workspace-files), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`file-sync`](../packages/sync/file-sync), [`fs`](../packages/fs/fs), [`host-app-preview`](../packages/host/app-preview), [`identity-user`](../packages/identity/user), [`motion-hyperframes`](../packages/motion/motion-hyperframes), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`sync`](../packages/sync/sync), [`timeout`](../packages/util/timeout) |
+| [`host-app-preview`](../packages/host/app-preview) | `host` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`agent`](../packages/core/agent), [`api-session-controller`](../packages/api/session-controller), [`api-workspace-files`](../packages/api/workspace-files), [`automations`](../packages/core/automations), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`credentials`](../packages/credentials/credentials), [`device`](../packages/device/device), [`file-sync`](../packages/sync/file-sync), [`fs`](../packages/fs/fs), [`host-webserver`](../packages/host/webserver), [`identity-user`](../packages/identity/user), [`native-command`](../packages/util/native-command), [`sandbox`](../packages/sandbox/sandbox), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-persistence`](../packages/session/session-persistence), [`subprocess`](../packages/subprocess/subprocess), [`sync`](../packages/sync/sync), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`working-directory`](../packages/session/working-directory) |
 | [`push-notify`](../packages/host/push-notify) | `host` | [`agent`](../packages/core/agent), [`automations`](../packages/core/automations), [`credentials`](../packages/credentials/credentials), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`tool-location`](../packages/interaction/tool-location), [`user-approval`](../packages/interaction/user-approval), [`user-questions`](../packages/interaction/user-questions) |
-| [`tool-bash`](../packages/shell/tool-bash) | `shell` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`fs`](../packages/fs/fs), [`host-app-preview`](../packages/host/app-preview), [`jobs`](../packages/jobs/jobs), [`llm`](../packages/llm/llm), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`shell`](../packages/shell/shell), [`shell-env`](../packages/shell/shell-env), [`skill`](../packages/skill/skill), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`working-directory`](../packages/session/working-directory) |
 | [`webhook-github`](../packages/webhook/webhook-github) | `webhook` | [`credentials`](../packages/credentials/credentials), [`host-webserver`](../packages/host/webserver), [`session`](../packages/core/session), [`webhook`](../packages/webhook/webhook) |
 | [`compaction-basic`](../packages/compaction/compaction-basic) | `compaction` | [`agent`](../packages/core/agent), [`commands`](../packages/interaction/commands), [`compaction`](../packages/compaction/compaction), [`compaction-tool-result-pruner`](../packages/compaction/compaction-tool-result-pruner), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`token-meter`](../packages/llm/token-meter) |
+| [`tool-device`](../packages/device/tool-device) | `device` | [`attachment`](../packages/attachment/attachment), [`device`](../packages/device/device), [`host-app-preview`](../packages/host/app-preview), [`llm`](../packages/llm/llm), [`tools`](../packages/core/tools) |
+| [`host-artifact-previews`](../packages/host/artifact-previews) | `host` | [`api-workspace-files`](../packages/api/workspace-files), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`file-sync`](../packages/sync/file-sync), [`fs`](../packages/fs/fs), [`host-app-preview`](../packages/host/app-preview), [`identity-user`](../packages/identity/user), [`motion-hyperframes`](../packages/motion/motion-hyperframes), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`sync`](../packages/sync/sync), [`timeout`](../packages/util/timeout) |
+| [`tool-bash`](../packages/shell/tool-bash) | `shell` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`fs`](../packages/fs/fs), [`host-app-preview`](../packages/host/app-preview), [`jobs`](../packages/jobs/jobs), [`llm`](../packages/llm/llm), [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`shell`](../packages/shell/shell), [`shell-env`](../packages/shell/shell-env), [`skill`](../packages/skill/skill), [`system-prompt`](../packages/core/system-prompt), [`tools`](../packages/core/tools), [`user-approval`](../packages/interaction/user-approval), [`working-directory`](../packages/session/working-directory) |
 | [`host-artifacts`](../packages/host/artifacts) | `host` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`api-session-controller`](../packages/api/session-controller), [`api-workspace-files`](../packages/api/workspace-files), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`document-extract`](../packages/document/document-extract), [`fs`](../packages/fs/fs), [`host-app-preview`](../packages/host/app-preview), [`host-artifact-previews`](../packages/host/artifact-previews), [`identity-user`](../packages/identity/user), [`session`](../packages/core/session), [`session-handoff`](../packages/session/session-handoff), [`session-persistence`](../packages/session/session-persistence), [`session-query`](../packages/session-query/session-query), [`session-turn-outline`](../packages/session/session-turn-outline), [`tools`](../packages/core/tools), [`typert-protocol`](../packages/typert/protocol), [`working-directory`](../packages/session/working-directory) |
 | [`host-message-share`](../packages/host/message-share) | `host` | [`api-workspace-files`](../packages/api/workspace-files), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`credentials`](../packages/credentials/credentials), [`fs`](../packages/fs/fs), [`host-app-preview`](../packages/host/app-preview), [`host-artifact-previews`](../packages/host/artifact-previews), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`settings`](../packages/settings/settings), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |

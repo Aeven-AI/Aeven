@@ -225,6 +225,8 @@ export const TEST_CONFIG: Config = {
   queueDepth: 5,
   mailPollSeconds: 120,
   calendarPollSeconds: 300,
+  whatsappPollSeconds: 10,
+  whatsappWakesPerHour: 20,
   placement: { kind: 'device', provides: ['files', 'browser', 'computer-use'] },
   sync: { leaseTtlMs: 180_000, leaseRenewMs: 60_000, fallbackDelayMs: 120_000 },
 }

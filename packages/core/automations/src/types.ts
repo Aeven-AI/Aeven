@@ -93,6 +93,63 @@ export interface GitHubEventFilter {
   /** `owner/name` of the repository; absent accepts every repository. */
   readonly repository?: string | undefined
 }
+/** Which WhatsApp messages wake a bot; every present field must match. Only messages people send the owner directly count, never groups. */
+export interface WhatsAppEventFilter {
+  /**
+   * Phone numbers with their country, such as `+31612345678`, whose messages wake the bot. Absent or empty lets
+   * anybody who writes wake it, and then a run can only read and answer that person's chat.
+   */
+  readonly numbers?: readonly string[] | undefined
+  /** Text a message must contain, compared case-insensitively. */
+  readonly text?: string | undefined
+}
+/** One message a person sent to an owner's linked WhatsApp number, as a WhatsApp source reports it. */
+export interface WhatsAppMessage {
+  /** WhatsApp's id of the message, unique within its chat. */
+  readonly id: string
+  /** The linked number's MCP server name, such as `whatsapp_1a2b3c4d`. */
+  readonly account: string
+  /** The chat's JID. */
+  readonly chat: string
+  /** The sender's number, such as `+31612345678`; absent when WhatsApp withholds it. */
+  readonly phone?: string | undefined
+  /** The sender's name, empty when it is unknown. */
+  readonly name: string
+  /** ISO instant the message was sent. */
+  readonly at: string
+  readonly text: string
+  /** What the message carries besides text, such as `image`. */
+  readonly media?: string | undefined
+}
+/** A provider of the messages an owner's linked WhatsApp numbers receive, registered with `registerWhatsAppSource`. */
+export interface WhatsAppSource {
+  /**
+   * The owner's WhatsApp numbers linked on this Host.
+   * @param owner - the account.
+   * @returns each number's MCP server name.
+   */
+  accounts(owner: string): readonly string[]
+  /**
+   * Read the messages people sent one linked number directly, without groups and the owner's own messages.
+   * @param owner - the account.
+   * @param account - the number's MCP server name.
+   * @param since - ISO instant the messages were sent at or after.
+   * @param signal - aborts the read when the Host stops.
+   * @returns the messages, in any order.
+   */
+  messages(owner: string, account: string, since: string, signal: AbortSignal): Promise<readonly WhatsAppMessage[]>
+}
+/** The person whose WhatsApp message woke a run. */
+export interface WhatsAppSender {
+  /** MCP server name of the linked number they wrote to. */
+  readonly account: string
+  /** Their chat's JID. */
+  readonly chat: string
+  /** Their number, such as `+31612345678`; absent when WhatsApp withholds it. */
+  readonly phone?: string | undefined
+  /** Whether the trigger named their number; a run for anybody else is limited to their chat. */
+  readonly known: boolean
+}
 /**
  * Which calendar events wake a bot; every present field must match. Text compares case-insensitively.
  */
@@ -144,6 +201,8 @@ export type BotTrigger =
   | { readonly kind: 'webhook'; readonly idempotency: 'sender' | 'none' }
   | { readonly kind: 'event'; readonly source: 'mail'; readonly filter: MailEventFilter }
   | { readonly kind: 'event'; readonly source: 'github'; readonly filter: GitHubEventFilter }
+  /** What one person sends between two checks wakes the bot once; it runs on the Host its owner's number is linked on. */
+  | { readonly kind: 'event'; readonly source: 'whatsapp'; readonly filter: WhatsAppEventFilter }
   /**
    * Other bots of the same owner may hand this bot tasks. `wait` wakes each sender again with this bot's result once
    * the run settles; `dispatch` does not. With several senders, the handoffs of one chain join: `all` runs the bot
@@ -332,7 +391,13 @@ export interface AutomationRun {
   /** Accepted inbound body of a webhook run, or the event an event run reacts to; the run notice marks it untrusted data. */
   readonly payload?: string | null | undefined
   /** The event an event run reacts to: its source and the source's own id, which deduplicates redelivery. */
-  readonly event?: { readonly source: 'mail' | 'github' | 'calendar'; readonly id: string; readonly summary: string } | null | undefined
+  readonly event?: {
+    readonly source: 'mail' | 'github' | 'calendar' | 'whatsapp'
+    readonly id: string
+    readonly summary: string
+    /** Who wrote, for a `whatsapp` event. */
+    readonly sender?: WhatsAppSender | undefined
+  } | null | undefined
   /** The handoff a bot-triggered run carries out; for a joined run, its first input that carries work. */
   readonly handoff?: Pick<Handoff, 'id' | 'from' | 'fromName' | 'fromRun' | 'chain' | 'edge' | 'mode' | 'replyTo' | 'board' | 'task'> | null | undefined
   /** Every input of a joined run, one per sender, with the failed ones and their reasons. */

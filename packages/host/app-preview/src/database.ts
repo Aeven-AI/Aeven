@@ -15,6 +15,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@aeven/session'
 import { defineTool } from '@aeven/tools'
+import type {} from '@aeven/automations'
 import type {} from '@aeven/user-approval'
 import { assertNever } from '@aeven/util-values'
 import { credentialIn } from './credentials.ts'
@@ -483,7 +484,7 @@ export interface AppSite {
 
 /** The actions the tool takes. */
 const ACTIONS = [
-  'enable', 'status', 'schema', 'sql', 'adopt',
+  'enable', 'status', 'schema', 'sql', 'call_for_sender', 'adopt',
   'functions', 'deploy_function', 'delete_function', 'function_logs', 'schedule_function', 'unschedule_function',
   'set_secret', 'delete_secret', 'ai_limits',
 ] as const
@@ -636,6 +637,8 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       + 'person wants others to see. `openToEveryone` in an answer names what everyone can read or change; close '
       + 'whatever they did not ask to open. SQL that lets pages read a credential is refused. SQL that drops, '
       + 'truncates, deletes or revokes asks the user first. '
+      + '"call_for_sender" is for a bot somebody woke by writing on WhatsApp: it calls a database function that takes '
+      + 'their number as `sender`, which Æven fills in, and answers its rows. '
       + 'Server functions run code with secrets on the server: "deploy_function" uploads the bundle at '
       + '<app>/.aeven/functions/<function>.mjs and answers its address; "functions" lists functions and secret names; '
       + '"function_logs" shows a function\'s recent calls with what it printed; "delete_function" removes one; '
@@ -651,7 +654,7 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
         type: 'string' as const,
         required: true,
         enum: [...ACTIONS],
-        description: 'What to do: "enable", "status", "schema", "sql", "adopt", "functions", "deploy_function", '
+        description: 'What to do: "enable", "status", "schema", "sql", "call_for_sender", "adopt", "functions", "deploy_function", '
           + '"delete_function", "function_logs", "schedule_function", "unschedule_function", "set_secret", '
           + '"delete_secret", or "ai_limits".',
       },
@@ -676,7 +679,13 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       },
       function: {
         type: 'string' as const,
-        description: 'For the function actions: the function\'s name, lowercase letters, digits and -, such as "book-slot".',
+        description: 'For the function actions: the function\'s name, lowercase letters, digits and -, such as "book-slot". '
+          + 'For "call_for_sender": the database function\'s name, such as "whatsapp_visits".',
+      },
+      values: {
+        type: 'object' as const,
+        additionalProperties: true,
+        description: 'For "call_for_sender": the function\'s other arguments by name, such as {"starts_at": "2027-01-12T14:00:00+01:00"}.',
       },
       cron: {
         type: 'string' as const,
@@ -745,6 +754,11 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
           }
           return JSON.stringify(await deps.databases.sql(owner, siteId, sql), null, 2)
         }
+        case 'call_for_sender': {
+          const phone = ctx.get('automations')?.visitorOf(agent.session.id)?.phone
+          if (phone === undefined) throw new Error('only a bot woken by a WhatsApp message from a number can call a function for its sender; WhatsApp may have withheld the number')
+          return JSON.stringify(await deps.databases.sql(owner, siteId, senderCall(args.function, args.values, phone)), null, 2)
+        }
         case 'functions': {
           const listed = await deps.databases.functions(owner, siteId)
           const functions = listed.functions
@@ -808,6 +822,29 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       }
     },
   }))
+}
+
+/**
+ * The SQL that calls a database function for the person who wrote. The person's number goes into the function's
+ * `sender` argument, so a function without one cannot be called this way, and nothing the model gives can change it.
+ * @param name - the function's name.
+ * @param values - the other arguments by name.
+ * @param phone - the person's number.
+ * @returns one statement.
+ * @throws {Error} for a malformed name, a value that is not text, a number, a boolean or null, or a given `sender`.
+ */
+export function senderCall(name: unknown, values: unknown, phone: string): string {
+  const plain = /^[a-z_][a-z0-9_]{0,62}$/
+  if (typeof name !== 'string' || !plain.test(name)) throw new Error('name the database function with lowercase letters, digits and _, such as "whatsapp_visits"')
+  const quoted = (value: string): string => `'${value.replaceAll("'", "''")}'`
+  const given = typeof values === 'object' && values !== null ? Object.entries(values) : []
+  const passed = given.map(([argument, value]: [string, unknown]) => {
+    if (!plain.test(argument) || argument === 'sender') throw new Error(`"${argument}" is not an argument you can give; Æven fills in sender`)
+    if (value === null) return `"${argument}" => null`
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') throw new Error(`give "${argument}" as text, a number, true, false or null`)
+    return `"${argument}" => ${quoted(String(value))}`
+  })
+  return `select * from public."${name}"(${[`"sender" => ${quoted(phone)}`, ...passed].join(', ')})`
 }
 
 /**

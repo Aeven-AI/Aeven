@@ -1132,7 +1132,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Built-in automation service; schedules never authorize additional tool access.',
     methods: [
       {
-        signature: 'async list(): Promise<{ definitions: (AutomationDefinition & { placement: AutomationPlacement nextRunAt: string | null lastRun: AutomationRun | null webhook: boolean })[] runs: AutomationRun[] boards: AutomationBoard[] handoffs: Handoff[] capabilities: { host: HostProfile[\'kind\'] triggers: readonly AutomationSchedule[\'kind\'][] webhook: boolean events: readonly (\'mail\' | \'github\')[] /** Whether a calendar source is registered, so calendar triggers can fire on this Host. */ calendar: boolean connectors: readonly string[] } hosts: { cloud: boolean; desktops: AutomationDesktop[] } }>',
+        signature: 'async list(): Promise<{ definitions: (AutomationDefinition & { placement: AutomationPlacement nextRunAt: string | null lastRun: AutomationRun | null webhook: boolean })[] runs: AutomationRun[] boards: AutomationBoard[] handoffs: Handoff[] capabilities: { host: HostProfile[\'kind\'] triggers: readonly AutomationSchedule[\'kind\'][] webhook: boolean events: readonly (\'mail\' | \'github\' | \'whatsapp\')[] /** Whether a calendar source is registered, so calendar triggers can fire on this Host. */ calendar: boolean connectors: readonly string[] } hosts: { cloud: boolean; desktops: AutomationDesktop[] } }>',
         description: 'Read the acting account\'s definitions, newest created first, and bounded execution history, newest scheduled first. History leaves out runs whose conversation is archived, so it lists what the sidebar\'s Automations workspace shows; unarchiving the conversation lists the run again. Each definition\'s `lastRun` is its latest retained run that found something new, or its latest retained run when every run was quiet, either way.',
         parameters: [],
         returns: 'owned definitions, latest run records, the account\'s boards with the handoffs between their members, and this Host\'s kind and the triggers it evaluates. A definition\'s `placement` says where it runs among the account\'s registered Hosts, its `nextRunAt` is the earliest next occurrence of its schedule triggers, and its `webhook` says an inbound credential exists; the secret itself never enters this projection.',
@@ -1142,6 +1142,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Let a calendar source\'s events fire calendar triggers.',
         parameters: [{ name: 'source', description: 'reads one owner\'s calendar events.' }],
         returns: 'disposer that removes the source; firings it reported stay until the next read.',
+      },
+      {
+        signature: 'registerWhatsAppSource(source: WhatsAppSource): () => void',
+        description: 'Let the messages a WhatsApp source reads wake bots.',
+        parameters: [{ name: 'source', description: 'reads the messages of one owner\'s linked numbers.' }],
+        returns: 'disposer that removes the source.',
+      },
+      {
+        signature: 'visitorOf(sessionId: SessionId): WhatsAppSender | undefined',
+        description: 'The person a conversation answers while it executes a run that anybody can wake by writing on WhatsApp.',
+        parameters: [{ name: 'sessionId', description: 'any conversation.' }],
+        returns: 'the person, or undefined for every other conversation.',
       },
       {
         signature: 'connectorBinding(sessionId: SessionId): ConnectorBinding | undefined',
@@ -2784,6 +2796,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Register the composition\'s memory provider; a second registration fails without replacing the first.',
         parameters: [{ name: 'provider', description: 'implementation owned by the contributing fiber.' }],
         returns: 'idempotent disposer that empties the slot.',
+      },
+      {
+        signature: 'withhold(sessionId: SessionId): () => void',
+        description: 'Keep every memory out of one conversation, and the conversation out of memory, while a person its owner does not know can steer it.',
+        parameters: [{ name: 'sessionId', description: 'the conversation.' }],
+        returns: 'idempotent disposer that ends it.',
+      },
+      {
+        signature: 'withheld(sessionId: SessionId): boolean',
+        description: 'Whether a conversation neither reads nor teaches memory now.',
+        parameters: [{ name: 'sessionId', description: 'the conversation.' }],
+        returns: 'true between {@link withhold} and its disposer.',
       },
       {
         signature: 'whileActive(setup: () => () => void): () => void',
@@ -6161,6 +6185,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['RemoteError `session/not-found` for an absent or foreign Session, and the filesystem\'s error for a refused path.'],
       },
       {
+        signature: 'async showPhoneApp(agent: Agent, window: PhoneAppWindow, signal: AbortSignal): Promise<boolean>',
+        description: 'Show a phone app\'s Install or Launch window beside the chat, in the window the reader used last.',
+        parameters: [{ name: 'agent', description: 'the agent whose Session\'s windows answer.' }, { name: 'window', description: 'the app\'s page and the window to open.' }, { name: 'signal', description: 'the caller\'s cancellation.' }],
+        returns: 'whether a window showed it; false when none shows the chat.',
+      },
+      {
         signature: '@Remote async list(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>',
         description: 'List the direct children of one directory: inside the Session\'s workspace, or outside it wherever a read may reach, such as the folder of an app in the account\'s Aeven folder.',
         parameters: [{ name: 'sessionId', description: 'the Session asking; this device\'s binding for its workspace names the root.' }, { name: 'path', description: 'workspace-relative or absolute path; empty for the root.' }, { name: 'signal', description: 'caller cancellation.' }],
@@ -7915,7 +7945,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AutomationRun',
-    declaration: 'export interface AutomationRun {\n    readonly id: AutomationRunId;\n    readonly definition: AutomationDefinition;\n    readonly trigger: AutomationTrigger;\n    readonly scheduledFor: string;\n    readonly status: \'queued\' | \'running\' | \'succeeded\' | \'failed\' | \'skipped\' | \'cancelled\';\n    readonly sessionId: SessionId | null;\n    readonly startedAt: string | null;\n    readonly finishedAt: string | null;\n    readonly summary: string | null;\n    readonly error: string | null;\n    readonly admittedBy: AutomationRunnerId;\n    readonly retryOfRunId: AutomationRunId | null;\n    readonly triggerIndex?: number | null | undefined;\n    readonly payload?: string | null | undefined;\n    readonly event?: {\n        readonly source: \'mail\' | \'github\' | \'calendar\';\n        readonly id: string;\n        readonly summary: string;\n    } | null | undefined;\n    readonly handoff?: Pick<Handoff, \'id\' | \'from\' | \'fromName\' | \'fromRun\' | \'chain\' | \'edge\' | \'mode\' | \'replyTo\' | \'board\' | \'task\'> | null | undefined;\n    readonly join?: {\n        readonly chain: AutomationRunId;\n        readonly inputs: readonly Pick<Handoff, \'id\' | \'from\' | \'fromName\' | \'status\' | \'task\' | \'reason\'>[];\n    } | null | undefined;\n    readonly usage?: RunUsage | null | undefined;\n    readonly quiet?: boolean | undefined;\n    readonly resolution: {\n        readonly kind: \'retried\';\n        readonly at: string;\n        readonly retryRunId: AutomationRunId | null;\n    } | null;\n}',
+    declaration: 'export interface AutomationRun {\n    readonly id: AutomationRunId;\n    readonly definition: AutomationDefinition;\n    readonly trigger: AutomationTrigger;\n    readonly scheduledFor: string;\n    readonly status: \'queued\' | \'running\' | \'succeeded\' | \'failed\' | \'skipped\' | \'cancelled\';\n    readonly sessionId: SessionId | null;\n    readonly startedAt: string | null;\n    readonly finishedAt: string | null;\n    readonly summary: string | null;\n    readonly error: string | null;\n    readonly admittedBy: AutomationRunnerId;\n    readonly retryOfRunId: AutomationRunId | null;\n    readonly triggerIndex?: number | null | undefined;\n    readonly payload?: string | null | undefined;\n    readonly event?: {\n        readonly source: \'mail\' | \'github\' | \'calendar\' | \'whatsapp\';\n        readonly id: string;\n        readonly summary: string;\n        readonly sender?: WhatsAppSender | undefined;\n    } | null | undefined;\n    readonly handoff?: Pick<Handoff, \'id\' | \'from\' | \'fromName\' | \'fromRun\' | \'chain\' | \'edge\' | \'mode\' | \'replyTo\' | \'board\' | \'task\'> | null | undefined;\n    readonly join?: {\n        readonly chain: AutomationRunId;\n        readonly inputs: readonly Pick<Handoff, \'id\' | \'from\' | \'fromName\' | \'status\' | \'task\' | \'reason\'>[];\n    } | null | undefined;\n    readonly usage?: RunUsage | null | undefined;\n    readonly quiet?: boolean | undefined;\n    readonly resolution: {\n        readonly kind: \'retried\';\n        readonly at: string;\n        readonly retryRunId: AutomationRunId | nu /* …truncated — full shape in source */',
   },
   {
     name: 'AutomationRunId',
@@ -7983,7 +8013,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'BotTrigger',
-    declaration: 'export type BotTrigger = {\n    readonly kind: \'schedule\';\n    readonly schedule: AutomationSchedule;\n} | {\n    readonly kind: \'webhook\';\n    readonly idempotency: \'sender\' | \'none\';\n} | {\n    readonly kind: \'event\';\n    readonly source: \'mail\';\n    readonly filter: MailEventFilter;\n} | {\n    readonly kind: \'event\';\n    readonly source: \'github\';\n    readonly filter: GitHubEventFilter;\n} | {\n    readonly kind: \'bot\';\n    readonly from: readonly AutomationId[];\n    readonly join: \'all\' | \'any\';\n    readonly mode: \'wait\' | \'dispatch\';\n    readonly joinTimeoutMinutes: number;\n} | {\n    readonly kind: \'calendar\';\n    readonly calendar?: CalendarProvider | undefined;\n    readonly filter: CalendarEventFilter;\n    readonly offsetMinutes: number;\n};',
+    declaration: 'export type BotTrigger = {\n    readonly kind: \'schedule\';\n    readonly schedule: AutomationSchedule;\n} | {\n    readonly kind: \'webhook\';\n    readonly idempotency: \'sender\' | \'none\';\n} | {\n    readonly kind: \'event\';\n    readonly source: \'mail\';\n    readonly filter: MailEventFilter;\n} | {\n    readonly kind: \'event\';\n    readonly source: \'github\';\n    readonly filter: GitHubEventFilter;\n} | {\n    readonly kind: \'event\';\n    readonly source: \'whatsapp\';\n    readonly filter: WhatsAppEventFilter;\n} | {\n    readonly kind: \'bot\';\n    readonly from: readonly AutomationId[];\n    readonly join: \'all\' | \'any\';\n    readonly mode: \'wait\' | \'dispatch\';\n    readonly joinTimeoutMinutes: number;\n} | {\n    readonly kind: \'calendar\';\n    readonly calendar?: CalendarProvider | undefined;\n    readonly filter: CalendarEventFilter;\n    readonly offsetMinutes: number;\n};',
   },
   {
     name: 'Branded',
@@ -10204,6 +10234,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PersonProfile',
     declaration: 'export interface PersonProfile {\n    readonly displayName?: string;\n    readonly avatarUrl?: string;\n}',
+  },
+  {
+    name: 'PhoneAppWindow',
+    declaration: 'export interface PhoneAppWindow {\n    readonly path: string;\n    readonly sheet: \'install\' | \'launch\';\n    readonly platform: \'ios\' | \'android\';\n}',
   },
   {
     name: 'PhoneOpenRefusal',
@@ -12734,6 +12768,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WhatsAppConnectorSettings {\n    phone: string;\n    profileName?: string;\n}',
   },
   {
+    name: 'WhatsAppEventFilter',
+    declaration: 'export interface WhatsAppEventFilter {\n    readonly numbers?: readonly string[] | undefined;\n    readonly text?: string | undefined;\n}',
+  },
+  {
+    name: 'WhatsAppMessage',
+    declaration: 'export interface WhatsAppMessage {\n    readonly id: string;\n    readonly account: string;\n    readonly chat: string;\n    readonly phone?: string | undefined;\n    readonly name: string;\n    readonly at: string;\n    readonly text: string;\n    readonly media?: string | undefined;\n}',
+  },
+  {
     name: 'WhatsAppMessageMedia',
     declaration: 'export interface WhatsAppMessageMedia {\n    readonly contentType: string;\n    readonly base64: string;\n}',
   },
@@ -12748,6 +12790,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WhatsAppPhoneCodeView',
     declaration: 'export type WhatsAppPhoneCodeView = {\n    state: \'code\';\n    code: string;\n} | {\n    state: \'invalid-phone\' | \'expired\' | \'rate-limited\' | \'failed\';\n};',
+  },
+  {
+    name: 'WhatsAppSender',
+    declaration: 'export interface WhatsAppSender {\n    readonly account: string;\n    readonly chat: string;\n    readonly phone?: string | undefined;\n    readonly known: boolean;\n}',
+  },
+  {
+    name: 'WhatsAppSource',
+    declaration: 'export interface WhatsAppSource {\n    accounts(owner: string): readonly string[];\n    messages(owner: string, account: string, since: string, signal: AbortSignal): Promise<readonly WhatsAppMessage[]>;\n}',
   },
   {
     name: 'WindowTarget',
@@ -12891,7 +12941,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceExplorerAction',
-    declaration: 'export type WorkspaceExplorerAction = {\n    readonly operation: \'status\';\n} | {\n    readonly operation: \'open\';\n    readonly path: string;\n    readonly type: \'file\' | \'directory\';\n} | {\n    readonly operation: \'close\';\n    readonly path: string | null;\n} | {\n    readonly operation: \'search\';\n    readonly query: string;\n} | {\n    readonly operation: \'view\';\n    readonly path: string | null;\n    readonly html?: \'page\' | \'source\' | undefined;\n    readonly tree?: boolean | undefined;\n    readonly seconds?: number | undefined;\n    readonly playing?: boolean | undefined;\n};',
+    declaration: 'export type WorkspaceExplorerAction = {\n    readonly operation: \'status\';\n} | {\n    readonly operation: \'open\';\n    readonly path: string;\n    readonly type: \'file\' | \'directory\';\n} | {\n    readonly operation: \'close\';\n    readonly path: string | null;\n} | {\n    readonly operation: \'search\';\n    readonly query: string;\n} | {\n    readonly operation: \'view\';\n    readonly path: string | null;\n    readonly html?: \'page\' | \'source\' | undefined;\n    readonly tree?: boolean | undefined;\n    readonly seconds?: number | undefined;\n    readonly playing?: boolean | undefined;\n} | ({\n    readonly operation: \'phone-app\';\n} & PhoneAppWindow);',
   },
   {
     name: 'WorkspaceExplorerPane',

@@ -68,16 +68,29 @@ export interface LaunchButtonProps extends PhoneAppProps {
   readonly draft?: ((text: string) => boolean) | undefined
 }
 
+/** The store a Launch window is on. */
+type LaunchWay = 'appStore' | 'play'
+
+/** The store of the phone the window is opened on; the App Store on a computer. */
+const ownWay = (): LaunchWay => phonePlatform() === 'android' ? 'play' : 'appStore'
+
 /**
  * The Launch button of one phone app.
  * @param props - see {@link LaunchButtonProps}.
  * @returns the button, with its modal while it is open.
  */
 export function LaunchButton(props: LaunchButtonProps): ReactNode {
-  const { sessionId, path, t } = props
+  const { sessionId, path, asked, onAsked, t } = props
   const [open, setOpen] = useState(false)
+  const [way, setWay] = useState<LaunchWay>(ownWay)
   // Closing the modal keeps what was typed last, so a failure of that is told after the modal is gone.
   const [problem, setProblem] = useState<string | null>(null)
+  useEffect(() => {
+    if (asked === undefined) return
+    if (asked.sheet === 'launch') setWay(asked.platform === 'ios' ? 'appStore' : 'play')
+    setOpen(asked.sheet === 'launch')
+    onAsked?.()
+  }, [asked, onAsked])
   return (
     <>
       <Tooltip label={t('launch.button')} side="top" anchor="icon">
@@ -87,24 +100,30 @@ export function LaunchButton(props: LaunchButtonProps): ReactNode {
           aria-label={t('launch.button')}
           aria-haspopup="dialog"
           onPointerEnter={() => { loadAppPicture(sessionId, path) }}
-          onClick={() => { setOpen(true) }}
+          onClick={() => {
+            setWay(ownWay())
+            setOpen(true)
+          }}
         >
           <IconLucideRectangleVerticalArrowDown />
         </button>
       </Tooltip>
-      {open && <LaunchSheet {...props} problem={problem} setProblem={setProblem} onClose={() => { setOpen(false) }} />}
+      {open && (
+        <LaunchSheet {...props} way={way} setWay={setWay} problem={problem} setProblem={setProblem} onClose={() => { setOpen(false) }} />
+      )}
       {!open && problem !== null && <SheetProblem problem={problem} onRead={() => { setProblem(null) }} t={t} />}
     </>
   )
 }
 
 /** The modal, which reads the app's store page each time it opens. */
-function LaunchSheet({ sessionId, path, name, draft, t, problem, setProblem, onClose }: LaunchButtonProps & {
+function LaunchSheet({ sessionId, path, name, draft, t, way, setWay, problem, setProblem, onClose }: LaunchButtonProps & {
+  readonly way: LaunchWay
+  readonly setWay: (way: LaunchWay) => void
   readonly problem: string | null
   readonly setProblem: (problem: string | null) => void
   readonly onClose: () => void
 }): ReactNode {
-  const [way, setWay] = useState<'appStore' | 'play'>(() => phonePlatform() === 'android' ? 'play' : 'appStore')
   const [listing, setListing] = useState<PhoneListing | 'elsewhere' | null>(() => knownPhoneListing(sessionId, path))
   useEffect(() => {
     const controller = new AbortController()

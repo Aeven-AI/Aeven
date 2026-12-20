@@ -119,6 +119,10 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 `tools` 服务存在后，本包会注册 `publish_app` 工具：它通过与路由相同的发布流程（包括项目的构建）替换模型所指应用文件夹的已发布副本。它只发布已有已发布副本的站点，从该副本发布时所用的页面发布，并应答访客读取的地址；对没有已发布副本的站点，它什么也不发布，并说明首次发布由本人在预览中完成，因为首次发布会给应用一个公开地址。每次调用都会先请本人批准：`Publish the app "<app>": everyone who opens its address sees this version.`。它不提供在本会话其余时间内有效的授权，因此每次发布都由本人决定；`never` 审批策略也仍会询问。
 
+`phone_app` 工具（[`phone-app-tool.ts`](src/phone-app-tool.ts)）在对话中完成手机应用“安装”和“上架”窗口所做的事。`install` 和 `launch` 为 `ios` 或 `android` 启动与其按钮相同的构建，并通过 `workspaceFiles.showPhoneApp` 在聊天旁打开该窗口；`status` 说明各构建的状态以及商店页面还缺什么。没有图标的应用不会构建。把应用发送给 Apple 的调用会先询问本人：`Build the app "<app>" for iPhone and send it to your App Store Connect.`。输入 App Store Connect 密钥、在那里添加应用以及提交审核仍由本人完成。
+
+`app_database` 的 `call_for_sender` 动作供 WhatsApp 消息唤醒的 Bot 使用。它调用一个带 `sender` 参数的数据库函数，用 `ctx.automations.visitorOf` 给出的写信人号码填入该参数，并把模型的 `values` 作为其他参数传入；在其中指定 `sender`，或在任何其他对话中调用，都会失败。因此由函数自己决定写信人可以读取或更改什么，写信人的任何文字都无法指定另一个人。
+
 带 `{ sessionId, path }` 的 `POST /api/app-preview/source` 应答该页面所在文件夹的 zip，供 Files 窗格的“下载源代码”使用；应用的页面以它代替“下载文件”。压缩包内是一个以站点文件夹命名的文件夹，包含除名称以点开头的条目（如 `.env`）、`leftOutFolders` 所列文件夹和应用构建输出之外的所有文件。`maxPublishFiles` 和 `maxPublishBytes` 像限制发布一样限制它，超出的文件夹应答 `413`。文件随下载读取压缩包的进度逐个读取。
 
 未声明凭据的请求读取已发布副本：已发布文件夹内的地址以 `Cache-Control: public, no-cache` 和实体标签应答其文件，站点根目录重定向到已发布页面，其他所有地址按未发布站点的方式应答。已发布文件按写入时的原样提供，不加页面脚本。声明凭据的请求读取工作区，因此所有者在发布之前就能看到自己的编辑；声明的凭据若已不被 Host 持有，请求会被送往入口文档。
@@ -143,7 +147,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；释放后的服务器会为应用的下一次打开等待 `devServerIdleMs`，有借用未归还期间不会停止。`devServers` 关闭时，`lend` 应答 undefined。`published(sessionId, paths)` 根据内存中的站点注册表应答某页面所在文件夹的站点是否有已发布副本；页面可以以工作区路径、绝对路径或二者同时给出。`shareSite(sessionId, path, account, signal)` 把页面所在文件夹（先按发布的方式构建）发布到一个供共享链接使用的独立站点，并应答 `{ url }`，即页面在该站点的地址；站点的名称和标识由账户、会话和文件夹派生，因此再次共享同一页面会替换该副本。页面自身的站点、记录及其发布状态保持不变，共享站点不保留也不同步任何记录。本 Host 不持有其文件夹的页面，从另一台设备为它保留的副本发布；其中的项目从保留的构建输出发布。`keptPage(sessionId, path, account, signal)` 在账户可以访问其会话时，应答这类页面本身的大小和读取器；对没有页面文件的应用，则应答其构建写出的页面，首次构建之前大小为 0。Aeven API 没有该账户的登录时应答 `{ refused }` 为 `signed-out`，账户无法读取页面时为 `not-found`，超过 `maxPublishBytes` 或 `maxPublishFiles` 时为 `too-large`，构建失败时为 `build-failed`，没有 `apiUrl` 或 API 以其他原因拒绝时为 `unavailable`。
 - 文件夹中没有 `node_modules` 的项目（例如账户的另一台设备创建的应用）不启动开发服务器：其站点像提供构建结果那样提供该项目最近一次的构建产物，没有构建产物时则把文件夹作为文件提供。每次导航都会重新读取，因此安装依赖包后开发服务器即恢复。在设备上打开这样的手机应用（`POST /api/app-preview/device`、`appProjects.openOnDevice`）时，会先用项目的包管理器在 `installTimeoutMs` 内安装依赖包；该路由在打开设备之前完成安装。同时到达的调用方共用一次安装，失败的安装会记录日志，且不留下 `node_modules`。
 - 手机应用（Expo 项目）以其开发服务器同时提供的浏览器版本预览。该服务器只应答发往 `localhost` 的请求，因此 Host 以该 `Host` 发送请求；来自站点自身源的请求，其 `Origin` 也同样替换。打开的站点随后带有 `phone: { devices }`，客户端在页面外绘制一部手机，并告知页面刘海与主屏幕指示条占用的空间。`POST /api/app-preview/device` 与 `appProjects.openOnDevice(session, app, device, signal)` 通过开发服务器自身的 `/_expo/open` 在模拟器上打开同一应用，它会在设备上安装 Expo Go。在对话关闭该设备之前，服务器持续运行。其构建的页面在发布和共享时带有一段脚本（[`phone-page.ts`](src/phone-page.ts)），在电脑上绘制同样的手机、深浅色切换和旋转，在手机大小的窗口中只显示应用本身。预览站点的页面也带有它，因此在 Æven 之外的浏览器中打开的应用同样显示手机。对本 Host 持有的没有页面文件的应用，打开的站点以 `held` 给出其文件夹和构建出的页面，客户端用其他应用打开该页面。
-- 设置 `phoneBuildsDir` 后，`POST /api/app-preview/phone-build` 告知手机应用的 Android 构建状态（`none`、`building`、`ready`、`made` 或 `failed`），请求体含 `start: true` 时启动构建；`target` 为 `android` 时用于手机，为 `play` 时用于 Google Play。同一应用的构建依次运行，已在运行的构建会继续。构建需要设备服务找到的 Android SDK 和 Java 运行时。构建在 `phoneBuildsDir` 下自己的文件夹中运行：项目文件会复制到那里，不含依赖包、构建输出和历史；其 `.env` 文件只复制 `EXPO_PUBLIC_` 行，这些值本来就包含在应用中。依赖包和原生项目在多次构建之间保留，直到清单、锁文件或 `app.json` 发生变化。状态只在内存中，不会到达其他设备。没有该应用文件夹的 Host 应答 409 `unavailable`，缺少工具的应答 `no-android-tools`。
+- 设置 `phoneBuildsDir` 后，`POST /api/app-preview/phone-build` 告知手机应用的 Android 构建状态（`none`、`building`、`ready`、`made` 或 `failed`），请求体含 `start: true` 时启动构建；`target` 为 `android` 时用于手机，为 `play` 时用于 Google Play。同一应用的构建依次运行，已在运行的构建会继续。构建需要设备服务找到的 Android SDK 和 Java 运行时。构建在 `phoneBuildsDir` 下自己的文件夹中运行：项目文件会复制到那里，不含依赖包、构建输出和历史；其 `.env` 文件只复制 `EXPO_PUBLIC_` 行，这些值本来就包含在应用中。依赖包和原生项目在多次构建之间保留，直到清单、锁文件或 `app.json` 发生变化。指定了图标但没有指定 Android 图层的应用，会在该副本中得到图层：整个图标置于其角落颜色之上，因此按自身轮廓裁剪图标的手机不会在其周围加白底。状态只在内存中，不会到达其他设备。没有该应用文件夹的 Host 应答 409 `unavailable`，缺少工具的应答 `no-android-tools`。
 - `android` 文件使用 Expo 模板的测试密钥签名，适合试用应用，不适合任何商店。这台电脑在其网络上以无法猜测的地址提供该文件，时长为 `phoneDownloadMs`，应答以二维码给出该地址。`play` 文件是应用包，使用 Java 的 `keytool` 为每个应用生成一次的上传密钥签名；`POST /api/app-preview/phone-file` 下载该文件。密钥是用户在此设备上的一项凭据，因此更新必须在同一设备上构建。其版本代码是自 1970 年以来的分钟数，无需存储即可递增。
 - 设置 `phoneFileCommand` 后，同一路由在服务多个账户的 Host 上制作 `android` 文件（[`served-phone-builds.ts`](src/served-phone-builds.ts)），其应答包含 `cloud: true`。命令在账户的监狱中、应用的文件夹内运行，因此应用的任何代码都不会在监狱外运行，其耗时计入该账户。Host 按该账户可访问的范围读取完成的文件，将其保存在 `phoneFilesDir` 中，并在 `phoneDownloadMs` 时长内于应用预览站点的 `/__aeven/phone/<128 位随机数>/<name>.apk` 提供，无需登录，因为手机没有登录状态。以状态 3 结束的命令表示其软件包与应用不同，路由应答 409 `unavailable`。`play` 文件和 iPhone 构建在用户的电脑上制作。
 - `POST /api/app-preview/phone-store` 告知手机应用在通往 iPhone 的路上处于哪一步（[`phone-store.ts`](src/phone-store.ts)），请求体含 `start: true` 时继续推进，含 `issuerId`、`keyId` 和 `privateKey` 时接收用户的 App Store Connect 密钥。Apple 接受该密钥后，它作为用户在此设备上的一项凭据存储。`start` 把应用的标识符写入 `app.json`，向 Apple 注册，让 Xcode 在不签名的情况下归档应用，再让 Xcode 用该密钥签名并上传。应用在 App Store Connect 中的记录是 Apple 不允许任何密钥完成的唯一一步，因此在用户添加之前应答为 `record`。其他状态均从 Apple 读取，因此持有密钥的每台设备给出相同的结果。构建需要装有 Xcode 和 CocoaPods 的 Mac。
@@ -210,6 +214,20 @@ value: For "set_secret": the secret's value, exactly as the person gave it.
 #### KV Cache 影响
 
 仅追加：该条目属于请求的工具列表，在各轮之间保持稳定。预览站点本身只向读者的浏览器提供文件和构建结果，不发送提供方请求。
+
+### `phone_app` 工具
+
+#### 模型看到的内容
+
+工具名称、描述和三个参数：`app` 为应用的文件夹；`action` 为 `install`、`launch` 或 `status`；`platform` 为 `ios` 或 `android`。应答为一到三句话：构建的状态或只有本人能完成的步骤、窗口是否已在聊天旁打开，以及 `launch` 时商店页面还缺什么。已启动的构建会说明窗口会跟进，模型既不等待也不再次询问。没有 Expo 项目的文件夹和没有图标的应用会以原因使调用失败。
+
+#### Token 影响
+
+固定：一个工具条目。一次调用增加其参数和一条简短的文本结果。
+
+#### KV Cache 影响
+
+仅追加：该条目在各轮之间保持稳定，结果在调用之后加入对话。
 
 ### `publish_app` 工具
 

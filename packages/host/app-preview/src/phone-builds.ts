@@ -220,6 +220,28 @@ async function nativeFiles(folder: string): Promise<string[]> {
   return [...PACKAGE_FILES, ...CONFIG_FILES, ...new Set(named)]
 }
 
+/**
+ * Gives an app that names only one icon the two layers newer Android phones cut their icons from: the whole icon in the
+ * middle two thirds, which is what they show, on the colour of its corner. Without them Android shows the icon small,
+ * on a white plate. The app's own packages draw it, in its folder; an app without an icon stays as it is.
+ */
+const ICON_LAYERS = `
+const { readFileSync, writeFileSync } = require('node:fs')
+const { createRequire } = require('node:module')
+const app = JSON.parse(readFileSync('app.json', 'utf8'))
+const expo = app.expo
+if (typeof expo?.icon === 'string' && expo.android?.icon === undefined && expo.android?.adaptiveIcon === undefined) {
+  const packages = createRequire(process.cwd() + '/package.json')
+  const Jimp = createRequire(createRequire(packages.resolve('expo/package.json')).resolve('@expo/image-utils/package.json'))('jimp-compact')
+  Jimp.read(expo.icon).then(async (icon) => {
+    const ground = (icon.getPixelColor(0, 0) | 0xff) >>> 0
+    await new Jimp(1024, 1024, 0).composite(icon.cover(683, 683), 171, 171).writeAsync('aeven-icon-layer.png')
+    const adaptiveIcon = { foregroundImage: './aeven-icon-layer.png', backgroundColor: '#' + (ground >>> 8).toString(16).padStart(6, '0') }
+    writeFileSync('app.json', JSON.stringify({ ...app, expo: { ...expo, android: { ...expo.android, adaptiveIcon } } }))
+  })
+}
+`
+
 /** Builds phone apps and hands their Android files to phones on the computer's network. */
 export class PhoneBuilds {
   /** By project folder and target. */
@@ -334,6 +356,8 @@ export class PhoneBuilds {
     await rm(stamp, { force: true })
     await rm(join(copy.root, platform), { recursive: true, force: true })
     const cli = join(copy.root, 'node_modules', 'expo', 'bin', 'cli')
+    // Drawn in the copy: the app itself keeps one picture, so a new icon leaves no old layer behind.
+    if (platform === 'android') await this.options.servers.run(copy, 'node', ['-e', ICON_LAYERS], 'Android icon', env, signal)
     const { ok, output } = await this.options.servers.run(
       copy, 'node', [cli, 'prebuild', '--platform', platform, '--no-install'], `${platform} project`, env, signal)
     const failure = ok ? await then() : buildFailureOf(output)

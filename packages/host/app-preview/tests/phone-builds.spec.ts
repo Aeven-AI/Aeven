@@ -111,6 +111,14 @@ describe('an Android build of a phone app', () => {
     expect(gradle.env).toMatchObject({ ANDROID_HOME: '/sdk', JAVA_HOME: '/java' })
   })
 
+  it('draws the layers of the icon before the native project is written, in the build\'s own copy', async () => {
+    await built(setUp())
+    const icon = specs.findIndex(spec => spec.argv.some(argument => argument.includes('adaptiveIcon')))
+    expect(icon).toBeGreaterThanOrEqual(0)
+    expect(icon).toBeLessThan(specs.findIndex(spec => spec.argv.includes('prebuild')))
+    expect(specs[icon]?.cwd.startsWith(join(root, 'builds'))).toBe(true)
+  })
+
   it('keeps its packages and native project until what decides them changes', async () => {
     const made = setUp()
     await built(made)

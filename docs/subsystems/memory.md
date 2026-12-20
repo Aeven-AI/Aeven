@@ -27,6 +27,21 @@ Slot holding the one memory provider of a Host composition.
 register(provider: MemoryProvider): () => void
 
 /**
+ * Keep every memory out of one conversation, and the conversation out of memory, while a person its owner does not
+ * know can steer it.
+ * @param sessionId - the conversation.
+ * @returns idempotent disposer that ends it.
+ */
+withhold(sessionId: SessionId): () => void
+
+/**
+ * Whether a conversation neither reads nor teaches memory now.
+ * @param sessionId - the conversation.
+ * @returns true between {@link withhold} and its disposer.
+ */
+withheld(sessionId: SessionId): boolean
+
+/**
  * Keep a contribution registered exactly while a provider is registered, so a composition
  * without a provider shows the model no memory tools or guidance.
  * @param setup - registers the contribution and returns its disposer; runs on each provider registration.

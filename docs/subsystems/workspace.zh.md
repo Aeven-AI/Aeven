@@ -763,6 +763,15 @@ async locateFile( sessionId: SessionId, path: string, signal: AbortSignal, wait:
 async workspacePath(sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined>
 
 /**
+ * Show a phone app's Install or Launch window beside the chat, in the window the reader used last.
+ * @param agent - the agent whose Session's windows answer.
+ * @param window - the app's page and the window to open.
+ * @param signal - the caller's cancellation.
+ * @returns whether a window showed it; false when none shows the chat.
+ */
+async showPhoneApp(agent: Agent, window: PhoneAppWindow, signal: AbortSignal): Promise<boolean>
+
+/**
  * List the direct children of one directory: inside the Session's workspace, or outside it wherever a {@link read}
  * may reach, such as the folder of an app in the account's Aeven folder.
  * @param sessionId - the Session asking; this device's binding for its workspace names the root.
@@ -946,7 +955,7 @@ async restoreFiles( sessionId: SessionId, folder: string, files: readonly Worksp
 @Remote async search(sessionId: SessionId, query: string, folder: string, signal: AbortSignal): Promise<WorkspaceSearchResult>
 ```
 
-Types: [FsInfo](filesystem.zh.md) · [FsTarget](filesystem.zh.md) · [SessionId](core.zh.md)
+Types: [Agent](core.zh.md) · [FsInfo](filesystem.zh.md) · [FsTarget](filesystem.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/api/workspace-files/src/index.ts`](../../packages/api/workspace-files/src/index.ts)
 

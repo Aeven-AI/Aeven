@@ -114,7 +114,7 @@ A screen that several people watch, such as a booking calendar, should update by
 
 ## Server functions
 
-For payments and subscriptions read `$SKILL/functions/payments.md`, and for WhatsApp messages from the business's own number `$SKILL/functions/whatsapp.md`: both come with a tested function to copy. When another feature needs an account somewhere else, such as Resend for mail of the app's own, or a maps service, guide the person there step by step: the exact website, the menu and button names to click, and which key to copy (the secret key, the test key while trying things out). Ask them to paste it in the chat, store it at once with `app_database` action `set_secret`, and tell them it is stored safely and will not be shown again. A secret never goes into the app's files, its `.env`, or a page.
+For payments and subscriptions read `$SKILL/functions/payments.md`, and for what people buy inside a phone app `$SKILL/functions/store.md`: both come with a tested function to copy. WhatsApp messages need no function: a bot sends them from the owner's own number, as `$SKILL/database/whatsapp.md` explains. When another feature needs an account somewhere else, such as Resend for mail of the app's own, or a maps service, guide the person there step by step: the exact website, the menu and button names to click, and which key to copy (the secret key, the test key while trying things out). Ask them to paste it in the chat, store it at once with `app_database` action `set_secret`, and tell them it is stored safely and will not be shown again. A secret never goes into the app's files, its `.env`, or a page.
 
 Code that must not run in the browser, because it uses a secret key, takes a payment, receives a webhook, or must be trusted, runs as a server function, like a Supabase Edge Function:
 
@@ -135,7 +135,7 @@ Use a timed function for something fixed the app does for its owner, and a bot f
 
 A bot of the app's owner can read and change the app's data: “every Monday, look who has not been in for a month and send them a WhatsApp from my number”. A bot runs in a conversation of its own, without the app's folder, so write the app's key, the 16 characters after `VITE_AEVEN_DB_KEY=` or `EXPO_PUBLIC_AEVEN_DB_KEY=`, into the bot's task and have it call `app_database` with that key as `app`. Put in the task exactly which rows it reads, what it may change, how it marks a client as done so nobody hears twice, and that it messages only clients who agreed. Give it only the connectors it needs, such as `whatsapp`. The key alone opens nothing: only conversations and bots of the owner, or of somebody in the app's shared project, get in with it.
 
-The other way round, a server function wakes a bot by calling the bot's webhook address, with its key kept by `set_secret`.
+A bot that runs at a set time reminds clients, and one that an incoming WhatsApp message wakes answers them: read `$SKILL/database/whatsapp.md` for both. The other way round, a server function wakes a bot by calling the bot's webhook address, with its key kept by `set_secret`.
 
 ## A copy someone sent
 

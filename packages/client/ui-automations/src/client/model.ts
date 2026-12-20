@@ -31,6 +31,7 @@ export type TaskTrigger =
   | { kind: 'webhook'; idempotency: 'sender' | 'none' }
   | { kind: 'event'; source: 'mail'; filter: { account?: string; from?: string; subject?: string } }
   | { kind: 'event'; source: 'github'; filter: { events?: string[]; actions?: string[]; repository?: string } }
+  | { kind: 'event'; source: 'whatsapp'; filter: { numbers?: string[]; text?: string } }
   | { kind: 'bot'; from: string[]; join: 'all' | 'any'; mode: 'wait' | 'dispatch'; joinTimeoutMinutes: number }
   | {
     kind: 'calendar'
