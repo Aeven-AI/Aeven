@@ -145,8 +145,6 @@ interface HeldMark extends ChangeMark {
 
 /** Add marks for changes the transaction applies; their positions are in the document after it. */
 export const addChangeMarks = StateEffect.define<readonly ChangeMark[]>()
-/** Drop every mark, as leaving a comparison does. */
-export const clearChangeMarks = StateEffect.define()
 /** Drop one mark, as Keep and Revert do. */
 const dropMark = StateEffect.define<number>()
 /** Show or hide one mark's review. */
@@ -168,10 +166,7 @@ const marks = StateField.define<{ readonly held: readonly HeldMark[]; readonly o
       : [...value.held]
     let open = value.open
     for (const effect of transaction.effects) {
-      if (effect.is(clearChangeMarks)) {
-        held = []
-        open = null
-      } else if (effect.is(addChangeMarks)) held = [...held, ...effect.value.map(mark => ({ ...mark, id: nextId++ }))]
+      if (effect.is(addChangeMarks)) held = [...held, ...effect.value.map(mark => ({ ...mark, id: nextId++ }))]
       else if (effect.is(dropMark)) {
         held = held.filter(mark => mark.id !== effect.value)
         if (open === effect.value) open = null
@@ -262,11 +257,11 @@ export interface ChangeMarkLabels {
  * @param labels - the review's button labels.
  * @returns the editor extension.
  */
-export function changeMarks(labels: ChangeMarkLabels | null): Extension {
+export function changeMarks(labels: ChangeMarkLabels): Extension {
   const decorations = EditorView.decorations.compute([marks], (state): DecorationSet => {
     const { held, open } = state.field(marks)
     const mark = held.find(candidate => candidate.id === open)
-    if (mark === undefined || labels === null) return Decoration.none
+    if (mark === undefined) return Decoration.none
     const end = state.doc.lineAt(Math.min(mark.to, state.doc.length)).to
     const ranges = [Decoration.widget({ widget: new ChangeReview(mark, labels), block: true, side: 1 }).range(end)]
     if (mark.kind !== 'removed') {
@@ -300,7 +295,6 @@ export function changeMarks(labels: ChangeMarkLabels | null): Extension {
       },
       domEventHandlers: {
         mousedown: (view, line) => {
-          if (labels === null) return false
           const mark = view.state.field(marks).held.find((candidate) => {
             const from = view.state.doc.lineAt(Math.min(candidate.from, view.state.doc.length)).from
             return line.from >= from && line.from <= Math.max(candidate.to, from)
