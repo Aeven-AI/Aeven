@@ -1,7 +1,7 @@
 {
   "name": "@aeven/llm-retry",
   "description": "Provider-routed LLM request retry policy for the Aeven",
-  "version": "0.3.96-alpha",
+  "version": "0.3.97-alpha",
   "publishConfig": {
     "access": "public"
   },
