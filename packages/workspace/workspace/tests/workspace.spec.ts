@@ -375,6 +375,21 @@ describe('WorkspaceRegistry lifecycle and bootstrap', () => {
     expect(byId.registry.list().map(workspace => workspace.id)).toEqual([firstId, secondId])
   })
 
+  it('prepares a new workspace before any reader sees it, and makes none when that fails', async () => {
+    const dir = await makeDir('prepared')
+    const { registry } = await harness()
+    await expect(registry.create(dir, 'Refused', undefined, async () => { throw new Error('no link') })).rejects.toThrow('no link')
+    expect(registry.list()).toEqual([])
+
+    const seen: unknown[] = []
+    const made = await registry.create(dir, 'Prepared', undefined, async (id) => { seen.push(id, registry.list().length) })
+    expect(seen).toEqual([made.id, 0])
+    // The directory's workspace exists already, so the call prepares that one.
+    const again = await registry.createHidden(dir, undefined as never, async (id) => { seen.push(id) })
+    expect(again.id).toBe(made.id)
+    expect(seen).toEqual([made.id, 0, made.id])
+  })
+
   it('closes its domain on disposal and reloads the persisted stable order', async () => {
     const dir = await makeDir('replug')
     const result = await harness()

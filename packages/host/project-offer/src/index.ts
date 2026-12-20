@@ -1128,24 +1128,32 @@ export class ProjectOfferService extends TypertRemoteService {
     const parent = join(await this.aevenFolder(owner), kind === 'chat' ? this.config.chatFolder : this.config.folder)
     await mkdir(parent, { recursive: true })
     const { path: target, made } = await this.joinFolder(owner, parent, folderName(title))
-    const workspace = kind === 'chat'
-      ? await this.ctx.workspaceRegistry.createHidden(target, owner)
-      : await this.ctx.workspaceRegistry.create(target, title, owner)
-    this.kinds.set(projectId, kind)
-    const unlinked = this.sharing()
+    const registry = this.ctx.workspaceRegistry
+    let joined: WorkspaceId | undefined
+    // Linked before file sync sees the workspace, which would otherwise sync the folder as one of the account's own.
+    const link = async (workspace: WorkspaceId): Promise<void> => {
+      joined = workspace
+      await this.link(owner, workspace, { projectId })
+    }
     try {
-      await this.link(owner, workspace.id, { projectId })
+      const workspace = kind === 'chat'
+        ? await registry.createHidden(target, owner, link)
+        : await registry.create(target, title, owner, link)
+      this.kinds.set(projectId, kind)
+      const unlinked = this.sharing()
       this.linked.set(owner, new Map([...this.linked.get(owner) ?? [], [workspace.id, projectId]]))
       this.announceSharing(unlinked)
       await this.api.answer(owner, offerId, true)
     } catch (error) {
-      const linked = this.sharing()
-      this.linked.get(owner)?.delete(workspace.id)
-      this.announceSharing(linked)
-      await this.unlink(owner, workspace.id).catch((cause: unknown) => {
-        this.ctx.logger('project-offer').warn(`taking back an unanswered link failed; the next read takes it: ${String(cause)}`)
-      })
-      await this.ctx.workspaceRegistry.delete(workspace.id)
+      if (joined !== undefined) {
+        const linked = this.sharing()
+        this.linked.get(owner)?.delete(joined)
+        this.announceSharing(linked)
+        await this.unlink(owner, joined).catch((cause: unknown) => {
+          this.ctx.logger('project-offer').warn(`taking back an unanswered link failed; the next read takes it: ${String(cause)}`)
+        })
+        await registry.delete(joined)
+      }
       if (made) await rm(target, { recursive: true, force: true })
       throw error
     }

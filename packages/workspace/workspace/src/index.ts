@@ -119,6 +119,13 @@ export interface Config {
 export type WorkspaceId = WorkspaceIdBrand
 
 /**
+ * What a new workspace needs done under its id before any reader sees the workspace, such as its link to a shared
+ * project: without it, file sync would take the folder for one of the account's own. When it rejects, no workspace is
+ * made. An existing workspace that the call returns instead is prepared too.
+ */
+export type WorkspacePreparation = (id: WorkspaceId) => Promise<void>
+
+/**
  * Whether one workspace is folder-backed, narrowing {@link Workspace.path} to a
  * present string. The registry's own `create` is the only producer of folder
  * workspaces today, but consumers must not rely on that: the narrowing is how
@@ -471,15 +478,16 @@ export class WorkspaceRegistry extends Service {
    * @param path - Existing directory to own, in a fully qualified path spelling.
    * @param title - Display title used only when a new record is created.
    * @param owner - Account id of the signed-in user registering the directory; absent when nobody is signed in.
+   * @param prepare - {@link WorkspacePreparation}, for a workspace whose id must be recorded before others see it.
    * @returns the existing or newly durable workspace.
    */
-  async create(path: string, title?: string, owner?: string): Promise<Workspace> {
+  async create(path: string, title?: string, owner?: string, prepare?: WorkspacePreparation): Promise<Workspace> {
     const canonical = await realpathNormalize(path)
     if (!(await stat(canonical)).isDirectory()) {
       throw new Error(`cannot create a workspace at '${canonical}': path is not a directory`)
     }
     return await this.enqueueOperation(async () => {
-      const workspace = await this.createCanonical(canonical, title, owner)
+      const workspace = await this.createCanonical(canonical, title, owner, false, prepare)
       // A reader registering a hidden workspace's directory makes it one the lists show.
       if (workspace.hidden) await workspace.reveal()
       return workspace
@@ -492,14 +500,15 @@ export class WorkspaceRegistry extends Service {
    * owner is returned as it is, hidden or not.
    * @param path - Existing directory to own, in a fully qualified path spelling.
    * @param owner - Account id the directory's files belong to.
+   * @param prepare - {@link WorkspacePreparation}, for a workspace whose id must be recorded before others see it.
    * @returns the existing or newly durable workspace.
    */
-  async createHidden(path: string, owner: string): Promise<Workspace> {
+  async createHidden(path: string, owner: string, prepare?: WorkspacePreparation): Promise<Workspace> {
     const canonical = await realpathNormalize(path)
     if (!(await stat(canonical)).isDirectory()) {
       throw new Error(`cannot create a workspace at '${canonical}': path is not a directory`)
     }
-    return await this.enqueueOperation(() => this.createCanonical(canonical, undefined, owner, true))
+    return await this.enqueueOperation(() => this.createCanonical(canonical, undefined, owner, true, prepare))
   }
 
   /**
@@ -1560,15 +1569,20 @@ export class WorkspaceRegistry extends Service {
     if (sessions?.size === 0) this.projectSessions.delete(project)
   }
 
-  private async createCanonical(canonical: string, title?: string, owner?: string, hidden = false): Promise<WorkspaceEntity> {
+  private async createCanonical(
+    canonical: string, title?: string, owner?: string, hidden = false, prepare?: WorkspacePreparation,
+  ): Promise<WorkspaceEntity> {
     for (const entity of this.entities.values()) {
-      if (entity.path === canonical && entity.owner === owner) return entity
+      if (entity.path !== canonical || entity.owner !== owner) continue
+      await prepare?.(entity.id)
+      return entity
     }
 
+    const id = WorkspaceId(randomUUID())
+    await prepare?.(id)
     const workspaceName = title ?? defaultWorkspaceTitle(canonical)
     const table = this.requireTable()
     const state = this.requireState()
-    const id = WorkspaceId(randomUUID())
     const now = new Date().toISOString()
     const record: WorkspaceRecord = {
       kind: 'folder',
