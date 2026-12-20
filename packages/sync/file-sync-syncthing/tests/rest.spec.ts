@@ -48,7 +48,8 @@ describe('SyncthingRest.changedFiles', () => {
       change(3, '2026-12-19T10:00:06Z', 'other', ['elsewhere.txt']),
     ], seen)
     const changed = await new SyncthingRest(base, 'test-key', 2_000).changedFiles('aeven', Date.parse('2026-12-19T10:00:05Z'))
-    expect([...changed]).toEqual(['chats/app.html', 'chats/app.css'])
+    expect(changed).toBeDefined()
+    expect([...changed ?? []]).toEqual(['chats/app.html', 'chats/app.css'])
     expect(seen[0]).toContain('events=LocalIndexUpdated')
   })
 
