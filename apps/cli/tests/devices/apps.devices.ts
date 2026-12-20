@@ -45,7 +45,9 @@ onDevices('apps on every device', MY_DEVICES, {
         ...write(mac, 'perch/dist/perch.html', page('build')),
       ])
       await oneCard(all, app)
-      // An earlier link to the build's page opens the app.
+      await publish(mac, app)
+      await publishedAs(all, app, (await open(mac, app)).name)
+      // An earlier link to the build's page opens the published app.
       await shows(all, { ...app, path: 'perch/dist/index.html' }, 'one')
     },
     'a chat with its app goes to the Trash, comes back, and is deleted for good': async ({ all, cloud, mac, laptop }) => {

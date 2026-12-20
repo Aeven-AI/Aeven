@@ -1,7 +1,7 @@
 /** A project two people work on: each sees the other's chats, files and apps on their own devices. */
 import { join } from 'node:path'
 import { expect } from 'vitest'
-import { chat, edit, events, holds, live, open, openProject, page, projectFolders, publish, publishedAs, put, same, say, send, shows, sidebar, typed, type App } from './actions.ts'
+import { chat, edit, events, holds, live, open, openProject, page, projectFolders, publish, publishedAs, put, same, say, send, shows, sidebar, typed, write, type App } from './actions.ts'
 import { onDevices, until, type Device } from './devices.ts'
 
 /** Call a project method, which answers with a code when it refuses. */
@@ -12,11 +12,11 @@ onDevices('a project two people share', { mac: { kind: 'desktop' }, cloud: { kin
   alone: {
     'a member sees the chat, the files and the app, and the owner sees what the member changes': async ({ mac, cloud, theirs }) => {
       const root = join(mac.folder, 'chats/Bakery')
-      put(join(root, 'index.html'), page('one'))
+      put(join(root, 'notes.txt'), 'notes')
       const mine = [mac, cloud]
-      const { id } = await openProject(mine, root, 'index.html')
+      const { id } = await openProject(mine, root, 'notes.txt')
       const before: App = { sessionId: await chat(mac, id), path: 'index.html' }
-      await say(mac, before.sessionId, 'hello', edit(mac, before.path, '<h1>one', '<h1>two'))
+      await say(mac, before.sessionId, 'hello', write(mac, before.path, page('two'), true))
       await shows(mine, before, 'two')
       const ownChat = await chat(mac, id)
       await say(mac, ownChat, 'only for me')
