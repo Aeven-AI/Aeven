@@ -1488,6 +1488,8 @@ export class SessionMirror {
   private readonly publications = new Map<string, Promise<void>>()
   /** Stops observing late workspace filing. */
   private offLateFiling: (() => void) | undefined
+  /** Aborted on disposal, so no wait for another device outlives this mirror. */
+  private readonly closing = new AbortController()
   /** How many callers wait for a conversation's history: one opening it, taking its next turn, or ending one. */
   private readonly awaited = new Map<string, number>()
   /** Background imports waiting for {@link awaited} to change. */
@@ -1871,24 +1873,25 @@ export class SessionMirror {
   /**
    * Wait for the index to name an attachment as published.
    * @param id - the attachment's content address.
-   * @param signal - ends the wait early with false.
+   * @param signal - ends the wait early with false, as this mirror's disposal does.
    * @returns whether it was published within {@link SessionSyncTuning.attachmentWaitMs}.
    */
   private publication(id: string, signal: AbortSignal | undefined): Promise<boolean> {
     const published = this.published()
-    if (signal?.aborted === true) return Promise.resolve(false)
+    const ended = signal === undefined ? this.closing.signal : AbortSignal.any([signal, this.closing.signal])
+    if (ended.aborted) return Promise.resolve(false)
     return new Promise<boolean>((resolve) => {
       const settle = (named: boolean): void => {
         clearTimeout(timer)
         published.unobserve(seen)
-        signal?.removeEventListener('abort', stop)
+        ended.removeEventListener('abort', stop)
         resolve(named)
       }
       const seen = (): void => { if (published.has(id)) settle(true) }
       const stop = (): void => { settle(false) }
       const timer = setTimeout(stop, this.tuning.attachmentWaitMs)
       published.observe(seen)
-      signal?.addEventListener('abort', stop, { once: true })
+      ended.addEventListener('abort', stop, { once: true })
     })
   }
 
@@ -3394,10 +3397,12 @@ export class SessionMirror {
         const done = (): void => {
           clearTimeout(timer)
           signal.removeEventListener('abort', done)
+          this.closing.signal.removeEventListener('abort', done)
           resolve()
         }
         const timer = setTimeout(done, this.tuning.inputGraceMs)
         signal.addEventListener('abort', done, { once: true })
+        this.closing.signal.addEventListener('abort', done, { once: true })
       })
     }
   }
@@ -4854,6 +4859,7 @@ export class SessionMirror {
   /** Stop scheduling, wait for active imports and publications, and close the index. */
   async dispose(): Promise<void> {
     this.closed = true
+    this.closing.abort()
     this.offLateFiling?.()
     this.resumeImports()
     for (const timer of [this.timer, this.inputTimer, this.liveTimer]) if (timer !== undefined) clearInterval(timer)
