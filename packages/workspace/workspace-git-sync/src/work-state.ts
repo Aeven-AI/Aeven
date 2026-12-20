@@ -946,7 +946,7 @@ export class WorkState {
       const only = since === undefined ? { here: [], there: [] } : decided(since.base, since.here, await this.changesIn(run, path, files))
       await this.asCommitted(run, only.here)
       if (local === 'separate' && stashed !== undefined) {
-        const tree = (await run(['write-tree'])).stdout.trim()
+        const tree = answered(await run(['write-tree'])).trim()
         const theirs = {
           files: only.there,
           restore: async (): Promise<void> => {
@@ -984,16 +984,16 @@ export class WorkState {
 
   /** The changes of a checkpoint just brought into a work tree, without the files that did not arrive with it. */
   private async changesIn(run: RunGit, path: string, files: readonly string[]): Promise<Changes> {
-    const listed = await run(['diff', '--cached', '--name-only', '--no-renames', '--no-relative', '--ignore-submodules=dirty', '-z', 'HEAD'])
-    return await this.digestsIn(path, [...new Set([...listed.stdout.split('\0').filter(name => name !== ''), ...files])])
+    const listed = answered(await run(['diff', '--cached', '--name-only', '--no-renames', '--no-relative', '--ignore-submodules=dirty', '-z', 'HEAD']))
+    return await this.digestsIn(path, [...new Set([...listed.split('\0').filter(name => name !== ''), ...files])])
   }
 
   /** Which of some files a commit or tree holds. */
   private async held(run: RunGit, tree: string, files: readonly string[]): Promise<Set<string>> {
     const names = new Set<string>()
     for (const batch of batches(files)) {
-      const listed = await run(['ls-tree', '-z', '--name-only', tree, '--', ...batch])
-      for (const name of listed.stdout.split('\0')) if (name !== '') names.add(name)
+      const listed = answered(await run(['ls-tree', '-z', '--name-only', tree, '--', ...batch]))
+      for (const name of listed.split('\0')) if (name !== '') names.add(name)
     }
     return names
   }
@@ -1327,6 +1327,15 @@ async function placeIn(root: string, entry: string): Promise<Place> {
 function batches(files: readonly string[]): string[][] {
   const count = Math.ceil(files.length / COPY_BATCH)
   return Array.from({ length: count }, (_, index) => files.slice(index * COPY_BATCH, (index + 1) * COPY_BATCH))
+}
+
+/**
+ * What Git answered. A command that failed, as while another program holds the index, has no answer: an empty one would
+ * read as files that are not there.
+ */
+function answered(result: GitResult): string {
+  if (result.exitCode !== 0) throw new Error(`bringing in the work from another device failed: ${result.stderr.trim().slice(-300)}`)
+  return result.stdout
 }
 
 /** Whether a commit is an ancestor of another, or the same one. */

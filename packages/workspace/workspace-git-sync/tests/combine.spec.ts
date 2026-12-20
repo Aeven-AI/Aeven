@@ -5,13 +5,16 @@
  */
 import { existsSync, readFileSync, rmSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { brandString } from '@aeven/brand'
 import type { WorkspaceId } from '@aeven/workspace'
 import { repositoryUnit } from '../src/nested.ts'
 import type { Checkpoint } from '../src/work-state.ts'
 import type { Git, GitResult, GitRun } from '../src/git.ts'
 import { account, git, realGit, write, type Device } from './devices.ts'
+
+// Each test runs dozens of real Git commands, which take several times longer while other work fills the machine.
+vi.setConfig({ testTimeout: 20_000 })
 
 const unit = repositoryUnit(brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111'))
 const signal = new AbortController().signal
@@ -261,6 +264,33 @@ describe('what one device changed since both held the same', () => {
       expect(await desktop.stashes()).toBe(0)
     },
   )
+
+  it.each(['write-tree', 'ls-tree'])('leaves the work tree as it was when Git cannot answer %s', async (command) => {
+    let failing = false
+    const { desktop, laptop } = await setup([], hooked(args => Promise.resolve(
+      failing && args[0] === command && !args.includes('-r') ? { exitCode: 128, stdout: '', stderr: 'index.lock' } : undefined,
+    )))
+    desktop.edit('first name.md', 'draft\n', 10)
+    desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
+    await desktop.leave()
+    await laptop.begin()
+    laptop.edit('app.txt', lines({ 1: 'laptop' }), 20)
+    laptop.edit('first name.md', 'laptop\n', 20)
+    await laptop.leave()
+    desktop.edit('desktop.txt', 'desktop\n', 500)
+    failing = true
+    await desktop.begin().catch(() => {})
+    expect(desktop.read('app.txt')).toBe(lines({ 1: 'desktop' }))
+    expect(desktop.read('first name.md')).toBe('draft\n')
+    expect(desktop.read('desktop.txt')).toBe('desktop\n')
+    expect(await desktop.stashes()).toBe(0)
+
+    failing = false
+    await desktop.begin()
+    expect(desktop.read('app.txt')).toBe(lines({ 1: 'laptop' }))
+    expect(desktop.read('first name.md')).toBe('laptop\n')
+    expect(desktop.read('desktop.txt')).toBe('desktop\n')
+  })
 
   it('comes in over the older state here, which new work here leaves as it was', async () => {
     const { desktop, laptop } = await together()
