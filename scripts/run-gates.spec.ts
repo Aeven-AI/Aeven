@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi, type MockInstance } from 'vitest'
+import { HOST_LIB_READY_ENV, libraryBuildScript } from './build.ts'
 import {
   cliGateOptions,
   defaultConcurrency,
@@ -444,6 +445,18 @@ describe('Typert contract preparation', () => {
       'lint',
       'doc-typecheck',
     ])
+  })
+
+  it('tells the primary build that the Host libraries are ready, and no other aggregate', () => {
+    const hostLibReady = (mode: 'ci-primary' | 'ci-artifacts' | 'check-all') =>
+      withPnpmEntrypoint(() => gatesForMode(mode)).find(item => item.id === 'build')?.env?.[HOST_LIB_READY_ENV]
+
+    expect(hostLibReady('ci-primary')).toBe('1')
+    expect(hostLibReady('ci-artifacts')).toBeUndefined()
+    expect(hostLibReady('check-all')).toBeUndefined()
+    expect(libraryBuildScript({ [HOST_LIB_READY_ENV]: '1' })).toBe('build:lib:client')
+    expect(libraryBuildScript({})).toBe('build:lib')
+    expect(() => libraryBuildScript({ [HOST_LIB_READY_ENV]: 'true' })).toThrow(HOST_LIB_READY_ENV)
   })
 
   it('reuses contracts from the validated consumer build', () => {

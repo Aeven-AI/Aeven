@@ -23,7 +23,11 @@ const servers: Server[] = []
 
 /** Close every server opened since the last call; run from each spec's afterEach. */
 export async function closeMockServers(): Promise<void> {
-  await Promise.all(servers.splice(0).map(server => new Promise(resolve => server.close(resolve))))
+  await Promise.all(servers.splice(0).map(server => new Promise((resolve) => {
+    server.close(resolve)
+    // The client pools its keep-alive sockets, and close() waits about 3 s for each to time out.
+    server.closeAllConnections()
+  })))
 }
 
 /** A minimal complete text generation, reused by request-shape assertions. */

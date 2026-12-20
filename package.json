@@ -34,7 +34,7 @@
     "build:connectors": "pnpm --loglevel=error --filter @aeven/discord-mcp --filter @aeven/ghost-mcp --filter @aeven/shopify-mcp --filter @aeven/squarespace-mcp --filter @aeven/telegram-mcp run build",
     "build:desktop": "pnpm --loglevel=error --filter @aeven/desktop run build",
     "clean": "tsx scripts/clean.ts",
-    "typecheck": "npm run verify-typert && npm run build:lib:host && npm run typecheck:contracts-ready",
+    "typecheck": "npm run verify-typert && tsx scripts/run-tsc.ts tsconfig.host.json --max-old-space-size=4096 && npm run typecheck:contracts-ready",
     "typecheck:contracts-ready": "tsx scripts/run-tsc.ts tsconfig.client.json",
     "lint": "npm run build:lib:host && npm run lint:contracts-ready",
     "lint:contracts-ready": "tsx scripts/run-oxlint.ts .",

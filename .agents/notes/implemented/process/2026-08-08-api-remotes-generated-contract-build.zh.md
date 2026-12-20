@@ -22,7 +22,7 @@ tsdown --env.AVN_BUILD_FACE client
 Vite Web build
 ~~~
 
-`build:lib:host` 负责前两步，`build:lib:client` 负责中间两步，`build:web` 最后运行。`typecheck` 也必须先执行完整 Host lib 阶段，因为 Client tsc 需要 Host tsdown 生成的声明；它不需要运行 Client tsdown 或 Web build。
+`build:lib:host` 负责前两步，`build:lib:client` 负责中间两步，`build:web` 最后运行。`typecheck` 先执行 `verify-typert` 和 Host tsc，因为 Client tsc 需要 Typert 生成的声明；它不需要任何 tsdown 打包或 Web build（[决策](2026-12-20-local-gates-skip-repeated-work.zh.md)）。
 
 每个 tsc 阶段都是唯一的 TypeScript 编译器路径，负责向 `lib/types` 发射 JavaScript、声明和增量状态。tsdown 只读取这些 JavaScript 并生成发布 bundle，不读取源码，也不生成声明。
 

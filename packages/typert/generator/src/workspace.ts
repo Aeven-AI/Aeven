@@ -47,14 +47,18 @@ export class WorkspaceTypertGenerator {
    * Find public package faces that contribute Cordis services/events or
    * explicitly tagged Typert roots.
    * @param faces - optional independent program faces to inspect.
+   * @param accepts - optional manifest test applied before a package's sources are read.
    * @returns discovered packages in stable package-name order.
    */
-  discover(faces?: readonly TypertFace[]): DiscoveredTypertPackage[] {
+  discover(
+    faces?: readonly TypertFace[],
+    accepts?: (manifest: Readonly<Record<string, unknown>>) => boolean,
+  ): DiscoveredTypertPackage[] {
     return new WorkspaceAnalyzer({
       root: this.root,
       caches: this.caches,
       ...(faces === undefined ? {} : { faces }),
-    }).discoverPackages()
+    }).discoverPackages(accepts)
   }
 
   /**

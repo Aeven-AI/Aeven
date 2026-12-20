@@ -42,11 +42,14 @@ const generated = vi.hoisted(() => vi.fn<() => WorkspaceEmitResult[]>(() => [
   },
 ]))
 
-const discovered = vi.hoisted(() => vi.fn(() => [
-  { package: '@aeven/tools', root: 'packages/core/tools', faces: ['host'] },
-  { package: '@fixture/ignored', root: 'packages/ignored', faces: ['host'] },
-  { package: '@fixture/remote-only', root: 'packages/remote-only', faces: ['host'] },
-]))
+const discovered = vi.hoisted(() => vi.fn((
+  _faces?: readonly string[],
+  accepts: (manifest: Readonly<Record<string, unknown>>) => boolean = () => true,
+) => [
+  { package: '@aeven/tools', root: 'packages/core/tools', faces: ['host'], exports: { './typert': './lib/typert.host.js' } },
+  { package: '@fixture/ignored', root: 'packages/ignored', faces: ['host'], exports: undefined },
+  { package: '@fixture/remote-only', root: 'packages/remote-only', faces: ['host'], exports: { './remote': './lib/typert.remote-client.js' } },
+].filter(({ exports }) => accepts({ exports }))))
 
 vi.mock('../src/workspace.ts', () => ({
   WorkspaceTypertGenerator: class {
@@ -190,7 +193,7 @@ describe('typertPlugin', () => {
     plugin.writeBundle({ dir: join(root, 'packages/core/tools/lib/dev') })
 
     expect(discovered).toHaveBeenCalledOnce()
-    expect(discovered).toHaveBeenCalledWith(['host'])
+    expect(discovered).toHaveBeenCalledWith(['host'], expect.any(Function))
     expect(generated).toHaveBeenCalledOnce()
     expect(generated).toHaveBeenCalledWith(
       ['@aeven/tools', '@fixture/remote-only'],

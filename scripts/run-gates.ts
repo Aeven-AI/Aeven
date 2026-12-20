@@ -10,6 +10,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { HOST_LIB_READY_ENV } from './build.ts'
 import { CLIENT_BUILD_PROFILE_SELECTOR } from './client-build-environment.ts'
 import { COVERAGE_EXEMPT_ENV, coverageExemptHeavySuites } from './coverage-exempt.ts'
 import {
@@ -343,10 +344,14 @@ function ciPrimaryGates(): Gate[] {
       docTypecheckScript: 'doc-typecheck:contracts-ready',
     }),
     pnpmScript('module-graph', 'verify-module-graph', { label: 'module graph' }),
-    // The prepared typecheck and build both drive Client tsc, while build also
-    // repeats the Host contract pass. Wait for all three consumers so build
-    // neither races tsbuildinfo nor replaces declarations while they are read.
-    ciBuildGate('build', { needs: ['typecheck', 'lint', 'doc-typecheck'] }),
+    // `typert-contracts` already built the Host libraries, so build adds only the
+    // Client face. The prepared typecheck and build both drive Client tsc. Wait
+    // for all three consumers so build neither races tsbuildinfo nor replaces
+    // declarations while they are read.
+    ciBuildGate('build', {
+      needs: ['typecheck', 'lint', 'doc-typecheck'],
+      env: { [HOST_LIB_READY_ENV]: '1' },
+    }),
     pnpmScript('publint', 'publint', { needs: ['build'] }),
     pnpmScript('node-next-types', 'verify-node-next-types', {
       label: 'node-next types',

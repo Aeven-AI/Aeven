@@ -102,8 +102,7 @@ export function typertPlugin(pluginOptions: TypertPluginOptions = {}): TypertPlu
 
   function emitWorkspace(root: string, faces: readonly TypertFace[] | undefined): void {
     const generator = new WorkspaceTypertGenerator(root, TSC_VERIFIED_INPUT)
-    const packages = generator.discover(faces)
-      .filter(candidate => hasTypertExport(readManifest(join(root, candidate.root)).exports))
+    const packages = generator.discover(faces, manifest => hasTypertExport(manifest.exports))
       .map(candidate => candidate.package)
     if (packages.length === 0) return
     for (const artifact of generator.generate(packages, faces)) {
@@ -132,13 +131,6 @@ function emitArtifacts(packageDir: string, artifacts: readonly WorkspaceEmitResu
       'typert.remote-client.d.ts',
       'typert.remote-client.d.ts.map',
     ]) rmSync(join(output, file), { force: true })
-  }
-}
-
-function readManifest(packageDir: string): { name?: string; exports?: unknown } {
-  return JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8')) as {
-    name?: string
-    exports?: unknown
   }
 }
 
