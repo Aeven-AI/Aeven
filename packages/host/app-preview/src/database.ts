@@ -31,6 +31,8 @@ export interface AppDatabase {
   readonly key: string
   /** The page the app sends a reader to for signing in with their Aeven account. */
   readonly signInUrl: string
+  /** The app's owner as its policies see them; another account than the caller's in a shared project. */
+  readonly ownerId: string
 }
 
 /** A refusal the API stated, with PostgreSQL's own message for SQL it could not run. */
@@ -98,6 +100,8 @@ export interface AppTransferredSite {
   readonly published: { readonly page: string; readonly at: number } | null
   /** The names of the secrets its functions read; a transfer clears their values. */
   readonly secrets: readonly string[]
+  /** The app's owner as its policies see them. */
+  readonly ownerId: string
 }
 
 /** One call of a server function, newest first in {@link AppDatabases.functionCalls}. */
@@ -302,6 +306,7 @@ export class AppDatabases {
       name: String(answer.name),
       published: published === null ? null : { page: published.page, at: Date.parse(published.at) },
       secrets: answer.secrets as string[],
+      ownerId: String(answer.ownerId),
     }
   }
 
@@ -506,15 +511,29 @@ function envLines(database: AppDatabase): string {
 }
 
 /**
- * The line naming the owner's id as the app's policies see it, so owner-only screens can be built.
- * @param owner - the owner's Aeven account id, 32 hex digits.
- * @returns the line, or an empty string for an id of another form.
+ * An account id as the app's policies see it.
+ * @param account - the account, 32 hex digits.
+ * @returns the id as `auth.uid()` writes it, or undefined for an id of another form.
  */
-function ownerLine(owner: string): string {
-  if (!/^[0-9a-f]{32}$/i.test(owner)) return ''
-  const hex = owner.toLowerCase()
-  const uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-  return `\nWhen the person you build this for signs in to the app, auth.uid() is '${uuid}': use it in policies for screens only they may see.`
+function userIdOf(account: string): string | undefined {
+  const parts = /^([0-9a-f]{8})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{4})([0-9a-f]{12})$/i.exec(account)
+  return parts?.slice(1).join('-').toLowerCase()
+}
+
+/**
+ * The line naming the owner's id as the app's policies see it, so owner-only screens can be built, and the caller's own
+ * when they work on somebody else's app in a shared project.
+ * @param ownerId - the owner's id.
+ * @param account - the account the conversation acts for.
+ * @returns the line, starting with a newline.
+ */
+function ownerLine(ownerId: string, account: string): string {
+  const caller = userIdOf(account)
+  return `\nThe app's owner has auth.uid() '${ownerId}': use it in policies for screens only the owner may see.`
+    + (caller === undefined || caller === ownerId
+      ? ''
+      : ` The person you are working for is not the owner, but builds the app with them in a shared project; their own auth.uid() is '${caller}'.`
+        + ' Add them to those screens only through the staff table the web-apps guide describes.')
 }
 
 /**
@@ -550,7 +569,7 @@ async function adopt(deps: AppDatabaseToolDeps, session: Session, app: string, s
   const secrets = transferred.secrets.length === 0
     ? ''
     : `\nIts functions read these secrets, whose values the transfer cleared: ${transferred.secrets.join(', ')}. Ask the person for each value and store it with set_secret.`
-  return `The app's site "${site.name}" is now the person's, with its database, data, stored files and functions; the .env lines stay as they are.${ownerLine(site.owner ?? owner)}`
+  return `The app's site "${site.name}" is now the person's, with its database, data, stored files and functions; the .env lines stay as they are.${ownerLine(transferred.ownerId, owner)}`
     + `${addressLines(site)}${secrets}`
 }
 
@@ -704,11 +723,11 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
         case 'enable': {
           const name = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : appName
           const database = await deps.databases.enable(owner, siteId, name)
-          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}${ownerLine(owner)}${address}`
+          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}${ownerLine(database.ownerId, owner)}${address}`
         }
         case 'status': {
           const database = await deps.databases.get(owner, siteId)
-          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}${ownerLine(owner)}${address}`
+          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}${ownerLine(database.ownerId, owner)}${address}`
         }
         case 'schema':
           return JSON.stringify(await deps.databases.schema(owner, siteId), null, 2)

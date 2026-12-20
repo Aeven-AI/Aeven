@@ -11483,7 +11483,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SharedSiteResult',
-    declaration: 'export type SharedSiteResult = {\n    readonly url: string;\n} | {\n    readonly refused: \'signed-out\' | \'not-found\' | \'too-large\' | \'build-failed\' | \'unavailable\';\n};',
+    declaration: 'export type SharedSiteResult = {\n    readonly url: string;\n} | {\n    readonly refused: \'signed-out\' | \'not-found\' | \'too-large\' | \'holds-credential\' | \'build-failed\' | \'unavailable\';\n};',
   },
   {
     name: 'ShellDetachedRun',

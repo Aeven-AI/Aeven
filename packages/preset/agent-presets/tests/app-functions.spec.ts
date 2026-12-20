@@ -256,6 +256,20 @@ describe('find-time', () => {
   })
 })
 
+describe('isStaff', () => {
+  it('knows the owner without asking, a colleague by the staff table, and nobody else', async () => {
+    const { isStaff } = (await import(new URL('server.ts', FUNCTIONS).href)) as { isStaff: (request: Request) => Promise<boolean> }
+    const asked = answering({ 'GET /rest/v1/staff': [] })
+    expect(await isStaff(calling('x', { as: OWNER }))).toBe(true)
+    expect(await isStaff(calling('x'))).toBe(false)
+    expect(asked).toEqual([])
+    expect(await isStaff(calling('x', { as: CLIENT }))).toBe(false)
+    expect(asked[0]?.at).toContain(`user_id=eq.${CLIENT}`)
+    answering({ 'GET /rest/v1/staff': [{ user_id: CLIENT }] })
+    expect(await isStaff(calling('x', { as: CLIENT }))).toBe(true)
+  })
+})
+
 describe('what a database refusal says', () => {
   it('names the code and no row of anybody', async () => {
     const { rows } = (await import(new URL('server.ts', FUNCTIONS).href)) as { rows: (path: string) => Promise<unknown[]> }

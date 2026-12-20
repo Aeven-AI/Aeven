@@ -29,6 +29,13 @@ export function isOwner(request: Request): boolean {
   return personOf(request)?.id === secret('AEVEN_OWNER_ID')
 }
 
+/** Whether the app's owner called, or somebody in the app's `staff` table; only for an app that has one. */
+export async function isStaff(request: Request): Promise<boolean> {
+  const person = personOf(request)
+  if (person === null) return false
+  return isOwner(request) || (await rows(`staff?user_id=eq.${encodeURIComponent(person.id)}&select=user_id`)).length > 0
+}
+
 /** Whether the function runs by itself because its time came; nobody can call it this way. */
 export function isTimer(request: Request): boolean {
   return request.headers.has('x-aeven-schedule')

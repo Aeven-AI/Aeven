@@ -4,6 +4,8 @@ import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { describe, expect, it, vi } from 'vitest'
 import { AppDatabases, deletesData, registerAppDatabaseTool, type AppSite, type AppTransferredSite } from '../src/database.ts'
 
+const OWNER_ID = 'fedcba98-7654-3210-fedc-ba9876543210'
+
 describe('deletesData', () => {
   it('lets the setup of a new app through: foreign-key actions, delete policies, grants and quoted names', () => {
     expect(deletesData(`
@@ -101,7 +103,7 @@ describe('app_database sql', () => {
 describe('app_database adopt', () => {
   const SESSION = { id: 'session-1', header: { owner: 'owner-2' } } as unknown as Session
   const TRANSFERRED: AppTransferredSite = {
-    siteId: 'site-9', name: 'bakery', published: { page: 'index.html', at: 1_765_000_000_000 }, secrets: ['STRIPE_SECRET_KEY'],
+    siteId: 'site-9', name: 'bakery', published: { page: 'index.html', at: 1_765_000_000_000 }, secrets: ['STRIPE_SECRET_KEY'], ownerId: OWNER_ID,
   }
   const ADOPTED: AppSite = { siteId: 'site-9', name: 'bakery', owner: 'owner-2', address: 'https://bakery.aeven.app/', published: true }
 
@@ -147,9 +149,9 @@ describe('app_database adopt', () => {
   })
 
   it('names the new owner as the app\'s policies see them', async () => {
-    const { run } = tool({ '.env': 'VITE_AEVEN_DB_KEY=abc123\n' }, TRANSFERRED, { ...ADOPTED, owner: 'fedcba9876543210fedcba9876543210' })
+    const { run } = tool({ '.env': 'VITE_AEVEN_DB_KEY=abc123\n' }, TRANSFERRED)
 
-    expect(await run()).toContain("auth.uid() is 'fedcba98-7654-3210-fedc-ba9876543210'")
+    expect(await run()).toContain(`The app's owner has auth.uid() '${OWNER_ID}'`)
   })
 
   it('names no secrets when the functions read none', async () => {
@@ -170,16 +172,17 @@ describe('app_database adopt', () => {
 
 describe('app_database for a bot and its app', () => {
   const KEY = '3izfj9ui567cdpsm'
-  const SESSION = { id: 'bot-1', header: { owner: 'owner-1' } } as unknown as Session
   const NEXT = '2026-12-21T08:00:00.000Z'
 
   /** The tool in a conversation that holds the `folders`, over an account with the databases of `apps`. */
-  function tool(options: { folders?: readonly string[]; apps?: readonly string[]; files?: Record<string, string> } = {}) {
+  function tool(options: { folders?: readonly string[]; apps?: readonly string[]; files?: Record<string, string>; caller?: string } = {}) {
+    const session = { id: 'bot-1', header: { owner: options.caller ?? 'owner-1' } } as unknown as Session
     let registered: ToolDefinition | undefined
     const ctx = { tools: { register: (definition: ToolDefinition) => { registered = definition } } } as unknown as Context
     const databases = {
       siteOf: vi.fn(async (_owner: string, key: string) =>
-        await Promise.resolve(options.apps?.includes(key) === true ? { siteId: 'site-crm', name: 'salon', published: null, secrets: [] } : undefined)),
+        await Promise.resolve(options.apps?.includes(key) === true ? { siteId: 'site-crm', name: 'salon', published: null, secrets: [], ownerId: OWNER_ID } : undefined)),
+      get: vi.fn(async () => await Promise.resolve({ ref: KEY, name: 'salon', url: 'https://x', key: KEY, signInUrl: 'https://y', ownerId: OWNER_ID })),
       sql: vi.fn(async () => await Promise.resolve({ rows: [{ name: 'Ana' }] })),
       functions: vi.fn(async () => await Promise.resolve({
         functions: [
@@ -206,7 +209,7 @@ describe('app_database for a bot and its app', () => {
     })
     const definition = registered!
     const run = async (args: Record<string, unknown>): Promise<unknown> => await definition.execute(
-      args, { agent: { session: SESSION }, name: 'app_database', callId: 'call-1', signal: new AbortController().signal } as unknown as ToolRunContext,
+      args, { agent: { session }, name: 'app_database', callId: 'call-1', signal: new AbortController().signal } as unknown as ToolRunContext,
     )
     return { run, databases, siteOf }
   }
@@ -226,6 +229,15 @@ describe('app_database for a bot and its app', () => {
     await expect(own.run({ action: 'deploy_function', app: KEY, function: 'pay' })).rejects.toThrow('name the app by its folder')
     await expect(own.run({ action: 'sql', app: KEY, file: 'setup.sql' })).rejects.toThrow('name the app by its folder')
     expect(own.databases.deployFunction).not.toHaveBeenCalled()
+  })
+
+  it('tells a member of a shared project who the owner is, and who they are themselves', async () => {
+    const member = await tool({ apps: [KEY], caller: '0123456789abcdef0123456789abcdef' }).run({ action: 'status', app: KEY }) as string
+    expect(member).toContain(`The app's owner has auth.uid() '${OWNER_ID}'`)
+    expect(member).toContain("is not the owner, but builds the app with them in a shared project; their own auth.uid() is '01234567-89ab-cdef-0123-456789abcdef'")
+    const owner = await tool({ apps: [KEY], caller: 'fedcba9876543210fedcba9876543210' }).run({ action: 'status', app: KEY }) as string
+    expect(owner).toContain(`The app's owner has auth.uid() '${OWNER_ID}'`)
+    expect(owner).not.toContain('shared project')
   })
 
   it('takes a folder that is named like a key for the folder', async () => {
@@ -299,11 +311,11 @@ describe('AppDatabases.siteOf', () => {
 
   it('reads the site by database reference, with the published time in milliseconds', async () => {
     const { databases, fetch } = client(200, {
-      siteId: 'site-9', name: 'bakery', published: { page: 'index.html', at: '2025-12-06T05:46:40.000Z' }, secrets: ['A'],
+      siteId: 'site-9', name: 'bakery', published: { page: 'index.html', at: '2025-12-06T05:46:40.000Z' }, secrets: ['A'], ownerId: OWNER_ID,
     })
 
     expect(await databases.siteOf('owner-2', 'abc123')).toEqual({
-      siteId: 'site-9', name: 'bakery', published: { page: 'index.html', at: Date.parse('2025-12-06T05:46:40.000Z') }, secrets: ['A'],
+      siteId: 'site-9', name: 'bakery', published: { page: 'index.html', at: Date.parse('2025-12-06T05:46:40.000Z') }, secrets: ['A'], ownerId: OWNER_ID,
     })
     expect(fetch).toHaveBeenCalledWith('https://api.test/api/app-databases/sites/abc123', expect.objectContaining({ method: 'GET' }))
     vi.unstubAllGlobals()
