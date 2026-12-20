@@ -2398,6 +2398,8 @@ export class SessionMirror {
   private watchLapse(sessionId: SessionId): void {
     clearTimeout(this.lapses.get(sessionId))
     this.lapses.delete(sessionId)
+    // Other devices still report while this one stops, and a timer set then would keep its process running.
+    if (this.isClosed()) return
     const state = this.docs?.live.doc.getMap<LiveEntry>('sessions').get(sessionId)
     const ttl = this.tuning.runnerLease?.ttlMs
     if (state === undefined || state.at === undefined || ttl === undefined || state.device === this.device()) return

@@ -377,6 +377,25 @@ describe('session mirror', () => {
     await vi.waitFor(async () => { expect(await b.claim('fresh' as never)).toEqual({ claimed: true }) })
   })
 
+  it('watches no turn of another device any more once it stops', async () => {
+    const network = new MemorySyncNetwork()
+    const homeB = new MemoryPersistence()
+    homeB.start('elsewhere', Date.now(), 2)
+    const a = mirror(network.device(), new MemoryPersistence()).mirror
+    const b = mirror(network.device(), homeB).mirror
+    await a.start()
+    await b.start()
+    expect(await b.claim('elsewhere' as never)).toEqual({ claimed: true })
+    await b.holdRunner('elsewhere' as never, true)
+    b.publishLive('elsewhere' as never, { step: 1 })
+    const { lapses } = a as unknown as { lapses: Map<string, unknown> }
+    await vi.waitFor(() => { expect(lapses.size).toBe(1) })
+    const stopped = a.dispose()
+    b.publishLive('elsewhere' as never, { step: 2 })
+    await stopped
+    expect(lapses.size).toBe(0)
+  })
+
   it('asks a prompt again, marked as resent, when the turn that answered it never reached the account history', async () => {
     const network = new MemorySyncNetwork()
     const homeA = new MemoryPersistence()
