@@ -555,11 +555,24 @@ export default class SyncthingFileSync extends FileSync {
     }
     // What was missing is asked for first, and every file again before the mark counts as held.
     const order = before?.order ?? Object.keys(files)
+    let heard: Promise<boolean> | undefined
     for (let start = 0; start < order.length; start += REQUESTS_AT_ONCE) {
       const batch = order.slice(start, start + REQUESTS_AT_ONCE)
       const held = await eachOf(batch, async (path) => {
-        const here = versionOf((await running.rest.file(id, path))?.local?.version)
-        return Object.entries(files[path] ?? {}).every(([device, count]) => (here[device] ?? 0) >= count)
+        const entry = await running.rest.file(id, path)
+        const here = versionOf(entry?.local?.version)
+        const marked = files[path] ?? {}
+        if (includes(here, marked)) return true
+        // Syncthing records no deletion of a file this device never had, so the version the folder agreed on counts.
+        const agreed = versionOf(entry?.global?.version)
+        const gone = entry?.global?.deleted === true && (entry.local?.deleted === true || Object.keys(here).length === 0)
+        if (!gone && !sameVersion(here, agreed)) return false
+        if (includes(agreed, marked)) return true
+        // Two devices changed the file at once and Syncthing kept the other change, so the marked version never arrives.
+        // That is settled once this device has heard of the marked one.
+        if (includes(marked, agreed)) return false
+        heard ??= running.rest.folderStatus(id).then(status => (status.remoteSequence?.[mark.peer] ?? 0) >= mark.sequence)
+        return await heard
       })
       if (held.every(Boolean)) continue
       this.incomplete.set(mark, {
@@ -1289,6 +1302,16 @@ function versionOf(counters: readonly string[] | null | undefined): FileSyncVers
     const at = counter.lastIndexOf(':')
     return [counter.slice(0, at), Number(counter.slice(at + 1))]
   }))
+}
+
+/** Whether a version holds every change of another one. */
+function includes(version: FileSyncVersion, other: FileSyncVersion): boolean {
+  return Object.entries(other).every(([device, count]) => (version[device] ?? 0) >= count)
+}
+
+/** Whether two versions hold the same changes. */
+function sameVersion(left: FileSyncVersion, right: FileSyncVersion): boolean {
+  return includes(left, right) && includes(right, left)
 }
 
 /** Whether two optional peer restrictions name the same peers. */
