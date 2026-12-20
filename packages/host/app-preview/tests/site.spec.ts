@@ -786,8 +786,8 @@ describe('earlier versions', () => {
     await files(host.workspace, { 'site/index.html': '<h1>One</h1>' })
 
     expect(await (await versionsCall(host, '', 'site/index.html')).json()).toEqual({ available: false, entries: [] })
-    // Only the gate that refuses polling a published site waits on tool calls; no version is kept before one runs.
-    expect(host.chains.get('tools/pre-execute')).toHaveLength(1)
+    // The gates of publish_app and phone_app wait on tool calls; none keeps versions.
+    expect(host.chains.get('tools/pre-execute')).toHaveLength(2)
   })
 })
 
