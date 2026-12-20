@@ -6268,15 +6268,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Durable workspace registry. Startup waits for `sessionPersistence`, builds one canonical-cwd header index, completes the one-time history bootstrap, and re-derives membership from that index before the service becomes active. The persistence dependency is mandatory so an unavailable peer can never be mistaken for an empty history and commit the initialized marker.\n\nMembership is re-derived rather than trusted because the durable record is not safe to trust alone: its domain is a whole-document store with no cross-process write locking, so another Host sharing this storage root can replace the record with a snapshot that never saw these Sessions. A cwd that canonically equals an existing Workspace\'s path is the one fact that survives on its own.',
     methods: [
       {
-        signature: 'async create(path: string, title?: string, owner?: string): Promise<Workspace>',
+        signature: 'async create(path: string, title?: string, owner?: string, prepare?: WorkspacePreparation): Promise<Workspace>',
         description: 'Create or reuse a workspace for an existing directory. The fully qualified path is canonicalized through `fs.realpath`; a relative, nonexistent, or non-directory path rejects. Repeated calls for the same canonical path and owner return the existing entity without changing its title; another account registering the same directory gets a workspace of its own. A newly created workspace lands directly below the built-in one, which keeps the head of the order — and so the first screen — where the reader left it instead of handing it to whichever registration was created last. Different canonical paths may share a display title.',
-        parameters: [{ name: 'path', description: 'Existing directory to own, in a fully qualified path spelling.' }, { name: 'title', description: 'Display title used only when a new record is created.' }, { name: 'owner', description: 'Account id of the signed-in user registering the directory; absent when nobody is signed in.' }],
+        parameters: [{ name: 'path', description: 'Existing directory to own, in a fully qualified path spelling.' }, { name: 'title', description: 'Display title used only when a new record is created.' }, { name: 'owner', description: 'Account id of the signed-in user registering the directory; absent when nobody is signed in.' }, { name: 'prepare', description: '{@link WorkspacePreparation}, for a workspace whose id must be recorded before others see it.' }],
         returns: 'the existing or newly durable workspace.',
       },
       {
-        signature: 'async createHidden(path: string, owner: string): Promise<Workspace>',
+        signature: 'async createHidden(path: string, owner: string, prepare?: WorkspacePreparation): Promise<Workspace>',
         description: 'Create or reuse a hidden workspace for an existing directory: one registered only so its files travel between the account\'s devices, which no workspace list shows. A workspace that already holds the directory for the owner is returned as it is, hidden or not.',
-        parameters: [{ name: 'path', description: 'Existing directory to own, in a fully qualified path spelling.' }, { name: 'owner', description: 'Account id the directory\'s files belong to.' }],
+        parameters: [{ name: 'path', description: 'Existing directory to own, in a fully qualified path spelling.' }, { name: 'owner', description: 'Account id the directory\'s files belong to.' }, { name: 'prepare', description: '{@link WorkspacePreparation}, for a workspace whose id must be recorded before others see it.' }],
         returns: 'the existing or newly durable workspace.',
       },
       {
@@ -13018,6 +13018,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceOrderValue',
     declaration: 'export interface WorkspaceOrderValue {\n    readonly workspaceIds: readonly WorkspaceId[];\n}',
+  },
+  {
+    name: 'WorkspacePreparation',
+    declaration: 'export type WorkspacePreparation = (id: WorkspaceId) => Promise<void>;',
   },
   {
     name: 'WorkspaceRemovedFile',
