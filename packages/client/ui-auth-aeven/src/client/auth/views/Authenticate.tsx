@@ -14,6 +14,7 @@ import * as routes from '../services/routes.ts'
 import * as config from '../services/config.ts'
 import * as utility from '../services/utility.ts'
 import * as oauth from '../services/oauth.ts'
+import { takeAppProvider } from '../services/app-provider.ts'
 import { preparePasskeyUnlock } from '../services/passkey-unlock.ts'
 import { storage } from '../services/session.ts'
 import { signInInvitation } from '../services/invitation.ts'
@@ -684,6 +685,13 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
 
     }
   }
+
+  // An app's own "Continue with Google" button chose the provider already. Only this page's own navigation may start
+  // it without a press; a browser blocks a window that no press opened.
+  useEffect(() => {
+    const provider = configService.oauthFlow() === 'redirect' ? takeAppProvider(referrer) : undefined
+    if (provider !== undefined) signInOauth(provider)
+  }, [])
 
   /**
    * Reach the passkey sign-in page as a provider, with the fragment that lets the same prompt unlock the

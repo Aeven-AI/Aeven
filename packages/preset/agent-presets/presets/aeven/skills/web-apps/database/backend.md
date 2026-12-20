@@ -1,6 +1,6 @@
 # Æven's cloud backend for web and phone apps
 
-How to give an app made with the web-apps skill its database, sign-in, mail, files, live updates and server functions. `$SKILL` is the web-apps skill's directory. For a phone app, read “The cloud backend” in `$SKILL/phone/phone-apps.md` first: it names the few steps that differ.
+How to give an app made with the web-apps skill its database, sign-in, AI, mail, files, live updates and server functions. `$SKILL` is the web-apps skill's directory. For a phone app, read “The cloud backend” in `$SKILL/phone/phone-apps.md` first: it names the few steps that differ.
 
 ## Database and sign-in
 
@@ -27,8 +27,8 @@ Each app gets its own PostgreSQL database in Æven's cloud. People sign in to th
 
    When a visitor saves a row they may not read back, such as a booking, insert it without asking for the row: `db.from('bookings').insert(row)` and no `.select()` after it. With `.select()`, PostgreSQL also checks a select policy and refuses the insert with code `42501`. A function a policy calls reads tables as the visitor, under the same policies; declare it `security definer` when it must see rows the visitor may not, such as other people's bookings to find a free time. `app_database` runs SQL as the database's owner, past every policy, and cannot act as a visitor: to try a policy, call the database from a command with the `.env` values and no sign-in.
 5. In the app, import from `src/lib/aeven-db.ts`: `db` is a supabase-js client (`db.from('todos').select()`, `.insert()`, `.update()`, `.delete()`, `db.rpc()`, `db.storage`, `db.functions`), and `finishSignIn()` must run once when the app starts, before it reads data. Use the helper's sign-in instead of `db.auth`, which is not available.
-6. Build the sign-in screen yourself, in the app's own design, like every other screen: an email field and a button that calls `sendSignInLink(email)`, then a message in the app's voice asking the person to open the link in their email. The link brings them back to the same page, signed in. After `finishSignIn()`, `signInLinkProblem()` answers `'other-browser'` when the link was opened in another browser or device than the one that asked (ask them to open it there, or send a new link) and `'expired'` for a used or old link. `currentUser()`, `onUserChange()` and `signOut()` follow the signed-in person. `signIn()` instead sends them to Æven's own sign-in page; offer it only as a second choice, such as "Continue with Æven".
-7. Build again after writing `.env`, since the build reads it.
+6. Build the sign-in screen yourself, in the app's own design, like every other screen: buttons “Continue with Google”, “Continue with X” and “Continue with Apple” that call `signIn({ with: 'google' })`, `'x'` and `'apple'`, and an email field with a button that calls `sendSignInLink(email)`, then a message in the app's voice asking the person to open the link in their email. The link brings them back to the same page, signed in. After `finishSignIn()`, `signInLinkProblem()` answers `'other-browser'` when the link was opened in another browser or device than the one that asked (ask them to open it there, or send a new link) and `'expired'` for a used or old link. `currentUser()`, `onUserChange()` and `signOut()` follow the signed-in person. `signIn()` without a name sends them to Æven's own sign-in page, with every way in.
+7. Build again after writing `.env`, since the build reads it. When an app that kept its data in the browser or on the phone gets a database, save that data to the person's rows at their first sign-in, once, so nothing they entered is lost.
 8. `enable` and `status` also answer whether the app is published and at which address. Name that address when the person asks where their app or its sign-in page is, and never guess one. Visitors see the version last published, so after a change to a published app works in the preview, update the published site with the `publish_app` tool; never wait or check for the person to publish it. The first publish is the person's, from the preview.
 9. Mail comes in two kinds, both from the app's name at `no-reply@aeven.app`, with a daily limit for each app and each address:
    - **About a new row**, such as a booking, an order, a sign-up or a message: to the person who typed their email into the form and to the app's owner (the person you build it for), without anyone signing in. Turn it on per table with `app_database` action `sql`, for example:
@@ -52,6 +52,16 @@ Each app gets its own PostgreSQL database in Æven's cloud. People sign in to th
 
    An app cannot mail any other address.
 
+## AI in the app
+
+An app can ask Æven's model about text and pictures: read the calories of a meal from its photo, sort a receipt, rewrite a note. The signed-in person's own Æven plan pays, so nobody needs a key and the app's owner pays nothing for other people's use. It needs the cloud backend and a sign-in, nothing on a server.
+
+1. Ask for it with the sign-in: pass `ai: true` in every sign-in button of such an app, as in `signIn({ with: 'google', ai: true })`. The person allows it once, on Æven's page. Someone who signed in by a mailed link, or before the app used AI, has not allowed it yet: `askAI` then throws the problem `'not-allowed'`, and a button “Allow AI” that calls `signIn({ ai: true })` puts it right.
+2. `askAI({ prompt, instructions, images })` answers text, and `askAIForData<T>({ … })` an object. `instructions` hold the task and the exact keys: for a meal, `'You estimate food from photos. Answer {"name": string, "calories": number, "protein": number, "carbs": number, "fat": number, "confident": boolean}, in kcal and grams for the whole portion shown. If the photo shows no food, answer {"calories": 0, "name": ""}.'` Check the values you use, and show them in fields the person can correct before saving: a photo hides oil and portion size.
+3. `images` takes up to 4 pictures. On the web pass the chosen `File` of an `<input type="file" accept="image/*">`, which also offers the camera on a phone. In a phone app pass `asset.uri` of `expo-image-picker`, opened with `launchCameraAsync` or `launchImageLibraryAsync` and `{ mediaTypes: ['images'], quality: 0.3 }`. The helper makes them small enough; do not shrink or store them first.
+4. Show that it is working while it answers, which takes a few seconds, and never ask twice for one press. It throws an `AIError` whose `problem` the app puts in its own words: `'signed-out'`, `'not-allowed'`, `'no-credit'` (their Æven plan has none left; they can add some in Æven), `'too-many-requests'`, `'invalid-request'` and `'no-answer'` (offer to try again). Always leave a way to do it by hand, such as typing the calories.
+5. Ask only when the person does something, never on a timer or for each row of a list: it is their credit, and an app may ask 100 times a day for each person.
+
 ## Files
 
 Photos, documents and other uploads go into the app's storage with `db.storage`, as in Supabase. Create a bucket with SQL, then policies on `storage.objects` that say who may upload, read and delete; `storage.foldername(name)` splits a path into folders. For example, a public bucket of salon photos that only the owner fills, and private files each person keeps in a folder named by their id:
@@ -73,6 +83,8 @@ In a page, `db.storage.from('photos').upload(path, file)` stores a file, `getPub
 A screen that several people watch, such as a booking calendar, should update by itself. Turn live updates on for each table it shows with `app_database` action `sql`: `select aeven.enable_live('bookings');`. In the screen, `onTableChange(['bookings'], () => reload())` calls back after every change to those tables, by anyone, and the returned function stops it when the screen closes. A change names only the table, so read the rows again with `db`, which applies the policies; with TanStack Query, invalidate the screen's query.
 
 ## Server functions
+
+When a feature needs an account somewhere else, such as Stripe for payments, Resend for mail of the app's own, or a maps service, guide the person there step by step: the exact website, the menu and button names to click, and which key to copy (the secret key, the test key while trying things out). Ask them to paste it in the chat, store it at once with `app_database` action `set_secret`, and tell them it is stored safely and will not be shown again. A secret never goes into the app's files, its `.env`, or a page.
 
 Code that must not run in the browser, because it uses a secret key, takes a payment, receives a webhook, or must be trusted, runs as a server function, like a Supabase Edge Function:
 
