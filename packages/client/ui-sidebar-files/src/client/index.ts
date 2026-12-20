@@ -31,8 +31,7 @@ import {
   knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage, recheckPublished, takePublishedSites,
 } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
-import type { DeviceServiceState } from '@aeven/device/types'
-import type { PhoneDeviceAccess } from './PhoneFrame.tsx'
+import { phoneDeviceAccess, type PhoneDeviceAccess } from './PhoneFrame.tsx'
 import { setShareLinks } from './ShareDialog.tsx'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
@@ -198,19 +197,7 @@ export function apply(ctx: ClientContext): void {
     scoped.inject(['remote.device'], (deviceScope) => {
       deviceScope.effect(() => {
         const { device } = deviceScope.remote
-        let known: DeviceServiceState | undefined
-        let reading: ReturnType<PhoneDeviceAccess['list']> | undefined
-        const read: PhoneDeviceAccess['list'] = async () => {
-          const answer = await device.list()
-          if (!answer.ok) return { message: answer.error.message }
-          known = answer.value
-          return { state: known }
-        }
-        devices = {
-          known: () => known,
-          list: async () => await (reading ??= read().finally(() => { reading = undefined })),
-          setUp: (sessionId) => { scoped.sidebarContent.requestOpen(sessionId, 'device') },
-        }
+        devices = phoneDeviceAccess(() => device.list(), (sessionId) => { scoped.sidebarContent.requestOpen(sessionId, 'device') })
         return () => { devices = undefined }
       }, 'ui-sidebar-files: simulators and emulators')
     })

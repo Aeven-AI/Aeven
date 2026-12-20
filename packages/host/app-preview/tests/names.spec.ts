@@ -199,6 +199,34 @@ describe('a moved conversation', () => {
     expect(reloaded.known(to, 'site')?.name).toBe('moved-live')
     expect(reloaded.find('alpha-draft')).toBeUndefined()
   })
+
+  it('keeps both sites where each conversation published the folder, the moved one with its old conversation', async () => {
+    const file = await registryPath()
+    const sites = [site('alpha-live', 'session-a', 'site', 'owner-a', true), site('moved-live', 'session-moved', 'site', 'owner-a', true)]
+    await writeFile(file, `${JSON.stringify({ format: 2, sites, released: [] })}\n`)
+    const names = new SiteNames(file)
+    await names.load()
+    expect(await names.moveSession(from, to)).toEqual([])
+    const reloaded = new SiteNames(file)
+    await reloaded.load()
+    for (const known of [names, reloaded]) {
+      expect(known.known(to, 'site')?.name).toBe('moved-live')
+      expect(known.known(from, 'site')?.name).toBe('alpha-live')
+      expect(known.find('alpha-live')?.published).toBeDefined()
+    }
+  })
+
+  it('keeps a site both conversations record once, under the name the new one has for it', async () => {
+    const renamed = { ...site('calm-sea', 'session-moved', 'site', 'owner-a', true), id: 'id-alpha-live' }
+    const names = await seeded([site('alpha-live', 'session-a', 'site', 'owner-a', true), renamed])
+    await names.moveSession(from, to)
+    expect(names.ofSession(from)).toEqual([])
+    expect(names.known(to, 'site')?.name).toBe('calm-sea')
+    expect(names.find('calm-sea')?.published).toBeDefined()
+    expect(names.find('alpha-live')).toBeUndefined()
+    expect(names.refusal('alpha-live')).toBe('taken')
+    expect(names.refusal('calm-sea')).toBe('taken')
+  })
 })
 
 describe('announced records', () => {

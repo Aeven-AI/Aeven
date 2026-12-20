@@ -5,7 +5,7 @@
  */
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import {
-  appEntries, appliedCalls, basename, declaredOutputs, filmFolder, isFileChange, isRecord, mutationCalls, noticeOutputs, pathValue,
+  appCode, appEntries, appliedCalls, basename, declaredOutputs, filmFolder, isFileChange, isRecord, mutationCalls, noticeOutputs, pathValue,
   previewPage, resultText, settledMutation, sharedImages, storedCopies, withoutFilmSources,
   type FilmFolder, type LineCounts, type MutationCall, type ProducedPath, type TurnDeliverables,
 } from '@aeven/session-turn-outline/client'
@@ -87,8 +87,9 @@ const WEB_PAGE = /\.html?$/i
  * one entry: created when the first mutation created it, with line counts
  * summed while every mutation recorded them. A Turn whose commands declared
  * output files other than web pages lists those outputs together with any web
- * page a file tool wrote, so source files such as a resume's `cv.json` stay out
- * while a built site's `index.html` is not hidden by downloaded assets or
+ * page a file tool wrote and the code of the apps it worked on ({@link appCode}),
+ * so source files such as a resume's `cv.json` stay out while a built site's
+ * `index.html` and code are not hidden by downloaded assets, an icon, or
  * reference pages. A Turn whose commands declared only an app's page, such as a
  * phone app's `index.html`, keeps every file it wrote: those are the app's code.
  * A motion film's own files are left out too: the film card shows the film.
@@ -111,8 +112,9 @@ export function producedFilesForClosing(
     ? changes
     : [...changes, { ...preview, declared: true as const }])
   const hasDeclared = settled.some(produced => produced.declared === true && !WEB_PAGE.test(produced.path))
+  const isAppCode = appCode(recorded, preview)
   const chosen = hasDeclared
-    ? settled.filter(produced => produced.declared === true || WEB_PAGE.test(produced.path))
+    ? settled.filter(produced => produced.declared === true || WEB_PAGE.test(produced.path) || isAppCode(produced.path))
     : settled
   const entries = appEntries(chosen)
   const files = new Map<string, ProducedFile>()

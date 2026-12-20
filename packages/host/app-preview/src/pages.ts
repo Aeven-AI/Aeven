@@ -104,9 +104,15 @@ export function entryDocument(signIn?: string): string {
     note.hidden = false;
   };
   const FRAGMENT = ${JSON.stringify(GRANT_FRAGMENT)};
-  // The address to load once the reader is in: the one the entry address names, else this one without its fragment.
+  // The address to load once the reader is in: the one of this site the entry address names, else this one without its fragment.
   const named = location.pathname === ${JSON.stringify(ENTER_PATH)} ? new URLSearchParams(location.search).get('to') || '/' : null;
-  const target = named === null ? location.href.replace(/#.*$/, '') : (named.startsWith('/') && !named.startsWith('//') ? named : '/');
+  const inside = (path) => {
+    try {
+      const url = new URL(path, location.origin);
+      return url.origin === location.origin ? url.href : '/';
+    } catch (error) { return '/'; }
+  };
+  const target = named === null ? location.href.replace(/#.*$/, '') : inside(named);
   const framed = parent !== window;
   const carried = location.hash.startsWith(FRAGMENT) ? location.hash.slice(FRAGMENT.length) : '';
   const fail = () => { show(); if (framed) parent.postMessage({ [KEY]: 'unsupported' }, '*'); };

@@ -729,6 +729,8 @@ function byteRange(header: string | undefined, size: number): ByteRange {
   if (header === undefined) return undefined
   const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim())
   if (match === null || (match[1] === '' && match[2] === '')) return undefined
+  // An empty file has no byte a range could start at; answered whole it is what any reader expects.
+  if (size === 0) return undefined
   if (match[1] === '') {
     const length = Number(match[2])
     if (length === 0) return 'unsatisfiable'
@@ -769,13 +771,19 @@ function namesPage(pathname: string): boolean {
 /**
  * Whether a failed file lookup means the file is not there for this reader: a conversation that is gone or belongs
  * to another account, a workspace that is not on this machine, a path the read rule refuses, or a missing file.
- * Recognized by code and name, since an error's class may come from another package instance.
+ * Recognized by code and name, since an error's class may come from another package instance. A lookup the reader
+ * ended and a file past a size limit say nothing about whether the file is there, so neither counts.
  */
 function isAbsent(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false
   const code = 'code' in error ? String(error.code) : ''
-  return code.startsWith('FS_') || code === 'session/not-found' || code === 'workspace-file/outside-workspace'
+  return (code.startsWith('FS_') && code !== 'FS_ABORTED' && code !== 'FS_TOO_LARGE') || code === 'session/not-found' || code === 'workspace-file/outside-workspace'
     || ('name' in error && error.name === 'WorkingDirectoryUnavailableError')
+}
+
+/** Whether a read stopped because the file is past the size the Host reads. */
+function isTooLarge(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === 'FS_TOO_LARGE'
 }
 
 /** Why the workspace file service refused to change a conversation's files; undefined for any other failure. */
@@ -1705,8 +1713,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return await held(await names.of(sessionId, folder, owner))
   }
   /** Record a site's published copy, or that it has none, under the name the site has by now. */
-  const recordPublished = async (record: SiteRecord, published: PublishedSite | undefined): Promise<SiteRecord | undefined> =>
-    await names.publish((names.withId(record.id) ?? record).name, published)
+  const recordPublished = async (record: SiteRecord, published: PublishedSite | undefined): Promise<SiteRecord | undefined> => {
+    // What an earlier publish on another device ended with says nothing about the copy there is now.
+    if (forwardings.get(record.id)?.outcome !== undefined) forwardings.delete(record.id)
+    return await names.publish((names.withId(record.id) ?? record).name, published)
+  }
 
   /** Headers of every response of a site. */
   const siteHeaders: Record<string, string> = {
@@ -1814,7 +1825,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     req: IncomingMessage, res: ServerResponse, headers: Record<string, string>, target: FsTarget, signal: AbortSignal,
   ): Promise<void> => {
     const chunks = await ctx.fs.streamText(target, signal)
-    res.writeHead(200, headers)
+    res.writeHead(200, { ...siteHeaders, ...headers })
     if (req.method === 'HEAD') {
       res.end()
       return
@@ -1874,12 +1885,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         located = await find(path)
       }
       // A folder this Host does not hold is served from the copy a device that holds it kept.
-      const kept = located === undefined ? await keptFile(sessionId, record.folder, record.owner, requested) : undefined
+      const keptAt = (at: string): ReturnType<typeof keptFile> => keptFile(sessionId, record.folder, record.owner, at)
+      let served = requested
+      let kept = located === undefined ? await keptAt(requested) : undefined
+      if (located === undefined && path !== requested && (kept === undefined || kept === 'directory')) {
+        const index = await keptAt(path)
+        if (index !== undefined) {
+          kept = index
+          served = path
+        }
+      }
       const phone = output !== undefined && mime.lookup(path) === 'text/html'
         && (await projectOf(record, controller.signal))?.kind === 'expo'
       const pageTag = phone ? `:page:${PHONE_PAGE_VERSION}` : ':page'
       if (kept !== undefined && kept !== 'directory') {
-        const type = mime.lookup(requested) || 'application/octet-stream'
+        const type = mime.lookup(served) || 'application/octet-stream'
         const isPage = type === 'text/html'
         const etag = JSON.stringify(`${kept.tag}${isPage ? pageTag : ''}`)
         const headers: Record<string, string> = {
@@ -2085,11 +2105,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * under a new id, so its previews open and its published apps show as published there. A site the new conversation
    * already made for one of those folders, such as by opening its preview before this device heard of the move, is
    * removed as a deleted conversation's site is; a published site there stands, and the moved unpublished one goes.
+   * Where both are published each stays public with its database: the new conversation's is the folder's, and the moved
+   * one keeps its old conversation, as a published site of a deleted one does. The same site recorded for both
+   * conversations, as another device that moved it first leaves it, stays as the new conversation has it.
    */
   const moveSites = async ({ id: from, project }: SessionHeader, to: SessionId, origin: 'local' | 'synced'): Promise<void> => {
     const target = (await headerOf(to))?.project
+    const staying = new Set<string>()
     for (const record of names.ofSession(from)) {
       const displaced = names.known(to, record.folder)
+      if (displaced?.id === record.id) {
+        for (const scope of erasedScopes(record, project, origin)) await pageCopies?.forget(scope, PageCopies.keyOf(from, record.folder))
+        continue
+      }
+      if (displaced?.published !== undefined && record.published !== undefined) {
+        staying.add(record.id)
+        continue
+      }
       if (displaced?.published !== undefined && record.published === undefined) {
         await removeSite(record, project, origin)
         continue
@@ -2103,7 +2135,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         else await sendCopies(scope, await pageCopies.move(scope, key, PageCopies.keyOf(to, record.folder)))
       }
     }
-    for (const record of names.ofSession(from)) await forgetShared(record, erasedScopes(record, project, origin))
+    for (const record of names.ofSession(from)) {
+      if (!staying.has(record.id)) await forgetShared(record, erasedScopes(record, project, origin))
+    }
     await names.moveSession(from, to)
   }
   // A published site stays public until its owner unpublishes it.
@@ -2118,7 +2152,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const records = names.ofSession(header.id)
     if (records.length === 0) return
     erasedFolders.set(header.id, ownFolders(header.id, records))
-    void (async () => {
+    detach((async () => {
       for (const record of records) {
         if (record.published !== undefined) continue
         await removeSite(record, header.project, origin).catch((error: unknown) => {
@@ -2126,7 +2160,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         })
       }
       erasedFolders.delete(header.id)
-    })()
+    })())
   })
 
   ctx.on('webserver/index-inject', (table, _origin, request) => {
@@ -2148,6 +2182,31 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const filterOwner = users?.enforcing === true ? reader : undefined
     table.push({ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: names.publishedFolders(filterOwner, include) })
   })
+
+  /**
+   * Read about a site as its reader while the reader's request is open.
+   * @param read - the read, with a signal that ends with the request.
+   * @returns what was read, or undefined once the reader closed the request: what a read that was cut short answers
+   * says nothing about the site, so nothing of it is kept and nobody is left to answer.
+   */
+  const whileOpen = async <T>(
+    res: ServerResponse, user: User | undefined, read: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T | undefined> => {
+    const users = ctx.get('identityUsers')
+    const closed = new AbortController()
+    const end = (): void => { closed.abort() }
+    res.once('close', end)
+    if (res.destroyed) end()
+    try {
+      const found = await (users === undefined ? read(closed.signal) : users.runAs(user, () => read(closed.signal)))
+      return closed.signal.aborted ? undefined : found
+    } catch (error: unknown) {
+      if (closed.signal.aborted) return undefined
+      throw error
+    } finally {
+      res.off('close', end)
+    }
+  }
 
   ctx.effect(() => ctx.webServer.registerHost({
     claims: hostname => siteOf(address, hostname) !== undefined,
@@ -2220,18 +2279,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (devServers !== undefined) {
         // The project is read again whenever a page loads, so a folder that became one, or stopped being one, shows so.
         if (!projects.has(record.id) || isNavigation(req)) {
-          const users = ctx.get('identityUsers')
-          const closed = new AbortController()
-          res.once('close', () => { closed.abort() })
-          const read = async (): Promise<DevProject | undefined> => {
-            const project = await projectOf(record, closed.signal)
-            uninstalled.delete(record.id)
-            if (project === undefined) return undefined
-            const output = await lastBuildOf(record, closed.signal)
-            if (output !== undefined) uninstalled.set(record.id, output)
-            return project
-          }
-          projects.set(record.id, await (users === undefined ? read() : users.runAs(pass.user, read)))
+          const found = await whileOpen(res, pass.user, async (signal) => {
+            const project = await projectOf(record, signal)
+            return { project, output: project === undefined ? undefined : await lastBuildOf(record, signal) }
+          })
+          if (found === undefined) return
+          if (found.output === undefined) uninstalled.delete(record.id)
+          else uninstalled.set(record.id, found.output)
+          projects.set(record.id, found.project)
         }
         const project = projects.get(record.id)
         const runs = project !== undefined && !uninstalled.has(record.id)
@@ -2250,13 +2305,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (config.serveBuilds) {
         // The build output is found again whenever a page loads, so a first build, or one into another output, shows.
         if (!outputs.has(record.id) || isNavigation(req)) {
-          const users = ctx.get('identityUsers')
-          const closed = new AbortController()
-          res.once('close', () => { closed.abort() })
-          const read = async (): Promise<string | undefined> => await projectOf(record, closed.signal) === undefined
-            ? undefined
-            : await outputOf(record, closed.signal) ?? BUILD_OUTPUTS[0]
-          outputs.set(record.id, await (users === undefined ? read() : users.runAs(pass.user, read)))
+          const found = await whileOpen(res, pass.user, async signal => ({
+            output: await projectOf(record, signal) === undefined ? undefined : await outputOf(record, signal) ?? BUILD_OUTPUTS[0],
+          }))
+          if (found === undefined) return
+          outputs.set(record.id, found.output)
         }
         await serveFile(req, res, url, record, pass.user, outputs.get(record.id))
         return
@@ -2480,6 +2533,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // A folder another device holds is built there: this Host has no project to build.
     if (project === undefined || phoneBuilds === undefined) return { refused: 'unavailable' }
     if (!start) return told(phoneBuilds.state(project, target), false)
+    if (project.kind !== 'expo') return { refused: 'not-phone-app' }
     if (ctx.get('devices')?.androidBuildTools() === undefined) return { refused: 'no-android-tools' }
     let state: ReturnType<PhoneBuilds['start']>
     if (target === 'android') state = phoneBuilds.start(project, basename(project.root), { target })
@@ -2732,7 +2786,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * A site folder's files as a version keeps them: its source, and on a Host serving builds the build it shows, each
    * with its freshness token and whether it is in a build output.
    * @returns the files, or undefined for a folder that is not there.
-   * @throws PublishLimitError past `maxPublishFiles` or `maxPublishBytes`, which bound a version as they bound a publish.
+   * @throws PublishLimitError past `maxPublishFiles`, `maxPublishBytes` or a file's `maxFileBytes`, which bound a version
+   * as they bound a publish.
    */
   const versionFilesOf = async (
     record: SiteRecord, signal: AbortSignal,
@@ -2743,6 +2798,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     for (const file of files) {
       const info = await ctx.fs.stat(file.target, signal)
       if (info?.type !== 'file') continue
+      if (info.size !== undefined && info.size > config.maxFileBytes) throw new PublishLimitError('too many bytes')
       found.push({
         place: file.place, build: file.build, token: String(info.version),
         read: () => ctx.fs.readBytes(file.target, signal, config.maxFileBytes),
@@ -2768,7 +2824,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         try {
           await (users === undefined ? keep() : users.runAs(owner === undefined ? undefined : { id: owner }, keep))
         } catch (error: unknown) {
-          if (error instanceof PublishLimitError || isAbsent(error) || signal.aborted) continue
+          if (error instanceof PublishLimitError || isAbsent(error) || isTooLarge(error) || signal.aborted) continue
           ctx.logger.warn(`app-preview: keeping a version of ${record.folder} failed: ${String(error)}`)
         }
       }
@@ -2949,36 +3005,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }), 'app-preview: /api/app-preview/versions/restore')
 
   /**
-   * Copy a workspace folder into a published copy's folder, leaving out entries whose names start with a dot and
-   * `node_modules`, and anything the folder does not itself contain.
+   * Copy a workspace folder into a published copy's folder: the files {@link listFolder} lists.
    * @param phone - whether the folder is a phone app's build, whose pages draw the phone on a computer.
    * @throws PublishLimitError when the folder passes the byte or file cap.
-   * @throws PublishCredentialError when a file holds a credential.
+   * @throws PublishCredentialError before anything is written, when a file holds a credential.
    */
   const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal, phone: boolean): Promise<void> => {
-    const files: Array<{ readonly target: FsTarget; readonly to: string }> = []
-    let bytes = 0
-    const walk = async (folder: FsTarget, into: string): Promise<void> => {
-      for (const entry of await ctx.fs.listDir(folder, signal)) {
-        if (!belongs(entry.name)) continue
-        if (!ctx.fs.contains(base, entry.target)) continue
-        if (entry.type === 'directory') {
-          await mkdir(join(into, entry.name))
-          await walk(entry.target, join(into, entry.name))
-        } else if (entry.type === 'file') {
-          if (files.length >= config.maxPublishFiles) throw new PublishLimitError('too many files')
-          files.push({ target: entry.target, to: join(into, entry.name) })
-        }
-      }
-    }
-    await walk(base, to)
+    const files = await listFolder(base, signal)
+    await refuseCredentials(files, signal)
     await mapBounded(files, COPY_CONCURRENCY, async (file) => {
-      const content = await ctx.fs.readBytes(file.target, signal, config.maxFileBytes)
-      bytes += content.byteLength
-      if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
-      const credential = holdsText(file.to) ? credentialIn(Buffer.from(content).toString('utf8')) : undefined
-      if (credential !== undefined) throw new PublishCredentialError(basename(file.to), credential)
-      await writeFile(file.to, phone && file.to.endsWith('.html') ? withPhonePage(Buffer.from(content).toString('utf8'), 'online') : content)
+      const content = await file.read(signal)
+      const path = join(to, ...file.path.split('/'))
+      await mkdir(dirname(path), { recursive: true })
+      await writeFile(path, phone && path.endsWith('.html') ? withPhonePage(Buffer.from(content).toString('utf8'), 'online') : content)
     })
   }
 
@@ -3872,6 +3911,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (error instanceof PublishLimitError) {
         return { status: 413, error: error.message === 'too many files' ? 'too-many-files' : 'publish-too-large' }
       }
+      if (isTooLarge(error)) return { status: 413, error: 'file-too-large' }
       if (isAbsent(error)) return { status: 404, error: 'not found' }
       throw error
     }
@@ -4014,7 +4054,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (done === 'signed-out') return { refused: 'signed-out' }
       return { refused: done === 'publish-too-large' || done === 'too-many-files' || done === 'file-too-large' || done === 'too-large' ? 'too-large' : 'unavailable' }
     } catch (error: unknown) {
-      if (error instanceof PublishLimitError) return { refused: 'too-large' }
+      if (error instanceof PublishLimitError || isTooLarge(error)) return { refused: 'too-large' }
       if (error instanceof PublishCredentialError) return { refused: 'holds-credential' }
       if (isAbsent(error)) return { refused: 'not-found' }
       throw error
@@ -4087,6 +4127,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           : listing === undefined ? await siteDigest(record, base.target, request.signal) : undefined
         return answer(status, { staged, changed: digest === undefined ? null : digest !== recorded })
       } catch (error: unknown) {
+        if (isTooLarge(error)) return answer(413, { error: 'file-too-large' })
         if (isAbsent(error)) return answer(404, { error: 'not found' })
         throw error
       }
@@ -4281,10 +4322,29 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       for (const [token, pass] of credentials) {
         if (pass.site === shared.record.name && pass.visitor === true) credentials.delete(token)
       }
+      // So does a grant nobody has exchanged yet, which would give a credential.
+      for (const [token, pass] of grants) {
+        if (pass.site === shared.record.name && pass.visitor === true) grants.delete(token)
+      }
       if (invites.length === 0) await names.share(shared.record.name, undefined)
       return answer(200, invitesOf(shared, invites))
     },
   }), 'app-preview: /api/app-preview/uninvite')
+
+  /**
+   * Whether the account the directory names as a site's holder is the one this Host's record of the site speaks for:
+   * its owner, or a member of the shared project its conversation is in, any of whom may hold a project's site.
+   */
+  const holdsSite = async (record: SiteRecord, siteOwner: string): Promise<boolean> => {
+    if (record.owner === siteOwner) return true
+    const project = record.owner?.startsWith('project-') === true
+      ? record.owner.slice('project-'.length)
+      : (await headerOf(record.sessionId))?.project
+    if (project === undefined) return false
+    if (ctx.get('sync')?.projectMembers(project).has(siteOwner) === true) return true
+    const users = ctx.get('identityUsers')
+    return users?.enforcing === true && users.mayReach({ owner: record.owner, project }, { id: siteOwner })
+  }
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: ENTER_ROUTE,
@@ -4302,9 +4362,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const admitted = await directory.admits(reader.id, site)
       if (admitted === undefined) return answer(404, { error: 'not found' })
       // A site this Host has not read yet comes with its owner's kept copies, which another device of the owner wrote.
-      if (names.find(site) === undefined) await syncSites(admitted.siteOwner)
-      const record = names.find(site)
-      if (record?.owner === undefined) return answer(404, { error: 'not found' })
+      let record = names.find(site)
+      if (record === undefined || !await holdsSite(record, admitted.siteOwner)) {
+        await syncSites(admitted.siteOwner)
+        record = names.find(site)
+      }
+      // A record this Host kept of a site whose name another account holds by now opens nothing of the account before.
+      if (record?.owner === undefined || !await holdsSite(record, admitted.siteOwner)) return answer(404, { error: 'not found' })
       const origin = originOf(record.name)
       // The files are read as the owner, who alone may read the workspace; the site opens its folder and nothing above it.
       const pass: Pass = reader.id === record.owner
@@ -4321,9 +4385,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * Take a site's published copy down. A publish forwarded to another device is withdrawn first; one that device has
    * started would publish after this, so it refuses the unpublish.
    * @param record - the site.
+   * @param account - the caller, asked as when its owner has no live session here, such as a member of the site's
+   *   shared project.
    * @returns the refusal to answer with, or undefined once the site has no published copy.
    */
-  const takeDown = async (record: SiteRecord): Promise<Response | undefined> => {
+  const takeDown = async (record: SiteRecord, account: string | undefined): Promise<Response | undefined> => {
     const forwarding = forwardings.get(record.id)
     if (forwarding !== undefined && forwarding.outcome === undefined) {
       if (forwarding.started) return answer(409, { error: 'publishing' })
@@ -4332,7 +4398,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     if (record.published === undefined) return undefined
     if (directory !== undefined && record.owner !== undefined) {
-      const refused = await directory.unpublish(record.owner, record.id)
+      let refused = await directory.unpublish(record.owner, record.id)
+      if (refused === 'signed-out' && account !== undefined && account !== record.owner) refused = await directory.unpublish(account, record.id)
       if (refused !== undefined) return answer(refusalStatus(refused), { error: refused })
       await recordPublished(record, undefined)
       return undefined
@@ -4363,7 +4430,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // The site as another device published or renamed it since is the one taken down.
       await syncSessionSites(asked.sessionId, caller)
       const record = names.known(asked.sessionId, placeOf(asked.path).folder)
-      return (record === undefined ? undefined : await takeDown(record)) ?? answer(200, { published: false })
+      return (record === undefined ? undefined : await takeDown(record, caller)) ?? answer(200, { published: false })
     },
   }), 'app-preview: /api/app-preview/unpublish')
 
@@ -4391,7 +4458,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // Allow the site's owner or a member who can reach the shared-project session to take down its sites.
       const owned = names.ofSession(sessionId).filter(record => record.owner === caller || canReach)
       for (const record of owned) {
-        const refused = await takeDown(record)
+        const refused = await takeDown(record, caller)
         if (refused !== undefined) return refused
       }
       return answer(200, { published: false })

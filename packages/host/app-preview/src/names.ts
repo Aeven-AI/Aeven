@@ -399,6 +399,8 @@ export class SiteNames {
    * Give a moved conversation's sites to the conversation that holds its log under a new id, keeping each site's
    * name, address, published copy and invited people, and write the file. A site the new conversation already has for
    * the same folder gives up its name, unless it is published and the moved one is not: then the moved one does.
+   * Two published ones both stay, the moved one with the conversation it was in, and a site both conversations record
+   * stays as the new one has it.
    * @param from - the conversation that was moved.
    * @param to - the conversation its log was written into.
    * @returns the moved records.
@@ -409,6 +411,20 @@ export class SiteNames {
     for (const record of this.ofSession(from)) {
       this.byFolder.delete(keyOf(from, record.folder))
       const displaced = this.byFolder.get(keyOf(to, record.folder))
+      if (displaced?.id === record.id) {
+        // One site recorded twice, its name as the conversation that has it now says.
+        if (record.name !== displaced.name) {
+          this.byName.delete(record.name)
+          this.released.add(record.name)
+        }
+        this.byName.set(displaced.name, displaced)
+        dropped = true
+        continue
+      }
+      if (displaced?.published !== undefined && record.published !== undefined) {
+        this.byFolder.set(keyOf(from, record.folder), record)
+        continue
+      }
       if (displaced?.published !== undefined && record.published === undefined) {
         this.byName.delete(record.name)
         this.released.add(record.name)

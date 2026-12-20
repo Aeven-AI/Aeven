@@ -51,7 +51,7 @@ kind: "package-reference"
 | `detectOutputExtensions` | PDF、办公、iWork、图片、HTML、音频、视频 | 未声明 `output_files` 的前台命令会检查的文档扩展名（不含点）；为空则关闭该检查 |
 | `detectDocumentExtensions` | PDF、Office、iWork、ePub | 不带点的扩展名；即使命令文本未提到，该检查也会在命令工作的文件夹中关注这些类型；为空时关闭这一部分 |
 | `detectOutputMaxEntries` | `5000` | 该检查在命令前后最多访问的条目数 |
-| `detectAppBuildOutputs` | `dist`、`build` | 相对于应用文件夹的文件夹，构建会把 `index.html` 写入其中；命令在含有 `index.html` 的文件夹中，或在没有该文件但 `ctx.appProjects` 可运行的项目（如 TanStack Start 或 Expo 应用）中工作，并使其中某个构建页面新建或变化时，会把该文件夹自身的 `index.html` 记录为已修改，不保存副本；这类命令在该文件夹中（隐藏文件夹、`node_modules` 与这些构建文件夹除外）新建或修改的文件会以 `source: true` 记录为应用的源文件，同样不保存副本，因此应用卡片会把它们列入已更改的文件；为空则关闭此检查 |
+| `detectAppBuildOutputs` | `dist`、`build` | 相对于应用文件夹的文件夹，构建会把 `index.html` 写入其中；命令在含有 `index.html` 的文件夹中，或在没有该文件但 `ctx.appProjects` 可运行的项目（如 TanStack Start 或 Expo 应用）中工作，并使其中某个构建页面新建或变化时，会把该文件夹自身的 `index.html` 记录为已修改，不保存副本；这类命令在该文件夹中，或在会话工作区之下由命令文本提到的应用文件夹中（隐藏文件夹、`node_modules` 与这些构建文件夹除外）新建或修改的文件会以 `source: true` 记录为应用的源文件，同样不保存副本，因此应用卡片会把它们列入已更改的文件；为空则关闭此检查 |
 | `copyOutputFiles` | `false` | 将生成的每个 `output_files` 文件（含图片）（无论是否在工作区内）复制一份存为附件，只记录在其 `producedFiles` 条目上，供账户的其他设备打开；调用处不展示，模型看到的结果不变。需要 `ctx.attachments`，使用单次调用和单个对话的上限，不能与 `shareOutputFiles` 同时启用 |
 | `escalationSkillScripts` | `[]` | 无需询问即可按请求提升沙箱权限运行的技能脚本：`{ skill, script, finalArgs }`。只有完全符合 `[cd <dir> && ] node <script> <arg> <arg> <final>` 的命令才符合条件：各个记号为普通或双引号字符串（不含 `$`、反引号或反斜杠），脚本解析为来源为 `custom` 或 `bundled` 的技能资源目录中的该文件，且最后一个参数在允许范围内；其他任何权限提升仍会询问。桌面组合列出了简历和演示文稿导出器的 Pages 与 Keynote 转换 |
 | `shareMaxFiles` | `10` | 单次调用最多共享的生成文件数 |
@@ -66,7 +66,7 @@ kind: "package-reference"
 
 工具执行 `bash -c <command>` 并返回合并后的输出。命令每次调用都运行在全新 shell 中，因此状态从不保留——请传 `workdir` 而不是 `cd`。非零退出以 `[exit code: N]` 报告给 agent 解读，而不是作为工具错误抛出。主动语态的 `description`（5–10 个词）在 UI 中标注该调用；`timeoutMs` 覆盖执行器的默认值与上限。超出执行器流上限的输出会被截断为尾部，完整输出保存到 spill 文件并报告其路径。
 
-生成交付文件的命令声明 `output_files`，路径相对于 `workdir` 解析。文件系统提供者在前台命令执行前后检查每个路径；新建或修改的普通文件连同创建状态进入持久的 `producedFiles` 结果元数据；命令执行前为空的文件（例如之前失败的写入留下的文件）算作新建。已创建／已编辑文件块消费这些元数据，不按扩展名过滤，覆盖 PDF、Microsoft Office、OpenDocument 和 iWork 文件。缺失或未变化的路径不列出。声明输出会禁用自动转为后台任务，也不能与 `run_in_background` 同用；命令保留正常超时。使用该参数的组合必须挂载文件系统提供者。启用 `shareOutputFiles` 时，会话工作区之外的声明路径在任何查找之前即被拒绝，工作区内生成的每个文件都存为附件，其 `producedFiles` 条目记录附件 id：图片在调用处内联显示，其他文件在调用处供下载，结果文本告知模型用户已能看到它们，并列出未共享的文件及原因。启用 `copyOutputFiles` 时，每个生成的文件（含图片）无论是否在工作区内都存为文件附件，其 `producedFiles` 条目记录附件 id，并以 `copy` 记录完整引用；会话同步把该附件带到账户的其他设备，由于日志引用了它，这些设备的附件路由会提供它。超出上限的文件不保留副本。桌面组合通过 `avn-web-app` 启用该选项，Aeven Web 的生成文件列表从这份副本下载文档。
+生成交付文件的命令声明 `output_files`，路径相对于 `workdir` 解析。文件系统提供者在前台命令执行前后检查每个路径；新建或修改的普通文件连同创建状态进入持久的 `producedFiles` 结果元数据；命令执行前为空的文件（例如之前失败的写入留下的文件）算作新建。命令对应用自身代码的更改按 `detectAppBuildOutputs` 所述的方式找出，以 `source: true` 记录在声明的文件旁。已创建／已编辑文件块消费这些元数据，不按扩展名过滤，覆盖 PDF、Microsoft Office、OpenDocument 和 iWork 文件。缺失或未变化的路径不列出。声明输出会禁用自动转为后台任务，也不能与 `run_in_background` 同用；命令保留正常超时。使用该参数的组合必须挂载文件系统提供者。启用 `shareOutputFiles` 时，会话工作区之外的声明路径在任何查找之前即被拒绝，工作区内生成的每个文件都存为附件，其 `producedFiles` 条目记录附件 id：图片在调用处内联显示，其他文件在调用处供下载，结果文本告知模型用户已能看到它们，并列出未共享的文件及原因。启用 `copyOutputFiles` 时，每个生成的文件（含图片）无论是否在工作区内都存为文件附件，其 `producedFiles` 条目记录附件 id，并以 `copy` 记录完整引用；会话同步把该附件带到账户的其他设备，由于日志引用了它，这些设备的附件路由会提供它。超出上限的文件不保留副本。桌面组合通过 `avn-web-app` 启用该选项，Aeven Web 的生成文件列表从这份副本下载文档。
 
 对于 HTML 输出，将 `app_entry` 设为最终预览路径，并在 `reference_files` 中列出参考页或源页面。每条路径必须与 `output_files` 中的条目完全一致，且两者不能重叠。只有经验证的新建或修改文件才会在结果中携带 `appEntry`。
 

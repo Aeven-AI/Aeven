@@ -9,8 +9,8 @@
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { createSocket } from 'node:dgram'
-import { createReadStream } from 'node:fs'
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { constants, createReadStream } from 'node:fs'
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os'
 import { basename, join } from 'node:path'
@@ -56,8 +56,8 @@ export type PhoneBuildState =
   | { readonly state: 'ready'; readonly url: string; readonly qr: string; readonly until: number }
   /** The file for Google Play is at `file`. */
   | { readonly state: 'made'; readonly file: string }
-  /** Apple holds the build with this number. */
-  | { readonly state: 'sent'; readonly version: string }
+  /** Apple holds the build with this number, whose making began `at`, in milliseconds since the epoch. */
+  | { readonly state: 'sent'; readonly version: string; readonly at: number }
   /** `detail` is what the build said went wrong, empty when it said nothing. */
   | { readonly state: 'failed'; readonly detail: string }
 
@@ -248,7 +248,7 @@ export class PhoneBuilds {
   private readonly states = new Map<string, PhoneBuildState>()
   /** The last build of each project folder; the next one waits for it, since they share the folder they run in. */
   private readonly turns = new Map<string, Promise<void>>()
-  private readonly downloads = new Map<string, { readonly server: Server; readonly timer: NodeJS.Timeout }>()
+  private readonly downloads = new Map<string, { readonly server: Server; readonly timer: NodeJS.Timeout; readonly file: string }>()
   private readonly closing = new AbortController()
 
   /** @param options - where builds are kept, what runs them and how long they and their files last. */
@@ -279,7 +279,7 @@ export class PhoneBuilds {
     const key = keyOf(root, job.target)
     const building: PhoneBuildState = { state: 'building' }
     if (this.states.get(key)?.state === 'building') return building
-    if (job.target === 'android') this.endDownload(root)
+    if (job.target === 'android') void this.endDownload(root)
     this.states.set(key, building)
     const make = async (): Promise<PhoneBuildState> => {
       const signal = AbortSignal.any([this.closing.signal, AbortSignal.timeout(this.options.timeoutMs)])
@@ -287,7 +287,7 @@ export class PhoneBuilds {
       if (copy === undefined) return { state: 'failed', detail: '' }
       if (job.target === 'ios') return await this.sendToApple(project, copy, job, signal)
       const made = await this.android(project, copy, tools as AndroidBuildTools, job, signal)
-      return made.state === 'made' && job.target === 'android' ? await this.offer(root, made.file, name) : made
+      return made.state === 'made' && job.target === 'android' ? await this.offer(root, copy, made.file, name) : made
     }
     const turn = (this.turns.get(root) ?? Promise.resolve()).then(make)
       .catch((error: unknown): PhoneBuildState => ({ state: 'failed', detail: error instanceof Error ? error.message : String(error) }))
@@ -321,7 +321,7 @@ export class PhoneBuilds {
   async stopAll(): Promise<void> {
     this.closing.abort()
     await Promise.all(this.turns.values())
-    for (const root of [...this.downloads.keys()]) this.endDownload(root)
+    await Promise.all([...this.downloads.keys()].map(root => this.endDownload(root)))
   }
 
   /** The folder that holds every build, which only its owner opens. */
@@ -422,7 +422,8 @@ export class PhoneBuilds {
     const workspace = (await readdir(folder)).find(name => name.endsWith('.xcworkspace'))
     if (workspace === undefined) return { state: 'failed', detail: '' }
     const scheme = workspace.slice(0, -'.xcworkspace'.length)
-    const version = buildNumberAt(Date.now())
+    const at = Date.now()
+    const version = buildNumberAt(at)
     const info = join(folder, scheme, 'Info.plist')
     await rewrite(info, /(<key>CFBundleVersion<\/key>\s*<string>)[^<]*/, version)
     if (!(await readFile(info, 'utf8')).includes('ITSAppUsesNonExemptEncryption')) {
@@ -458,7 +459,7 @@ export class PhoneBuilds {
         '-allowProvisioningUpdates', '-authenticationKeyPath', keyFile, '-authenticationKeyID', job.key.keyId,
         '-authenticationKeyIssuerID', job.key.issuerId,
       ])
-      return refused === undefined ? { state: 'sent', version } : { state: 'failed', detail: refused }
+      return refused === undefined ? { state: 'sent', version, at } : { state: 'failed', detail: refused }
     } finally {
       await rm(secrets, { recursive: true, force: true })
       await rm(archive, { recursive: true, force: true })
@@ -482,11 +483,22 @@ export class PhoneBuilds {
     }
   }
 
-  /** Serve a finished file on the computer's network until its time ends. */
-  private async offer(root: string, file: string, name: string): Promise<PhoneBuildState> {
-    const { size } = await stat(file)
+  /**
+   * Serve a finished file on the computer's network until its time ends, from a copy of its own: a build for a store
+   * writes the native project anew while a phone still downloads.
+   */
+  private async offer(root: string, copy: DevProject, made: string, name: string): Promise<PhoneBuildState> {
     const address = await (this.options.address ?? networkAddress)()
     if (address === undefined) throw new Error('This computer is not on a network.')
+    const prefix = `${basename(copy.root)}.offer-`
+    const home = await this.home()
+    for (const entry of await readdir(home)) {
+      // A file another program still reads stays until the next build.
+      if (entry.startsWith(prefix)) await rm(join(home, entry), { force: true }).catch(() => undefined)
+    }
+    const file = join(home, `${prefix}${randomBytes(8).toString('hex')}.apk`)
+    await copyFile(made, file, constants.COPYFILE_FICLONE)
+    const { size } = await stat(file)
     const path = `/${randomBytes(16).toString('hex')}/${encodeURIComponent(name)}.apk`
     const server = createServer((request, response) => {
       if (request.url !== path || (request.method !== 'GET' && request.method !== 'HEAD')) {
@@ -515,21 +527,23 @@ export class PhoneBuilds {
     const bound = server.address()
     const url = `http://${address}:${String(typeof bound === 'object' && bound !== null ? bound.port : 0)}${path}`
     const timer = setTimeout(() => {
-      this.endDownload(root)
+      void this.endDownload(root)
       this.states.delete(keyOf(root, 'android'))
     }, this.options.downloadMs)
     timer.unref()
-    this.downloads.set(root, { server, timer })
+    this.downloads.set(root, { server, timer, file })
     return { state: 'ready', url, qr: renderSVG(url, { border: 2 }), until: Date.now() + this.options.downloadMs }
   }
 
   /** Stop serving an app's file; a download already running is let finish. */
-  private endDownload(root: string): void {
+  private async endDownload(root: string): Promise<void> {
     const download = this.downloads.get(root)
     if (download === undefined) return
     this.downloads.delete(root)
     clearTimeout(download.timer)
     download.server.close()
     download.server.closeIdleConnections()
+    // A system that keeps a file a download reads leaves it for the next build to remove.
+    await rm(download.file, { force: true }).catch(() => undefined)
   }
 }

@@ -74,6 +74,12 @@ describe('a call that waits for a published site to change', () => {
     expect(pollsPublishedSite({ command: 'until curl -fsS http://127.0.0.1:5173/; do sleep 1; done' }, HOSTS)).toBeUndefined()
     expect(pollsPublishedSite({ command: 'while true; do curl https://ZENWAX.aeven.app; sleep 5; done' }, HOSTS)).toBe('zenwax.aeven.app')
   })
+
+  it('knows a wait however its words are written', () => {
+    expect(pollsPublishedSite({ code: "setTimeout(() => fetch('https://zenwax.aeven.app/'), 5000)" }, HOSTS)).toBe('zenwax.aeven.app')
+    expect(pollsPublishedSite({ code: "setInterval(() => fetch('https://zenwax.aeven.app/'), 5000)" }, HOSTS)).toBe('zenwax.aeven.app')
+    expect(pollsPublishedSite({ command: 'Start-Sleep 5; iwr https://zenwax.aeven.app/' }, HOSTS)).toBe('zenwax.aeven.app')
+  })
 })
 
 describe('a publish_app call', () => {

@@ -11,6 +11,7 @@ import {
   Button, IconLucideMoon, IconLucideRatio, IconLucideSmartphone, IconLucideSun,
   Menu, Modal, Spinner, Tooltip, type MenuEntry,
 } from '@aeven/client-ui-primitives'
+import type { RemoteResult } from '@aeven/api-remotes/client'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type { DeviceServiceState, DeviceSummary } from '@aeven/device/types'
 import { openOnDevice, SITE_CHANNEL, SITE_SANDBOX, type KnownSitePage } from './app-preview.ts'
@@ -56,6 +57,35 @@ function offered(state: DeviceServiceState): boolean {
 /** The machine's devices in the menu's order, simulators first. */
 function ordered(state: DeviceServiceState): DeviceSummary[] {
   return [...state.devices].sort((left, right) => right.platform.localeCompare(left.platform))
+}
+
+/**
+ * The machine's devices as the phone controls read them: the last state is remembered, and callers at the same moment
+ * share one read.
+ * @param read - asks the Host for the devices.
+ * @param setUp - shows the device pane beside a conversation.
+ * @returns the access; its `list` answers an empty message where the connection closed under the read.
+ */
+export function phoneDeviceAccess(read: () => Promise<RemoteResult<DeviceServiceState>>, setUp: PhoneDeviceAccess['setUp']): PhoneDeviceAccess {
+  let known: DeviceServiceState | undefined
+  let reading: ReturnType<PhoneDeviceAccess['list']> | undefined
+  const ask: PhoneDeviceAccess['list'] = async () => {
+    let answer: RemoteResult<DeviceServiceState>
+    try {
+      answer = await read()
+    } catch {
+      // The connection closed under the call, which states no reason.
+      return { message: '' }
+    }
+    if (!answer.ok) return { message: answer.error.message }
+    known = answer.value
+    return { state: known }
+  }
+  return {
+    known: () => known,
+    list: async () => await (reading ??= ask().finally(() => { reading = undefined })),
+    setUp,
+  }
 }
 
 /** A phone preview's appearance and controls, which the pane draws in its address pill. */
@@ -109,7 +139,7 @@ export function usePhoneControls({ devices, sessionId, path, t }: {
     setBusy(true)
     const answer = await devices.list()
     setBusy(false)
-    if ('message' in answer) setProblem(answer.message)
+    if ('message' in answer) setProblem(answer.message === '' ? t('publish.failed') : answer.message)
     else if (!offered(answer.state)) devices.setUp(sessionId)
     else setChoice(ordered(answer.state))
   }

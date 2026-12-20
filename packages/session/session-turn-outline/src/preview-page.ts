@@ -62,6 +62,32 @@ function inFolder(path: string, folder: string): boolean {
 }
 
 /**
+ * The test for the code of the apps a Turn worked on: every file in the folder of the app whose page it previews, and
+ * the web code in the folder of each index page it changed. A document's own page is no app: its sources, such as a
+ * resume's `cv.json`, are not code a reader opens.
+ * @param recorded - the Turn's recorded paths.
+ * @param preview - the page {@link previewPage} found, or undefined.
+ * @returns whether a path is one of those files.
+ */
+export function appCode(recorded: readonly ProducedPath[], preview: ProducedPath | undefined): (path: string) => boolean {
+  const entries = recorded.filter(file => file.appEntry === true && WEB_PAGE.test(file.path))
+  const previews = [...preview === undefined ? [] : [preview], ...entries]
+    .map(file => appFolderOf(normal(file.path)))
+  const documents = recorded
+    .filter(file => file.declared === true && !WEB_PAGE.test(file.path))
+    .map(file => stemOf(normal(file.path)))
+  const indexes = recorded
+    .filter(file => file.appEntry !== false && file.opened !== true && INDEX_PAGE.test(normal(file.path)))
+    .map(file => normal(file.path))
+    .filter(path => !documents.some(stem => samePath(stem, stemOf(path))))
+    .map(appFolderOf)
+  return (written) => {
+    const path = normal(written)
+    return previews.some(folder => inFolder(path, folder)) || (CODE.test(path) && indexes.some(folder => inFolder(path, folder)))
+  }
+}
+
+/**
  * The page the Turn's app card opens. The page the Turn opened last wins; otherwise the page a build wrote, the one
  * nearest the app's folder first, such as a standalone `game.html` before `dist/index.html`.
  * @param recorded - the Turn's recorded paths, including its preview candidates.

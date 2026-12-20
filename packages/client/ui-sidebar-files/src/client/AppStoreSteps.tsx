@@ -67,8 +67,12 @@ export function AppStoreSteps({ purpose, sessionId, path, fail, t }: {
   const [store, setStore] = useState<PhoneStore | null>(() => knownPhoneStore(sessionId, path))
   const [busy, setBusy] = useState(false)
   const step = store?.step
-  const take = useRef<(told: PhoneStore, acted: boolean) => void>(() => {})
+  const take = useRef<(told: PhoneStore | undefined, acted: boolean) => void>(() => {})
   take.current = (told, acted) => {
+    if (told === undefined) {
+      fail(t('publish.failed'))
+      return
+    }
     setStore(told)
     const problem = told.step === 'failed' ? told.detail === '' ? t('publish.failed') : told.detail
       : told.step === 'key' && told.problem !== undefined ? t(`appStore.wrong.${told.problem}`) : undefined
@@ -79,6 +83,8 @@ export function AppStoreSteps({ purpose, sessionId, path, fail, t }: {
   }
   // What is shown at first is what the Host said before; it is read once however fresh that is.
   const fresh = useRef(false)
+  // Whether the reader was told that nothing can be shown yet; the reads go on.
+  const unread = useRef(false)
   useEffect(() => {
     const controller = new AbortController()
     let timer: number | undefined
@@ -87,12 +93,17 @@ export function AppStoreSteps({ purpose, sessionId, path, fail, t }: {
         if (controller.signal.aborted) return
         fresh.current ||= told !== undefined
         if (told !== undefined) take.current(told, false)
+        else if (step === undefined && !unread.current) {
+          unread.current = true
+          take.current(undefined, false)
+        }
         // The same step keeps this effect, so it reads again; another step starts it anew.
         if (told === undefined || told.step === step) wait()
       })
     }
     const wait = (): void => {
-      if (step === 'building' || step === 'processing') timer = window.setTimeout(read, step === 'building' ? BUILDING_MS : PROCESSING_MS)
+      const after = !fresh.current || step === 'building' ? BUILDING_MS : step === 'processing' ? PROCESSING_MS : undefined
+      if (after !== undefined) timer = window.setTimeout(read, after)
     }
     if (!fresh.current) read()
     else wait()
@@ -106,8 +117,7 @@ export function AppStoreSteps({ purpose, sessionId, path, fail, t }: {
     if (busy) return
     setBusy(true)
     const told = await phoneStore(sessionId, path, fields)
-    if (told === undefined) fail(t('publish.failed'))
-    else take.current(told, true)
+    take.current(told, true)
     setBusy(false)
   }
   if (step === 'elsewhere') return <SheetNote>{t('install.elsewhere')}</SheetNote>

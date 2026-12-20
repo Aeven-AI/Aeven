@@ -3,7 +3,7 @@
  * only so many wait at once, and one whose project's settings changed while it waited is started anew.
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { createServer, request, type Server } from 'node:http'
+import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -23,6 +23,8 @@ let running: Set<string>
 let starts: string[]
 /** Holds the answers of every dev server back while set. */
 let held: Promise<void> | undefined
+/** What every dev server answers with, in place of its project's name. */
+let answers: ((res: ServerResponse) => void) | undefined
 let site: Server
 
 beforeEach(async () => {
@@ -31,6 +33,7 @@ beforeEach(async () => {
   running = new Set()
   starts = []
   held = undefined
+  answers = undefined
   servers = new DevServers({
     spawn, resolve: command => Promise.resolve(command), report: () => {},
     startTimeoutMs: IDLE_MS, installTimeoutMs: IDLE_MS, idleMs: IDLE_MS, maxIdle: 2, graceMs: 10, outputBytes: 1024,
@@ -56,7 +59,9 @@ function spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
   starts.push(app)
   running.add(app)
   const stdout = new PassThrough()
-  const server = createServer((_req, res) => { void Promise.resolve(held).then(() => { res.end(app) }) })
+  const server = createServer((_req, res) => {
+    void Promise.resolve(held).then(() => { if (answers === undefined) res.end(app); else answers(res) })
+  })
   const port = Number(spec.argv[spec.argv.indexOf('--port') + 1])
   server.listen(port, '127.0.0.1', () => { stdout.write(`Local: http://127.0.0.1:${String(port)}/\n`) })
   let exit: (outcome: { exitCode: number; signal: null }) => void
@@ -146,5 +151,69 @@ describe('a dev server nothing uses', () => {
     servers.warm(project('a'))
     expect(await servers.lend(project('b'), 'person')).toBeUndefined()
     expect(starts).toEqual(['a', 'b'])
+  })
+})
+
+describe('an answer that carries no page', () => {
+  it.each([304, 204])('reaches the browser as the dev server gave it: %i', async (status) => {
+    answers = (res) => { res.writeHead(status, { 'content-type': 'text/html', etag: '"v1"' }).end() }
+    const got = await new Promise<IncomingMessage>((resolve, reject) => {
+      request({ host: '127.0.0.1', port: (site.address() as AddressInfo).port, path: '/a/', agent: false }, (res) => {
+        res.resume().once('end', () => { resolve(res) })
+      }).on('error', reject).end()
+    })
+    expect(got.statusCode).toBe(status)
+    expect(got.headers.etag).toBe('"v1"')
+    expect(got.headers['content-length']).toBeUndefined()
+  })
+})
+
+describe('a live-reload connection whose browser left while the server started', () => {
+  it('opens nothing, so the server still stops once nothing uses it', async () => {
+    await load('a')
+    const browser = new PassThrough()
+    browser.destroy()
+    const asked = { method: 'GET', url: '/', headers: {} } as IncomingMessage
+    expect(await servers.connect('a', asked, browser, Buffer.alloc(0), new Set())).toBe(false)
+    await vi.advanceTimersByTimeAsync(IDLE_MS + PAUSED_MS)
+    await gone('a')
+  })
+})
+
+describe('a dev server stopped while it starts', () => {
+  const reports: string[] = []
+  const starting = (options: Partial<ConstructorParameters<typeof DevServers>[0]>): DevServers => {
+    reports.length = 0
+    return new DevServers({
+      spawn, resolve: command => Promise.resolve(command), report: (message) => { reports.push(message) },
+      startTimeoutMs: IDLE_MS, installTimeoutMs: IDLE_MS, idleMs: IDLE_MS, maxIdle: 2, graceMs: 10, outputBytes: 1024, ...options,
+    })
+  }
+
+  it('starts no process once its program is found', async () => {
+    const found = Promise.withResolvers<string>()
+    const slow = starting({ resolve: () => found.promise })
+    const lent = slow.lend(project('late'), 'person')
+    const stopped = slow.stopAll()
+    found.resolve('npm')
+    await stopped
+    expect(await lent).toBeUndefined()
+    expect(starts).toEqual([])
+    expect(reports).toEqual([])
+  })
+
+  it('ends at once when it has yet to print its address, and reports no failure', async () => {
+    const silent = starting({
+      spawn: (spec) => {
+        const handle = spawn(spec)
+        return { ...handle, stdout: new PassThrough() }
+      },
+    })
+    const lent = silent.lend(project('silent'), 'person')
+    await vi.waitFor(() => { expect(running.has('silent')).toBe(true) })
+    await silent.stopAll()
+    expect(await lent).toBeUndefined()
+    await gone('silent')
+    expect(reports).toEqual([])
   })
 })

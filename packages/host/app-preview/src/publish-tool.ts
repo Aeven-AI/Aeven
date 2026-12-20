@@ -40,7 +40,7 @@ export interface AppPublishToolDeps {
 }
 
 /** A construct that waits and tries again: a shell or script sleep, a watch, a timer, an until loop, or curl retries. */
-const WAITS = /\b(?:sleep|watch|until)\b|setTimeout|setInterval|--retry\b/
+const WAITS = /\b(?:sleep|watch|until)\b|setTimeout|setInterval|--retry\b/i
 
 /**
  * Which published site a tool call waits on: its arguments name the site's host and wait to try again.

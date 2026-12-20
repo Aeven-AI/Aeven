@@ -125,8 +125,11 @@ function LaunchSheet({ sessionId, path, name, draft, t, way, setWay, problem, se
   readonly onClose: () => void
 }): ReactNode {
   const [listing, setListing] = useState<PhoneListing | 'elsewhere' | null>(() => knownPhoneListing(sessionId, path))
+  // The read of the page as it opened, which says nothing once a change was asked for.
+  const opening = useRef<AbortController | null>(null)
   useEffect(() => {
     const controller = new AbortController()
+    opening.current = controller
     void phoneListing(sessionId, path, {}, controller.signal).then((told) => {
       if (told !== undefined && !controller.signal.aborted) setListing(told)
     })
@@ -135,6 +138,7 @@ function LaunchSheet({ sessionId, path, name, draft, t, way, setWay, problem, se
   // One change at a time: each writes the same files, and pictures keep the order they were chosen in.
   const changes = useRef<Promise<void>>(Promise.resolve())
   const change = (fields: ListingFields): void => {
+    opening.current?.abort()
     changes.current = changes.current.then(async () => {
       const told = await phoneListing(sessionId, path, fields)
       if (told === undefined) setProblem(t('publish.failed'))

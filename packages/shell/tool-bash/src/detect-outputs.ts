@@ -151,6 +151,45 @@ export function commandDirectories(
   return [...directories].filter(directory => !isScratchDirectory(directory, workspaceRoot))
 }
 
+/** A word of a command's text that can be a path, the words of its here-documents included. */
+const PATH_WORD = /[\w@.+~$/-][\w@.+()[\]/~${}-]*/g
+
+/** The most folders named in one command that are asked whether they hold an app. */
+const MAX_NAMED_FOLDERS = 64
+
+/**
+ * The folders below the workspace root that a command names or works in, its here-documents included: the folders an
+ * app it works on may stand in, such as `shop` for `cp draft.ts shop/src/cart.ts` run from the folder above.
+ * @param command - the command text.
+ * @param bases - the folders the command works in, as absolute paths.
+ * @param workspaceRoot - absolute path of the workspace root.
+ * @param top - the names of the folders directly in the workspace root; a path below none of them is left out.
+ * @returns absolute folder paths, each after the folders that hold it, at most {@link MAX_NAMED_FOLDERS}.
+ */
+export function namedFolders(command: string, bases: readonly string[], workspaceRoot: string, top: ReadonlySet<string>): string[] {
+  const folders = new Set<string>()
+  const add = (path: string): void => {
+    const parts = relative(workspaceRoot, path).split(sep)
+    if (!top.has(parts[0] ?? '')) return
+    let folder = workspaceRoot
+    for (const part of parts) {
+      if (part.startsWith('.') || part === 'node_modules' || folders.size >= MAX_NAMED_FOLDERS) return
+      folder = resolvePath(folder, part)
+      folders.add(folder)
+    }
+  }
+  for (const base of bases) add(base)
+  for (const word of new Set(command.match(PATH_WORD))) {
+    for (const base of bases) {
+      const path = expandWord(word, base)
+      if (path === undefined) continue
+      add(resolvePath(base, path))
+      if (isAbsolute(path)) break
+    }
+  }
+  return [...folders]
+}
+
 /**
  * Record a listed file's target and version, once per file.
  * @param found - the files recorded so far, by target key.
@@ -354,9 +393,10 @@ async function appFiles(
 }
 
 /**
- * Start watching for the apps a command builds. An app folder is a folder the command works in, its starting directory
- * or one it changes into, that holds an `index.html` or a project that runs without one; the command built it when the
- * `index.html` inside one of the folder's build outputs is new or changed afterwards. The app's own `index.html` then
+ * Start watching for the apps a command works on. An app folder is a folder that holds an `index.html` or a project
+ * that runs without one, and that is the command's starting directory, one it changes into, or the outermost such
+ * folder below the workspace root on the way to a path its text names; the command built it when the `index.html`
+ * inside one of the folder's build outputs is new or changed afterwards. The app's own `index.html` then
  * stands for the app, so a command that changes only the app's sources and builds still names the page the reader opens.
  * The app folder's own files, outside hidden folders, `node_modules`, and the build outputs, are listed too, so the
  * files a command writes into the app, such as sources it writes with a shell redirect, are named as the app's.
@@ -378,7 +418,19 @@ export async function watchAppBuilds(options: AppBuildWatchOptions): Promise<App
   const folders: FsTarget[] = []
   const pageFolders: WatchedDirectory[] = []
   const looseBuilds: FsTarget[] = []
-  for (const directory of commandDirectories(command, workdir, new Set(), options.workspaceRoot)) {
+  const worked = commandDirectories(command, workdir, new Set(), options.workspaceRoot)
+  const top = new Set<string>()
+  try {
+    for (const entry of await fs.listDir(workspace, signal)) if (entry.type === 'directory') top.add(entry.name)
+  } catch {
+    // A workspace root the provider cannot list names no folder to look in.
+  }
+  const named = namedFolders(command, worked, options.workspaceRoot, top).filter(folder => !worked.includes(folder))
+  const appFolders: string[] = []
+  for (const directory of [...worked, ...named]) {
+    const works = worked.includes(directory)
+    // The folders inside an app are the app's, so only its outermost folder stands for it.
+    if (!works && appFolders.some(folder => directory.startsWith(`${folder}${sep}`))) continue
     let page: FsTarget
     let folder: FsTarget
     const builds: Array<{ target: FsTarget; before: string | undefined }> = []
@@ -386,12 +438,12 @@ export async function watchAppBuilds(options: AppBuildWatchOptions): Promise<App
       folder = await fs.resolve(directory, { signal })
       page = await fs.resolve(resolvePath(directory, 'index.html'), { signal })
       if (!options.outsideWorkspace && !fs.contains(workspace, page)) continue
-      pageFolders.push({ target: folder, recursive: false, extensions: PAGE_EXTENSIONS })
+      if (works) pageFolders.push({ target: folder, recursive: false, extensions: PAGE_EXTENSIONS })
       const isApp = await version(page, signal) !== undefined || await options.runsAt(resolvePath(directory, 'index.html'))
       for (const output of buildOutputs) {
         const target = await fs.resolve(resolvePath(directory, output, 'index.html'), { signal })
         if (isApp) builds.push({ target, before: await version(target, signal) })
-        else looseBuilds.push(target)
+        else if (works) looseBuilds.push(target)
       }
       if (!isApp) continue
     } catch {
@@ -400,8 +452,9 @@ export async function watchAppBuilds(options: AppBuildWatchOptions): Promise<App
     }
     apps.push({ page, builds })
     folders.push(folder)
+    appFolders.push(directory)
   }
-  if (pageFolders.length === 0) return undefined
+  if (pageFolders.length === 0 && folders.length === 0) return undefined
   const pageVersions = async (callSignal: AbortSignal): Promise<Map<string, WatchedFile>> => {
     const found = await watchedVersions(fs, pageFolders, options.maxEntries, callSignal)
     for (const target of looseBuilds) {

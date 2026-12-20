@@ -90,7 +90,11 @@ export class PhoneDevices {
       const response = await fetch(`${loan.origin}/_expo/open?platform=${device.platform}`, {
         method: 'POST', signal: AbortSignal.any([signal, AbortSignal.timeout(this.options.openTimeoutMs)]),
       })
-      const answer = await response.json() as { url?: unknown; details?: unknown; error?: unknown }
+      const answer = (await response.json().catch((error: unknown) => {
+        if (!(error instanceof SyntaxError)) throw error
+        // An answer that is not JSON says nothing but its status.
+        return null
+      }) ?? {}) as { url?: unknown; details?: unknown; error?: unknown }
       const reason = [answer.details, answer.error].find(text => typeof text === 'string')
       if (!response.ok || typeof answer.url !== 'string') {
         return { kind: 'failed', detail: reason ?? `the dev server answered ${String(response.status)}` }

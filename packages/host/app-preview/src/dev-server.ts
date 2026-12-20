@@ -178,6 +178,8 @@ interface Running {
   readonly kind: DevProjectKind
   /** Its process, once spawned. */
   readonly handle: SubprocessHandle | undefined
+  /** Aborted as the server is stopped, which ends a start still under way. */
+  readonly stop: AbortController
   /** Where it listens, once it printed its address. */
   readonly listening: Promise<{ readonly host: string; readonly port: number }>
   /** Live-reload connections of its previews. */
@@ -324,7 +326,8 @@ export class DevServers {
         const type = answer.headers['content-type'] ?? ''
         const kept: Record<string, string | string[]> = {}
         for (const [key, value] of Object.entries(answer.headers)) if (value !== undefined && !HOP_BY_HOP.has(key)) kept[key] = value
-        if (!type.startsWith('text/html') || req.method === 'HEAD') {
+        // An answer that carries no page has no place for the page script.
+        if (!type.startsWith('text/html') || req.method === 'HEAD' || answer.statusCode === 204 || answer.statusCode === 304) {
           res.writeHead(answer.statusCode ?? 502, kept)
           answer.pipe(res)
           answer.once('end', resolve)
@@ -361,14 +364,14 @@ export class DevServers {
    * @param socket - its socket.
    * @param head - bytes read past the request's head.
    * @param dropped - request headers not passed on.
-   * @returns false when no dev server of the site runs, with the socket untouched.
+   * @returns false when no dev server of the site runs or the socket closed meanwhile, with the socket untouched.
    */
   async connect(site: string, req: IncomingMessage, socket: Duplex, head: Buffer, dropped: ReadonlySet<string>): Promise<boolean> {
     const root = this.roots.get(site)
     const server = root === undefined ? undefined : this.running.get(root)
     if (root === undefined || server === undefined) return false
     const where = await server.listening.catch(() => undefined)
-    if (where === undefined || this.running.get(root) !== server) return false
+    if (where === undefined || socket.destroyed || this.running.get(root) !== server) return false
     const upstream = connect(where.port, where.host)
     const lines = [`${req.method ?? 'GET'} ${req.url ?? '/'} HTTP/1.1`]
     const local = localHeaders(server.kind, where.port, req.headers)
@@ -558,10 +561,12 @@ export class DevServers {
     const current = this.running.get(root)
     if (current !== undefined) return current
     const slot: { handle: SubprocessHandle | undefined } = { handle: undefined }
-    const listening = this.launch(project, slot)
+    const stop = new AbortController()
+    const listening = this.launch(project, slot, AbortSignal.any([this.closing.signal, stop.signal]))
     const server: Running = {
       kind: project.kind,
       get handle() { return slot.handle },
+      stop,
       listening,
       sockets: new Set(),
       loans: 0,
@@ -585,13 +590,18 @@ export class DevServers {
    * Start a project's dev script on a free loopback port and wait until it prints the address it answers at.
    * @param project - the project.
    * @param slot - receives the process once it is spawned.
+   * @param signal - ends the start; nothing is reported then.
    * @returns where the dev server listens; rejects, with the process stopped and the failure reported, when it
    * exits first or prints no address within {@link DevServersOptions.startTimeoutMs}.
    */
-  private async launch(project: DevProject, slot: { handle: SubprocessHandle | undefined }): Promise<{ host: string; port: number }> {
-    this.closing.signal.throwIfAborted()
+  private async launch(
+    project: DevProject, slot: { handle: SubprocessHandle | undefined }, signal: AbortSignal,
+  ): Promise<{ host: string; port: number }> {
+    signal.throwIfAborted()
     const program = await this.options.resolve(project.manager)
+    signal.throwIfAborted()
     const port = await freePort()
+    signal.throwIfAborted()
     const started = this.options.spawn({
       argv: [program, ...scriptArgv(project.manager, project.script, LISTEN_ARGS[project.kind](String(port))).slice(1)],
       cwd: project.root,
@@ -603,20 +613,29 @@ export class DevServers {
     slot.handle = started
     return await new Promise<{ host: string; port: number }>((resolve, reject) => {
       let settled = false
+      const end = (): void => {
+        settled = true
+        clearTimeout(timer)
+        signal.removeEventListener('abort', stopped)
+      }
+      const stopped = (): void => {
+        end()
+        started.terminate()
+        reject(signal.reason instanceof Error ? signal.reason : new Error('the start was stopped'))
+      }
+      signal.addEventListener('abort', stopped)
       const timer = setTimeout(() => { fail('did not print its address in time') }, this.options.startTimeoutMs)
       const onLine = (line: string): void => {
         const found = listeningIn(line)
         if (found === undefined || settled) return
-        settled = true
-        clearTimeout(timer)
+        end()
         resolve(found)
       }
       const out = follow(started.stdout, this.options.outputBytes, onLine)
       const err = follow(started.stderr, this.options.outputBytes, onLine)
       const fail = (why: string): void => {
         if (settled) return
-        settled = true
-        clearTimeout(timer)
+        end()
         started.terminate()
         this.options.report(`app-preview: the dev server of ${project.root} ${why}:\n${(out() + err()).replace(ESCAPES, '')}`)
         reject(new Error(why))
@@ -658,9 +677,10 @@ export class DevServers {
     const server = this.running.get(root)
     if (server === undefined) return
     this.forget(root, server)
+    server.stop.abort()
     for (const socket of server.sockets) socket.destroy()
     const gone = (async () => {
-      // A server still starting has no process yet when its start awaits the executable or a port.
+      // A start that awaited the executable or a port ends without a process.
       await server.listening.catch(() => undefined)
       const { handle } = server
       if (handle === undefined) return

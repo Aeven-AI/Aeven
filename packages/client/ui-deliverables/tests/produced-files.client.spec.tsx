@@ -742,6 +742,34 @@ describe('app card', () => {
     expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/site/index.html' }))
   })
 
+  it('lists the code a command changed in an app beside the icon another command declared', () => {
+    const ran = (seq: number, callId: string, meta?: unknown) => at(seq, 'tool/result', {
+      turn: 1, step: 1, ...meta === undefined ? {} : { meta },
+      message: { source: { type: 'tool-result', callId }, content: [{ type: 'tool-result', content: [] }] },
+    })
+    const value = assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      // A Host that records no sources leaves what the command's own text writes.
+      call(2, 'script', 'bash', { workdir: '/work', command: [
+        'cp draft.ts shop/src/lib/cart.ts', "python3 - <<'PY'", "p = Path('shop/src/sheet.tsx')", 'p.write_text(s)', 'PY',
+      ].join('\n') }),
+      ran(3, 'script'),
+      call(4, 'icon', 'bash', { workdir: '/work', command: 'make-icon', output_files: ['shop/assets/icon.png'] }),
+      ran(5, 'icon', { producedFiles: [
+        { path: '/work/shop/assets/icon.png', created: true }, { path: '/work/shop/src/theme.css', created: true, source: true },
+      ] }),
+      call(6, 'build', 'bash', { workdir: '/work/shop', command: 'npm run build' }),
+      ran(7, 'build', { producedFiles: [{ path: '/work/shop/index.html', created: false, appEntry: true }] }),
+    ])
+    const listed = filesOf(selectProducedFiles(tailOwner(deliverablesOf(value), 8)))
+    expect(listed?.map(file => file.path).sort()).toEqual([
+      '/work/shop/assets/icon.png', '/work/shop/index.html', '/work/shop/src/lib/cart.ts', '/work/shop/src/sheet.tsx', '/work/shop/src/theme.css',
+    ])
+    const view = render(<ProducedFiles {...props} matched={listed ?? []} />)
+    expect(view.container.querySelector('[data-app-files] [title="shop"]')).not.toBeNull()
+    expect(view.getByRole('button', { name: /app\.details/ })).not.toBeNull()
+  })
+
   it('previews a file-tool index page ahead of a shallower command-declared index page', () => {
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={[

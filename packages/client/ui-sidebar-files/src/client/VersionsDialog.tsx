@@ -59,6 +59,44 @@ function useVersions<E extends { readonly version: string }>(
 }
 
 /**
+ * Read what the chosen version holds. A read that fails is told once, after which the stage is empty and choosing a
+ * version, also the same one, reads again.
+ * @param key - what the versions are of.
+ * @param chosen - the chosen version, null until the list is known.
+ * @param read - reads a version; undefined where the Host does not hold it.
+ * @returns the version once read, whether it is being read, whether its failure is to be told, and the answers to that.
+ */
+function useVersionContent<V extends string, T>(
+  key: string, chosen: V | null, read: (version: V, signal: AbortSignal) => Promise<T | undefined>,
+) {
+  const [content, setContent] = useState<{ readonly version: V; readonly value: T } | null>(null)
+  const [failure, setFailure] = useState<'untold' | 'told' | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const reader = useRef(read)
+  reader.current = read
+  useEffect(() => {
+    if (chosen === null) return undefined
+    const controller = new AbortController()
+    setFailure(null)
+    const settle = (value: T | undefined): void => {
+      if (controller.signal.aborted) return
+      if (value === undefined) setFailure('untold')
+      else setContent({ version: chosen, value })
+    }
+    void reader.current(chosen, controller.signal).then(settle, () => { settle(undefined) })
+    return () => { controller.abort() }
+  }, [key, chosen, attempt])
+  const shown = content !== null && content.version === chosen ? content : null
+  return {
+    shown,
+    loading: shown === null && failure === null,
+    failed: failure === 'untold',
+    dismiss: () => { setFailure('told') },
+    again: () => { if (shown === null && failure !== null) setAttempt(count => count + 1) },
+  }
+}
+
+/**
  * The versions under the day each was kept on, in the order given, the days named in the app's language.
  * @param entries - the versions, newest first.
  * @param t - the pane's translations.
@@ -215,27 +253,29 @@ export function HistoryDialog({ sessionId, path, name, current, prefer, writable
     },
     entries => prefer === 'agent' ? entries.find(entry => entry.by === 'agent') ?? entries[0] : entries[0],
   )
-  const [version, setVersion] = useState<{ readonly id: WorkspaceFileVersion; readonly text: string } | null>(null)
-  useEffect(() => {
-    if (chosen === null) return undefined
-    const controller = new AbortController()
-    void remote.workspaceFiles.historyVersion(sessionId as SessionId, path, chosen, controller.signal).then((result) => {
-      if (!controller.signal.aborted && result.ok) setVersion({ id: chosen, text: result.value.text })
-    }, () => undefined)
-    return () => { controller.abort() }
-  }, [chosen, path, remote, sessionId])
-  const shown = version !== null && version.id === chosen ? version : null
+  const { shown, loading, failed, dismiss, again } = useVersionContent<WorkspaceFileVersion, string>(
+    `${sessionId}\0${path}`, chosen,
+    async (version, signal) => {
+      const result = await remote.workspaceFiles.historyVersion(sessionId as SessionId, path, version, signal)
+      return result.ok ? result.value.text : undefined
+    },
+  )
   return (
-    <VersionsModal
-      name={name} list={list} chosen={chosen} restorable={writable} restoreDisabled={shown === null} t={t}
-      onChoose={setChosen} onClose={onClose} onRestore={() => { if (shown !== null) onRestore(shown.text) }}
-    >
-      {shown === null
-        ? <StageLoading t={t} />
-        : shown.text === current
-          ? <p className={css.stageNote}>{t('history.same')}</p>
-          : <VersionDiff key={shown.id} place={name} before={shown.text} now={current} t={t} />}
-    </VersionsModal>
+    <>
+      {/* Escape reaches every open dialog, so this one stays while the error dialog stands over it. */}
+      <VersionsModal
+        name={name} list={list} chosen={chosen} restorable={writable} restoreDisabled={shown === null} t={t}
+        onChoose={(version) => { if (version === chosen) again(); else setChosen(version) }}
+        onClose={() => { if (!failed) onClose() }} onRestore={() => { if (shown !== null) onRestore(shown.value) }}
+      >
+        {shown === null
+          ? loading && <StageLoading t={t} />
+          : shown.value === current
+            ? <p className={css.stageNote}>{t('history.same')}</p>
+            : <VersionDiff key={shown.version} place={name} before={shown.value} now={current} t={t} />}
+      </VersionsModal>
+      {failed && <SheetProblem problem={t('publish.failed')} onRead={dismiss} t={t} />}
+    </>
   )
 }
 
@@ -256,18 +296,11 @@ export function AppVersionsDialog({ sessionId, path, name, t, onClose, onRestore
   const { list, chosen, setChosen } = useVersions<SiteVersion>(
     `${sessionId}\0${path}`, signal => siteVersions(sessionId, path, signal), entries => entries[0],
   )
-  const [changes, setChanges] = useState<{ readonly id: string; readonly files: readonly SiteVersionChange[] } | null>(null)
+  const { shown, loading, failed: unread, dismiss, again } = useVersionContent<string, readonly SiteVersionChange[]>(
+    `${sessionId}\0${path}`, chosen, (version, signal) => siteVersionChanges(sessionId, path, version, signal),
+  )
   const [restoring, setRestoring] = useState(false)
   const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    if (chosen === null) return undefined
-    const controller = new AbortController()
-    void siteVersionChanges(sessionId, path, chosen, controller.signal).then((files) => {
-      if (!controller.signal.aborted && files !== undefined) setChanges({ id: chosen, files })
-    }, () => undefined)
-    return () => { controller.abort() }
-  }, [chosen, path, sessionId])
-  const shown = changes !== null && changes.id === chosen ? changes : null
   const restore = (): void => {
     if (chosen === null) return
     setRestoring(true)
@@ -289,19 +322,20 @@ export function AppVersionsDialog({ sessionId, path, name, t, onClose, onRestore
       {/* Escape reaches every open dialog, so this one stays while the error dialog stands over it. */}
       <VersionsModal
         name={name} list={list} chosen={chosen} restorable restoreDisabled={chosen === null} restoring={restoring} t={t}
-        onChoose={setChosen} onClose={() => { if (!failed) onClose() }} onRestore={restore}
+        onChoose={(version) => { if (version === chosen) again(); else setChosen(version) }}
+        onClose={() => { if (!failed && !unread) onClose() }} onRestore={restore}
       >
         {shown === null
-          ? <StageLoading t={t} />
-          : shown.files.length === 0
+          ? loading && <StageLoading t={t} />
+          : shown.value.length === 0
             ? <p className={css.stageNote}>{t('history.noText')}</p>
-            : shown.files.map(file => (
+            : shown.value.map(file => (
               <VersionDiff
-                key={`${shown.id}\0${file.place}`} place={file.place} glyph={fileGlyph(file.place)} before={file.before ?? ''} now={file.now ?? ''} t={t}
+                key={`${shown.version}\0${file.place}`} place={file.place} glyph={fileGlyph(file.place)} before={file.before ?? ''} now={file.now ?? ''} t={t}
               />
             ))}
       </VersionsModal>
-      {failed && <SheetProblem problem={t('publish.failed')} onRead={() => { setFailed(false) }} t={t} />}
+      {(failed || unread) && <SheetProblem problem={t('publish.failed')} onRead={() => { if (failed) setFailed(false); else dismiss() }} t={t} />}
     </>
   )
 }

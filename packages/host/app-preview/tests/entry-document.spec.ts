@@ -1,39 +1,84 @@
 import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CHANNEL, entryDocument } from '../src/pages.ts'
+import { CHANNEL, ENTER_PATH, entryDocument } from '../src/pages.ts'
 
-/** One framed load of the entry document, with the app that frames it and the frame's storage stood in for. */
-function load(storage: Map<string, string>) {
+const ORIGIN = 'https://calm-otter-sings.aeven.test'
+
+/**
+ * One framed load of the entry document, with the app that frames it and the frame's storage stood in for.
+ * @param address - the address it is loaded at, below its origin.
+ */
+function load(storage: Map<string, string>, address = '/') {
   const script = /<script>([\s\S]*)<\/script>/.exec(entryDocument())?.[1]
   if (script === undefined) throw new Error('the entry document holds no script')
   const posted: unknown[] = []
   const parent = { postMessage: (message: unknown) => { posted.push(message) } }
   let heard: (event: { data: unknown; source: unknown }) => void = () => {}
   const frame = { name: '' }
+  const at = new URL(address, ORIGIN)
+  const loaded: string[] = []
   runInNewContext(script, {
     window: frame,
     parent,
-    location: { pathname: '/', search: '', hash: '', href: 'https://calm-otter-sings.aeven.test/', replace: () => {} },
-    navigator: { serviceWorker: {}, language: 'en' },
+    location: {
+      pathname: at.pathname, search: at.search, hash: at.hash, href: at.href, origin: at.origin,
+      replace: (target: string) => { loaded.push(new URL(target, ORIGIN).href) },
+    },
+    navigator: {
+      language: 'en',
+      serviceWorker: {
+        register: () => Promise.resolve(),
+        ready: Promise.resolve({ active: { postMessage: (_message: unknown, [port]: MessagePort[]) => { port?.postMessage('kept') } } }),
+      },
+    },
     sessionStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => { storage.set(key, value) },
     },
     document: { getElementById: () => ({ textContent: '', hidden: true }) },
     addEventListener: (_type: string, listener: typeof heard) => { heard = listener },
-    fetch: () => Promise.reject(new Error('offline')),
+    fetch: () => online ? Promise.resolve({ ok: true, json: () => Promise.resolve({ credential: 'c' }) }) : Promise.reject(new Error('offline')),
     setInterval,
     clearInterval,
     setTimeout,
     URLSearchParams,
+    URL,
+    MessageChannel: PageChannel,
   })
   const asks = (kind: string): number => posted.filter(message => (message as Record<string, unknown>)[CHANNEL] === kind).length
-  return { asks, answer: (grant: string) => { heard({ data: { [CHANNEL]: 'grant', grant }, source: parent }) } }
+  return { asks, loaded, answer: (grant: string) => { heard({ data: { [CHANNEL]: 'grant', grant }, source: parent }) } }
 }
+
+/** A message channel whose second port hands what it is given to the first at once. */
+class PageChannel {
+  readonly port1: { onmessage: (event: { data: unknown }) => void } = { onmessage: () => {} }
+  readonly port2 = { postMessage: (data: unknown) => { this.port1.onmessage({ data }) } }
+}
+
+/** Whether the site answers the frame's requests. */
+let online = false
 
 describe('a framed entry document', () => {
   beforeEach(() => { vi.useFakeTimers() })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => {
+    vi.useRealTimers()
+    online = false
+  })
+
+  it.each([
+    ['a page of the site', '/goals/today?week=2#top', `${ORIGIN}/goals/today?week=2#top`],
+    ['an address of another site', 'https://evil.test/', `${ORIGIN}/`],
+    ['another site without its protocol', '//evil.test/', `${ORIGIN}/`],
+    ['another site behind a backslash, which a browser reads as a slash', '/\\evil.test/', `${ORIGIN}/`],
+    ['another site behind a line break, which a browser leaves out', '/\n/evil.test/', `${ORIGIN}/`],
+    ['an address that is none', 'https://', `${ORIGIN}/`],
+  ])('loads, once the reader is in, the page it was sent to only where that is on its own site: %s', async (_, to, target) => {
+    online = true
+    const frame = load(new Map(), `${ENTER_PATH}?to=${encodeURIComponent(to)}`)
+    frame.answer('fresh')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(frame.loaded).toEqual([target])
+  })
 
   it('asks the app for a grant again until the app answers', () => {
     const frame = load(new Map())

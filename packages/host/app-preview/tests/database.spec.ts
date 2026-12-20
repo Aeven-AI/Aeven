@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@aeven/session'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { describe, expect, it, vi } from 'vitest'
-import { AppDatabases, deletesData, registerAppDatabaseTool, senderCall, type AppSite, type AppTransferredSite } from '../src/database.ts'
+import { AppDatabases, appFolder, deletesData, registerAppDatabaseTool, senderCall, type AppSite, type AppTransferredSite } from '../src/database.ts'
 
 const OWNER_ID = 'fedcba98-7654-3210-fedc-ba9876543210'
 
@@ -32,6 +32,44 @@ describe('deletesData', () => {
     expect(deletesData('revoke select on bookings from anon')).toBe(true)
     expect(deletesData('grant select on bookings to anon; delete from bookings')).toBe(true)
     expect(deletesData('with gone as (delete from bookings returning id) select count(*) from gone')).toBe(true)
+  })
+
+  it.each([
+    ['a comment mark inside a string', "select '--'; drop table users"],
+    ['block comment marks inside strings', "select '/*'; drop table users; select '*/'"],
+    ['an escape string whose quote does not end it', String.raw`select E'it\'s'; delete from users; select ' where '`],
+    ['a block', 'do $$ begin drop table users; end $$'],
+    ['a block with a tag and a language', 'do language plpgsql $body$ begin delete from users; end $body$'],
+    ['a block written as a string', "do 'begin truncate users; end'"],
+    ['a function', 'create function wipe() returns void language sql as $$ delete from users $$'],
+    ['a text a block runs', "do $$ begin execute 'drop table users'; end $$"],
+    ['the where of another part of the statement', 'with x as (select 1 from t where id = 1) delete from users'],
+    ['the where of the query around it', 'with gone as (delete from users returning id) select id from gone where id > 1'],
+    ['strings whose end depends on a setting', String.raw`set standard_conforming_strings = off; select '\'; drop table users; --'`],
+  ])('asks where the statement stands behind %s', (_, sql) => {
+    expect(deletesData(sql)).toBe(true)
+  })
+
+  it.each([
+    ['a string', "insert into notes (body) values ('drop table users; delete from it')"],
+    ['a dollar-quoted text', 'insert into notes (body) values ($$truncate it$$)'],
+    ['a comment inside a comment', 'select 1 /* old: /* drop table a */ drop table b */'],
+    ['a quoted name', 'select "drop" from "revoke"'],
+    ['a block that names its rows', 'do $$ begin delete from users where id = 1; end $$'],
+    ['a delete inside parentheses that names its rows', 'with gone as (delete from users where id = 1 returning id) select id from gone'],
+  ])('lets a word through that stands in %s', (_, sql) => {
+    expect(deletesData(sql)).toBe(false)
+  })
+})
+
+describe('appFolder', () => {
+  it('keeps a Windows path on its drive', () => {
+    const bases = { cwd: 'C:\\work', roots: ['C:\\work'] }
+    expect(appFolder('C:\\work\\shop', bases)).toBe('shop')
+    expect(appFolder('..\\other', bases)).toBe('C:/other')
+    expect(appFolder('D:\\', bases)).toBe('D:')
+    expect(() => appFolder('..\\..\\other', bases)).toThrow('climbs above the filesystem root')
+    expect(() => appFolder('C:\\..\\D:\\shop', bases)).toThrow('climbs above the filesystem root')
   })
 })
 

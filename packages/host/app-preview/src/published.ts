@@ -29,8 +29,11 @@ export interface PublishedFileInfo {
   readonly tag: string
 }
 
-/** The published copies under one directory. */
+/** The published copies under one directory. Changes of one site's copies run one after another, in the order they were asked for. */
 export class PublishedCopies {
+  /** The end of each site's last change, which the site's next one waits for. */
+  private readonly turns = new Map<string, Promise<void>>()
+
   /** @param dir - absolute path of the directory that holds every site's copies. */
   constructor(private readonly dir: string) {}
 
@@ -41,16 +44,34 @@ export class PublishedCopies {
    * @throws what `fill` throws, after removing the unfinished copy; the copy served before stays.
    */
   async replace(name: string, fill: (root: string) => Promise<void>): Promise<void> {
+    await this.inTurn([name], () => this.replaceNow(name, fill))
+  }
+
+  /** Run a change of some sites' copies once every earlier change of them ended. */
+  private async inTurn(names: readonly string[], change: () => Promise<void>): Promise<void> {
+    const turn = Promise.all(names.map(name => this.turns.get(name) ?? Promise.resolve())).then(change)
+    // Whoever asked for a change hears of its failure; the next change only waits for its end.
+    const ended = turn.catch(() => undefined)
+    for (const name of names) this.turns.set(name, ended)
+    try {
+      await turn
+    } finally {
+      for (const name of names) if (this.turns.get(name) === ended) this.turns.delete(name)
+    }
+  }
+
+  private async replaceNow(name: string, fill: (root: string) => Promise<void>): Promise<void> {
     const site = join(this.dir, name)
     const version = `${Date.now().toString(36)}-${randomBytes(4).toString('hex')}`
     const root = join(site, version)
+    const link = join(site, `${CURRENT}.${version}`)
     await mkdir(root, { recursive: true })
     try {
       await fill(root)
-      const link = join(site, `${CURRENT}.${version}`)
       await symlink(version, link)
       await rename(link, join(site, CURRENT))
     } catch (error: unknown) {
+      await rm(link, { force: true })
       await rm(root, { recursive: true, force: true })
       throw error
     }
@@ -65,11 +86,13 @@ export class PublishedCopies {
    * @param to - the name the site has now.
    */
   async move(from: string, to: string): Promise<void> {
-    try {
-      await rename(join(this.dir, from), join(this.dir, to))
-    } catch (error: unknown) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    }
+    await this.inTurn([from, to], async () => {
+      try {
+        await rename(join(this.dir, from), join(this.dir, to))
+      } catch (error: unknown) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      }
+    })
   }
 
   /**
@@ -77,7 +100,7 @@ export class PublishedCopies {
    * @param name - the site's name.
    */
   async remove(name: string): Promise<void> {
-    await rm(join(this.dir, name), { recursive: true, force: true })
+    await this.inTurn([name], () => rm(join(this.dir, name), { recursive: true, force: true }))
   }
 
   /**

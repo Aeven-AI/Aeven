@@ -157,6 +157,21 @@ describe('an Android build of a phone app', () => {
     await expect(fetch(state.url)).rejects.toThrow()
   })
 
+  it('serves the file it made while a build for a store writes the native project anew', async () => {
+    const made = setUp({}, 1500)
+    const state = await built(made)
+    if (state.state !== 'ready') throw new Error(`the build ended as ${state.state}`)
+    const copies = async (): Promise<string[]> => (await readdir(join(root, 'builds'))).filter(name => name.endsWith('.apk'))
+    await rm(join(specs[0]?.cwd as string, 'android'), { recursive: true })
+    expect(await (await fetch(state.url)).text()).toBe('the app')
+    expect(await copies()).toHaveLength(1)
+    // The next build's file takes the place of this one's, and the last goes when its time ends.
+    const next = await built(made)
+    expect(next.state).toBe('ready')
+    expect(await copies()).toHaveLength(1)
+    await vi.waitFor(async () => { expect(await copies()).toEqual([]) }, { timeout: 5000 })
+  })
+
   it('tells what Gradle says went wrong', async () => {
     const output = 'FAILURE: Build failed with an exception.\n\n* What went wrong:\nSDK location not found.\n> Set it.\n\n* Try:\n> Run with --info'
     expect(await built(setUp({ output }))).toEqual({ state: 'failed', detail: 'SDK location not found.\nSet it.' })
@@ -192,8 +207,11 @@ describe('a build for a store', () => {
 
   it('sends an iPhone build to Apple, signed for upload with a key that is gone afterwards', async () => {
     const made = setUp()
+    const before = Date.now()
     const state = await built(made, { target: 'ios', team: 'TEAM123456', key })
     if (state.state !== 'sent') throw new Error(`the build ended as ${JSON.stringify(state)}`)
+    expect(state.at).toBeGreaterThanOrEqual(before)
+    expect(state.version).toBe(buildNumberAt(state.at))
     expect(specs.filter(spec => spec.cwd.endsWith('ios')).map(spec => `${spec.argv[0]?.split('/').pop() ?? ''} ${spec.argv[1] ?? ''}`))
       .toEqual(['pod install', 'xcodebuild -workspace', 'codesign --force', 'xcodebuild -exportArchive'])
     expect(seen).toEqual(['the private key'])

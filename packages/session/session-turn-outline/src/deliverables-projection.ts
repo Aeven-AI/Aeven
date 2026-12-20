@@ -137,7 +137,7 @@ function withFilm(turns: readonly TurnDeliverables[], turn: number, film: FilmFo
 /** The `turnDeliverables` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnDeliverablesProjectionDefinition = {
   key: 'turnDeliverables',
-  stateVersion: 6,
+  stateVersion: 7,
   stateSchema,
   init: () => EMPTY,
   apply: (state, event) => {

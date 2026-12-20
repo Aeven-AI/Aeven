@@ -849,6 +849,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           if (root !== undefined && !fs.contains(root, target)) throw new Error(`output_files: "${path}" is outside the conversation folder`)
           return { path, before: await fs.stat(target, exec.signal) }
         }))
+        const watch = await watchProduced()
         const result = finishForeground(await ctx.shell.run(ctx.shell.resolve({ ...request, signal: exec.signal })))
         const producedFiles: { path: string; created: boolean; appEntry?: boolean }[] = []
         const producedTargets: FsTarget[] = []
@@ -869,7 +870,11 @@ export function apply(ctx: Context, config: Config = {}): void {
             producedTargets.push(target)
           }
         }
-        return recordOutputs(fs, root, result, producedFiles, producedTargets)
+        const recorded = await recordOutputs(fs, root, result, producedFiles, producedTargets)
+        // The declared outputs are the command's deliverables; what it changed inside an app is the app's code beside them.
+        const changed = (await watch?.read(exec.signal))?.sources ?? []
+        const sources = changed.filter(file => !producedFiles.some(output => output.path === file.path))
+        return sources.length === 0 ? recorded : { ...recorded, producedFiles: [...recorded.producedFiles, ...sources] }
       }
       if (args.run_in_background === true) {
         // Undeclared keys are allowed, so schema omission also needs enforcement.
