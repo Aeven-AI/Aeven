@@ -972,9 +972,10 @@ Membership is re-derived rather than trusted because the durable record is not s
  * @param path - Existing directory to own, in a fully qualified path spelling.
  * @param title - Display title used only when a new record is created.
  * @param owner - Account id of the signed-in user registering the directory; absent when nobody is signed in.
+ * @param prepare - {@link WorkspacePreparation}, for a workspace whose id must be recorded before others see it.
  * @returns the existing or newly durable workspace.
  */
-async create(path: string, title?: string, owner?: string): Promise<Workspace>
+async create(path: string, title?: string, owner?: string, prepare?: WorkspacePreparation): Promise<Workspace>
 
 /**
  * Create or reuse a hidden workspace for an existing directory: one registered only so its files travel between
@@ -982,9 +983,10 @@ async create(path: string, title?: string, owner?: string): Promise<Workspace>
  * owner is returned as it is, hidden or not.
  * @param path - Existing directory to own, in a fully qualified path spelling.
  * @param owner - Account id the directory's files belong to.
+ * @param prepare - {@link WorkspacePreparation}, for a workspace whose id must be recorded before others see it.
  * @returns the existing or newly durable workspace.
  */
-async createHidden(path: string, owner: string): Promise<Workspace>
+async createHidden(path: string, owner: string, prepare?: WorkspacePreparation): Promise<Workspace>
 
 /**
  * Create one workspace under a title, owned by the account that asks for it.

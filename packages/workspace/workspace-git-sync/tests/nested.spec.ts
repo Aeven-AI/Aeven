@@ -170,6 +170,9 @@ async function website(made: ReturnType<typeof account>) {
   return { remote, folder }
 }
 
+// Each test runs some hundred Git processes, which take several times as long on a busy computer.
+vi.setConfig({ testTimeout: 20_000 })
+
 describe('a repository inside a repository workspace', () => {
   it('is found inside a work tree whether Git ignores its folder or not', async () => {
     const made = account()

@@ -33,7 +33,7 @@ import { installProxyFromEnvironment } from '@aeven/http-proxy'
 import type {} from '@aeven/host-webserver'
 import { AVN_LAUNCH_ENVIRONMENT_KEY, type LaunchEnvironmentSnapshot } from '@aeven/launch-environment'
 import { provideCmdline, type AppReady } from '@aeven/cmdline'
-import { createProcessShutdown, type ProcessShutdown } from './process-shutdown.ts'
+import { createProcessShutdown, watchStopping, type ProcessShutdown } from './process-shutdown.ts'
 
 const NAME = 'avn'
 
@@ -238,12 +238,14 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
   }
   const app: { current?: Context } = {}
   const appReady = createAppReady()
+  let stopping: (() => string[]) | undefined
   const shutdown = createProcessShutdown(async () => {
     if (releaseHost !== undefined) await withdrawHostUrl(resolveAvnHome(), process.pid)
+    if (app.current !== undefined) stopping = watchStopping(app.current)
     await app.current?.fiber.dispose()
     await disposeProxy()
     await releaseHost?.()
-  })
+  }, undefined, undefined, undefined, undefined, () => stopping?.() ?? [])
   const signalShutdown = new AbortController()
   const interrupt = (code: number): void => {
     signalShutdown.abort()

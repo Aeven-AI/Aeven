@@ -5,13 +5,16 @@
  */
 import { existsSync, readFileSync, rmSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { brandString } from '@aeven/brand'
 import type { WorkspaceId } from '@aeven/workspace'
 import { repositoryUnit } from '../src/nested.ts'
 import type { Checkpoint } from '../src/work-state.ts'
 import type { Git, GitResult, GitRun } from '../src/git.ts'
 import { account, git, realGit, write, type Device } from './devices.ts'
+
+// Each test runs dozens of real Git commands, which take several times longer while other work fills the machine.
+vi.setConfig({ testTimeout: 20_000 })
 
 const unit = repositoryUnit(brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111'))
 const signal = new AbortController().signal
@@ -71,6 +74,32 @@ async function setup(skip: readonly string[] = [], runner?: Git, confined = fals
 }
 
 describe('changes on two devices', () => {
+  it('does not put back a file the other device renamed when this one wrote a checkpoint while the file was coming in', async () => {
+    let passing: Promise<unknown> | undefined
+    const { desktop, laptop } = await setup([], hooked(async (args) => {
+      // The last command of bringing work in, when the file is already here: a pass runs now, as on its timer.
+      if (args[0] !== 'reset' || args[1] !== '--quiet' || passing !== undefined) return undefined
+      passing = desktop.leave()
+      await Promise.race([passing, new Promise((resolve) => { setTimeout(resolve, 500) })])
+      return undefined
+    }))
+    laptop.edit('first name.md', 'draft\n', 10)
+    await laptop.leave()
+    await desktop.begin()
+    await passing
+    expect(desktop.read('first name.md')).toBe('draft\n')
+
+    await laptop.git('clean', '-fdq')
+    laptop.edit('second name.md', 'draft\n', 10)
+    await laptop.begin()
+    await laptop.leave()
+    await desktop.begin()
+    for (const copy of [laptop, desktop]) {
+      expect(copy.read('second name.md')).toBe('draft\n')
+      expect(copy.has('first name.md')).toBe(false)
+    }
+  })
+
   it('come together on both, leaving no stash', async () => {
     const { desktop, laptop } = await setup()
     desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
@@ -176,6 +205,110 @@ describe('changes on two devices', () => {
     await desktop.begin()
     expect(desktop.has('laptop.txt')).toBe(true)
     expect(desktop.has('cloud.txt')).toBe(true)
+  })
+})
+
+describe('what one device changed since both held the same', () => {
+  /** Both hold the desktop's draft and its edit, and the laptop has published them as its own state. */
+  async function together() {
+    const devices = await setup()
+    const { desktop, laptop } = devices
+    desktop.edit('first name.md', 'draft\n', 10)
+    desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
+    await desktop.leave()
+    await laptop.begin()
+    await laptop.leave()
+    return devices
+  }
+
+  it('is not undone by a copy of its own earlier state from the other device', async () => {
+    const { desktop, laptop } = await together()
+    // The laptop's copy counts as later work, though it holds what the desktop shared and nothing else.
+    laptop.edit('passing.txt', 'passing\n', 20)
+    await laptop.leave()
+    rmSync(join(laptop.path, 'passing.txt'))
+    await laptop.leave()
+
+    rmSync(join(desktop.path, 'first name.md'))
+    desktop.edit('second name.md', 'draft\n', 10)
+    await desktop.begin()
+    expect(desktop.has('first name.md')).toBe(false)
+    await desktop.leave()
+    await laptop.begin()
+    for (const copy of [desktop, laptop]) {
+      expect(copy.has('first name.md')).toBe(false)
+      expect(copy.read('second name.md')).toBe('draft\n')
+    }
+  })
+
+  it.each([['a file it renamed', 'second name.md'], ['a file it deleted', undefined]] as const)(
+    'stays beside new work of the other device: %s and an edit it took back', async (_what, renamed) => {
+      const { desktop, laptop } = await together()
+      laptop.edit('laptop.txt', 'laptop\n', 20)
+      laptop.edit('nav.txt', lines({ 3: 'laptop' }), 20)
+      await laptop.leave()
+
+      rmSync(join(desktop.path, 'first name.md'))
+      if (renamed !== undefined) desktop.edit(renamed, 'draft\n', 10)
+      await desktop.git('checkout', '--', 'app.txt')
+      await desktop.begin()
+      await desktop.leave()
+      await laptop.begin()
+      for (const copy of [desktop, laptop]) {
+        expect(copy.has('first name.md')).toBe(false)
+        expect(copy.has('second name.md')).toBe(renamed !== undefined)
+        expect(copy.read('app.txt')).toBe(lines())
+        expect(copy.read('laptop.txt')).toBe('laptop\n')
+        expect(copy.read('nav.txt')).toBe(lines({ 3: 'laptop' }))
+      }
+      expect(await desktop.stashes()).toBe(0)
+    },
+  )
+
+  it.each(['write-tree', 'ls-tree'])('leaves the work tree as it was when Git cannot answer %s', async (command) => {
+    let failing = false
+    const { desktop, laptop } = await setup([], hooked(args => Promise.resolve(
+      failing && args[0] === command && !args.includes('-r') ? { exitCode: 128, stdout: '', stderr: 'index.lock' } : undefined,
+    )))
+    desktop.edit('first name.md', 'draft\n', 10)
+    desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)
+    await desktop.leave()
+    await laptop.begin()
+    laptop.edit('app.txt', lines({ 1: 'laptop' }), 20)
+    laptop.edit('first name.md', 'laptop\n', 20)
+    await laptop.leave()
+    desktop.edit('desktop.txt', 'desktop\n', 500)
+    failing = true
+    await desktop.begin().catch(() => {})
+    expect(desktop.read('app.txt')).toBe(lines({ 1: 'desktop' }))
+    expect(desktop.read('first name.md')).toBe('draft\n')
+    expect(desktop.read('desktop.txt')).toBe('desktop\n')
+    expect(await desktop.stashes()).toBe(0)
+
+    failing = false
+    await desktop.begin()
+    expect(desktop.read('app.txt')).toBe(lines({ 1: 'laptop' }))
+    expect(desktop.read('first name.md')).toBe('laptop\n')
+    expect(desktop.read('desktop.txt')).toBe('desktop\n')
+  })
+
+  it('comes in over the older state here, which new work here leaves as it was', async () => {
+    const { desktop, laptop } = await together()
+    rmSync(join(laptop.path, 'first name.md'))
+    laptop.edit('app.txt', lines({ 1: 'laptop' }), 20)
+    await laptop.leave()
+    desktop.edit('desktop.txt', 'desktop\n', 500)
+    await desktop.begin()
+    await desktop.leave()
+    await laptop.begin()
+    for (const copy of [desktop, laptop]) {
+      expect(copy.has('first name.md')).toBe(false)
+      expect(copy.read('app.txt')).toBe(lines({ 1: 'laptop' }))
+      expect(copy.read('desktop.txt')).toBe('desktop\n')
+    }
+    expect(await desktop.stashes()).toBe(0)
+    // What this device held before stays in its Git.
+    expect(await desktop.git('show', 'refs/aeven/replaced:app.txt')).toBe(lines({ 1: 'desktop' }))
   })
 })
 

@@ -157,19 +157,21 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
     fileStatus: () => undefined,
     filesPaused: () => false,
     get: (id: string) => workspaces.find(workspace => workspace.id === id),
-    create: async (path: string, title: string, owner: string) => {
+    create: async (path: string, title: string, owner: string, prepare?: (id: string) => Promise<void>) => {
       created.push({ path, title, owner })
       const sessionIds: string[] = []
       const id = `ws-new-${created.length}`
+      await prepare?.(id)
       workspaces.push({
         id, kind: 'folder', path: await realpath(path), owner, title, sessionIds,
         detachSession: async (sessionId: string) => { detached.push(sessionId); sessionIds.splice(sessionIds.indexOf(sessionId), 1) },
       })
       return { id }
     },
-    createHidden: async (path: string, owner: string) => {
+    createHidden: async (path: string, owner: string, prepare?: (id: string) => Promise<void>) => {
       created.push({ path, title: basename(path), owner, hidden: true })
       const id = `ws-hidden-${created.length}`
+      await prepare?.(id)
       workspaces.push({ id, kind: 'folder', path: await realpath(path), owner, title: basename(path), sessionIds: [] })
       return { id }
     },
@@ -183,8 +185,9 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
     trashWorkspace: async (id: string) => { trashed.push(id) },
     delete: async (id: string) => {
       deleted.push(id)
-      workspaces.splice(workspaces.findIndex(workspace => workspace.id === id), 1)
-      return true
+      const at = workspaces.findIndex(workspace => workspace.id === id)
+      if (at !== -1) workspaces.splice(at, 1)
+      return at !== -1
     },
   } as never)
   ctx.provide('sync', {
@@ -751,6 +754,24 @@ describe('working on a project together', () => {
     expect(b.joined.get(`${projectId}/${RECIPIENT.userId}`)).toBe(ownerKey)
     // Accepting gave the member an empty folder workspace for the members' files to fill.
     expect(b.created).toEqual([{ path: join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan'), title: 'Plan', owner: RECIPIENT.userId }])
+  })
+
+  it('links an accepted invitation\'s workspace to the project before anybody sees the workspace', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    const { workspaceRegistry: registry, sync } = b.ctx
+    const create = registry.create.bind(registry)
+    let linked: unknown
+    vi.spyOn(registry, 'create').mockImplementation(async (path, title, owner, prepare) => await create(path, title, owner, async (id) => {
+      await prepare?.(id)
+      const links = await sync.openDocument(owner!, 'workspace/shared-projects')
+      linked = links.doc.getMap('workspaces').get(id)
+      links.close()
+    }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    expect(linked).toEqual({ projectId })
   })
 
   it('seals the key for an invited account that has one, so the project syncs there the moment it accepts', async () => {

@@ -68,7 +68,10 @@ export interface Config {
   requestTimeoutMs: number
   /** Longest one event long poll waits for an event, in seconds. */
   eventsWaitS: number
-  /** Time between asking the process to stop and killing it, in milliseconds. */
+  /**
+   * Time between asking the process to stop and killing it, in milliseconds. Syncthing can wait 10 s for a connection,
+   * while an application that quits gives all its plugins 5 s together; a killed Syncthing keeps its database.
+   */
   stopGraceMs: number
   /** First wait before restarting a process that exited unexpectedly, doubling per consecutive failure, in milliseconds. */
   restartMs: number
@@ -224,7 +227,7 @@ export default class SyncthingFileSync extends FileSync {
     startupTimeoutMs: Schema.natural().min(1_000).default(30_000),
     requestTimeoutMs: Schema.natural().min(1_000).default(15_000),
     eventsWaitS: Schema.natural().min(1).default(60),
-    stopGraceMs: Schema.natural().min(100).default(10_000),
+    stopGraceMs: Schema.natural().min(100).default(3_000),
     restartMs: Schema.natural().min(100).default(1_000),
     restartMaxMs: Schema.natural().min(1_000).default(60_000),
   })

@@ -1,6 +1,7 @@
 /** Bounded, escalating process shutdown for the long-lived CLI surfaces. */
 
 import { spawn } from 'node:child_process'
+import { FiberState, type Context, type Fiber } from '@deepseek-ai/cordis'
 
 /** Maximum grace allowed for the application tree to dispose before process exit. */
 export const PROCESS_SHUTDOWN_TIMEOUT_MS = 5_000
@@ -40,6 +41,21 @@ export function exitNow(code: number, graceMs = FORCED_EXIT_GRACE_MS): void {
   process.exit(code)
 }
 
+/**
+ * Note every plugin of an application, to name the ones that hold up its disposal. Call it before disposal starts: a
+ * plugin leaves the registry as soon as it begins to stop.
+ * @param ctx - the application's root context.
+ * @returns a function that lists the plugins still stopping; a plugin that only waits for another one is left out.
+ */
+export function watchStopping(ctx: Context): () => string[] {
+  const fibers = [...ctx.registry.values()].flatMap(runtime => [...runtime.fibers])
+  return () => {
+    const stopping = fibers.filter(fiber => fiber.state === FiberState.UNLOADING)
+    const waiting = new Set<Fiber>(stopping.map(fiber => fiber.parent.fiber))
+    return [...new Set(stopping.filter(fiber => !waiting.has(fiber)).map(fiber => fiber.name))].sort()
+  }
+}
+
 /** Process-exit controller shared by normal completion and Unix signal handlers. */
 export interface ProcessShutdown {
   /** Start or join graceful disposal before allowing natural completion with `code`. */
@@ -57,6 +73,7 @@ export interface ProcessShutdown {
  * @param complete - Function that records the natural completion code, replaceable by tests.
  * @param timeoutMs - Grace before forced exit, replaceable by tests.
  * @param warn - Reports why the process is forced to exit, replaceable by tests.
+ * @param stopping - Names what disposal still waits for, for the warning before a forced exit.
  * @returns A controller whose normal calls coalesce and whose repeated signal call escalates.
  */
 export function createProcessShutdown(
@@ -65,6 +82,7 @@ export function createProcessShutdown(
   complete: (code: number) => void = (code) => { process.exitCode = code },
   timeoutMs = PROCESS_SHUTDOWN_TIMEOUT_MS,
   warn: (message: string) => void = (message) => { process.stderr.write(`${message}\n`) },
+  stopping: () => readonly string[] = () => [],
 ): ProcessShutdown {
   let pending: Promise<void> | undefined
   let timeout: ReturnType<typeof setTimeout> | undefined
@@ -93,7 +111,8 @@ export function createProcessShutdown(
   const start = (code: number): Promise<void> => {
     if (pending !== undefined) return pending
     timeout = setTimeout(() => {
-      warn(`shutdown: the application did not finish disposing within ${String(timeoutMs)} ms; exiting`)
+      const names = stopping().join(', ')
+      warn(`shutdown: the application did not finish disposing within ${String(timeoutMs)} ms; exiting${names === '' ? '' : `; still stopping: ${names}`}`)
       forceExitOnce(code)
     }, timeoutMs)
     pending = Promise.resolve().then(dispose).then(

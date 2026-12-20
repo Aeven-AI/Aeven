@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Mirrors the account namespaces of each account that `ctx.sync` serves: every namespace registered with `reach: 'account'`, such as the file-sync ignore patterns, lives in the `settings/account` document, and each device applies a section another device changed through `ctx.settings.replace`. An empty document is seeded from this device; otherwise the account's stored settings win over this device's, and a namespace that keeps the device reach (appearance, language, default model, composer and media choices, ports, paths, provider keys, device support) never leaves the device, including one a Host keeps per account through `perAccount`. See the [account sync group](../../sync/README.md).
+Mirrors the account namespaces of each account that `ctx.sync` serves: every namespace registered with `reach: 'account'`, such as the file-sync ignore patterns, lives in the `settings/account` document, and each device applies a section another device changed through `ctx.settings.replace`. Each section carries the time it was written, so of two changes made on devices that were apart the later one stands, and a change made while the document could not open is published once it opens. A namespace the document lacks is published once the account's history arrived; otherwise the account's stored settings win over this device's. A namespace that keeps the device reach (appearance, language, default model, composer and media choices, ports, paths, provider keys, device support) never leaves the device, including one a Host keeps per account through `perAccount`. See the [account sync group](../../sync/README.md).
 
 ## Table of Contents
 
@@ -30,7 +30,7 @@ None of its own; a changed namespace reaches a request the way a local settings 
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Merged per namespace** — a whole section is replaced when it changes, so two devices editing the same namespace at once keep the later section rather than merging fields within it.
+- **Merged per namespace** — a whole section is replaced when it changes, so two devices editing the same namespace at once keep the later section rather than merging fields within it. A section an earlier build wrote carries no time and is taken as it is.
 - **The device's section is lost on first contact** — a device that joins an account whose settings document already holds a namespace adopts the account's section.
 - **Shared with the group** — the rest of account sync's limits are in the [group README](../../sync/README.md#known-limitations-and-deferred-work).
 

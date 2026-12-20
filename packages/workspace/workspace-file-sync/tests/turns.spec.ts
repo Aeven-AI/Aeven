@@ -66,7 +66,7 @@ async function pair(): Promise<[Device, Device]> {
   return [mac, laptop]
 }
 
-const entry = (device: Device, session: string = chat) => device.doc.getMap<{ running?: true }>('turns').get(session)
+const entry = (device: Device, session: string = chat) => device.doc.getMap<{ peer: string; running?: true }>('turns').get(session)
 
 describe('the files a conversation\'s last turn left', () => {
   it('holds the next device back until they arrived', async () => {
@@ -96,6 +96,19 @@ describe('the files a conversation\'s last turn left', () => {
     }, 60)
     expect(await laptop.turns.missing(chat, never)).toBeUndefined()
     expect(ended).toBe(true)
+  })
+
+  it('leaves the entry of a device that changed files while this one listed its own', async () => {
+    const [mac, laptop] = await pair()
+    mac.turns.began(chat, '/aeven/chats')
+    mac.write('chats/app.html')
+    const listed = mac.turns.ended(chat)
+    laptop.turns.began(chat, '/aeven/chats')
+    await listed
+    expect(entry(mac)).toMatchObject({ peer: 'laptop', running: true })
+    laptop.write('chats/app.html')
+    await laptop.turns.ended(chat)
+    expect(await mac.turns.missing(chat, never)).toBe('laptop')
   })
 
   it('covers a file written before the change was stated', async () => {

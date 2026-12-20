@@ -100,6 +100,27 @@ describe('personalization sync', () => {
     await vi.waitFor(() => { expect(other.store.read(OWNER).notes).toBe('new') })
   })
 
+  it('does not let a change that waited for sync overrule a later one of another device', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const network = new MemorySyncNetwork()
+      const other = home(network.device())
+      const device = network.device('starting')
+      const waiting = home(device)
+      waiting.store.update(OWNER, { notes: 'earlier' })
+      await waiting.sync.publish(OWNER, ['notes'])
+      vi.setSystemTime(Date.now() + 60_000)
+      other.store.update(OWNER, { notes: 'later' })
+      await other.sync.publish(OWNER, ['notes'])
+      vi.setSystemTime(Date.now() + 60_000)
+      device.state = 'online'
+      await waiting.sync.attach(OWNER)
+      expect([waiting.store.read(OWNER).notes, other.store.read(OWNER).notes]).toEqual(['later', 'later'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('seeds an empty document only from a caught-up device whose person changed something', async () => {
     const network = new MemorySyncNetwork()
     const plain = home(network.device())

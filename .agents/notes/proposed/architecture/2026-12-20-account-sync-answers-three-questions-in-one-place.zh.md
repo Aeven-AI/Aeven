@@ -33,14 +33,16 @@ Status: proposed
 | 转让后从回收站恢复的项目再次进入回收站 | 停用已转让的项目会等待账户的历史到达 |
 | 同步之前设置的个性化未到达其他设备 | 文档缺少的字段在历史到达之后发布 |
 | 同步之前给出的评分留在原设备上 | 打开文档时以其时间发布这些评分 |
+| 设置分节回退到断开期间较早的更改、在账户历史到达期间覆盖账户的分节、在文档打开前更改时丢失，或恢复默认值后在其他设备上保留旧值 | 每个分节都带有其时间，并遵循 `writeField`、`keepLaterFields` 和 `WaitingKeys` |
+| 等待同步的个性化字段覆盖了另一台设备较晚的更改 | 等待的字段以其更改时间为准 |
 | 文档无法打开期间对回收站、归档、项目、bot、面板、评分或能力所做的更改丢失 | `WaitingKeys` 在文档打开时发布它们 |
+| 在断开期间对同一项目所做的两次移动，以最后到达的为准 | 文件夹描述以可选字段 `movedAt` 携带移动的时间，以较晚的移动为准 |
+| 一台设备上保存的文件，在另一台设备完成的列表随后到达时被视为未写入 | 完成的列表只结束其设备已看到的写入 |
+| 在 Git 项目中重命名或删除的文件，或在其中撤回的编辑，从仍持有较早状态的设备返回 | 设备保留自己发布的状态，并将两份副本与两者最后共同持有的状态比较 |
 
-## Remaining steps
+## Guard against copies
 
-- **设置与个性化。** `@aeven/sync` 中的 `keepLaterFields` 取代个性化中的同名函数，同步的设置也使用它，时间存放在同一映射的第二个键下。个性化中等待的字段也采用更改的时间。
-- **文件夹。** `folderSettled` 取代对 `needFiles` 和 `failedFiles` 的比较，文件夹描述以可选字段携带移动的时间。
-- **在场。** `devicePresent` 取代对 `seenAt` 的比较，`desktops` 的顺序成为选择设备的规则。
-- **检查。** `verify-account-sync` 报告负责处之外手写的规则副本：读取 `catchingUp`、将状态与 `disabled` 或 `starting` 比较、对 `seenAt` 做运算，以及直接以当前时间作为条目时间。有正当理由之处连同其理由列入清单。
+`folderSettled` 与 `missingFiles`、`devicePresent` 与 `deviceGone` 取代了各自规则的副本。`verify-account-sync` 报告新的副本：在负责处之外读取 `catchingUp`、比较 `needFiles` 与 `failedFiles`，或对 `seenAt` 做运算。它不评判将同步状态与 `disabled` 或 `starting` 的比较，文件与租约的 Consumer 用这种比较询问设备是否交换任何内容。
 
 ## Alternatives considered
 

@@ -1218,6 +1218,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   WorkflowAgentEndInfo: 'event-local snapshot is owned by packages/workflow/workflow/src/index.ts',
   WorkflowAgentInfo: 'event-local snapshot is owned by packages/workflow/workflow/src/index.ts',
   WorkflowResultInfo: 'event-local snapshot is owned by packages/workflow/workflow/src/index.ts',
+  WorkspacePreparation: 'callback of workspaceRegistry.create and createHidden — packages/workspace/workspace/README.md owns it',
 }
 
 /** Repository data policy consumed by the Cordis catalog projector. */

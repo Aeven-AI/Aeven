@@ -92,6 +92,8 @@ export class FakeRelay {
   turnedAway = 0
   /** Accounts by the sync grant that opens them, presented as `Authorization: Grant <token>`. */
   readonly grants = new Map<string, string>()
+  /** Accounts by the session token that opens them, beside the `ok-<account>` tokens of this package's own specs. */
+  readonly bearers = new Map<string, string>()
   /** Shared projects by id: the key id members encrypt under, and the member accounts. */
   readonly projects = new Map<string, { keyId: string; members: Set<string> }>()
   private nextPeer = 0
@@ -140,7 +142,8 @@ export class FakeRelay {
   private ownerOf(authorization: string | string[] | undefined): string | undefined {
     if (typeof authorization !== 'string') return undefined
     if (authorization.startsWith('Grant ')) return this.grants.get(authorization.slice('Grant '.length))
-    return authorization.startsWith('Bearer ok-') ? authorization.slice('Bearer ok-'.length) : undefined
+    const token = authorization.slice('Bearer '.length)
+    return token.startsWith('ok-') ? token.slice('ok-'.length) : this.bearers.get(token)
   }
 
   /**

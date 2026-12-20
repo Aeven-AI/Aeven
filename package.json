@@ -54,6 +54,7 @@
     "test:snapshot": "vitest run --config vitest.snapshot.config.ts",
     "test:snapshot:record": "AVN_SNAPSHOT=record vitest run --config vitest.snapshot.config.ts --update=all",
     "test:snapshot:refresh": "AVN_SNAPSHOT=refresh vitest run --config vitest.snapshot.config.ts",
+    "test:devices": "vitest run --config vitest.devices.config.ts",
     "test:web": "npm run build && npm run test:web:built",
     "test:web:built": "vitest run --config vitest.web.config.ts",
     "test:web:refresh": "npm run build && AVN_SNAPSHOT=refresh vitest run --config vitest.web.config.ts",

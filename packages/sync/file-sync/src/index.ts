@@ -92,6 +92,26 @@ export interface FileSyncFolderStatus {
   error?: string
 }
 
+/**
+ * Whether a shared folder holds everything the peers it has heard from hold, beyond files this device cannot store.
+ * Before a device reaches a peer it agrees with itself on what it has, so a folder that another device announced needs
+ * a second sign that its content arrived, such as a file count or a file of the announced size.
+ * @param status - the folder's status, or undefined before the transport reported it.
+ * @returns whether no announced change is missing here.
+ */
+export function folderSettled(status: FileSyncFolderStatus | undefined): status is FileSyncFolderStatus {
+  return status?.state === 'idle' && missingFiles(status) === 0
+}
+
+/**
+ * How many files this device still has to receive, without those it cannot store, which stay counted as needed.
+ * @param status - the folder's status, or undefined before the transport reported it.
+ * @returns the number of files.
+ */
+export function missingFiles(status: FileSyncFolderStatus | undefined): number {
+  return status === undefined ? 0 : Math.max(0, status.needFiles - status.failedFiles)
+}
+
 /** Where an absolute path lies in a shared folder. */
 export interface FileSyncPlace {
   /** The folder. */
