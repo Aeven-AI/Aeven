@@ -4,6 +4,7 @@
  * downloaded headless shell serves them all.
  * @module @aeven/motion-hyperframes/browser
  */
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
@@ -79,6 +80,58 @@ export async function resolveBrowser(
     platform,
   })
   return browser.executablePath
+}
+
+/** The part of a Puppeteer browser {@link openTab} calls. */
+export interface TabBrowser<Page> {
+  target(): { createCDPSession(): Promise<{ send(method: 'Target.createTarget', params: { url: string }): Promise<unknown>; detach(): Promise<void> }> }
+  waitForTarget(
+    predicate: (target: { url(): string }) => boolean, options: { signal: AbortSignal },
+  ): Promise<{ page(): Promise<Page | null> }>
+}
+
+/**
+ * Wait for work on a browser until the browser is ended. Puppeteer leaves some of its promises, such as a start's,
+ * open for good when the browser ends during them.
+ * @param work - what is waited for; its failure after the signal is ignored.
+ * @param signal - the signal the browser was started with, which ends it.
+ * @returns what the work returns.
+ * @throws The work's failure, or the signal's reason once it aborts.
+ */
+export async function untilEnded<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let give: (() => void) | undefined
+  const ended = new Promise<never>((_resolve, reject) => {
+    give = () => { reject(signal.reason as Error) }
+    if (signal.aborted) give()
+    else signal.addEventListener('abort', give, { once: true })
+  })
+  try {
+    return await Promise.race([work, ended])
+  } finally {
+    if (give !== undefined) signal.removeEventListener('abort', give)
+  }
+}
+
+/**
+ * Open a tab. Puppeteer's own `newPage` waits 30 seconds for the tab of a browser that ended meanwhile, and its timer
+ * keeps the Host's process running for as long.
+ * @param browser - a started browser.
+ * @param signal - the signal the browser was started with, which ends it.
+ * @returns the tab, on an empty page.
+ * @throws When the browser ends first or opens no tab.
+ */
+export async function openTab<Page>(browser: TabBrowser<Page>, signal: AbortSignal): Promise<Page> {
+  // The address names this tab among others opened at the same time.
+  const url = `about:blank#${randomUUID()}`
+  const session = await browser.target().createCDPSession()
+  await session.send('Target.createTarget', { url })
+  // Puppeteer does not notice a signal that aborted before its wait began.
+  signal.throwIfAborted()
+  const target = await browser.waitForTarget(candidate => candidate.url() === url, { signal })
+  await session.detach()
+  const page = await target.page()
+  if (page === null) throw new Error('motion-hyperframes: the browser opened no tab')
+  return page
 }
 
 /**

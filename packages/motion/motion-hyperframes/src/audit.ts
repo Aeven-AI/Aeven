@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { withMotionAuditScript, type MotionAuditSamples } from '@aeven/motion'
+import { openTab, untilEnded, type TabBrowser } from './browser.ts'
 
 /** The part of Puppeteer's page this module calls. */
 interface AuditPage {
@@ -20,8 +21,7 @@ interface AuditPage {
 }
 
 /** The part of Puppeteer's browser this module calls. */
-interface AuditBrowser {
-  newPage(): Promise<AuditPage>
+interface AuditBrowser extends TabBrowser<AuditPage> {
   close(): Promise<void>
   process(): ChildProcess | null
 }
@@ -35,6 +35,7 @@ interface AuditPuppeteer {
     handleSIGINT: boolean
     handleSIGTERM: boolean
     handleSIGHUP: boolean
+    signal: AbortSignal
   }): Promise<AuditBrowser>
 }
 
@@ -55,7 +56,7 @@ async function producerPuppeteer(): Promise<AuditPuppeteer> {
  * @param chromePath - Chromium executable.
  * @param times - film times in seconds.
  * @param readyMs - how long the composition's player may take to report ready, in milliseconds.
- * @param signal - cancellation; the browser closes when it aborts.
+ * @param signal - cancellation; it ends the browser, also one that is still starting.
  * @returns the page's samples, or undefined when the page carries no HyperFrames player to seek.
  * @throws When the browser cannot start, the page fails to load, or the player does not report ready in time.
  */
@@ -68,20 +69,19 @@ export async function auditComposition(
     const pagePath = join(scratch, 'page.html')
     await writeFile(pagePath, await withMotionAuditScript(html))
     signal.throwIfAborted()
-    const browser = await puppeteer.launch({
+    const browser = await untilEnded(puppeteer.launch({
       executablePath: chromePath,
       headless: basename(chromePath).includes('headless-shell') ? 'shell' : true,
       args: ['--no-sandbox', '--disable-gpu', '--font-render-hinting=none'],
-      // The Host ends on these signals by disposing its plugins, which aborts the audit and closes the browser.
+      // The Host ends on these signals by disposing its plugins, which aborts the audit and ends the browser.
       handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
-    })
+      signal,
+    }), signal)
     // A program Chrome started, such as Google's updater, may outlive it and hold its output pipes.
     const chrome = browser.process()
     chrome?.once('exit', () => { for (const pipe of chrome.stdio) pipe?.destroy() })
-    const abort = (): void => { void browser.close() }
-    signal.addEventListener('abort', abort, { once: true })
-    try {
-      const page = await browser.newPage()
+    const measure = async (): Promise<MotionAuditSamples | undefined> => {
+      const page = await openTab(browser, signal)
       await page.goto(pathToFileURL(pagePath).href, { waitUntil: 'load', timeout: readyMs })
       await page.waitForFunction('globalThis.__playerReady === true && globalThis.__player !== undefined', { timeout: readyMs })
       const frame = await page.evaluate<{ width: number; height: number }>(`(() => {
@@ -90,10 +90,11 @@ export async function auditComposition(
       })()`)
       await page.setViewport(frame)
       const samples = await page.evaluate<MotionAuditSamples | null>(`globalThis.__avnMotionAudit(${JSON.stringify(times)})`)
-      signal.throwIfAborted()
       return samples ?? undefined
+    }
+    try {
+      return await untilEnded(measure(), signal)
     } finally {
-      signal.removeEventListener('abort', abort)
       await browser.close()
     }
   } finally {

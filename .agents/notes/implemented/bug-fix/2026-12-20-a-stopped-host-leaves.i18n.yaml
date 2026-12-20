@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-20-a-stopped-host-leaves.md
-2026-12-20-a-stopped-host-leaves.md: b6cddce4ba3202ce96234e20265fac590ce769c8
-2026-12-20-a-stopped-host-leaves.zh.md: 094ecf9245c24c1a91d1ca763df77067277dee46
+2026-12-20-a-stopped-host-leaves.md: e783f9a24f595ff0bb9476fb820dea91b28c9b39
+2026-12-20-a-stopped-host-leaves.zh.md: 83c815c666b98bf372981803e2bd7a9f32491d1d
