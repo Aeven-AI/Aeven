@@ -14,7 +14,10 @@ import { Config, apply, type ArtifactThumbs, type Config as ConfigValue } from '
 import { PreviewBrowser } from '../src/browser.ts'
 
 const dirs: string[] = []
-afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
+// A background draw can still write into the cache folder while it is removed, so a folder found filled again is retried.
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })))
+})
 async function scratch(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'artifact-route-'))
   dirs.push(dir)
