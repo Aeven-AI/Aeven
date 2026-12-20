@@ -1220,6 +1220,24 @@
   --avn-spinner-size: 16px;
 }
 
+/* Beside Unpublish, Update or View takes the rest of the row, so the two end where the address above them does. */
+.publishRemove + .publishAction {
+  flex: 1;
+  min-width: 0;
+}
+
+.publishActionLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.publishActionIcon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
 /* Unpublish: a circle as tall as the action beside it, in the same fill. */
 .publishFooter > .publishRemove {
   flex: none;
