@@ -33,7 +33,7 @@ import { brotliCompress, brotliDecompress, constants } from 'node:zlib'
 import type { Map as YMap, YMapEvent, Transaction } from 'yjs'
 import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@aeven/session'
 import type { SessionEraseOrigin, SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
-import { LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
+import { caughtUp, deviceGone, devicePresent, LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentError, AttachmentId, type AttachmentStore } from '@aeven/attachment'
 import type { DesktopModelGroup, HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedDeviceJobs, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
 import { JOBS, SharedJobs } from './jobs.ts'
@@ -1393,7 +1393,7 @@ export class SessionMirror {
     } catch (error) {
       // Another conversation's unpublished events fail the call too; those do not make this device behind.
       const status = this.sync.status(this.owner)
-      if (status.state !== 'online' || status.catchingUp === true) throw error
+      if (!caughtUp(status)) throw error
     }
   }
 
@@ -2441,11 +2441,8 @@ export class SessionMirror {
       // always-on device runs one a desktop ran. Only a desktop the session was moved to, by the user's choice or for a
       // model only that desktop serves, keeps it while its stamp is fresh. Input for a turn running elsewhere goes to
       // its runner, which `runnerOf` names.
-      const entry = devices.get(writer)
-      const stale = entry?.offline === true
-        || (entry?.seenAt !== undefined && Date.now() - entry.seenAt > this.tuning.presenceWindowMs)
-      const pinnedHere = this.entries().get(sessionId)?.pinned === true && entry?.seenAt !== undefined && !stale
-      if (pinnedHere) home = writer
+      const pinned = this.entries().get(sessionId)?.pinned === true
+      if (pinned && devicePresent(devices.get(writer), this.tuning.presenceWindowMs)) home = writer
     } else if (writer === undefined && devices.get(me)?.alwaysOn === true) {
       // A conversation no device has run yet goes to the desktop the user chose for it, else stays here.
       home = this.firstHome(sessionId)
@@ -2566,12 +2563,11 @@ export class SessionMirror {
    */
   private desktops(): HandoffDesktop[] {
     const me = this.device()
-    const now = Date.now()
     const listed: HandoffDesktop[] = []
     const published = this.docs?.names.doc.getMap<unknown>(PUBLISHED_MODELS)
     for (const [id, entry] of this.devices()?.entries() ?? []) {
       if (id === me || entry.alwaysOn === true) continue
-      const present = entry.seenAt !== undefined && entry.offline !== true && now - entry.seenAt <= this.tuning.presenceWindowMs
+      const present = devicePresent(entry, this.tuning.presenceWindowMs)
       const models = publishedModels(published?.get(id))
       listed.push({
         device: id, name: entry.name, present,
@@ -3120,10 +3116,7 @@ export class SessionMirror {
 
   /** Whether a device is known to be gone; one that never stamped its presence is not. */
   private away(device: string): boolean {
-    const entry = this.devices()?.get(device)
-    if (entry?.offline === true) return true
-    return entry !== undefined && entry.alwaysOn !== true && entry.seenAt !== undefined
-      && Date.now() - entry.seenAt > this.tuning.presenceWindowMs
+    return deviceGone(this.devices()?.get(device), this.tuning.presenceWindowMs)
   }
 
   /** Apply one waiting input when this device may take it now. */
@@ -3511,7 +3504,7 @@ export class SessionMirror {
   private clearStoppedMarks(): void {
     const status = this.sync.status(this.owner)
     const me = this.device()
-    if (this.docs === undefined || me === undefined || status.state !== 'online' || status.catchingUp === true) return
+    if (this.docs === undefined || me === undefined || !caughtUp(status)) return
     for (const [id, entry] of [...this.entries().entries()]) {
       const sessionId = id as SessionId
       if (entry.running !== true || entry.writer !== me || this.running.has(sessionId) || this.claims.has(sessionId)
@@ -3586,7 +3579,7 @@ export class SessionMirror {
       .map(({ snapshot }) => snapshot)
     const status = this.sync.status(this.owner)
     // Only an index caught up with the relay tells that no device listed a conversation.
-    const indexComplete = online && status.catchingUp !== true
+    const indexComplete = online && caughtUp(status)
     for (const { header } of ordered) {
       if (this.isClosed()) return
       if (!this.scope.belongs(header)) continue

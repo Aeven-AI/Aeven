@@ -73,6 +73,74 @@ describe('settings sync', () => {
     expect(update).not.toHaveBeenCalled()
   })
 
+  it('keeps the later of two changes devices made while apart, whichever device reconnects', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      for (let round = 0; round < 8; round += 1) {
+        const network = new MemorySyncNetwork()
+        const devices = [network.device(), network.device()] as const
+        const a = await host(devices[0])
+        const b = await host(devices[1])
+        a.emit('sync/status', OWNER)
+        b.emit('sync/status', OWNER)
+        await a.settings.update('ui-theme', { preference: 'light' })
+        await vi.waitFor(() => { expect(theme(b)).toEqual({ preference: 'light' }) })
+        for (const device of devices) device.setState('offline')
+        vi.setSystemTime(Date.now() + 60_000)
+        await a.settings.update('ui-theme', { preference: 'light' })
+        await a.settings.update('ui-theme', { preference: 'dark' })
+        vi.setSystemTime(Date.now() + 60_000)
+        await b.settings.update('ui-theme', { preference: 'dark' })
+        await b.settings.update('ui-theme', { preference: 'light' })
+        await new Promise(resolve => setTimeout(resolve, 5))
+        for (const device of devices) device.setState('online')
+        await new Promise(resolve => setTimeout(resolve, 5))
+        expect([theme(a), theme(b)]).toEqual([{ preference: 'light' }, { preference: 'light' }])
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('does not put its own settings over the account\'s while the account\'s history is still arriving', async () => {
+    const network = new MemorySyncNetwork()
+    const device = network.device()
+    device.catchingUp = true
+    const joining = await host(device, { 'ui-theme': { preference: 'dark' } })
+    joining.emit('sync/status', OWNER)
+    await new Promise(resolve => setTimeout(resolve, 10))
+    const document = await network.device().asSync().openDocument(OWNER, 'settings/account')
+    expect(document.doc.getMap('sections').has('ui-theme')).toBe(false)
+    device.catchingUp = false
+    joining.emit('sync/status', OWNER)
+    await vi.waitFor(() => { expect(document.doc.getMap('sections').get('ui-theme')).toEqual({ preference: 'dark' }) })
+  })
+
+  it('publishes a change made while the account\'s document could not open, unless another device changed it later', async () => {
+    const network = new MemorySyncNetwork()
+    const other = await host(network.device(), { 'ui-theme': { preference: 'light' } })
+    other.emit('sync/status', OWNER)
+    const device = network.device('starting')
+    const late = await host(device)
+    late.emit('sync/status', OWNER)
+    await late.settings.update('ui-theme', { preference: 'dark' })
+    device.state = 'online'
+    late.emit('sync/status', OWNER)
+    await vi.waitFor(() => { expect(theme(other)).toEqual({ preference: 'dark' }) })
+    expect(theme(late)).toEqual({ preference: 'dark' })
+  })
+
+  it('carries a reset to the defaults', async () => {
+    const network = new MemorySyncNetwork()
+    const a = await host(network.device(), { 'ui-theme': { preference: 'dark' } })
+    const b = await host(network.device())
+    a.emit('sync/status', OWNER)
+    b.emit('sync/status', OWNER)
+    await vi.waitFor(() => { expect(theme(b)).toEqual({ preference: 'dark' }) })
+    await b.settings.replace('ui-theme', {})
+    await vi.waitFor(() => { expect(theme(a)).toEqual({ preference: 'light' }) })
+  })
+
   it('reports a synced section this device refuses, and skips values that are not sections', async () => {
     const network = new MemorySyncNetwork()
     const writer = network.device()

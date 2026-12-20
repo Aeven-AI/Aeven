@@ -15,7 +15,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
 import { mapConcurrent } from '@aeven/concurrency'
-import type { FileSyncConflict, FileSyncFolderId, FileSyncFolderStatus, FileSyncPeerId } from '@aeven/file-sync'
+import { folderSettled, missingFiles, type FileSyncConflict, type FileSyncFolderId, type FileSyncFolderStatus, type FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
 import {
@@ -358,7 +358,7 @@ export class WorkspaceFiles {
       if (this.ctx.workspaceRegistry.filesPaused(owner)) this.statuses.set(workspace, { state: 'stopped' })
       else this.statuses.set(workspace, conflicts > 0 ? { state: 'conflict', count: conflicts } : fileStatus)
     }
-    if (!complete || status.state !== 'idle' || status.needFiles > status.failedFiles) return
+    if (!complete || !folderSettled(status)) return
     if (shared.project === undefined) this.carrySoon(id, shared, entry)
     // Two devices may count one folder differently, as before either has the other's file list. Each records its count
     // once and again only when that count changes; answering the other's count with its own would never end.
@@ -382,7 +382,7 @@ export class WorkspaceFiles {
     const place = this.ctx.fileSync.folderAt(shared.path)
     const status = place === undefined ? undefined : this.ctx.fileSync.status(place.id)
     let complete = existsSync(this.completeMarker(id))
-    if (!complete && status?.state === 'idle' && status.needFiles <= status.failedFiles && existsSync(join(shared.path, WORKSPACE_MARKER))) {
+    if (!complete && folderSettled(status) && existsSync(join(shared.path, WORKSPACE_MARKER))) {
       await this.markComplete(id)
       complete = true
     }
@@ -661,8 +661,7 @@ export class WorkspaceFiles {
 
   /** Whether other devices announced changes of a folder that are not here, beyond files this device cannot store. */
   private behind(id: FileSyncFolderId): boolean {
-    const status = this.ctx.fileSync.status(id)
-    return status !== undefined && status.needFiles > status.failedFiles
+    return missingFiles(this.ctx.fileSync.status(id)) > 0
   }
 
   /** The shared folder that contains a path, the account's Aeven folder included; undefined for a folder itself. */
@@ -1117,7 +1116,7 @@ export class WorkspaceFiles {
       return undefined
     }
     const status = this.ctx.fileSync.status(this.ctx.fileSync.folderAt(folder)?.id ?? brandString<FileSyncFolderId>(''))
-    if (status?.state !== 'idle' || status.needFiles > status.failedFiles) {
+    if (!folderSettled(status)) {
       this.statuses.set(workspace.id, { state: 'waiting' })
       return undefined
     }
@@ -1197,7 +1196,7 @@ export class WorkspaceFiles {
   private async complete(id: FileSyncFolderId, status: FileSyncFolderStatus, entry: SyncedWorkspaceFiles): Promise<boolean> {
     if (existsSync(this.completeMarker(id))) return true
     if (entry.counted !== true) return false
-    if (status.state !== 'idle' || status.needFiles > status.failedFiles || status.globalFiles < entry.files) return false
+    if (!folderSettled(status) || status.globalFiles < entry.files) return false
     await this.markComplete(id)
     return true
   }
@@ -1367,7 +1366,7 @@ function folderFileStatus(
 ): WorkspaceFileStatus | undefined {
   if (status.state === 'error') return { state: 'failed', reason: 'folder' }
   // Files this device cannot store stay needed forever; the rest decides whether the folder is current.
-  const need = Math.max(0, status.needFiles - status.failedFiles)
+  const need = missingFiles(status)
   // Idle while files are missing: no device that holds them is reachable.
   if (status.state === 'idle' && (need > 0 || !complete)) return { state: 'waiting' }
   if (complete && (need > 0 || status.state === 'syncing')) return status.globalBytes > 0

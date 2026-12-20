@@ -33,14 +33,15 @@ Each row was first reproduced by a spec that failed on the earlier code.
 | A project restored from the Trash after a transfer went there again | Retiring a transferred project waits for the account's history |
 | Personalization set before sync did not reach other devices | Fields the document lacks are published once the history arrived |
 | Ratings given before sync stayed on their device | Opening the document publishes them with their time |
+| A settings section jumped back to an earlier change made apart, overruled the account's while its history arrived, was lost when changed before the document opened, or kept its value on other devices after a reset to the defaults | Each section carries its time and follows `writeField`, `keepLaterFields` and `WaitingKeys` |
+| A personalization field that waited for sync overruled a later change of another device | The waiting field counts from when it changed |
 | A Trash, archive, project, bot, board, rating or capability change made while the document could not open was lost | `WaitingKeys` publishes it when the document opens |
 
 ## Remaining steps
 
-- **Settings and personalization.** A `keepLaterFields` in `@aeven/sync` replaces the one in personalization, and synced settings use it with a time under a second key of the same map. Personalization's waiting fields also take the time of the change.
-- **Folders.** `folderSettled` replaces the comparisons of `needFiles` and `failedFiles`, and a folder descriptor carries the time of a move as an optional field.
-- **Presence.** `devicePresent` replaces the comparisons of `seenAt`, and the order of `desktops` becomes the rule for choosing a device.
-- **Gate.** `verify-account-sync` reports hand-written copies of these rules outside their owners: a read of `catchingUp`, a comparison of a status with `disabled` or `starting`, arithmetic on `seenAt`, and a plain current time as an entry's time. Justified places stand in a list with their reason.
+- **Time of a move.** A folder descriptor carries the time a project was moved as an optional field, so the later of two moves made apart stands.
+
+`folderSettled` and `missingFiles`, `devicePresent` and `deviceGone` replaced the copies of their rules. `verify-account-sync` reports a new copy: a read of `catchingUp`, a comparison of `needFiles` with `failedFiles`, or arithmetic on `seenAt` outside their owners. It does not judge a comparison of a sync state with `disabled` or `starting`, which Consumers of files and leases use to ask whether the device exchanges anything at all.
 
 ## Alternatives considered
 

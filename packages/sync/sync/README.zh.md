@@ -15,6 +15,8 @@ kind: "package-reference"
 
 `AccountRecords` 使账户的某一类本地存储记录在其各设备上保持一致，供按键存储记录的 Consumer 使用。Consumer 指定文档名、读取本地记录、存储另一台设备写入的内容，并在每次本地写入或移除后调用 `changed(owner, key)`。最后写入的条目生效，移除会留下墓碑，在账户文档能够打开之前所做的写入会在文档打开后以其发生时间发布，重启后也是如此，持有不同记录的设备最终都拥有全部记录：文档缺少的记录在账户的历史到达之后才发布，因此另一台设备较新的记录或移除保持有效。它在本地更改后以及存储另一台设备的更改后，发出带有账户和 Consumer 的 `kind` 的 `sync/changed`，由 [Remote 装配](../../api/remotes/README.zh.md#forwarded-host-events)转发给该账户已打开的页面。拥有自己文档的 Consumer 自行发出同一事件，在 `opensDocuments(status)` 成立时（包括用户关闭同步期间）打开文档，并用这些辅助工具遵守相同规则：`caughtUp(status)` 说明文档所缺的内容是账户中确实没有，还是仍在到达途中，Consumer 在据此行动之前查询它；`WaitingKeys` 记住文档无法打开期间更改的内容及其时间；`laterThan(previous, at)` 给出的写入时间总是晚于它所替换的写入，即使后者来自时钟偏快的设备，其中 `at` 是事后发布的更改的发生时间；`keepLaterWrites(event, timeOf)` 在映射的观察者中最先调用，在设备彼此断开期间写入的两个条目中恢复较晚的那个；`keepLaterEntries(map, timeOf)` 在文档打开时、读取映射之前调用一次，对文档关闭期间到达的条目执行同样的恢复。
 
+`caughtUp(status)` 说明账户历史是否已到齐，`devicePresent` 和 `deviceGone` 说明另一台设备是否在线，`laterThan` 为一次写入给出比它所替换的写入更晚的时间。对于各字段独立合并的映射，`writeField` 将字段连同其时间一起存储，`keepLaterFields` 恢复本设备较晚写入的内容。`verify-account-sync` 拒绝自行写出前两条规则的 Consumer。
+
 `sync/progress` 收集对话发布计数，包括尚未进入传输队列的已发现历史记录。这些计数与排队的中转帧分开。状态还报告下载追赶进度和失败的传输；`sync/devices` 报告设备列表的更改。
 
 ## 目录

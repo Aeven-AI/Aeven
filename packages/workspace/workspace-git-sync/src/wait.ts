@@ -3,7 +3,7 @@
  * @module @aeven/workspace-git-sync/wait
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { FileSync, FileSyncFolderId } from '@aeven/file-sync'
+import { folderSettled, type FileSync, type FileSyncFolderId } from '@aeven/file-sync'
 
 /**
  * Whether a shared folder holds everything its peers have and `complete` agrees, checked once without waiting.
@@ -17,8 +17,7 @@ export async function folderComplete(
   folder: FileSyncFolderId,
   complete: () => Promise<boolean>,
 ): Promise<boolean> {
-  const status = fileSync.status(folder)
-  return status?.state === 'idle' && status.needFiles <= status.failedFiles && await complete()
+  return folderSettled(fileSync.status(folder)) && await complete()
 }
 
 /**

@@ -23,7 +23,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import { accountHomePath, avnHomePath, ACCOUNTS_DIR_NAME } from '@aeven/home-paths'
 import {
-  opensDocuments, Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus,
+  devicePresent, opensDocuments, Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus,
   type SyncStreamBatch,
 } from '@aeven/sync'
 import type { DeviceId, OpaqueId } from '@aeven/sync-vault'
@@ -539,12 +539,9 @@ export default class YjsSync extends Sync {
     const account = this.accounts.get(owner)
     if (this.config.keepConnected || account === undefined || account.project !== undefined || !account.vault.ready()) return
     const names = account.vault.openDocument(DEVICES)
-    const now = Date.now()
     const routes = new Map<string, LanRoute[]>()
     for (const [device, entry] of names.doc.getMap<DeviceName>('names').entries()) {
-      const present = entry.alwaysOn !== true && entry.offline !== true && entry.seenAt !== undefined
-        && now - entry.seenAt <= this.config.routeWindowMs
-      if (present && Array.isArray(entry.routes)) routes.set(device, entry.routes.filter(isRoute))
+      if (devicePresent(entry, this.config.routeWindowMs) && Array.isArray(entry.routes)) routes.set(device, entry.routes.filter(isRoute))
     }
     names.close()
     if (started !== undefined) started.setRoutes(routes)
