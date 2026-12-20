@@ -349,6 +349,12 @@ const USER_EDITS_CONTEXT = 'sidebar-files-edits'
 const FILE_ROUTE = '/api/workspace-file'
 
 /** Headers of every `/api/workspace-file` response; HTML and SVG files open on the authenticated origin without running. */
+/**
+ * Response header that repeats a file's entity tag. Cloudflare removes `ETag` from every HTML answer it passes on, so
+ * Aeven Web's service worker reads the tag here to ask whether the copy it holds is still the file.
+ */
+export const ENTITY_TAG_HEADER = 'X-Aeven-Entity-Tag'
+
 /** Cache policy of a served file: a cache may keep it but checks its entity tag with the Host before each use. */
 const REVALIDATED = 'private, no-cache'
 
@@ -366,18 +372,22 @@ function stampOf(version: string, size: number | undefined): WorkspaceFileStamp 
 }
 
 /**
- * Whether an `If-None-Match` header names an entity tag.
+ * Whether an `If-None-Match` header names an entity tag, also in the weak form a proxy that compresses an answer
+ * gives it.
  * @param header - the request's header.
  * @param etag - the file's current entity tag.
  * @returns true when the caller already holds this version.
  */
-function matchesEtag(header: string | null, etag: string): boolean {
-  if (header === null) return false
+export function matchesEtag(header: string | null | undefined, etag: string): boolean {
+  if (header === null || header === undefined) return false
   return header.split(',').some((part) => {
     const tag = part.trim()
     return tag === '*' || tag === etag || tag === `W/${etag}`
   })
 }
+
+/** The headers that state a file's entity tag. */
+const entityTag = (etag: string): Record<string, string> => ({ ETag: etag, [ENTITY_TAG_HEADER]: etag })
 
 /** A stored copy the Session log cites for a path: its attachment id, its file in this Host's store, and its size. */
 interface StoredCopy {
@@ -678,7 +688,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       etag = JSON.stringify(stamp)
       cache = url.searchParams.get('v') === stamp ? STAMPED : REVALIDATED
       if (matchesEtag(request.headers.get('if-none-match'), etag)) {
-        return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': cache, ETag: etag } })
+        return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': cache, ...entityTag(etag) } })
       }
       // A HEAD answer for a whole file needs only the size the stat gave, so whether a file is here costs no read.
       if (request.method === 'HEAD' && info.size !== undefined && request.headers.get('range') === null) {
@@ -694,7 +704,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     const headers: Record<string, string> = {
       ...FILE_HEADERS,
       'Cache-Control': cache,
-      ETag: etag,
+      ...entityTag(etag),
       'Content-Type': mime.lookup(name) || 'application/octet-stream',
       'Content-Length': String(size),
       'Accept-Ranges': 'bytes',
@@ -804,12 +814,12 @@ export class WorkspaceFiles extends TypertRemoteService {
     const name = path.split(/[/\\]/u).pop() ?? 'file'
     const etag = JSON.stringify(stored.id)
     if (matchesEtag(request.headers.get('if-none-match'), etag)) {
-      return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': REVALIDATED, ETag: etag } })
+      return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': REVALIDATED, ...entityTag(etag) } })
     }
     const headers: Record<string, string> = {
       ...FILE_HEADERS,
       'Cache-Control': REVALIDATED,
-      ETag: etag,
+      ...entityTag(etag),
       'Content-Type': mime.lookup(name) || 'application/octet-stream',
       'Content-Length': String(stored.size),
       'Content-Disposition': `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; ${dispositionName(name)}`,

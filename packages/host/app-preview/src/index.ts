@@ -47,7 +47,7 @@ import z from '@deepseek-ai/schemastery'
 import mime from 'mime-types'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/api-session-controller'
-import type {} from '@aeven/api-workspace-files'
+import { matchesEtag } from '@aeven/api-workspace-files'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/client-connection'
 import { conflictOriginal, type FileSyncFolderId } from '@aeven/file-sync'
@@ -82,8 +82,8 @@ import type {} from './types.ts'
 import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
-  CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PHONE_APP_PREFIX,
-  WORKER_PATH,
+  CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER,
+  PHONE_APP_PREFIX, WORKER_PATH,
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
 import { AppStoreUnreachableError, type AppStoreKey } from './app-store.ts'
@@ -1882,8 +1882,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const etag = JSON.stringify(`${kept.tag}${isPage ? pageTag : ''}`)
         const headers: Record<string, string> = {
           'Content-Type': mime.contentType(type) || type, 'Cache-Control': 'private, no-cache', ETag: etag,
+          ...isPage ? { [PAGE_TAG_HEADER]: etag } : {},
         }
-        if (req.headers['if-none-match'] === etag) {
+        if (matchesEtag(req.headers['if-none-match'], etag)) {
           send(res, 304, headers)
           return
         }
@@ -1934,8 +1935,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         'Content-Type': mime.contentType(type) || type,
         'Cache-Control': named ? `private, ${IMMUTABLE}` : 'private, no-cache',
         ETag: etag,
+        ...isPage ? { [PAGE_TAG_HEADER]: etag } : {},
       }
-      if (req.headers['if-none-match'] === etag) {
+      if (matchesEtag(req.headers['if-none-match'], etag)) {
         send(res, 304, headers)
         return
       }
@@ -1993,7 +1995,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       'Cache-Control': 'public, no-cache',
       ETag: etag,
     }
-    if (req.headers['if-none-match'] === etag) {
+    if (matchesEtag(req.headers['if-none-match'], etag)) {
       send(res, 304, headers)
       return true
     }

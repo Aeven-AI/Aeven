@@ -4,8 +4,8 @@
  * that docks on the file's left and opens on the file's folder, the tree hidden while the page shows, Open in new tab
  * in a row's menu, the tree of an app's own folder outside the workspace, the source view's right-click menu for line
  * numbers and wrapping, the earlier-versions dialog, the Publish button's label before and after the Host answers, the
- * publish dialog's wait for and refusal by another computer that holds the page, and the open button's saved default
- * application before the desktop lists the file's applications.
+ * publish dialog's wait for and refusal by another computer that holds the page, when a page's whole source loads, and
+ * the open button's saved default application before the desktop lists the file's applications.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -36,8 +36,9 @@ const absolute = (path: string) => (path.startsWith('/') ? path : `/w/${path}`)
 /** One kept version, the default history of the stand-in Remote. */
 const AGENT_VERSION = [{ version: 'b'.repeat(64), at: Date.UTC(2026, 11, 1, 13, 30), by: 'agent' as const }]
 
-function remoteDouble(history: readonly unknown[] = AGENT_VERSION) {
+function remoteDouble(history: readonly unknown[] = AGENT_VERSION, clipped: readonly number[] = []) {
   const reads: string[] = []
+  const opens: string[] = []
   const remote = {
     workspaceFiles: {
       list: (_session: string, path: string) => ok({
@@ -52,10 +53,11 @@ function remoteDouble(history: readonly unknown[] = AGENT_VERSION) {
         return text === undefined ? missing(path) : ok({ absolutePath: absolute(relative(path)), bytes: text.length, text, eof: true })
       },
       open: (_session: string, path: string) => {
+        opens.push(relative(path))
         const text = FILES[relative(path)]
         return text === undefined
           ? missing(path)
-          : ok({ absolutePath: absolute(relative(path)), text, version: VERSION, writable: true, clipped: [], complete: true })
+          : ok({ absolutePath: absolute(relative(path)), text, version: VERSION, writable: true, clipped, complete: true })
       },
       access: () => ok({ writable: true, reason: null, trash: true, watch: true }),
       // A change stream that stays open and quiet until the pane goes away.
@@ -73,7 +75,7 @@ function remoteDouble(history: readonly unknown[] = AGENT_VERSION) {
       workspacePathApplications: () => ok([]),
     },
   }
-  return { remote: remote as unknown as ClientRemote, reads }
+  return { remote: remote as unknown as ClientRemote, reads, opens }
 }
 
 /** The pane's dictionary, with `{name}` placeholders filled. */
@@ -820,6 +822,25 @@ describe('an HTML file in the Files pane', () => {
       .toEqual(['Close file', 'Hide file tree', 'Download file', 'Earlier versions'])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hide file tree' }))
     await waitFor(() => { expect(document.querySelector('[data-docked]')).toBeNull() })
+  })
+
+  it('loads the whole file of a page with shortened lines once its source shows, not while the page runs', async () => {
+    siteHost(sitePage(false))
+    const { remote, opens } = remoteDouble(AGENT_VERSION, [2])
+    const loaded: string[] = []
+    const pageFetch = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: string) => {
+      loaded.push(new URL(input).pathname)
+      return new Response(FILES['site/index.html'])
+    })
+    onTestFinished(() => { vi.stubGlobal('fetch', pageFetch) })
+    mount({ remote })
+    await waitFor(() => { expect(document.querySelector('iframe')).not.toBeNull() })
+    await waitFor(() => { expect(opens).toContain('site/index.html') })
+    await act(async () => {})
+    expect(loaded).toEqual([])
+    await showSource()
+    await waitFor(() => { expect(loaded).toEqual(['/api/workspace-file']) })
   })
 
   it('opens another page of the site from a typed path, and leaves the pane alone for a page that does not exist', async () => {

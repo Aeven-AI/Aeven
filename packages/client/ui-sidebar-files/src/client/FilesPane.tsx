@@ -2608,13 +2608,15 @@ function FileView({
   const doc = content.status === 'ready' ? content.doc : undefined
   const markLabels = useMemo(() => ({ keep: t('change.keep'), revert: t('change.revert') }), [t])
 
-  // A file that opened with shortened lines then loads whole, its long lines split into pieces the view can draw, so
-  // the source view shows every character of it.
+  // A file that opened with shortened lines loads whole once its source shows, its long lines split into pieces the view
+  // can draw, so the source view shows every character of it and a page shown running does not download its file twice.
   const [whole, setWhole] = useState<SplitText | null>(null)
   const shortened = (doc?.clipped.length ?? 0) > 0
+  const [sourceWanted, setSourceWanted] = useState(!showPreview)
+  useEffect(() => { if (!showPreview) setSourceWanted(true) }, [showPreview])
   useEffect(() => {
     setWhole(null)
-    if (!shortened) return undefined
+    if (!shortened || !sourceWanted) return undefined
     const controller = new AbortController()
     void fetch(workspaceFileUrl(sessionId, absolutePath(root, path)), { signal: controller.signal, credentials: 'same-origin' })
       .then(response => response.ok ? response.text() : undefined)
@@ -2622,7 +2624,7 @@ function FileView({
         if (text !== undefined && !controller.signal.aborted) setWhole(splitLongLines(text, LINE_PIECE_CHARS))
       }, () => undefined)
     return () => { controller.abort() }
-  }, [path, root, sessionId, shortened, version])
+  }, [path, root, sessionId, shortened, sourceWanted, version])
 
   // Earlier versions: the History button opens a dialog listing them, with the changes since the chosen one and
   // Restore. A review asked for this file opens it on the version kept before the agent's latest change.

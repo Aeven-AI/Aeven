@@ -16,7 +16,7 @@ import SessionProjectionRegistry from '@aeven/session-projection'
 import TypertRegistry from '@aeven/typert-registry'
 import { SessionId } from '@aeven/session'
 import { afterEach, describe, expect, it } from 'vitest'
-import { toLocal, WorkspaceFiles } from '../src/index.ts'
+import { ENTITY_TAG_HEADER, toLocal, WorkspaceFiles } from '../src/index.ts'
 
 const dirs: string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
@@ -231,6 +231,8 @@ describe('the file route and a cache that already holds the file', () => {
     expect(first.headers.get('cache-control')).toBe('private, no-cache')
     const etag = first.headers.get('etag') as string
     expect(etag).toMatch(/^".+"$/u)
+    // Cloudflare removes the `ETag` of an HTML file, so the tag is also sent under a name it leaves alone.
+    expect(first.headers.get(ENTITY_TAG_HEADER)).toBe(etag)
     expect(await first.text()).toBe('# site\n')
 
     const unchanged = await fileRoute(`${DEVICE_ROOT}/README.md`, { 'If-None-Match': etag })

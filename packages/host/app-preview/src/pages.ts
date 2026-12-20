@@ -37,6 +37,15 @@ export const CREDENTIAL_HEADER = 'x-aeven-preview'
  */
 export const NAVIGATION_HEADER = 'x-aeven-preview-navigation'
 
+/**
+ * Response header that repeats a page's entity tag for the service worker. Cloudflare removes `ETag` from every HTML
+ * answer it passes on, which leaves the browser's own cache nothing to ask with.
+ */
+export const PAGE_TAG_HEADER = 'x-aeven-preview-tag'
+
+/** Most pages of one site the service worker keeps; the page kept longest leaves first. */
+const MAX_KEPT_PAGES = 20
+
 /** Message field that marks a message between a preview frame and the app that frames it. */
 export const CHANNEL = 'avnAppPreview'
 
@@ -172,17 +181,43 @@ export function entryDocument(signIn?: string): string {
  * The service worker of a preview origin: it keeps the credential the entry document hands it and states it on
  * every request for a workspace file of this origin, which is what lets the server answer the page and everything
  * the page loads without a cookie. Requests to other origins and for this origin's own scripts pass untouched.
+ * It keeps each page it loads and asks the server whether that version is still the page, so an unchanged page of any
+ * size is not downloaded again; the server checks the credential before it answers that it is.
  * @returns the script's text.
  */
 export function workerScript(): string {
   return `const KEY = ${JSON.stringify(CHANNEL)}, STORE = 'avn-app-preview', SLOT = ${JSON.stringify(`${OWN_PREFIX}credential`)};
 const OWN = ${JSON.stringify(OWN_PREFIX)}, HEADER = ${JSON.stringify(CREDENTIAL_HEADER)}, NAVIGATION = ${JSON.stringify(NAVIGATION_HEADER)};
+const PAGES = 'avn-app-preview-pages', TAG = ${JSON.stringify(PAGE_TAG_HEADER)}, MAX_PAGES = ${String(MAX_KEPT_PAGES)};
 let credential;
 const stored = async () => {
   if (credential !== undefined) return credential;
   const kept = await (await caches.open(STORE)).match(SLOT);
   credential = kept === undefined ? undefined : await kept.text();
   return credential;
+};
+// The kept pages, or undefined in a browser that refuses the storage: the page then loads from the server.
+const openPages = () => caches.open(PAGES).catch(() => undefined);
+const keepPage = async (pages, key, answer) => {
+  await pages.put(key, answer);
+  const kept = await pages.keys();
+  for (const old of kept.slice(0, Math.max(0, kept.length - MAX_PAGES))) await pages.delete(old);
+};
+const loadPage = async (event, headers) => {
+  const key = event.request.url.replace(/#.*$/, '');
+  const pages = await openPages();
+  const kept = pages === undefined ? undefined : await pages.match(key).catch(() => undefined);
+  if (kept !== undefined) headers.set('If-None-Match', kept.headers.get(TAG));
+  // The page is kept here, so the browser's own cache holds no second copy of it.
+  const answer = await fetch(new Request(event.request, { headers, mode: 'same-origin', cache: 'no-store' }));
+  if (kept !== undefined && answer.status === 304) return kept;
+  if (pages !== undefined && answer.status === 200 && answer.headers.has(TAG)) {
+    // A page that cannot be kept, such as on a full disk, costs the reader nothing: it is already on its way.
+    event.waitUntil(keepPage(pages, key, answer.clone()).catch(() => undefined));
+  } else if (kept !== undefined && answer.status === 404) {
+    event.waitUntil(pages.delete(key).catch(() => undefined));
+  }
+  return answer;
 };
 self.addEventListener('install', () => { self.skipWaiting(); });
 self.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()); });
@@ -203,7 +238,10 @@ self.addEventListener('fetch', (event) => {
     if (value === undefined) return fetch(event.request);
     const headers = new Headers(event.request.headers);
     headers.set(HEADER, value);
-    if (event.request.mode === 'navigate') headers.set(NAVIGATION, '1');
+    if (event.request.mode === 'navigate') {
+      headers.set(NAVIGATION, '1');
+      if (event.request.method === 'GET') return loadPage(event, headers);
+    }
     // An image or stylesheet request is 'no-cors', which drops the header; every request here is same-origin.
     return fetch(new Request(event.request, { headers, mode: 'same-origin' }));
   })());
