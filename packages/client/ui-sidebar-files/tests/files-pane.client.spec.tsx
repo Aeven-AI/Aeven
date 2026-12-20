@@ -272,8 +272,8 @@ describe('the bar of a phone app', () => {
 
   it('installs on an iPhone or an Android phone, and offers no publish to the web', async () => {
     const host = phoneHost({
-      'phone-build': [[200, { state: 'none' }], [200, { state: 'ready', qr: '<svg/>' }]],
-      'phone-store': [[200, { step: 'testing', qr: '<svg id="ios"/>', app: '42' }]],
+      'phone-build': [[200, { state: 'none' }], [200, { state: 'ready', url: 'https://site.example/app', qr: '<svg/>' }]],
+      'phone-store': [[200, { step: 'testing', url: 'https://apps.apple.com/testflight', qr: '<svg id="ios"/>', app: '42' }]],
     })
     mount()
     const sheet = await openSheet(en['install.install'])
@@ -354,7 +354,7 @@ describe('the bar of a phone app', () => {
     const listing = { name: 'BiteCount', description: 'Count bites.', screenshots: [], missing: ['icon', 'screenshots'] }
     const host = phoneHost({
       'phone-listing': [[200, listing], [200, { ...listing, name: 'Bites', missing: [] }]],
-      'phone-store': [[200, { step: 'testing', qr: '<svg/>', app: '42', store: 'IN_REVIEW' }]],
+      'phone-store': [[200, { step: 'testing', url: 'https://apps.apple.com/testflight', qr: '<svg/>', app: '42', store: 'IN_REVIEW' }]],
       'phone-build': [[200, { state: 'none' }], [200, { state: 'building' }]],
     })
     mount()
@@ -436,7 +436,7 @@ describe('the bar of a phone app', () => {
 
   it('says that the cloud builds an Android app there, and asks for no shared Wi-Fi', async () => {
     phoneHost({
-      'phone-build': [[200, { state: 'none', cloud: true }], [200, { state: 'ready', qr: '<svg/>', cloud: true }]], 'phone-store': [[409, {}]],
+      'phone-build': [[200, { state: 'none', cloud: true }], [200, { state: 'ready', url: 'https://site.example/app', qr: '<svg/>', cloud: true }]], 'phone-store': [[409, {}]],
     })
     mount()
     const sheet = await openSheet(en['install.install'])
@@ -444,6 +444,59 @@ describe('the bar of a phone app', () => {
     expect(await within(sheet).findByText(en['install.cloudBuildHow'])).toBeTruthy()
     fireEvent.click(within(sheet).getByRole('button', { name: en['install.start'] }))
     expect(await within(sheet).findByText(en['install.cloudScanHow'])).toBeTruthy()
+  })
+
+  /** Run the page on a phone, as its browser names itself. */
+  function onPhone(agent: string): void {
+    const named = vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(agent)
+    onTestFinished(() => { named.mockRestore() })
+  }
+
+  /** The addresses the hidden download frame was given. */
+  const downloads = (): string[] => [...document.querySelectorAll<HTMLIFrameElement>('body > iframe[hidden]')].map(frame => frame.src)
+
+  it('downloads the app by itself onto the Android phone it is opened on, with no code to scan', async () => {
+    onPhone('Mozilla/5.0 (Linux; Android 16) Chrome/140 Mobile')
+    const url = 'https://site.example/__aeven/phone/built'
+    phoneHost({ 'phone-build': [[200, { state: 'none', cloud: true }], [200, { state: 'ready', url, qr: '<svg/>', cloud: true }]], 'phone-store': [[409, {}]] })
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    onTestFinished(() => { opened.mockRestore() })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    expect(await within(sheet).findByText(en['install.cloudBuildHow'])).toBeTruthy()
+    expect(downloads()).not.toContain(url)
+    fireEvent.click(within(sheet).getByRole('button', { name: en['install.start'] }))
+    await waitFor(() => { expect(openSteps(sheet)).toEqual([en['install.download']]) })
+    await waitFor(() => { expect(downloads()).toEqual([url]) })
+    expect(within(sheet).queryByRole('img', { name: en['install.code'] })).toBeNull()
+    fireEvent.click(within(sheet).getByRole('button', { name: en['install.downloadNow'] }))
+    expect(opened).toHaveBeenCalledExactlyOnceWith(url, '_blank', 'noopener,noreferrer')
+  })
+
+  it('waits for a press where the phone downloads from a computer on its own network', async () => {
+    onPhone('Mozilla/5.0 (Linux; Android 16) Chrome/140 Mobile')
+    const url = 'http://192.168.1.4:5000/near'
+    phoneHost({ 'phone-build': [[200, { state: 'ready', url, qr: '<svg/>' }]], 'phone-store': [[409, {}]] })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    expect(await within(sheet).findByText(en['install.downloadHow'])).toBeTruthy()
+    expect(within(sheet).getByRole('button', { name: en['install.downloadNow'] })).toBeTruthy()
+    expect(downloads()).not.toContain(url)
+  })
+
+  it('opens TestFlight on the iPhone it is opened on, and shows the code of the Android app for another phone', async () => {
+    onPhone('Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) Safari/604.1')
+    phoneHost({
+      'phone-build': [[200, { state: 'ready', url: 'https://site.example/other', qr: '<svg/>', cloud: true }]],
+      'phone-store': [[200, { step: 'testing', url: 'https://apps.apple.com/testflight', qr: '<svg/>', app: '42' }]],
+    })
+    mount()
+    const sheet = await openSheet(en['install.install'])
+    expect(await within(sheet).findByRole('button', { name: en['appStore.get'] })).toBeTruthy()
+    expect(within(sheet).queryByRole('img', { name: en['appStore.code'] })).toBeNull()
+    fireEvent.click(within(sheet).getByRole('button', { name: en['install.android'] }))
+    expect(await within(sheet).findByRole('img', { name: en['install.code'] })).toBeTruthy()
+    expect(downloads()).not.toContain('https://site.example/other')
   })
 
   it('tells that the last words were not kept, also after the modal closed', async () => {

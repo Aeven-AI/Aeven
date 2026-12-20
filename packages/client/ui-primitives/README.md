@@ -76,6 +76,7 @@ The package is one separation: presentational React atoms with zero Cordis and z
 | [`src/useAnchoredPosition.ts`](src/useAnchoredPosition.ts) / [`src/useAnchoredMaxHeight.ts`](src/useAnchoredMaxHeight.ts) / [`src/useBesidePlacement.ts`](src/useBesidePlacement.ts) | Floating-panel, overlay, and beside-row card geometry hooks |
 | [`src/usePopupMotion.ts`](src/usePopupMotion.ts) / [`src/PopupMotion.module.css`](src/PopupMotion.module.css) / [`src/useDialogMotion.ts`](src/useDialogMotion.ts) / [`src/DialogMotion.module.css`](src/DialogMotion.module.css) | Popup and dialog open and close motion |
 | [`src/touchPress.ts`](src/touchPress.ts) | Whether the latest press came from a finger or pen |
+| [`src/phonePlatform.ts`](src/phonePlatform.ts) | Whether the page runs on an iPhone or iPad, an Android phone, or neither |
 
 ### Streaming markdown
 

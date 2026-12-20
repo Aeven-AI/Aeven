@@ -5,7 +5,7 @@
  * @module
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, IconCloseOutline16, IconLucideCamera, IconLucideRectangleVerticalArrowDown, IconPlusOutline20, Tooltip, workspaceFileUrl } from '@aeven/client-ui-primitives'
+import { Button, IconCloseOutline16, IconLucideCamera, IconLucideRectangleVerticalArrowDown, IconPlusOutline20, phonePlatform, Tooltip, workspaceFileUrl } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import { downloadPhoneFile, knownPhoneListing, phoneListing, type ListingFields, type ListedPicture, type PhoneListing } from './app-preview.ts'
 import { AppStoreSteps, PageButton } from './AppStoreSteps.tsx'
@@ -104,7 +104,7 @@ function LaunchSheet({ sessionId, path, name, draft, t, problem, setProblem, onC
   readonly setProblem: (problem: string | null) => void
   readonly onClose: () => void
 }): ReactNode {
-  const [way, setWay] = useState<'appStore' | 'play'>('appStore')
+  const [way, setWay] = useState<'appStore' | 'play'>(() => phonePlatform() === 'android' ? 'play' : 'appStore')
   const [listing, setListing] = useState<PhoneListing | 'elsewhere' | null>(() => knownPhoneListing(sessionId, path))
   useEffect(() => {
     const controller = new AbortController()
@@ -170,7 +170,7 @@ function Screens({ sessionId, path, listing, change, fail, t }: {
   const pick = (): void => { picker.current?.click() }
   return (
     <div className={css.screens}>
-      <div className={css.view}>
+      <div className={css.view} data-shots={shown === undefined ? undefined : ''}>
         {shown === undefined
           ? <AppPicture sessionId={sessionId} path={path} />
           : <div className={css.phone}><img src={pictureUrl(sessionId, shown)} alt="" decoding="async" /></div>}

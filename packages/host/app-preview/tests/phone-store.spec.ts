@@ -193,7 +193,7 @@ describe('the way to TestFlight', () => {
     builds = [{ id: 'b', attributes: { version: '2', processingState: 'PROCESSING' } }]
     expect(await way.state(app(), signal)).toEqual({ step: 'processing' })
     builds = [{ id: 'b', attributes: { version: '2', processingState: 'VALID' } }]
-    expect(await way.state(app(), signal)).toMatchObject({ step: 'testing', app: '42' })
+    expect(await way.state(app(), signal)).toMatchObject({ step: 'testing', url: 'https://apps.apple.com/app/testflight/id899247664', app: '42' })
   })
 
   it('keeps no key Apple refuses, and tells what Apple said of anything else', async () => {
