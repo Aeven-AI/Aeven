@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import SyncthingFileSync from '../../../packages/sync/file-sync-syncthing/src/index.ts'
 import {
   createProcessShutdown,
   PROCESS_SHUTDOWN_TIMEOUT_MS,
@@ -22,6 +23,11 @@ afterEach(() => {
 })
 
 describe('process shutdown', () => {
+  it('leaves the other plugins time to stop after Syncthing is killed', () => {
+    const { stopGraceMs } = SyncthingFileSync.Config({ home: '/tmp/syncthing', binary: 'syncthing' } as never)
+    expect(stopGraceMs).toBeLessThanOrEqual(PROCESS_SHUTDOWN_TIMEOUT_MS - 2_000)
+  })
+
   it('completes naturally after disposal resolves and forces exit when it rejects', async () => {
     const resolvedExit = vi.fn()
     const resolvedComplete = vi.fn()
