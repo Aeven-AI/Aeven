@@ -5,8 +5,8 @@
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  Button, IconCloseOutline16, IconEditOutline16, IconLucideCheck, IconLucideCopy, IconLucideGlobe, IconLucideGlobeX, Modal, Tooltip,
-  writeClipboard,
+  Button, IconCloseOutline16, IconEditOutline16, IconLucideCheck, IconLucideCopy, IconLucideGlobe, IconLucideGlobeX, IconLucideLink,
+  IconLucideRefreshCw, Modal, Tooltip, writeClipboard,
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import {
@@ -324,7 +324,16 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
                     else void publish()
                   }}
                 >
-                  {published === null ? t('publish.publish') : visiting ? t('publish.visit') : t('publish.update')}
+                  {published === null
+                    ? t('publish.publish')
+                    : (
+                      <>
+                        <span className={css.publishActionLabel}>{visiting ? t('publish.visit') : t('publish.update')}</span>
+                        {visiting
+                          ? <IconLucideLink className={css.publishActionIcon} />
+                          : <IconLucideRefreshCw className={css.publishActionIcon} />}
+                      </>
+                    )}
                 </Button>
               </>
             )}
