@@ -427,12 +427,14 @@
   padding-left: 28px;
 }
 
-/* Opens scrolled to the end, where the file names are. */
+/* Every path starts at the left, and every row is as wide as the widest, at least the scroller's width, so the line
+   counts end in one column. */
 .rows {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr);
   overflow-x: auto;
   margin: 0;
   padding: 0;
-  direction: rtl;
   list-style: none;
   scrollbar-width: none;
 }
@@ -450,6 +452,9 @@
     animation-timing-function: linear;
     animation-fill-mode: both;
     animation-timeline: --file-rows;
+    /* A hair past the end: an animation that reaches 100% is finished, and Chromium keeps its fade after the list has
+       become wide enough to need none. */
+    animation-range: 0% calc(100% + 0.1px);
   }
 
   .rows {
@@ -457,10 +462,10 @@
   }
 }
 
-/* Progress runs from the right-to-left start (scrolled to the end) to the far left. */
+/* Progress runs from the paths' start to their end. */
 @keyframes rowsEdgeFade {
   0% {
-    mask-image: linear-gradient(to right, #000 28px, transparent 28px, #000 52px);
+    mask-image: linear-gradient(to left, transparent, #000 24px);
   }
 
   4%,
@@ -469,20 +474,12 @@
   }
 
   100% {
-    mask-image: linear-gradient(to left, transparent, #000 24px);
+    mask-image: linear-gradient(to right, #000 28px, transparent 28px, #000 52px);
   }
 }
 
 .rows::-webkit-scrollbar {
   display: none;
-}
-
-/* Each row is as wide as its own path, at least the scroller's width; from the right-to-left start a long row reaches
-   past the left edge while a short one stays whole in view. */
-.rows > li {
-  width: max-content;
-  min-width: 100%;
-  direction: ltr;
 }
 
 .row {
