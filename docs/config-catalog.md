@@ -7937,6 +7937,8 @@ export interface Config {
   discoveryTimeoutMs: number
   /** How long the list of directories under the discovery roots is reused. */
   discoveryCacheMs: number
+  /** Directories one search reads at once. */
+  discoveryConcurrency: number
   /** Which files Git ignores travel as environment files. */
   envFiles: {
     /** File-name patterns that travel, with `*` and `?` wildcards. */

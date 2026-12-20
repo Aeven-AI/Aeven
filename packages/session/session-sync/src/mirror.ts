@@ -3195,14 +3195,19 @@ export class SessionMirror {
 
   private async startCore(): Promise<void> {
     const opened: SyncDocument[] = []
-    const open = async (name: string): Promise<SyncDocument> => {
-      const handle = await this.sync.openDocument(this.owner, name)
+    const keep = (handle: SyncDocument): SyncDocument => {
       opened.push(handle)
       return handle
     }
     let documents: readonly [SyncDocument, SyncDocument, SyncDocument, SyncDocument, SyncDocument]
     try {
-      documents = [await open(INDEX), await open(INBOX), await open(DEVICES), await open(LIVE), await open(JOBS)]
+      documents = [
+        keep(await this.sync.openDocument(this.owner, INDEX)),
+        keep(await this.sync.openDocument(this.owner, INBOX)),
+        keep(await this.sync.openDocument(this.owner, DEVICES)),
+        keep(await this.sync.openDocument(this.owner, LIVE)),
+        keep(await this.sync.openDocument(this.owner, JOBS)),
+      ]
     } catch (error) {
       for (const handle of opened) handle.close()
       throw error

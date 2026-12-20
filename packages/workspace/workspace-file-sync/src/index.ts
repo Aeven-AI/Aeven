@@ -182,27 +182,32 @@ export function apply(ctx: Context, config: Config): void {
     files.turns.ended(agent.session.id).catch(warn)
   })
   // The reader's own changes in the Files pane reach the other devices as a turn's do, gathered as one.
-  const edited = new Map<SessionId, NodeJS.Timeout | undefined>()
-  ctx.on('workspace-files/changed', (sessionId) => {
+  const edited = new Map<SessionId, NodeJS.Timeout>()
+  const changedIn = (sessionId: SessionId, directory: string, at: number): void => {
+    files.turns.began(sessionId, directory, at)
     if (edited.has(sessionId)) return
-    edited.set(sessionId, undefined)
+    edited.set(sessionId, setTimeout(() => {
+      edited.delete(sessionId)
+      // A turn running here lists its own files, with these among them, when it ends.
+      if (ctx.get('agents')?.get(sessionId)?.status !== 'running') files.turns.ended(sessionId).catch(warn)
+    }, config.scanDelayMs))
+  }
+  ctx.on('workspace-files/changed', (sessionId) => {
+    // The folder's watcher may have listed the change before this event.
+    const at = Date.now() - config.scanDelayMs
+    const live = ctx.get('sessions')?.get(sessionId)
+    const directory = (live === undefined ? undefined : sessionDirectory(ctx, live))
+      ?? ctx.workspaceRegistry.sessionWorkspace(sessionId)?.path
+    // Stated before the save answers, so another device that publishes right after it waits for the file.
+    if (directory !== undefined) {
+      changedIn(sessionId, directory, at)
+      return
+    }
     void (async () => {
       const fs = ctx.get('fs')
       const root = await ctx.get('workspaceFiles')?.locateFile(sessionId, '.', AbortSignal.timeout(config.turnWaitMs), false)
-      if (fs === undefined || root === undefined) {
-        edited.delete(sessionId)
-        return
-      }
-      files.turns.began(sessionId, fs.processPath(root.target))
-      edited.set(sessionId, setTimeout(() => {
-        edited.delete(sessionId)
-        // A turn running here lists its own files, with these among them, when it ends.
-        if (ctx.get('agents')?.get(sessionId)?.status !== 'running') files.turns.ended(sessionId).catch(warn)
-      }, config.scanDelayMs))
-    })().catch((error: unknown) => {
-      edited.delete(sessionId)
-      warn(error)
-    })
+      if (fs !== undefined && root !== undefined) changedIn(sessionId, fs.processPath(root.target), at)
+    })().catch(warn)
   })
   ctx.effect(() => () => { for (const timer of edited.values()) clearTimeout(timer) }, 'workspace-file-sync: edits in the Files pane')
   ctx.on('workspace/session-files-missing', (sessionId, signal) => files.missingFrom(sessionId, signal))

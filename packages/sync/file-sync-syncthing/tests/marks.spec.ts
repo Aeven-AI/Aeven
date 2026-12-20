@@ -32,7 +32,7 @@ function device(peer: string, folders: Record<string, string> = { [FOLDER]: '/ho
       return Promise.resolve(method === 'GET' && file !== null ? { local: { version: index.get(file) }, global: { version: ['MAC:20'] } } : {})
     }),
     folderStatus: () => Promise.resolve(status),
-    changedFiles: () => Promise.resolve(new Set(changed)),
+    changedFiles: (): Promise<Set<string> | undefined> => Promise.resolve(new Set(changed)),
     file: async (_folder: string, path: string) => {
       read.push(path)
       reading.now += 1
@@ -153,7 +153,7 @@ describe('marks', () => {
 
   it('name no files when Syncthing dropped some of the changes', async () => {
     const mac = device('MAC')
-    mac.rest.changedFiles = () => Promise.resolve(undefined as unknown as Set<string>)
+    mac.rest.changedFiles = () => Promise.resolve(undefined)
     expect(await mac.sync.mark(FOLDER, [''], 0)).toEqual({ peer: 'MAC', sequence: 7 })
   })
 

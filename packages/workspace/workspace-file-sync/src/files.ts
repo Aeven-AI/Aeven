@@ -19,7 +19,7 @@ import type { FileSyncConflict, FileSyncFolderId, FileSyncFolderStatus, FileSync
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
 import {
-  byRecentUse, fitsDisk, hintedDirectory, locationHint, markedDirectory, namesWorkspace, onBatteryPower,
+  AccountPasses, byRecentUse, fitsDisk, hintedDirectory, locationHint, markedDirectory, namesWorkspace, onBatteryPower,
   placeManagedProject, placeManagedWorkspace, placeWorkspace,
   PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
   SHARED_WORKSPACES_MAP, SYNCED_FOLDERS_DOCUMENT, SYNCED_FOLDERS_MAP, WORKSPACE_MARKER, WorkspaceFileStatusReport, writeMarker,
@@ -171,10 +171,10 @@ export class WorkspaceFiles {
   private readonly counted = new Map<FileSyncFolderId, { readonly bytes: number; readonly files: number }>()
   /** Each folder's last count of conflicting files and when it was taken. */
   private readonly conflictCounts = new Map<FileSyncFolderId, { count: number; at: number }>()
-  /** Serializes each account's reconciliation, so a bind it causes runs after the pass that made it. */
-  private readonly passes = new Map<string, Promise<void>>()
-  /** Each account's pass that has not started yet, which reads every change made until it starts. */
-  private readonly queued = new Map<string, Promise<void>>()
+  /** Each account's reconciliations, so a bind one causes runs after the pass that made it. */
+  private readonly passes = new AccountPasses(owner => this.reconcileNow(owner).catch((error: unknown) => {
+    this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: reconciling workspace files failed: ${String(error)}`)
+  }))
   /** One local initialization at a time for the folder all members share. */
   private readonly seeding = new Map<string, Promise<void>>()
   /**
@@ -974,18 +974,7 @@ export class WorkspaceFiles {
   }
 
   private reconcile(owner: string): Promise<void> {
-    // A burst of changes runs one pass after the current one, not one pass per change.
-    const waiting = this.queued.get(owner)
-    if (waiting !== undefined) return waiting
-    const pass = (this.passes.get(owner) ?? Promise.resolve()).then(() => {
-      this.queued.delete(owner)
-      return this.reconcileNow(owner)
-    }).catch((error: unknown) => {
-      this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: reconciling workspace files failed: ${String(error)}`)
-    })
-    this.queued.set(owner, pass)
-    this.passes.set(owner, pass)
-    return pass
+    return this.passes.run(owner)
   }
 
   /**

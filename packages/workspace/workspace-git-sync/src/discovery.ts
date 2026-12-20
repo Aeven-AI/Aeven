@@ -4,6 +4,7 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { mapConcurrent } from '@aeven/concurrency'
 import { lacksIndex } from './metadata.ts'
 import { remoteKey } from './remote.ts'
 
@@ -17,6 +18,8 @@ export interface DiscoveryOptions {
   timeoutMs: number
   /** How long the list of candidates under the roots is reused. */
   cacheMs: number
+  /** Directories read at once. */
+  concurrency: number
 }
 
 /** Directories never descended into while listing candidates. */
@@ -49,15 +52,18 @@ export class CheckoutDiscovery {
     // Each place is listed only once the ones before it held no checkout, so a direct hit costs no listing.
     const places: Array<() => Promise<readonly string[]>> = [
       () => Promise.resolve(direct),
-      () => list(parents, 1),
+      () => this.list(parents, 1),
       () => this.directories(),
     ]
     for (const place of places) {
-      for (const candidate of await place()) {
+      const candidates = [...new Set(await place())].filter(candidate => !seen.has(candidate) && !exclude.has(candidate))
+      for (const candidate of candidates) seen.add(candidate)
+      for (let start = 0; start < candidates.length; start += this.options.concurrency) {
         if (Date.now() >= deadline) return undefined
-        if (seen.has(candidate) || exclude.has(candidate)) continue
-        seen.add(candidate)
-        if ((await remotesOf(candidate)).includes(key)) return candidate
+        const batch = candidates.slice(start, start + this.options.concurrency)
+        const remotes = await Promise.all(batch.map(remotesOf))
+        const found = batch.find((candidate, index) => remotes[index]?.includes(key) === true && !lacksIndex(candidate))
+        if (found !== undefined) return found
       }
     }
     return undefined
@@ -65,40 +71,34 @@ export class CheckoutDiscovery {
 
   private directories(): Promise<string[]> {
     if (this.cached !== undefined && Date.now() - this.cached.at < this.options.cacheMs) return this.cached.directories
-    this.cached = { at: Date.now(), directories: list(this.options.roots, this.options.depth) }
+    this.cached = { at: Date.now(), directories: this.list(this.options.roots, this.options.depth) }
     return this.cached.directories
   }
-}
 
-/** Subdirectories of the roots, up to the depth, breadth first. */
-async function list(roots: readonly string[], depth: number): Promise<string[]> {
-  const found: string[] = []
-  let level = [...roots]
-  for (let current = 0; current < depth && level.length > 0; current += 1) {
-    const next: string[] = []
-    for (const directory of level) {
-      let entries
-      try {
-        entries = await readdir(directory, { withFileTypes: true })
-      } catch {
-        // A missing or unreadable root has no candidates.
-        continue
-      }
-      for (const entry of entries) {
-        if (!entry.isDirectory() || entry.name.startsWith('.') || SKIPPED.has(entry.name)) continue
-        next.push(join(directory, entry.name))
-      }
+  /** Subdirectories of the roots, up to the depth, breadth first. */
+  private async list(roots: readonly string[], depth: number): Promise<string[]> {
+    const found: string[] = []
+    let level = [...roots]
+    for (let current = 0; current < depth && level.length > 0; current += 1) {
+      level = (await mapConcurrent(level, this.options.concurrency, subdirectories)).flat()
+      found.push(...level)
     }
-    found.push(...next)
-    level = next
+    return found
   }
-  return found
 }
 
-/** The remote keys a directory's Git configuration lists, empty when the directory is not the top of a checked-out work tree. */
+/** A directory's subdirectories that are candidates; a missing or unreadable one has none. */
+async function subdirectories(directory: string): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+  return entries
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && !SKIPPED.has(entry.name))
+    .map(entry => join(directory, entry.name))
+}
+
+/** The remote keys a directory's Git configuration lists, empty when the directory is not the top of a work tree. */
 async function remotesOf(directory: string): Promise<string[]> {
   const config = await configPath(directory)
-  if (config === undefined || lacksIndex(directory)) return []
+  if (config === undefined) return []
   let text: string
   try {
     text = await readFile(config, 'utf8')

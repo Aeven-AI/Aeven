@@ -7,7 +7,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { brandString } from '@aeven/brand'
 import { SessionId } from '@aeven/session'
+import type { WorkspaceId } from '@aeven/workspace'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { WorkspaceRepositories, type SyncedRepository, type WorkspaceRepositoriesOptions } from '../src/repositories.ts'
@@ -29,8 +31,11 @@ afterEach(async () => {
 
 interface Workspace { id: string; kind: 'remote' | 'folder'; owner: string; title: string; isBuiltIn: boolean; path?: string }
 
+/** What the Host starts with; `on` is the root of one that was killed. */
+interface Setup { runner?: Git; members?: string[]; personal?: boolean; ready?: boolean; on?: string; startDelayMs?: number }
+
 /** A managed Host where `alice` and `bob` each have a workspace, both linked to one project unless `personal`. */
-function host(setup: { runner?: Git; members?: string[]; personal?: boolean; ready?: boolean; on?: string } = {}) {
+function host(setup: Setup = {}) {
   const root = setup.on ?? realpathSync(mkdtempSync(join(tmpdir(), 'avn-git-project-')))
   if (setup.on === undefined) roots.push(root)
   const managedRoot = join(root, 'managed')
@@ -72,7 +77,8 @@ function host(setup: { runner?: Git; members?: string[]; personal?: boolean; rea
     logger: () => ({ warn: (message: string) => { warnings.push(message) }, info: () => {} }),
   } as unknown as Context
   const options = {
-    managedRoot, startDelayMs: 0, retryMs: 60_000, minFreeDiskRatio: 0, maxFreeDiskBytes: 0, prepareDependencies: false,
+    managedRoot,
+    startDelayMs: setup.startDelayMs ?? 0, retryMs: 60_000, minFreeDiskRatio: 0, maxFreeDiskBytes: 0, prepareDependencies: false,
     checkpointStateFile: join(root, 'applied.json'),
     envFiles: { patterns: ['.env'], exclude: [], maxBytes: 1024, maxFiles: 5, maxTotalBytes: 1024 },
   } as unknown as WorkspaceRepositoriesOptions
@@ -103,6 +109,33 @@ async function bound(workspace: Workspace | undefined, path: string): Promise<vo
   if (!existsSync(join(path, '.git'))) await git(join(path, '..'), 'init', path)
   Object.assign(workspace, { kind: 'folder', path })
 }
+
+describe('a pass over several workspaces', () => {
+  it('describes the others when Git cannot read one', async () => {
+    const made = host({ personal: true })
+    const [broken] = made.workspaces
+    const broke = join(made.root, 'broken')
+    mkdirSync(join(broke, '.git'), { recursive: true })
+    Object.assign(broken ?? {}, { kind: 'folder', path: broke })
+    const other: Workspace = { id: 'w-other', kind: 'remote', owner: 'alice', title: 'Other', isBuiltIn: false }
+    made.workspaces.push(other)
+    await bound(other, join(made.root, 'other'))
+    await made.repositories.attach('alice')
+    expect([...made.doc('alice').getMap('repositories').keys()]).toEqual(['w-other'])
+    expect(made.warnings.some(warning => warning.includes('reconciling'))).toBe(true)
+  })
+})
+
+describe('a repository somebody asks for on a managed Host', () => {
+  it.each([['of an account', true], ['of a shared project', false]] as const)('arrives before the first pass: one %s', async (_name, personal) => {
+    const made = host({ personal, startDelayMs: 60_000 })
+    const entry = await described(made.root)
+    made.doc(personal ? 'alice' : SCOPE).getMap('repositories').set(personal ? 'w-alice' : PROJECT, entry)
+    void made.repositories.attach('alice')
+    await made.repositories.fetchWorkspace(brandString<WorkspaceId>('w-alice'), new AbortController().signal)
+    expect(readFileSync(join(made.workspaces[0]?.path ?? '', 'index.html'), 'utf8')).toBe('site\n')
+  })
+})
 
 describe('a shared project on a managed Host', () => {
   it('arrives once when two member accounts\' passes bring it at the same time', async () => {

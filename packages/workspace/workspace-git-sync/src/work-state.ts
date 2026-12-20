@@ -8,8 +8,8 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, posix, resolve } from 'node:path'
+import { constants, copyFile, cp, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap } from 'yjs'
 import { brandString } from '@aeven/brand'
@@ -17,7 +17,8 @@ import { mapConcurrent } from '@aeven/concurrency'
 import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
-import { isLocked, openTransfer, removeTransfer, type Git, type GitResult } from './git.ts'
+import type { WorkspaceId } from '@aeven/workspace'
+import { isLocked, openTransfer, OutputLimitError, removeTransfer, type Git, type GitResult } from './git.ts'
 import { lacksIndex, stampOf } from './metadata.ts'
 import type { RepositoryUnit } from './nested.ts'
 import { folderComplete, untilFolder } from './wait.ts'
@@ -66,6 +67,8 @@ interface CopyRecord {
   seen?: Seen
   /** In such a record, the time of the checkpoint applied last. */
   at?: number
+  /** In the record under {@link envKey}, the environment files this copy has held. */
+  env?: string[]
 }
 
 /**
@@ -114,6 +117,18 @@ export interface WorkStateOptions {
   handoffStallMs: number
   /** File recording which checkpoint each repository last applied on this device. */
   stateFile: string
+}
+
+/** What a checkpoint starts from: the commit and branch a work tree stands on, and what differs from that commit. */
+interface Look {
+  /** Undefined before the first commit. */
+  head: string | undefined
+  /** Empty on a detached `HEAD`. */
+  branch: string
+  /** Whether tracked files may differ from the commit or the index. */
+  tracked: boolean
+  /** Untracked files outside the skipped folders, without the repositories inside the work tree. */
+  untracked: string[]
 }
 
 /** The account's repositories document as this device opened it. */
@@ -317,6 +332,7 @@ export class WorkState {
     if (carries && meta === undefined) this.awaited.set(checkpoint.folder, { owner, unit })
     if (carries && meta === undefined) return false
     if (run.signal.aborted) return true
+    await this.leaveOutTransfers(owner, path)
     const changed = await this.changed(path)
     const here = (await this.appliedState())[unit]
     const known = here !== undefined && this.isRecordOf(here, path)
@@ -453,11 +469,10 @@ export class WorkState {
     const account = await this.account(owner)
     if (fileSync === undefined || account === undefined) return false
     if (lacksIndex(path)) return false
-    const headResult = await this.git.run(['rev-parse', '--verify', 'HEAD'], { cwd: path })
+    await this.leaveOutTransfers(owner, path)
+    const { head, branch, tracked, untracked } = await this.look(path)
     // A repository without a commit has no base for other devices to build on.
-    if (headResult.exitCode !== 0) return false
-    const head = headResult.stdout.trim()
-    const branch = (await this.git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: path })).stdout.trim()
+    if (head === undefined) return false
     const checkpoints = checkpointMap(account)
     const key = `${unit}/${account.device}`
     const published = checkpoints.get(key)
@@ -466,20 +481,27 @@ export class WorkState {
     const staging = `${dir}.staging`
     const jailed = this.options.confined ? this.git : undefined
     await removeTransfer(jailed, staging)
+    const hash = createHash('sha256').update(`${head}\n${branch}\n`)
+    // An unchanged work tree whose folder still holds the checkpoint is only shared again, as after a restart.
+    const sharedAgain = async (id: string): Promise<boolean> => {
+      if (published?.id !== id || (await readMeta(dir))?.id !== id) return false
+      await fileSync.share({ id: brandString<FileSyncFolderId>(folderId), owner, path: dir, exact: true })
+      const held = await this.seenHere(account, unit, path)
+      const seen = joined(this.seenOf(account, unit, published), held)
+      if (published.seen === undefined || brings(seen, published.seen)) checkpoints.set(key, { ...published, seen })
+      await this.record(unit, path, seen)
+      return true
+    }
+    if (!tracked && untracked.length === 0 && await sharedAgain(hash.copy().digest('hex'))) return true
     await mkdir(staging, { recursive: true })
     try {
-      await this.git.output([...PLAIN_DIFF, 'HEAD', `--output=${join(staging, DIFF)}`], { cwd: path, roots: [staging] })
-      const skipped = this.options.checkpointSkip.map(name => `--exclude=${name}/`)
-      const listed = await this.git.output(['ls-files', '-z', '--others', '--exclude-standard', ...skipped], { cwd: path })
-      // An entry ending in `/` is a repository inside the work tree, which has checkpoints of its own.
-      const untracked = listed.split('\0').filter(entry => entry !== '' && !entry.endsWith('/'))
+      await this.git.output([...PLAIN_DIFF, head, `--output=${join(staging, DIFF)}`], { cwd: path, roots: [staging] })
       const unpushed = Number((await this.git.output(['rev-list', '--count', 'HEAD', '--not', '--remotes'], { cwd: path })).trim())
       const diffBytes = (await stat(join(staging, DIFF))).size
       if (diffBytes > this.options.checkpointMaxBytes) {
         this.warn(`the changes to tracked files in ${path} are larger than checkpointMaxBytes and do not travel to other devices`)
         return false
       }
-      const hash = createHash('sha256').update(`${head}\n${branch}\n`)
       for await (const chunk of createReadStream(join(staging, DIFF))) hash.update(chunk as Buffer)
       let bytes = diffBytes
       // A symbolic link does not travel: on another device it would name a different file, or none.
@@ -507,15 +529,8 @@ export class WorkState {
       const id = hash.digest('hex')
       const work = diffBytes > 0 || files.length > 0 || unpushed > 0
       const whole = files.length === untracked.length
+      if (await sharedAgain(id)) return whole
       const held = await this.seenHere(account, unit, path)
-      // An unchanged work tree whose folder still holds the checkpoint is only shared again, as after a restart.
-      if (published?.id === id && (await readMeta(dir))?.id === id) {
-        await fileSync.share({ id: brandString<FileSyncFolderId>(folderId), owner, path: dir, exact: true })
-        const seen = joined(this.seenOf(account, unit, published), held)
-        if (published.seen === undefined || brings(seen, published.seen)) checkpoints.set(key, { ...published, seen })
-        await this.record(unit, path, seen)
-        return whole
-      }
       if (behind.length > 0) {
         this.warn(`untracked files in ${path} exceed what checkpointMaxBytes leaves and stay on this device: ${behind.join(', ')}`)
       }
@@ -564,6 +579,66 @@ export class WorkState {
     } finally {
       await removeTransfer(jailed, staging)
     }
+  }
+
+  /**
+   * Have Git ignore the transfer folders where they lie in the work tree, as a shared project's do on a Host serving
+   * many accounts: a checkpoint would hold itself, and a stash would take away the one being brought in.
+   * @throws {Error} when Git lists them still, as where the repository's own `.gitignore` wants them.
+   */
+  private async leaveOutTransfers(owner: string, path: string): Promise<void> {
+    if (!this.options.confined) return
+    const root = this.options.transferRoot(owner)
+    const [tree, parent] = await Promise.all([path, dirname(root)].map(folder => realpath(folder).catch(() => undefined)))
+    if (tree === undefined || parent === undefined || (parent !== tree && !parent.startsWith(join(tree, sep)))) return
+    const inside = relative(tree, join(parent, basename(root))).split(sep).join('/')
+    const ignored = async (): Promise<boolean> =>
+      (await this.git.run(['check-ignore', '--quiet', '--no-index', '--', `${inside}/any`], { cwd: path })).exitCode === 0
+    if (await ignored()) return
+    const exclude = (await this.git.output(['rev-parse', '--git-path', 'info/exclude'], { cwd: path })).trim()
+    const write = 'mkdir -p "$(dirname "$1")" && printf "\\n/%s/\\n" "$2" >> "$1"'
+    await this.git.tool(['/bin/sh', '-c', write, 'exclude', exclude, inside], { cwd: path })
+    if (!await ignored()) throw new Error(`Git does not ignore the transfer folder ${inside} in ${path}`)
+  }
+
+  /** What a work tree holds besides its commit, from one listing of it. */
+  private async look(path: string): Promise<Look> {
+    const skip = this.options.checkpointSkip
+    // `git status` cannot leave folders out of its untracked files as `git ls-files` does.
+    const others = async (): Promise<string[]> => (await this.git.output(
+      ['ls-files', '-z', '--others', '--exclude-standard', ...skip.map(name => `--exclude=${name}/`)], { cwd: path },
+    )).split('\0')
+    const status = async (): Promise<Look> => {
+      const listed = (await this.git.output([
+        'status', '--porcelain=v2', '--branch', '-z', '--no-renames', '--no-ahead-behind', '--ignore-submodules=dirty',
+        `--untracked-files=${skip.length === 0 ? 'all' : 'no'}`,
+      ], { cwd: path })).split('\0')
+      const header = (name: string): string => listed.find(entry => entry.startsWith(`# ${name} `))?.slice(name.length + 3) ?? ''
+      const head = header('branch.oid')
+      const branch = header('branch.head')
+      if (head === '') throw new Error('git status named no commit')
+      return {
+        head: head === '(initial)' ? undefined : head,
+        branch: branch === '(detached)' ? '' : branch,
+        tracked: listed.some(entry => /^[12u] /u.test(entry)),
+        untracked: listed.filter(entry => entry.startsWith('? ')).map(entry => entry.slice(2)),
+      }
+    }
+    // More changes than one listing holds: the diff and the list of untracked files are shorter.
+    const apart = async (): Promise<Look> => {
+      const head = await this.git.run(['rev-parse', '--verify', 'HEAD'], { cwd: path })
+      const branch = (await this.git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: path })).stdout.trim()
+      return { head: head.exitCode === 0 ? head.stdout.trim() : undefined, branch, tracked: true, untracked: await others() }
+    }
+    const [looked, untracked] = await Promise.all([
+      status().catch((error: unknown) => {
+        if (error instanceof OutputLimitError) return apart()
+        throw error
+      }),
+      skip.length === 0 ? undefined : others(),
+    ])
+    // An entry ending in `/` is a repository inside the work tree, which has checkpoints of its own.
+    return { ...looked, untracked: (untracked ?? looked.untracked).filter(entry => entry !== '' && !entry.endsWith('/')) }
   }
 
   /**
@@ -722,11 +797,22 @@ export class WorkState {
       await openTransfer(this.git, to)
       return
     }
-    for (const entry of files) {
-      const target = join(to, entry)
-      await mkdir(dirname(target), { recursive: true })
-      await cp(join(path, entry), target)
-    }
+    await this.copyEach(files.map(entry => [join(path, entry), join(to, entry)]), (from, target) => cp(from, target))
+  }
+
+  /**
+   * Copy files, `checkpointFileConcurrency` at once. The first failure starts no further copy and is thrown once the
+   * ones under way ended, so whoever takes the copies out again finds all of them.
+   */
+  private async copyEach(
+    pairs: ReadonlyArray<readonly [from: string, to: string]>, copy: (from: string, to: string) => Promise<void>,
+  ): Promise<void> {
+    for (const directory of new Set(pairs.map(([, to]) => dirname(to)))) await mkdir(directory, { recursive: true })
+    const failures: unknown[] = []
+    await mapConcurrent(pairs, this.options.checkpointFileConcurrency, async ([from, to]) => {
+      if (failures.length === 0) await copy(from, to).catch((error: unknown) => { failures.push(error) })
+    })
+    if (failures.length > 0) throw failures[0]
   }
 
   /**
@@ -877,12 +963,13 @@ export class WorkState {
       }
       return true
     }
-    for (const entry of here) {
-      const to = join(path, ...entry.split('/'))
-      if (existsSync(to)) continue
-      await mkdir(dirname(to), { recursive: true })
-      await cp(join(from, ...entry.split('/')), to)
-    }
+    const pairs = here.map((entry): [string, string] => [join(from, ...entry.split('/')), join(path, ...entry.split('/'))])
+    await this.copyEach(pairs.filter(([, to]) => !existsSync(to)), async (source, to) => {
+      // Two names that differ in case alone are one file on some systems; the one that is there first stays.
+      await copyFile(source, to, constants.COPYFILE_EXCL).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      })
+    })
     return true
   }
 
@@ -1021,6 +1108,32 @@ export class WorkState {
     return this.applied
   }
 
+  /**
+   * The environment files a copy of a workspace's repository has held, whether they are still there or were deleted.
+   * @param workspace - the workspace.
+   * @param path - its work tree here.
+   * @returns their paths; none for a copy without a record.
+   */
+  async envHeld(workspace: WorkspaceId, path: string): Promise<ReadonlySet<string>> {
+    const record = (await this.appliedState())[envKey(workspace)]
+    return new Set(record?.path === path ? record.env : [])
+  }
+
+  /**
+   * Add to the environment files a copy has held; names already recorded write nothing.
+   * @param workspace - the workspace.
+   * @param path - its work tree here.
+   * @param names - the files' paths in the work tree.
+   */
+  async recordEnv(workspace: WorkspaceId, path: string, names: Iterable<string>): Promise<void> {
+    const held = await this.envHeld(workspace, path)
+    const env = [...new Set([...held, ...names])]
+    if (env.length === held.size) return
+    const state = await this.appliedState()
+    state[envKey(workspace)] = { path, env }
+    await this.persistApplied()
+  }
+
   /** Record the work a copy holds; an unchanged record writes nothing. */
   private async record(unit: RepositoryUnit, path: string, seen: Seen): Promise<void> {
     const state = await this.appliedState()
@@ -1051,6 +1164,11 @@ export class WorkState {
   private warn(message: string): void {
     this.ctx.logger('workspace-git-sync').warn(`workspace-git-sync: ${message}`)
   }
+}
+
+/** The state file's key of a workspace's environment files, which is no repository's key: those hold no `/`. */
+function envKey(workspace: WorkspaceId): string {
+  return `${workspace}/env`
 }
 
 /** Runs Git in one work tree; `transfer` gives it the transfer time limit. */

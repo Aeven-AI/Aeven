@@ -9,6 +9,7 @@ import { SessionId } from '@aeven/session'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as WorkspaceFileSync from '../src/index.ts'
 import { WorkspaceFiles } from '../src/files.ts'
+import { TurnFiles } from '../src/turns.ts'
 
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -24,6 +25,7 @@ async function harness(config: Partial<WorkspaceFileSync.Config>) {
   ctx.set('workspaceRegistry', {
     registerConflicts: () => () => {},
     filesPaused: () => false,
+    sessionWorkspace: () => ({ path: '/aeven/site' }),
     placeSession: () => ({ state: 'filed', workspace: { kind: 'remote', id: 'w1', owner: 'o1' } }),
   })
   // The schema fills every other field with its default.
@@ -46,6 +48,21 @@ describe('a reader of a session\'s folder workspace', () => {
     const { ctx, fiber, reconcile } = await harness({})
     await ctx.parallel('workspace/session-files-wanted', SessionId('s1'), new AbortController().signal)
     expect(reconcile).not.toHaveBeenCalled()
+    await fiber.dispose()
+  })
+})
+
+describe('a change in the Files pane', () => {
+  it('is stated before the save answers, and several at once are listed together', async () => {
+    const began = vi.spyOn(TurnFiles.prototype, 'began').mockReturnValue(undefined)
+    const ended = vi.spyOn(TurnFiles.prototype, 'ended').mockResolvedValue(undefined)
+    const { ctx, fiber } = await harness({ scanDelayMs: 20 })
+    const saved = Date.now()
+    ctx.emit('workspace-files/changed', SessionId('s1'), 'index.html')
+    expect(began).toHaveBeenCalledWith('s1', '/aeven/site', expect.any(Number))
+    expect(began.mock.calls[0]?.[2]).toBeLessThanOrEqual(saved)
+    ctx.emit('workspace-files/changed', SessionId('s1'), 'style.css')
+    await expect.poll(() => ended.mock.calls).toEqual([['s1']])
     await fiber.dispose()
   })
 })
