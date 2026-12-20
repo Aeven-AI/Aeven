@@ -5,6 +5,7 @@
  * With `placesFile` set, a restarted Host starts with the places it read before.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -17,7 +18,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WorkspaceFiles } from '../src/index.ts'
 
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+// A Host can still be writing its places while the folder is removed, so a folder found filled again is retried.
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })))
+})
 
 const S1 = SessionId('s1')
 /** The folder the conversation ran in on the desktop, which its log records and this Host does not have. */

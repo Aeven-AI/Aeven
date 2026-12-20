@@ -5,7 +5,7 @@ import {
   LoadingBlock, Modal, SectionHeader, SettingsGroup, SettingsRow, Spinner, Switch,
 } from '@aeven/client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@aeven/client-ui-slots'
-import { externalWindow, MfaForm } from '@aeven/client-ui-primitives'
+import { externalWindow, MfaForm, useChangesWhileShown } from '@aeven/client-ui-primitives'
 import type { AevenReader } from '@aeven/client-ui-auth-aeven'
 import { Avatar } from './Avatar.tsx'
 import type { AccountReader } from './AccountMenu.tsx'
@@ -251,21 +251,12 @@ export function AccountSection(props: AccountSectionProps) {
   // Billing changes happen in other windows — Stripe checkout, the billing
   // portal — so returning to the app is when the plan, balance, or payment
   // state may have moved. Each return re-reads them quietly.
-  useEffect(() => {
-    const reread = () => {
-      void subscription.refresh()
-      void usage.refresh()
-      void wallet.refresh()
-      void payments.refresh()
-    }
-    const onVisible = () => { if (document.visibilityState === 'visible') reread() }
-    window.addEventListener('focus', reread)
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      window.removeEventListener('focus', reread)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [subscription.refresh, usage.refresh, wallet.refresh, payments.refresh])
+  useChangesWhileShown(props.shown, observeReturn, () => {
+    void subscription.refresh()
+    void usage.refresh()
+    void wallet.refresh()
+    void payments.refresh()
+  })
   const refreshBalance = useCallback(async () => {
     void wallet.refresh()
     // The purchase that just settled is a payment as well as a balance change.
@@ -345,7 +336,7 @@ export function AccountSection(props: AccountSectionProps) {
           usage={usage.state.status === 'ready' ? usage.state.value : undefined}
         />
         <Security mfa={props.mfa} t={t} status={twoFactor.state} reload={twoFactor.reload} record={twoFactor.record}>
-          {props.renderSlot('account.security', accountEmail === undefined ? {} : { email: accountEmail })}
+          {props.renderSlot('account.security', { shown: props.shown, ...accountEmail === undefined ? {} : { email: accountEmail } })}
         </Security>
       </>}
     </div>

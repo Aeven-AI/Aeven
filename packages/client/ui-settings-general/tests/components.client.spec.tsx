@@ -48,7 +48,9 @@ describe('GeneralSection', () => {
     const renderSlot = vi.fn(
       ((key: string) => <div data-testid={`slot-${key}`} />) as GeneralSectionComponentProps['renderSlot'],
     )
-    const props: GeneralSectionComponentProps = { ...kit, renderSlot, close: vi.fn(), detail: undefined, showDetail: vi.fn(), t }
+    const props: GeneralSectionComponentProps = {
+      ...kit, renderSlot, close: vi.fn(), shown: true, detail: undefined, showDetail: vi.fn(), t,
+    }
     const view = render(<GeneralSection {...props} />)
     return { view, renderSlot }
   }

@@ -216,21 +216,18 @@ describe('todo staleness nudge', () => {
     expect(block?.type === 'text' ? block.text : '').toContain('has not changed for 24 tool calls')
   })
 
-  it('raises no settlement notice while the jobs listener cannot reach ctx.agents', async () => {
-    // One delegated call is one unit of work, far short of the cadence, so only a
-    // recorded settlement could raise a notice here.
+  it('asks for an update at the step after a background job of the agent settled', async () => {
+    // One delegated call is one unit of work, far short of the cadence, so only the settlement raises this notice.
     const agent = await run(new MockAdapter([
       toolCallResponse('c1', 'todo_write', { todos: OPEN_PLAN }),
       toolCallResponse('c2', 'delegate', { own: true }),
       textResponse('done'),
     ]), 'nudge-settled')
 
-    // Divergence: the module comment says an owned settlement marks that agent for the next
-    // pre-step, and the README promises the nudge when the agent's background job settles; the
-    // listener resolves the owner through `scope.agents`, which the injected `jobs` scope does not
-    // carry, so the settlement is dropped and the step reports the refusal instead of a notice.
-    expect(nudges(agent)).toHaveLength(0)
-    expect(resultText(agent, ToolCallId('c2'))).toBe('Error: cannot get property "agents" without inject')
+    expect(resultText(agent, ToolCallId('c2'))).toBe('settled')
+    const { text, summary } = notice(agent)
+    expect(text).toContain('has not been updated since the background work you started settled')
+    expect(summary).toBe('todo plan unreconciled since read the ledger settled')
   })
 
   it('ignores a settlement no agent owns', async () => {

@@ -30,7 +30,7 @@ function setup(view: SyncView, copy = en) {
     onDevicesChange: (listener) => { devicesChanged = listener; return () => { devicesChanged = () => {} } },
   }
   const props = {
-    ...ops, close: () => {}, detail: undefined, showDetail: () => {}, renderSlot: () => null,
+    ...ops, close: () => {}, shown: true, detail: undefined, showDetail: () => {}, renderSlot: () => null,
     t: (key: keyof typeof en, values?: Record<string, string>) => {
       let text = copy[key]
       for (const [name, value] of Object.entries(values ?? {})) text = text.replace(`{${name}}`, value)
@@ -38,7 +38,9 @@ function setup(view: SyncView, copy = en) {
     },
   } as unknown as SyncSectionProps
   const rendered = render(<SyncSection {...props} />)
-  return { ops, rendered, devicesChanged: () => { devicesChanged() }, update: async (next: SyncView) => {
+  const show = (shown: boolean): void => { rendered.rerender(<SyncSection {...props} shown={shown} />) }
+  const change = (): void => { act(() => { changed() }) }
+  return { ops, rendered, show, change, devicesChanged: () => { devicesChanged() }, update: async (next: SyncView) => {
     status = next
     await act(async () => { changed() })
   } }
@@ -84,6 +86,25 @@ describe('Sync settings', () => {
     await screen.findByText('Desktop')
     expect(screen.getByRole('img', { name: en.thisDevice })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /device/i })).toBeNull()
+  })
+
+  it('reads nothing while hidden, and once when it shows again', async () => {
+    const page = setup(online)
+    await screen.findByText('Laptop')
+    page.show(false)
+    vi.useFakeTimers({ now: Date.now() + 10_000 })
+    try {
+      for (let report = 0; report < 20; report += 1) {
+        page.change()
+        await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      }
+      expect(page.ops.status).toHaveBeenCalledTimes(1)
+      page.show(true)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(page.ops.status).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('coalesces device notifications while a device read is in flight', async () => {

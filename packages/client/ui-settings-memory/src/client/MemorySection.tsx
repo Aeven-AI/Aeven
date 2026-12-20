@@ -4,7 +4,7 @@ import type {
   InvariantId, ManagedInvariantChange, ManagedInvariantsPage, ManagedMemory, ManagedMemoryPage, ManagedMemoryQuery, ManagedProcedure,
   ManagedProcedureDetail, ManagedProceduresPage, MemoryDomain, MemoryItemId,
 } from '@aeven/api-remotes/client'
-import { Button, IconChevronDownOutline14, IconSearchOutline16, LoadingBlock, MarkdownText, Modal, SectionHeader, Spinner, Tabs, relativeTime } from '@aeven/client-ui-primitives'
+import { Button, IconChevronDownOutline14, IconSearchOutline16, LoadingBlock, MarkdownText, Modal, SectionHeader, Spinner, Tabs, relativeTime, useChangesWhileShown } from '@aeven/client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import type { MemoryLocaleKey } from './locales.ts'
 import { ImportMemory } from './ImportMemory.tsx'
@@ -201,7 +201,7 @@ function hasMore(pageLength: number, next: number, total: number): boolean {
 }
 
 function Memories({
-  t, tab, close, memories, editMemory, forgetMemory, openConversation, addInvariant, onChange, reportLoading,
+  t, tab, close, memories, editMemory, forgetMemory, openConversation, addInvariant, onChange, reportLoading, shown,
 }: MemorySectionProps & { readonly tab: MemoriesTab; readonly reportLoading: (loading: boolean) => void }) {
   const [query, setQuery] = useState('')
   const [state, setState] = useState<Load<MemoryList>>({ status: 'loading' })
@@ -247,7 +247,8 @@ function Memories({
   // Memories changed elsewhere replace the list in place, as far as it was read, without its loading state.
   const read = useRef(0)
   read.current = state.status === 'ready' && state.value.available ? state.value.items.length : 0
-  useEffect(() => onChange('memory', () => {
+  const onMemories = useCallback((listener: () => void) => onChange('memory', listener), [onChange])
+  useChangesWhileShown(shown, onMemories, () => {
     const current = generation.current
     const reread = async (): Promise<void> => {
       const items: ManagedMemory[] = []
@@ -267,7 +268,7 @@ function Memories({
     reread().catch(() => {
       // The list stays as it was read; the next change or visit reads it again.
     })
-  }), [onChange, fetchPage])
+  })
 
   const loadMore = (list: MemoryList) => {
     const current = generation.current
@@ -524,7 +525,7 @@ function MemoryCard({ t, memory, now, open, onToggle, editMemory, forgetMemory, 
   )
 }
 
-function Facts({ t, invariants, addInvariant, editInvariant, removeInvariant, onChange, reportLoading }: MemorySectionProps & {
+function Facts({ t, invariants, addInvariant, editInvariant, removeInvariant, onChange, reportLoading, shown }: MemorySectionProps & {
   readonly reportLoading: (loading: boolean) => void
 }) {
   const composerId = useId()
@@ -550,11 +551,12 @@ function Facts({ t, invariants, addInvariant, editInvariant, removeInvariant, on
 
   useEffect(() => { void load() }, [load])
 
-  useEffect(() => onChange('facts', () => {
+  const onFacts = useCallback((listener: () => void) => onChange('facts', listener), [onChange])
+  useChangesWhileShown(shown, onFacts, () => {
     invariants().then((value) => { setState({ status: 'ready', value }) }, () => {
       // The facts stay as they were read; the next change or visit reads them again.
     })
-  }), [onChange, invariants])
+  })
 
   useEffect(() => { reportLoading(state.status === 'loading') }, [state.status, reportLoading])
 
@@ -781,7 +783,7 @@ function Failure({ t, onRetry }: { readonly t: Translate; readonly onRetry: () =
 }
 
 function Procedures(props: MemorySectionProps & { readonly reportLoading: (loading: boolean) => void }) {
-  const { t, procedures, onChange, reportLoading } = props
+  const { t, procedures, onChange, reportLoading, shown } = props
   const [state, setState] = useState<Load<ManagedProceduresPage>>({ status: 'loading' })
   const [query, setQuery] = useState('')
   const [openId, setOpenId] = useState<MemoryItemId | undefined>()
@@ -798,11 +800,12 @@ function Procedures(props: MemorySectionProps & { readonly reportLoading: (loadi
 
   useEffect(() => { void load() }, [load])
 
-  useEffect(() => onChange('memory', () => {
+  const onProcedures = useCallback((listener: () => void) => onChange('memory', listener), [onChange])
+  useChangesWhileShown(shown, onProcedures, () => {
     procedures().then((value) => { setState({ status: 'ready', value }) }, () => {
       // The procedures stay as they were read; the next change or visit reads them again.
     })
-  }), [onChange, procedures])
+  })
 
   useEffect(() => { reportLoading(state.status === 'loading') }, [state.status, reportLoading])
 

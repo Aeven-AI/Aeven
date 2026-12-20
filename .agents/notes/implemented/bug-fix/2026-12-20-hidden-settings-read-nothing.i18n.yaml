@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-20-hidden-settings-read-nothing.md
+2026-12-20-hidden-settings-read-nothing.md: 016785a662ec6ecbe8a56df930ca288d469c3755
+2026-12-20-hidden-settings-read-nothing.zh.md: 0c47113b2f0cb95240d8f29e176dda9cabc388cd

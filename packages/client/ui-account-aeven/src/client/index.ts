@@ -67,6 +67,8 @@ declare module '@aeven/client-ui-slots' {
 
 /** What Account → Security hands the rows it hosts. */
 export interface AccountSecurityOwnerProps {
+  /** Whether the reader sees the Account page; it stays mounted behind other settings and the closed panel. */
+  readonly shown: boolean
   /** The signed-in account's email, absent when the profile names none. */
   readonly email?: string
 }

@@ -96,7 +96,7 @@ function PasskeyRow({ holder, busy, offline, t, onRemove, onUpgrade }: {
 export function AccountPrivacy(props: AccountPrivacyProps) {
   const { t } = props
   const ops: SyncOperations = props
-  const { load, refresh } = useSyncStatus(ops)
+  const { load, refresh } = useSyncStatus(ops, props.shown, 500)
   useFocusAfterPasskey(load.status === 'ready' ? load.view : undefined)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)

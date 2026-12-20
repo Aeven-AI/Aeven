@@ -51,6 +51,7 @@ function mount(overrides: {
     close: vi.fn(),
     detail: undefined,
     showDetail: vi.fn(),
+    shown: true,
     t,
     read,
     cachedView: () => undefined,

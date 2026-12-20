@@ -73,7 +73,9 @@ function show(payments: readonly CloudPayment[] | Error) {
     t: (key: keyof typeof en) => en[key],
     renderSlot: () => null,
   }
-  return { ...render(<AccountSection {...props as unknown as AccountSectionProps} />), cloud }
+  const page = (shown: boolean) => <AccountSection {...{ ...props, shown } as unknown as AccountSectionProps} />
+  const rendered = render(page(true))
+  return { ...rendered, cloud, show: (shown: boolean) => { rendered.rerender(page(shown)) } }
 }
 
 afterEach(cleanup)
@@ -105,5 +107,23 @@ describe('the usage payment history', () => {
     const before = cloud.mock.calls.filter(call => call[0] === '/payments').length
     fireEvent.click(retry)
     expect(cloud.mock.calls.filter(call => call[0] === '/payments').length).toBeGreaterThan(before)
+  })
+})
+
+describe('returning to the window', () => {
+  it('reads the plan and the credits again, and for a hidden page only once it shows', async () => {
+    const { cloud, show: setShown } = show([])
+    await screen.findByText(en['activity.empty'])
+    const reads = () => cloud.mock.calls.filter(call => call[0] === '/usage').length
+    const first = reads()
+    fireEvent.focus(window)
+    expect(reads()).toBe(first + 1)
+    setShown(false)
+    fireEvent.focus(window)
+    fireEvent.focus(window)
+    expect(reads()).toBe(first + 1)
+    setShown(true)
+    expect(reads()).toBe(first + 2)
+    await screen.findByText(en['activity.empty'])
   })
 })

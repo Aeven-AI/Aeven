@@ -87,7 +87,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     doc: 'Rows under two-step verification in Account → Security: passkeys, the encryption they hold, the recovery key.\nThe owner passes the signed-in account\'s email, which names the passkeys created there.',
     registerOptions: [],
     ownerProps: [
-      '/** What Account → Security hands the rows it hosts. */\nexport interface AccountSecurityOwnerProps {\n  /** The signed-in account\'s email, absent when the profile names none. */\n  readonly email?: string\n}',
+      '/** What Account → Security hands the rows it hosts. */\nexport interface AccountSecurityOwnerProps {\n  /** Whether the reader sees the Account page; it stays mounted behind other settings and the closed panel. */\n  readonly shown: boolean\n  /** The signed-in account\'s email, absent when the profile names none. */\n  readonly email?: string\n}',
     ],
     ownerPropsReferences: [],
     standardProps: [
@@ -2083,7 +2083,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/**\n * Owner share of a settings section entry. The shell owns modal visibility\n * and navigation, including the address of a page inside the section\n * (`#!/settings/<section>/<detail>`), so a detail page can be linked and the\n * browser\'s Back returns to the section. A section\'s data arrives through its\n * own inject faces and stores. `close` serves flows that leave settings\n * altogether (starting a session from a section).\n */\nexport interface SettingsSectionOwnerProps {\n  /** Close the settings panel (the shell owns the open state). */\n  close: () => void\n  /** Page inside this section the address names; undefined shows the section itself. */\n  detail: string | undefined\n  /**\n   * Address a page inside this section, adding a history entry.\n   * @param detail - page id; undefined returns to the section itself.\n   */\n  showDetail: (detail?: string) => void\n}',
+      '/**\n * Owner share of a settings section entry. The shell owns modal visibility\n * and navigation, including the address of a page inside the section\n * (`#!/settings/<section>/<detail>`), so a detail page can be linked and the\n * browser\'s Back returns to the section. A section\'s data arrives through its\n * own inject faces and stores. `close` serves flows that leave settings\n * altogether (starting a session from a section).\n */\nexport interface SettingsSectionOwnerProps {\n  /** Close the settings panel (the shell owns the open state). */\n  close: () => void\n  /**\n   * Whether the reader sees this section. It stays mounted behind another section and behind the closed panel, where\n   * it answers no change reports (`useChangesWhileShown`).\n   */\n  shown: boolean\n  /** Page inside this section the address names; undefined shows the section itself. */\n  detail: string | undefined\n  /**\n   * Address a page inside this section, adding a history entry.\n   * @param detail - page id; undefined returns to the section itself.\n   */\n  showDetail: (detail?: string) => void\n}',
     ],
     ownerPropsReferences: [],
     standardProps: [

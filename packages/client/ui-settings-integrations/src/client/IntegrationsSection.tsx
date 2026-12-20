@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AccountIntegrationsView, CatalogPackInstall, ConnectorAuthorization, ConnectorCreateRequest, ConnectorId, ConnectorProvider, SalesforceAuthorizationRequest, ShopifyAuthorizationRequest, GhostConnectionRequest, AzureDevOpsAuthorizationRequest, OracleAuthorizationRequest, EmailConnectionRequest, EmailConnectionResult, EmailConnectionUpdate, SkillCatalogView, SkillReferenceImport, SkillUploadFile, SystemSkillView, WhatsAppPairingView, WhatsAppPhoneCodeView } from '@aeven/api-remotes/client'
-import { Button, LoadingBlock, SectionHeader, MarkdownText, Menu, Modal, Spinner, Switch, Tabs, IconWarningOutline16, IconChevronLeftOutline14, IconChevronRightOutline14, IconCloseOutline16, IconLucideSettings2 } from '@aeven/client-ui-primitives'
+import { Button, LoadingBlock, SectionHeader, MarkdownText, Menu, Modal, Spinner, Switch, Tabs, IconWarningOutline16, IconChevronLeftOutline14, IconChevronRightOutline14, IconCloseOutline16, IconLucideSettings2, useChangesWhileShown } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import css from './IntegrationsSection.module.css'
 import { CONNECTOR_CATEGORIES, connectorCategory, connectorRank, type ConnectorCategory } from './connector-categories.ts'
@@ -163,9 +163,18 @@ function humanSkillName(name: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1)
 }
 
+/** Follow the reader's returns to this window. */
+function onWindowFocus(listener: () => void): () => void {
+  window.addEventListener('focus', listener)
+  return () => { window.removeEventListener('focus', listener) }
+}
+
 export function IntegrationsSection(props: IntegrationsSectionProps) {
   const { page, t, list } = props
-  const changes = props.useChanges(value => value)
+  // A hidden page keeps the list it read: changes reach it, as one read, when it shows again.
+  const answered = useRef<number>()
+  const changes = props.useChanges(value => props.shown ? value : answered.current ?? value)
+  answered.current = changes
   const requestVersion = useRef(0)
   const [snapshot, setSnapshot] = useState<AccountIntegrationsView | undefined>(() => props.cachedList())
   // The address owns which skill or connector page is open, so a page can be linked and Back returns to the list.
@@ -260,9 +269,10 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
       })
     }
     refresh()
-    window.addEventListener('focus', refresh)
-    return () => { active = false; window.removeEventListener('focus', refresh) }
+    return () => { active = false }
   }, [list, changes, refreshes])
+  // A sign-in or an authorization finished in another window shows on the return from it.
+  useChangesWhileShown(props.shown, onWindowFocus, refreshList)
   useEffect(() => {
     if (pendingProvider === undefined) return
     const connectors = snapshot?.connectors ?? []

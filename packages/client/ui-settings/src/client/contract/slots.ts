@@ -152,6 +152,11 @@ export interface SettingsHeaderOwnerProps {
 export interface SettingsSectionOwnerProps {
   /** Close the settings panel (the shell owns the open state). */
   close: () => void
+  /**
+   * Whether the reader sees this section. It stays mounted behind another section and behind the closed panel, where
+   * it answers no change reports (`useChangesWhileShown`).
+   */
+  shown: boolean
   /** Page inside this section the address names; undefined shows the section itself. */
   detail: string | undefined
   /**

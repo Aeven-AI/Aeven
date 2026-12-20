@@ -56,6 +56,8 @@ function catalogued(name: string, displayName: string, downloads: number, catego
 
 /** Mount the Skills page with stubbed account operations. */
 function mount(view: AccountIntegrationsView, detail?: string, catalog?: SkillCatalogView) {
+  let changes = 0
+  const list = vi.fn(() => Promise.resolve(view))
   const setSkillEnabled = vi.fn().mockResolvedValue(undefined)
   const setSkillModelInvocable = vi.fn().mockResolvedValue(undefined)
   const retryReverseEngineering = vi.fn().mockResolvedValue(undefined)
@@ -67,9 +69,9 @@ function mount(view: AccountIntegrationsView, detail?: string, catalog?: SkillCa
     useSessionPendingInteraction: vi.fn() as IntegrationsSectionProps['useSessionPendingInteraction'],
     useWorkspaces: vi.fn() as IntegrationsSectionProps['useWorkspaces'],
     t: (key: IntegrationsLocaleKey) => COPY[key] ?? key,
-    page: 'skills' as const, view: 'category' as const, detail, close: vi.fn(),
-    useChanges: (selector => selector(0)) as IntegrationsSectionProps['useChanges'],
-    list: () => Promise.resolve(view),
+    page: 'skills' as const, view: 'category' as const, detail, close: vi.fn(), shown: true,
+    useChanges: (selector => selector(changes)) as IntegrationsSectionProps['useChanges'],
+    list,
     cachedList: () => undefined,
     catalog: () => Promise.resolve(catalog),
     catalogSkillContent: () => Promise.resolve(undefined),
@@ -85,9 +87,36 @@ function mount(view: AccountIntegrationsView, detail?: string, catalog?: SkillCa
     startTelegramPairing: vi.fn(), startTelegramQrPairing: vi.fn(), telegramPairing: vi.fn(),
     submitTelegramCode: vi.fn(), submitTelegramPassword: vi.fn(), cancelTelegramPairing: vi.fn(),
   }
-  render(<IntegrationsSection {...props} />)
-  return { setSkillEnabled, removeSkill, retryReverseEngineering, showDetail }
+  const rendered = render(<IntegrationsSection {...props} />)
+  let shown = true
+  const draw = (): void => { rendered.rerender(<IntegrationsSection {...props} shown={shown} />) }
+  return {
+    list,
+    show: (next: boolean) => { shown = next; draw() },
+    change: () => { changes += 1; draw() },
+    setSkillEnabled, removeSkill, retryReverseEngineering, showDetail,
+  }
 }
+
+describe('a page that stays mounted while hidden', () => {
+  it('reads nothing for changes and window returns, and once for all of them when it shows again', async () => {
+    const page = mount({ skills: [], connectors: [], providers: [] })
+    await waitFor(() => { expect(page.list).toHaveBeenCalledTimes(1) })
+    page.change()
+    expect(page.list).toHaveBeenCalledTimes(2)
+    page.show(false)
+    page.change()
+    page.change()
+    expect(page.list).toHaveBeenCalledTimes(2)
+    page.show(true)
+    expect(page.list).toHaveBeenCalledTimes(3)
+    page.show(false)
+    fireEvent.focus(window)
+    expect(page.list).toHaveBeenCalledTimes(3)
+    page.show(true)
+    expect(page.list).toHaveBeenCalledTimes(4)
+  })
+})
 
 describe('the skills library', () => {
   it('lists an account-owned skill with its description', async () => {

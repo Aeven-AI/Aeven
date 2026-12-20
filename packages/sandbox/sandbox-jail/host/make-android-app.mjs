@@ -16,7 +16,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, 
 import { createRequire } from 'node:module'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { changeManifest, changeTable, readZip, signedPackage, unpacked, zipEntry } from './android-package.mjs'
+import { changeManifest, changeTable, linkScheme, readZip, signedPackage, unpacked, zipEntry } from './android-package.mjs'
 
 const BASE = dirname(fileURLToPath(import.meta.url))
 /** Resource ids of the manifest attributes that hold numbers. */
@@ -24,7 +24,6 @@ const VERSION_CODE = 0x0101021b
 const ORIENTATION = 0x0101001e
 const ORIENTATIONS = { landscape: 0, portrait: 1, default: -1 }
 const PACKAGE = /^[a-z]\w*(?:\.[a-z]\w*)+$/i
-const SCHEME = /^[a-z][a-z0-9+.-]*$/i
 
 const output = process.argv[2]
 if (output === undefined) {
@@ -85,7 +84,7 @@ try {
   // Expo names an app without an identifier so, also on a desktop.
   const name = expo.android?.package ?? `com.anonymous.${/^[a-z]/i.test(word) ? word : `app${word}`}`
   if (!PACKAGE.test(name)) throw new Error(`"${name}" is no identifier Android takes; change expo.android.package in app.json.`)
-  const scheme = [expo.scheme].flat().find(value => typeof value === 'string' && SCHEME.test(value)) ?? name
+  const scheme = linkScheme(expo.scheme, name)
   const texts = new Map([
     [base.name, String(expo.name ?? word)], [base.scheme, scheme], [base.version, String(expo.version ?? '1.0.0')],
     [base.style, String(expo.userInterfaceStyle ?? 'automatic')],
