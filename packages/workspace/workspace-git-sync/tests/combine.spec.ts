@@ -71,6 +71,32 @@ async function setup(skip: readonly string[] = [], runner?: Git, confined = fals
 }
 
 describe('changes on two devices', () => {
+  it('does not put back a file the other device renamed when this one wrote a checkpoint while the file was coming in', async () => {
+    let passing: Promise<unknown> | undefined
+    const { desktop, laptop } = await setup([], hooked(async (args) => {
+      // The last command of bringing work in, when the file is already here: a pass runs now, as on its timer.
+      if (args[0] !== 'reset' || args[1] !== '--quiet' || passing !== undefined) return undefined
+      passing = desktop.leave()
+      await Promise.race([passing, new Promise((resolve) => { setTimeout(resolve, 500) })])
+      return undefined
+    }))
+    laptop.edit('first name.md', 'draft\n', 10)
+    await laptop.leave()
+    await desktop.begin()
+    await passing
+    expect(desktop.read('first name.md')).toBe('draft\n')
+
+    await laptop.git('clean', '-fdq')
+    laptop.edit('second name.md', 'draft\n', 10)
+    await laptop.begin()
+    await laptop.leave()
+    await desktop.begin()
+    for (const copy of [laptop, desktop]) {
+      expect(copy.read('second name.md')).toBe('draft\n')
+      expect(copy.has('first name.md')).toBe(false)
+    }
+  })
+
   it('come together on both, leaving no stash', async () => {
     const { desktop, laptop } = await setup()
     desktop.edit('app.txt', lines({ 1: 'desktop' }), 10)

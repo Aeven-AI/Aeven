@@ -168,7 +168,7 @@ export class WorkState {
   private readonly timers = new Map<RepositoryUnit, { timer: NodeJS.Timeout; write: () => void; settle: () => void }>()
   // The transfer folders of checkpoints that had not arrived when they were wanted.
   private readonly awaited = new Map<string, { owner: string; unit: RepositoryUnit }>()
-  private readonly writing = new Map<RepositoryUnit, Promise<boolean>>()
+  private readonly writing = new Map<RepositoryUnit, Promise<void>>()
   // The applied state, read once: every caller shares the one object the first read makes.
   private applied: Promise<Record<string, CopyRecord>> | undefined
   // The applied-state write in progress and the one queued after it, which takes every change made meanwhile.
@@ -254,15 +254,29 @@ export class WorkState {
    *   travel, or when writing it failed.
    */
   checkpoint(owner: string, unit: RepositoryUnit, path: string, received?: Checkpoint): Promise<boolean> {
-    if (this.disposed) return Promise.resolve(false)
-    const run = (this.writing.get(unit) ?? Promise.resolve())
-      .then(() => this.checkpointNow(owner, unit, path, received))
-      .catch((error: unknown) => {
-        this.warn(`checkpointing a repository failed: ${String(error)}`)
-        return false
-      })
-    this.writing.set(unit, run)
-    return run
+    return this.alone(unit, () => this.writeCheckpoint(owner, unit, path, received))
+  }
+
+  /** Write a checkpoint inside {@link alone}; a failure is reported and counts as work left behind. */
+  private async writeCheckpoint(owner: string, unit: RepositoryUnit, path: string, received?: Checkpoint): Promise<boolean> {
+    if (this.disposed) return false
+    try {
+      return await this.checkpointNow(owner, unit, path, received)
+    } catch (error) {
+      this.warn(`checkpointing a repository failed: ${String(error)}`)
+      return false
+    }
+  }
+
+  /**
+   * Run one step that reads or changes a repository's work tree after the ones already queued for it. A checkpoint
+   * written while another device's files are being brought in would count those files as work of this device, which then
+   * puts back the ones the other device renames or deletes.
+   */
+  private alone<T>(unit: RepositoryUnit, run: () => Promise<T>): Promise<T> {
+    const mine = (this.writing.get(unit) ?? Promise.resolve()).then(run)
+    this.writing.set(unit, mine.then(() => undefined, () => undefined))
+    return mine
   }
 
   /**
@@ -331,36 +345,45 @@ export class WorkState {
     const meta = carries ? await this.arrived(owner, checkpoint, incoming, run) : undefined
     if (carries && meta === undefined) this.awaited.set(checkpoint.folder, { owner, unit })
     if (carries && meta === undefined) return false
-    if (run.signal.aborted) return true
+    await this.alone(unit, () => this.bringOne(account, owner, unit, path, checkpoint, incoming, meta, run))
+    return true
+  }
+
+  /** Bring an arrived checkpoint into the work tree, record the work it holds, and publish the tree as received. */
+  private async bringOne(
+    account: Account, owner: string, unit: RepositoryUnit, path: string, checkpoint: Checkpoint, incoming: string,
+    meta: CheckpointMeta | undefined, run: { signal: AbortSignal; reading: boolean },
+  ): Promise<void> {
+    if (run.signal.aborted) return
+    const carries = checkpoint.work !== false
     await this.leaveOutTransfers(owner, path)
     const changed = await this.changed(path)
     const here = (await this.appliedState())[unit]
     const known = here !== undefined && this.isRecordOf(here, path)
     // What is in the work tree now counts, not what the last checkpoint of it found. A fresh copy without changes has
     // nothing to protect.
-    const whole = changed || known ? await this.checkpoint(owner, unit, path) : true
+    const whole = changed || known ? await this.writeCheckpoint(owner, unit, path) : true
     const own = known || changed ? checkpointMap(account).get(`${unit}/${account.device}`) : undefined
     const seen = this.seenOf(account, unit, checkpoint)
     const before = await this.seenHere(account, unit, path)
     if (carries && changed && whole && own?.id === checkpoint.id) {
       // Both devices hold the same work already.
       await this.record(unit, path, joined(before, seen))
-      return true
+      return
     }
     const unseen = !whole || brings(before, seen)
     const local: LocalWork = !changed ? 'none' : unseen ? 'separate' : 'included'
-    if (local === 'separate' && (run.reading || !carries)) return true
+    if (local === 'separate' && (run.reading || !carries)) return
     const branch = (await this.git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: path })).stdout.trim()
     const later = own !== undefined && own.at >= checkpoint.at
-    if (branch !== (checkpoint.branch ?? '') && (local === 'separate' || (local === 'none' && later))) return true
+    if (branch !== (checkpoint.branch ?? '') && (local === 'separate' || (local === 'none' && later))) return
     const brought = meta === undefined
       ? await this.followBranch(path, checkpoint, local)
       : await this.applyFolder(path, incoming, checkpoint, meta, local, unseen && later)
-    if (brought === 'failed') return true
+    if (brought === 'failed') return
     await this.record(unit, path, joined(before, seen))
     // Publishing the tree as received keeps this copy of the other device's work from counting as work of this one.
-    if (brought === 'same') await this.checkpoint(owner, unit, path, checkpoint)
-    return true
+    if (brought === 'same') await this.writeCheckpoint(owner, unit, path, checkpoint)
   }
 
   /** Share a checkpoint's transfer folder with the device that writes it. */
