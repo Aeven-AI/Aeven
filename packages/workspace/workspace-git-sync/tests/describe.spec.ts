@@ -119,7 +119,7 @@ function account() {
     const descriptions = copy(id, 'workspace-git/repository-holders').getMap<SyncedRepository>('repositories')
     let written = 0
     descriptions.observe((_event, transaction) => { if (transaction.local) written++ })
-    const internals = repositories as unknown as { passes: Map<string, Promise<void>> }
+    const internals = repositories as unknown as { passes: { settled: () => Promise<void> } }
     return {
       repositories,
       holds,
@@ -127,7 +127,7 @@ function account() {
       holders: () => [...copy(id, 'workspace-git/repository-holders').getMap<boolean>('holders').keys()],
       folders: copy(id, 'file-sync/folders').getMap('folders'),
       written: () => written,
-      pass: () => internals.passes.get(OWNER) ?? Promise.resolve(),
+      pass: () => internals.passes.settled(),
       env: () => copy(id, `workspace-git/env/${WORKSPACE}`).getMap<string>('files'),
     }
   }

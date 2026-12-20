@@ -8,8 +8,8 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
-import { constants, copyFile, cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join, posix, resolve } from 'node:path'
+import { constants, copyFile, cp, lstat, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap } from 'yjs'
 import { brandString } from '@aeven/brand'
@@ -17,6 +17,7 @@ import { mapConcurrent } from '@aeven/concurrency'
 import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
+import type { WorkspaceId } from '@aeven/workspace'
 import { isLocked, openTransfer, OutputLimitError, removeTransfer, type Git, type GitResult } from './git.ts'
 import { lacksIndex, stampOf } from './metadata.ts'
 import type { RepositoryUnit } from './nested.ts'
@@ -66,6 +67,8 @@ interface CopyRecord {
   seen?: Seen
   /** In such a record, the time of the checkpoint applied last. */
   at?: number
+  /** In the record under {@link envKey}, the environment files this copy has held. */
+  env?: string[]
 }
 
 /**
@@ -329,6 +332,7 @@ export class WorkState {
     if (carries && meta === undefined) this.awaited.set(checkpoint.folder, { owner, unit })
     if (carries && meta === undefined) return false
     if (run.signal.aborted) return true
+    await this.leaveOutTransfers(owner, path)
     const changed = await this.changed(path)
     const here = (await this.appliedState())[unit]
     const known = here !== undefined && this.isRecordOf(here, path)
@@ -465,6 +469,7 @@ export class WorkState {
     const account = await this.account(owner)
     if (fileSync === undefined || account === undefined) return false
     if (lacksIndex(path)) return false
+    await this.leaveOutTransfers(owner, path)
     const { head, branch, tracked, untracked } = await this.look(path)
     // A repository without a commit has no base for other devices to build on.
     if (head === undefined) return false
@@ -574,6 +579,26 @@ export class WorkState {
     } finally {
       await removeTransfer(jailed, staging)
     }
+  }
+
+  /**
+   * Have Git ignore the transfer folders where they lie in the work tree, as a shared project's do on a Host serving
+   * many accounts: a checkpoint would hold itself, and a stash would take away the one being brought in.
+   * @throws {Error} when Git lists them still, as where the repository's own `.gitignore` wants them.
+   */
+  private async leaveOutTransfers(owner: string, path: string): Promise<void> {
+    if (!this.options.confined) return
+    const root = this.options.transferRoot(owner)
+    const [tree, parent] = await Promise.all([path, dirname(root)].map(folder => realpath(folder).catch(() => undefined)))
+    if (tree === undefined || parent === undefined || (parent !== tree && !parent.startsWith(join(tree, sep)))) return
+    const inside = relative(tree, join(parent, basename(root))).split(sep).join('/')
+    const ignored = async (): Promise<boolean> =>
+      (await this.git.run(['check-ignore', '--quiet', '--no-index', '--', `${inside}/any`], { cwd: path })).exitCode === 0
+    if (await ignored()) return
+    const exclude = (await this.git.output(['rev-parse', '--git-path', 'info/exclude'], { cwd: path })).trim()
+    const write = 'mkdir -p "$(dirname "$1")" && printf "\\n/%s/\\n" "$2" >> "$1"'
+    await this.git.tool(['/bin/sh', '-c', write, 'exclude', exclude, inside], { cwd: path })
+    if (!await ignored()) throw new Error(`Git does not ignore the transfer folder ${inside} in ${path}`)
   }
 
   /** What a work tree holds besides its commit, from one listing of it. */
@@ -1083,6 +1108,32 @@ export class WorkState {
     return this.applied
   }
 
+  /**
+   * The environment files a copy of a workspace's repository has held, whether they are still there or were deleted.
+   * @param workspace - the workspace.
+   * @param path - its work tree here.
+   * @returns their paths; none for a copy without a record.
+   */
+  async envHeld(workspace: WorkspaceId, path: string): Promise<ReadonlySet<string>> {
+    const record = (await this.appliedState())[envKey(workspace)]
+    return new Set(record?.path === path ? record.env : [])
+  }
+
+  /**
+   * Add to the environment files a copy has held; names already recorded write nothing.
+   * @param workspace - the workspace.
+   * @param path - its work tree here.
+   * @param names - the files' paths in the work tree.
+   */
+  async recordEnv(workspace: WorkspaceId, path: string, names: Iterable<string>): Promise<void> {
+    const held = await this.envHeld(workspace, path)
+    const env = [...new Set([...held, ...names])]
+    if (env.length === held.size) return
+    const state = await this.appliedState()
+    state[envKey(workspace)] = { path, env }
+    await this.persistApplied()
+  }
+
   /** Record the work a copy holds; an unchanged record writes nothing. */
   private async record(unit: RepositoryUnit, path: string, seen: Seen): Promise<void> {
     const state = await this.appliedState()
@@ -1113,6 +1164,11 @@ export class WorkState {
   private warn(message: string): void {
     this.ctx.logger('workspace-git-sync').warn(`workspace-git-sync: ${message}`)
   }
+}
+
+/** The state file's key of a workspace's environment files, which is no repository's key: those hold no `/`. */
+function envKey(workspace: WorkspaceId): string {
+  return `${workspace}/env`
 }
 
 /** Runs Git in one work tree; `transfer` gives it the transfer time limit. */

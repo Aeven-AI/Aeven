@@ -113,19 +113,19 @@ function account() {
       handoffWaitMs: 1000,
       handoffStallMs: 1000,
       checkpointStateFile: join(home, 'applied.json'),
-      envFiles: { patterns: [], exclude: [], maxBytes: 0, maxFiles: 0, maxTotalBytes: 0 },
+      envFiles: { patterns: ['.env', '.env.*'], exclude: [], maxBytes: 1024, maxFiles: 5, maxTotalBytes: 4096 },
     } as unknown as WorkspaceRepositoriesOptions
     const repositories = new WorkspaceRepositories(ctx, runner, {} as CheckoutDiscovery, options)
     fleet.push(repositories)
     const internals = repositories as unknown as {
-      passes: Map<string, Promise<void>>
+      passes: { settled: () => Promise<void> }
       applying: Map<string, Promise<void>>
       workState: { writing: Map<string, Promise<void>> }
     }
     /** Run a pass and wait for it and the checkpoints it started. */
     const pass = async (): Promise<void> => {
       repositories.reconcileAll()
-      await internals.passes.get(OWNER)
+      await internals.passes.settled()
       await Promise.all(internals.workState.writing.values())
       // A pass then brings in what other devices left.
       do {
@@ -137,7 +137,8 @@ function account() {
       copy(id, 'workspace-git/repository-holders').getMap<SyncedRepository>('repositories').get(WORKSPACE)
     const turns = (): string[] => [...copy(id, 'workspace-git/repository-holders').getMap('turns').keys()]
     const checkpoints = (): string[] => [...copy(id, 'workspace-git/repository-holders').getMap('checkpoints').keys()]
-    return { repositories, pass, description, turns, checkpoints, peerId: fileSync.peerId }
+    const env = (): Y.Map<string> => copy(id, `workspace-git/env/${WORKSPACE}`).getMap<string>('files')
+    return { repositories, pass, description, turns, checkpoints, env, peerId: fileSync.peerId }
   }
 
   return { root, remotes, device, warnings, offline, listed }
@@ -320,6 +321,35 @@ describe('a pass over a work tree nothing changed in', () => {
         : real.run(args, run),
     })
     expect(await nestedRepositories(runner, folder)).toEqual(['coming-soon/inner', 'site'])
+  })
+})
+
+describe('environment files that arrived before the first pass', () => {
+  it('are restored on a desktop, and one deleted there stays deleted after a restart', async () => {
+    const made = account()
+    const folder = join(made.root, 'site')
+    write(join(folder, '.gitignore'), '.env*\n')
+    await git(made.root, 'init', folder)
+    await git(folder, 'add', '.')
+    await git(folder, 'commit', '-m', 'site')
+    const read = (name: string): string | undefined =>
+      existsSync(join(folder, name)) ? readFileSync(join(folder, name), 'utf8') : undefined
+    /** Start the desktop's Host on what is there, run its first pass, and stop it. */
+    const run = async (arrived: Record<string, string>): Promise<void> => {
+      const desktop = made.device('desktop', folder)
+      for (const [name, text] of Object.entries(arrived)) desktop.env().set(name, Buffer.from(text).toString('base64'))
+      await desktop.repositories.attach(OWNER)
+      fleet.splice(fleet.indexOf(desktop.repositories), 1)
+      await desktop.repositories.dispose()
+    }
+    await run({ '.env': 'A=1\n' })
+    expect(read('.env')).toBe('A=1\n')
+    rmSync(join(folder, '.env'))
+    await run({ '.env.local': 'B=1\n' })
+    expect([read('.env'), read('.env.local')]).toEqual([undefined, 'B=1\n'])
+    write(join(folder, '.env.local'), 'B=2\n')
+    await run({})
+    expect([read('.env'), read('.env.local')]).toEqual([undefined, 'B=2\n'])
   })
 })
 

@@ -1625,26 +1625,40 @@ export class WorkspaceRepositories {
     await removeTransfer(this.options.managedRoot === undefined ? undefined : this.git, served.directory)
   }
 
-  /** Publish the work tree's environment files that are new or changed since this device last read them. */
+  /**
+   * Publish the work tree's environment files that are new or changed since this device last read them. The first read
+   * after start also restores the ones that arrived unseen, except those this copy held before, which somebody deleted.
+   */
   private async publishEnv(owner: string, workspace: WorkspaceId, path: string): Promise<void> {
     const files = await this.envFiles(owner, workspace, path)
-    const local = await readEnvFiles(this.git, path, this.names, this.options.envFiles)
     const published = files.document.doc.getMap<string>('files')
+    if (files.known === undefined) {
+      const held = await this.workState.envHeld(workspace, path)
+      await this.restoreEnv(owner, workspace, path, held).catch((error: unknown) => {
+        this.warn(`restoring environment files failed: ${String(error)}`)
+      })
+    }
+    const local = await readEnvFiles(this.git, path, this.names, this.options.envFiles)
     for (const [name, content] of local) {
       // The first read after start publishes only names the account lacks, so a stale local copy replaces nothing.
       const changed = files.known === undefined ? !published.has(name) : files.known.get(name) !== content
       if (changed && published.get(name) !== content) published.set(name, content)
     }
     files.known = local
+    await this.workState.recordEnv(workspace, path, local.keys())
   }
 
-  /** Write the environment files another device published that this work tree lacks. */
-  private async restoreEnv(owner: string, workspace: WorkspaceId, path: string): Promise<void> {
+  /**
+   * Write the environment files another device published that this work tree lacks.
+   * @param except - files to leave out.
+   */
+  private async restoreEnv(owner: string, workspace: WorkspaceId, path: string, except: ReadonlySet<string> = new Set()): Promise<void> {
     const files = await this.envFiles(owner, workspace, path)
-    const entries = files.document.doc.getMap<string>('files').entries()
+    const entries = [...files.document.doc.getMap<string>('files').entries()].filter(([name]) => !except.has(name))
     let written: string[]
     if (this.options.managedRoot === undefined) {
       written = await restoreEnvFiles(path, entries, this.names, this.options.envFiles)
+      await this.workState.recordEnv(workspace, path, written)
     } else {
       // This Host's own user writes nothing inside a work tree: the files go to a staging folder no jail has seen, and
       // a confined copy that skips existing files moves them in.

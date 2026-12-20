@@ -112,6 +112,27 @@ describe('work from another device', () => {
     expect(readFileSync(join(there, 'new.txt'), 'utf8')).toBe('new\n')
   })
 
+  it('leaves out the transfer folders inside a shared project\'s work tree, also while other work is brought in', async () => {
+    const { made, desktop, remote, clone } = await setup()
+    const host = made.device('host', true)
+    // The device's transfer and state files lie in its home, which is the work tree here.
+    await git(made.root, 'clone', remote, host.home)
+    write(join(host.home, '.git', 'info', 'exclude'), 'applied.json*\n')
+    await host.state.checkpoint('owner', workspace, host.home)
+    write(join(host.home, 'src', 'app.jsx'), 'export const app = 2\n')
+    expect(await host.state.checkpoint('owner', workspace, host.home)).toBe(true)
+    expect((await git(host.home, 'status', '--porcelain')).trim()).toBe('M src/app.jsx')
+
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'nav.jsx'), 'export const nav = 1\n')
+    await git(here, 'add', '.')
+    await desktop.state.checkpoint('owner', workspace, here)
+    await host.state.apply('owner', workspace, host.home, signal)
+    expect(readFileSync(join(host.home, 'nav.jsx'), 'utf8')).toBe('export const nav = 1\n')
+    expect(readFileSync(join(host.home, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 2\n')
+    expect(made.warnings).toEqual([])
+  })
+
   it('leaves untracked files inside skipped folders on the device, wherever they lie, and carries the rest', async () => {
     const { made, cloud, clone } = await setup()
     const desktop = made.device('jailed', false, 10 * 1024 * 1024, ['.local', '.npm'])
