@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-20-one-answer-on-every-device.md
+2026-12-20-one-answer-on-every-device.md: e42ed535e05d8b2b0dd6b24068b9554002cd22ef
+2026-12-20-one-answer-on-every-device.zh.md: 3a91c16d3f3eaefb3f937cd023f8e862d963f748

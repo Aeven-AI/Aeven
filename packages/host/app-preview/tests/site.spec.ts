@@ -121,9 +121,14 @@ async function files(root: string, contents: Record<string, string>): Promise<vo
  * The plugin mounted on the services it reads: one conversation whose workspace is a scratch folder, the given
  * identity service, and whatever it listens for, provides and registers.
  */
-async function mount(options: { config?: Partial<ConfigValue>; services?: Record<string, unknown>; registry?: unknown } = {}) {
+async function mount(options: {
+  config?: Partial<ConfigValue>
+  services?: Record<string, unknown>
+  registry?: unknown
+  workspace?: string
+} = {}) {
   const state = await scratch()
-  const workspace = await scratch()
+  const workspace = options.workspace ?? await scratch()
   const registryFile = join(state, 'sites.json')
   if (options.registry !== undefined) await writeFile(registryFile, `${JSON.stringify(options.registry)}\n`)
   const fs = localFs()
@@ -904,6 +909,26 @@ describe('served builds', () => {
     const absolute = await open(host, join(host.workspace, 'app/index.html'))
     expect(absolute.status).toBe(200)
     expect((await absolute.json() as AppPreviewOpened).name).toBe(relative.name)
+  })
+
+  it('opens the published site of a folder that was published by its absolute path, and the app\'s card agrees', async () => {
+    const registry = { format: 2, sites: [] as unknown[] }
+    const host = await mount({ services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { 'shop/index.html': '<h1>Shop</h1>', 'other/shop/index.html': '<h1>Another shop</h1>' })
+    const folder = join(host.workspace, 'shop')
+    registry.sites = [
+      registered(SESSION, 'shop-live', folder.replace(/^\//u, ''), 'owner-a', true),
+      registered(SESSION, 'shop-draft', 'shop', 'owner-a', false),
+    ]
+    const again = await mount({ workspace: host.workspace, registry, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    const apps = again.provided.get('appProjects') as AppProjects
+    for (const path of ['shop/index.html', join(folder, 'index.html')]) {
+      const opened = await (await open(again, path)).json() as AppPreviewOpened
+      expect([opened.name, opened.published !== undefined]).toEqual(['shop-live', true])
+      expect(apps.published(SESSION as never, [path])).toBe(true)
+    }
+    // A folder of the same name elsewhere in the workspace is another app.
+    expect((await (await open(again, 'other/shop/index.html')).json() as AppPreviewOpened).name).not.toBe('shop-live')
   })
 
   it('opens a project build page (dist/index.html) as the same site and published state as the project root', async () => {

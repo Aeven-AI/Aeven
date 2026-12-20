@@ -14,7 +14,7 @@ import { deriveEventMessage, isAppendSurfaceEvent } from '@aeven/session/surface
 import type { SessionHeader, SessionId } from '@aeven/session/types'
 import type { SessionInspection } from '@aeven/session-persistence'
 import type { KvTable } from '@aeven/storage-domain'
-import { laterThan } from '@aeven/sync'
+import { accountNow, laterThan } from '@aeven/sync'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { messageFeedbackDomainSpec } from './spec.ts'
 import { FeedbackSync, type SyncedFeedback } from './sync.ts'
@@ -360,7 +360,7 @@ export class MessageFeedbackService extends TypertRemoteService {
         return success(snapshotItem(existing))
       }
 
-      const now = Date.now()
+      const now = accountNow()
       const item = snapshotItem({
         messageId: request.messageId,
         rating: request.rating,

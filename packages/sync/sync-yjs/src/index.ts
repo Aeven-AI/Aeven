@@ -23,8 +23,8 @@ import Schema from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import { accountHomePath, avnHomePath, ACCOUNTS_DIR_NAME } from '@aeven/home-paths'
 import {
-  devicePresent, opensDocuments, Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus,
-  type SyncStreamBatch,
+  accountNow, devicePresent, opensDocuments, stateServerTime, Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey,
+  type SyncStatus, type SyncStreamBatch,
 } from '@aeven/sync'
 import type { DeviceId, OpaqueId } from '@aeven/sync-vault'
 import { SyncOffload } from './offload.ts'
@@ -55,6 +55,11 @@ export interface Config {
    * The Aeven relay pings an idle connection at least every 120 s, so a healthy connection is never this silent.
    */
   silenceTimeoutMs: number
+  /**
+   * Difference between this computer's clock and the relay's up to which the computer's clock counts as right; beyond it
+   * the relay's decides which of two devices' changes is the later one. The relay states whole seconds.
+   */
+  clockToleranceMs: number
   /** How often each account's relay traffic is checked against {@link trafficReportBytes}, in milliseconds; `0` never checks. */
   trafficReportMs: number
   /** Bytes the relay may send one account's connection within {@link trafficReportMs} before a warning itemizes them. */
@@ -196,6 +201,7 @@ export default class YjsSync extends Sync {
     requestTimeoutMs: Schema.natural().min(100).default(60_000),
     heartbeatMs: Schema.natural().default(60_000),
     silenceTimeoutMs: Schema.natural().min(1_000).default(300_000),
+    clockToleranceMs: Schema.natural().min(1_000).default(5_000),
     trafficReportMs: Schema.natural().default(600_000),
     trafficReportBytes: Schema.natural().min(1).default(100 * 1024 * 1024),
     publishFrames: Schema.natural().min(1).default(100),
@@ -501,6 +507,7 @@ export default class YjsSync extends Sync {
     return RelayConnection.open(this.config.relayUrl, credential, {
       frame: (seq, frame) => { account.vault.receiveFrame(seq, frame) },
       closed: () => { account.vault.detach() },
+      time: (serverTime) => { stateServerTime(serverTime, this.config.clockToleranceMs) },
       ...account.project === undefined ? { projects: () => { this.ctx.emit('sync/projects', owner) } } : {},
     }, this.config.connectTimeoutMs, this.config.requestTimeoutMs, this.config.heartbeatMs, this.config.silenceTimeoutMs)
   }
@@ -521,7 +528,7 @@ export default class YjsSync extends Sync {
       const port = this.config.keepConnected ? undefined : account.lanPort
       map.set(device, {
         name: this.config.deviceName,
-        ...this.config.keepConnected ? { alwaysOn: true } : { seenAt: Date.now() },
+        ...this.config.keepConnected ? { alwaysOn: true } : { seenAt: accountNow() },
         ...port === undefined ? {} : { routes: localRoutes(port) },
       })
       // A new presence stamp changes this device's entry too, which the projects it syncs list.

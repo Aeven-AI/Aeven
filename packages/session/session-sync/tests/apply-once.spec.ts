@@ -2,7 +2,7 @@
  * An input waiting in the shared inbox starts its work on one device: a device cut off from the others leaves what they
  * may have received to a connected one, and applies at once only what never left it. No input is lost either way.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@aeven/session'
 import type { Sync } from '@aeven/sync'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
@@ -30,6 +30,8 @@ interface Device {
   sync: Sync
   applied: string[]
   mirror: SessionMirror
+  /** While set, an input this device applies is not done before it settles. */
+  working?: Promise<void>
   start(): Promise<void>
 }
 
@@ -46,7 +48,7 @@ async function devices(count: number): Promise<Device[]> {
         device.mirror = new SessionMirror(OWNER, sync, home as never, tuning, vi.fn(), undefined, undefined, (_id, input) => {
           input.started?.()
           device.applied.push((input.request as { requestId: string }).requestId)
-          return device.mirror.endChange(ID)
+          return (device.working ?? Promise.resolve()).then(() => device.mirror.endChange(ID))
         })
         mirrors.push(device.mirror)
         await device.mirror.start()
@@ -160,4 +162,70 @@ it('leaves a command to the device whose mark arrives after this one took the le
   expect(other.applied).toEqual([])
   // The lease is free again for the device that applies it.
   expect((await typing.sync.acquireLease(OWNER, `sessions/${ID}`, 1_000)).granted).toBe(true)
+})
+
+describe('a turn that answers an input the other devices have too', () => {
+  /** Device `working` applies a prompt typed on `typing`, and its turn has not ended. */
+  async function working() {
+    const [typing, device] = await devices(2) as [Device, Device]
+    let finish = (): void => {}
+    device.working = new Promise((resolve) => { finish = resolve })
+    // The typing device runs a turn, so its prompt waits in the inbox, and then leaves it to the other one.
+    const lease = `sessions/${ID}`
+    expect((await typing.sync.acquireLease(OWNER, lease, 30_000)).granted).toBe(true)
+    await typing.mirror.forward(ID, input('prompt'))
+    await typing.mirror.dispose()
+    await typing.sync.releaseLease(OWNER, lease)
+    await vi.waitFor(() => { expect(device.applied).toEqual(['prompt']) }, { timeout: 5_000 })
+    const abort = new AbortController()
+    /** Whether a step the turn starts now is held, after the time any step is let through in. */
+    const held = async (): Promise<boolean> => {
+      const step = device.mirror.mayContinue(ID, abort.signal).then(() => false)
+      return await Promise.race([step, pastEveryWait().then(() => true)])
+    }
+    const lapse = (): void => { vi.setSystemTime(Date.now() + tuning.inputExpiryMs) }
+    return { device, finish, held, lapse, abort }
+  }
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: Date.now() }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('goes on without a connection only while they still wait for it, and again once it is back', async () => {
+    const { device, finish, held, lapse } = await working()
+    expect(await held()).toBe(false)
+    device.link.setState('offline')
+    expect(await held()).toBe(false)
+    lapse()
+    const step = device.mirror.mayContinue(ID, new AbortController().signal)
+    expect(await held()).toBe(true)
+    device.link.setState('online')
+    await step
+    expect(await held()).toBe(false)
+    finish()
+  })
+
+  it('goes on while they reach it on the local network, and when the person stops it', async () => {
+    const { device, finish, held, lapse, abort } = await working()
+    device.link.setState('offline')
+    lapse()
+    device.link.lan = true
+    expect(await held()).toBe(false)
+    device.link.lan = false
+    const step = device.mirror.mayContinue(ID, abort.signal)
+    abort.abort()
+    await step
+    finish()
+  })
+
+  it('goes on without a connection when the prompt was typed on this device and never left it', async () => {
+    const [typing] = await devices(1) as [Device]
+    typing.link.setState('offline')
+    let finish = (): void => {}
+    typing.working = new Promise((resolve) => { finish = resolve })
+    await typing.mirror.forward(ID, input('prompt'))
+    await vi.waitFor(() => { expect(typing.applied).toEqual(['prompt']) }, { timeout: 5_000 })
+    vi.setSystemTime(Date.now() + 2 * tuning.inputExpiryMs)
+    await typing.mirror.mayContinue(ID, new AbortController().signal)
+    finish()
+  })
 })

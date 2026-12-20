@@ -6,6 +6,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Item, Map as YMap, Transaction, YMapEvent } from 'yjs'
 import type { SyncDocument } from './index.ts'
+import { accountNow } from './clock.ts'
 import { laterThan } from './later.ts'
 import { caughtUp, opensDocuments } from './status.ts'
 import { WaitingKeys } from './waiting.ts'
@@ -202,7 +203,7 @@ export class AccountRecords<T> {
     const map = this.mapOf(handle)
     handle.doc.transact(() => {
       for (const [key, value] of this.options.local(owner)) {
-        if (!map.has(key)) map.set(key, { value, changedAt: Date.now() })
+        if (!map.has(key)) map.set(key, { value, changedAt: accountNow() })
       }
     })
   }

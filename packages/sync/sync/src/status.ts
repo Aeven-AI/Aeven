@@ -1,6 +1,7 @@
 /**
  * What an account's sync status allows a Consumer to do.
  */
+import { accountNow } from './clock.ts'
 import type { SyncStatus } from './index.ts'
 
 /**
@@ -43,7 +44,7 @@ export interface DevicePresence {
  * @returns whether the device is connected; false for an always-on device, which stamps nothing.
  */
 export function devicePresent(entry: DevicePresence | undefined, windowMs: number): boolean {
-  return entry?.seenAt !== undefined && entry.alwaysOn !== true && entry.offline !== true && Date.now() - entry.seenAt <= windowMs
+  return entry?.seenAt !== undefined && entry.alwaysOn !== true && entry.offline !== true && accountNow() - entry.seenAt <= windowMs
 }
 
 /**
@@ -55,5 +56,5 @@ export function devicePresent(entry: DevicePresence | undefined, windowMs: numbe
  */
 export function deviceGone(entry: DevicePresence | undefined, windowMs: number): boolean {
   if (entry?.offline === true) return true
-  return entry?.seenAt !== undefined && entry.alwaysOn !== true && Date.now() - entry.seenAt > windowMs
+  return entry?.seenAt !== undefined && entry.alwaysOn !== true && accountNow() - entry.seenAt > windowMs
 }

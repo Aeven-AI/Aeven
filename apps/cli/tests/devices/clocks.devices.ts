@@ -64,6 +64,17 @@ onDevices('computers whose clocks differ, and computers that join later', {
       await until('the board is gone on the computer ahead', async () => !(await boards(ahead)).includes(board.id))
       expect(await boards(laptop), 'the board on the laptop').not.toContain(board.id)
     },
+    'later-edit-wins-apart: of two names given while the computers were apart, the later one stands on both': async ({ ahead, laptop }) => {
+      put(join(ahead.home, 'code/florist/notes.txt'), 'notes')
+      const { id } = await openProject([ahead, laptop], join(ahead.home, 'code/florist'), 'notes.txt')
+      await laptop.leaveNetwork()
+      await ahead.call('workspace/rename', { request: { workspaceId: id, title: 'Earlier name' } })
+      await laptop.call('workspace/rename', { request: { workspaceId: id, title: 'Later name' } })
+      await laptop.joinNetwork()
+      for (const device of [laptop, ahead]) {
+        await until(`${device.name} shows the later name`, async () => await named(device, id) === 'Later name')
+      }
+    },
     'joining-device-keeps-account-skill-choice: a computer that joins takes over what the account chose': async ({ laptop, newcomer }) => {
       const name = `skill-${randomUUID().slice(0, 8)}`
       for (const device of [newcomer, laptop]) await addSkill(device, name)

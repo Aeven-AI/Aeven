@@ -1285,7 +1285,7 @@ export class WorkspaceFiles {
       ? ['mv', '-f', '--', `./${conflict.copy}`, `./${conflict.path}`]
       : ['rm', '-f', '--', `./${conflict.copy}`]
     const child = subprocess.spawn({
-      argv: sandbox.confine(['/usr/bin/env', ...argv], { mode: 'workspace-write', workspaceRoot: root, additionalWritableRoots: [] }).argv,
+      argv: sandbox.confine(['/usr/bin/env', ...argv], { mode: 'workspace-write', workspaceRoot: root, additionalWritableRoots: [], upkeep: true }).argv,
       cwd: root,
       stdio: { stdin: 'ignore', stdout: { maxBytes: 4_096 }, stderr: { maxBytes: 4_096 } },
       graceMs: this.options.stopGraceMs,

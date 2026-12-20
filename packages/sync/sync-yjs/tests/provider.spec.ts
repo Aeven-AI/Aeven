@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { credentialRef } from '@aeven/credentials'
-import type { Sync } from '@aeven/sync'
+import { accountNow, stateServerTime, type Sync } from '@aeven/sync'
 import { keyIdOf, type OpaqueId } from '@aeven/sync-vault'
 import YjsSync from '../src/index.ts'
 import { SyncStore } from '../src/store.ts'
@@ -58,7 +58,7 @@ async function host(options: {
   ctx.on('sync/document', (_owner, id) => { documents.push(id) })
   const fiber = ctx.plugin(YjsSync, {
     relayUrl: options.relayUrl ?? relay.url, credentialRef: 'AEVEN_TOKEN', deviceName: options.deviceName ?? 'test-host',
-    reconnectMs: 100, connectTimeoutMs: 2000, requestTimeoutMs: 2000, heartbeatMs: 0, silenceTimeoutMs: 1_000,
+    reconnectMs: 100, connectTimeoutMs: 2000, requestTimeoutMs: 2000, heartbeatMs: 0, clockToleranceMs: 5_000, silenceTimeoutMs: 1_000,
     trafficReportMs: 0, trafficReportBytes: 1,
     compactAfter: 50, openCompactAfter: 50, compactBytes: 8_388_608,
     snapshotAfter: 50, churnUpdates: 10_000, churnWindowMs: 3_600_000,
@@ -89,6 +89,25 @@ async function online(target: Host, account: string): Promise<void> {
 }
 
 describe('the Yjs sync provider', () => {
+  it('takes the account\'s time from the relay when this computer\'s clock is off', async () => {
+    cleanups.push(() => {
+      relay.clock = undefined
+      stateServerTime(Date.now(), 0)
+    })
+    relay.clock = () => Date.now() - 3_600_000
+    const target = await host()
+    const account = owner()
+    target.signIn(account)
+    await online(target, account)
+    expect(Math.abs(Date.now() - 3_600_000 - accountNow())).toBeLessThan(3_000)
+    // A relay that agrees with this computer, to the second it states, leaves the computer's clock alone.
+    relay.clock = () => Date.now()
+    const agreeing = owner()
+    target.signIn(agreeing)
+    await online(target, agreeing)
+    expect(Math.abs(Date.now() - accountNow())).toBeLessThan(100)
+  })
+
   it('reports that an account\'s shared projects changed when the relay says so', async () => {
     const first = await host()
     const account = owner()

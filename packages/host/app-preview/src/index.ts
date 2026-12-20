@@ -52,7 +52,7 @@ import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/client-connection'
 import { conflictOriginal, type FileSyncFolderId } from '@aeven/file-sync'
 import type {} from '@aeven/session-handoff'
-import type {} from '@aeven/sync'
+import { accountNow } from '@aeven/sync'
 import type { FsInfo, FsTarget } from '@aeven/fs'
 import type {} from '@aeven/host-webserver'
 import type {} from '@aeven/sandbox'
@@ -2277,7 +2277,35 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * @param synced - resolves once the conversation's sites from the account's other devices are known here, which only a
    *   build's page waits for.
    */
-  const keyedPath = async (sessionId: SessionId, path: string, signal: AbortSignal, synced?: Promise<unknown>): Promise<string> => {
+  const keyedPath = async (sessionId: SessionId, path: string, signal: AbortSignal, synced?: Promise<unknown>): Promise<string> =>
+    await publishedPath(sessionId, await placedPath(sessionId, path, signal, synced), signal)
+
+  /**
+   * A keyed page in the folder its published site is recorded under. A site published while the conversation had no
+   * workspace holding the folder is recorded by the folder's absolute path; once a workspace holds it, the same page is
+   * keyed by its path in there, and without this the app's card and its Publish button would speak of two sites.
+   * @param path - the page as {@link placedPath} keys it.
+   * @returns the page in the published site's folder, or `path` when its folder has a published site or none has one.
+   */
+  const publishedPath = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<string> => {
+    const { folder, page } = placeOf(path)
+    if (names.known(sessionId, folder)?.published !== undefined) return path
+    for (const record of names.ofSession(sessionId)) {
+      if (record.published === undefined || record.folder === folder || !record.folder.endsWith(`/${folder}`)) continue
+      const own = within(record.folder, page)
+      let inside: string | undefined
+      try {
+        inside = await ctx.workspaceFiles.workspacePath(sessionId, `/${own}`, signal)
+      } catch (error: unknown) {
+        if (!isAbsent(error)) throw error
+      }
+      if (inside === path && await opens(sessionId, own, signal, { account: record.owner })) return own
+    }
+    return path
+  }
+
+  /** A page's path by its folder alone, as {@link keyedPath} describes it, whichever folder a published site names. */
+  const placedPath = async (sessionId: SessionId, path: string, signal: AbortSignal, synced?: Promise<unknown>): Promise<string> => {
     let resolved = path
     try {
       // A path the caller wrote from the filesystem root lost its leading slash; one relative to the workspace
@@ -3579,7 +3607,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         await sendCopies(owner, [await pageCopies.withdraw(owner, key, request.id)])
         return
       }
-      if (Date.now() > request.at + (forwarding.started ? config.forwardTimeoutMs : config.forwardAckMs)) {
+      if (accountNow() > request.at + (forwarding.started ? config.forwardTimeoutMs : config.forwardAckMs)) {
         await sendCopies(owner, [await pageCopies.withdraw(owner, key, request.id)])
         if (!current()) return
         if (forwarding.started || forwarding.project) {
@@ -3638,7 +3666,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (running !== undefined && running.outcome === undefined) return { forwarded: running.device }
       // The request goes through the account's own copies, so only a device signed in to the account publishes for it.
       const request: PublishRequest = {
-        id: randomBytes(16).toString('hex'), site: record.id, sessionId, folder, page, at: Date.now(), device: desktop.device,
+        id: randomBytes(16).toString('hex'), site: record.id, sessionId, folder, page, at: accountNow(), device: desktop.device,
       }
       const forwarding: Forwarding = { request, owner: account, key, device: desktop.name, project: kept === 'project', started: false }
       forwardings.set(record.id, forwarding)
@@ -3665,7 +3693,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (!config.keepCopies || pageCopies === undefined) return
     const device = deviceOf(owner)
     for (const { key, request } of await pageCopies.requests(owner)) {
-      if (serving.has(request.id) || Date.now() > request.at + config.forwardTimeoutMs) continue
+      if (serving.has(request.id) || accountNow() > request.at + config.forwardTimeoutMs) continue
       if ((await pageCopies.resultOf(owner, key))?.id === request.id) continue
       // A request names the device that wrote the folder's copy; another device that holds a folder of the same name leaves it.
       if (device === undefined || (request.device ?? await pageCopies.holder(owner, key)) !== device) continue
@@ -3760,7 +3788,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const phone = built !== undefined && (await projectOf(record, signal))?.kind === 'expo'
         await copies.replace(record.name, root => copyFolder(base.target, root, signal, phone))
         const digest = await builtDigest(record, source.target, signal)
-        live = await recordPublished(record, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
+        live = await recordPublished(record, { page: inside, at: accountNow(), ...digest === undefined ? {} : { digest } })
       }
       const published = live === undefined ? undefined : publishedOf(live)
       /* v8 ignore next -- the record was read from the registry just above, and a publish records its copy. */
@@ -4340,7 +4368,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         adoptSite: async (session: Session, app: string, site: AppTransferredSite) => {
           const owner = session.header.owner
           if (owner === undefined) return undefined
-          const now = Date.now()
+          const now = accountNow()
           const record = await names.transferIn({
             name: site.name, id: site.siteId, sessionId: session.id, folder: folderOf(session, app), createdAt: now,
             claimed: true, changedAt: now, ...site.published === null ? {} : { published: site.published },

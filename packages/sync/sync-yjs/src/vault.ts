@@ -11,7 +11,7 @@ import {
   unwrapUnderPasskey, verifyKeyProof, wrapUnderPasskey,
   type DeviceId, type EnvelopeHeader, type EnvelopeKind, type KeyId, type OpaqueId,
 } from '@aeven/sync-vault'
-import { SyncKeyHolderMismatch, type SyncDocument, type SyncKeyHolder, type SyncKeyMode, type SyncPasskey, type SyncPasskeyDevice, type SyncProtection, type SyncState, type SyncStatus } from '@aeven/sync'
+import { accountNow, SyncKeyHolderMismatch, type SyncDocument, type SyncKeyHolder, type SyncKeyMode, type SyncPasskey, type SyncPasskeyDevice, type SyncProtection, type SyncState, type SyncStatus } from '@aeven/sync'
 import type { SyncOffload } from './offload.ts'
 import { publishFrameLimit, publishRequestBytes, type PublishFrame, type RelayConnection, RelayError } from './relay.ts'
 import { addsTo, collectable, missingClocks, prepareFrame } from './frames.ts'
@@ -1018,7 +1018,7 @@ export class AccountVault {
     }
     if (current !== undefined && JSON.stringify(current.missing) === JSON.stringify(missing)) return
     this.warn(`sync: document ${id} waits for updates it never received; asking the account's other devices for them`, new Error(JSON.stringify(missing)))
-    requests.set(key, { doc: id, device: this.device, missing, at: Date.now() })
+    requests.set(key, { doc: id, device: this.device, missing, at: accountNow() })
   }
 
   /** The repair document's requests, opening it and answering other devices' requests as they arrive. */

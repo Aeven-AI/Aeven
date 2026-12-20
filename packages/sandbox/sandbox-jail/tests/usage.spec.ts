@@ -190,6 +190,43 @@ describe('sandbox-jail usage reports and admission', () => {
     expect(() => confine('s-alice')).toThrow(SandboxUnavailableError)
   })
 
+  it('runs the Host\'s upkeep of a shared project as the project, at no member\'s cost or credentials', async () => {
+    const { accountsRoot, usage, group } = await setup()
+    const projectId = '0123456789abcdef0123456789abcdef'
+    const project = join(accountsRoot, '.projects', projectId)
+    const otherProject = join(accountsRoot, '.projects', 'fedcba9876543210fedcba9876543210')
+    for (const folder of [project, otherProject]) mkdirSync(folder, { recursive: true })
+    const members = new Set(['alice', 'bob'])
+    ctx?.provide('sync')
+    ctx?.set('sync', { projectMembers: (id: string) => id === projectId ? members : new Set() } as never)
+    const admitted: string[] = []
+    ctx?.on('sandbox-jail/admit', (account) => {
+      admitted.push(account)
+      return 'credit is used up'
+    })
+    const sandbox = ctx?.sandbox as JailSandboxProvider
+    const upkeep = (workspaceRoot: string, additionalWritableRoots: string[] = []) =>
+      sandbox.confine(['git', 'status'], { mode: 'workspace-write', workspaceRoot, additionalWritableRoots, upkeep: true }).argv
+
+    const argv = upkeep(project, [join(project, '.transfer'), join(accountsRoot, 'alice'), otherProject])
+    const projectGroup = join(group, '..', `acct-project-${projectId}`)
+    expect(argv).toContain(projectGroup)
+    // Its view is the project's folder alone: no member's folder, and no other project's.
+    const bound = argv.flatMap((arg, i) => arg === '--bind' ? [argv[i + 2]] : [])
+    expect(bound).toEqual([project, join(project, '.transfer')])
+    expect(admitted).toEqual([])
+
+    writeCpu(projectGroup, 3_000_000)
+    ctx?.emit('sandbox-jail/report-usage')
+    expect(usage).toEqual([])
+
+    // Upkeep of an account's own folder stays the account's, and a project nobody here syncs stays closed.
+    expect(() => upkeep(join(accountsRoot, 'alice'))).toThrow('credit is used up')
+    expect(() => upkeep(otherProject)).toThrow(SandboxUnavailableError)
+    members.clear()
+    expect(() => upkeep(project)).toThrow(SandboxUnavailableError)
+  })
+
   it('reports nothing without cgroups', async () => {
     const accountsRoot = scratch('avn-jail-accounts-')
     const usage: unknown[] = []

@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as Y from 'yjs'
 import { SessionId } from '@aeven/session'
 import { apply, Config } from '../src/index.ts'
+import type { Git } from '../src/git.ts'
 import { WorkspaceRepositories } from '../src/repositories.ts'
 
 const SCOPE = 'project-p1'
@@ -23,14 +24,15 @@ afterEach(async () => {
 })
 
 /** The plugin on a device whose documents are in memory, and a way to raise the events it listens to. */
-function plugin() {
+function plugin(services: Record<string, unknown> = {}, config: Record<string, unknown> = {}, subprocess?: unknown) {
   const root = mkdtempSync(join(tmpdir(), 'avn-git-lifecycle-'))
   roots.push(root)
   const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
   const opened: string[] = []
   const docs = new Map<string, Y.Doc>()
   const ctx = {
-    get: () => undefined,
+    get: (name: string) => services[name],
+    subprocess,
     bail: () => undefined,
     logger: () => ({ warn: () => {}, info: () => {} }),
     on: (event: string, listener: (...args: unknown[]) => unknown) => {
@@ -51,7 +53,7 @@ function plugin() {
     },
   }
   apply(ctx as unknown as Context, Config({
-    transferRoot: join(root, 'transfer'), checkpointStateFile: join(root, 'applied.json'), startDelayMs: 0,
+    transferRoot: join(root, 'transfer'), checkpointStateFile: join(root, 'applied.json'), startDelayMs: 0, ...config,
   } as never))
   const raise = async (event: string, ...args: unknown[]): Promise<void> => {
     for (const listener of listeners.get(event) ?? []) await listener(...args)
@@ -82,6 +84,25 @@ describe('a session\'s repository', () => {
     const { raise } = plugin()
     await raise('agent/disposed', { agent })
     expect(ended).toHaveBeenCalledWith('s1')
+  })
+})
+
+describe('Git on a Host serving many accounts', () => {
+  it('runs as the Host\'s upkeep of the folder, which a shared project\'s folder admits', async () => {
+    const confine = vi.fn((argv: readonly string[], _policy: unknown) => ({ argv: [...argv] }))
+    const spawn = vi.fn(() => ({ done: Promise.resolve({ exitCode: 0, signal: null }), collected: {} }))
+    let git: Git | undefined
+    vi.spyOn(WorkspaceRepositories.prototype, 'attach').mockImplementation(function (this: WorkspaceRepositories) {
+      git = (this as unknown as { git: Git }).git
+      return Promise.resolve()
+    })
+    const { raise } = plugin({ sandbox: { confine } }, { managedRoot: '/managed' }, { spawn })
+    await raise('sync/status', 'o1')
+    await vi.waitFor(() => { expect(git).toBeDefined() })
+    await git?.tool(['true'], { cwd: '/managed/.projects/p1', roots: ['/managed/.projects/p1/.transfer'] })
+    expect(confine).toHaveBeenCalledWith(expect.arrayContaining(['true']), {
+      mode: 'workspace-write', workspaceRoot: '/managed/.projects/p1', additionalWritableRoots: ['/managed/.projects/p1/.transfer'], upkeep: true,
+    })
   })
 })
 

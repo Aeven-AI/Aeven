@@ -425,6 +425,21 @@ describe('apps a Session scaffolded', () => {
     expect(kept.map(([, path]) => path).sort()).toEqual([page, 'shop/index.html'].sort())
   })
 
+  it('lists an app with no page file that another device named by its own absolute path', async () => {
+    const { page } = await project(1000)
+    const written = '/Users/someone/Documents/Aeven/chats/shop'
+    const stored = await made('synced', 1000, [`${written}/index.html`])
+    const { ctx, list } = await mount([stored], new Set([join(page, '..', 'package.json')]), new Set(), undefined, {}, new Set(), new Set([page]))
+    ctx.provide('aevenFolder', {
+      localPath: async (_owner: string, path: string) => path.replace(written, join(page, '..')),
+    } as never)
+
+    const items = (await list()).items
+    expect(items.map(item => item.path)).toEqual([`${written}/index.html`])
+    expect(items[0]).toMatchObject({ kind: 'page', version: 'v1:1' })
+    expect(items[0]?.missing).toBeUndefined()
+  })
+
   it('leaves out a page whose project was on disk before the Session began', async () => {
     const { stored, page } = await project(Date.now() + 3_600_000)
     const { list } = await mount([stored], new Set([page]), new Set(), undefined, {}, new Set(), new Set([page]))

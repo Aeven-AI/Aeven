@@ -6,7 +6,8 @@
  * `/tmp` and `/dev/shm`, and reach the network only through the egress proxy
  * when one is configured; the Landlock launcher re-confines that view, and the command joins
  * its account's cgroup. A shared project's folder, `<accountsRoot>/.projects/<project id>`, is the workspace of a
- * session whose account syncs the project on this Host (`ctx.sync.projectMembers`). A workspace root outside the accounts root, one
+ * session whose account syncs the project on this Host (`ctx.sync.projectMembers`), and of the Host's own upkeep there,
+ * which runs as the project with limits of its own and no account's credentials. A workspace root outside the accounts root, one
  * spanning two accounts, or a project folder of a project the
  * session's account does not sync here fails closed with `SANDBOX_UNAVAILABLE`.
  * @module @aeven/sandbox-jail
@@ -297,6 +298,14 @@ interface RunningRepair {
 /** A shared project's id as the Aeven API names it. */
 const PROJECT_SEGMENT = /^[0-9a-f]{32}$/u
 
+/**
+ * What a shared project's upkeep runs as: a cgroup and an egress identity of the project's own. No account is named so,
+ * since account ids carry no prefix, so no credential source answers for it.
+ */
+function upkeepIdentity(project: string): string {
+  return `project-${project}`
+}
+
 /** The stderr prefix of the cgroup entry step. */
 const CGROUP_STEP = 'sandbox-jail'
 
@@ -416,6 +425,8 @@ export class JailSandboxProvider extends SandboxProvider {
   /** The egress proxy and the relay port of its jails, when commands have network. */
   private egress: { readonly proxy: EgressProxy; readonly port: number } | undefined
   private readonly gitCredentials = new GitCredentials()
+  /** Identities shared projects' upkeep ran as, whose CPU time no account pays for. */
+  private readonly upkeepIdentities = new Set<string>()
   /** Attachment files each live session references, and the log position read so far. */
   private readonly attachmentFiles = new WeakMap<Session, { seq: number; files: Set<string> }>()
   private readonly skillResourceLimits: SkillResourceLimits | undefined
@@ -494,6 +505,7 @@ export class JailSandboxProvider extends SandboxProvider {
           const previous = reported.get(account) ?? 0
           if (usec <= previous) continue
           reported.set(account, usec)
+          if (this.upkeepIdentities.has(account)) continue
           ctx.emit('sandbox-jail/usage', { account, cpuSeconds: (usec - previous) / 1_000_000 })
         }
       }
@@ -613,7 +625,8 @@ export class JailSandboxProvider extends SandboxProvider {
       throw new SandboxUnavailableError(policy.mode, `workspace "${workspaceRoot}" is not inside one account directory of "${this.accountsRoot}"`)
     }
     const folder = top ?? join(this.accountsRoot, account)
-    const refusal = this.ctx.bail('sandbox-jail/admit', account)
+    const upkeep = this.upkeepIdentities.has(account)
+    const refusal = upkeep ? undefined : this.ctx.bail('sandbox-jail/admit', account)
     if (refusal !== undefined) throw new SandboxUnavailableError(policy.mode, refusal)
     // Extra roots come from files a command can write, such as a `.git` naming a shared git
     // directory; one outside the account's or project's folder is left out rather than refusing the folder for good.
@@ -907,19 +920,28 @@ export class JailSandboxProvider extends SandboxProvider {
   /**
    * The account a command in a shared project's folder runs for: the account the policy names, such as the member who
    * opened a terminal, or else the member who started the calling session's turn (`Session.actor`), while that account
-   * syncs the project on this Host. Its cgroup, egress identity and admission are the account's own.
+   * syncs the project on this Host. Its cgroup, egress identity and admission are the account's own. The Host's upkeep
+   * runs as the project instead, while any account here syncs it: a repository's hooks and configuration come from every
+   * member, so none of them may run with another member's credentials.
    * @param project - the project id.
    * @param policy - the call's policy, naming the session.
    * @returns the account and the folder the jail opens up to.
-   * @throws {SandboxUnavailableError} for a call without a session or for an account the project does not list here.
+   * @throws {SandboxUnavailableError} for a call that names neither a session nor upkeep, or for an account the project
+   * does not list here.
    */
   private memberOf(project: string, policy: SandboxPolicy): { account: string; top: string } {
     const top = join(this.accountsRoot, SHARED_PROJECTS_FOLDER)
+    const members = this.ctx.get('sync')?.projectMembers(project)
+    if (policy.upkeep === true && members !== undefined && members.size > 0) {
+      const identity = upkeepIdentity(project)
+      this.upkeepIdentities.add(identity)
+      return { account: identity, top }
+    }
     // A caller that names the account, such as a terminal a member opened, runs as it; otherwise the account of the
     // session's current turn does.
     const owner = policy.account
       ?? (policy.sessionId === undefined ? undefined : this.ctx.get('agents')?.get(policy.sessionId)?.session.actor())
-    if (owner === undefined || this.ctx.get('sync')?.projectMembers(project).has(owner) !== true || !ACCOUNT_SEGMENT.test(owner)) {
+    if (owner === undefined || members?.has(owner) !== true || !ACCOUNT_SEGMENT.test(owner)) {
       throw new SandboxUnavailableError(policy.mode, `workspace "${join(top, project)}" is a shared project this session's account does not work on here`)
     }
     return { account: owner, top }

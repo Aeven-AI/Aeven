@@ -51,7 +51,7 @@ None.
 - **A nested repository arrives only by clone.** One without a remote the receiving device reaches stays away until a device works in it there; the copy from a device covers the workspace's own repository only.
 - **Nested repositories are found where Git lists their folder.** A repository inside a folder Git lists as untracked as a whole, such as `vendor/` holding only `vendor/lib/.git`, is not found.
 - **No LFS objects through a copy.** A repository copied from another device carries no Git LFS objects; they are fetched from the remote once it is reachable.
-- **No Git sync in a shared project's folder under `sandbox-jail`.** That sandbox runs a command in such a folder only for a member, named by the call or by its session's turn, and Git sync names neither, so every Git command there is refused.
+- **A shared project's private repository reaches a managed Host from a member's device only.** Under `sandbox-jail`, Git runs in such a folder as the project itself, without any member's credentials, because a repository's hooks and configuration come from every member. A remote that asks for a sign-in therefore cannot be cloned there, the copy from a member's device brings the repository, and a private submodule keeps it away.
 - **Shared with the file sync group** — the other limits of file sync are listed once in the [account sync group README](../../sync/README.md#known-limitations-and-deferred-work).
 
 <a id="dev-note"></a>

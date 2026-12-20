@@ -112,6 +112,19 @@ describe('former chats folder', () => {
     expect(await service.localPath(OWNER, '/Users/me/elsewhere/file.md')).toBeUndefined()
   })
 
+  it('finds a file this device wrote in its former workspaces folder where it was moved to', async () => {
+    const folder = join(await scratch(), 'Aeven')
+    const { service } = await mount(folder, join(folder, '..', 'legacy-chats'), [])
+    await mkdir(join(folder, 'chats', 'heart'), { recursive: true })
+    await writeFile(join(folder, 'chats', 'heart', 'heart.png'), 'picture')
+    await mkdir(join(folder, 'workspaces', 'w1', 'kept'), { recursive: true })
+    await writeFile(join(folder, 'workspaces', 'w1', 'kept', 'here.png'), 'picture')
+    const written = (name: string): string => join(folder, 'workspaces', 'w1', name)
+    expect(await service.localPath(OWNER, written('heart/heart.png'))).toBe(join(folder, 'chats', 'heart', 'heart.png'))
+    expect(await service.localPath(OWNER, written('kept/here.png'))).toBe(written('kept/here.png'))
+    expect(await service.localPath(OWNER, written('nowhere.png'))).toBe(written('nowhere.png'))
+  })
+
   it('resolves a former chats path to the copy here before any device has published its path', async () => {
     const root = await scratch()
     const folder = join(root, 'Aeven')

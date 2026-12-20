@@ -1,6 +1,7 @@
 /**
  * The time of a synced write, by which every device keeps the later of two writes.
  */
+import { accountNow } from './clock.ts'
 
 /**
  * A time for a write that replaces one made at `previous`: now, or just after `previous` when the clock of the device
@@ -9,6 +10,6 @@
  * @param at - when the change was made, for one published after the fact; now when absent.
  * @returns milliseconds since the Unix epoch.
  */
-export function laterThan(previous: number | undefined, at: number = Date.now()): number {
+export function laterThan(previous: number | undefined, at: number = accountNow()): number {
   return Math.max(at, (previous ?? 0) + 1)
 }

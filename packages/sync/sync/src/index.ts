@@ -629,6 +629,7 @@ export abstract class Sync extends Service {
 export default Sync
 
 export { caughtUp, deviceGone, devicePresent, opensDocuments, type DevicePresence } from './status.ts'
+export { accountNow, stateServerTime } from './clock.ts'
 export { laterThan } from './later.ts'
 export { fieldTime, keepLaterFields, writeField, type FieldTimeKey } from './fields.ts'
 export { WaitingKeys } from './waiting.ts'

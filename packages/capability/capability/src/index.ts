@@ -6,7 +6,7 @@
  */
 import { isAbsolute } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
-import { laterThan } from '@aeven/sync'
+import { accountNow, laterThan } from '@aeven/sync'
 import z from '@deepseek-ai/schemastery'
 import { randomUUID } from 'node:crypto'
 import { capabilityName, CapabilityStore, supportingPath } from './store.ts'
@@ -366,7 +366,7 @@ export default class Capabilities extends Service {
   private async publishOne(owner: string, name: string): Promise<void> {
     const record = await this.store.record(owner, name)
     if (record === undefined) {
-      await this.synced.forget(owner, name, Date.now())
+      await this.synced.forget(owner, name, accountNow())
       return
     }
     await this.synced.publish(owner, name, {

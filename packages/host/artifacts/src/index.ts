@@ -1568,8 +1568,10 @@ export class ArtifactsService extends TypertRemoteService {
       // log names the page, also when only a reply does.
       if (version === undefined && item.kind === 'page' && artifactName(item.path) === 'index.html') {
         const manifest = await locate(join(dirname(item.path), 'package.json')).catch(() => undefined)
-        // A Session with no working directory logs the page relative to its own folder, where the manifest was found.
-        const page = isAbsolute(item.path) || manifest === undefined ? item.path : join(dirname(manifest.target.displayPath), 'index.html')
+        // The log names the page relative to the Session's folder, or by its place on the device that wrote it; the
+        // app's folder on this device is the one its manifest was found in.
+        const beside = manifest === undefined ? undefined : join(dirname(manifest.target.displayPath), 'index.html')
+        const page = beside !== undefined && isAbsolute(beside) ? beside : item.path
         if (manifest !== undefined && await madeHere(page)) {
           const paths = [...new Set([item.path, page])]
           const thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited).catch(() => undefined)
