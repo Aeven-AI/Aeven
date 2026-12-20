@@ -71,6 +71,8 @@ export class PreviewBrowser {
   private idle: ReturnType<typeof setTimeout> | undefined
   private open = 0
   private disposed = false
+  /** Aborted by {@link dispose}, which ends the browser at once, also one that is still starting or no longer answers. */
+  private readonly stopped = new AbortController()
   /** Each page folder's server, kept running while the browser is, so a later picture from that folder starts at once. */
   private readonly servers = new Map<string, Promise<FolderServer>>()
 
@@ -190,9 +192,10 @@ export class PreviewBrowser {
     }
   }
 
-  /** Close the browser and the folder servers for good; a screenshot asked for afterwards fails. */
+  /** End the browser and close the folder servers for good; a screenshot under way or asked for afterwards fails. */
   async dispose(): Promise<void> {
     this.disposed = true
+    this.stopped.abort()
     await this.close()
   }
 
@@ -221,6 +224,7 @@ export class PreviewBrowser {
           // The Host ends on these signals by disposing its plugins, which closes the browser. Puppeteer's own handlers
           // would kill the browser at once, and end the Host itself on SIGINT.
           handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false,
+          signal: this.stopped.signal,
         })
         // Chrome starts Google's updater after a while. It outlives Chrome with Chrome's output pipes, and an open pipe
         // keeps the Host's process running, so the Host lets go of them once Chrome has ended.
@@ -243,9 +247,9 @@ export class PreviewBrowser {
     }
     const { headlessShellBuildId, resolveBrowser } = await import('@aeven/motion-hyperframes/browser')
     if (this.source.browserCacheDir === undefined) {
-      return await resolveBrowser({ cacheDir: '', headlessShellBuildId: '', allowDownload: false }, AbortSignal.timeout(1000))
+      return await resolveBrowser({ cacheDir: '', headlessShellBuildId: '', allowDownload: false }, AbortSignal.any([this.stopped.signal, AbortSignal.timeout(1000)]))
     }
     const request = { cacheDir: this.source.browserCacheDir, headlessShellBuildId: await headlessShellBuildId() }
-    return await resolveBrowser(request, new AbortController().signal)
+    return await resolveBrowser(request, this.stopped.signal)
   }
 }
