@@ -118,7 +118,11 @@ onDevices('a Git project on every device', MY_DEVICES, {
       await same(folders, 'notes.txt', 'notes laptop\n')
       await same(folders, 'index.html', page('three'))
       await shows(all, app, 'three')
-      for (const [name, folder] of Object.entries(folders)) expect(git(folder, 'stash', 'list'), `stashes on ${name}`).toBe('')
+      // Bringing work in uses a stash entry and drops it after the files are there.
+      await Promise.all(Object.entries(folders).map(([name, folder]) => until(`no stashes on ${name}`, () => {
+        expect(git(folder, 'stash', 'list')).toBe('')
+        return true
+      })))
     },
   },
 })
