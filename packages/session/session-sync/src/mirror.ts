@@ -225,6 +225,9 @@ const MOVED = 'moved'
 /** Device-local key of the moves this device made before the index document opened, as a JSON id → replacement object. */
 const UNRECORDED_MOVES = 'session-sync-moved'
 
+/** Device-local key of the inbox entries queued here that never left this device, as a JSON key array. */
+const UNSENT_INPUTS = 'session-sync-unsent-inputs'
+
 /** Device-local key of the ids of {@link SessionSyncTuning.withdrawErasures} this device already handled, as a JSON array. */
 const WITHDRAWN_ERASURES = 'session-sync-withdrawn'
 
@@ -369,6 +372,15 @@ interface StoredSessions {
   readonly revisions: ReadonlyMap<string, string>
 }
 
+/** A session another device erased or moved, whose stored copy here goes. */
+interface ErasedCopy {
+  readonly id: string
+  /** The session that took a moved one's place; absent for an erased one. */
+  readonly replacedBy: string | undefined
+  /** Where the turns this device ran, and the move did not include, start. */
+  readonly unaccepted: number | undefined
+}
+
 /** @returns the stored sessions some snapshots name. */
 function storedOf(snapshots: readonly SessionPersistenceSnapshot[]): StoredSessions {
   return {
@@ -505,6 +517,11 @@ const RETRIED_INPUTS: ReadonlySet<string> = new Set(['prompt', 'rename', 'select
 const SUPERSEDED_INPUTS: ReadonlySet<string> = new Set(['rename', 'select-model'])
 /** Inputs that only mean something to a running turn. */
 const TURN_INPUTS: ReadonlySet<string> = new Set(['cancel', 'queue', 'interaction'])
+
+/** Inputs that start work two devices must not both do; a setting applied on both ends with one value. */
+const ONCE_INPUTS: ReadonlySet<string> = new Set(['prompt', 'edit', 'retry', 'command'])
+/** Once-only inputs the conversation's log does not name, or names only once their turn ran. */
+const UNLOGGED_INPUTS: ReadonlySet<string> = new Set(['edit', 'command'])
 
 /** What the user typed for an input, so a failure can show it. */
 function inputText(input: SessionHandoffInput): string {
@@ -1342,15 +1359,24 @@ export class SessionMirror {
    * the next turn until it expired.
    * @param sessionId - the session.
    */
-  endChange(sessionId: SessionId): Promise<void> {
-    if (this.running.has(sessionId) || this.claims.get(sessionId)?.holder === undefined) return Promise.resolve()
+  async endChange(sessionId: SessionId): Promise<void> {
+    if (await this.giveLeaseBack(sessionId)) this.consumeInbox()
+  }
+
+  /**
+   * Release the runner lease of a session no turn runs of here.
+   * @param sessionId - the session.
+   * @returns whether a lease was held.
+   */
+  private giveLeaseBack(sessionId: SessionId): Promise<boolean> {
+    if (this.running.has(sessionId) || this.claims.get(sessionId)?.holder === undefined) return Promise.resolve(false)
     return this.own(sessionId, async () => {
       const claim = this.claims.get(sessionId)
       const holder = claim?.holder
-      if (this.running.has(sessionId) || claim === undefined || holder === undefined) return
+      if (this.running.has(sessionId) || claim === undefined || holder === undefined) return false
       delete claim.holder
       await holder.dispose()
-      this.consumeInbox()
+      return true
     })
   }
 
@@ -1907,6 +1933,8 @@ export class SessionMirror {
   erased(sessionId: SessionId, origin: SessionEraseOrigin, replacedBy?: SessionId): void {
     if (this.isClosed()) return
     this.forget(sessionId)
+    this.catalogChanged?.()
+    this.progressChanged?.()
     if (origin !== 'local') return
     if (this.docs === undefined) {
       // Kept on this device until the index opens, so a restart before then still records it.
@@ -2049,8 +2077,10 @@ export class SessionMirror {
    * Apply erasures and moves other devices recorded: drop index entries a device published before it heard of them,
    * and erase this device's stored copies, a moved one with its replacement named.
    * @param ids - sessions whose tombstone, move, or index entry changed.
+   * @param starting - whether the mirror is starting, with every erasure the account ever made in `ids` and no import
+   * running: one listing then names the few still stored here, so no log is looked up for the others.
    */
-  private applyErasures(ids: Iterable<string>): void {
+  private applyErasures(ids: Iterable<string>, starting = false): void {
     if (this.isClosed()) return
     const erased = [...ids].filter(id => this.isErased(id))
     if (erased.length === 0) return
@@ -2058,30 +2088,54 @@ export class SessionMirror {
       for (const id of erased) if (this.entries().has(id)) this.entries().delete(id)
     })
     this.settleErasedInputs()
-    for (const id of erased) {
+    const erasing = erased.map((id) => {
       const replacedBy = this.moves().has(id) ? this.replacementOf(id) : undefined
       // Read before the record goes: the turns this device ran on a copy the move did not include.
       const unaccepted = replacedBy === undefined ? undefined : this.unacceptedFrom(id)
       this.forget(id)
-      // After any import of the session still writing its log, so the erased copy is not written again behind it.
-      void this.serialImport(id, async () => {
-        const snapshot = await this.persistence.snapshot(id as SessionId)
-        if (snapshot === undefined || !this.scope.belongs(snapshot.header) || this.isClosed()) return
-        if (replacedBy !== undefined && unaccepted !== undefined) {
-          const { events } = await this.persistence.readFrom(id as SessionId, SessionLogOffset(0))
-          // A prompt the moved copy already holds is recognized there by its request id and not asked twice.
-          this.askDropped(replacedBy as SessionId, events.slice(0, unaccepted), [], events.slice(unaccepted), true)
-        }
-        await this.eraseStored?.(id as SessionId, this.moves().get(id) as SessionId | undefined)
-      }).catch((error: unknown) => {
-        this.warn(`session sync: erasing ${id}, which another device erased, failed: ${String(error)}`)
-      })
-    }
+      return { id, replacedBy, unaccepted }
+    })
     this.catalogChanged?.()
+    this.progressChanged?.()
+    if (starting) void this.eraseListed(erasing)
+    else for (const erasure of erasing) this.eraseCopy(erasure)
+  }
+
+  /**
+   * Erase the copies a listing of the stored sessions still holds.
+   * @param erasing - the erased sessions.
+   */
+  private async eraseListed(erasing: readonly ErasedCopy[]): Promise<void> {
+    const stored = await this.stored(0).then(storedOf, (error: unknown) => {
+      this.warn(`session sync: listing the stored sessions failed, so each erased one is looked up: ${String(error)}`)
+      return undefined
+    })
+    for (const erasure of erasing) if (stored === undefined || stored.local.has(erasure.id)) this.eraseCopy(erasure)
+  }
+
+  /**
+   * Erase this device's stored copy of a session another device erased or moved, if it holds one.
+   * @param erasure - the erased session.
+   */
+  private eraseCopy({ id, replacedBy, unaccepted }: ErasedCopy): void {
+    // After any import of the session still writing its log, so the erased copy is not written again behind it.
+    void this.serialImport(id, async () => {
+      const snapshot = await this.persistence.snapshot(id as SessionId)
+      if (snapshot === undefined || !this.scope.belongs(snapshot.header) || this.isClosed()) return
+      if (replacedBy !== undefined && unaccepted !== undefined) {
+        const { events } = await this.persistence.readFrom(id as SessionId, SessionLogOffset(0))
+        // A prompt the moved copy already holds is recognized there by its request id and not asked twice.
+        this.askDropped(replacedBy as SessionId, events.slice(0, unaccepted), [], events.slice(unaccepted), true)
+      }
+      await this.eraseStored?.(id as SessionId, this.moves().get(id) as SessionId | undefined)
+    }).catch((error: unknown) => {
+      this.warn(`session sync: erasing ${id}, which another device erased, failed: ${String(error)}`)
+    })
   }
 
   /**
    * Drop what this device keeps for syncing a session, in memory and in its device-local record.
+   * The caller reports the changed catalog and progress, once for all the sessions it forgets.
    * @param id - the erased session.
    */
   private forget(id: string): void {
@@ -2100,9 +2154,9 @@ export class SessionMirror {
     for (const ids of [this.marked, this.filed, this.created, this.running, this.abandoned]) ids.delete(id)
     for (const values of [this.folds, this.lanClaims, this.chosenHome, this.releasing, this.tails, this.revisions,
       this.localNext, this.appendedNext]) values.delete(id as SessionId)
-    this.sync.setLocalValue(this.owner, `${RECORD_PREFIX}${id}`, '{}')
-    this.catalogChanged?.()
-    this.progressChanged?.()
+    if ((this.sync.localValue(this.owner, `${RECORD_PREFIX}${id}`) ?? '{}') !== '{}') {
+      this.sync.setLocalValue(this.owner, `${RECORD_PREFIX}${id}`, '{}')
+    }
   }
 
   /**
@@ -2906,7 +2960,73 @@ export class SessionMirror {
       ...held ? { credentials: true } : {},
       ...moved ? { moved: true } : {},
     }
+    if (this.sync.status(this.owner).state !== 'online') this.keepUnsent([...this.unsentInputs(), key])
     this.pending().set(key, entry)
+  }
+
+  /** @returns the keys of the inputs queued here that no other device can have received. */
+  private unsentInputs(): string[] {
+    const stored = this.sync.localValue(this.owner, UNSENT_INPUTS)
+    if (stored === undefined || stored === '') return []
+    try {
+      return JSON.parse(stored) as string[]
+    } catch {
+      // A value this build cannot read names no input; those still waiting apply once this device is connected.
+      return []
+    }
+  }
+
+  private keepUnsent(keys: readonly string[]): void {
+    this.sync.setLocalValue(this.owner, UNSENT_INPUTS, JSON.stringify(keys))
+  }
+
+  /**
+   * Whether this device may apply an input now without another device applying it too: connected, the runner lease
+   * lets one device at a time take it, which a turn started without a connection does not hold; on a local network the
+   * devices see each other's marks; cut off from both, only an input that never left this device is safe. Any other
+   * one waits in the inbox until a connected device takes it.
+   * @param sessionId - the session.
+   * @param key - the inbox entry's key.
+   * @param operation - the input's operation.
+   * @returns whether to apply it.
+   */
+  private async mayApply(sessionId: SessionId, key: string, operation: string): Promise<boolean> {
+    if (!ONCE_INPUTS.has(operation)) return true
+    if (this.sync.status(this.owner).state === 'online') {
+      // A turn that started while this device was cut off can run beside another device's; its end revisits the inbox.
+      return !this.running.has(sessionId) || this.claims.get(sessionId)?.holder?.held() === true
+    }
+    const unsent = this.unsentInputs()
+    if (await this.sync.linked(this.owner) === 0) return unsent.includes(key)
+    if (unsent.includes(key)) this.keepUnsent(unsent.filter(other => other !== key))
+    return true
+  }
+
+  /**
+   * Whether an input still waits once this device claimed its session: the device that held the lease before may have
+   * taken it since, and for an input the log does not name its mark is waited for.
+   * @param sessionId - the session.
+   * @param key - the inbox entry's key.
+   * @param operation - the input's operation.
+   * @param me - this device.
+   * @returns whether to apply it here.
+   */
+  private async stillWaits(sessionId: SessionId, key: string, operation: string, me: string): Promise<boolean> {
+    if (UNLOGGED_INPUTS.has(operation) && this.sync.status(this.owner).state === 'online') {
+      // Without the relay's answer another device can hold the lease and apply it now.
+      if (!this.holdsClaim(sessionId)) return false
+      try {
+        await this.catchUp()
+      } catch {
+        // This device lost the relay meanwhile; the input is tried again once it is back.
+        return false
+      }
+    }
+    if (!await this.mayApply(sessionId, key, operation)) return false
+    const entry = this.pending().get(key)
+    if (entry === undefined || entry.ran !== undefined) return false
+    const { taken } = entry
+    return taken === undefined || taken.device === me || this.away(taken.device) || Date.now() - taken.at >= this.tuning.inputExpiryMs
   }
 
   /** Apply waiting inputs this device can take, outside the change that announced them. */
@@ -3066,6 +3186,9 @@ export class SessionMirror {
     // An input only its own device can run, such as a member's turn for a route only that desktop serves, is never
     // taken by another device, not even into a turn running there.
     if (entry.input.here === true && entry.to !== me) return
+    if (!await this.mayApply(sessionId, key, entry.input.operation)) return
+    // Another device marked or removed it meanwhile; a later pass reads the entry as it stands then.
+    if (inputs.get(key) !== entry) return
     const runsHere = this.running.has(sessionId) && this.claims.has(sessionId)
     if (TURN_INPUTS.has(entry.input.operation)) {
       if (!runsHere) {
@@ -3116,6 +3239,10 @@ export class SessionMirror {
           return { claimed: false }
         })
         if (!claimed.claimed) return
+        if (!await this.stillWaits(sessionId, key, entry.input.operation, me)) {
+          await this.giveLeaseBack(sessionId)
+          return
+        }
       }
       if (!inputs.has(key)) return
     }
@@ -3238,7 +3365,7 @@ export class SessionMirror {
     for (const [id, replacedBy] of unrecordedMoves) this.recordErasure(id, replacedBy)
     if (unrecordedMoves.length > 0) this.sync.setLocalValue(this.owner, UNRECORDED_MOVES, '{}')
     // Sessions erased or moved while this device was away are erased here too.
-    this.applyErasures([...this.tombstones().keys(), ...this.moves().keys()])
+    this.applyErasures([...this.tombstones().keys(), ...this.moves().keys()], true)
     this.tombstones().observe((event: YMapEvent<number>, transaction: Transaction) => {
       if (!transaction.local) this.applyErasures(event.keysChanged)
     })
@@ -3309,6 +3436,7 @@ export class SessionMirror {
     })
     // Settling folds every stored conversation once, so it runs behind startup rather than holding opening and input.
     this.scheduleSettle()
+    if (this.sync.status(this.owner).state === 'online' && this.unsentInputs().length > 0) this.keepUnsent([])
     this.consumeInbox()
     this.scheduleImport()
     this.releaseAbandoned()
@@ -3364,6 +3492,7 @@ export class SessionMirror {
 
   /** The account's connection came back: fold what was published meanwhile and settle what this device wrote. */
   reconnected(): void {
+    if (this.unsentInputs().length > 0) this.keepUnsent([])
     this.releaseAbandoned()
     this.clearStoppedMarks()
     this.scheduleSettle()
@@ -4152,10 +4281,11 @@ export class SessionMirror {
     this.lanClaims.set(sessionId, { claim, end: 0 })
     this.record(sessionId, { mine: undefined })
     this.warn(`session sync: ${sessionId} diverged at ${String(from)}; its log now follows the account's history`)
-    // Only the device that wrote the dropped turn asks its prompts again, so each is asked once.
-    if (me !== undefined && mine !== undefined && from >= mine.base && mine.claim !== claim) {
-      this.askDropped(sessionId, prefix, accepted, dropped)
-    }
+    // Only the device that wrote the dropped turn asks its prompts again, so each is asked once. The logs can differ
+    // before this device's claim starts, such as at the end of an earlier turn the history never took.
+    if (me === undefined || mine === undefined || mine.claim === claim) return
+    const written = dropped.filter(event => event.seq >= mine.base)
+    if (written.length > 0) this.askDropped(sessionId, prefix, accepted, written)
   }
 
   /**
