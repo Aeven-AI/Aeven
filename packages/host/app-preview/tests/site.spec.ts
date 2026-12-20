@@ -282,6 +282,19 @@ describe('publish_app', () => {
     expect(await stat(join(live, '.env')).catch(() => undefined)).toBeUndefined()
   })
 
+  it('refuses a page that holds a secret key, keeps the copy visitors see, and never repeats the key', async () => {
+    const mounted = await mount({ registry: REGISTRY })
+    await files(mounted.workspace, { 'site/index.html': '<h1>First version</h1>' })
+    await runTool(mounted, 'publish_app', { app: 'site' }, 'owner-a')
+    const key = ['sk', 'live', 'a1B2'.repeat(6)].join('_')
+    await files(mounted.workspace, { 'site/index.html': '<h1>Second version</h1>', 'site/pay.js': `pay("${key}")` })
+
+    const answer = await runTool(mounted, 'publish_app', { app: 'site' }, 'owner-a').then(String, String)
+    expect(answer).toContain('pay.js holds a Stripe secret key')
+    expect(answer).not.toContain(key)
+    expect(await readFile(join(mounted.state, 'published', 'alpha-live', 'current', 'index.html'), 'utf8')).toBe('<h1>First version</h1>')
+  })
+
   it('publishes nothing for an app the person never published', async () => {
     const mounted = await mount({ registry: REGISTRY })
     await files(mounted.workspace, { 'draft/index.html': '<h1>Draft</h1>' })
@@ -596,6 +609,24 @@ describe('a shared app', () => {
     expect(claims[1]).toBe(claims[0])
     expect(api.calls).toContain(`POST ${claims[0]?.slice(4) ?? ''}/publish`)
     expect(apps.published(SESSION as never, ['site/index.html'])).toBe(false)
+  })
+
+  it('sends nothing of an app that holds a secret key, whether it is shared or published', async () => {
+    const api = await siteApi()
+    const host = await mount({
+      config: { apiUrl: api.url },
+      services: { identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) } },
+    })
+    await files(host.workspace, { 'site/index.html': '<h1>App</h1>', 'site/pay.js': `pay("${['sk', 'live', 'a1B2'.repeat(6)].join('_')}")` })
+    const apps = host.provided.get('appProjects') as AppProjects
+
+    await expect(apps.shareSite(SESSION as never, 'site/index.html', 'owner-a', new AbortController().signal)).resolves.toEqual({ refused: 'holds-credential' })
+    await open(host, 'site/index.html')
+    const refused = await post(host, '/api/app-preview/publish', { path: 'site/index.html' })
+    expect(refused.status).toBe(422)
+    expect(await refused.json()).toMatchObject({ error: 'holds-credential' })
+    expect(api.held.size).toBe(0)
+    expect(api.calls.some(call => call.endsWith('/publish'))).toBe(false)
   })
 
   it('answers not-found for a page the workspace does not hold, and asks the directory nothing', async () => {

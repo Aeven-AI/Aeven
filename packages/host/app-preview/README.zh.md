@@ -113,7 +113,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 发布
 
-带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。发布会先取得账户其他设备已发送的内容，最多等待 `receiveMs`。当另一台设备刚在该对话中更改的文件尚未到达本机时，本机不会发布任何内容：该设备已连接且保存了该文件夹的副本时，发布转交给它；否则，该设备已连接时，发布应答 `504` 与 `timeout`；未连接时，应答 `409` 与 `desktop-offline` 及其名称。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。窗口重新获得焦点或重新可见时以及发布对话框打开时，窗格会再次请求打开路由，因此账户另一台设备所做的发布、更新、重命名或取消发布会在此显示。
+带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。代码、页面或数据中含有凭据（如 Stripe 密钥、私钥或数据库服务密钥，见 [`src/credentials.ts`](src/credentials.ts)）的文件夹，在发送任何内容之前应答 `422` 与 `holds-credential`，因为所有人都能读到它；为页面而设的密钥可以通过。拒绝说明文件和凭据种类，绝不给出其值。发布会先取得账户其他设备已发送的内容，最多等待 `receiveMs`。当另一台设备刚在该对话中更改的文件尚未到达本机时，本机不会发布任何内容：该设备已连接且保存了该文件夹的副本时，发布转交给它；否则，该设备已连接时，发布应答 `504` 与 `timeout`；未连接时，应答 `409` 与 `desktop-offline` 及其名称。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。窗口重新获得焦点或重新可见时以及发布对话框打开时，窗格会再次请求打开路由，因此账户另一台设备所做的发布、更新、重命名或取消发布会在此显示。
 
 发布时记录文件夹文件的摘要：按位置排序后，发布所列出的每个文件的位置与哈希的 SHA-256。本 Host 在发布时构建的项目改为按其项目文件夹列出，因为只有该构建写出要发送的内容。发布对话框打开时发送的带 `{ sessionId, path }` 的 `POST /api/app-preview/stage`，为账户目录提供的站点提前开始发送文件，并应答 `{ staged, changed }`：`changed` 表示文件夹的文件给出的摘要是否与已发布副本的不同；对没有记录摘要的站点或超过上限的文件夹为 `null`。当 `changed` 为 `true` 或 `null` 时，对话框提供“更新应用”；回答未到或为 `false` 时，提供打开已发布地址的“访问应用”。
 
@@ -167,7 +167,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 应用数据库
 
-配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL（来自 `sql` 参数，或来自 `file` 指定的应用文件夹内的文件），描述其 schema，部署服务端函数并设置其密钥。`adopt` 把转让给对话所有者的站点设为该文件夹的站点：它从文件夹的 `.env` 读取数据库引用，向 `/api/app-databases/sites/<reference>` 查询所有者持有该数据库的站点，并为该文件夹记录这个站点的 id、名称和已发布副本，取代文件夹原有的站点；在两个账户共用的 Host 上，它还会删除发送者对话仍持有的同一站点记录。会删除对象、清空表、撤销权限或不带 `where` 删行的 SQL 先通过 `ctx.approval` 征求同意（以应用的文件夹名称指明应用），只有得到 `allowed-once` 才运行；带 `where` 的 `delete`、外键的 `on delete` 动作、策略的 `for delete`、`grant` 以及带引号的名称不会征求同意。`deploy_function` 通过工作区文件服务读取 web-apps 技能的 `scripts/bundle-function.mjs` 写入 `<app>/.aeven/functions/<name>.mjs` 的 bundle，因此对话的文件访问规则同样适用。`set_secret` 把密钥的值发送给 API，API 加密存储且从不返回它。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计。
+配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL（来自 `sql` 参数，或来自 `file` 指定的应用文件夹内的文件），描述其 schema，部署服务端函数并设置其密钥。`adopt` 把转让给对话所有者的站点设为该文件夹的站点：它从文件夹的 `.env` 读取数据库引用，向 `/api/app-databases/sites/<reference>` 查询所有者持有该数据库的站点，并为该文件夹记录这个站点的 id、名称和已发布副本，取代文件夹原有的站点；在两个账户共用的 Host 上，它还会删除发送者对话仍持有的同一站点记录。会删除对象、清空表、撤销权限或不带 `where` 删行的 SQL 先通过 `ctx.approval` 征求同意（以应用的文件夹名称指明应用），只有得到 `allowed-once` 才运行；带 `where` 的 `delete`、外键的 `on delete` 动作、策略的 `for delete`、`grant` 以及带引号的名称不会征求同意。`deploy_function` 通过工作区文件服务读取 web-apps 技能的 `scripts/bundle-function.mjs` 写入 `<app>/.aeven/functions/<name>.mjs` 的 bundle，因此对话的文件访问规则同样适用；含有凭据的 bundle 会被拒绝，因为应用的副本会把它一起带走。`schedule_function` 让 API 按 cron 表达式的时间运行函数，`ai_limits` 读取或设置应用每天可向 Aeven 模型提出多少请求，费用由应用所有者支付。不持有该文件夹的对话（如 bot 的对话）改用应用的数据库 key 指明应用：API 只为对话所有者自己的数据库作答，需要读取文件夹的动作会被拒绝。`set_secret` 把密钥的值发送给 API，API 加密存储且从不返回它。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计，[另一篇](../../../.agents/notes/implemented/feature/2026-12-20-app-owners-pay-for-ai-and-bots-reach-app-data.zh.md)记录了由谁支付 AI 费用，以及 bot 和定时器如何访问应用。
 
 <a id="further-exploration"></a>
 ## 进一步探索
@@ -184,17 +184,21 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 #### 模型看到什么
 
-工具的名称、描述和下面的八个参数；生成的工具目录只覆盖 `tool-*` 包，因此不列出这个工具。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env` 以及所有者的 `auth.uid()`，随后说明应用是否已发布及其地址；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。`deploy_function` 给出函数的地址，`functions` 给出函数和密钥名称，`function_logs` 给出函数最近 20 次调用的状态和控制台输出；`adopt` 给出站点的名称和地址以及转让清除了值的密钥；任何回答都不包含密钥的值。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
+工具的名称、描述和下面的十二个参数；生成的工具目录只覆盖 `tool-*` 包，因此不列出这个工具。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env` 以及所有者的 `auth.uid()`，随后说明应用是否已发布及其地址；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。`deploy_function` 给出函数的地址，`functions` 给出函数和密钥名称，`function_logs` 给出函数最近 20 次调用的状态和控制台输出；`adopt` 给出站点的名称和地址、新所有者的 `auth.uid()` 以及转让清除了值的密钥；任何回答都不包含密钥的值。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
 
 ##### 逐字参数描述
 
 ```markdown
-action: What to do: "enable", "status", "schema", "sql", "adopt", "functions", "deploy_function", "delete_function", "function_logs", "set_secret", or "delete_secret".
-app: The app's folder: the folder holding its package.json or index.html.
+action: What to do: "enable", "status", "schema", "sql", "adopt", "functions", "deploy_function", "delete_function", "function_logs", "schedule_function", "unschedule_function", "set_secret", "delete_secret", or "ai_limits".
+app: The app's folder: the folder holding its package.json or index.html. From a conversation or bot without the folder, the app's database key: the 16 characters after AEVEN_DB_KEY= in its .env.
 name: For "enable": the app's name, shown to users on the sign-in page. Defaults to the folder name.
 sql: For "sql": one or more PostgreSQL statements, run together in one transaction.
 file: For "sql", instead of `sql`: a file inside the app's folder holding the statements, such as ".aeven/copy/structure.sql".
 function: For the function actions: the function's name, lowercase letters, digits and -, such as "book-slot".
+cron: For "schedule_function": the times as five cron fields (minute, hour, day of month, month, day of week), such as "0 9 * * 1-5", at least 5 minutes apart.
+timeZone: For "schedule_function": the time zone the times are in, such as "Europe/Amsterdam".
+questions: For "ai_limits": the most questions the app may ask AI in a day; 0 turns them off.
+pictures: For "ai_limits": the most pictures the app may have made in a day; 0 turns them off.
 secret: For "set_secret" and "delete_secret": the environment variable's name, such as "STRIPE_SECRET_KEY".
 value: For "set_secret": the secret's value, exactly as the person gave it.
 ```
@@ -236,7 +240,7 @@ app: The app's folder: the folder holding its package.json or index.html.
 - 浏览器若拒绝为另一个源的框架内站点注册 service worker，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
 - 保存的副本从不清理：更改后的文件会在 `copiesDir` 下加入新的字节，旧字节保留。从副本发布的页面是持有该文件夹的设备最后一次保存时的样子；此处不存在的项目文件夹不会从其副本运行、作为构建提供或发布。
 - 一个站点只持有一个已发布副本，对应一个文件夹。从另一个文件夹中的页面发布会替换它。
-- 发布之前没有任何机制扫描文件夹，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
+- 发布只检查凭据；没有任何机制扫描文件夹中的有害内容，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
 - Host 自己提供已发布文件。前置的静态文件服务器可以为不带凭据头的请求提供 `publishDir/<name>/current`，该计划出于速度要求这样做；这条代理规则尚未编写。
 - 已发布的响应仍携带 `noindex` 和配置的 `frame-ancestors`。
 - 受邀读者能打开所分享文件所在文件夹中的每个文件，而不只是该文件，因为一个站点提供一个文件夹。

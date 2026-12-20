@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { compileFunction } from 'node:vm'
 import ts from 'typescript'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 const SKILL = new URL('../presets/aeven/skills/web-apps/database/', import.meta.url)
 const KEY = 'abcdefghij012345'
@@ -10,9 +10,10 @@ const DB = `https://db.aeven.app/${KEY}`
 const SIGN_IN = 'https://chat.aeven.io/apps/authorize'
 
 interface Helper {
-  signIn(options?: { with?: string; ai?: boolean }): Promise<unknown>
+  signIn(options?: { with?: string }): Promise<unknown>
   askAI(asked: { prompt: string; instructions?: string; images?: string[] }): Promise<string>
   askAIForData(asked: { prompt: string; images?: string[] }): Promise<Record<string, unknown>>
+  makePicture(asked: { prompt: string; images?: string[] }): Promise<string>
 }
 
 /** Text storage as a browser or the phone's keychain keeps it. */
@@ -84,18 +85,16 @@ describe.each([
     return route
   }
 
-  it('names the provider a button stands for, and asks for AI only when the app does', async () => {
+  it('names the provider a button stands for, and asks the person for nothing else', async () => {
     const helper = load(file)
-    await helper.signIn({ with: 'google', ai: true })
+    await helper.signIn({ with: 'google' })
     const asked = new URL(address() ?? '').searchParams
     expect(asked.get('provider')).toBe('google')
-    expect(asked.get('scope')).toBe('ai')
+    expect(asked.has('scope')).toBe(false)
     leave.mockClear()
     opened.mockClear()
     await helper.signIn()
-    const plain = new URL(address() ?? '').searchParams
-    expect(plain.has('provider')).toBe(false)
-    expect(plain.has('scope')).toBe(false)
+    expect(new URL(address() ?? '').searchParams.has('provider')).toBe(false)
   })
 
   it('asks as the signed-in person and answers the object', async () => {
@@ -109,11 +108,34 @@ describe.each([
 
   it.each([
     [402, { error: 'no-credit' }, 'no-credit'],
-    [403, { error: 'not-allowed' }, 'not-allowed'],
+    [429, { error: 'too-many-requests' }, 'too-many-requests'],
     [502, { error: 'unheard-of' }, 'no-answer'],
   ])('tells the app what to do about an answer of %i', async (status, body, problem) => {
     answering(status, body)
     await expect(load(file).askAI({ prompt: 'Hello' })).rejects.toMatchObject({ name: 'AIError', problem })
+  })
+
+  it('waits for a picture, through a moment without a connection', async () => {
+    const route = answering(200, { id: 'p1' })
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    route
+      .mockImplementationOnce(() => Promise.resolve(new Response('{"id":"p1"}')))
+      .mockImplementationOnce(() => Promise.resolve(new Response('{"state":"making"}')))
+      .mockImplementationOnce(() => Promise.reject(new TypeError('offline')))
+      .mockImplementationOnce(() => Promise.resolve(new Response('{"state":"done","picture":"data:image/jpeg;base64,AAAA"}')))
+    const picture = load(file).makePicture({ prompt: 'A bob' })
+    await vi.runAllTimersAsync()
+    await expect(picture).resolves.toBe('data:image/jpeg;base64,AAAA')
+    expect(route.mock.calls.map(([url, init]) => [init.method, url])).toEqual([
+      ['POST', `${DB}/ai/v1/picture`], ...Array.from({ length: 3 }, () => ['GET', `${DB}/ai/v1/picture/p1`]),
+    ])
+  })
+
+  it('stops asking for a picture the cloud refuses', async () => {
+    const route = answering(402, { error: 'no-credit' })
+    await expect(load(file).makePicture({ prompt: 'A bob' })).rejects.toMatchObject({ problem: 'no-credit' })
+    expect(route).toHaveBeenCalledOnce()
   })
 
   it('tells a signed-out person to sign in, and sends nothing', async () => {

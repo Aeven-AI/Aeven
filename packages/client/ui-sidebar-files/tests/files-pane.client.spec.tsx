@@ -648,6 +648,19 @@ describe('the publish dialog of a page another computer holds', () => {
       expect(screen.getByRole('dialog', { name: en['publish.failedTitle'] }).textContent).toContain(en['publish.tooLarge'])
     })
   })
+
+  it('says that a secret key in the app stops it', async () => {
+    routedHost(
+      () => new Response(JSON.stringify({ error: 'holds-credential' }), { status: 422 }),
+      () => ({ progress: null }),
+    )
+    mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: en['publish.failedTitle'] }).textContent).toContain(en['publish.holdsCredential'])
+    })
+  })
 })
 
 describe('a site another device of the account changed', () => {

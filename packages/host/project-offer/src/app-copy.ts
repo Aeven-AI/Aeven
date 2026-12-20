@@ -1,9 +1,10 @@
 /**
  * The apps inside a copied project folder. An app made with Æven's cloud backend holds its database's public reference
- * in the `VITE_AEVEN_DB_KEY` line of its folder's `.env`. A copy carries, next to that `.env`, what the recipient's Æven
- * needs to give the copy a backend of its own: the database's structure without rows, and the names of the server
- * functions to redeploy and of the secrets whose values the recipient sets. The copy's `.env` loses the sender's
- * database lines, so the copied app never reads or writes the sender's database.
+ * in the `VITE_AEVEN_DB_KEY` line of its folder's `.env`, or in an `EXPO_PUBLIC_AEVEN_DB_KEY` line. A copy carries,
+ * next to that `.env`, what the recipient's Æven needs to give the copy a backend of its own: the database's structure
+ * without rows, the names of the server functions to redeploy and of the secrets whose values the recipient sets, and
+ * the times some functions ran at. The copy's `.env` loses the sender's database lines, so the copied app never reads
+ * or writes the sender's database.
  *
  * A transfer moves the app's site and database to the recipient's account instead: its `.env` stays, and
  * {@link TRANSFER_FOLDER} next to it tells the recipient's Æven to take the site over, under its name, with the
@@ -41,11 +42,16 @@ export const APP_FILE = 'app.json'
 /** Folder, inside an app's folder, that tells the recipient's Æven to take over a transferred app's site. */
 export const TRANSFER_FOLDER = '.aeven/transfer'
 
-/** The `.env` lines an app's pages read its database from; they name the sender's database. */
-const DATABASE_LINE = /^\s*(?:export\s+)?VITE_AEVEN_[A-Z0-9_]*\s*=/
+/**
+ * The `.env` lines an app's pages read its database from; they name the sender's database. A phone app's
+ * `EXPO_PUBLIC_AEVEN_` lines that only point at a `VITE_AEVEN_` line name nothing, so they stay: the recipient's app
+ * reads its own database through them.
+ */
+const DATABASE_LINE = new RegExp(String.raw`^\s*(?:export\s+)?(?:VITE_AEVEN_\w*\s*=`
+  + String.raw`|EXPO_PUBLIC_AEVEN_\w*\s*=(?!\s*["']?\$\{?VITE_AEVEN_\w*\}?["']?\s*$))`)
 
 /** The database reference in an `.env`'s key line. */
-const KEY_LINE = /^\s*(?:export\s+)?VITE_AEVEN_DB_KEY\s*=\s*["']?([a-z0-9]+)["']?\s*$/m
+const KEY_LINE = /^\s*(?:export\s+)?(?:VITE|EXPO_PUBLIC)_AEVEN_DB_KEY\s*=\s*["']?([a-z0-9]+)["']?\s*$/m
 
 /** What the Aeven API answers for a copy of one app. */
 export interface AppCopySource {
@@ -55,6 +61,18 @@ export interface AppCopySource {
   readonly functions: readonly string[]
   /** The secrets the functions read, by name. */
   readonly secrets: readonly string[]
+  /** The functions that run by themselves, and when. A copy starts with none of them running. */
+  readonly schedules: readonly AppSchedule[]
+}
+
+/** When one server function runs by itself. */
+export interface AppSchedule {
+  /** The function's name. */
+  readonly function: string
+  /** Five cron fields. */
+  readonly cron: string
+  /** The IANA time zone the fields are in. */
+  readonly timeZone: string
 }
 
 /** What the Aeven API answers for a transfer of one app: the site that holds its database. */
@@ -102,7 +120,7 @@ export function withoutDatabase(env: string): string {
  */
 export function copyFiles(folder: string, source: AppCopySource): ReadonlyMap<string, string> {
   const base = folder === '' ? COPY_FOLDER : `${folder}/${COPY_FOLDER}`
-  const app = { functions: [...source.functions], secrets: [...source.secrets] }
+  const app = { functions: [...source.functions], secrets: [...source.secrets], schedules: [...source.schedules] }
   return new Map([
     [`${base}/${STRUCTURE_FILE}`, source.sql],
     [`${base}/${APP_FILE}`, `${JSON.stringify(app, null, 2)}\n`],

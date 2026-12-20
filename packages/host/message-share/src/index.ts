@@ -538,6 +538,7 @@ export class MessageShareService extends TypertRemoteService {
         return rejected('target-not-found')
       case 'too-large':
         return rejected('too-large')
+      case 'holds-credential':
       case 'build-failed':
       case 'unavailable':
         return rejected('unavailable')

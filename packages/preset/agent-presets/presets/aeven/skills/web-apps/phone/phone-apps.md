@@ -49,7 +49,7 @@ Follow `$SKILL/database/backend.md` with these differences:
 2. Copy `$SKILL/database/aeven-db.expo.ts` to `<folder>/src/lib/aeven-db.ts` instead of `aeven-db.ts`. Its packages are installed.
 3. People sign in with `signIn({ with: 'google' })`, `'x'` or `'apple'`, or `signIn()` for Æven's page with every way in. It opens over the app and answers who signed in, or null when they closed it. Build the app's own welcome screen with a button for each: “Continue with Google”, “Continue with X”, “Continue with Apple”, and “Continue with email” for `signIn()`. The App Store refuses an app that offers Google or X without Apple. Sign-in by a mailed link (`sendSignInLink`) and confirming a row from a mail (`confirmFromLink`) are for web apps only.
 4. Call `finishSignIn()` once when the app starts, in `src/app/_layout.tsx`, and draw the first screen after it answers.
-5. A photo tracker, such as calories from a picture of the meal, asks Æven's AI: follow “AI in the app” in `backend.md`, with the photo's `uri`.
+5. A photo tracker, such as calories from a picture of the meal, or a hairdresser's app that shows a client with another haircut, uses Æven's AI, which the app's owner pays for: follow “AI in the app” in `backend.md`, with the photo's `uri`.
 6. To store a photo from the phone, read it with `await (await fetch(uri)).arrayBuffer()` and pass that to `upload()` with its `contentType`.
 
 ## Giving it to people

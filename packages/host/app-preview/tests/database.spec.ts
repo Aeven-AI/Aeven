@@ -49,6 +49,7 @@ describe('app_database sql', () => {
     registerAppDatabaseTool(ctx, {
       databases: { sql } as unknown as AppDatabases,
       siteOf: async () => await Promise.resolve({ siteId: 'site-1', name: 'bakery', owner: 'owner-1', address: 'https://bakery.aeven.app/', published: false }),
+      hasFolder: async () => await Promise.resolve(true),
       readAppFile: read,
       adoptSite: async () => await Promise.reject(new Error('not adopting')),
     })
@@ -114,6 +115,7 @@ describe('app_database adopt', () => {
     registerAppDatabaseTool(ctx, {
       databases: { siteOf } as unknown as AppDatabases,
       siteOf: folderSite,
+      hasFolder: async () => await Promise.resolve(true),
       readAppFile: async (_session: Session, _app: string, inside: string) => await Promise.resolve(files[inside]),
       adoptSite,
     })
@@ -137,6 +139,19 @@ describe('app_database adopt', () => {
     expect(answer).toContain('the transfer cleared: STRIPE_SECRET_KEY. Ask the person for each value and store it with set_secret.')
   })
 
+  it('reads the database a phone app names', async () => {
+    const { run, siteOf } = tool({ '.env': 'EXPO_PUBLIC_AEVEN_DB_KEY=abc123\n' }, TRANSFERRED)
+
+    await run()
+    expect(siteOf).toHaveBeenCalledWith('owner-2', 'abc123')
+  })
+
+  it('names the new owner as the app\'s policies see them', async () => {
+    const { run } = tool({ '.env': 'VITE_AEVEN_DB_KEY=abc123\n' }, TRANSFERRED, { ...ADOPTED, owner: 'fedcba9876543210fedcba9876543210' })
+
+    expect(await run()).toContain("auth.uid() is 'fedcba98-7654-3210-fedc-ba9876543210'")
+  })
+
   it('names no secrets when the functions read none', async () => {
     const { run } = tool({ '.env': 'VITE_AEVEN_DB_KEY=abc123\n' }, { ...TRANSFERRED, secrets: [] })
 
@@ -150,6 +165,126 @@ describe('app_database adopt', () => {
     await expect(foreign.run()).rejects.toThrow('only an app transferred to the person can be taken over')
     expect(foreign.adoptSite).not.toHaveBeenCalled()
     await expect(tool({ '.env': 'VITE_AEVEN_DB_KEY=abc123\n' }, TRANSFERRED, null).run()).rejects.toThrow('holds the site\'s name')
+  })
+})
+
+describe('app_database for a bot and its app', () => {
+  const KEY = '3izfj9ui567cdpsm'
+  const SESSION = { id: 'bot-1', header: { owner: 'owner-1' } } as unknown as Session
+  const NEXT = '2026-12-21T08:00:00.000Z'
+
+  /** The tool in a conversation that holds the `folders`, over an account with the databases of `apps`. */
+  function tool(options: { folders?: readonly string[]; apps?: readonly string[]; files?: Record<string, string> } = {}) {
+    let registered: ToolDefinition | undefined
+    const ctx = { tools: { register: (definition: ToolDefinition) => { registered = definition } } } as unknown as Context
+    const databases = {
+      siteOf: vi.fn(async (_owner: string, key: string) =>
+        await Promise.resolve(options.apps?.includes(key) === true ? { siteId: 'site-crm', name: 'salon', published: null, secrets: [] } : undefined)),
+      sql: vi.fn(async () => await Promise.resolve({ rows: [{ name: 'Ana' }] })),
+      functions: vi.fn(async () => await Promise.resolve({
+        functions: [
+          { name: 'whatsapp', url: 'https://x/whatsapp', size: 1, schedule: { cron: '0 9 * * *', timeZone: 'Europe/Amsterdam', nextRunAt: NEXT } },
+          { name: 'stripe', url: 'https://x/stripe', size: 1, schedule: null },
+        ],
+        secrets: ['WHATSAPP_TOKEN'],
+      })),
+      deployFunction: vi.fn(async () => await Promise.resolve({ name: 'pay', url: 'https://x', size: 2 })),
+      schedule: vi.fn(async (_owner: string, _site: string, _name: string, cron: string, timeZone: string) =>
+        await Promise.resolve({ cron, timeZone, nextRunAt: NEXT })),
+      unschedule: vi.fn(async () => await Promise.resolve(true)),
+      aiUsage: vi.fn(async () =>
+        await Promise.resolve({ limits: { questions: 1000, pictures: 50 }, today: { questions: 3, pictures: 1 } })),
+    }
+    const site = { siteId: 'site-1', name: 'bakery', owner: 'owner-1', address: 'https://bakery.aeven.app/', published: false }
+    const siteOf = vi.fn(async () => await Promise.resolve(site))
+    registerAppDatabaseTool(ctx, {
+      databases: databases as unknown as AppDatabases,
+      siteOf,
+      hasFolder: async (_session: Session, app: string) => await Promise.resolve(options.folders?.includes(app) === true),
+      readAppFile: async (_session: Session, _app: string, inside: string) => await Promise.resolve(options.files?.[inside]),
+      adoptSite: async () => await Promise.reject(new Error('not adopting')),
+    })
+    const definition = registered!
+    const run = async (args: Record<string, unknown>): Promise<unknown> => await definition.execute(
+      args, { agent: { session: SESSION }, name: 'app_database', callId: 'call-1', signal: new AbortController().signal } as unknown as ToolRunContext,
+    )
+    return { run, databases, siteOf }
+  }
+
+  it('reaches an app by its database key, as the conversation\'s owner, and makes no site', async () => {
+    const { run, databases, siteOf } = tool({ apps: [KEY] })
+
+    expect(await run({ action: 'sql', app: KEY, sql: 'select name from clients' })).toContain('Ana')
+    expect(databases.siteOf).toHaveBeenCalledWith('owner-1', KEY)
+    expect(databases.sql).toHaveBeenCalledWith('owner-1', 'site-crm', 'select name from clients')
+    expect(siteOf).not.toHaveBeenCalled()
+  })
+
+  it('refuses the key of an app the owner does not hold, and what needs the app\'s folder', async () => {
+    await expect(tool().run({ action: 'sql', app: KEY, sql: 'select 1' })).rejects.toThrow('No app of this account has this database key')
+    const own = tool({ apps: [KEY] })
+    await expect(own.run({ action: 'deploy_function', app: KEY, function: 'pay' })).rejects.toThrow('name the app by its folder')
+    await expect(own.run({ action: 'sql', app: KEY, file: 'setup.sql' })).rejects.toThrow('name the app by its folder')
+    expect(own.databases.deployFunction).not.toHaveBeenCalled()
+  })
+
+  it('takes a folder that is named like a key for the folder', async () => {
+    const { run, databases, siteOf } = tool({ folders: [KEY], apps: [KEY] })
+
+    await run({ action: 'sql', app: KEY, sql: 'select 1' })
+    expect(siteOf).toHaveBeenCalledOnce()
+    expect(databases.siteOf).not.toHaveBeenCalled()
+  })
+
+  it('deploys no function whose code holds a key', async () => {
+    const key = ['sk', 'live', 'a1B2'.repeat(6)].join('_')
+    const { run, databases } = tool({ files: { '.aeven/functions/pay.mjs': `const key = "${key}"` } })
+
+    const refused = await run({ action: 'deploy_function', app: 'bakery', function: 'pay' }).then(() => '', String)
+    expect(refused).toContain('holds a Stripe secret key in its code')
+    expect(refused).not.toContain(key)
+    expect(databases.deployFunction).not.toHaveBeenCalled()
+  })
+
+  it('turns a timer on and off, and lists when each function runs', async () => {
+    const { run, databases } = tool()
+
+    expect(await run({ action: 'schedule_function', app: 'bakery', function: 'whatsapp', cron: '0 9 * * *', timeZone: 'Europe/Amsterdam' })).toContain(NEXT)
+    expect(databases.schedule).toHaveBeenCalledWith('owner-1', 'site-1', 'whatsapp', '0 9 * * *', 'Europe/Amsterdam')
+    const listed = await run({ action: 'functions', app: 'bakery' }) as string
+    expect(listed).toMatch(/- whatsapp: .*runs by itself at "0 9 \* \* \*" \(Europe\/Amsterdam\)/)
+    expect(listed).not.toMatch(/- stripe: .*runs by itself/)
+    expect(await run({ action: 'unschedule_function', app: 'bakery', function: 'whatsapp' })).toContain('no longer runs by itself')
+  })
+
+  it('reads the AI limits, and changes only the one it is given', async () => {
+    const { run, databases } = tool()
+
+    expect(await run({ action: 'ai_limits', app: 'bakery' })).toContain('Today it asked 3 and had 1 made')
+    expect(databases.aiUsage).toHaveBeenLastCalledWith('owner-1', 'site-1', {})
+    await run({ action: 'ai_limits', app: 'bakery', pictures: 0 })
+    expect(databases.aiUsage).toHaveBeenLastCalledWith('owner-1', 'site-1', { pictures: 0 })
+  })
+})
+
+describe('AppDatabases timers and AI limits', () => {
+  it('asks the API\'s own routes', async () => {
+    const fetch = vi.fn(async (_url: string, _init: RequestInit) =>
+      await Promise.resolve(new Response(JSON.stringify({ schedule: { cron: '0 9 * * *' }, removed: true, limits: {}, today: {} }))))
+    vi.stubGlobal('fetch', fetch)
+    const databases = new AppDatabases({ apiUrl: 'https://api.test/', timeoutMs: 1000, sessionToken: async () => await Promise.resolve('token') })
+    await databases.schedule('owner-1', 'site-1', 'whatsapp', '0 9 * * *', 'UTC')
+    await databases.unschedule('owner-1', 'site-1', 'whatsapp')
+    await databases.aiUsage('owner-1', 'site-1', {})
+    await databases.aiUsage('owner-1', 'site-1', { questions: 10 })
+    vi.unstubAllGlobals()
+    const at = 'https://api.test/api/app-databases/site-1'
+    expect(fetch.mock.calls.map(([url, init]) => [init.method, url, init.body])).toEqual([
+      ['PUT', `${at}/functions/whatsapp/schedule`, '{"cron":"0 9 * * *","timeZone":"UTC"}'],
+      ['DELETE', `${at}/functions/whatsapp/schedule`, undefined],
+      ['GET', `${at}/ai`, undefined],
+      ['PATCH', `${at}/ai`, '{"questions":10}'],
+    ])
   })
 })
 

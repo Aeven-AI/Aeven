@@ -442,9 +442,9 @@ export interface NeedsDesktop {
   readonly needsDesktop: string | null
 }
 
-/** A publish refused because the app exceeds a size or file-count cap. */
+/** A publish refused for what the app's files are: past a size or file-count cap, or holding a credential. */
 export interface PublishLimitRefusal {
-  readonly limit: 'file' | 'files' | 'size'
+  readonly limit: 'file' | 'files' | 'size' | 'credential'
 }
 
 /** A typed publish refusal that the dialog can explain directly. */
@@ -458,6 +458,7 @@ function publishRefusalOf(value: unknown, status?: number): PublishRefusal | und
   }
   if (refusal?.error === 'file-too-large') return { limit: 'file' }
   if (refusal?.error === 'too-many-files') return { limit: 'files' }
+  if (refusal?.error === 'holds-credential') return { limit: 'credential' }
   if (refusal?.error === 'publish-too-large' || refusal?.error === 'too-large' || status === 413) {
     return { limit: 'size' }
   }

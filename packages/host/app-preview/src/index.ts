@@ -80,6 +80,7 @@ import { PublishedCopies } from './published.ts'
 import { SiteDocuments } from './site-documents.ts'
 import type {} from './types.ts'
 import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
+import { credentialIn, holdsText, PublishCredentialError } from './credentials.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
   CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER,
@@ -199,7 +200,7 @@ export interface KeptPage {
 /** A page's app put online for a share link, or why it was not. */
 export type SharedSiteResult =
   | { readonly url: string }
-  | { readonly refused: 'signed-out' | 'not-found' | 'too-large' | 'build-failed' | 'unavailable' }
+  | { readonly refused: 'signed-out' | 'not-found' | 'too-large' | 'holds-credential' | 'build-failed' | 'unavailable' }
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -2931,6 +2932,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * `node_modules`, and anything the folder does not itself contain.
    * @param phone - whether the folder is a phone app's build, whose pages draw the phone on a computer.
    * @throws PublishLimitError when the folder passes the byte or file cap.
+   * @throws PublishCredentialError when a file holds a credential.
    */
   const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal, phone: boolean): Promise<void> => {
     const files: Array<{ readonly target: FsTarget; readonly to: string }> = []
@@ -2953,6 +2955,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const content = await ctx.fs.readBytes(file.target, signal, config.maxFileBytes)
       bytes += content.byteLength
       if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
+      const credential = holdsText(file.to) ? credentialIn(Buffer.from(content).toString('utf8')) : undefined
+      if (credential !== undefined) throw new PublishCredentialError(basename(file.to), credential)
       await writeFile(file.to, phone && file.to.endsWith('.html') ? withPhonePage(Buffer.from(content).toString('utf8'), 'online') : content)
     })
   }
@@ -3163,6 +3167,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }))
   }
 
+  /** Hashes of text files found without a credential, so a file that has not changed is not read again for the next publish. */
+  const withoutCredential = new Set<string>()
+
+  /**
+   * Refuse files everyone is about to read while one of them holds a credential.
+   * @param files - the files of a publish.
+   * @throws PublishCredentialError naming the first such file.
+   */
+  const refuseCredentials = async (files: readonly ListedFile[], signal: AbortSignal): Promise<void> => {
+    const unread = files.filter(file => holdsText(file.path) && !withoutCredential.has(file.hash))
+    await mapBounded(unread, COPY_CONCURRENCY, async (file) => {
+      const credential = credentialIn(Buffer.from(await file.read(signal)).toString('utf8'))
+      if (credential !== undefined) throw new PublishCredentialError(file.path, credential)
+      withoutCredential.add(file.hash)
+    })
+  }
+
   /**
    * List a folder and send the account directory the files it does not hold yet: what the owner's synced folder
    * holds the directory takes there, the rest is uploaded a few files at a time. A kept copy is not in the synced
@@ -3172,6 +3193,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * then takes from the synced copy of the project, where most of a build's bytes already are as `public/` files.
    * @param listing - the folder's listing when it is already being read; absent, the folder is listed here.
    * @returns the folder's files, all held by the directory once sent, or why the directory refused.
+   * @throws PublishCredentialError before anything is sent, when a file holds a credential.
    */
   const sendFolder = async (
     record: SiteRecord, owner: string, source: PublishSource, signal: AbortSignal, origin?: BuildOrigin, listing?: Promise<ListedFile[]>,
@@ -3180,6 +3202,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (directory === undefined) return 'unavailable'
     transfers.set(record.id, { sent: 0, total: undefined })
     const listed = 'kept' in source ? source.kept : await (listing ?? listFolder(source.folder, signal, source.beside))
+    await refuseCredentials(listed, signal)
     const files: PublishFile[] = listed.map(({ path, hash, size }) => ({ path, hash, size }))
     const byHash = new Map(listed.map(file => [file.hash, file]))
     const missing = origin === undefined
@@ -3780,11 +3803,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * @param path - the page, keyed as {@link keyedPath} keys it.
    * @param signal - aborts the publish.
    * @param account - the account the site is claimed for, the caller's.
-   * @returns the published copy's address and time, or the status and error to refuse with.
+   * @returns the published copy's address and time, or the status and error to refuse with, and where the error's name
+   * does not say it all, `reason` for the agent.
    */
   const publishSite = async (
     sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
-  ): Promise<{ readonly published: AppPreviewPublished } | { readonly status: number; readonly error: string }> => {
+  ): Promise<
+    { readonly published: AppPreviewPublished } | { readonly status: number; readonly error: string; readonly reason?: string }
+  > => {
     const { folder, page } = placeOf(path)
     try {
       const source = await heldFolder(sessionId, folder, signal)
@@ -3821,6 +3847,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       /* v8 ignore next -- the record was read from the registry just above, and a publish records its copy. */
       return published === undefined ? { status: 404, error: 'not found' } : { published }
     } catch (error: unknown) {
+      if (error instanceof PublishCredentialError) return { status: 422, error: 'holds-credential', reason: error.message }
       if (error instanceof PublishLimitError) {
         return { status: 413, error: error.message === 'too many files' ? 'too-many-files' : 'publish-too-large' }
       }
@@ -3967,6 +3994,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return { refused: done === 'publish-too-large' || done === 'too-many-files' || done === 'file-too-large' || done === 'too-large' ? 'too-large' : 'unavailable' }
     } catch (error: unknown) {
       if (error instanceof PublishLimitError) return { refused: 'too-large' }
+      if (error instanceof PublishCredentialError) return { refused: 'holds-credential' }
       if (isAbsent(error)) return { refused: 'not-found' }
       throw error
     }
@@ -4373,7 +4401,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // The first publish gives the app a public address, which only the person chooses to do.
         if (record.published === undefined) return { kind: 'not-published' }
         const done = await publishSite(session.id, within(folder, record.published.page), signal, session.header.owner)
-        return 'published' in done ? { kind: 'updated', url: done.published.url } : { kind: 'refused', reason: done.error }
+        return 'published' in done ? { kind: 'updated', url: done.published.url } : { kind: 'refused', reason: done.reason ?? done.error }
       },
       publishedHosts: sessionId => names.ofSession(sessionId).flatMap((record) => {
         const url = publishedOf(record)?.url
@@ -4402,6 +4430,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
             claimed: true, changedAt: now, ...site.published === null ? {} : { published: site.published },
           }, owner)
           return record === undefined ? undefined : appSiteOf(record)
+        },
+        hasFolder: async (session: Session, app: string, signal: AbortSignal) => {
+          const found = await locate(session.id, folderOf(session, app), signal, false)
+          return found?.info.type === 'directory'
         },
         readAppFile: async (session: Session, app: string, inside: string, signal: AbortSignal) => {
           const found = await locate(session.id, within(folderOf(session, app), inside), signal, false)

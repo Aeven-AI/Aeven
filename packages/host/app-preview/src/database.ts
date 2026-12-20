@@ -8,7 +8,8 @@
  * transaction; a statement that can delete data waits for the user's approval first. A server function is deployed
  * from the bundle the web-apps skill's `bundle-function.mjs` writes to `<app>/.aeven/functions/<name>.mjs`; a secret's
  * value goes to the API once and is never answered back. Every call carries the conversation owner's own Aeven access
- * token.
+ * token. An app is named by its folder, or by its database's public key from a conversation that does not hold the
+ * folder, such as a bot's; the key opens nothing by itself, since the API answers only for databases of the caller.
  * @module
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -16,6 +17,7 @@ import type { Session } from '@aeven/session'
 import { defineTool } from '@aeven/tools'
 import type {} from '@aeven/user-approval'
 import { assertNever } from '@aeven/util-values'
+import { credentialIn } from './credentials.ts'
 
 /** What the API answers for a database. */
 export interface AppDatabase {
@@ -60,6 +62,24 @@ export interface AppFunction {
   readonly url: string
   /** The bundle's size in bytes. */
   readonly size: number
+  /** The times it runs by itself; null when only a call runs it, absent from an API that predates timed functions. */
+  readonly schedule?: AppFunctionSchedule | null
+}
+
+/** When a server function runs by itself. */
+export interface AppFunctionSchedule {
+  /** Five cron fields: minute, hour, day of month, month, day of week. */
+  readonly cron: string
+  /** The IANA time zone the fields are read in. */
+  readonly timeZone: string
+  /** The next run, as an ISO time. */
+  readonly nextRunAt: string
+}
+
+/** How many questions and pictures an app may ask Aeven's models in a day, and how many it asked today. */
+export interface AppAiUsage {
+  readonly limits: { readonly questions: number; readonly pictures: number }
+  readonly today: { readonly questions: number; readonly pictures: number }
 }
 
 /** An app's server functions and the names of its secrets. */
@@ -102,8 +122,10 @@ const REFUSALS: Readonly<Record<string, string>> = {
   'invalid-sql': 'Send the SQL as a non-empty string.',
   'sql-too-large': 'The SQL is too large for one call; split it into several migrations.',
   'no-bundle': 'The function has no bundle yet; run the skill\'s bundle-function.mjs for it first.',
-  'no-reference': 'The app\'s .env names no database (no VITE_AEVEN_DB_KEY line), so there is no site to take over.',
+  'no-reference': 'The app\'s .env names no database (no VITE_AEVEN_DB_KEY or EXPO_PUBLIC_AEVEN_DB_KEY line), so there is no site to take over.',
   'not-transferred': 'No site of this account has the database the app\'s .env names; only an app transferred to the person can be taken over.',
+  'not-your-app': 'No app of this account has this database key. Check the key, or name the app by its folder.',
+  'needs-folder': 'This action reads the app\'s folder, so name the app by its folder, in the conversation that holds it.',
   'site-name-taken': 'Another app folder on this device holds the site\'s name, so the site cannot be taken over here.',
 }
 
@@ -198,6 +220,44 @@ export class AppDatabases {
   async functionCalls(account: string, siteId: string, name: string): Promise<readonly AppFunctionCall[]> {
     const answer = await this.call(account, 'GET', `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}/calls`)
     return answer.calls as AppFunctionCall[]
+  }
+
+  /**
+   * Run a server function at set times.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the function's name.
+   * @param cron - five cron fields.
+   * @param timeZone - the IANA time zone they are read in.
+   * @returns the schedule with its next run.
+   */
+  async schedule(account: string, siteId: string, name: string, cron: string, timeZone: string): Promise<AppFunctionSchedule> {
+    const path = `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}/schedule`
+    return (await this.call(account, 'PUT', path, { cron, timeZone })).schedule as AppFunctionSchedule
+  }
+
+  /**
+   * Stop a server function from running by itself; calls still run it.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the function's name.
+   * @returns whether it ran at set times.
+   */
+  async unschedule(account: string, siteId: string, name: string): Promise<boolean> {
+    const path = `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}/schedule`
+    return (await this.call(account, 'DELETE', path)).removed === true
+  }
+
+  /**
+   * The app's daily AI limits and what it used today, after setting the limits that are given.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param limits - the new limits; empty to read them only, and one left out stays.
+   * @returns the limits and today's counts.
+   */
+  async aiUsage(account: string, siteId: string, limits: { readonly questions?: number; readonly pictures?: number }): Promise<AppAiUsage> {
+    const set = Object.keys(limits).length > 0
+    return await this.call(account, set ? 'PATCH' : 'GET', `/${encodeURIComponent(siteId)}/ai`, set ? limits : undefined) as unknown as AppAiUsage
   }
 
   /**
@@ -378,6 +438,14 @@ export interface AppDatabaseToolDeps {
    */
   readonly siteOf: (session: Session, app: string) => Promise<AppSite>
   /**
+   * Whether the conversation's workspace holds a folder.
+   * @param session - the calling conversation.
+   * @param app - the folder as the model wrote it.
+   * @param signal - aborts the lookup.
+   * @returns true for a folder that is there.
+   */
+  readonly hasFolder: (session: Session, app: string, signal: AbortSignal) => Promise<boolean>
+  /**
    * A text file inside an app folder, read through the workspace's file access.
    * @param session - the calling conversation.
    * @param app - the folder as the model wrote it.
@@ -411,11 +479,15 @@ export interface AppSite {
 /** The actions the tool takes. */
 const ACTIONS = [
   'enable', 'status', 'schema', 'sql', 'adopt',
-  'functions', 'deploy_function', 'delete_function', 'function_logs', 'set_secret', 'delete_secret',
+  'functions', 'deploy_function', 'delete_function', 'function_logs', 'schedule_function', 'unschedule_function',
+  'set_secret', 'delete_secret', 'ai_limits',
 ] as const
 
-/** The database reference in an `.env`'s key line. */
-const KEY_LINE = /^\s*(?:export\s+)?VITE_AEVEN_DB_KEY\s*=\s*["']?([a-z0-9]+)["']?\s*$/m
+/** An app's database key, which names the app where its folder is not at hand. */
+const KEY = /^[a-z0-9]{16}$/
+
+/** The database reference in an `.env`'s key line: a web app's, or a phone app's. */
+const KEY_LINE = /^\s*(?:export\s+)?(?:VITE|EXPO_PUBLIC)_AEVEN_DB_KEY\s*=\s*["']?([a-z0-9]+)["']?\s*$/m
 
 /** A server function's name, as its address carries it. */
 const FUNCTION_NAME = /^[a-z][a-z0-9-]{0,62}$/
@@ -478,7 +550,53 @@ async function adopt(deps: AppDatabaseToolDeps, session: Session, app: string, s
   const secrets = transferred.secrets.length === 0
     ? ''
     : `\nIts functions read these secrets, whose values the transfer cleared: ${transferred.secrets.join(', ')}. Ask the person for each value and store it with set_secret.`
-  return `The app's site "${site.name}" is now the person's, with its database, data, stored files and functions; the .env lines stay as they are.${addressLines(site)}${secrets}`
+  return `The app's site "${site.name}" is now the person's, with its database, data, stored files and functions; the .env lines stay as they are.${ownerLine(site.owner ?? owner)}`
+    + `${addressLines(site)}${secrets}`
+}
+
+/** The app a call is about: its database's site, the account that owns it, and its folder's site where the call named a folder. */
+interface NamedApp {
+  readonly siteId: string
+  readonly owner: string
+  readonly name: string
+  /** The app folder's site; undefined for an app named by its database key. */
+  readonly site: AppSite | undefined
+}
+
+/**
+ * The app a call names: by its folder, or by its database key when the conversation holds no such folder.
+ * @param deps - the tool's dependencies.
+ * @param session - the calling conversation.
+ * @param app - the `app` argument.
+ * @param signal - aborts looking for the folder.
+ * @returns the app; the API answers for a key only when the conversation's owner holds that database.
+ */
+async function appOf(deps: AppDatabaseToolDeps, session: Session, app: string, signal: AbortSignal): Promise<NamedApp> {
+  const key = app.trim()
+  if (KEY.test(key) && !await deps.hasFolder(session, key, signal)) {
+    const owner = session.header.owner
+    if (owner === undefined) throw refusal('signed-out')
+    const found = await deps.databases.siteOf(owner, key)
+    if (found === undefined) throw refusal('not-your-app')
+    return { siteId: found.siteId, owner, name: found.name, site: undefined }
+  }
+  const site = await deps.siteOf(session, app)
+  if (site.owner === undefined) throw refusal('signed-out')
+  return { siteId: site.siteId, owner: site.owner, name: lastSegment(app), site }
+}
+
+/**
+ * A daily limit the model gave.
+ * @param value - the argument.
+ * @returns the argument as `{ [name]: number }`, empty when it was left out.
+ */
+function limitOf(name: 'questions' | 'pictures', value: unknown): { readonly questions?: number; readonly pictures?: number } {
+  return typeof value === 'number' ? { [name]: value } : {}
+}
+
+/** When a function runs by itself, as the model reads it. */
+function scheduleText(schedule: AppFunctionSchedule): string {
+  return `runs by itself at "${schedule.cron}" (${schedule.timeZone}), next at ${schedule.nextRunAt}`
 }
 
 /**
@@ -495,13 +613,18 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       + '"sql" runs migrations and queries as the database owner in one transaction, from `sql` or from a file in the '
       + 'app\'s folder; "schema" lists tables, columns, '
       + 'row-level security and policies; "status" answers the values again. Every new table starts with row-level '
-      + 'security on and no policy, so pages can read or write it only after a policy allows it. SQL that drops, '
+      + 'security on and no policy, so pages can read or write it only after a policy allows it: open only what the '
+      + 'person wants others to see. `openToEveryone` in an answer names what everyone can read or change; close '
+      + 'whatever they did not ask to open. SQL that lets pages read a credential is refused. SQL that drops, '
       + 'truncates, deletes or revokes asks the user first. '
       + 'Server functions run code with secrets on the server: "deploy_function" uploads the bundle at '
       + '<app>/.aeven/functions/<function>.mjs and answers its address; "functions" lists functions and secret names; '
-      + '"function_logs" shows a function\'s recent calls with what it printed; "delete_function" removes one. '
+      + '"function_logs" shows a function\'s recent calls with what it printed; "delete_function" removes one; '
+      + '"schedule_function" runs one by itself at set times and "unschedule_function" stops that. '
       + '"set_secret" stores a secret (an API key the person gave you) that functions read as an environment '
       + 'variable; its value is never shown again. "delete_secret" removes one. '
+      + '"ai_limits" answers how often the app asked Aeven\'s AI today, which its owner pays for, and sets the most '
+      + 'questions and pictures it may ask in a day. '
       + '"adopt" takes over the site and database of an app someone transferred to the person, by the database its '
       + '.env names, keeping its address, published copy and data.',
     parameters: {
@@ -510,12 +633,14 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
         required: true,
         enum: [...ACTIONS],
         description: 'What to do: "enable", "status", "schema", "sql", "adopt", "functions", "deploy_function", '
-          + '"delete_function", "function_logs", "set_secret", or "delete_secret".',
+          + '"delete_function", "function_logs", "schedule_function", "unschedule_function", "set_secret", '
+          + '"delete_secret", or "ai_limits".',
       },
       app: {
         type: 'string' as const,
         required: true,
-        description: 'The app\'s folder: the folder holding its package.json or index.html.',
+        description: 'The app\'s folder: the folder holding its package.json or index.html. From a conversation or bot '
+          + 'without the folder, the app\'s database key: the 16 characters after AEVEN_DB_KEY= in its .env.',
       },
       name: {
         type: 'string' as const,
@@ -534,6 +659,23 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
         type: 'string' as const,
         description: 'For the function actions: the function\'s name, lowercase letters, digits and -, such as "book-slot".',
       },
+      cron: {
+        type: 'string' as const,
+        description: 'For "schedule_function": the times as five cron fields (minute, hour, day of month, month, day of '
+          + 'week), such as "0 9 * * 1-5", at least 5 minutes apart.',
+      },
+      timeZone: {
+        type: 'string' as const,
+        description: 'For "schedule_function": the time zone the times are in, such as "Europe/Amsterdam".',
+      },
+      questions: {
+        type: 'number' as const,
+        description: 'For "ai_limits": the most questions the app may ask AI in a day; 0 turns them off.',
+      },
+      pictures: {
+        type: 'number' as const,
+        description: 'For "ai_limits": the most pictures the app may have made in a day; 0 turns them off.',
+      },
       secret: {
         type: 'string' as const,
         description: 'For "set_secret" and "delete_secret": the environment variable\'s name, such as "STRIPE_SECRET_KEY".',
@@ -551,68 +693,95 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       if (agent === undefined) throw new Error('app_database needs a conversation to act for')
       // A transferred app's folder takes over its site, so it must not be given a new one first.
       if (args.action === 'adopt') return await adopt(deps, agent.session, args.app, signal)
-      const site = await deps.siteOf(agent.session, args.app)
-      if (site.owner === undefined) throw refusal('signed-out')
-      const owner = site.owner
+      const { siteId, owner, name: appName, site } = await appOf(deps, agent.session, args.app, signal)
+      const address = site === undefined ? '' : addressLines(site)
+      /** A text file inside the app's folder; an app named by its key has none here. */
+      const read = async (path: string): Promise<string | undefined> => {
+        if (site === undefined) throw refusal('needs-folder')
+        return await deps.readAppFile(agent.session, args.app, path, signal)
+      }
       switch (args.action) {
         case 'enable': {
-          const name = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : lastSegment(args.app)
-          const database = await deps.databases.enable(owner, site.siteId, name)
-          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}${ownerLine(owner)}${addressLines(site)}`
+          const name = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : appName
+          const database = await deps.databases.enable(owner, siteId, name)
+          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}${ownerLine(owner)}${address}`
         }
         case 'status': {
-          const database = await deps.databases.get(owner, site.siteId)
-          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}${ownerLine(owner)}${addressLines(site)}`
+          const database = await deps.databases.get(owner, siteId)
+          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}${ownerLine(owner)}${address}`
         }
         case 'schema':
-          return JSON.stringify(await deps.databases.schema(owner, site.siteId), null, 2)
+          return JSON.stringify(await deps.databases.schema(owner, siteId), null, 2)
         case 'sql': {
-          const sql = await sqlOf(args, path => deps.readAppFile(agent.session, args.app, path, signal))
+          const sql = await sqlOf(args, read)
           if (deletesData(sql)) {
             const outcome = await ctx.approval.request({
               agent,
               toolName,
               callId,
               signal,
-              reason: `Run SQL that can delete data in the database of the app "${lastSegment(args.app)}"`,
+              reason: `Run SQL that can delete data in the database of the app "${appName}"`,
             })
             if (outcome !== 'allowed-once') throw new Error(`the user did not approve this SQL (${outcome}); nothing was run`)
           }
-          return JSON.stringify(await deps.databases.sql(owner, site.siteId, sql), null, 2)
+          return JSON.stringify(await deps.databases.sql(owner, siteId, sql), null, 2)
         }
         case 'functions': {
-          const listed = await deps.databases.functions(owner, site.siteId)
-          const functions = listed.functions.map(fn => `- ${fn.name}: ${fn.url}`).join('\n') || '(none)'
+          const listed = await deps.databases.functions(owner, siteId)
+          const functions = listed.functions
+            .map(fn => `- ${fn.name}: ${fn.url}${fn.schedule == null ? '' : `; ${scheduleText(fn.schedule)}`}`)
+            .join('\n') || '(none)'
           const secrets = listed.secrets.join(', ') || '(none)'
           return `Functions:\n${functions}\nSecrets: ${secrets}`
         }
         case 'deploy_function': {
           const name = functionName(args.function)
-          const code = await deps.readAppFile(agent.session, args.app, `.aeven/functions/${name}.mjs`, signal)
+          const code = await read(`.aeven/functions/${name}.mjs`)
           if (code === undefined) throw refusal('no-bundle')
-          const deployed = await deps.databases.deployFunction(owner, site.siteId, name, code)
+          const credential = credentialIn(code)
+          if (credential !== undefined) {
+            throw new Error(`the function "${name}" holds ${credential} in its code, which a copy of the app would carry along; `
+              + 'store it with set_secret and read it from process.env')
+          }
+          const deployed = await deps.databases.deployFunction(owner, siteId, name, code)
           return `The function "${deployed.name}" is live at ${deployed.url} (${String(deployed.size)} bytes). `
             + `Pages call it with db.functions.invoke('${deployed.name}', { body }); other services, such as a `
             + 'payment provider\'s webhook, call that address directly.'
         }
         case 'delete_function': {
           const name = functionName(args.function)
-          const removed = await deps.databases.removeFunction(owner, site.siteId, name)
+          const removed = await deps.databases.removeFunction(owner, siteId, name)
           return removed ? `The function "${name}" is removed.` : `The app has no function "${name}".`
         }
         case 'function_logs': {
-          const calls = await deps.databases.functionCalls(owner, site.siteId, functionName(args.function))
+          const calls = await deps.databases.functionCalls(owner, siteId, functionName(args.function))
           return calls.length === 0 ? 'The function has not been called in the last 7 days.' : JSON.stringify(calls, null, 2)
+        }
+        case 'schedule_function': {
+          const name = functionName(args.function)
+          const schedule = await deps.databases.schedule(owner, siteId, name, args.cron ?? '', args.timeZone ?? '')
+          return `The function "${name}" now ${scheduleText(schedule)}, with every computer off. See its runs with function_logs.`
+        }
+        case 'unschedule_function': {
+          const name = functionName(args.function)
+          const removed = await deps.databases.unschedule(owner, siteId, name)
+          return removed ? `The function "${name}" no longer runs by itself; calls still run it.` : `The function "${name}" does not run by itself.`
+        }
+        case 'ai_limits': {
+          const limits = { ...limitOf('questions', args.questions), ...limitOf('pictures', args.pictures) }
+          const { limits: most, today } = await deps.databases.aiUsage(owner, siteId, limits)
+          return `In a day the app may ask ${String(most.questions)} questions and have ${String(most.pictures)} pictures made, paid by its owner. `
+            + `Today it asked ${String(today.questions)} and had ${String(today.pictures)} made.`
         }
         case 'set_secret': {
           const secret = typeof args.secret === 'string' ? args.secret.trim() : ''
           if (typeof args.value !== 'string' || args.value === '') throw new Error('set_secret needs the secret\'s value')
-          await deps.databases.setSecret(owner, site.siteId, secret, args.value)
+          await deps.databases.setSecret(owner, siteId, secret, args.value)
           return `The secret ${secret} is stored. The app's functions read it as process.env.${secret}; its value is not shown again.`
         }
         case 'delete_secret': {
           const secret = typeof args.secret === 'string' ? args.secret.trim() : ''
-          const removed = await deps.databases.removeSecret(owner, site.siteId, secret)
+          const removed = await deps.databases.removeSecret(owner, siteId, secret)
           return removed ? `The secret ${secret} is removed.` : `The app has no secret ${secret}.`
         }
         default:
