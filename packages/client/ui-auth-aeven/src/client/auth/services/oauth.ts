@@ -275,9 +275,26 @@ const CLAIM_TIMEOUT_MS = 5000
 /** The server route a waiting page collects a handed-off sign-in from. */
 const HANDOFF_CLAIM_PATH = '/oauth/desktop/claim'
 
+/**
+ * Which sign-ins the server stores for the waiting page, as the `app` value of the start URL: `web` only one that
+ * finishes in another browser, which holds none of this page's session; `desktop` every one, leaving the browser
+ * that finishes it on the server's signed-in page, as for the desktop and mobile apps.
+ */
+export type HandoffApp = 'web' | 'desktop'
+
+/**
+ * Whether a provider page opens outside this document for good: an iPhone or iPad Home Screen web app shows a
+ * page of another origin in an overlay, and the overlay keeps every page after it, the return to this client
+ * included. A sign-in that redirects back would sign the overlay in, not this app.
+ * @returns true in an iPhone or iPad Home Screen web app.
+ */
+export function providerLeavesApp(): boolean {
+  return (navigator as { standalone?: unknown }).standalone === true
+}
+
 /** A redirect-flow provider start that can also finish in another browser. */
 export interface ProviderHandoff {
-  /** The provider's sign-in URL, carrying `app=web` and the verifier's hash. */
+  /** The provider's sign-in URL, carrying the {@link HandoffApp} and the verifier's hash. */
   readonly url: string
   /** Where the page collects the result. */
   readonly claimUrl: string
@@ -299,15 +316,16 @@ export type HandedOffSignIn =
  * SHA-256 of a verifier drawn here; the server stores a sign-in finished in
  * another browser under it, and {@link awaitHandedOffSignIn} collects it. A
  * sign-in that finishes in this browser redirects as usual and never reaches
- * the store.
+ * the store, unless `app` is `desktop`.
  * @param url - the provider's sign-in URL as the deployment states it.
+ * @param app - which sign-ins the server stores for this page.
  * @returns the start URL, the claim URL on the same server, and the verifier.
  */
-export async function prepareProviderHandoff(url: string): Promise<ProviderHandoff> {
+export async function prepareProviderHandoff(url: string, app: HandoffApp): Promise<ProviderHandoff> {
   const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)))
   const nonce = base64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))))
   const start = new URL(url)
-  start.searchParams.set('app', 'web')
+  start.searchParams.set('app', app)
   start.searchParams.set('nonce', nonce)
   return { url: start.href, claimUrl: new URL(HANDOFF_CLAIM_PATH, start).href, verifier }
 }

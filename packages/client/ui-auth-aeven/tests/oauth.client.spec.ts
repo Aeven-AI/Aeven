@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  awaitProviderSession, openProviderSignIn, PROVIDER_SIGNED_IN_EVENT, providerLandingFinish,
+  awaitProviderSession, openProviderSignIn, prepareProviderHandoff, PROVIDER_SIGNED_IN_EVENT, providerLandingFinish, providerLeavesApp,
 } from '../src/client/auth/services/oauth.ts'
 
 /** The grant a session read refreshes in through; only its arrival is read. */
@@ -191,5 +191,29 @@ describe('waiting inside the desktop app, which reports how the sign-in went', (
     const waiting = awaitProviderSession(attempt.signal)
     attempt.abort()
     await expect(waiting).resolves.toBe(false)
+  })
+})
+
+describe('a provider sign-in in an iPhone or iPad Home Screen web app', () => {
+  afterEach(() => { Reflect.deleteProperty(navigator, 'standalone') })
+
+  it('counts as leaving the app only where Safari runs the page as a Home Screen web app', () => {
+    expect(providerLeavesApp()).toBe(false)
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: false })
+    expect(providerLeavesApp()).toBe(false)
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: true })
+    expect(providerLeavesApp()).toBe(true)
+  })
+
+  it('asks the server to store every finished sign-in for the page, keeping the fragment', async () => {
+    const kept = await prepareProviderHandoff('https://aeven.io/oauth/passkey#email=a%40b.c', 'desktop')
+    const start = new URL(kept.url)
+    expect(start.searchParams.get('app')).toBe('desktop')
+    expect(start.searchParams.get('nonce')).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(start.hash).toBe('#email=a%40b.c')
+    expect(kept.claimUrl).toBe('https://aeven.io/oauth/desktop/claim')
+
+    const web = await prepareProviderHandoff('https://aeven.io/oauth/x', 'web')
+    expect(new URL(web.url).searchParams.get('app')).toBe('web')
   })
 })
