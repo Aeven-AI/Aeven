@@ -4,6 +4,8 @@
   min-width: 0;
   overflow: hidden;
   background: var(--dsw-alias-bg-base);
+  /* How strongly the transcript blurs at the outer edge of its top and bottom fades. */
+  --avn-conversation-fade-blur: 8px;
 
   /* Shared Aeven width axis for transcript, dock cards, takeover cards, and
      composer. The term is this element's own percentage basis — the AppFrame
@@ -259,6 +261,18 @@
     var(--dsw-alias-bg-base) 0px,
     rgb(from var(--dsw-alias-bg-base) r g b / 0) 56px
   );
+}
+
+/* The transcript also blurs as it slides under the bar: full at the top edge,
+   none where the colour fade ends. */
+.navFade::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  -webkit-backdrop-filter: blur(var(--avn-conversation-fade-blur));
+  backdrop-filter: blur(var(--avn-conversation-fade-blur));
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+  mask-image: linear-gradient(to bottom, #000, transparent);
 }
 
 .titleRow {
@@ -791,6 +805,23 @@
     transparent 0px,
     var(--dsw-alias-bg-base) 50px
   );
+  pointer-events: none;
+}
+
+/* The same band also blurs the transcript, from none at its top to full at the
+   seat. It sits under the colour band, so the colour fade stays crisp. */
+.root[data-phase="active"] .composerSeat::after {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  top: -50px;
+  right: 0;
+  left: 0;
+  height: 55px;
+  -webkit-backdrop-filter: blur(var(--avn-conversation-fade-blur));
+  backdrop-filter: blur(var(--avn-conversation-fade-blur));
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 50px);
+  mask-image: linear-gradient(to bottom, transparent, #000 50px);
   pointer-events: none;
 }
 

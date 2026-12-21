@@ -338,6 +338,11 @@
   outline: none;
 }
 
+/* The sheet's grabber pill, drawn only where the panel is a sheet under a finger (see the touch rules below). */
+.grabber {
+  display: none;
+}
+
 /* Visually-hidden text seat (close button accessible name from slot content). */
 .hiddenLabel {
   position: absolute;
@@ -484,6 +489,71 @@
 
   .optionsFrame {
     grid-area: options;
+  }
+
+  /* The sheet rises from the bottom edge and sinks back below it on a spring
+     whose timing sheetMotion.ts sets from the finger's release speed (the
+     fallbacks are its open curve's look). A swipe leaves the sheet's
+     `translate` where the finger let go, and the leave runs on from there. The
+     overlay prefix outranks the shared dialog motion's single-class rules. */
+  .overlay .panel {
+    animation: avn-settings-sheet-in var(--avn-settings-sheet-duration, 500ms)
+      var(--avn-settings-sheet-ease, cubic-bezier(0.32, 0.72, 0, 1));
+  }
+
+  .overlay .panel[data-leaving] {
+    animation: avn-settings-sheet-out var(--avn-settings-sheet-duration, 400ms)
+      var(--avn-settings-sheet-ease, cubic-bezier(0.32, 0.72, 0, 1)) forwards;
+  }
+}
+
+/* Touch screens: a shadow of the sheet's own fill reaches below it, so a drag
+   up against the rubber band shows more sheet, not a gap, and the grabber pill
+   of an iOS sheet (48x5, centred) sits 10px below the safe area. */
+@media (max-width: 768px) and (pointer: coarse) {
+  .panel {
+    box-shadow: 0 120px 0 0 var(--dsw-alias-bg-layer-2);
+  }
+
+  .grabber {
+    display: block;
+    position: absolute;
+    top: calc(env(safe-area-inset-top, 0px) + 10px);
+    left: 50%;
+    width: 48px;
+    height: 5px;
+    margin-left: -24px;
+    border-radius: 3px;
+    background: var(--dsw-alias-border-l4);
+    pointer-events: none;
+  }
+}
+
+@media (max-width: 768px) and (prefers-reduced-motion: reduce) {
+  .overlay .panel {
+    animation: avn-settings-pane-in 160ms ease-out;
+  }
+
+  .overlay .panel[data-leaving] {
+    animation: avn-settings-sheet-fade-out 160ms ease-out forwards;
+  }
+}
+
+@keyframes avn-settings-sheet-in {
+  from {
+    translate: 0 100%;
+  }
+}
+
+@keyframes avn-settings-sheet-out {
+  to {
+    translate: 0 100%;
+  }
+}
+
+@keyframes avn-settings-sheet-fade-out {
+  to {
+    opacity: 0;
   }
 }
 
