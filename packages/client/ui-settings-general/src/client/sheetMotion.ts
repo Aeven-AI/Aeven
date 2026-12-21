@@ -174,7 +174,8 @@ export function useSheetMotion(
 
   useEffect(() => {
     const sheet = sheetRef.current
-    if (!shown || leaving || sheet === null) return
+    // A runtime without media queries (jsdom) has no sheet layout to drag.
+    if (!shown || leaving || sheet === null || typeof window.matchMedia !== 'function') return
     const narrow = window.matchMedia(SHEET_MEDIA)
     let touch: Touch | undefined
 
