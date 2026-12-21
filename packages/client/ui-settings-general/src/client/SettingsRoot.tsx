@@ -44,6 +44,7 @@ import {
 import type { ConnectionIndicatorState, DialogMotion } from '@aeven/client-ui-primitives'
 import type { SettingsKey } from './locales.ts'
 import type { SettingsRootComponentProps, SettingsSectionRow } from './shell-contract.ts'
+import { useSheetMotion } from './sheetMotion.ts'
 import css from './SettingsRoot.module.css'
 
 const RECOVERY_CONFIRMATION_MS = 2_000
@@ -147,8 +148,10 @@ type PanelProps = {
  * The modal layer: full-viewport mask + centered panel, portaled to
  * `document.body` so it paints above the shell's corner controls and stays
  * visible while the sidebar that hosts the trigger is collapsed. Close paths:
- * the header button and document-level Escape (mounted only while open, so
- * the listener lifetime is the panel's); a click on the mask leaves it open.
+ * the header button, document-level Escape (mounted only while open, so
+ * the listener lifetime is the panel's), and on a narrow viewport, where the
+ * panel is a full-screen sheet under a grabber pill, a swipe down
+ * ({@link useSheetMotion}); a click on the mask leaves it open.
  */
 function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t, motion, panelRef }: PanelProps) {
   // Entries can unmount underneath the requested id, so the render-time
@@ -183,6 +186,8 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
     document.addEventListener('keydown', onKeyDown)
     return () => { document.removeEventListener('keydown', onKeyDown) }
   }, [onClose, shown])
+
+  useSheetMotion(panelRef, shown, motion.leaving, onClose)
 
   // Entering the dialog focuses the close button; the root restores its trigger on close.
   const closeButton = useRef<HTMLButtonElement | null>(null)
@@ -229,6 +234,7 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
         aria-modal={shown ? 'true' : undefined}
         aria-labelledby={titleId}
       >
+        <div className={css.grabber} aria-hidden="true" />
         <nav className={css.nav}>
           <div className={css.navTitle} id={titleId}>{renderSlot('settings.header', {})}</div>
           <div className={css.navTabs}>
