@@ -122,14 +122,17 @@ export type PushChannel = 'desktop' | 'shell' | 'web'
 
 /**
  * The channel this page can use, before asking the Aeven API what it offers.
- * @returns the channel, or undefined where notifications cannot reach this page, such as an iPhone browser tab
- * that was not added to the Home Screen.
+ * @returns the channel, or undefined where notifications cannot reach this page, such as an iPhone or iPad page
+ * outside a Home Screen web app: a Safari tab, or the overlay a Home Screen web app shows another site in, where
+ * `Notification` can exist and every permission request is refused.
  */
 export function pageChannel(): PushChannel | undefined {
   const scope = window as { avnDesktop?: DesktopCarrier; avnMobile?: MobileMarker }
   if (scope.avnDesktop !== undefined) return typeof Notification === 'undefined' ? undefined : 'desktop'
   if (scope.avnMobile !== undefined) return scope.avnMobile.capabilities.includes('push') ? 'shell' : undefined
   if (typeof Notification === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) return undefined
+  // `standalone` exists only in Safari on iOS and iPadOS; a Mac has no touch points.
+  if ((navigator as { standalone?: unknown }).standalone === false && navigator.maxTouchPoints > 1) return undefined
   return 'web'
 }
 

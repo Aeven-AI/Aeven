@@ -100,6 +100,7 @@ const oauthService = {
   awaitSession: oauth.awaitProviderSession,
   watchReturn: oauth.watchProviderReturn,
   onEnded: oauth.onProviderSignInEnded,
+  leavesApp: oauth.providerLeavesApp,
   prepareHandoff: oauth.prepareProviderHandoff,
   awaitHandoff: oauth.awaitHandedOffSignIn,
 }
@@ -613,6 +614,10 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
    * is under the cover, and the sign-in the app finishes in another browser is
    * collected here and finished through `/oauth-result` as a redirected one is. A
    * reader who comes back without finishing gets the form back as under `window`.
+   * An iPhone or iPad Home Screen web app takes this path for every provider and
+   * under either flow, with every result stored for it: the provider page opens
+   * in an overlay that keeps the return, so the overlay ends on the server's
+   * signed-in page and this page collects the session.
    * @param url - the provider's sign-in URL, absent when the deployment offers that provider.
    * @param button - the button that was pressed.
    * @param handoff - whether the provider's app can finish the sign-in in another browser.
@@ -622,8 +627,9 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
     for (const provider of [loginX, loginApple, loginGoogle, loginPasskey, passkeyContinueButton]) {
       provider.current?.loadingStatus(provider === button)
     }
-    if (configService.oauthFlow() === 'redirect') {
-      if (!handoff) {
+    const leavesApp = oauthService.leavesApp()
+    if (leavesApp || configService.oauthFlow() === 'redirect') {
+      if (!handoff && !leavesApp) {
         location.href = url
         return
       }
@@ -631,7 +637,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
       const attempt = new AbortController()
       providerAttempt.current = attempt
       props.cover?.show()
-      void oauthService.prepareHandoff(url).then(async (start) => {
+      void oauthService.prepareHandoff(url, leavesApp ? 'desktop' : 'web').then(async (start) => {
         location.href = start.url
         oauthService.watchReturn(releaseProviderForm, attempt.signal)
         const result = await oauthService.awaitHandoff(start, attempt.signal)
