@@ -100,7 +100,7 @@ type Decision =
     readonly domain?: MemoryDomain
     /** Memory store only: the procedure condensed for recall. */
     readonly summary?: string
-    /** Memory store only: other listed procedures this one now covers, which are forgotten. */
+    /** Memory store only: other listed procedures this one now covers, which are archived as its revisions. */
     readonly replaces?: readonly string[]
   }
 
@@ -807,15 +807,7 @@ export class CapabilityLearner {
     const covered = new Set([decision.name, ...(decision.replaces ?? []).filter(name => whole.has(name))])
     const previous = all.filter(procedure => procedure.status !== 'archived' && covered.has(procedure.name))
     const status = procedureStatusAfter([...previous, ...shipped.filter(procedure => covered.has(procedure.name))], feedback)
-    const write = AbortSignal.timeout(this.config.timeoutMs)
-    const id = await storeLearnedProcedure(this.ctx, scope, {
-      name: decision.name,
-      description: decision.description,
-      content: decision.content,
-      summary: decision.summary ?? `${decision.description} ${decision.content}`,
-      domain,
-    }, status, write)
-    await archiveReplacedProcedures(this.ctx, scope, previous, id, this.config.keptRevisions, write)
+    const id = await this.storeReplacing(scope, decision, decision.name, domain, status, previous)
     const learnedNote = `learned ${status} procedure ${decision.name} into ${domain} memory ${id} from ${work.sessionId} turn ${work.turn}`
     const feedbackNote = feedback === undefined ? '' : ` with the user's ${feedback.kind} feedback`
     const replacedNote = previous.length > 0 ? `, archiving ${previous.map(procedure => procedure.id).join(', ')}` : ''
@@ -906,15 +898,7 @@ export class CapabilityLearner {
       this.logger.warn(`repairing procedure ${current.name} returned ${decision.content.length} characters${isClipped(decision.content) ? ' with the cut marker' : ''}; it stays as it is`)
       return
     }
-    const write = AbortSignal.timeout(this.config.timeoutMs)
-    const stored = await storeLearnedProcedure(this.ctx, scope, {
-      name: current.name,
-      description: decision.description,
-      content: decision.content,
-      summary: decision.summary ?? `${decision.description} ${decision.content}`,
-      domain: current.domain,
-    }, current.status, write)
-    await archiveReplacedProcedures(this.ctx, scope, [current], stored, this.config.keptRevisions, write)
+    const stored = await this.storeReplacing(scope, decision, current.name, current.domain, current.status, [current])
     this.logger.info(`repaired clipped procedure ${current.name} (${current.id}) as ${stored}`)
   }
 
@@ -1031,16 +1015,39 @@ export class CapabilityLearner {
     const domain: MemoryDomain = decision.domain === 'project' && cwd === undefined ? 'experience' : decision.domain ?? 'experience'
     // A merge keeps what its members proved, so a group with a proven member stays proven.
     const status: ProcedureStatus = members.some(member => member.status === 'active') ? 'active' : 'candidate'
+    const id = await this.storeReplacing(scope, decision, decision.name, domain, status, members)
+    this.logger.info(`merged ${members.map(member => member.name).join(', ')} into procedure ${decision.name} (${domain} memory ${id})`)
+  }
+
+  /**
+   * Store the procedure a decision wrote under `name` and archive the procedures it replaces as its revisions. The
+   * write has its own timeout, since the model calls before it may have used most of theirs.
+   * @param scope - the session's memory scope.
+   * @param decision - the written procedure.
+   * @param name - the name it is stored under.
+   * @param domain - where it applies.
+   * @param status - its status.
+   * @param replaced - the procedures it replaces.
+   * @returns the stored procedure's id.
+   */
+  private async storeReplacing(
+    scope: MemoryScope,
+    decision: Decision & { readonly decision: 'create' | 'update' },
+    name: string,
+    domain: MemoryDomain,
+    status: ProcedureStatus,
+    replaced: readonly Pick<LearnedProcedure, 'id' | 'name'>[],
+  ): Promise<MemoryItemId> {
     const write = AbortSignal.timeout(this.config.timeoutMs)
     const id = await storeLearnedProcedure(this.ctx, scope, {
-      name: decision.name,
+      name,
       description: decision.description,
       content: decision.content,
       summary: decision.summary ?? `${decision.description} ${decision.content}`,
       domain,
     }, status, write)
-    await archiveReplacedProcedures(this.ctx, scope, members, id, this.config.keptRevisions, write)
-    this.logger.info(`merged ${members.map(member => member.name).join(', ')} into procedure ${decision.name} (${domain} memory ${id})`)
+    await archiveReplacedProcedures(this.ctx, scope, replaced, id, this.config.keptRevisions, write)
+    return id
   }
 
   private async distill(

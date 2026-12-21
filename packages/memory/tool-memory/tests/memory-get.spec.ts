@@ -7,9 +7,17 @@ import { describe, expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL } from '@aeven/memory'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
-import { apply, Config } from '../src/index.ts'
+import { apply, type Config } from '../src/index.ts'
 
-const CONFIG: Config = Config({ resultMaxChars: 1_200, procedureMaxChars: 24_000 })
+const CONFIG: Config = {
+  resultMaxChars: 1_200,
+  procedureMaxChars: 24_000,
+  searchTimeoutMs: 3_000,
+  bulkMaxFacts: 500,
+  listTextMaxChars: 300,
+  listDefaultLimit: 100,
+  listMaxLimit: 200,
+}
 
 /** Read one memory whose detail has `title` and `body` through `memory_get`. */
 async function get(title: string, body: string): Promise<string> {
