@@ -94,7 +94,8 @@ async closeSession(sessionId: SessionId): Promise<void>
 
 /**
  * Set a learned procedure's maturity.
- * @param request - account id, the procedure's memory id, and the new status.
+ * @param request - account id, the procedure's memory id, the new status, and for an archived revision its
+ *   replacement.
  * @returns true when a procedure of the owner was updated.
  */
 setProcedureStatus(request: Parameters<MemoryProvider['setProcedureStatus']>[0]): Promise<boolean>
@@ -149,8 +150,9 @@ useSkill(request: Parameters<MemoryProvider['useSkill']>[0]): Promise<MemorySkil
 list(request: Parameters<MemoryProvider['list']>[0]): Promise<MemoryPage>
 
 /**
- * List every learned procedure of the owner, newest first. Copies stored under one name are all listed.
- * @param request - owner, the workspace whose sessions may see them, and cancellation.
+ * List every learned procedure of the owner, newest first. Copies and archived revisions stored under one name are
+ * all listed.
+ * @param request - owner, the session whose workspace limits project procedures, and cancellation.
  * @returns the procedures.
  */
 async procedures(request: LearnedProceduresRequest): Promise<LearnedProcedure[]>
@@ -161,6 +163,13 @@ async procedures(request: LearnedProceduresRequest): Promise<LearnedProcedure[]>
  * @returns the stored memory's id.
  */
 remember(request: Parameters<MemoryProvider['remember']>[0]): Promise<MemoryItemId>
+
+/**
+ * Store one learned procedure whole, with its summary and status, in one write.
+ * @param request - scope, the procedure text, its summary, domain, and status.
+ * @returns the stored procedure's id, after it is durable.
+ */
+rememberProcedure(request: Parameters<MemoryProvider['rememberProcedure']>[0]): Promise<MemoryItemId>
 
 /**
  * Import already-distilled facts verbatim in one atomic batch, skipping facts the owner's memory already holds.

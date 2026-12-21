@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`avn-tool-memory` registers nine tools over `ctx.memory`: `memory_search` (bounded search across traces, policies, environment models, and skills), `memory_get` (one trace, policy, or world model), `memory_timeline` (an episode's ordered traces), `memory_list` (the person's earlier messages from every conversation, newest first, one per turn, paged by `offset` with an optional literal text filter; imported facts and learned procedures are left out unless `includeSaved` is set), `memory_environments`, `memory_skills`, `memory_skill` (loads a skill and records its use), `memory_remember` (stores a fact the user explicitly asked to be remembered, about the user, the current project, or general knowledge), and `memory_remember_bulk`. Search results carry each memory's domain. Tool names come from `MEMORY_TOOL` in `@aeven/memory`, the same names the provider's recall context points to.
+`avn-tool-memory` registers nine tools over `ctx.memory`: `memory_search` (bounded search across traces, policies, environment models, and skills), `memory_get` (one trace, policy, or world model; a learned procedure whole, up to `procedureMaxChars`), `memory_timeline` (an episode's ordered traces), `memory_list` (the person's earlier messages from every conversation, newest first, one per turn, paged by `offset` with an optional literal text filter; imported facts and learned procedures are left out unless `includeSaved` is set), `memory_environments`, `memory_skills`, `memory_skill` (loads a skill and records its use), `memory_remember` (stores a fact the user explicitly asked to be remembered, about the user, the current project, or general knowledge), and `memory_remember_bulk`. Search results carry each memory's domain. Tool names come from `MEMORY_TOOL` in `@aeven/memory`, the same names the provider's recall context points to.
 
 ## Table of Contents
 
@@ -25,6 +25,7 @@ Mount it per agent (the `standard`, `cordis`, and `ptc` presets include it) besi
 | Field | Default | Meaning |
 |---|---|---|
 | `resultMaxChars` | `1200` | Maximum characters of each body or snippet a tool returns |
+| `procedureMaxChars` | `24000` | Maximum characters of a learned procedure `memory_get` returns; recall delivers a procedure condensed and the agent reads its full steps here, so it stays above `@aeven/tool-capability` `procedureMaxChars` |
 | `searchTimeoutMs` | `3000` | Hard budget for one `memory_search`; an overrun returns no results with `timedOut: true` |
 | `listTextMaxChars` | `300` | Maximum characters of each message `memory_list` returns |
 | `listDefaultLimit` | `100` | Messages on a `memory_list` page when the call names no limit |

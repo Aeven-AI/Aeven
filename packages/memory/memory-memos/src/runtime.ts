@@ -664,7 +664,8 @@ export class MemosMemory implements MemoryProvider {
   }
 
   /**
-   * The owner's current learned procedures, newest per name, read by their user-text prefix. The
+   * The owner's current learned procedures of every workspace, archived and superseded ones left out, read by their
+   * user-text prefix. The
    * list is kept per owner until a write changes a memory or {@link PROCEDURE_LIST_TTL_MS} passes, which covers
    * procedures another device synced in.
    * @param owner - account id.
@@ -684,17 +685,16 @@ export class MemosMemory implements MemoryProvider {
         limit: PROCEDURE_SCAN,
         offset: 0,
       })
-      const newest = new Map<string, ProcedureEntry>()
-      for (const trace of traces) {
+      // Every workspace's procedures are kept: one name may be a procedure in several workspaces, and only the
+      // request's workspace decides which of them it may see.
+      return traces.flatMap((trace): ProcedureEntry[] => {
         if (trace.ownerProfileId !== profile || (trace.summary ?? '').trim() === '' || procedureStatusOf(trace.tags) === 'archived'
-          || (trace.tags ?? []).some(tag => tag.startsWith(SUPERSEDED_TAG))) continue
+          || (trace.tags ?? []).some(tag => tag.startsWith(SUPERSEDED_TAG))) return []
         const header = PROCEDURE_HEADER.exec(trace.userText)
-        if (header === null) continue
+        if (header === null) return []
         const [, name = '', description = ''] = header
-        const known = newest.get(name)
-        if (known === undefined || (known.source === 'owner' && known.trace.ts < trace.ts)) newest.set(name, { source: 'owner', id: trace.id, trace, name, description })
-      }
-      return [...newest.values()]
+        return [{ source: 'owner', id: trace.id, trace, name, description }]
+      })
     })()
     this.procedureLists.set(owner, { at: Date.now(), entries })
     entries.catch(() => {
@@ -756,15 +756,23 @@ export class MemosMemory implements MemoryProvider {
   private async procedureScan(request: MemoryRecallRequest, deadlineAt: number): Promise<ProcedureScan> {
     const { scope } = request
     const late = `Memory recall exceeded ${request.timeoutMs}ms`
-    const workspace = this.workspaceOf(scope.cwd)
-    const owned = await withDeadline(this.procedureList(scope.owner), deadlineAt, request.signal, late)
+    const workspace = this.workspaceOf(scope)
+    const listed = await withDeadline(this.procedureList(scope.owner), deadlineAt, request.signal, late)
+    // Project procedures stay in their project, as project memories do; the newest visible procedure of a name is
+    // the one offered, so another workspace's procedure never hides this workspace's.
+    const newest = new Map<string, ProcedureEntry>()
+    for (const entry of listed) {
+      if (entry.source !== 'owner') continue
+      if (traceDomain(entry.trace.tags, entry.trace.ownerWorkspaceId) === 'project' && (workspace === undefined || entry.trace.ownerWorkspaceId !== workspace)) continue
+      const known = newest.get(entry.name)
+      if (known === undefined || procedureTime(known) < entry.trace.ts) newest.set(entry.name, entry)
+    }
+    const owned = [...newest.values()]
     // A shipped procedure stands aside for the owner's own procedure of its name.
     const ownNames = new Set(owned.map(entry => entry.name))
     const shipped = (request.shipped ?? []).filter(procedure => !ownNames.has(procedure.name))
       .map((procedure): ProcedureEntry => ({ source: 'shipped', id: procedure.id, procedure, name: procedure.name, description: procedure.description }))
-    // Project procedures stay in their project, as project memories do.
-    const entries = [...owned.filter(entry => entry.source !== 'owner' || scope.cwd === undefined
-      || traceDomain(entry.trace.tags, entry.trace.ownerWorkspaceId) !== 'project' || entry.trace.ownerWorkspaceId === workspace), ...shipped]
+    const entries = [...owned, ...shipped]
     try {
       const similarity = await withDeadline(
         this.procedureSimilarity(scope.owner, entries, request.request ?? request.query, request.signal), deadlineAt, request.signal, late,
@@ -1134,9 +1142,12 @@ export class MemosMemory implements MemoryProvider {
     return withDeadline(search, deadlineAt, request.signal, `Memory recall exceeded ${request.timeoutMs}ms`)
   }
 
-  /** MemOS workspace key of a working directory, as MemOS stamps it on captured memory. */
-  private workspaceOf(cwd: string | undefined): string | undefined {
-    return cwd === undefined ? undefined : normalizeNamespace({ workspacePath: cwd }, MEMOS_AGENT).workspaceId
+  /**
+   * MemOS workspace key of a session, as capture stamps it on the session's memory: the account workspace on a Host
+   * with workspace identity, otherwise the session's working directory.
+   */
+  private workspaceOf(scope: MemoryScope): string | undefined {
+    return normalizeNamespace(this.namespaceOf(scope), MEMOS_AGENT).workspaceId
   }
 
   /**
@@ -1150,7 +1161,7 @@ export class MemosMemory implements MemoryProvider {
     turnStart: boolean,
   ): Promise<MemoryHit[]> {
     const namespace = this.namespaceOf(scope)
-    const workspace = normalizeNamespace(namespace, MEMOS_AGENT).workspaceId
+    const workspace = this.workspaceOf(scope)
     // One read for every trace hit: a read per hit queues each behind whatever else the account's core is doing.
     const traceIds = hits.flatMap(hit => hit.refKind === 'trace' ? [hit.refId] : [])
     const read = traceIds.length === 0 ? [] : await core.getTraces(traceIds, namespace)
@@ -1567,7 +1578,8 @@ export class MemosMemory implements MemoryProvider {
           kind: 'trace',
           id,
           title: withOriginLabel(trace.summary || trace.userText, trace),
-          body: exchangeBody(trace),
+          // A learned procedure's text is the whole procedure, which recall delivered only condensed.
+          body: trace.userText.startsWith(LEARNED_PROCEDURE_PREFIX) ? trace.userText : exchangeBody(trace),
           facts: facts({
             episodeId: trace.episodeId,
             time: trace.ts,
@@ -1676,7 +1688,7 @@ export class MemosMemory implements MemoryProvider {
       ...request.query ? { q: request.query } : {},
       ...request.since === undefined ? {} : { fromMs: request.since },
       ...request.domains === undefined ? {} : { domains: request.domains },
-      ...request.cwd === undefined ? {} : { projectWorkspaceId: this.workspaceOf(request.cwd) ?? null },
+      ...request.scope === undefined ? {} : { projectWorkspaceId: this.workspaceOf(request.scope) ?? null },
       ...request.turns === true ? { groupByTurn: true } : {},
     }
     const [traces, total] = await this.read(request, () => Promise.all([
@@ -1736,6 +1748,33 @@ export class MemosMemory implements MemoryProvider {
     })
   }
 
+  async rememberProcedure(request: Parameters<MemoryProvider['rememberProcedure']>[0]): Promise<MemoryItemId> {
+    const { scope } = request
+    this.procedureLists.delete(scope.owner)
+    request.signal.throwIfAborted()
+    const state = this.state(scope)
+    const id = await this.schedule(state, async () => {
+      request.signal.throwIfAborted()
+      const core = await this.options.cores.get(scope.owner)
+      const domain = rememberedDomain(request.domain, this.projectOf(scope))
+      // One transaction writes the whole text, the summary and its vector, and the status: the capture path would
+      // clamp the text to `maxTextChars` and write the summary and status in later steps that can fail apart.
+      const { ids } = await core.rememberFacts({
+        namespace: this.namespaceOf(scope),
+        sessionId: scope.sessionId,
+        facts: [{ text: request.text, summary: request.summary, tags: [`domain:${domain}`, `${PROCEDURE_TAG}${request.status}`] }],
+        dedupe: false,
+        signal: request.signal,
+      })
+      const [written] = ids
+      if (written === undefined) throw new Error('memory-memos: the procedure was not written')
+      return written
+    })
+    // A listing that started before the write does not hold the procedure.
+    this.procedureLists.delete(scope.owner)
+    return brandString<MemoryItemId>(id)
+  }
+
   async edit(request: Parameters<MemoryProvider['edit']>[0]): Promise<MemoryRecord | undefined> {
     this.procedureLists.delete(request.owner)
     this.dropPersonFacts(request.owner)
@@ -1752,7 +1791,12 @@ export class MemosMemory implements MemoryProvider {
     const core = await this.options.cores.get(request.owner)
     const trace = await this.ownedTrace(core, request)
     if (trace === undefined || !trace.userText.startsWith(LEARNED_PROCEDURE_PREFIX)) return false
-    const tags = [...(trace.tags ?? []).filter(tag => !tag.startsWith(PROCEDURE_TAG)), `${PROCEDURE_TAG}${request.status}`]
+    const replacedBy = request.status === 'archived' && request.replacedBy !== undefined ? [`${REPLACED_BY_TAG}${request.replacedBy}`] : []
+    const tags = [
+      ...(trace.tags ?? []).filter(tag => !tag.startsWith(PROCEDURE_TAG) && !tag.startsWith(REPLACED_BY_TAG)),
+      `${PROCEDURE_TAG}${request.status}`,
+      ...replacedBy,
+    ]
     await this.read(request, () => core.updateTrace(request.id, { tags }))
     return true
   }
@@ -1950,6 +1994,12 @@ function procedureTime(entry: ProcedureEntry): number {
 const PROCEDURE_TAG = 'procedure:'
 
 /**
+ * Tag prefix naming the procedure that replaced an archived revision, as in `replaced:tr_…`. MemOS drops tags longer
+ * than 48 characters, which this prefix and a `tr_` UUID id fill exactly.
+ */
+const REPLACED_BY_TAG = 'replaced:'
+
+/**
  * Status a trace's tags give a learned procedure.
  * @param tags - the trace's tags.
  * @returns the status, or undefined when none is tagged.
@@ -1992,8 +2042,10 @@ function kindOfHit(hit: MemoryHit): CandidateKind {
 
 function toRecord(trace: TraceDTO): MemoryRecord {
   const procedureStatus = procedureStatusOf(trace.tags)
+  const replacedBy = trace.tags?.find(tag => tag.startsWith(REPLACED_BY_TAG))?.slice(REPLACED_BY_TAG.length)
   return {
     ...procedureStatus === undefined ? {} : { procedureStatus },
+    ...replacedBy ? { replacedBy: brandString<MemoryItemId>(replacedBy) } : {},
     id: brandString<MemoryItemId>(trace.id),
     domain: traceDomain(trace.tags, trace.ownerWorkspaceId),
     time: trace.ts,

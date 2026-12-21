@@ -3,6 +3,7 @@
  * count only memories in those domains, including domains read from a workspace instead of a tag.
  */
 import { afterEach, describe, expect, it } from 'vitest'
+import type { SessionId } from '@aeven/session'
 import { openDb, runMigrations } from '@deepseek-ai/memos-local-plugin/core/storage/index.js'
 import { makeTracesRepo } from '@deepseek-ai/memos-local-plugin/core/storage/repos/traces.js'
 import type { StorageDb, TraceListFilter } from '@deepseek-ai/memos-local-plugin/core/storage/types.js'
@@ -123,7 +124,7 @@ describe('listing memories by domain', () => {
     const { memory } = provider([
       trace('mine', [], workspace), trace('other', [], 'another-workspace'), trace('person', ['domain:person']),
     ])
-    const page = await memory.list({ owner: OWNER, cwd, limit: 10, offset: 0, signal })
+    const page = await memory.list({ owner: OWNER, scope: { owner: OWNER, sessionId: 'session-1' as SessionId, cwd }, limit: 10, offset: 0, signal })
     expect(page.records.map(record => record.id)).toEqual(['mine', 'person'])
     expect(page.total).toBe(2)
   })

@@ -28,7 +28,8 @@ async function fixture() {
     const body = JSON.parse(Buffer.concat(chunks).toString()) as { input: string[] }
     requests.push(body.input)
     response.setHeader('content-type', 'application/json')
-    response.end(JSON.stringify({ data: rejectEmbeddings ? [] : body.input.map(() => ({ embedding: [1, 0, 0] })) }))
+    // A text starting with "Revised" embeds apart from every other text, so a spec can tell which text a vector is of.
+    response.end(JSON.stringify({ data: rejectEmbeddings ? [] : body.input.map(text => ({ embedding: text.startsWith('Revised') ? [0, 1, 0] : [1, 0, 0] })) }))
   }
   const server = createServer((request, response) => {
     respond(request, response).catch(() => { response.destroy() })
@@ -63,7 +64,7 @@ async function fixture() {
   const scope = { owner: 'bulk-owner', sessionId: brandString<SessionId>('bulk-session'), cwd: '/workspace' }
   const write = async (texts: readonly string[], signal = new AbortController().signal) =>
     (await memory.rememberMany({ scope, facts: texts.map(text => ({ text })), domain: 'person', signal })).ids
-  return { core, db, requests, scope, write, rejectEmbeddings: () => { rejectEmbeddings = true } }
+  return { core, db, memory, requests, scope, write, rejectEmbeddings: () => { rejectEmbeddings = true } }
 }
 
 describe('bulk remembering distilled facts', () => {
@@ -102,5 +103,65 @@ describe('bulk remembering distilled facts', () => {
     await expect(write(['Mira likes tea.'], AbortSignal.abort())).rejects.toThrow()
     expect(requests).toEqual([])
     expect(db.prepare('SELECT count(*) count FROM traces').get()).toEqual({ count: 0 })
+  })
+})
+
+describe('storing a learned procedure', () => {
+  const content = `## Steps\n${'1. Open the composer and attach the video. '.repeat(600)}\n## Recovery\nRetry the upload once.`
+  const text = `Learned procedure linkedin-post-video: Post a video on LinkedIn.\n\n${content}`
+  const summary = 'Learned procedure linkedin-post-video: open the composer, attach the video, wait for processing, post.'
+
+  it('writes the whole text, its summary, and its status at once, and embeds the summary', async () => {
+    const { db, memory, requests, scope } = await fixture()
+    expect(text.length).toBeGreaterThan(20_000)
+    const id = await memory.rememberProcedure({ scope, text, summary, domain: 'world', status: 'active', signal: new AbortController().signal })
+    const row = db.prepare('SELECT user_text, summary, tags_json FROM traces WHERE id = ?').get(id) as { user_text: string; summary: string; tags_json: string }
+    expect(row.user_text).toBe(text)
+    expect(row.summary).toBe(summary)
+    expect(JSON.parse(row.tags_json)).toEqual(expect.arrayContaining(['domain:world', 'procedure:active']))
+    expect(requests).toEqual([[summary]])
+  })
+
+  it('writes a second copy of the same text instead of skipping it', async () => {
+    const { memory, scope } = await fixture()
+    const store = () => memory.rememberProcedure({ scope, text, summary, domain: 'world', status: 'candidate', signal: new AbortController().signal })
+    const first = await store()
+    const second = await store()
+    expect(second).not.toBe(first)
+  })
+
+  it('lists procedures by their text prefix through the owner text index', async () => {
+    const { core, db, memory, scope } = await fixture()
+    await memory.rememberProcedure({ scope, text, summary, domain: 'world', status: 'active', signal: new AbortController().signal })
+    await memory.rememberMany({ scope, facts: [{ text: 'Learned procedurf is not a procedure.' }], domain: 'person', signal: new AbortController().signal })
+    const listed = await core.listTraces({ ownerAgentKind: MEMOS_AGENT, ownerProfileId: ownerProfile(scope.owner), includeAllNamespaces: true, userTextPrefix: 'Learned procedure', limit: 10, offset: 0 })
+    expect(listed.map(trace => trace.userText)).toEqual([text])
+    const plan = db.prepare("EXPLAIN QUERY PLAN SELECT id FROM traces WHERE owner_agent_kind = 'x' AND owner_profile_id = 'y' AND user_text >= 'a' AND user_text < 'b' ORDER BY ts DESC").all() as { detail: string }[]
+    expect(plan.map(step => step.detail).join('\n')).toContain('idx_traces_owner_user_text')
+  })
+
+  it('names the replacement of an archived revision', async () => {
+    const { memory, scope } = await fixture()
+    const signal = new AbortController().signal
+    const old = await memory.rememberProcedure({ scope, text, summary, domain: 'world', status: 'active', signal })
+    const replacement = await memory.rememberProcedure({ scope, text: `${text} Updated.`, summary, domain: 'world', status: 'active', signal })
+    expect(await memory.setProcedureStatus({ owner: scope.owner, id: old, status: 'archived', replacedBy: replacement, signal })).toBe(true)
+    const records = (await memory.list({ owner: scope.owner, limit: 10, offset: 0, signal })).records
+    expect(records.find(record => record.id === old)).toMatchObject({ procedureStatus: 'archived', replacedBy: replacement })
+    expect(records.find(record => record.id === replacement)?.replacedBy).toBeUndefined()
+  })
+})
+
+describe('editing a memory\'s summary', () => {
+  it('embeds the new summary, so retrieval matches what recall shows', async () => {
+    const { db, memory, scope, write } = await fixture()
+    const [id] = await write(['Mira prefers jasmine tea.'])
+    const vector = () => db.prepare('SELECT vec_summary, vec_action FROM traces WHERE id = ?').get(id) as { vec_summary: Buffer; vec_action: Buffer }
+    const before = vector()
+    await memory.edit({ owner: scope.owner, id: id!, summary: 'Revised: Mira now prefers green tea.', signal: new AbortController().signal })
+    const after = vector()
+    expect(after.vec_summary.equals(before.vec_summary)).toBe(false)
+    // A remembered fact's action vector is its summary vector.
+    expect(after.vec_action.equals(after.vec_summary)).toBe(true)
   })
 })

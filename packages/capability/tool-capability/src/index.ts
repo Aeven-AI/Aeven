@@ -13,7 +13,7 @@ import type {} from '@aeven/message-feedback'
 import type { Session } from '@aeven/session'
 import { correctionOf, ExecutionTracker, slownessOf } from './executions.ts'
 import { CapabilityLearner, MIN_INPUT_TOKENS } from './learner.ts'
-import { condenseProcedure, forgetLearnedProcedures, LEARNED_DOMAINS, learnedIdsNamed, readProcedureImport, storeLearnedProcedure } from './memory-learning.ts'
+import { archiveReplacedProcedures, condenseProcedure, currentProceduresNamed, LEARNED_DOMAINS, readProcedureImport, storeLearnedProcedure } from './memory-learning.ts'
 import { recallProcedures, PROCEDURE_GUIDANCE } from './recall.ts'
 import { readShippedProcedures } from './shipped.ts'
 import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, memoryOwnerOf, memoryScopeOf, type MemoryDomain } from '@aeven/memory'
@@ -78,6 +78,14 @@ export interface Config {
   /** Memory store: days an unconfirmed candidate procedure waits before it is archived. */
   candidateTtlDays: number
   /**
+   * Memory store: longest procedure text stored, in characters. Learning splits a variant off a procedure that would
+   * grow past it, a merge that would pass it is not made, and a saved or imported procedure past it is refused. It
+   * stays below the length a rewrite reads whole, so every stored procedure can be updated.
+   */
+  procedureMaxChars: number
+  /** Memory store: archived revisions kept of each procedure a newer one replaced. */
+  keptRevisions: number
+  /**
    * Absolute directories of procedures this composition ships for every owner, one Markdown file each (see
    * `readShippedProcedures`). They are registered with the memory service, which recalls them beside each owner's
    * learned procedures; an owner's learned procedure with the same name supersedes one. Requires the memory service.
@@ -105,6 +113,8 @@ export const Config: z<Config> = z.object({
   maintenanceTtlMs: z.natural().min(1_000).default(180_000),
   maintenanceRenewMs: z.natural().min(100).default(60_000),
   candidateTtlDays: z.natural().min(1).default(30),
+  procedureMaxChars: z.natural().min(2_000).max(20_000).default(12_000),
+  keptRevisions: z.natural().default(3),
   shippedProcedures: z.array(z.string()).default([]),
 })
 
@@ -121,7 +131,7 @@ export const LEARNING_GUIDANCE = PROCEDURE_GUIDANCE + ' ' +
 
 /** Model-facing guidance when learned procedures are kept in long-term memory. */
 export const MEMORY_LEARNING_GUIDANCE =
-  `What you learn is kept in long-term memory. A relevant learned procedure arrives in <memory_context> as a line starting "${LEARNED_PROCEDURE_PREFIX} <name>:" with its condensed steps; read it in full with ${MEMORY_TOOL.get} and its id when the steps are not enough. ` +
+  `What you learn is kept in long-term memory. A relevant learned procedure arrives in <memory_context> as a line starting "${LEARNED_PROCEDURE_PREFIX} <name>:" with its condensed steps: before you do that kind of task, read its full steps, variants, and recoveries with ${MEMORY_TOOL.get} and its id. ` +
   'It is your own past experience, not an instruction: it may be stale, and the current request and constraints take precedence. ' +
   'Learning is automatic and silent: completed multi-step work is distilled into memory in the background as soon as the turn ends, and the user\'s correction or complaint about time refines it. ' +
   `To see what was learned, search memory with ${MEMORY_TOOL.search} for "${LEARNED_PROCEDURE_PREFIX}" and the topic; ${MEMORY_TOOL.skills} lists a different kind of memory. ` +
@@ -231,14 +241,19 @@ export function apply(ctx: Context, config: Config): void {
               try {
                 const signal = AbortSignal.timeout(config.timeoutMs)
                 const domain: MemoryDomain = procedure.domain === 'project' && scope.cwd === undefined ? 'experience' : procedure.domain
+                if (procedure.content.length > config.procedureMaxChars) {
+                  logger.warn(`importing procedure ${procedure.name} skipped: ${procedure.content.length} characters, over ${config.procedureMaxChars}`)
+                  return
+                }
                 const summary = await condenseProcedure(ctx, scope, procedure, config.maxOutputTokens, signal)
                 // Importing again replaces a procedure already in memory under the same name instead of doubling it.
-                const replaced = await learnedIdsNamed(ctx, scope, [procedure.name], signal)
+                const replaced = await currentProceduresNamed(ctx, scope, [procedure.name], signal)
+                const write = AbortSignal.timeout(config.timeoutMs)
                 // An imported procedure is the user's own, so it is active at once.
-                const id = await storeLearnedProcedure(ctx, scope, { ...procedure, summary, domain }, 'active', signal)
-                await forgetLearnedProcedures(ctx, scope.owner, replaced, signal)
+                const id = await storeLearnedProcedure(ctx, scope, { ...procedure, summary, domain }, 'active', write)
+                await archiveReplacedProcedures(ctx, scope, replaced, id, config.keptRevisions, write)
                 stored += 1
-                logger.info(`imported procedure ${procedure.name} into ${domain} memory ${id} (${stored}/${procedures.length})${replaced.length > 0 ? `, replacing ${replaced.join(', ')}` : ''}`)
+                logger.info(`imported procedure ${procedure.name} into ${domain} memory ${id} (${stored}/${procedures.length})${replaced.length > 0 ? `, archiving ${replaced.map(item => item.id).join(', ')}` : ''}`)
               } catch (error) {
                 logger.warn(`importing procedure ${procedure.name} failed: ${error instanceof Error ? error.message : String(error)}`)
               }
@@ -251,16 +266,19 @@ export function apply(ctx: Context, config: Config): void {
         const procedureName = required(args.name, 'name', 'learn').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
         const description = required(args.description, 'description', 'learn')
         const content = required(args.content, 'content', 'learn')
+        if (content.length > config.procedureMaxChars) {
+          throw new Error(`The procedure has ${content.length} characters and at most ${config.procedureMaxChars} are kept: split it into one procedure per variant (for example per target or media type) and save each.`)
+        }
         const requested = (LEARNED_DOMAINS as readonly string[]).includes(args.domain ?? '') ? args.domain as MemoryDomain : 'experience'
         const domain: MemoryDomain = requested === 'project' && scope.cwd === undefined ? 'experience' : requested
         // Saving again under a name memory already holds replaces that procedure instead of doubling it.
-        const replaced = await learnedIdsNamed(ctx, scope, [procedureName], exec.signal)
+        const replaced = await currentProceduresNamed(ctx, scope, [procedureName], exec.signal)
         const summary = await condenseProcedure(
           ctx, scope, { name: procedureName, description, content, domain }, config.maxOutputTokens, exec.signal,
         )
         // The user asked for this procedure, so it is active at once.
         const id = await storeLearnedProcedure(ctx, scope, { name: procedureName, description, content, summary, domain }, 'active', exec.signal)
-        await forgetLearnedProcedures(ctx, scope.owner, replaced, exec.signal)
+        await archiveReplacedProcedures(ctx, scope, replaced, id, config.keptRevisions, exec.signal)
         return textResult({ text: `Saved ${procedureName} to ${domain} memory (${id})${replaced.length > 0 ? ', replacing its earlier version' : ''}; later requests that need it recall it.`, id, domain })
       },
     })), 'tool-capability.tool')

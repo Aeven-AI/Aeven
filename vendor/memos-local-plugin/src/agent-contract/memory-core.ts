@@ -239,16 +239,20 @@ export interface MemoryCore {
   // ── memory queries ──
   /**
    * Embed already-distilled facts as documents and persist them atomically, without capture or LLM calls. A fact
-   * whose text the owner's memory already holds, or that repeats an earlier fact of the batch, is skipped.
-   * @param input - owning namespace, source session, ordered facts with tags and an optional recorded time, and
-   * cancellation.
+   * whose text the owner's memory already holds, or that repeats an earlier fact of the batch, is skipped unless
+   * `dedupe` is false. The text is
+   * stored whole: no `capture.maxTextChars` clamp applies. A fact with a `summary` stores and embeds it in place of
+   * its text, which stays the trace's `userText`.
+   * @param input - owning namespace, source session, ordered facts with tags, an optional summary and recorded time,
+   * whether to skip facts already held (default true), and cancellation.
    * @returns ids of the written facts in input order and the number skipped, after commit; embedding or
    * cancellation failure writes nothing.
    */
   rememberFacts(input: {
     namespace: RuntimeNamespace;
     sessionId: string;
-    facts: readonly { text: string; tags: readonly string[]; ts?: number }[];
+    facts: readonly { text: string; tags: readonly string[]; summary?: string; ts?: number }[];
+    dedupe?: boolean;
     signal: AbortSignal;
   }): Promise<{ ids: string[]; skipped: number }>;
   /**
@@ -269,8 +273,11 @@ export interface MemoryCore {
   getTraces(ids: readonly string[], namespace?: RuntimeNamespace): Promise<Array<TraceDTO | null>>;
   /**
    * Mutate a single trace's user-facing fields (role / summary /
-   * body). Never touches algorithmic signals. Returns the updated
-   * DTO (or null if the id is unknown).
+   * body). Never touches algorithmic signals. A changed summary is
+   * embedded again, so `vec_summary` (and a remembered fact's
+   * `vec_action`) keeps matching the text retrieval shows; when that
+   * embedding fails the text is still written and the old vector stays.
+   * Returns the updated DTO (or null if the id is unknown).
    */
   updateTrace(
     id: string,

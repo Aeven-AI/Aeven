@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`avn-tool-memory` 在 `ctx.memory` 之上注册九个工具：`memory_search`（跨轨迹、策略、环境模型与 skill（技能）的有界搜索）、`memory_get`（一条轨迹、策略或世界模型）、`memory_timeline`（一个片段的按序轨迹）、`memory_list`（来自所有对话的此人早先消息，最新在前，每轮一条，按 `offset` 分页，可选字面文本过滤；除非设置 `includeSaved`，导入的事实和习得的流程不列出）、`memory_environments`、`memory_skills`、`memory_skill`（加载一个 skill 并记录它的使用），`memory_remember`（存储用户明确要求记住的事实，关于用户本人、当前项目或通用知识），以及 `memory_remember_bulk`。搜索结果携带每条记忆的领域。工具名来自 `@aeven/memory` 的 `MEMORY_TOOL`，与提供方召回上下文所指向的名称相同。
+`avn-tool-memory` 在 `ctx.memory` 之上注册九个工具：`memory_search`（跨轨迹、策略、环境模型与 skill（技能）的有界搜索）、`memory_get`（一条轨迹、策略或世界模型；已学流程完整返回，最多 `procedureMaxChars` 字符）、`memory_timeline`（一个片段的按序轨迹）、`memory_list`（来自所有对话的此人早先消息，最新在前，每轮一条，按 `offset` 分页，可选字面文本过滤；除非设置 `includeSaved`，导入的事实和习得的流程不列出）、`memory_environments`、`memory_skills`、`memory_skill`（加载一个 skill 并记录它的使用），`memory_remember`（存储用户明确要求记住的事实，关于用户本人、当前项目或通用知识），以及 `memory_remember_bulk`。搜索结果携带每条记忆的领域。工具名来自 `@aeven/memory` 的 `MEMORY_TOOL`，与提供方召回上下文所指向的名称相同。
 
 ## 目录
 
@@ -26,6 +26,7 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `resultMaxChars` | `1200` | 工具返回的每个正文或片段的最大字符数 |
+| `procedureMaxChars` | `24000` | `memory_get` 返回的已学流程的最大字符数；召回只送达精简后的流程，智能体在这里读取完整步骤，因此它要高于 `@aeven/tool-capability` 的 `procedureMaxChars` |
 | `searchTimeoutMs` | `3000` | 一次 `memory_search` 的硬预算；超时返回空结果并带 `timedOut: true` |
 | `listTextMaxChars` | `300` | `memory_list` 返回的每条消息的最大字符数 |
 | `listDefaultLimit` | `100` | 调用未指定 limit 时一页 `memory_list` 的消息数 |

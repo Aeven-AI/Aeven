@@ -2854,7 +2854,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'setProcedureStatus(request: Parameters<MemoryProvider[\'setProcedureStatus\']>[0]): Promise<boolean>',
         description: 'Set a learned procedure\'s maturity.',
-        parameters: [{ name: 'request', description: 'account id, the procedure\'s memory id, and the new status.' }],
+        parameters: [{ name: 'request', description: 'account id, the procedure\'s memory id, the new status, and for an archived revision its replacement.' }],
         returns: 'true when a procedure of the owner was updated.',
       },
       {
@@ -2901,8 +2901,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async procedures(request: LearnedProceduresRequest): Promise<LearnedProcedure[]>',
-        description: 'List every learned procedure of the owner, newest first. Copies stored under one name are all listed.',
-        parameters: [{ name: 'request', description: 'owner, the workspace whose sessions may see them, and cancellation.' }],
+        description: 'List every learned procedure of the owner, newest first. Copies and archived revisions stored under one name are all listed.',
+        parameters: [{ name: 'request', description: 'owner, the session whose workspace limits project procedures, and cancellation.' }],
         returns: 'the procedures.',
       },
       {
@@ -2910,6 +2910,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Store one fact the user explicitly asked to be remembered.',
         parameters: [{ name: 'request', description: 'scope and the fact in the user\'s words.' }],
         returns: 'the stored memory\'s id.',
+      },
+      {
+        signature: 'rememberProcedure(request: Parameters<MemoryProvider[\'rememberProcedure\']>[0]): Promise<MemoryItemId>',
+        description: 'Store one learned procedure whole, with its summary and status, in one write.',
+        parameters: [{ name: 'request', description: 'scope, the procedure text, its summary, domain, and status.' }],
+        returns: 'the stored procedure\'s id, after it is durable.',
       },
       {
         signature: 'rememberMany(request: Parameters<MemoryProvider[\'rememberMany\']>[0]): Promise<{ readonly ids: readonly MemoryItemId[]; readonly skipped: number }>',
@@ -9417,11 +9423,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LearnedProcedure',
-    declaration: 'export interface LearnedProcedure {\n    readonly id: MemoryItemId;\n    readonly name: string;\n    readonly description: string;\n    readonly summary: string;\n    readonly content: string;\n    readonly domain: MemoryDomain;\n    readonly time: number;\n    readonly sessionId: SessionId;\n    readonly status: ProcedureStatus;\n}',
+    declaration: 'export interface LearnedProcedure {\n    readonly id: MemoryItemId;\n    readonly name: string;\n    readonly description: string;\n    readonly summary: string;\n    readonly content: string;\n    readonly domain: MemoryDomain;\n    readonly time: number;\n    readonly sessionId: SessionId;\n    readonly status: ProcedureStatus;\n    readonly replacedBy?: MemoryItemId;\n}',
   },
   {
     name: 'LearnedProceduresRequest',
-    declaration: 'export interface LearnedProceduresRequest {\n    readonly owner: string;\n    readonly cwd?: string;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface LearnedProceduresRequest {\n    readonly owner: string;\n    readonly scope?: MemoryScope;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'LlmAdapter',
@@ -9809,7 +9815,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MemoryProvider',
-    declaration: 'export interface MemoryProvider {\n    readonly id: string;\n    recall(request: MemoryRecallRequest): Promise<MemoryRecall>;\n    profile(request: {\n        readonly scope: MemoryScope;\n        readonly signal: AbortSignal;\n    }): Promise<MemoryProfile>;\n    capture(turn: MemoryTurn): void;\n    setProcedureStatus(request: {\n        readonly owner: string;\n        readonly id: MemoryItemId;\n        readonly status: ProcedureStatus;\n        readonly signal: AbortSignal;\n    }): Promise<boolean>;\n    turnDomain(request: {\n        readonly sessionId: SessionId;\n        readonly turn: number;\n    }): Promise<MemoryDomain | undefined>;\n    closeSession(sessionId: SessionId): Promise<void>;\n    detail(request: {\n        readonly scope: MemoryScope;\n        readonly kind: MemoryDetailKind;\n        readonly id: MemoryItemId;\n        readonly signal: AbortSignal;\n    }): Promise<MemoryDetail | undefined>;\n    timeline(request: {\n        readonly scope: MemoryScope;\n        readonly episodeId: MemoryEpisodeId;\n        readonly limit: number;\n        readonly signal: AbortSignal;\n    }): Promise<readonly MemoryTimelineEntry[]>;\n    environments(request: {\n        readonly scope: MemoryScope;\n        readonly query?: string;\n        readonly limit: number;\n        readonly signal: AbortSignal;\n    }): Promise<readonly MemoryEnvironment[]>;\n    skills(request: {\n        readonly scope: MemoryScope;\n        readonly status?: MemorySkillStatus;\n        readonly limit: number;\n        readonly /* …truncated — full shape in source */',
+    declaration: 'export interface MemoryProvider {\n    readonly id: string;\n    recall(request: MemoryRecallRequest): Promise<MemoryRecall>;\n    profile(request: {\n        readonly scope: MemoryScope;\n        readonly signal: AbortSignal;\n    }): Promise<MemoryProfile>;\n    capture(turn: MemoryTurn): void;\n    setProcedureStatus(request: {\n        readonly owner: string;\n        readonly id: MemoryItemId;\n        readonly status: ProcedureStatus;\n        readonly replacedBy?: MemoryItemId;\n        readonly signal: AbortSignal;\n    }): Promise<boolean>;\n    turnDomain(request: {\n        readonly sessionId: SessionId;\n        readonly turn: number;\n    }): Promise<MemoryDomain | undefined>;\n    closeSession(sessionId: SessionId): Promise<void>;\n    detail(request: {\n        readonly scope: MemoryScope;\n        readonly kind: MemoryDetailKind;\n        readonly id: MemoryItemId;\n        readonly signal: AbortSignal;\n    }): Promise<MemoryDetail | undefined>;\n    timeline(request: {\n        readonly scope: MemoryScope;\n        readonly episodeId: MemoryEpisodeId;\n        readonly limit: number;\n        readonly signal: AbortSignal;\n    }): Promise<readonly MemoryTimelineEntry[]>;\n    environments(request: {\n        readonly scope: MemoryScope;\n        readonly query?: string;\n        readonly limit: number;\n        readonly signal: AbortSignal;\n    }): Promise<readonly MemoryEnvironment[]>;\n    skills(request: {\n        readonly scope: MemoryScope;\n        readonly status?: MemorySkillStatus;\n     /* …truncated — full shape in source */',
   },
   {
     name: 'MemoryRecall',
@@ -9825,7 +9831,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MemoryRecord',
-    declaration: 'export interface MemoryRecord {\n    readonly id: MemoryItemId;\n    readonly domain: MemoryDomain;\n    readonly time: number;\n    readonly summary: string;\n    readonly userText: string;\n    readonly agentText: string;\n    readonly sessionId: SessionId;\n    readonly episodeId: MemoryEpisodeId;\n    readonly origin: MemoryOrigin;\n    readonly procedureStatus?: ProcedureStatus;\n}',
+    declaration: 'export interface MemoryRecord {\n    readonly id: MemoryItemId;\n    readonly domain: MemoryDomain;\n    readonly time: number;\n    readonly summary: string;\n    readonly userText: string;\n    readonly agentText: string;\n    readonly sessionId: SessionId;\n    readonly episodeId: MemoryEpisodeId;\n    readonly origin: MemoryOrigin;\n    readonly procedureStatus?: ProcedureStatus;\n    readonly replacedBy?: MemoryItemId;\n}',
   },
   {
     name: 'MemoryScope',

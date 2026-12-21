@@ -20,6 +20,12 @@ export const inject = ['memory', 'tools']
 export interface Config {
   /** Maximum characters of each body or snippet a tool returns. */
   resultMaxChars: number
+  /**
+   * Maximum characters of a learned procedure `memory_get` returns. Recall delivers a procedure condensed, and the
+   * agent reads its full steps here before it does that kind of task, so this bound sits above the longest procedure
+   * the learner stores.
+   */
+  procedureMaxChars: number
   /** Hard budget for one `memory_search`, in milliseconds. */
   searchTimeoutMs: number
   /** Maximum already-distilled facts accepted by one bulk write. */
@@ -34,6 +40,7 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   resultMaxChars: z.natural().min(128).default(1200),
+  procedureMaxChars: z.natural().min(128).default(24_000),
   searchTimeoutMs: z.natural().min(100).default(3000),
   bulkMaxFacts: z.natural().min(1).default(500),
   listTextMaxChars: z.natural().min(40).default(300),
@@ -194,7 +201,7 @@ export function apply(ctx: Context, config: Config): void {
 
   tools.push(defineTool({
     name: MEMORY_TOOL.get,
-    description: 'Read one memory item found by a memory search: a past task trace, a learned policy, or an environment model.',
+    description: 'Read one memory item found by a memory search or recalled: a past task trace, the full steps of a learned procedure, a learned policy, or an environment model.',
     parameters: {
       id: { type: 'string', required: true, description: 'Memory item id.' },
       kind: { type: 'string', enum: ['trace', 'policy', 'world-model'], description: 'Item kind; defaults to trace.' },
@@ -206,7 +213,7 @@ export function apply(ctx: Context, config: Config): void {
       const id = brandString<MemoryItemId>(args.id.trim())
       const item = await ctx.memory.detail({ scope: scopeOf(exec.agent), kind, id, signal: exec.signal })
       if (!item) return textResult({ text: `No ${kind} memory found for id "${id}".`, found: false, kind, id })
-      const body = clip(item.body, cap)
+      const body = clip(item.body, item.title.startsWith(LEARNED_PROCEDURE_PREFIX) ? config.procedureMaxChars : cap)
       const facts = Object.fromEntries(Object.entries(item.facts).map(([key, value]) => [key, typeof value === 'string' ? clip(value, cap) : value]))
       return textResult({ text: `${item.title}\n\n${body}`.trim(), found: true, kind, id, body, facts })
     },
@@ -258,7 +265,7 @@ export function apply(ctx: Context, config: Config): void {
       const page = await ctx.memory.list({
         owner: scope.owner,
         ...query ? { query } : {},
-        ...scope.cwd === undefined ? {} : { cwd: scope.cwd },
+        scope,
         turns: true,
         limit,
         offset,
