@@ -22,7 +22,7 @@ function procedure(id: string, ts: number, workspace?: string): FakeTrace {
     summary: `Learned procedure deploy-site: steps for ${id}`,
     tags: ['domain:project', 'procedure:active'],
     ...{ ownerProfileId: ownerProfile(OWNER), ...workspace === undefined ? {} : { ownerWorkspaceId: workspace } },
-  } as FakeTrace
+  }
 }
 
 async function scan(cwd: string | undefined, traces: (workspaceOf: (cwd: string) => string) => readonly FakeTrace[]): Promise<string[]> {

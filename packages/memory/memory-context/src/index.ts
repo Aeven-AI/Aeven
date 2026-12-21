@@ -443,7 +443,7 @@ export function apply(ctx: Context, config: Config): void {
       } else if (event.type === 'tool/result' && event.data.turn === turn) {
         // A surface replacement rewrites presentation of an existing result; it is not a second execution.
         if (typeof event.surfaceOp === 'object' || memoryCalls.has(event.data.message.source.callId)) continue
-        lastFailed = event.data.error !== undefined || event.data.message.content[0]?.isError === true
+        lastFailed = event.data.error !== undefined || event.data.message.content[0].isError === true
       } else if (event.type === 'turn/end' && event.data.turn === turn) {
         completed = event.data.reason.kind === 'completed'
       }
