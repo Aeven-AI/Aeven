@@ -6718,6 +6718,14 @@ export interface Config {
   /** Memory store: days an unconfirmed candidate procedure waits before it is archived. */
   candidateTtlDays: number
   /**
+   * Memory store: longest procedure text stored, in characters. Learning splits a variant off a procedure that would
+   * grow past it, a merge that would pass it is not made, and a saved or imported procedure past it is refused. It
+   * stays below the length a rewrite reads whole, so every stored procedure can be updated.
+   */
+  procedureMaxChars: number
+  /** Memory store: archived revisions kept of each procedure a newer one replaced. */
+  keptRevisions: number
+  /**
    * Absolute directories of procedures this composition ships for every owner, one Markdown file each (see
    * `readShippedProcedures`). They are registered with the memory service, which recalls them beside each owner's
    * learned procedures; an owner's learned procedure with the same name supersedes one. Requires the memory service.
@@ -7060,6 +7068,12 @@ Requires: `memory` · `tools`
 export interface Config {
   /** Maximum characters of each body or snippet a tool returns. */
   resultMaxChars: number
+  /**
+   * Maximum characters of a learned procedure `memory_get` returns. Recall delivers a procedure condensed, and the
+   * agent reads its full steps here before it does that kind of task, so this bound sits above the longest procedure
+   * the learner stores.
+   */
+  procedureMaxChars: number
   /** Hard budget for one `memory_search`, in milliseconds. */
   searchTimeoutMs: number
   /** Maximum already-distilled facts accepted by one bulk write. */

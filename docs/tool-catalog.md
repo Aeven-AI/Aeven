@@ -4752,7 +4752,7 @@ Source: [`packages/memory/tool-memory/src/index.ts`](../packages/memory/tool-mem
 
 ### `memory_get`
 
-Read one memory item found by a memory search: a past task trace, a learned policy, or an environment model.
+Read one memory item found by a memory search or recalled: a past task trace, the full steps of a learned procedure, a learned policy, or an environment model.
 
 ```json
 {

@@ -63,6 +63,7 @@ import type {
 } from "../session/types.js";
 
 import type {
+  EmbeddingVector,
   EpisodeRow,
   FeedbackRow,
   PolicyId,
@@ -3185,7 +3186,24 @@ export function createMemoryCore(
     ensureLive();
     const existing = handle.repos.traces.getById(id);
     if (!existing || !ownedByCurrent(existing)) return null;
-    handle.repos.traces.updateBody(id, patch);
+    const summary = patch.summary?.trim();
+    let vector: EmbeddingVector | null = null;
+    if (summary && summary !== existing.summary && handle.embedder) {
+      try {
+        [vector = null] = await handle.embedder.embedMany([{ text: summary, role: "document" }]);
+      } catch (err) {
+        log.warn("trace.update.embed_failed", { traceId: id, err: err instanceof Error ? err.message : String(err) });
+      }
+    }
+    ensureLive();
+    const lightweight = (patch.tags ?? existing.tags).includes("lightweight_memory");
+    handle.db.tx(() => {
+      handle.repos.traces.updateBody(id, patch);
+      if (vector === null) return;
+      handle.repos.traces.updateVector(id, "vecSummary", vector);
+      // A remembered fact's action vector is its summary vector, as `rememberFacts` writes it.
+      if (lightweight) handle.repos.traces.updateVector(id, "vecAction", vector);
+    });
     const updated = handle.repos.traces.getById(id);
     return updated
       ? traceRowToDTO(updated, handle.repos.episodes.getById(updated.episodeId))
@@ -4467,7 +4485,7 @@ export function createMemoryCore(
       "SELECT id FROM traces WHERE owner_profile_id = @profile AND lower(trim(user_text)) = @text LIMIT 1",
     );
     const seen = new Set<string>();
-    const facts = input.facts.filter((fact) => {
+    const facts = input.dedupe === false ? input.facts : input.facts.filter((fact) => {
       const text = key(fact.text);
       if (seen.has(text)) return false;
       seen.add(text);
@@ -4476,7 +4494,7 @@ export function createMemoryCore(
     const skipped = input.facts.length - facts.length;
     if (facts.length === 0) return { ids: [], skipped };
     const vectors = await handle.embedder.embedMany(
-      facts.map((fact) => ({ text: fact.text, role: "document" as const })),
+      facts.map((fact) => ({ text: fact.summary ?? fact.text, role: "document" as const })),
       { signal: input.signal },
     );
     input.signal.throwIfAborted();
@@ -4499,7 +4517,7 @@ export function createMemoryCore(
       for (const [index, fact] of facts.entries()) {
         handle.repos.traces.insert({
           ...owner, id: ids[index]!, episodeId, sessionId: input.sessionId, ts: fact.ts ?? ts,
-          userText: fact.text, agentText: "", summary: fact.text, toolCalls: [],
+          userText: fact.text, agentText: "", summary: fact.summary ?? fact.text, toolCalls: [],
           reflection: null, value: 0, alpha: 0, rHuman: null, priority: 0.5,
           tags: [...new Set([...fact.tags, "lightweight_memory"])],
           // The fact is its own action, so it matches in both vector channels like a conversation trace does.

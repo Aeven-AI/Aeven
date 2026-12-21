@@ -107,6 +107,14 @@ function userTextPrefixWhere(
   if (!filter.userTextPrefix) return;
   fragments.push(`substr(user_text, 1, length(@user_text_prefix)) = @user_text_prefix`);
   params.user_text_prefix = filter.userTextPrefix;
+  // The same rows as a `user_text` range, which `idx_traces_owner_user_text` serves: BINARY text compares as UTF-8
+  // bytes, whose order is code point order, so every text with the prefix sorts below the prefix with its last code
+  // point raised by one. A prefix ending in the highest code point, or below a surrogate, keeps the scan.
+  const points = Array.from(filter.userTextPrefix);
+  const last = points.pop()?.codePointAt(0);
+  if (last === undefined || last === 0x10ffff || last === 0xd7ff) return;
+  fragments.push(`user_text >= @user_text_prefix AND user_text < @user_text_prefix_end`);
+  params.user_text_prefix_end = `${points.join("")}${String.fromCodePoint(last + 1)}`;
 }
 
 function domainWhere(filter: TraceListFilter, fragments: string[], params: Record<string, unknown>): void {

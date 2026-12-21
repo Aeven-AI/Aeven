@@ -10,9 +10,9 @@ Status: implemented
 
 ## 决定
 
-`ctx.memory.procedures({ owner, cwd? })` 从记忆文本形式 `Learned procedure <name>: <description>` 加 Markdown 流程中列出所有者的每套已学流程，这种形式现在由 `@aeven/memory` 通过 `LEARNED_PROCEDURE_PREFIX` 与 `learnedProcedureOf` 拥有。`list` 接受 `cwd`，它像召回一样略去其他工作区的项目记忆，因此学习器只看到它的会话能召回的流程。
+`ctx.memory.procedures({ owner, scope? })` 从记忆文本形式 `Learned procedure <name>: <description>` 加 Markdown 流程中列出所有者的每套已学流程，这种形式现在由 `@aeven/memory` 通过 `LEARNED_PROCEDURE_PREFIX` 与 `learnedProcedureOf` 拥有。`list` 接受会话 `scope`，它像召回一样略去其他工作区的项目记忆，因此学习器只看到它的会话能召回的流程。
 
-每次提炼之前，学习器列出该会话的流程，按一次请求 30 条轨迹的召回与共有词为它们排序，并发送最多 120 个名称及描述，以及其中三套的全文。回复可以在 `replaces` 中点名它现在涵盖的其他流程；存储的流程会替换其名称下的每条记忆以及每套被涵盖的流程。当被学习轮次的会话看到的不同流程超过 `consolidateAbove`（40）时，无论该轮次教出什么，学习器都会遗忘每个名称的较早副本，以每批最多 150 个名称把同一类任务的流程分组，并以一次模型调用合并每一组，每个进程中每个所有者与工作区只做一次。合并在它们自己的队列中运行，因此会话的学习与它的 `session/settle` 都不会等待它们。
+每次提炼之前，学习器列出该会话的流程，按一次请求 30 条轨迹的召回与共有词为它们排序，并发送最多 120 个名称及描述，以及其中三套的全文。回复可以在 `replaces` 中点名它现在涵盖的其他流程；存储的流程会把其名称下的每条当前流程以及每套被涵盖的流程归档为被它取代的修订版本（[流程完整性](../bug-fix/2026-12-21-learned-procedure-integrity.zh.md)）。当被学习轮次的会话看到的不同流程超过 `consolidateAbove`（40）时，无论该轮次教出什么，学习器都会归档每个名称的较早副本，以每批最多 150 个名称把同一类任务的流程分组，并以一次模型调用合并每一组，每个进程中每个所有者与工作区只做一次。合并在它们自己的队列中运行，因此会话的学习与它的 `session/settle` 都不会等待它们。
 
 `memoryManager` 去掉了能力注册表的各个端点，改为提供 `procedures()`、`procedure(id)` 与 `editProcedure(id, summary)`；遗忘使用 `forgetMemory`。Capabilities 标签页带搜索框列出这些流程，并位于 Standing facts 之前。收录的 MemOS `listTraces` 与 `countTraces` 按页遍历仓库（vendor 修改 26）。
 

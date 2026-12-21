@@ -189,6 +189,23 @@ export const MEMORY_GUIDANCE = 'The first turn of a conversation, and the first 
   'It may be stale; verify recalled facts when correctness matters. ' +
   'In conversation, use what you recall naturally: never quote the bracketed ids or say where a memory is stored unless the user asks how you know; when they ask which record supports a claim, name its id.'
 
+/**
+ * The memory id a `memory_get` call names.
+ * @param raw - the call's JSON arguments.
+ * @returns the trimmed `id`, or undefined when the arguments name none.
+ */
+function memoryIdArgument(raw: string): string | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    // Arguments that are not JSON name no memory; the call itself failed on them.
+    return undefined
+  }
+  const id = parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>)['id'] : undefined
+  return typeof id === 'string' && id.trim() ? id.trim() : undefined
+}
+
 /** One recalled memory as a single line: follow-up hints dropped, whitespace collapsed, length bounded at a word break. */
 function memoryLine(hit: MemoryHit, itemMaxChars: number, now: number): string {
   const text = hit.snippet.split('\n').filter(line => !line.trim().startsWith('→')).join(' ').replace(/\s+/g, ' ').trim()
@@ -371,24 +388,32 @@ export function apply(ctx: Context, config: Config): void {
   // Sessions this instance has run turns for. Per-agent instances each see every feedback event, so
   // each handles only its own sessions and a rating is recorded once.
   const ownSessions = new Map<Session['id'], Session>()
-  // Learned procedures each recalled turn delivered, with their status then. A procedure proves itself when a turn it
-  // informed did work and the person's next message did not correct it: a candidate becomes active. A correction of
-  // that turn or a negative rating of its reply returns it to candidate.
+  // Learned procedures each recalled turn delivered, with their status then. A procedure proves itself when a turn
+  // that read its full steps completed its work, its last call succeeded, and the person's next message did not
+  // correct it: a candidate becomes active. A correction of that turn or a negative rating of its reply returns a
+  // procedure the turn read to candidate; a procedure the turn never read is judged by neither.
   const recalledProcedures = new Map<Session['id'], Map<number, readonly RecalledProcedure[]>>()
   /**
    * Set the status of the procedures a turn was given. Learning from that turn's work may have rewritten a procedure
-   * since, which stores it under a new id and forgets the old one; the status then goes to the procedure now stored
-   * under the same name, because the judgment is about the kind of task, not one stored text.
+   * since, which archives the old revision and names its replacement; the status then goes to the procedure now
+   * current for it, because the judgment is about the kind of task, not one stored text. An archived revision is
+   * never given a status back.
    */
   const setStatus = (owner: string | undefined, items: readonly RecalledProcedure[], status: ProcedureStatus, reason: string): void => {
     if (owner === undefined || !ctx.memory.active) return
     for (const { id, name } of items) {
       void (async () => {
         const signal = AbortSignal.timeout(config.recallTimeoutMs)
-        if (await ctx.memory.setProcedureStatus({ owner, id, status, signal })) return id
-        if (name === undefined) return undefined
-        const current = (await ctx.memory.procedures({ owner, signal })).find(procedure => procedure.name === name && procedure.status !== 'archived')
-        if (current === undefined || current.status === status) return undefined
+        const procedures = await ctx.memory.procedures({ owner, signal })
+        let current = procedures.find(procedure => procedure.id === id)
+        for (let hops = 0; current?.status === 'archived' && current.replacedBy !== undefined && hops < procedures.length; hops++) {
+          const next = current.replacedBy
+          current = procedures.find(procedure => procedure.id === next)
+        }
+        if ((current === undefined || current.status === 'archived') && name !== undefined) {
+          current = procedures.find(procedure => procedure.name === name && procedure.status !== 'archived')
+        }
+        if (current === undefined || current.status === 'archived' || current.status === status) return undefined
         return await ctx.memory.setProcedureStatus({ owner, id: current.id, status, signal }) ? current.id : undefined
       })()
         .then((updated) => {
@@ -399,9 +424,32 @@ export function apply(ctx: Context, config: Config): void {
         })
     }
   }
-  /** Whether the session's turn called a tool, which is when a procedure it was given could have been followed. */
-  const turnDidWork = (session: Session, turn: number): boolean =>
-    session.snapshotEvents().some(event => event.type === 'tool/call' && event.data.turn === turn)
+  /**
+   * What one of the session's turns did with the procedures recall gave it: the memories it read in full through
+   * `memory_get`, and whether its work succeeded: the turn completed and the last call of its work, other memory
+   * tools left out, returned without an error.
+   */
+  const turnEvidence = (session: Session, turn: number): { readonly read: ReadonlySet<string>; readonly succeeded: boolean } => {
+    const read = new Set<string>()
+    const memoryCalls = new Set<string>()
+    let lastFailed: boolean | undefined
+    let completed = false
+    for (const event of session.snapshotEvents()) {
+      if (event.type === 'tool/call' && event.data.turn === turn) {
+        if (!event.data.name.startsWith('memory_')) continue
+        memoryCalls.add(event.data.callId)
+        const id = event.data.name === MEMORY_TOOL.get ? memoryIdArgument(event.data.arguments) : undefined
+        if (id !== undefined) read.add(id)
+      } else if (event.type === 'tool/result' && event.data.turn === turn) {
+        // A surface replacement rewrites presentation of an existing result; it is not a second execution.
+        if (typeof event.surfaceOp === 'object' || memoryCalls.has(event.data.message.source.callId)) continue
+        lastFailed = event.data.error !== undefined || event.data.message.content[0].isError === true
+      } else if (event.type === 'turn/end' && event.data.turn === turn) {
+        completed = event.data.reason.kind === 'completed'
+      }
+    }
+    return { read, succeeded: completed && lastFailed === false }
+  }
 
   ctx.effect(() => ctx.memory.whileActive(() => ctx.systemPrompt.section({ name, order: config.promptOrder, text: MEMORY_GUIDANCE })), 'memory-context.guidance')
 
@@ -628,11 +676,13 @@ export function apply(ctx: Context, config: Config): void {
     const previous = recalledBefore === undefined ? undefined : Math.max(...[...recalledBefore.keys()].filter(turn => turn < payload.turn))
     const informed = previous === undefined || !Number.isFinite(previous) ? undefined : recalledBefore?.get(previous)
     if (informed !== undefined && previous !== undefined) {
+      const evidence = turnEvidence(payload.agent.session, previous)
+      const used = informed.filter(item => evidence.read.has(item.id))
       if (correctionOf(state.userText) !== undefined) {
-        setStatus(scope.owner, informed, 'candidate', 'the user corrected the turn it informed')
-      } else if (turnDidWork(payload.agent.session, previous)) {
-        const proven = informed.filter(item => item.status === 'candidate')
-        setStatus(scope.owner, proven, 'active', 'the turn it informed did its work and the user did not correct it')
+        setStatus(scope.owner, used, 'candidate', 'the user corrected the turn that followed it')
+      } else if (evidence.succeeded) {
+        const proven = used.filter(item => item.status === 'candidate')
+        setStatus(scope.owner, proven, 'active', 'the turn that followed it completed its work and the user did not correct it')
       }
       recalledBefore?.delete(previous)
     }
@@ -720,8 +770,9 @@ export function apply(ctx: Context, config: Config): void {
     const turn = turnOfMessage(session, change.messageId)
     if (scope === undefined || turn === undefined) return
     if (change.item.rating === 'negative') {
-      const informed = recalledProcedures.get(session.id)?.get(turn) ?? []
-      setStatus(scope.owner, informed, 'candidate', 'the user rated the reply it informed negatively')
+      const { read } = turnEvidence(session, turn)
+      const used = (recalledProcedures.get(session.id)?.get(turn) ?? []).filter(item => read.has(item.id))
+      setStatus(scope.owner, used, 'candidate', 'the user rated the reply that followed it negatively')
     }
     void ctx.memory.feedback({
       scope,

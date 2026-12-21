@@ -15,6 +15,8 @@ const CONFIG: LearnerConfig = {
   maxOutputTokens: 4_000,
   maxInputTokens: UNBOUNDED,
   candidateTtlDays: 30,
+  procedureMaxChars: 12_000,
+  keptRevisions: 3,
   store: 'capabilities',
   consolidateAbove: 0,
   maintenanceTtlMs: 180_000,

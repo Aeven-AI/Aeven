@@ -4756,7 +4756,7 @@ Send a plain-text email from a connected account, or save it as a draft with dra
 
 ### `memory_get`
 
-读取一条由记忆搜索找到的记忆项：一次过去的任务轨迹、一条学到的策略，或一个环境模型。
+Read one memory item found by a memory search or recalled: a past task trace, the full steps of a learned procedure, a learned policy, or an environment model.
 
 ```json
 {

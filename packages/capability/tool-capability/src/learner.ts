@@ -15,7 +15,7 @@ import { LeaseHolder } from '@aeven/sync'
 import type { SessionId } from '@aeven/session/types'
 import { embeddedJsonObject } from '@aeven/util-values'
 import type { CompletedWork, WorkInstruction, WorkStep } from './executions.ts'
-import { forgetLearnedProcedures, LEARNED_DOMAINS, recallLearnedNames, storeLearnedProcedure } from './memory-learning.ts'
+import { archiveReplacedProcedures, isClipped, LEARNED_DOMAINS, recallLearnedNames, storeLearnedProcedure } from './memory-learning.ts'
 
 /** Learner configuration. */
 export interface LearnerConfig {
@@ -50,6 +50,13 @@ export interface LearnerConfig {
    * procedures are kept for restoring and are neither recalled nor merged into.
    */
   readonly candidateTtlDays: number
+  /**
+   * Memory store only: longest procedure text stored, in characters. Work that would grow a procedure past it is
+   * learned as a procedure of its own variant instead, and a merge that would pass it is not made.
+   */
+  readonly procedureMaxChars: number
+  /** Memory store only: archived revisions kept of each procedure a newer one replaced. */
+  readonly keptRevisions: number
 }
 
 /** Model route of one session's requests. */
@@ -93,7 +100,7 @@ type Decision =
     readonly domain?: MemoryDomain
     /** Memory store only: the procedure condensed for recall. */
     readonly summary?: string
-    /** Memory store only: other listed procedures this one now covers, which are forgotten. */
+    /** Memory store only: other listed procedures this one now covers, which are archived as its revisions. */
     readonly replaces?: readonly string[]
   }
 
@@ -156,6 +163,8 @@ Never learn from a conversation about the user's own life: relationships, family
 
 Lines in <tool_calls> starting "USER (during the work):" are what the user said while the work ran, placed after the calls that preceded them. Each is a requirement of the procedure from its first step: a call that went against one, such as a test run after "no tests", or browser measuring and screenshots after "just make the change", goes under "Avoid", never in the fast path. Repeated complaints or impatience mean the fast path must be far shorter. Tests, browser inspection, screenshots, and measurements belong in the fast path only when the user asked for them.
 
+A choice the user made for this one request (which file, video, image, recipient, account, or wording to use this time) is a value of this instance: write it as a placeholder, never as a requirement, unless the user said it applies every time.
+
 Name a procedure after the kind of task, not this instance (for example "aeven-client-ui-change", not "rename-clear-history-button"). When an existing procedure covers the same kind of task, even with a different instance, update it: return its exact name and the complete merged procedure, keeping what still holds, fixing what the work showed to be wrong, and adding only what this work taught about the kind of task: facts it verified stay literal, values only this request used become placeholders, and this instance is not added as an example. An update extends the procedure: every step, variant, fact, preference, and recovery already in it stays unless this work showed it to be wrong, including the parts this work never reached. Work that did one part of the task (for example drafting a post without publishing it) adds to that part and leaves the others as they are. When the kind of task has variants (a different target, surface, or tool, such as a personal page and a company page, or with and without an image), give each variant its own steps under "Steps" and say in "Fast path" which to take. Create a new one only for a different kind of task.`
 
 /** How a memory-store procedure chooses its domain. */
@@ -175,14 +184,32 @@ Reply with one JSON object and nothing else:
 or
 {"decision":"create" or "update","name":"kebab-case-name","description":"One line: what it does and when to use it.","content":"The Markdown procedure."}`
 
-/** Distillation prompt when learned procedures are kept in long-term memory. */
-const MEMORY_SYSTEM = `You maintain the know-how an assistant learned for one user, kept in its long-term memory and recalled when a later request needs it. You receive one completed piece of work: the user's request, the tool calls that did it with their results and timing, and the final answer. Decide whether it taught a procedure worth remembering, and write it.
+/**
+ * How long a stored procedure may grow, and what is written instead when it would grow past that.
+ * @param maxChars - longest procedure text stored.
+ * @returns the rule, one paragraph.
+ */
+function sizeRule(maxChars: number): string {
+  return `"content" is at most ${maxChars} characters. When updating a procedure would take it past that, do not grow it: create a separate procedure for the variant this work did (for example "linkedin-post-video" beside "linkedin-post"), with that variant's own complete steps, and leave the existing procedure as it is.`
+}
+
+/** What a summary says about variants, so a reader knows when the full procedure holds more. */
+const SUMMARY_VARIANTS = 'When the procedure has variants, end the summary with "Variants:" and their names, so the reader knows the full procedure holds each one\'s steps.'
+
+/**
+ * Distillation prompt when learned procedures are kept in long-term memory.
+ * @param maxChars - longest procedure text stored.
+ * @returns the system prompt.
+ */
+const memorySystem = (maxChars: number): string => `You maintain the know-how an assistant learned for one user, kept in its long-term memory and recalled when a later request needs it. You receive one completed piece of work: the user's request, the tool calls that did it with their results and timing, and the final answer. Decide whether it taught a procedure worth remembering, and write it.
 
 ${LEARNING_RULES}
 
 Write "content" so another session can follow it without this conversation, ${PROCEDURE_SECTIONS}
 
-Write "summary" as the procedure condensed to at most 800 characters that can be followed on its own, because recall shows only the summary: start with the fast path (the minimal steps with their exact commands, files, or settings), then the time sinks to avoid and the user's preferences, then the check.
+Write "summary" as the procedure condensed to at most 800 characters that can be followed on its own, because recall shows only the summary: start with the fast path (the minimal steps with their exact commands, files, or settings), then the time sinks to avoid and the user's preferences, then the check. ${SUMMARY_VARIANTS}
+
+${sizeRule(maxChars)}
 
 ${DOMAIN_RULE}
 
@@ -199,20 +226,55 @@ const GROUP_SYSTEM = `You maintain the procedures an assistant learned for one u
 Reply with one JSON object and nothing else, listing only groups of two or more procedures, each procedure in at most one group, with the exact names from <procedures>:
 {"groups":[{"name":"kebab-case-name","members":["procedure-name","procedure-name"]}]}`
 
-/** How one group of learned procedures is merged. */
-const MERGE_SYSTEM = `You maintain the know-how an assistant learned for one user, kept in its long-term memory and recalled when a later request needs it. You receive several procedures learned separately for the same kind of task, newest first, and the name of the kind of task. Merge them into one procedure under that name that another session can follow without the original conversations: keep the steps, commands, settings, user preferences, and recoveries that hold for this kind of task as a whole, keep every fact a procedure verified unless a newer one contradicts it, turn values that differ between the procedures (file names, identifiers, versions, wording) into named placeholders, drop what only one instance needed, and drop repetition. A variant of the task that one procedure covers (a different target, surface, or tool, such as a personal page and a company page, or with and without an image) is not an instance: keep its steps under "Steps" as that variant and say in "Fast path" which to take. A step that only some of the procedures took is a decision: state when to take it. Settle contradictions in favour of the newest procedure. Do not list the instances. The merged procedure is as short as keeping every variant allows. The purpose is speed: the "Fast path" must be the fewest calls that do this kind of task.
+/**
+ * How one group of learned procedures is merged.
+ * @param maxChars - longest procedure text stored.
+ * @returns the system prompt.
+ */
+const mergeSystem = (maxChars: number): string => `You maintain the know-how an assistant learned for one user, kept in its long-term memory and recalled when a later request needs it. You receive several procedures learned separately for the same kind of task, newest first, and the name of the kind of task. Merge them into one procedure under that name that another session can follow without the original conversations: keep the steps, commands, settings, user preferences, and recoveries that hold for this kind of task as a whole, keep every fact a procedure verified unless a newer one contradicts it, turn values that differ between the procedures (file names, identifiers, versions, wording) into named placeholders, drop what only one instance needed, and drop repetition. A variant of the task that one procedure covers (a different target, surface, or tool, such as a personal page and a company page, or with and without an image) is not an instance: keep its steps under "Steps" as that variant and say in "Fast path" which to take. A step that only some of the procedures took is a decision: state when to take it. Settle contradictions in favour of the newest procedure. Do not list the instances. The merged procedure is as short as keeping every variant allows. The purpose is speed: the "Fast path" must be the fewest calls that do this kind of task.
 
 Write "content" ${PROCEDURE_SECTIONS}
 
-Write "summary" as the procedure condensed to at most 800 characters that can be followed on its own, because recall shows only the summary: start with the fast path (the minimal steps with their exact commands, files, or settings), then the time sinks to avoid and the user's preferences, then the check.
+Write "summary" as the procedure condensed to at most 800 characters that can be followed on its own, because recall shows only the summary: start with the fast path (the minimal steps with their exact commands, files, or settings), then the time sinks to avoid and the user's preferences, then the check. ${SUMMARY_VARIANTS}
+
+The merged "content" is at most ${maxChars} characters. When keeping every variant would not fit, do not merge: reply {"decision":"skip"}.
 
 ${DOMAIN_RULE}
 
 Reply with one JSON object and nothing else:
+{"decision":"skip"}
+or
 {"decision":"create","name":"kebab-case-name","description":"One line: what it does and when to use it.","domain":"world" or "project" or "experience","summary":"The condensed procedure.","content":"The Markdown procedure."}`
 
+/**
+ * How a procedure whose middle was cut off when it was stored is made whole again.
+ * @param maxChars - longest procedure text stored.
+ * @returns the system prompt.
+ */
+const repairSystem = (maxChars: number): string => `You maintain the know-how an assistant learned for one user, kept in its long-term memory and recalled when a later request needs it. One procedure lost the middle of its text when it was stored: "…[truncated]…" marks the cut, and what stood there is gone. Rewrite it as a complete procedure another session can follow: keep every surviving step, command, setting, fact, preference, variant, and recovery literally, mend the sentences the cut broke, and number the steps again. Do not invent what was lost: where the cut removed steps, say under "Steps" which part has to be worked out and checked the next time this kind of task is done. Leave out choices that applied to one request only (which file, video, or wording to use that time) unless the text says they apply every time.
+
+Write "content" ${PROCEDURE_SECTIONS}
+
+Write "summary" as the procedure condensed to at most 800 characters that can be followed on its own, because recall shows only the summary: start with the fast path (the minimal steps with their exact commands, files, or settings), then the time sinks to avoid and the user's preferences, then the check. ${SUMMARY_VARIANTS}
+
+"content" is at most ${maxChars} characters; when the surviving text does not fit, keep the steps that are shared and the variants whose steps survived whole.
+
+${DOMAIN_RULE}
+
+Reply with one JSON object and nothing else:
+{"decision":"create","name":"the procedure's name","description":"One line: what it does and when to use it.","domain":"world" or "project" or "experience","summary":"The condensed procedure.","content":"The Markdown procedure."}`
+
+/** A size limit with the most digits a configured one has, so the measured prompts are the longest. */
+const WIDEST_LIMIT = 99_999
+
 /** Characters of the longest learning prompt, which every input budget is measured against. */
-const PROMPT_CHARS = Math.max(SYSTEM.length, MEMORY_SYSTEM.length, GROUP_SYSTEM.length, MERGE_SYSTEM.length)
+const PROMPT_CHARS = Math.max(
+  SYSTEM.length,
+  memorySystem(WIDEST_LIMIT).length,
+  GROUP_SYSTEM.length,
+  mergeSystem(WIDEST_LIMIT).length,
+  repairSystem(WIDEST_LIMIT).length,
+)
 
 /** One distillation request: the fixed system prompt and the transcript of the work. */
 interface Transcript {
@@ -234,6 +296,8 @@ interface Transcript {
   readonly existing: string
   /** Full procedures of the capabilities this work may merge into. */
   readonly related: readonly string[]
+  /** Why an earlier decision on this work was refused, when it is decided again. */
+  readonly note?: string
 }
 
 /**
@@ -311,6 +375,7 @@ function renderTranscript(transcript: Transcript, steps: readonly string[]): str
     ...transcript.feedback === undefined ? [] : [`<user_feedback kind="${transcript.feedback.kind}">\n${transcript.feedback.text}\n</user_feedback>`],
     `<existing_procedures>\n${transcript.existing}\n</existing_procedures>`,
     ...transcript.related,
+    ...transcript.note === undefined ? [] : [`<refused>\n${transcript.note}\n</refused>`],
   ].join('\n\n')
 }
 
@@ -465,6 +530,8 @@ export class CapabilityLearner {
   private readonly merges = new Map<string, Promise<void>>()
   /** Owner and workspace pairs whose procedures were grouped for merging in this process. */
   private readonly consolidated = new Set<string>()
+  /** Owner and workspace pairs whose procedures clipped when stored were queued for repair in this process. */
+  private readonly repaired = new Set<string>()
   /** Per owner, this device's claim on the account's memory maintenance while account sync serves the account. */
   private readonly maintenance = new Map<string, LeaseHolder>()
   private disposed = false
@@ -642,24 +709,30 @@ export class CapabilityLearner {
 
   /**
    * Learn into long-term memory: list the procedures memory already holds for the session's workspace, rank them
-   * against the work, distill the work against them, and store the result as a memory. Every procedure stored under
-   * the result's name, and every procedure the result says it covers, is forgotten in favour of it.
+   * against the work, distill the work against them, and store the result as a memory. Every current procedure stored
+   * under the result's name, and every procedure the result says it covers, is archived as a revision it replaces.
+   * A procedure is rewritten only from its whole text: one the distillation saw clipped, or whose stored text lost its
+   * middle, is never replaced by a rewrite. A result longer than `procedureMaxChars` is decided again as a procedure
+   * of its own variant, and is not stored when it is still too long.
    * @param recent - the work to learn from, with the procedure it was already learned into.
    * @param feedback - the user's reaction to the work, when it is re-learned for it.
    * @returns the procedure stored, or undefined when the work taught nothing.
    */
   private async learnIntoMemory(recent: Recent, feedback: LearnerFeedback | undefined): Promise<Recent['learned']> {
     const { owner, route, work, cwd } = recent
+    const max = this.config.procedureMaxChars
+    // Reads and writes each get their own budget: the model calls between them can take most of one.
     const signal = AbortSignal.timeout(this.config.timeoutMs)
     const scope = this.scopeOf(recent)
-    const all = await this.ctx.memory.procedures({ owner, ...cwd === undefined ? {} : { cwd }, signal })
+    const all = await this.ctx.memory.procedures({ owner, scope, signal })
     await this.archiveStaleCandidates(owner, all, signal)
     const cutoff = Date.now() - this.config.candidateTtlDays * DAY_MS
     // Archived and expiring candidates are not offered for merging; work of their kind starts a fresh candidate.
     const owned = latestByName(all.filter(procedure => procedure.status === 'active'
       || (procedure.status === 'candidate' && procedure.time >= cutoff)))
-    // The backlog is merged whether or not this work teaches anything new.
+    // The backlog is merged, and clipped procedures repaired, whether or not this work teaches anything new.
     this.consolidateWhenNeeded(recent, owned.size)
+    this.repairWhenNeeded(recent, [...owned.values()])
     // A shipped procedure the owner has no procedure of its name for is offered like an active one: an update of it is
     // stored as the owner's own procedure of that name, which supersedes it for this owner.
     const shipped = this.ctx.memory.shipped().filter(procedure => !all.some(own => own.name === procedure.name))
@@ -686,27 +759,42 @@ export class CapabilityLearner {
     const related = ordered.filter(item => item.score >= 2).slice(0, MAX_RELATED_PROCEDURES).map(item => item.procedure)
     /** Names of the procedures a distillation read whole; only these may be rewritten or replaced. */
     const readWhole = (procedures: readonly ProcedureView[], maxChars: number): Set<string> =>
-      new Set(procedures.filter(procedure => procedure.content.length <= maxChars).map(procedure => procedure.name))
+      new Set(procedures
+        .filter(procedure => procedure.content.length <= maxChars && !isClipped(procedure.content))
+        .map(procedure => procedure.name))
     const coveredBy = (made: Decision & { decision: 'create' | 'update' }): ProcedureView[] => {
       const names = new Set([made.name, ...made.replaces ?? []])
       return [...latest.values()].filter(procedure => names.has(procedure.name))
     }
-    let decision = await this.distill(route, work, feedback, existing, shown(related, RELATED_PROCEDURE_CHARS), MEMORY_SYSTEM)
+    const system = memorySystem(max)
+    let shownRelated = shown(related, RELATED_PROCEDURE_CHARS)
+    let decision = await this.distill(route, work, feedback, existing, shownRelated, system)
     let whole = readWhole(related, RELATED_PROCEDURE_CHARS)
     if (decision !== undefined && decision.decision !== 'skip') {
-      const unread = coveredBy(decision).filter(procedure => !whole.has(procedure.name))
+      const unread = coveredBy(decision).filter(procedure => !whole.has(procedure.name) && !isClipped(procedure.content))
       if (unread.length > 0) {
         // The decision rewrites or replaces procedures it saw one line of, or a clipped text of: an update written
         // that way drops their steps. Decide again with those procedures in full.
         const reread = coveredBy(decision).slice(0, MAX_RELATED_PROCEDURES)
         this.logger.info(`learning from ${work.sessionId} turn ${work.turn} reads ${unread.map(procedure => procedure.name).join(', ')} in full before rewriting`)
-        decision = await this.distill(route, work, feedback, existing, shown(reread, REWRITTEN_PROCEDURE_CHARS), MEMORY_SYSTEM)
+        shownRelated = shown(reread, REWRITTEN_PROCEDURE_CHARS)
+        decision = await this.distill(route, work, feedback, existing, shownRelated, system)
         whole = readWhole(reread, REWRITTEN_PROCEDURE_CHARS)
       }
+    }
+    if (decision !== undefined && decision.decision !== 'skip' && decision.content.length > max) {
+      // Growing the procedure further would make it too long to store and to read whole: learn the variant instead.
+      const note = `Your procedure "${decision.name}" had ${decision.content.length} characters, over the limit of ${max}. Write only the variant of the task this work did, as its own procedure under a new name, and leave "${decision.name}" as it is.`
+      this.logger.info(`learning from ${work.sessionId} turn ${work.turn} decides again: ${decision.name} would have ${decision.content.length} characters`)
+      decision = await this.distill(route, work, feedback, existing, shownRelated, system, note)
     }
     if (decision === undefined) return undefined
     if (decision.decision === 'skip') {
       this.logger.info(`nothing reusable in ${work.sessionId} turn ${work.turn}`)
+      return undefined
+    }
+    if (decision.content.length > max) {
+      this.logger.warn(`learning from ${work.sessionId} turn ${work.turn} skipped: ${decision.name} has ${decision.content.length} characters, over ${max}`)
       return undefined
     }
     if (latest.has(decision.name) && !whole.has(decision.name)) {
@@ -715,22 +803,14 @@ export class CapabilityLearner {
       return undefined
     }
     const domain: MemoryDomain = decision.domain === 'project' && cwd === undefined ? 'experience' : decision.domain ?? 'experience'
-    // A procedure the distillation did not read whole is kept beside the new one instead of being forgotten.
+    // A procedure the distillation did not read whole is kept beside the new one instead of being archived.
     const covered = new Set([decision.name, ...(decision.replaces ?? []).filter(name => whole.has(name))])
-    const previous = all.filter(procedure => covered.has(procedure.name))
-    const replaced = previous.map(procedure => procedure.id)
+    const previous = all.filter(procedure => procedure.status !== 'archived' && covered.has(procedure.name))
     const status = procedureStatusAfter([...previous, ...shipped.filter(procedure => covered.has(procedure.name))], feedback)
-    const id = await storeLearnedProcedure(this.ctx, scope, {
-      name: decision.name,
-      description: decision.description,
-      content: decision.content,
-      summary: decision.summary ?? `${decision.description} ${decision.content}`,
-      domain,
-    }, status, signal)
-    await forgetLearnedProcedures(this.ctx, owner, replaced, signal)
+    const id = await this.storeReplacing(scope, decision, decision.name, domain, status, previous)
     const learnedNote = `learned ${status} procedure ${decision.name} into ${domain} memory ${id} from ${work.sessionId} turn ${work.turn}`
     const feedbackNote = feedback === undefined ? '' : ` with the user's ${feedback.kind} feedback`
-    const replacedNote = replaced.length > 0 ? `, replacing ${replaced.join(', ')}` : ''
+    const replacedNote = previous.length > 0 ? `, archiving ${previous.map(procedure => procedure.id).join(', ')}` : ''
     this.logger.info(`${learnedNote}${feedbackNote}${replacedNote}`)
     return { name: decision.name, id }
   }
@@ -781,6 +861,48 @@ export class CapabilityLearner {
   }
 
   /**
+   * Queue the repair of the procedures whose text lost its middle when it was stored, once per owner and workspace
+   * per process, on the merge queue and only where this device maintains the account's memory.
+   * @param recent - the work whose learning found them, which supplies the owner, workspace, and route.
+   * @param procedures - the current procedures the session sees.
+   */
+  private repairWhenNeeded(recent: Recent, procedures: readonly LearnedProcedure[]): void {
+    const clipped = procedures.filter(procedure => isClipped(procedure.content))
+    if (clipped.length === 0) return
+    const key = `${recent.owner}\u0000${recent.cwd ?? ''}`
+    if (this.repaired.has(key) || !this.mayMaintain(recent.owner)) return
+    this.repaired.add(key)
+    this.logger.info(`repairing ${clipped.length} learned procedures of ${recent.owner} whose text was clipped: ${clipped.map(procedure => procedure.name).join(', ')}`)
+    for (const procedure of clipped) this.merge(recent.owner, () => this.repair(recent, procedure.id), `repairing procedure ${procedure.name}`)
+  }
+
+  /**
+   * Rewrite one clipped procedure from what survived of it, as a complete procedure under its name, and archive the
+   * clipped revision. Its status stays: what survived was proven. A procedure replaced since it was queued is left.
+   * @param recent - work that supplies the owner, workspace, session, and route.
+   * @param id - the clipped procedure.
+   */
+  private async repair(recent: Recent, id: MemoryItemId): Promise<void> {
+    const scope = this.scopeOf(recent)
+    const max = this.config.procedureMaxChars
+    const signal = AbortSignal.timeout(this.config.timeoutMs)
+    const current = (await this.ctx.memory.procedures({ owner: recent.owner, scope, signal })).find(procedure => procedure.id === id)
+    if (current === undefined || current.status === 'archived' || !isClipped(current.content)) return
+    const reply = await this.complete(recent.route, repairSystem(max), `<procedure name="${current.name}">\n${current.description}\n\n${current.content}\n</procedure>`)
+    const decision = parseDecision(reply)
+    if (decision === undefined || decision.decision === 'skip') {
+      this.logger.warn(`repairing procedure ${current.name} returned no procedure: ${reply.slice(0, 200)}`)
+      return
+    }
+    if (decision.content.length > max || isClipped(decision.content)) {
+      this.logger.warn(`repairing procedure ${current.name} returned ${decision.content.length} characters${isClipped(decision.content) ? ' with the cut marker' : ''}; it stays as it is`)
+      return
+    }
+    const stored = await this.storeReplacing(scope, decision, current.name, current.domain, current.status, [current])
+    this.logger.info(`repaired clipped procedure ${current.name} (${current.id}) as ${stored}`)
+  }
+
+  /**
    * Whether this device may merge an owner's procedures now. With account sync, every device sees the same
    * procedures, so only the holder of the account's maintenance lease merges them; another device asks again at
    * a later turn.
@@ -818,14 +940,18 @@ export class CapabilityLearner {
    * @returns groups of two or more procedures to merge.
    */
   private async groupProcedures(recent: Recent): Promise<ProcedureGroup[]> {
-    const { owner, cwd, route } = recent
+    const { owner, route } = recent
     const signal = AbortSignal.timeout(this.config.timeoutMs)
-    const all = await this.ctx.memory.procedures({ owner, ...cwd === undefined ? {} : { cwd }, signal })
-    const latest = latestByName(all)
-    const kept = new Set([...latest.values()].map(procedure => procedure.id))
-    const copies = all.filter(procedure => !kept.has(procedure.id)).map(procedure => procedure.id)
-    await forgetLearnedProcedures(this.ctx, owner, copies, signal)
-    if (copies.length > 0) this.logger.info(`forgot ${copies.length} older copies of learned procedures of ${owner}`)
+    const scope = this.scopeOf(recent)
+    const current = (await this.ctx.memory.procedures({ owner, scope, signal })).filter(procedure => procedure.status !== 'archived')
+    const latest = latestByName(current)
+    // An older copy stored under the name of a newer one becomes that one's archived revision.
+    for (const newest of latest.values()) {
+      const copies = current.filter(procedure => procedure.name === newest.name && procedure.id !== newest.id)
+      if (copies.length === 0) continue
+      await archiveReplacedProcedures(this.ctx, scope, copies, newest.id, this.config.keptRevisions, signal)
+      this.logger.info(`archived ${copies.length} older copies of learned procedure ${newest.name} of ${owner}`)
+    }
     const sorted = [...latest.values()].sort((a, b) => a.name.localeCompare(b.name))
     const room = Math.max(0, this.config.maxInputTokens * CHARS_PER_TOKEN - PROMPT_CHARS)
     const groups: ProcedureGroup[] = []
@@ -851,17 +977,24 @@ export class CapabilityLearner {
   }
 
   /**
-   * Merge one group into a single procedure and forget its members. Members forgotten or replaced since the
-   * grouping are left out; a group with fewer than two left is not merged.
+   * Merge one group into a single procedure and archive its members as revisions it replaces. Members archived or
+   * replaced since the grouping, and members whose stored text was clipped, are left out; a group with fewer than two
+   * left is not merged, and neither is a merge longer than `procedureMaxChars`.
    * @param recent - work that supplies the owner, workspace, session, and route.
    * @param group - the procedures to merge.
    */
   private async mergeGroup(recent: Recent, group: ProcedureGroup): Promise<void> {
     const { owner, cwd, route } = recent
+    const max = this.config.procedureMaxChars
+    const scope = this.scopeOf(recent)
     const signal = AbortSignal.timeout(this.config.timeoutMs)
-    const procedures = await this.ctx.memory.procedures({ owner, ...cwd === undefined ? {} : { cwd }, signal })
+    const procedures = await this.ctx.memory.procedures({ owner, scope, signal })
     const latest = latestByName(procedures.filter(procedure => procedure.status !== 'archived'))
-    const members = group.members.flatMap(name => latest.get(name) ?? []).sort((a, b) => b.time - a.time)
+    // A clipped member's missing steps would vanish into the merge without a trace; it is repaired first.
+    const members = group.members
+      .flatMap(name => latest.get(name) ?? [])
+      .filter(member => !isClipped(member.content))
+      .sort((a, b) => b.time - a.time)
     if (members.length < 2) return
     const room = Math.max(0, this.config.maxInputTokens * CHARS_PER_TOKEN - PROMPT_CHARS)
     const each = Math.floor(room / members.length) - 200
@@ -869,25 +1002,52 @@ export class CapabilityLearner {
       `<kind_of_task>${group.name}</kind_of_task>`,
       ...members.map(member => `<procedure name="${member.name}" learned="${new Date(member.time).toISOString().slice(0, 10)}">\n${member.description}\n\n${clip(member.content, Math.max(each, 0))}\n</procedure>`),
     ].join('\n\n')
-    const reply = await this.complete(route, MERGE_SYSTEM, text)
+    const reply = await this.complete(route, mergeSystem(max), text)
     const decision = parseDecision(reply)
-    if (decision === undefined || decision.decision === 'skip') {
+    if (decision === undefined) {
       this.logger.warn(`merging procedures into ${group.name} returned no procedure: ${reply.slice(0, 200)}`)
+      return
+    }
+    if (decision.decision === 'skip' || decision.content.length > max) {
+      this.logger.info(`procedures of ${group.name} stay apart: merged they would pass ${max} characters`)
       return
     }
     const domain: MemoryDomain = decision.domain === 'project' && cwd === undefined ? 'experience' : decision.domain ?? 'experience'
     // A merge keeps what its members proved, so a group with a proven member stays proven.
     const status: ProcedureStatus = members.some(member => member.status === 'active') ? 'active' : 'candidate'
-    const id = await storeLearnedProcedure(this.ctx, this.scopeOf(recent), {
-      name: decision.name,
+    const id = await this.storeReplacing(scope, decision, decision.name, domain, status, members)
+    this.logger.info(`merged ${members.map(member => member.name).join(', ')} into procedure ${decision.name} (${domain} memory ${id})`)
+  }
+
+  /**
+   * Store the procedure a decision wrote under `name` and archive the procedures it replaces as its revisions. The
+   * write has its own timeout, since the model calls before it may have used most of theirs.
+   * @param scope - the session's memory scope.
+   * @param decision - the written procedure.
+   * @param name - the name it is stored under.
+   * @param domain - where it applies.
+   * @param status - its status.
+   * @param replaced - the procedures it replaces.
+   * @returns the stored procedure's id.
+   */
+  private async storeReplacing(
+    scope: MemoryScope,
+    decision: Decision & { readonly decision: 'create' | 'update' },
+    name: string,
+    domain: MemoryDomain,
+    status: ProcedureStatus,
+    replaced: readonly Pick<LearnedProcedure, 'id' | 'name'>[],
+  ): Promise<MemoryItemId> {
+    const write = AbortSignal.timeout(this.config.timeoutMs)
+    const id = await storeLearnedProcedure(this.ctx, scope, {
+      name,
       description: decision.description,
       content: decision.content,
       summary: decision.summary ?? `${decision.description} ${decision.content}`,
       domain,
-    }, status, signal)
-    const replaced = members.map(member => member.id)
-    await forgetLearnedProcedures(this.ctx, owner, replaced, signal)
-    this.logger.info(`merged ${members.map(member => member.name).join(', ')} into procedure ${decision.name} (${domain} memory ${id})`)
+    }, status, write)
+    await archiveReplacedProcedures(this.ctx, scope, replaced, id, this.config.keptRevisions, write)
+    return id
   }
 
   private async distill(
@@ -897,6 +1057,7 @@ export class CapabilityLearner {
     existing: string,
     related: readonly { name: string; description: string; content: string }[],
     system: string,
+    note?: string,
   ): Promise<Decision | undefined> {
     const steps = work.steps.filter(step => !BOOKKEEPING.test(step.name))
     const { text, dropped } = boundTranscript({
@@ -909,6 +1070,7 @@ export class CapabilityLearner {
       ...feedback === undefined ? {} : { feedback: { kind: feedback.kind, text: feedback.text.slice(0, 2_000) } },
       existing,
       related: related.map(procedure => `<procedure name="${procedure.name}">\n${procedure.description}\n\n${procedure.content}\n</procedure>`),
+      ...note === undefined ? {} : { note },
     }, this.config.maxInputTokens)
     if (dropped > 0) this.logger.info(`learning from ${work.sessionId} turn ${work.turn} omitted ${dropped} older tool calls to stay within ${this.config.maxInputTokens} input tokens`)
     const reply = await this.complete(route, system, text)

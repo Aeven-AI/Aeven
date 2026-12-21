@@ -143,6 +143,7 @@ export function learnedProcedureOf(record: MemoryRecord): LearnedProcedure | und
     time: record.time,
     sessionId: record.sessionId,
     status: record.procedureStatus ?? 'candidate',
+    ...record.replacedBy === undefined ? {} : { replacedBy: record.replacedBy },
   }
 }
 
@@ -386,7 +387,8 @@ export default class Memory extends Service {
 
   /**
    * Set a learned procedure's maturity.
-   * @param request - account id, the procedure's memory id, and the new status.
+   * @param request - account id, the procedure's memory id, the new status, and for an archived revision its
+   *   replacement.
    * @returns true when a procedure of the owner was updated.
    */
   setProcedureStatus(request: Parameters<MemoryProvider['setProcedureStatus']>[0]): Promise<boolean> {
@@ -469,8 +471,9 @@ export default class Memory extends Service {
   }
 
   /**
-   * List every learned procedure of the owner, newest first. Copies stored under one name are all listed.
-   * @param request - owner, the workspace whose sessions may see them, and cancellation.
+   * List every learned procedure of the owner, newest first. Copies and archived revisions stored under one name are
+   * all listed.
+   * @param request - owner, the session whose workspace limits project procedures, and cancellation.
    * @returns the procedures.
    */
   async procedures(request: LearnedProceduresRequest): Promise<LearnedProcedure[]> {
@@ -479,7 +482,7 @@ export default class Memory extends Service {
       const page = await this.list({
         owner: request.owner,
         query: LEARNED_PROCEDURE_PREFIX,
-        ...request.cwd === undefined ? {} : { cwd: request.cwd },
+        ...request.scope === undefined ? {} : { scope: request.scope },
         limit: PROCEDURE_PAGE,
         offset,
         signal: request.signal,
@@ -500,6 +503,15 @@ export default class Memory extends Service {
    */
   remember(request: Parameters<MemoryProvider['remember']>[0]): Promise<MemoryItemId> {
     return this.current().remember(request)
+  }
+
+  /**
+   * Store one learned procedure whole, with its summary and status, in one write.
+   * @param request - scope, the procedure text, its summary, domain, and status.
+   * @returns the stored procedure's id, after it is durable.
+   */
+  rememberProcedure(request: Parameters<MemoryProvider['rememberProcedure']>[0]): Promise<MemoryItemId> {
+    return this.current().rememberProcedure(request)
   }
 
   /**

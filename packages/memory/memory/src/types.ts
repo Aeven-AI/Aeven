@@ -257,6 +257,8 @@ export interface MemoryRecord {
   readonly origin: MemoryOrigin
   /** Status a learned procedure carries; undefined for other memories and for procedures stored without one. */
   readonly procedureStatus?: ProcedureStatus
+  /** The procedure that replaced this archived revision of a learned procedure; undefined otherwise. */
+  readonly replacedBy?: MemoryItemId
 }
 
 /** Page request for {@link MemoryProvider.list}. */
@@ -267,10 +269,11 @@ export interface MemoryListRequest {
   /** Domains to list; absent lists every domain. */
   readonly domains?: readonly MemoryDomain[]
   /**
-   * Workspace whose sessions may see the listed memories: project memory of any other workspace is left out, as
-   * recall leaves it out. Absent lists the project memory of every workspace.
+   * Session whose workspace limits project memory: project memory of any other workspace, and all project memory
+   * when the session has no workspace, is left out, as recall leaves it out. The workspace is the one capture files
+   * the session's memory under. Absent lists the project memory of every workspace.
    */
-  readonly cwd?: string
+  readonly scope?: MemoryScope
   /**
    * List one record per conversation turn, the turn's trace that holds the person's message, instead of every trace;
    * `limit`, `offset`, and `total` then count turns. A turn whose traces hold no message is left out of the page.
@@ -310,6 +313,8 @@ export interface LearnedProcedure {
   readonly sessionId: SessionId
   /** Maturity; a procedure stored without a status is a `candidate`. */
   readonly status: ProcedureStatus
+  /** The procedure that replaced this one, when this one is an archived earlier revision. */
+  readonly replacedBy?: MemoryItemId
 }
 
 /**
@@ -333,8 +338,8 @@ export interface ShippedProcedure {
 /** Request for the owner's learned procedures. */
 export interface LearnedProceduresRequest {
   readonly owner: string
-  /** Workspace whose sessions may see the procedures; see {@link MemoryListRequest.cwd}. */
-  readonly cwd?: string
+  /** Session whose workspace limits project procedures; see {@link MemoryListRequest.scope}. */
+  readonly scope?: MemoryScope
   readonly signal: AbortSignal
 }
 
@@ -403,13 +408,15 @@ export interface MemoryProvider {
   capture(turn: MemoryTurn): void
   /**
    * Set a learned procedure's maturity.
-   * @param request - account id, the procedure's memory id, and the new status.
+   * @param request - account id, the procedure's memory id, the new status, and for an `archived` revision the
+   *   procedure that replaced it.
    * @returns true when a procedure of the owner was updated.
    */
   setProcedureStatus(request: {
     readonly owner: string
     readonly id: MemoryItemId
     readonly status: ProcedureStatus
+    readonly replacedBy?: MemoryItemId
     readonly signal: AbortSignal
   }): Promise<boolean>
   /**
@@ -488,7 +495,8 @@ export interface MemoryProvider {
    */
   list(request: MemoryListRequest): Promise<MemoryPage>
   /**
-   * Store one memory: a fact the user explicitly asked to be remembered, or know-how learned from completed work.
+   * Store one memory: a fact the user explicitly asked to be remembered. A learned procedure is stored through
+   * {@link MemoryProvider.rememberProcedure}.
    * @param request - scope, the text, and its domain: the user, the scope's project, an application or tool
    *   (`world`), or know-how from earlier tasks (`experience`).
    * @returns the stored memory's id, after it is durable.
@@ -497,6 +505,21 @@ export interface MemoryProvider {
     readonly scope: MemoryScope
     readonly text: string
     readonly domain: MemoryDomain
+    readonly signal: AbortSignal
+  }): Promise<MemoryItemId>
+  /**
+   * Store one learned procedure whole, with its summary and status, in one write: either all of it is durable or
+   * nothing is. The text is never shortened, and the summary, not the text, is what recall matches and shows.
+   * @param request - scope, the procedure text (`Learned procedure <name>: <description>`, a blank line, and the
+   *   Markdown procedure), its condensed summary, its domain, its status, and cancellation.
+   * @returns the stored procedure's id, after it is durable.
+   */
+  rememberProcedure(request: {
+    readonly scope: MemoryScope
+    readonly text: string
+    readonly summary: string
+    readonly domain: MemoryDomain
+    readonly status: ProcedureStatus
     readonly signal: AbortSignal
   }): Promise<MemoryItemId>
   /**
