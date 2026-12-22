@@ -3,3 +3,6 @@
 /android/
 /.expo/
 /.expo-export/
+
+# What Gradle makes of the modules
+modules/*/android/build/
