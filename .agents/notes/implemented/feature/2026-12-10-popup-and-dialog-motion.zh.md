@@ -11,7 +11,7 @@ Status: implemented
 ## Decision
 
 - `@aeven/client-ui-primitives` 拥有动效。`useLeaveAnimation(open, ref)` 在 `open` 变为 false 后保持元素挂载，直到其样式表在 `[data-leaving]` 上启动的离场动画结束；没有运行中动画的元素（减少动态效果，或 jsdom 这类没有 Web Animations API 的 DOM）立即卸载。
-- `usePopupMotion` 加上弹出层动画：弹出层从所有者用 `--avn-popup-origin`（及 `--avn-popup-shift`）指定的角落展开，从 96% 缩放开始，120ms 淡入、240ms 缓出放大，离场 180ms 回到同一角落。它使用独立的 `scale`/`translate` 属性，因此与所有者用于定位的任何 `transform` 叠加。
+- `usePopupMotion` 加上弹出层动画：弹出层从所有者用 `--avn-popup-origin`（及 `--avn-popup-shift`）指定的角落展开，从 80% 缩放开始，80ms 淡入、300ms 放大，离场 180ms 回到同一角落。淡入远早于放大结束：弹出层仍透明时发生的放大看起来只是普通淡入。定位代码用 `offsetWidth`/`offsetHeight` 测量弹出层，缩放不会改变它们。它使用独立的 `scale`/`translate` 属性，因此与所有者用于定位的任何 `transform` 叠加。
 - `useDialogMotion` 为遮罩上的对话框提供动效：遮罩淡入淡出，卡片淡入淡出并带 98% 缩放。遮罩与卡片各自动画自己的不透明度，因为淡化中的祖先是 backdrop root，会在淡化结束前去掉遮罩的模糊。`Modal` 使用它，自行绘制对话框的设置面板与会话搜索也使用它。`Modal` 离场时绘制其最后显示的内容，因为所有者会在关闭时清空对话框内容。
 - 关闭时清空存储的所有者（popup-select 选择器、斜杠菜单、浏览器建议）在离场期间绘制最后一次打开时的快照；定位钩子在界面存在期间运行，而不仅在打开期间，因此关闭中的弹出层不会跳动。
 - 应用于 `Menu` 的列表与子菜单、账户菜单与登录页头部菜单、输入框的选项卡片及其行卡片、模型座位及其下钻的 Effort 面板、模型与图像选择器、斜杠菜单、浏览器建议、提供商与语音选择器、轮次用量卡片、反馈备注、悬停卡片和视频保存卡片。登录页头部菜单直接导入 `@aeven/client-ui-primitives/src/usePopupMotion.ts`，使这些页面仍在首次使用时才加载该包的其余部分。
