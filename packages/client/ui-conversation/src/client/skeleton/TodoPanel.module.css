@@ -8,7 +8,6 @@
 .body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   font-size: 1rem;
   line-height: 1.5rem;
   font-weight: 400;
@@ -55,14 +54,38 @@
   color: var(--dsw-alias-label-primary);
 }
 
+/* Opens and closes the list. Every row is one 1.5rem line, so the open height follows from the row count and
+   needs no `calc-size()`, which Safari and the native client do not have. It is the 8px under the header plus the
+   list: its rows and the 8px gaps between them, up to the list's own max-height. */
+.reveal {
+  --avn-todo-list-max-height: 180px;
+
+  flex: none;
+  height: 0;
+  overflow: hidden;
+  transition-property: height;
+  transition-duration: 360ms;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.reveal[data-open] {
+  height: calc(8px + min(var(--avn-todo-count) * (1.5rem + 8px) - 8px, var(--avn-todo-list-max-height)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    transition-duration: 0s;
+  }
+}
+
 .list {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 0;
+  margin: 8px 0 0;
   padding: 0;
   list-style: none;
-  max-height: 180px;
+  max-height: var(--avn-todo-list-max-height);
   overflow-y: auto;
 }
 
