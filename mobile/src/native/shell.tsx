@@ -5,7 +5,7 @@
  */
 
 import { useEffect, type ReactElement } from 'react'
-import { Linking, PixelRatio, Platform } from 'react-native'
+import { BackHandler, Linking, PixelRatio, Platform } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
 import * as Notifications from 'expo-notifications'
@@ -17,6 +17,7 @@ import { APP_ORIGIN } from '../config'
 import { createObjectURL, NativeBlob, NativeFile, NativeFileReader, NativeFormData, revokeObjectURL } from '../dom/blob'
 import { DomEvent, window } from '../dom/document'
 import { isSignInAddress, runProviderSignIn } from '../provider-sign-in'
+import { goBack } from './back'
 import { NativeAudioContext } from './audio-context'
 import { pickFiles } from './picking'
 import { answerPushRegister, tappedTarget, type PushTarget } from '../push'
@@ -118,6 +119,10 @@ export function ShellLayer({ ready }: { ready: boolean }): ReactElement {
     for (const message of waiting.splice(0)) layer.handle(message)
     return () => { browser = undefined }
   }, [layer.handle])
+  useEffect(() => {
+    const presses = BackHandler.addEventListener('hardwareBackPress', () => layer.back() || goBack())
+    return () => { presses.remove() }
+  }, [layer.back])
   useEffect(() => {
     if (!ready) return
     const last = Notifications.getLastNotificationResponse()

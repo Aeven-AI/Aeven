@@ -4,15 +4,16 @@
  */
 
 import {
-  Children, Component, createContext, Fragment, isValidElement, use, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
-  createElement as h, type Context, type ReactElement, type ReactNode, type Ref,
+  Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
+  createElement as h, type ComponentRef, type Context, type ReactElement, type ReactNode, type Ref,
 } from 'react'
-import { Animated as NativeAnimated, Image, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { Animated as NativeAnimated, Image, Platform, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, easing, inFlow, sameStyle, type Computed } from './computed'
 import { checkVisibility, dispatch, document, DomElement, DomEvent, trackMounted, window, type NativeHandle } from './document'
+import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
 import { markup } from './html'
@@ -538,7 +539,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   const arranged = spanning ? [box, { alignSelf: 'stretch' }] : inlineRun && !textRun && known.length > 1
     ? [box, { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: style.css['text-align'] === 'center' ? 'center' : 'flex-start' }]
     : tag === 'button' && !style.flex && !textRun ? [box, { alignItems: 'center', justifyContent: 'center' }] : box
-  const blurred = style.blur > 0 ? <BlurView intensity={Math.min(100, style.blur * 4)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} style={BLUR_FILL} pointerEvents="none" /> : null
+  const blurred = style.blur > 0 ? <Backdrop element={element} style={style} /> : null
 
   let view: ReactElement
   if (style.scrollX || style.scrollY) {
@@ -570,6 +571,26 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   }
   return style.fixed ? <Portal container={document.body} keepSurroundings>{view}</Portal> : view
 }
+
+/** The app's own view, which popups over it blur on Android; iOS blurs whatever lies behind. */
+export const behindPopups = createRef<ComponentRef<typeof View>>()
+
+/** `backdrop-filter: blur()`. */
+function Backdrop({ element, style }: { element: DomElement; style: Computed }): ReactNode {
+  const android = Platform.OS === 'android'
+  // An Android blur cannot draw a view it lies in, so inside the app the surface's own colour stands alone.
+  if (android && container?.contains(element) !== false) return null
+  return (
+    <BlurView
+      intensity={Math.min(100, style.blur * 4)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} pointerEvents="none"
+      {...android ? { blurTarget: behindPopups, blurMethod: 'dimezisBlurViewSdk31Plus' as const } : {}}
+      style={[BLUR_FILL, { borderRadius: style.box.borderRadius ?? style.box.borderTopLeftRadius, overflow: 'hidden' }] as never}
+    />
+  )
+}
+/** The application's mount point, set by the root view. */
+let container: DomElement | undefined
+export function setContainer(element: DomElement): void { container = element }
 
 const NO_FADE = { duration: 0, delay: 0 }
 const BLUR_FILL = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } as const
@@ -747,13 +768,17 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
 class PortalSlot {
   private entries: readonly { readonly id: number; readonly content: ReactNode }[] = []
   private readonly listeners = new Set<() => void>()
+  get hosted(): boolean { return this.listeners.size > 0 }
   readonly read = (): PortalSlot['entries'] => this.entries
   readonly subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   set(id: number, content: ReactNode): void {
     const known = this.entries.some(entry => entry.id === id)
     this.entries = known ? this.entries.map(entry => entry.id === id ? { id, content } : entry) : [...this.entries, { id, content }]
+    expectPortal(this)
     this.publish()
   }
+  /** Its host has these entries mounted. */
+  landed(entries: PortalSlot['entries']): void { if (entries === this.entries) landPortal(this) }
   delete(id: number): void { this.entries = this.entries.filter(entry => entry.id !== id); this.publish() }
   private publish(): void { for (const listener of [...this.listeners]) listener() }
 }
@@ -762,18 +787,22 @@ let portalIds = 0
 
 function slotOf(container: DomElement): PortalSlot {
   if (container === document.body || container === document.documentElement || !container.isConnected || container.update === undefined) return bodyPortals
-  if (container.portals === undefined) { container.portals = new PortalSlot(); container.update() }
-  return container.portals as PortalSlot
+  return (container.portals ??= new PortalSlot()) as PortalSlot
 }
 
 function PortalContent({ element }: { element: DomElement }): ReactNode {
-  const slot = element.portals as PortalSlot
-  return useSyncExternalStore(slot.subscribe, slot.read).map(entry => <Fragment key={entry.id}>{entry.content}</Fragment>)
+  return <PortalEntries slot={element.portals as PortalSlot} />
+}
+
+function PortalEntries({ slot }: { slot: PortalSlot }): ReactNode {
+  const entries = useSyncExternalStore(slot.subscribe, slot.read)
+  useLayoutEffect(() => { slot.landed(entries) }, [slot, entries])
+  return entries.map(entry => <Fragment key={entry.id}>{entry.content}</Fragment>)
 }
 
 /** Everything portaled to the body, drawn over the application. */
 export function BodyPortals(): ReactNode {
-  return useSyncExternalStore(bodyPortals.subscribe, bodyPortals.read).map(entry => <Fragment key={entry.id}>{entry.content}</Fragment>)
+  return <PortalEntries slot={bodyPortals} />
 }
 
 interface Fiber { readonly tag: number; readonly type: unknown; readonly memoizedProps: { value?: unknown }; readonly return: Fiber | null }
@@ -798,7 +827,12 @@ function Follow({ contexts, children }: { contexts: readonly Context<unknown>[];
 function Teleport({ container, content }: { container: DomElement; content: ReactNode }): null {
   const id = useRef(0)
   const [slot] = useState(() => slotOf(container))
-  useLayoutEffect(() => { id.current ||= ++portalIds; slot.set(id.current, content) }, [slot, content])
+  useLayoutEffect(() => {
+    id.current ||= ++portalIds
+    slot.set(id.current, content)
+    // An element's first portal: the element draws the place for it.
+    if (!slot.hosted && slot !== bodyPortals) container.update?.()
+  }, [slot, content, container])
   useLayoutEffect(() => () => { slot.delete(id.current); id.current = 0 }, [slot])
   return null
 }

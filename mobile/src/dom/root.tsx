@@ -1,11 +1,12 @@
 /** The native view the whole client draws in: window facts, touches turned into web events, and body-level popups. */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
-import { AccessibilityInfo, AppState, BackHandler, Dimensions, useColorScheme, View, type GestureResponderEvent } from 'react-native'
+import { AccessibilityInfo, AppState, Dimensions, useColorScheme, View, type GestureResponderEvent } from 'react-native'
+import { BlurTargetView } from 'expo-blur'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { compute } from './computed'
 import { dispatch, document, DomEvent, window, type DomElement } from './document'
-import { BodyPortals, owners, restyleInside, stylePage, SurroundingsContext, useStyleVersion } from './elements'
+import { behindPopups, BodyPortals, owners, restyleInside, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
 import { getEnv, updateEnv } from './env'
 import { mounted } from './react-dom'
 import type { StyleNode } from './sheet'
@@ -101,17 +102,9 @@ export function DomRoot({ container, children }: { container: DomElement; childr
       window.dispatchEvent(new DomEvent('visibilitychange'))
       window.dispatchEvent(new DomEvent(state === 'active' ? 'focus' : 'blur'))
     })
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      const escape = new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' })
-      dispatch(document.activeElement ?? document.body, escape)
-      if (escape.defaultPrevented) return true
-      if (!window.history.canGoBack) return false
-      window.history.back()
-      return true
-    })
     const motion = AccessibilityInfo.addEventListener('reduceMotionChanged', (reducedMotion) => { updateEnv({ reducedMotion }) })
     void AccessibilityInfo.isReduceMotionEnabled().then((reducedMotion) => { updateEnv({ reducedMotion }) })
-    return () => { size.remove(); app.remove(); back.remove(); motion.remove() }
+    return () => { size.remove(); app.remove(); motion.remove() }
   }, [])
   useEffect(() => {
     const { width, height } = Dimensions.get('window')
@@ -124,14 +117,17 @@ export function DomRoot({ container, children }: { container: DomElement; childr
   container.nodeUnder = nodeUnder
   container.node = nodeUnder(body)
   document.body.childElements.add(container)
+  setContainer(container)
   const style = compute(container.node)
   // The window, the theme or the sheets changed: what is mounted follows without rendering the application again.
   useLayoutEffect(() => { restyleInside(document.body) }, [version])
   return (
     <View style={{ flex: 1, backgroundColor: compute(body).box.backgroundColor }} {...touches}>
-      <View style={[style.box, FILL] as never}>
-        <SurroundingsContext value={contents}>{content}</SurroundingsContext>
-      </View>
+      <BlurTargetView ref={behindPopups} style={FILL}>
+        <View style={[style.box, FILL] as never}>
+          <SurroundingsContext value={contents}>{content}</SurroundingsContext>
+        </View>
+      </BlurTargetView>
       <BodyPortals />
       {children}
     </View>

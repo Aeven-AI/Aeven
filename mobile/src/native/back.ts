@@ -1,0 +1,30 @@
+/** Android's back gesture: closes what lies on top, the way its own control does, before it leaves the page. */
+
+import frame from '../../../packages/client/ui-layout/src/client/AppFrame.module.css'
+import left from '../../../packages/client/ui-sidebar/src/client/SidebarRoot.module.css'
+import right from '../../../packages/client/ui-sidebar-right/src/client/ToggleButton.module.css'
+import { dispatch, document, DomEvent, window } from '../dom/document'
+import { getEnv } from '../dom/env'
+
+const OPEN = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[aria-modal="true"]'
+/** Below this width the sidebars lie over the conversation (`AppFrame.module.css`). */
+const OVERLAID = 1024
+
+/** @returns whether something on top took the gesture; the system leaves the app otherwise. */
+export function goBack(): boolean {
+  if (document.querySelector(OPEN) !== null) {
+    dispatch(document.activeElement ?? document.body, new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' }))
+    return true
+  }
+  if (getEnv().width <= OVERLAID) {
+    const scrim = document.querySelector(`.${left['visible']} .${left['contentBlocker']}`)
+    if (scrim !== null) { scrim.click(); return true }
+    if (document.querySelector(`.${frame['frame']}:not([data-rightbar-collapsed])`) !== null) {
+      const toggle = document.querySelector(`.${right['toggle']}`)
+      if (toggle !== null) { toggle.click(); return true }
+    }
+  }
+  if (!window.history.canGoBack) return false
+  window.history.back()
+  return true
+}
