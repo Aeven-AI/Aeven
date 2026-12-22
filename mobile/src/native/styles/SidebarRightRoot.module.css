@@ -20,3 +20,10 @@
 :global([data-rightbar-overlay]) .root.visible .sideContent {
   transition: opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-rightbar-transition-duration) * 0.4);
 }
+
+/* Every pane scrolls its own content. On the web the panel's body never does, as its content shrinks to it; a native
+   scroller lets its content grow instead, so the tabs and tools above a long list would scroll away with it. */
+.root .sideContent {
+  overflow-x: hidden;
+  overflow-y: hidden;
+}

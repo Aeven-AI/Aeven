@@ -30,6 +30,7 @@ import com.facebook.react.bridge.UIManager
 import com.facebook.react.bridge.UIManagerListener
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.uimanager.PointerEvents
+import com.facebook.react.uimanager.ReactOverflowView
 import com.facebook.react.uimanager.ReactPointerEventsView
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.common.UIManagerType
@@ -841,7 +842,9 @@ private class Sheets(private val released: (Int) -> Unit) {
     if (events == PointerEvents.NONE) return false
     val inside = x >= 0 && y >= 0 && x < view.width && y < view.height
     val group = view as? ViewGroup
-    if (!inside && group?.clipChildren != false) return false
+    // React Native lets Android draw a view's children outside it and clips them itself.
+    val clips = group?.clipChildren != false || (view as? ReactOverflowView)?.overflow.let { it != null && it != "visible" }
+    if (!inside && clips) return false
     path.add(view)
     if (group != null && events != PointerEvents.BOX_ONLY) for (index in group.childCount - 1 downTo 0) {
       val child = group.getChildAt(index)

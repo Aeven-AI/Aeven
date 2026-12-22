@@ -4,10 +4,10 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 
 ## Now
 
-- [~] Terminal: opening it crashes the app (native screen now; opens, takes the keyboard and typing on the emulator)
+- [x] Terminal: opening it crashes the app (native screen now; opens, takes the keyboard and typing)
 - [~] Any pane that fails takes the whole app down
 - [x] Menus look half transparent (account menu): their tint lay over the text
-- [~] Right sidebar: nothing native in it got touches (terminal, browser, previews, scrolling), because its column has no width
+- [x] Right sidebar: nothing native in it got touches (terminal, browser, previews, scrolling), because its column has no width
 - [~] Parts inside something that lets touches through caught them themselves
 - [~] Endless animations ran on for parts nobody sees
 - [x] The Back button does not close an open menu (all four seen closing)
@@ -25,14 +25,14 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [~] App icon: the logo a little smaller, as large as the web app's
 - [ ] Popups and dialogs move as web does now (popup grows from 80%, dialog from 85%, to-do list opens in height; web branch feat/todo-panel-motion)
 - [x] Browser: white background in dark mode, on web as well
-- [~] Terminal: the key row lies behind the keyboard, as everything at the foot of the page: the page now ends above the keyboard as on web (not seen on screen yet)
+- [x] Terminal: the key row lies behind the keyboard, as everything at the foot of the page: the page now ends above the keyboard as on web
 - [x] Formulas are not drawn: KaTeX's layout is now drawn natively (seen in the app; a long one scrolls sideways)
 - [x] Diagrams (Mermaid) are not drawn natively: a hidden page only lays them out, the app draws them (seen in the app; its box was 10 px too wide, so the right edge was cut off)
 - [x] Taps right after starting are missed or late (a page in the closed sidebar loaded at the start; it now waits until its pane is seen. Most of the lateness measured on 2026-12-22 was macOS slowing down the hidden emulator)
 - [~] The app stands still for seconds when a page of older messages comes in (searches of the page about 3 times faster; pages of 50 messages instead of 150 were measured and are worse, 2 to 3 times the total)
 - [ ] App card: icons drawn over the file names; folded-out files at the wrong x position
 - [ ] Fades: conversation top and bottom, left sidebar top and bottom, top pill (agent) cut off hard
-- [ ] Settings: odd animation on opening and closing
+- [x] Settings: odd animation on opening and closing (filmed)
 
 ## Sidebars
 
@@ -48,8 +48,9 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 ## Settings
 
 - [~] Rounded top under the status bar
-- [~] Dragging down to close: sheet follows the finger, content does not bounce
-- [ ] Opening, closing and switching tabs fast
+- [x] Dragging down to close: sheet follows the finger, content does not bounce (filmed)
+- [x] Pulling the sheet by its header did nothing once the content was scrolled
+- [x] Opening, closing and switching tabs fast (60 frames a second, filmed)
 - [ ] Every tab: labels, switches, spacing
 
 ## Conversation
@@ -67,7 +68,9 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 ## Browser, previews, terminal
 
 - [~] Browser buttons and icons aligned; back arrow in line with the icon above it
-- [ ] Browser in the sidebar does not work; nu.nl loads very slowly
+- [x] Browser in the sidebar does not work; nu.nl loads very slowly
+- [x] Files: the tabs and the search field scrolled away with the list
+- [x] Right sidebar's tabs stayed scrolled out of view after closing one
 - [ ] Web preview
 - [ ] App preview (does nothing, crashed before)
 - [ ] File details alignment
