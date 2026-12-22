@@ -1,3 +1,0 @@
-int drawable recorder_microphone 0x0
-int string recorder_channel 0x0
-int string recorder_running 0x0

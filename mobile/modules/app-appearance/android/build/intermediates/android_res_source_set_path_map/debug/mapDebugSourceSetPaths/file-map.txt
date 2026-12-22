@@ -1,9 +1,0 @@
-io.aeven.appearance.app-appearance-pngs-0 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/generated/res/pngs/debug
-io.aeven.appearance.app-appearance-updated_navigation_xml-1 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/generated/updated_navigation_xml/debug
-io.aeven.appearance.app-appearance-mergeDebugResources-2 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/intermediates/incremental/debug/mergeDebugResources/merged.dir
-io.aeven.appearance.app-appearance-mergeDebugResources-3 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/intermediates/incremental/debug/mergeDebugResources/stripped.dir
-io.aeven.appearance.app-appearance-debug-4 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/intermediates/merged_res/debug/mergeDebugResources
-io.aeven.appearance.app-appearance-debug-5 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/intermediates/packaged_res/debug/packageDebugResources
-io.aeven.appearance.app-appearance-debug-6 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/src/debug/res
-io.aeven.appearance.app-appearance-main-7 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/src/main/res
-gradleHome-0 /Users/Mac/.gradle

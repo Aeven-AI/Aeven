@@ -1,4 +1,0 @@
-io.aeven.recorder
-drawable recorder_microphone
-string recorder_channel
-string recorder_running

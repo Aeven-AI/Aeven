@@ -1,9 +1,0 @@
-io.aeven.recorder-pngs-0 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/build/generated/res/pngs/release
-io.aeven.recorder-updated_navigation_xml-1 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/build/generated/updated_navigation_xml/release
-io.aeven.recorder-mergeReleaseResources-2 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
-io.aeven.recorder-mergeReleaseResources-3 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
-io.aeven.recorder-release-4 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/build/intermediates/merged_res/release/mergeReleaseResources
-io.aeven.recorder-release-5 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/build/intermediates/packaged_res/release/packageReleaseResources
-io.aeven.recorder-main-6 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/res
-io.aeven.recorder-release-7 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/release/res
-gradleHome-0 /Users/Mac/.gradle

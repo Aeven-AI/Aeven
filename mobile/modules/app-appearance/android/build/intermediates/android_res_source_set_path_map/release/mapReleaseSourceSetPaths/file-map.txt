@@ -1,9 +1,0 @@
-io.aeven.appearance.app-appearance-pngs-0 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/generated/res/pngs/release
-io.aeven.appearance.app-appearance-updated_navigation_xml-1 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/generated/updated_navigation_xml/release
-io.aeven.appearance.app-appearance-mergeReleaseResources-2 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
-io.aeven.appearance.app-appearance-mergeReleaseResources-3 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
-io.aeven.appearance.app-appearance-release-4 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/intermediates/merged_res/release/mergeReleaseResources
-io.aeven.appearance.app-appearance-release-5 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/build/intermediates/packaged_res/release/packageReleaseResources
-io.aeven.appearance.app-appearance-main-6 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/src/main/res
-io.aeven.appearance.app-appearance-release-7 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/app-appearance/android/src/release/res
-gradleHome-0 /Users/Mac/.gradle
