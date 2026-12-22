@@ -391,7 +391,7 @@ private class Motion(private val view: View) {
 
   init {
     view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-      if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) apply(SystemClock.uptimeMillis())
+      if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) apply(Ticker.now())
     }
     view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
       override fun onViewAttachedToWindow(view: View) { if (moving()) Ticker.add(this@Motion) }
@@ -414,7 +414,7 @@ private class Motion(private val view: View) {
       plays = emptyList()
       held = null
     }
-    val now = SystemClock.uptimeMillis()
+    val now = Ticker.now()
     val nextPlace = Pose(move.place, density)
     val nextOpacity = move.opacity.toFloat()
     val nextBlur = move.blur.toFloat() * density
@@ -474,7 +474,7 @@ private class Motion(private val view: View) {
 
   fun drag(y: Float) {
     held = Held(y)
-    apply(SystemClock.uptimeMillis())
+    apply(Ticker.now())
   }
 
   /** Let the view go on to [to] by itself, at the finger's [speed] in pixels per millisecond toward it. */
@@ -488,7 +488,7 @@ private class Motion(private val view: View) {
   fun drop() {
     if (held == null) return
     held = null
-    apply(SystemClock.uptimeMillis())
+    apply(Ticker.now())
   }
 
   /** @return whether the view still moves. */
@@ -564,8 +564,16 @@ private object Ticker : Choreographer.FrameCallback {
   private val resting = LinkedHashSet<Motion>()
   private val watched = WeakHashMap<ViewTreeObserver, Unit>()
   private var posted = false
+  private var frame = 0L
+
+  /**
+   * The time to place a view at. While anything moves that is the last frame's: the clock on the wall is ahead of the
+   * next frame's time when this one runs late, and a view placed by it would step back.
+   */
+  fun now(): Long = if (moving.isEmpty()) SystemClock.uptimeMillis() else frame
 
   fun add(motion: Motion) {
+    if (moving.isEmpty()) frame = SystemClock.uptimeMillis()
     moving.add(motion)
     post()
   }
@@ -596,7 +604,8 @@ private object Ticker : Choreographer.FrameCallback {
 
   override fun doFrame(nanos: Long) {
     posted = false
-    val now = nanos / 1_000_000
+    val now = max(frame, nanos / 1_000_000)
+    frame = now
     for (motion in moving.toList()) {
       if (!motion.tick(now)) moving.remove(motion)
       else if (motion.endless() && !motion.seen()) rest(motion)
