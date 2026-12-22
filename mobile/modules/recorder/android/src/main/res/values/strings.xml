@@ -1,0 +1,4 @@
+<resources>
+  <string name="recorder_channel">Recorder</string>
+  <string name="recorder_running">Æven is recording</string>
+</resources>

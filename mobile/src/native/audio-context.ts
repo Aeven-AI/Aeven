@@ -27,6 +27,9 @@ export class NativeAudioContext {
     return new Sound(player, player.duration, address)
   }
   createBufferSource(): Source { return new Source(this) }
+  /** The phone's recorder mixes and meters by itself (`sound-streams.ts`), so a recording's graph has nothing to do. */
+  createMediaStreamDestination(): { readonly stream: object } { return { stream: {} } }
+  createMediaStreamSource(): { connect(): void; disconnect(): void } { return { connect: () => {}, disconnect: () => {} } }
   suspend(): Promise<void> {
     if (this.state === 'running') { this.base = this.currentTime; this.state = 'suspended'; for (const source of this.sources) source.hold() }
     return Promise.resolve()

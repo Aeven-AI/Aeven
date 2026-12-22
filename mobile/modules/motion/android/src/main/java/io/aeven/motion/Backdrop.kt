@@ -51,7 +51,9 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
   private var source: BackdropSource? = null
   private var target = 0
   private var sigma = 0f
+  /** The corner in pixels, and as a share of the view's sides. */
   private var radius = 0f
+  private var share = 0f
   private var ground = Color.TRANSPARENT
   /** Pixels of the screen to one of the picture, each way. */
   private var coarse = 1f
@@ -66,7 +68,7 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
   init {
     setWillNotDraw(false)
     outlineProvider = object : ViewOutlineProvider() {
-      override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, radius)
+      override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, maxOf(radius, minOf(view.width, view.height) * share))
     }
   }
 
@@ -91,7 +93,17 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
 
   fun setRadius(points: Float) {
     radius = points * resources.displayMetrics.density
-    clipToOutline = radius > 0
+    round()
+  }
+
+  /** @param part the corner as a share of the view's shorter side. */
+  fun setShare(part: Float) {
+    share = part
+    round()
+  }
+
+  private fun round() {
+    clipToOutline = radius > 0 || share > 0
     invalidateOutline()
   }
 

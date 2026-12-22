@@ -662,6 +662,27 @@ private class Scrolls : UIManagerListener {
   private class Wanted(val view: ReactScrollView, val y: Int, val by: Int, val content: Int, val since: Long)
 
   private var waiting: Wanted? = null
+  /** Whether each scroller was last sent to its end, where it then stays as its content or it itself changes height. */
+  private val ends = WeakHashMap<ReactScrollView, Boolean>()
+  private val watched = WeakHashMap<View, Boolean>()
+
+  private fun follow(view: ReactScrollView) {
+    val content = view.getChildAt(0) ?: return
+    if (watched.put(content, true) == null) content.addOnLayoutChangeListener { of, _, top, _, bottom, _, oldTop, _, oldBottom ->
+      (of.parent as? ReactScrollView)?.let { stay(it, oldBottom - oldTop, it.height, bottom - top) }
+    }
+    if (watched.put(view, true) == null) view.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+      val laidOut = view.getChildAt(0)?.height ?: 0
+      stay(view, laidOut, oldBottom - oldTop, laidOut)
+    }
+  }
+
+  /** Keep a reader who was at the end there, in the frame that draws the new height. */
+  private fun stay(view: ReactScrollView, contentBefore: Int, heightBefore: Int, content: Int) {
+    if (ends[view] != true || contentBefore == 0 || heightBefore == 0 || view.scrollY < contentBefore - heightBefore - 2) return
+    val end = max(0, content - view.height)
+    if (end != view.scrollY) view.scrollTo(view.scrollX, end)
+  }
 
   /**
    * @param y the wanted offset, or -1 to move by [by] from wherever the reader is.
@@ -672,6 +693,10 @@ private class Scrolls : UIManagerListener {
     // Two shifts of one layout add up; a stated place replaces what came before it.
     val sum = if (y < 0 && before != null) (if (before.y < 0) by + before.by else by) else by
     val place = if (y < 0 && before != null && before.y >= 0) before.y + by else y
+    if (y >= 0) {
+      ends[view] = y >= content - view.height - 2
+      follow(view)
+    }
     waiting = Wanted(view, place, sum, content, SystemClock.uptimeMillis())
     settle()
   }
@@ -682,7 +707,9 @@ private class Scrolls : UIManagerListener {
     // A layout replaced by a newer one never mounts.
     if (abs(laidOut - wanted.content) > 1 && SystemClock.uptimeMillis() - wanted.since < 250) return
     waiting = null
-    val y = (if (wanted.y < 0) wanted.view.scrollY + wanted.by else wanted.y).coerceIn(0, max(0, laidOut - wanted.view.height))
+    val end = max(0, laidOut - wanted.view.height)
+    // The end is that of the layout on screen, also when the one it was computed for has not come in time.
+    val y = if (wanted.y >= 0 && ends[wanted.view] == true) end else (if (wanted.y < 0) wanted.view.scrollY + wanted.by else wanted.y).coerceIn(0, end)
     wanted.view.scrollToPreservingMomentum(wanted.view.scrollX, y)
   }
 
@@ -905,6 +932,7 @@ class MotionModule : Module() {
       Prop("sigma") { view: Backdrop, points: Float -> view.setSigma(points) }
       Prop("ground") { view: Backdrop, color: Int -> view.setGround(color) }
       Prop("radius") { view: Backdrop, points: Float -> view.setRadius(points) }
+      Prop("share") { view: Backdrop, part: Float -> view.setShare(part) }
     }
 
     Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))

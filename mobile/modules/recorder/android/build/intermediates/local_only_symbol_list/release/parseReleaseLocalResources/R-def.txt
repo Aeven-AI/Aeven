@@ -1,0 +1,5 @@
+R_DEF: Internal format may change without notice
+local
+drawable recorder_microphone
+string recorder_channel
+string recorder_running

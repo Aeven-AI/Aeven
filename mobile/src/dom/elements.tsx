@@ -774,7 +774,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
           for (const listener of [...owner.contentListeners]) listener()
           checkVisibility()
         }}
-        onScroll={({ nativeEvent: { contentOffset, contentSize } }) => { owner.scrolled(contentOffset, contentSize); dispatch(owner, new DomEvent('scroll')) }}
+        onScroll={({ nativeEvent: { contentOffset, contentSize } }) => { owner.scrolled(contentOffset, contentSize); dispatch(owner, new DomEvent('scroll')); checkVisibility() }}
       >{blurred}{marker}{body}</ScrollView>
     )
     // Its own motion belongs to a box around it.
@@ -876,7 +876,8 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   )
   if (BackdropView !== undefined) return tag === null ? null : (
     <>
-      <BackdropView target={tag} sigma={style.blur} ground={processColor(groundOf(element)) as number} radius={typeof radius === 'number' ? radius : 0} style={BLUR_FILL} pointerEvents="none" />
+      <BackdropView target={tag} sigma={style.blur} ground={processColor(groundOf(element)) as number} radius={typeof radius === 'number' ? radius : 0}
+        share={typeof radius === 'string' && radius.endsWith('%') ? Number.parseFloat(radius) / 100 : 0} style={BLUR_FILL} pointerEvents="none" />
       {tint}
     </>
   )
@@ -888,15 +889,23 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   )
 }
 const isOpaque = (color: unknown): color is string => typeof color === 'string' && !/^(?:transparent|rgba?\([^)]*[,/]\s*0?\.\d+\)|rgba\([^)]*,\s*0\))$/u.test(color)
+/** The solid colour a box is seen on: its own, or that of an empty layer beside it that fills their parent, as a sidebar draws its panel. */
+function surfaceOf(box: DomElement): string | undefined {
+  const own = box.node === undefined ? undefined : compute(box.node).box.backgroundColor
+  if (isOpaque(own)) return own
+  for (const beside of box.parentElement?.children ?? []) {
+    if (beside === box || beside.node === undefined || beside.children.length > 0) continue
+    const { box: layer, css } = compute(beside.node)
+    if (layer.position === 'absolute' && isOpaque(layer.backgroundColor) && css['top'] !== undefined && css['bottom'] !== undefined) return layer.backgroundColor
+  }
+  return undefined
+}
 /** Whether a surface between an element and the conversation hides what a blur would show: a solid one, or one that blurs itself. */
 function coveredBehind(element: DomElement, scroller: DomElement | undefined): boolean {
   if (topLayer.has(element)) return false
   for (let node = element.parentElement; node !== null && node !== document.body; node = node.parentElement) {
     if (scroller !== undefined && node.contains(scroller)) return false
-    if (node.node !== undefined) {
-      const { blur, box } = compute(node.node)
-      if (blur > 0 || isOpaque(box.backgroundColor)) return true
-    }
+    if (surfaceOf(node) !== undefined || (node.node !== undefined && compute(node.node).blur > 0)) return true
     if (topLayer.has(node)) return false
   }
   return false
@@ -904,8 +913,8 @@ function coveredBehind(element: DomElement, scroller: DomElement | undefined): b
 /** The colour a page shows behind an element where nothing else is drawn. */
 function groundOf(element: DomElement): string {
   for (let node = element.parentElement; node !== null; node = node.parentElement) {
-    const color = node.node === undefined ? undefined : compute(node.node).box.backgroundColor
-    if (isOpaque(color)) return color
+    const color = surfaceOf(node)
+    if (color !== undefined) return color
   }
   const page = document.body.node === undefined ? undefined : compute(document.body.node).box.backgroundColor
   return typeof page === 'string' ? page : '#000'

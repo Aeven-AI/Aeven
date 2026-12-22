@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="recorder_channel">Recorder</string>
+    <string name="recorder_running">Æven is recording</string>
+</resources>

@@ -28,6 +28,8 @@ function at(x: number, y: number, count = 12): string { return document.elements
 
 if (__DEV__ || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') (globalThis as Record<string, unknown>)['__dom'] = {
   document, window, tree: (selector: string, depth = 3) => { const found = document.querySelector(selector); return found === null ? 'none' : tree(found, depth) }, at, describe, compute, count: countMounted,
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- only an inspect build that asks for it loads it
+  specimen: (text: string | undefined, top?: number, streaming?: boolean) => { (require('./specimen') as typeof import('./specimen')).specimen(text, top, streaming); return 'ok' },
   click: (selector: string, index = 0) => { const found = document.querySelectorAll(selector)[index]; if (found === undefined) return 'none'; dispatch(found, new DomEvent('click', { bubbles: true, button: 0 })); return describe(found) },
 }
 

@@ -1,0 +1,34 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="io.aeven.recorder" >
+4
+5    <uses-sdk android:minSdkVersion="24" />
+5-->INJECTED
+5-->INJECTED
+6
+7    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+7-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:2:3-69
+7-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:2:20-66
+8    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+8-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:3:3-75
+8-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:3:20-72
+9    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+9-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:4:3-86
+9-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:4:20-83
+10    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+10-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:5:3-92
+10-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:5:20-89
+11
+12    <application>
+12-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:6:3-8:17
+13        <service
+13-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:7:5-132
+14            android:name="io.aeven.recorder.RecorderService"
+14-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:7:14-45
+15            android:exported="false"
+15-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:7:46-70
+16            android:foregroundServiceType="microphone|mediaProjection" />
+16-->/Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/recorder/android/src/main/AndroidManifest.xml:7:71-129
+17    </application>
+18
+19</manifest>

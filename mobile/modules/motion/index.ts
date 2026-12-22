@@ -171,4 +171,6 @@ export const BackdropView: ComponentType<ViewProps & {
   /** What the page shows where the source draws nothing, as a processed colour. */
   readonly ground: number
   readonly radius?: number
+  /** The corner as a share of the shorter side, for a radius in percent. */
+  readonly share?: number
 }> | undefined = Platform.OS === 'android' && native !== null ? requireNativeView('AevenMotion', 'Backdrop') : undefined

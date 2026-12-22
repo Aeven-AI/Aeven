@@ -21,6 +21,7 @@ import { natives } from '../dom/elements'
 import { isSignInAddress, runProviderSignIn } from '../provider-sign-in'
 import { goBack } from './back'
 import { NativeAudioContext } from './audio-context'
+import { mediaDevices, SoundRecorder } from './sound-streams'
 import { pickFiles } from './picking'
 import { answerPushRegister, tappedTarget, type PushTarget } from '../push'
 
@@ -102,6 +103,8 @@ export function installShell(): void {
     vibrate: () => { void Haptics.selectionAsync(); return true },
     share: async (data: { url?: string; text?: string; title?: string }) => { const { Share } = await import('react-native'); await Share.share({ message: data.url ?? data.text ?? '', ...data.title === undefined ? {} : { title: data.title } }) },
     canShare: () => true,
+    // The hand-off to the desktop app keeps the Recorder where these name Chromium, whose recording parts the app has.
+    ...mediaDevices === undefined ? {} : { mediaDevices, userAgentData: { brands: [{ brand: 'Chromium' }], mobile: true } },
   })
   window.openLink = openLink
   window.saveFile = (url, name) => { void saveFile(url, name).catch((error: unknown) => { console.warn('[shell] save', error) }) }
@@ -109,7 +112,8 @@ export function installShell(): void {
   window['avnMobile'] = { protocolVersion: 1, platform: Platform.OS, capabilities: CAPABILITIES }
   window['ReactNativeWebView'] = { postMessage: receive }
   window['devicePixelRatio'] = PixelRatio.get()
-  Object.assign(window, { Blob: NativeBlob, File: NativeFile, FileReader: NativeFileReader, FormData: NativeFormData, AudioContext: NativeAudioContext, Image: PictureLoader, DOMParser: PageParser })
+  Object.assign(window, { Blob: NativeBlob, File: NativeFile, FileReader: NativeFileReader, FormData: NativeFormData, AudioContext: NativeAudioContext, Image: PictureLoader, DOMParser: PageParser,
+    ...mediaDevices === undefined ? {} : { MediaRecorder: SoundRecorder, AudioWorkletNode: Object } })
   Object.assign(URL, { createObjectURL, revokeObjectURL })
 }
 

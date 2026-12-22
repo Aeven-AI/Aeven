@@ -64,6 +64,7 @@ const REPLACED = new Map([
   ['packages/client/ui-conversation/src/client/input/editor/ComposerContentEditable.tsx', 'ComposerContentEditable.tsx'],
   ['packages/client/ui-conversation/src/client/input/camera/capture.ts', 'camera-capture.ts'],
   ['packages/client/ui-voice-input/src/client/capture.ts', 'voice-capture.ts'],
+  ['packages/client/ui-sidebar-meeting/src/client/capture.ts', 'meeting-capture.ts'],
   ['packages/client/ui-sidebar-browser/src/client/mobile-engine.ts', 'browser-engine.ts'],
   ['packages/client/ui-settings-general/src/client/sheetMotion.ts', 'sheetMotion.ts'],
   ['packages/client/ui-deliverables/src/client/FileRows.tsx', 'FileRows.tsx'],

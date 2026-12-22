@@ -552,6 +552,8 @@ export class DomElement extends DomTarget {
       const waits = Math.abs(content - this.scroll.height) > 1
       const floor = y1 >= this.scrollHeight - this.clientHeight - 1
       this.owed = waits ? { by: (this.owed?.by ?? 0) + by, content } : undefined
+      this.atEnd = floor
+      if (floor || !waits) this.staysAtEnd = floor
       scrollView(part.native.__nativeTag, floor || !waits ? y1 : null, by, content)
       return
     }
@@ -576,7 +578,13 @@ export class DomElement extends DomTarget {
     if (this.owed !== undefined && Math.abs(size.height - this.owed.content) <= 1
       && (Math.abs(offset.y - this.scroll.y) <= 2 || Math.abs(offset.y + this.owed.by - this.scroll.y) > 2)) this.owed = undefined
     this.scroll = { x: offset.x, y: offset.y + (this.owed?.by ?? 0), width: size.width, height: size.height }
+    this.atEnd = this.scroll.y >= size.height - (this.scrollPart ?? this).offsetHeight - 2
   }
+  /** Whether this scroller was last sent to its end, where the native side keeps it, and is still there. */
+  private staysAtEnd = false
+  private atEnd = false
+  /** How much further the native side has scrolled to stay at the end than it has reported. */
+  get ahead(): number { return this.staysAtEnd && this.atEnd ? Math.max(0, this.scrollHeight - this.clientHeight - this.scroll.y) : 0 }
   scrollBy(options: { top?: number; left?: number; behavior?: string }): void {
     this.scrollTo({ ...options, top: this.scroll.y + (options.top ?? 0), left: this.scroll.x + (options.left ?? 0) })
   }
@@ -958,13 +966,16 @@ export function checkVisibility(): void {
 class VisibilityObserver {
   private readonly seen = new Map<DomElement, boolean | undefined>()
   private readonly check = (): void => {
-    const root = (this.options?.root as DomElement | null | undefined)?.getBoundingClientRect() ?? new DomRect(0, 0, getEnv().width, getEnv().height)
+    const scroller = this.options?.root as DomElement | null | undefined
+    const root = scroller?.getBoundingClientRect() ?? new DomRect(0, 0, getEnv().width, getEnv().height)
+    const ahead = scroller?.ahead ?? 0
     const margin = (this.options?.rootMargin ?? '0px').split(/\s+/u).map(part => part.endsWith('%') ? Number.parseFloat(part) * root.height / 100 : Number.parseFloat(part))
     const top = margin[0] ?? 0
     const bottom = margin[2] ?? top
     const changes: unknown[] = []
     for (const [target, before] of this.seen) {
-      const rect = target.getBoundingClientRect()
+      const seat = target.getBoundingClientRect()
+      const rect = ahead === 0 ? seat : new DomRect(seat.x, seat.y - ahead, seat.width, seat.height)
       const height = Math.min(rect.bottom, root.bottom + bottom) - Math.max(rect.top, root.top - top)
       const inside = height >= 0 && rect.right >= root.left && rect.left <= root.right && target.isConnected
       if (inside === before) continue

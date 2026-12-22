@@ -1,6 +1,8 @@
 /**
  * The client plugins the native app runs, in the order the web app's Host serves them.
  *
+ * The list is the one Æven Cloud composes (`packages/bundle/hosted-app/cordis.patch.yml`): what it switches off (devices,
+ * plugin settings, permission presets) is off here, and its hand-off to the desktop app is on.
  * Left out: the module loader and hot reload (Metro does both), the plugin runner, and the desktop's updater and
  * folder picker: a new workspace is named here, as on every surface Æven Cloud serves.
  */
@@ -19,7 +21,7 @@ import * as p10 from '@aeven/client-ui-sidebar-browser/client'
 import * as p11 from '@aeven/client-ui-sidebar-files/client'
 import * as p12 from '@aeven/client-ui-sidebar-terminal/client'
 import * as p13 from '@aeven/client-ui-sidebar-meeting/client'
-import * as p14 from '@aeven/client-ui-sidebar-device/client'
+import * as p14 from '@aeven/client-ui-desktop-handoff/client'
 import * as p15 from '@aeven/client-ui-settings/client'
 import * as p16 from '@aeven/client-ui-settings-general/client'
 import * as p17 from '@aeven/client-ui-settings-models/client'
@@ -53,8 +55,6 @@ import * as p44 from '@aeven/client-ui-message-feedback/client'
 import * as p45 from '@aeven/client-ui-message-share/client'
 import * as p46 from '@aeven/client-ui-artifacts/client'
 import * as p47 from '@aeven/client-ui-model-selection/client'
-import * as p48 from '@aeven/client-ui-permission-presets/client'
-import * as p49 from '@aeven/client-ui-settings-plugins/client'
 import * as p50 from '@aeven/client-ui-plan/client'
 import * as p51 from '@aeven/client-ui-user-questions/client'
 import * as p52 from '@aeven/client-ui-trajectory/client'
@@ -84,7 +84,7 @@ export const ROSTER: readonly (readonly [name: string, plugin: unknown])[] = [
   ['@aeven/client-ui-sidebar-files', p11],
   ['@aeven/client-ui-sidebar-terminal', p12],
   ['@aeven/client-ui-sidebar-meeting', p13],
-  ['@aeven/client-ui-sidebar-device', p14],
+  ['@aeven/client-ui-desktop-handoff', p14],
   ['@aeven/client-ui-settings', p15],
   ['@aeven/client-ui-settings-general', p16],
   ['@aeven/client-ui-settings-models', p17],
@@ -118,8 +118,6 @@ export const ROSTER: readonly (readonly [name: string, plugin: unknown])[] = [
   ['@aeven/client-ui-message-share', p45],
   ['@aeven/client-ui-artifacts', p46],
   ['@aeven/client-ui-model-selection', p47],
-  ['@aeven/client-ui-permission-presets', p48],
-  ['@aeven/client-ui-settings-plugins', p49],
   ['@aeven/client-ui-plan', p50],
   ['@aeven/client-ui-user-questions', p51],
   ['@aeven/client-ui-trajectory', p52],

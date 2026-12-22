@@ -83,7 +83,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Terminal screen drawn natively on both systems, with Ghostty's engine (module from t3code, MIT). First for the shells web and desktop already have
 - [ ] A shell on the phone itself. Android: works in the app's own files, with the commands the app ships. iOS: only commands built into the app, since Apple lets no app start other programs
 - [ ] Dictation with a local model: Whisper, the desktop's own model file (190 MB, downloaded once)
-- [ ] Meeting recorder and transcription with the same local model; goes on with the screen locked. A phone lets no app record calls or another app's sound, only the microphone
+- [ ] Meeting recorder and transcription with the same local model; goes on with the screen locked. A phone lets no app record calls. Sound of other apps: on Android after the system's prompt, unless that app forbids it; on iOS only through Apple's screen recording
 - [ ] Speaker labels in meetings with a local model (32 MB)
 - [ ] Memory on the device
 - [ ] File browser for the phone's own files. iOS: only folders the user picks
@@ -105,7 +105,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start
 - [ ] Left sidebar closing: the options and folder icons slide over the search icon; web clips them there
 - [ ] The conversation scrolls far too fast: a short scroll moves it many times as far
-- [x] Loading a conversation shifts its layout and does not end at the end of the conversation (0 px moved after the fade; paragraphs were laid out twice, images forgot their size, an old scroll order overtook a newer one)
+- [~] Loading a conversation shifts its layout and does not end at the end of the conversation (0 px moved after the fade; paragraphs were laid out twice, images forgot their size, an old scroll order overtook a newer one)
 - [x] Switches in Settings: the knob stood outside the track
 - [ ] The "?" beside a settings label stands too low, and on a line of its own at Recovery key
 - [x] Settings: buttons and the close button are black in dark mode (as on web, whose Settings sets #111 and #000)
@@ -127,3 +127,14 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
 - [ ] Numbered lists that start at another number than 1 restart at 1, on web as well (its CSS counter ignores `start`)
 - [ ] Scroll to end: button, smooth travel and following the end, compared with web
+- [x] App card: the file details fold open and closed in 360 ms, the conversation stays at its end in every frame (filmed)
+- [x] Device Emulator in the right sidebar threw an error; it now opens web's "Continue in Æven Desktop" dialog
+- [x] Plugin settings and permission presets were loaded too, though Æven Cloud switches them off
+- [x] Recorder: square behind the round glass buttons, the conversation's picture seen through them, buttons cut off at the bottom
+- [~] Recorder records on Android: live transcript, on with the screen off, one AAC file (tested on the emulator). Still to test: saving, other apps' sound after the system's prompt, a real phone. iOS has no recorder yet
+- [ ] Check every pane of the right sidebar on the emulator, not only that it draws: open it, use it, close it
+- [ ] Meeting recorder like the desktop: local Whisper, local speaker labels, and on Android the sound of other apps (asked again 2026-12-22, 18:35)
+- [x] The conversation jumped 120 px while the file details unfolded and stopped short of its end; the native scroller now keeps it there in the same frame (filmed)
+- [ ] Recorder like Granola: in-person meetings through the microphone, on with the screen locked, transcript and notes afterwards. Calls inside the app (Granola's dialer, iPhone only) need a telephony service: to be decided by the user
+- [~] A conversation stood in the wrong place for one frame while older messages loaded (an order for a layout that came late was applied to the old one)
+- [ ] A tap on a button is lost while a conversation loads (right sidebar's button, 4 s after the start)

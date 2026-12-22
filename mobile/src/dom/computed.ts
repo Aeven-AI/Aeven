@@ -119,6 +119,10 @@ function expand(out: Longhands, property: string, value: string): void {
     out[b] = second
   }
   switch (property) {
+    case 'transition':
+      for (const part of ['property', 'duration', 'delay', 'timing-function']) delete out[`transition-${part}`]
+      out[property] = value
+      return
     case 'margin': each('margin-', ''); return
     case 'padding': each('padding-', ''); return
     case 'inset': each('', ''); return
@@ -260,18 +264,22 @@ interface TransitionRow { readonly property: string; readonly duration: string; 
  * @returns one row per transitioned property.
  */
 export function transitionRows(css: Longhands): readonly TransitionRow[] {
-  return css['transition'] !== undefined && css['transition'] !== 'none' && css['transition'] !== 'inherit'
-    ? split(css['transition'], ',').map((row) => {
-      const [property = 'all', ...rest] = split(row)
-      const times = rest.filter(part => /^[\d.]+m?s$/u.test(part))
-      return { property, duration: times[0] ?? '0s', delay: times[1] ?? '0s', curve: rest.find(part => /^(?:cubic|steps|ease|linear)/u.test(part)) ?? 'ease' }
-    })
-    : split(css['transition-property'] ?? '', ',').map((property, index) => ({
-      property,
-      duration: split(css['transition-duration'] ?? '0s', ',').at(index) ?? split(css['transition-duration'] ?? '0s', ',')[0] ?? '0s',
-      delay: split(css['transition-delay'] ?? '0s', ',').at(index) ?? '0s',
-      curve: split(css['transition-timing-function'] ?? 'ease', ',').at(index) ?? split(css['transition-timing-function'] ?? 'ease', ',')[0] ?? 'ease',
-    }))
+  const text = css['transition']
+  const stated = text === undefined || text === 'none' || text === 'inherit' ? [] : split(text, ',').map((row) => {
+    const parts = split(row)
+    const times = parts.filter(part => /^[\d.]+m?s$/u.test(part))
+    const curve = parts.find(part => /^(?:cubic|steps|ease|linear)/u.test(part))
+    return { property: parts.find(part => part !== curve && !times.includes(part)) ?? 'all', duration: times[0] ?? '0s', delay: times[1] ?? '0s', curve: curve ?? 'ease' }
+  })
+  // Only a longhand stated after the shorthand is still here, so it holds.
+  const [names, durations, delays, curves] = ['property', 'duration', 'delay', 'timing-function'].map(part => split(css[`transition-${part}`] ?? '', ','))
+  const at = (list: readonly string[] | undefined, index: number): string | undefined => list === undefined || list.length === 0 ? undefined : list[index % list.length]
+  return (names !== undefined && names.length > 0 ? names : stated.map(row => row.property)).map((property, index) => {
+    const row = stated.length === 0 ? undefined : stated[index % stated.length]
+    return {
+      property, duration: at(durations, index) ?? row?.duration ?? '0s', delay: at(delays, index) ?? row?.delay ?? '0s', curve: at(curves, index) ?? row?.curve ?? 'ease',
+    }
+  })
 }
 
 /** The transitions of transform, opacity and blur, with the animations of the first two. */
@@ -890,6 +898,13 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
     : (outOfFlow && css['top'] !== undefined && css['top'] !== 'auto' && css['bottom'] !== undefined && css['bottom'] !== 'auto') || stretched || box.aspectRatio !== undefined
   // A percentage of a height that depends on its content is `auto`.
   if (!outOfFlow && outer !== undefined && !outer.definite) for (const name of ['height', 'minHeight', 'maxHeight'] as const) if (typeof box[name] === 'string') delete box[name]
+  // In a column, a box as high as the column gives way to what stands beside it. Yoga measures the boxes around it with
+  // that full height, which then stand out of the column.
+  if (!outOfFlow && outer?.flex === true && outer.css['flex-direction']?.startsWith('column') === true && box.height === '100%' && box.minHeight === 0 && box.flexShrink !== 0) {
+    delete box.height
+    box.flexGrow = 1
+    box.flexBasis = 0
+  }
 
   const autoWidth = /^(?:auto|fit-content|max-content|min-content)$/u.test(css['width'] ?? 'auto')
   const beside = outer !== undefined && outer.flex && outer.display !== 'grid' && outer.display !== 'inline-grid'
@@ -903,7 +918,8 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
   const clampLines = Number(css['-webkit-line-clamp'] ?? css['line-clamp'])
   const single = css['white-space'] === 'nowrap'
   const lines = clampLines > 0 ? clampLines : single ? 1 : undefined
-  if (css['visibility'] === 'hidden') { box.opacity = 0; box.pointerEvents = 'none' }
+  // What a hidden box holds goes with it, at the end of the box's own transition.
+  if (css['visibility'] === 'hidden' && parent?.css['visibility'] !== 'hidden') { box.opacity = 0; box.pointerEvents = 'none' }
   const pointer = css['pointer-events']
   if (pointer === 'none') box.pointerEvents = 'box-none'
 
