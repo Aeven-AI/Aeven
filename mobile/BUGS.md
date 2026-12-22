@@ -115,3 +115,4 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now)
 - [ ] App card: long paths end in … instead of scrolling sideways; the name's pill shows while the header is not pinned
 - [ ] Starting waits 2 to 5 s for the account's lists and history after the app itself is ready in 0.5 s
+- [ ] Connecting a service (Settings › Connectors) opens an empty page in the phone's browser instead of the sign-in page
