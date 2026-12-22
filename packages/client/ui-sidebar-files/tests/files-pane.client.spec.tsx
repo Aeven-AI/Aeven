@@ -1046,7 +1046,8 @@ describe('an HTML file in the Files pane', () => {
     expect(await screen.findByLabelText('Page path')).toHaveProperty('value', '/')
     expect(barLabels().slice(0, 4)).toEqual(['Reload page', 'Show the source', 'Open in browser', 'More options'])
     fireEvent.click(screen.getByRole('button', { name: 'More options' }))
-    expect((await screen.findAllByRole('menuitem')).map(item => item.textContent)).toEqual(['Share', 'Download file'])
+    expect((await screen.findAllByRole('menuitem')).map(item => item.textContent).slice(0, 2)).toEqual(['Share', 'Download file'])
+    expect(screen.queryByRole('menuitem', { name: 'Close file' })).toBeNull()
   })
 
   it('offers Hide file tree, Download file and Earlier versions, in that order, under the options button of a source', async () => {

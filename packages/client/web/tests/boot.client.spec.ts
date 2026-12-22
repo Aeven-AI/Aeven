@@ -43,10 +43,11 @@ function installFacade(
     mode: 'queue',
     pendingQueue,
     load: (registration) => { pendingQueue.push(registration) },
-    create: create ?? (options => modulesClient.createClientModuleSystem(target, {
-      id: MODULES_ID,
-      exports: moduleFace,
-    }, options)),
+    create: create ?? ((options) => {
+      // The served facade refuses a second system in one document; this one refuses it the same way.
+      if (target.mode !== 'queue') throw new Error('create called after module-system boot')
+      return modulesClient.createClientModuleSystem(target, { id: MODULES_ID, exports: moduleFace }, options)
+    }),
   }
   win.__ModuleLoader__ = target
   return target
@@ -76,6 +77,7 @@ function installBootPage(workspace?: { whenInitialDataReady?: () => Promise<void
   preloader: HTMLElement
   entry: AppWebEntry
   booting: Promise<void>
+  reloadDocument: ReturnType<typeof vi.fn<() => void>>
 } {
   const container = document.createElement('div')
   const preloader = document.createElement('div')
@@ -108,13 +110,15 @@ function installBootPage(workspace?: { whenInitialDataReady?: () => Promise<void
       }),
     }],
   ])
+  const reloadDocument = vi.fn<() => void>()
   const entry = new AppWebEntry(container, {
     loadBundle: async (url) => {
       if (url !== '/application.js') throw new Error(`missing fixture batch ${url}`)
       for (const registration of registrations.values()) target.load(registration)
     },
+    reloadDocument,
   })
-  return { container, preloader, entry, booting: entry.run() }
+  return { container, preloader, entry, booting: entry.run(), reloadDocument }
 }
 
 /** The grant the API signs a reader in with; only its payload is read. */
@@ -184,6 +188,59 @@ describe('the boot gate waits the reader out', () => {
     expect(container.textContent).not.toContain('mounted')
     expect(window.location.pathname).toBe('/sign-in')
     expect(window.localStorage.getItem('authReferrer')).toBe('/session/abc')
+    await entry.dispose()
+  })
+
+  it('loads the document again, under the cover, when the reader signs in after the session ended', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let signedIn = true
+    installAevenApi(async (route) => {
+      if (!signedIn) return new Response(null, { status: 401 })
+      return route === '/refresh-token' ? Response.json(GRANT) : Response.json(NAMED_PROFILE)
+    })
+    const { container, preloader, entry, booting, reloadDocument } = installBootPage()
+    await booting
+    window.history.pushState(null, '', '/session/abc')
+    signedIn = false
+    leaveForSignIn()
+    await vi.waitFor(() => { expect(container.querySelector('.authenticate')).not.toBeNull() })
+    expect(reloadDocument).not.toHaveBeenCalled()
+
+    // What the screen's success path does: move to the address the reader asked for.
+    signedIn = true
+    window.history.pushState(null, '', '/session/abc')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+
+    await vi.waitFor(() => { expect(reloadDocument).toHaveBeenCalledOnce() })
+    expect(window.location.pathname).toBe('/session/abc')
+    // The cover stays up until the new document paints its own.
+    expect(preloader.classList.contains('hide')).toBe(false)
+    expect(preloader.classList.contains('screen-hidden')).toBe(false)
+    expect(error).not.toHaveBeenCalled()
+    await entry.dispose()
+  })
+
+  it('shows a boot failure that follows a sign-in, although the screen had taken the page', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let signedIn = false
+    installAevenApi(async (route) => {
+      if (!signedIn) return new Response(null, { status: 401 })
+      return route === '/refresh-token' ? Response.json(GRANT) : Response.json(NAMED_PROFILE)
+    })
+    const { container, entry, booting } = installBootPage()
+    await vi.waitFor(() => { expect(container.querySelector('.authenticate')).not.toBeNull() })
+    const facade = win.__ModuleLoader__
+    if (facade === undefined) throw new Error('the page installed no facade')
+    facade.create = () => { throw new Error('the module system did not start') }
+
+    signedIn = true
+    window.history.pushState(null, '', '/')
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    await booting
+
+    // Read from the document: a report written into a detached page is the blank page a reader sees.
+    expect(document.body.textContent).toContain('the module system did not start')
+    expect(error).toHaveBeenCalledOnce()
     await entry.dispose()
   })
 

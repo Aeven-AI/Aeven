@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import clsx from 'clsx'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
@@ -77,7 +77,21 @@ function progressLabel(todos: readonly TodoItem[], t: TodoPanelProps['t']): stri
 
 export function TodoPanel({ todos, t }: TodoPanelProps) {
   const [collapsed, setCollapsed] = useState(true)
+  // The rows outlive `collapsed` until the closing height transition ends, so they stay drawn while the list shrinks.
+  const [rowsMounted, setRowsMounted] = useState(false)
+  const revealRef = useRef<HTMLDivElement | null>(null)
+  useLayoutEffect(() => {
+    const reveal = revealRef.current
+    if (!collapsed || !rowsMounted || reveal === null) return
+    // Under reduced motion the height has no transition, so no end event would unmount the rows.
+    if (!(Number.parseFloat(getComputedStyle(reveal).transitionDuration) > 0)) setRowsMounted(false)
+  }, [collapsed, rowsMounted])
   if (todos.length === 0) return null
+
+  const toggle = (): void => {
+    if (collapsed) setRowsMounted(true)
+    setCollapsed(!collapsed)
+  }
 
   return (
     <section className={css.root} data-testid="todo-panel" aria-label={t('todo.title')}>
@@ -86,7 +100,7 @@ export function TodoPanel({ todos, t }: TodoPanelProps) {
           type="button"
           className={css.header}
           aria-expanded={!collapsed}
-          onClick={() => { setCollapsed(v => !v) }}
+          onClick={toggle}
         >
           <span className={css.lead} aria-hidden><IconChecklistOutline14 /></span>
           <span className={css.title}>{t('todo.title')}</span>
@@ -95,16 +109,26 @@ export function TodoPanel({ todos, t }: TodoPanelProps) {
             {collapsed ? <IconChevronUpOutline14 /> : <IconChevronDownOutline14 />}
           </span>
         </button>
-        {!collapsed && (
-          <ul className={clsx(css.list, 'no-scrollbar')}>
-            {todos.map(item => (
-              <li key={item.content} className={css.item} data-status={item.status}>
-                <span className={css.glyph} aria-hidden><StatusGlyph status={item.status} /></span>
-                <span className={css.content}>{item.content}</span>
-              </li>
-            ))}
-          </ul>
-        )}
+        <div
+          ref={revealRef}
+          className={css.reveal}
+          data-open={collapsed ? undefined : ''}
+          style={{ '--avn-todo-count': String(todos.length) } as CSSProperties}
+          onTransitionEnd={(event) => {
+            if (collapsed && event.target === event.currentTarget) setRowsMounted(false)
+          }}
+        >
+          {rowsMounted && (
+            <ul className={clsx(css.list, 'no-scrollbar')}>
+              {todos.map(item => (
+                <li key={item.content} className={css.item} data-status={item.status}>
+                  <span className={css.glyph} aria-hidden><StatusGlyph status={item.status} /></span>
+                  <span className={css.content}>{item.content}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
     </section>
   )

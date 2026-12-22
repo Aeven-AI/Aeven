@@ -5,11 +5,12 @@
    properties compose with any `transform` the owner places the popup with. */
 .motion {
   transform-origin: var(--avn-popup-origin, top left);
-  /* The fade finishes early so the popup is readable at once; the longer,
-     softer grow settles it without a visible stop. */
+  /* The fade finishes early, while the popup still has most of its growth
+     ahead: growth that happens before the popup is opaque reads as a plain
+     fade instead of as coming from the origin. */
   animation:
-    avn-popup-fade-in 120ms ease-out,
-    avn-popup-grow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    avn-popup-fade-in 140ms ease-out,
+    avn-popup-grow 340ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* Leaving runs one animation: its end unmounts the popup, so the popup takes
@@ -27,7 +28,7 @@
 
 @keyframes avn-popup-grow {
   from {
-    scale: 0.96;
+    scale: 0.8;
     translate: 0 var(--avn-popup-shift, 0px);
   }
 }
@@ -35,7 +36,7 @@
 @keyframes avn-popup-out {
   to {
     opacity: 0;
-    scale: 0.97;
+    scale: 0.8;
     translate: 0 var(--avn-popup-shift, 0px);
   }
 }

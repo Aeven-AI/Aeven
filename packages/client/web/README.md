@@ -39,7 +39,12 @@ Boot runs in two stages: the module stage adopts the parser-loaded bootstrap bat
 
 The normal Web shell carries `#avn-preloader` before the application root. The production build inlines its stylesheet in the document head so the full-screen background, brand mark, and spinner paint from the document bytes; remaining stylesheets load without blocking that paint. `AppWebEntry` fades that visual after the plugin tree has activated, the application owns the mount point, and — when `uiWorkspace` is present — the first sidebar lists and selected conversation history have arrived.
 
-`BootPage` uses plain DOM and local CSS as the failure fallback. It stays visually silent while the static preloader owns loading, then reports an import or activation failure by name and reason after the kernel immediately uncovers it. Documents without the static shell retain BootPage's progress spinner.
+`BootPage` uses plain DOM and local CSS as the failure fallback. It stays visually silent while the static preloader owns loading, then reports an import or activation failure by name and reason after the kernel immediately uncovers it. Documents without the static shell retain BootPage's progress spinner. A failure after a sign-in is reported the same way: the page takes the mount point back from the screen that displaced it.
+
+<a id="when-the-session-ends"></a>
+### When the session ends
+
+A session that ends while the application runs disposes the plugin tree and shows the sign-in screen in the same document. A document boots the application once, so the session that follows loads the document again at the reader's address, under the preloader. The new document carries the current boot graph and nothing the earlier account's plugins held in memory.
 
 ### The shared module table
 

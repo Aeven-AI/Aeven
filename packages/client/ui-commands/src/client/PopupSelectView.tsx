@@ -133,7 +133,8 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     }
     const card = cardRef.current
     if (card === null) return
-    const width = card.getBoundingClientRect().width
+    // Layout width: the opening animation still scales the card's client rect here.
+    const width = card.offsetWidth
     if (width > minWidth + 1) setMinWidth(width)
   }, [motion.present, state.search, state.options, state.status, minWidth])
 
