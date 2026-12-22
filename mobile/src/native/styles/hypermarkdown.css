@@ -1,0 +1,8 @@
+/* Added to the web's hypermarkdown.css. A diagram's box scrolls sideways on the web only to clip; its drawing is always as
+   wide as the box. Natively it needs no scroller, and none of the room the web makes in it for the overhanging controls. */
+.hypermarkdown .mermaid-wrapper .mermaid-container .mermaid-content .mermaid-scroll {
+  overflow: visible;
+  width: 100%;
+  margin-left: 0;
+  padding-left: 0;
+}

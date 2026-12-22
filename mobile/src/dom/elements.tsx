@@ -1062,6 +1062,9 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
   const placeholder = element.node?.pseudo('placeholder')
   const controlled = typeof props['value'] === 'string' || typeof props['value'] === 'number' ? String(props['value']) : undefined
   if (controlled !== undefined) element.fieldValue = controlled
+  // Android leaves a field at its cursor, the end of a long text; at rest it shows the start, as the web does.
+  const rewind = (): void => { if (Platform.OS === 'android' && !multiline) (element.native as { setSelection?(start: number, end: number): void } | null)?.setSelection?.(0, 0) }
+  useLayoutEffect(() => { if (document.activeElement !== element) rewind() }, [controlled]) // eslint-disable-line react-hooks/exhaustive-deps -- for each new text
   const send = (name: string, fields: Record<string, unknown> = {}): DomEvent => { const event = new DomEvent(name, { bubbles: true, ...fields }); dispatch(element, event); return event }
   return (
     <TextInput
@@ -1090,7 +1093,7 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
       }}
       onSelectionChange={(event) => { element.selection = { ...event.nativeEvent.selection }; document.dispatchEvent(new DomEvent('selectionchange')); send('select') }}
       onFocus={() => { document.activeElement = element; onFocused(true); mark(FOCUS_WITHIN, element); send('focus') }}
-      onBlur={() => { if (document.activeElement === element) { document.activeElement = document.body; mark(FOCUS_WITHIN, null) } onFocused(false); send('blur') }}
+      onBlur={() => { if (document.activeElement === element) { document.activeElement = document.body; mark(FOCUS_WITHIN, null) } onFocused(false); rewind(); send('blur') }}
       onKeyPress={(event) => { send('keydown', { key: event.nativeEvent.key, code: event.nativeEvent.key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, keyCode: event.nativeEvent.key === 'Enter' ? 13 : 0 }) }}
       onSubmitEditing={() => {
         if (multiline) return

@@ -36,3 +36,15 @@
   width: var(--avn-frame-rightbar-open-width);
   pointer-events: none;
 }
+
+/* The cover of a conversation that loads lies right over the conversation. The web has it over the sidebars and moves its
+   edge with the left one; under them it needs no movement, and the corner's controls are never behind it, wherever they
+   stand while the left sidebar leaves. */
+@media screen and (max-width: 1024px) {
+  .frame .coverLayer,
+  .frame[data-sidebar-collapsed] .coverLayer {
+    left: 0;
+    z-index: 48;
+    transition: none;
+  }
+}

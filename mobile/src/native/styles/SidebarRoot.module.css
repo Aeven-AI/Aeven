@@ -31,7 +31,7 @@
     opacity: 1;
   }
   /* The web's icons ride the panel's edge and are cut off where the search ends. Here the box that cuts stands still, as
-     the search does, and the icons move in it. */
+     the search does, and the icons move in it; the slot's own wrapper around them draws no box. */
   .root .headerActions {
     flex: 1 1 0;
     transform: translateX(var(--dsw-aeven-sidebar-width));
@@ -39,12 +39,12 @@
       transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
       opacity var(--dsw-aeven-sidebar-transition-duration) linear;
   }
-  .root .headerActions > * {
+  .root .headerActions > * > * {
     transform: translateX(calc(-1 * var(--dsw-aeven-sidebar-width)));
     transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
   }
   .root.visible .headerActions,
-  .root.visible .headerActions > *,
+  .root.visible .headerActions > * > *,
   .root.visible .content,
   .root.visible .headerLeading,
   .root.visible .sideContentInner {

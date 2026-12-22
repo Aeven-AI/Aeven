@@ -39,4 +39,12 @@
     transform: translateX(var(--dsw-aeven-sidebar-width));
     transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
   }
+  /* The web raises the whole bar with the toggle, so it has to hide the rest, the transcript's top fade included. Here the
+     bar stays under the sidebar and keeps its fade. */
+  .header[data-sidebar-open] {
+    z-index: 30;
+  }
+  .header[data-sidebar-open] > .navBackground {
+    visibility: visible;
+  }
 }

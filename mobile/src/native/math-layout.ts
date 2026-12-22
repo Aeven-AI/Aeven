@@ -282,3 +282,21 @@ export function layoutMath(tree: KatexNode, size: number): readonly MathPart[] {
     return { width, height: (part.height ?? 0) * size, depth: (part.depth ?? 0) * size, marks, role: part.classes?.includes('katex-tag') === true ? 'tag' : 'part' }
   })
 }
+
+/** Move a mark sideways. */
+function moved(mark: Mark, by: number): Mark { return mark.kind === 'line' ? { ...mark, x1: mark.x1 + by, x2: mark.x2 + by } : { ...mark, x: mark.x + by } }
+
+/**
+ * Join the parts of each line: a formula on lines of its own never breaks by itself.
+ * @param parts - the formula's parts.
+ * @returns one part for each line, with the line breaks and tags between them.
+ */
+export function joinLines(parts: readonly MathPart[]): readonly MathPart[] {
+  const out: MathPart[] = []
+  for (const part of parts) {
+    const last = out.at(-1)
+    if (part.role !== 'part' || last?.role !== 'part') { out.push(part); continue }
+    out[out.length - 1] = { role: 'part', width: last.width + part.width, height: Math.max(last.height, part.height), depth: Math.max(last.depth, part.depth), marks: [...last.marks, ...part.marks.map(mark => moved(mark, last.width))] }
+  }
+  return out
+}

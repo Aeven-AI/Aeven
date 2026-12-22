@@ -11,7 +11,7 @@ import { compute } from '../dom/computed'
 import type { DomElement } from '../dom/document'
 import { natives } from '../dom/elements'
 import type { StyleNode } from '../dom/sheet'
-import { layoutMath, type KatexNode, type Mark, type MathPart } from './math-layout'
+import { joinLines, layoutMath, type KatexNode, type Mark, type MathPart } from './math-layout'
 
 interface HastNode { type: string; tagName?: string; value?: string; properties?: Record<string, unknown>; children?: HastNode[] }
 
@@ -56,7 +56,7 @@ function ready(faces: readonly string[]): boolean {
   return missing.length === 0
 }
 
-interface Formula { readonly tree: KatexNode; readonly parts: readonly MathPart[]; readonly sizes: Map<number, readonly MathPart[]> }
+interface Formula { readonly lay: (size: number) => readonly MathPart[]; readonly parts: readonly MathPart[]; readonly sizes: Map<number, readonly MathPart[]> }
 const formulas = new Map<string, Formula>()
 /** Formulas kept laid out: a reply is parsed again with every piece that arrives. */
 const KEPT = 400
@@ -65,16 +65,17 @@ const EM = 100
 
 function layoutOf(formula: Formula, size: number): readonly MathPart[] {
   let parts = formula.sizes.get(size)
-  if (parts === undefined) formula.sizes.set(size, parts = layoutMath(formula.tree, size))
+  if (parts === undefined) formula.sizes.set(size, parts = formula.lay(size))
   return parts
 }
 
 /** Parse a formula, or give back the one parsed before. Throws KaTeX's error. */
-function parse(key: string, tex: string, options: object): Formula {
+function parse(key: string, tex: string, options: Record<string, unknown> & { readonly displayMode?: boolean }): Formula {
   let formula = formulas.get(key)
   if (formula === undefined) {
     const tree = (katex as unknown as { __renderToDomTree(tex: string, options: object): KatexNode }).__renderToDomTree(tex, options)
-    formula = { tree, parts: layoutMath(tree, EM), sizes: new Map() }
+    const lay = (size: number): readonly MathPart[] => options.displayMode === true ? joinLines(layoutMath(tree, size)) : layoutMath(tree, size)
+    formula = { lay, parts: lay(EM), sizes: new Map() }
     if (formulas.size >= KEPT) formulas.delete(formulas.keys().next().value as string)
     formulas.set(key, formula)
   }
@@ -85,7 +86,7 @@ const em = (points: number): string => `${(points / EM).toFixed(4)}em`
 const span = (className: string, children: HastNode[], properties: Record<string, unknown> = {}): HastNode => ({ type: 'element', tagName: 'span', properties: { className: className.split(' '), ...properties }, children })
 
 /** The boxes of a formula in the flow of its text. */
-function boxes(key: string, tex: string, display: boolean, options: object): HastNode[] {
+function boxes(key: string, tex: string, display: boolean, options: Record<string, unknown> & { readonly displayMode?: boolean }): HastNode[] {
   let formula: Formula
   try { formula = parse(key, tex, options) } catch (error) {
     return [span('katex-error', [{ type: 'text', value: tex }], { style: `color:${(options as { errorColor?: string }).errorColor ?? '#cc0000'}`, title: String(error) })]
