@@ -203,6 +203,19 @@
   min-width: 0;
 }
 
+/* Closed, the details have no height and take back the body's gap below them. */
+.appDetails:not([data-open]) {
+  visibility: hidden;
+  margin-bottom: -12px;
+}
+
+.appDetails:not([data-open]) .rowsFold,
+.appDetails:not([data-open]) .listToggle {
+  height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
 .appDetails .card,
 .appDetails .content {
   display: contents;
@@ -427,6 +440,32 @@
   padding-left: 28px;
 }
 
+/* As high as the rows it shows, each a 30px line in 6px of padding. */
+.rowsFold {
+  --deliverable-row: calc(1.875rem + 12px);
+
+  flex: none;
+  height: calc(var(--deliverable-rows) * var(--deliverable-row));
+}
+
+/* The composer's to-do list opens and closes with the same motion. */
+.appDetails,
+.rowsFold,
+.listToggle {
+  overflow: hidden;
+  transition: 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition-property: height, margin-bottom, padding, visibility;
+}
+
+/* Not 0s: the end of the transition unmounts the hidden rows. */
+@media (prefers-reduced-motion: reduce) {
+  .appDetails,
+  .rowsFold,
+  .listToggle {
+    transition-duration: 1ms;
+  }
+}
+
 /* Every path starts at the left, and every row is as wide as the widest, at least the scroller's width, so the line
    counts end in one column. */
 .rows {
@@ -555,6 +594,7 @@
 .listToggle {
   box-sizing: border-box;
   width: 100%;
+  height: calc(1.125rem + 20px);
   padding: 10px 2px;
   text-align: left;
 }
@@ -693,9 +733,16 @@
 }
 
 @media (pointer: coarse) {
-  .row,
-  .listToggle {
+  .rowsFold {
+    --deliverable-row: max(44px, 1.875rem + 12px);
+  }
+
+  .row {
     min-height: 44px;
+  }
+
+  .listToggle {
+    height: max(44px, 1.125rem + 20px);
   }
 }
 

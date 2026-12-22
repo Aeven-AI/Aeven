@@ -100,16 +100,18 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] To-dos fold open and closed with main's motion
 - [ ] Flashes while content loads
 - [ ] Switching conversations fades with the loader, as on web
-- [ ] Created and edited files fold open and closed with the to-dos' motion, on web and native
+- [~] Created and edited files fold open and closed with the to-dos' motion, on web and native
 - [ ] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer)
 - [ ] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start
 - [ ] Left sidebar closing: the options and folder icons slide over the search icon; web clips them there
 - [ ] The conversation scrolls far too fast: a short scroll moves it many times as far
 - [ ] Loading a conversation shifts its layout and does not end at the end of the conversation
-- [ ] Switches in Settings: the knob stands too far right, outside the track when on
+- [x] Switches in Settings: the knob stood outside the track
 - [ ] The "?" beside a settings label stands too low, and on a line of its own at Recovery key
-- [ ] Settings: buttons and the close button are black in dark mode, compare with web
-- [ ] Scrolling the Settings content is janky
+- [x] Settings: buttons and the close button are black in dark mode (as on web, whose Settings sets #111 and #000)
+- [~] Scrolling the Settings content is janky (Account: 3 of 285 frames late now)
 - [ ] Bullets and numbers of lists in the conversation are missing
 - [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
-- [ ] App card: the file details are broken when folded out (since the folding animation)
+- [~] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now)
+- [ ] App card: long paths end in … instead of scrolling sideways; the name's pill shows while the header is not pinned
+- [ ] Starting waits 2 to 5 s for the account's lists and history after the app itself is ready in 0.5 s

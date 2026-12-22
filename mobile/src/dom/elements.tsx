@@ -318,7 +318,7 @@ function useMotion(tag: () => number | undefined, style: Computed, able: boolean
 function spaced<Box extends object>(box: Box): Box {
   const { marginLeft, marginRight, paddingLeft, paddingRight, width, backgroundColor, borderLeftWidth } = box as Record<string, unknown>
   const px = (value: unknown): number => typeof value === 'number' ? value : 0
-  if ((px(marginLeft) <= 0 && px(marginRight) <= 0) || width !== undefined || backgroundColor !== undefined || px(borderLeftWidth) > 0) return box
+  if ((px(marginLeft) <= 0 && px(marginRight) <= 0) || width !== undefined || (backgroundColor !== undefined && backgroundColor !== 'transparent') || px(borderLeftWidth) > 0) return box
   return { ...box, marginLeft: 0, marginRight: 0, paddingLeft: px(paddingLeft) + px(marginLeft), paddingRight: px(paddingRight) + px(marginRight) }
 }
 

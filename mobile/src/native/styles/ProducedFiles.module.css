@@ -7,11 +7,10 @@
   flex: none;
   width: 28px;
 }
-/* As high as a row: a 30px line in 6px of padding. */
 .icon {
   display: flex;
   align-items: center;
-  height: calc(1.875rem + 12px);
+  height: var(--deliverable-row);
   padding-left: 2px;
   color: var(--dsw-alias-label-tertiary);
 }
