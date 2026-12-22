@@ -6,6 +6,8 @@
  * price, because the API decides what is charged.
  */
 
+import type { PlanSeller } from './store.ts'
+
 /** A billing period; both instants are ISO strings and `endsAt` is exclusive. */
 export interface BillingPeriod {
   readonly id: string
@@ -45,8 +47,10 @@ export interface CloudSubscription {
   /** Monthly price, or null for a plan that is not sold. */
   readonly price: { readonly monthlyUsdMicros: number; readonly currency: string } | null
   readonly billingPeriod: BillingPeriod
-  /** Whether a Stripe subscription holds the plan, so it is changed rather than bought. */
+  /** Whether a paid subscription holds the plan, so it is changed rather than bought. */
   readonly managed: boolean
+  /** Who sold that subscription, null without one; absent from servers that sell through Stripe only. */
+  readonly provider?: PlanSeller | null
   /** Whether the subscription ends at the period end. */
   readonly cancelAtPeriodEnd: boolean
   /** The plan a scheduled downgrade moves to, and when. */
@@ -133,7 +137,7 @@ export interface PaymentBreakdown {
  * One line of `GET /api/cloud/payments`: money the reader paid.
  *
  * A `credit` line is purchased credit from the wallet; a `subscription` line is a plan
- * invoice Stripe collected. Both are money in, which is why one list holds them.
+ * payment Stripe or a phone's app store collected. Both are money in, which is why one list holds them.
  * `amountUsdMicros` is what was charged, fee and VAT included; `breakdown` holds the
  * parts, and is absent from servers that predate it.
  */

@@ -6,6 +6,7 @@ import './src/dom/priority'
 import { registerRootComponent } from 'expo'
 import { LogBox } from 'react-native'
 import { App } from './src/App'
+import './src/native/store'
 
 if (__DEV__) LogBox.ignoreAllLogs()
 registerRootComponent(App)

@@ -59,6 +59,8 @@ const config: ExpoConfig = {
     'expo-sharing',
     'expo-image',
     'expo-video',
+    // Plans and credit sold through the App Store and Google Play (`src/native/store.ts`).
+    'expo-iap',
     // Dictation and calls' recordings listen; the camera dialog looks and records clips with sound.
     ['expo-audio', { microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.' }],
     ['expo-camera', { cameraPermission: 'Æven uses the camera for the photos and clips you attach.', microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.', recordAudioAndroid: true }],

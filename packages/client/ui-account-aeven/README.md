@@ -15,6 +15,8 @@ Account settings also owns the reader's picture: a photo control opens the picke
 
 Account → Security provides a two-factor authentication switch. Enabling it opens QR-code enrollment and requires an authenticator code before activation; recovery codes appear once. Disabling requires an authenticator or unused recovery code. The switch reflects confirmed protection; cancelling or a refused code leaves it unchanged. Unavailable status disables the switch and offers a retry. These controls stay inside Account settings. The page calls these operations through the published reader’s authenticated `mfa` method.
 
+In the phone app, which announces its app store as `window.avnStore`, plans and credit are sold only through that store: plans by the week, at the store's own prices. The dialog before the store's payment sheet names the part of the price the store keeps. A plan is changed where it was bought, so a reader who pays by card manages it on the web, and a reader who pays through a store manages it there. Restore purchases hands over again what the reader bought earlier. Where the API sells nothing through that store, the page offers nothing to buy.
+
 The page ends with Your data: Export data downloads a zip of everything the account keeps on the Host the page talks to and on the Aeven API, streamed by [host-account-data](../../host/account-data/README.md); Delete account, the page's last row, opens a dialog that names what deletion removes and costs, asks for the account's email and, with two-factor protection on, a code, then signs the reader out. The account is erased after 30 days, and signing in before then shows a restore screen. Each row's question icon opens the longer explanation.
 
 ## Table of Contents
@@ -80,6 +82,8 @@ The feature exists only in the browser, but a browser-only row still has to be a
 | [`src/client/index.ts`](src/client/index.ts) | Reads the published reader, registers locales, and claims the navigation-band seat |
 | [`src/client/AccountMenu.tsx`](src/client/AccountMenu.tsx) | The menu: the reader and plan, their account page, settings, sign out |
 | [`src/client/AccountSection.tsx`](src/client/AccountSection.tsx) | The Account page: the reader's picture, the plan, credits, usage, and security |
+| [`src/client/store.ts`](src/client/store.ts) | The app store the phone app announces, joined to the API's store routes |
+| [`src/client/StoreDialog.tsx`](src/client/StoreDialog.tsx) | Price, the store's part of it and the renewal terms, before the store's payment sheet |
 | [`src/client/Avatar.tsx`](src/client/Avatar.tsx) | Uploaded picture, or the initial on a black disc |
 | [`src/client/locales.ts`](src/client/locales.ts) | The `account.aeven` locale namespace and its keys |
 
