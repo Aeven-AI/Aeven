@@ -7,13 +7,13 @@ import {
   Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
   createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
-import { Animated as NativeAnimated, findNodeHandle, Image, Platform, processColor, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { findNodeHandle, Image, Platform, processColor, ScrollView, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, inFlow, sameStyle, transitionRows, type Computed } from './computed'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
-import { BackdropSource, BackdropView, canMove, maskView, moveView, type Mask } from '../../modules/motion'
+import { BackdropSource, BackdropView, canMove, maskView, moveView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -111,7 +111,7 @@ function restyle(element: DomElement): boolean {
 export function restyleInside(element: DomElement): void {
   let changed = false
   for (const child of element.childElements) if (restyle(child)) changed = true
-  if (changed) for (const child of element.childElements) child.followPlace?.()
+  if (changed) for (const child of element.childElements) followPlace(child)
 }
 
 /**
@@ -128,6 +128,9 @@ export function mark(flag: number, element: DomElement | null): void {
   for (const node of now) if ((node.flags & flag) === 0) { node.flags |= flag; restyle(node) }
 }
 const marked = new Map<number, readonly DomElement[]>()
+
+/** Restyle an element if it stands elsewhere among its siblings than it did. */
+function followPlace(element: DomElement | null): void { if (element?.takePlace?.() === true) element.replaced?.() }
 
 /** Where an element stands among its siblings, in the values its rules and margins read. */
 function placeOf(element: DomElement, exact: boolean): Position | undefined {
@@ -403,6 +406,15 @@ function gridTracks(template: string): readonly { grow: number; basis: number | 
   })
 }
 
+/** Whether every item of a grid lies on its first cell, one over the other. */
+function isPile(style: Computed, known: readonly (Computed | undefined)[]): boolean {
+  return style.columns === undefined && /grid$/u.test(style.display) && known.length > 1 && known.some(item => item?.css['grid-area'] === '1 / 1') && known.every(item => item === undefined || item.css['grid-area'] === '1 / 1')
+}
+/** Lay the items of a pile over the first, which gives the cell its size. */
+function pile(items: readonly ReactNode[], { box }: Computed): ReactNode {
+  const { flexDirection, alignItems, justifyContent } = box
+  return keyed(items).map((item, index) => index === 0 ? item : <View key={`over-${index}`} pointerEvents="box-none" style={[VEIL, { flexDirection, alignItems, justifyContent }] as never}>{item}</View>)
+}
 function gridRows(children: ReactNode, style: Computed): ReactNode {
   const tracks = gridTracks(style.columns ?? '')
   if (tracks.length < 2) return children
@@ -420,24 +432,6 @@ function gridRows(children: ReactNode, style: Computed): ReactNode {
   return rows
 }
 
-const scrollHandlers = new WeakMap<DomElement, unknown>()
-/** One handler per scroller: the offset moves on the UI thread, the web's `scroll` event follows in JavaScript. */
-function scrollHandler(owner: DomElement, offset: NativeAnimated.Value): unknown {
-  let handler = scrollHandlers.get(owner)
-  if (handler === undefined) {
-    scrollHandlers.set(owner, handler = NativeAnimated.event([{ nativeEvent: { contentOffset: { y: offset } } }], {
-      useNativeDriver: true,
-      listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-        const { contentOffset, contentSize } = event.nativeEvent
-        owner.scrolled(contentOffset, contentSize)
-        dispatch(owner, new DomEvent('scroll'))
-        checkVisibility()
-      },
-    }))
-  }
-  return handler
-}
-
 /** The element whose box holds this one's; `display: contents` elements between them have none. */
 function boxParent(element: DomElement): DomElement {
   let parent = element.parentElement ?? document.body
@@ -445,41 +439,19 @@ function boxParent(element: DomElement): DomElement {
   return parent
 }
 
-/** Style that holds a sticky box at its scroller's edge, driven on the UI thread by the scroll position. */
-function useSticky(element: DomElement, sticky: Computed['sticky']): object | undefined {
-  const [pin, setPin] = useState<{ readonly key: string; readonly style: object }>()
+/** Hold a `position: sticky` box at its scroller's edge; the native side places it before each frame. */
+function useSticky(element: DomElement, sticky: Computed['sticky']): void {
   const top = sticky?.top
   const bottom = sticky?.bottom
   useLayoutEffect(() => {
-    if (top === undefined && bottom === undefined) return
-    let scroller = element.parentElement
-    while (scroller !== null && scroller.scrollPart === undefined) scroller = scroller.parentElement
-    if (scroller === null) return
-    const around = scroller
-    const measure = (): void => {
-      const frame = around.getBoundingClientRect()
-      const own = element.getBoundingClientRect()
-      const holder = boxParent(element)
-      const block = holder === around ? { y: frame.y - around.scroll.y, height: Math.max(around.scroll.height, frame.height) } : holder.getBoundingClientRect()
-      if (own.height === 0 || frame.height === 0) return
-      const start = own.y - frame.y + around.scroll.y
-      const from = block.y - frame.y + around.scroll.y
-      const room = top !== undefined ? from + block.height - start - own.height : start - from
-      const [input, output] = top !== undefined
-        ? [[start - top, start - top + Math.max(room, 1)], [0, Math.max(room, 0)]]
-        : [[start + own.height + (bottom ?? 0) - frame.height - Math.max(room, 1), start + own.height + (bottom ?? 0) - frame.height], [-Math.max(room, 0), 0]]
-      const key = [...input, ...output].map(Math.round).join()
-      setPin(before => before?.key === key ? before : { key, style: { transform: [{ translateY: (around.scrollOffset as NativeAnimated.Value).interpolate({ inputRange: input, outputRange: output, extrapolate: 'clamp' }) }] } })
-    }
-    const later = (): void => { requestAnimationFrame(measure) }
-    measure()
-    around.contentListeners.add(later)
-    element.layoutListeners.add(later)
-    around.layoutListeners.add(later)
-    if (around.layoutListeners.size === 1) around.update?.()
-    return () => { around.contentListeners.delete(later); element.layoutListeners.delete(later); around.layoutListeners.delete(later) }
+    const tag = tagOf(element.native)
+    if (tag === undefined || (top === undefined && bottom === undefined)) return
+    // It stays within the box around it, which therefore has to be a view of its own.
+    const holder = boxParent(element)
+    if (holder.scrollPart === undefined && !holder.solid) { holder.solid = true; holder.update?.() }
+    stickView(tag, { ...top === undefined ? {} : { top }, ...bottom === undefined ? {} : { bottom } })
+    return () => { stickView(tag, null) }
   }, [element, top, bottom])
-  return top === undefined && bottom === undefined ? undefined : pin?.style
 }
 
 const LISTENED = ['onClick', 'onPointerDown', 'onPointerUp', 'onPointerMove', 'onMouseDown', 'onContextMenu', 'onTouchStart', 'onTouchMove', 'onTouchEnd', 'onDoubleClick', 'href'] as const
@@ -556,16 +528,17 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const exact = tag === 'li' || node.needsCount()
   useLayoutEffect(() => {
     if (!positioned) return
-    const follow = element.followPlace = (): void => {
+    element.takePlace = () => {
       const before = element.place
       const place = placeOf(element, exact)
-      if (place === undefined || (before !== undefined && before.index === place.index && before.last === place.last && before.above === place.above && before.previous?.signature === place.previous?.signature)) return
+      if (place === undefined || (before !== undefined && before.index === place.index && before.last === place.last && before.above === place.above && before.previous?.signature === place.previous?.signature)) return false
       element.place = place
-      restyle(element)
-      if (tag === 'li' && before?.index !== place.index) element.update?.()
+      return true
     }
-    if (around.element.childElements.settled) follow()
-    return () => { element.followPlace = undefined }
+    // A list item draws its number itself.
+    element.replaced = () => { if (restyle(element)) followPlace(element.nextElementSibling); if (tag === 'li') element.update?.() }
+    if (around.element.childElements.settled) around.element.childElements.ask()
+    return () => { element.takePlace = undefined; element.replaced = undefined }
   }, [positioned, exact, element, around.element, tag])
   // `+` rules and collapsing margins read the sibling before; tell the one after when this one restyles.
   const restyled = useRef(node)
@@ -573,7 +546,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     if (restyled.current === node) return
     restyled.current = node
     restyleInside(element)
-    element.nextElementSibling?.followPlace?.()
+    followPlace(element.nextElementSibling)
   }, [node, element])
   // Runs after every child's effects: the children are in, in order.
   useLayoutEffect(() => { element.childElements.settle() }, [element])
@@ -581,8 +554,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const [latched] = useState(style.moving)
   const faded = useRef(false)
   const moving = latched && style.moving
-  const [sticks] = useState(style.sticky !== undefined)
-  const pinned = useSticky(element, sticks ? style.sticky : undefined)
+  const sticks = style.sticky !== undefined
+  useSticky(element, style.sticky)
   const mover = useRef<ComponentRef<typeof View>>(null)
   // A box in a line of text is part of that text's view.
   const written = around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)
@@ -655,7 +628,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const shared = {
     ref: attach,
     ...onLayout === undefined ? {} : { onLayout },
-    ...listens || drives || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
+    ...listens || drives || sticks || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
     ...clickable ? {
       accessible: true, accessibilityRole: (typeof props['role'] === 'string' ? ROLE_NAMES[props['role']] : undefined) ?? ROLES[tag] ?? 'button',
       accessibilityState: { disabled: props['disabled'] === true, ...typeof props['aria-expanded'] === 'boolean' ? { expanded: props['aria-expanded'] } : {}, ...typeof props['aria-checked'] === 'boolean' ? { checked: props['aria-checked'] } : {} },
@@ -751,7 +724,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
         ? <Text key={`text-${index}`} style={[style.text, { flexShrink: 1 }] as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{collapse(String(child), style.css)}</Text>
         : isValidElement(child) && child.key === null ? <Fragment key={`item-${index}`}>{child}</Fragment> : child)
       : dropped ? keyed(list) : children
-    body = inner(false, style.columns === undefined ? wrapped : gridRows(wrapped, style))
+    body = inner(false, style.columns !== undefined ? gridRows(wrapped, style) : isPile(style, list.map(child => childDisplay(node, child))) ? pile(list, style) : wrapped)
   } else body = inner(false, dropped ? keyed(list) : content)
 
   // Inline boxes in a block sit side by side and wrap, as they do on a line.
@@ -771,9 +744,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const owner = style.css['scroll-owner'] === 'parent' ? boxParent(element) : element
     owner.scrollPart = element
     const behind = Platform.OS === 'android' && owner !== element
-    const offset = (owner.scrollOffset ??= new NativeAnimated.Value(0)) as NativeAnimated.Value
     view = (
-      <NativeAnimated.ScrollView
+      <ScrollView
         {...shared} style={behind ? BEHIND_FILL : latched || wrapped ? MOVED_FILL : outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
         showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
         onLayout={(event) => {
@@ -786,17 +758,17 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
           for (const listener of [...owner.contentListeners]) listener()
           checkVisibility()
         }}
-        onScroll={scrollHandler(owner, offset) as never}
-      >{blurred}{marker}{body}</NativeAnimated.ScrollView>
+        onScroll={({ nativeEvent: { contentOffset, contentSize } }) => { owner.scrolled(contentOffset, contentSize); dispatch(owner, new DomEvent('scroll')) }}
+      >{blurred}{marker}{body}</ScrollView>
     )
-    // Its own motion belongs to a box around it: the scroll view reports its offset through React Native's driver.
+    // Its own motion belongs to a box around it.
     if (wrapped && !behind) view = <View ref={mover} collapsable={false} style={outer as never}>{view}</View>
     else if (latched && !behind) view = <AnimatedView style={outer as never}>{view}</AnimatedView>
     if (behind) view = <ConversationTarget scroller={element} style={outer}>{view}</ConversationTarget>
   } else {
-    const Box = sticks ? NativeAnimated.View : latched ? AnimatedView : View
+    const Box = latched ? AnimatedView : View
     const drawn = veil === undefined ? holding : [holding, UNVEILED]
-    view = <Box {...shared} style={(pinned === undefined ? drawn : [drawn, pinned]) as never}>{blurred}{marker}{body}</Box>
+    view = <Box {...shared} style={drawn as never}>{blurred}{marker}{body}</Box>
   }
   if (style.fixed) return <Portal container={document.body} keepSurroundings>{view}</Portal>
   if (style.css['position'] === 'absolute' && POPUP.test(`${style.css['animation'] ?? ''} ${style.css['animation-name'] ?? ''}`)) return <TopLayer element={element} inside={around.element}>{view}</TopLayer>

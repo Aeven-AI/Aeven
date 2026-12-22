@@ -93,9 +93,8 @@ export interface Mask {
 
 interface Native {
   readonly canBlur: boolean
-  move(tag: number, move: Move): void
-  mask?(tag: number, mask: Mask | null): void
-  flush?(): void
+  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick', value]`. */
+  carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   sheet?(tag: number, pulls: boolean): void
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
@@ -103,7 +102,7 @@ interface Native {
 const native = requireOptionalNativeModule<Native>('AevenMotion')
 
 /** Whether this binary holds the module. */
-export const canMove = native !== null
+export const canMove = native?.carry !== undefined
 /** Whether a view's content can be blurred in place (Android 12 and newer). */
 export const canBlur = native?.canBlur === true
 
@@ -113,21 +112,26 @@ export const canBlur = native?.canBlur === true
  * @param tag - the view's native tag.
  * @param move - the values it belongs at, and how it gets there.
  */
-export function moveView(tag: number, move: Move): void { native?.move(tag, move); handOver() }
+export function moveView(tag: number, move: Move): void { order([tag, 'move', move]) }
 
 /**
  * Show a view through a gradient.
  * @param tag - the view's native tag.
  * @param mask - the gradient, or null to show the view whole.
  */
-export function maskView(tag: number, mask: Mask | null): void { native?.mask?.(tag, mask); handOver() }
+export function maskView(tag: number, mask: Mask | null): void { order([tag, 'mask', mask]) }
 
-let handing = false
-/** Tell the native side when this task's tree is out of JavaScript's hands: React Native sends it as the task ends. */
-function handOver(): void {
-  if (handing) return
-  handing = true
-  setTimeout(() => { handing = false; native?.flush?.() }, 0)
+/**
+ * Hold a view at an edge of its scroller for as long as its parent view lasts, as `position: sticky` does.
+ * @param tag - the view's native tag.
+ * @param edge - the distance in points from the scroller's top or bottom, or null to let go.
+ */
+export function stickView(tag: number, edge: { readonly top?: number; readonly bottom?: number } | null): void { order([tag, 'stick', edge]) }
+
+const orders: unknown[] = []
+/** Orders leave together as this task ends, just before React Native sends the tree they belong to. */
+function order(entry: unknown): void {
+  if (orders.push(entry) === 1) queueMicrotask(() => { native?.carry?.(JSON.stringify(orders.splice(0))) })
 }
 
 /** Whether a scroll can wait for the layout it was computed for. */
@@ -152,7 +156,6 @@ export function pullSheet(tag: number, onClose: () => void): () => void {
   if (native?.sheet === undefined) return () => {}
   const events = native.addListener?.('onSheetClosed', (event) => { if (event.tag === tag) onClose() })
   native.sheet(tag, true)
-  handOver()
   return () => { events?.remove(); native.sheet?.(tag, false) }
 }
 

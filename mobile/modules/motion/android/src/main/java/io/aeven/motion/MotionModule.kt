@@ -36,11 +36,11 @@ import com.facebook.react.uimanager.common.UIManagerType
 import com.facebook.react.views.scroll.ReactScrollView
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import expo.modules.kotlin.records.Field
-import expo.modules.kotlin.records.Record
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -51,88 +51,92 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private fun JSONObject.child(name: String): JSONObject? = optJSONObject(name)
+private fun JSONObject.numbers(name: String): List<Double>? = optJSONArray(name)?.let { list -> List(list.length()) { list.getDouble(it) } }
+private fun <T> JSONObject.list(name: String, read: (JSONObject) -> T): List<T>? = optJSONArray(name)?.let { list -> List(list.length()) { read(list.getJSONObject(it)) } }
+
 /** A CSS timing function: a cubic Bézier curve, evenly spaced points of `linear()`, or equal steps. */
-class Curve : Record {
-  @Field val bezier: List<Double>? = null
-  @Field val points: List<Double>? = null
-  @Field val steps: Int = 0
+internal class Curve(json: JSONObject) {
+  val bezier = json.numbers("bezier")
+  val points = json.numbers("points")
+  val steps = json.optInt("steps")
 }
 
-class Timing : Record {
-  @Field val ms: Double = 0.0
-  @Field val delayMs: Double = 0.0
-  @Field val curve: Curve? = null
+internal class Timing(json: JSONObject) {
+  val ms = json.getDouble("ms")
+  val delayMs = json.getDouble("delayMs")
+  val curve = json.child("curve")?.let(::Curve)
 }
 
 /** Where a transform puts a box: shares of its own size plus points, factors and degrees. */
-class Place : Record {
-  @Field val xPart: Double = 0.0
-  @Field val x: Double = 0.0
-  @Field val yPart: Double = 0.0
-  @Field val y: Double = 0.0
-  @Field val scaleX: Double = 1.0
-  @Field val scaleY: Double = 1.0
-  @Field val rotate: Double = 0.0
+internal class Place(json: JSONObject) {
+  val xPart = json.getDouble("xPart")
+  val x = json.getDouble("x")
+  val yPart = json.getDouble("yPart")
+  val y = json.getDouble("y")
+  val scaleX = json.getDouble("scaleX")
+  val scaleY = json.getDouble("scaleY")
+  val rotate = json.getDouble("rotate")
 }
 
 /** One keyframe. A frame without a place or an opacity leaves that one to the frames around it. */
-class Frame : Record {
-  @Field val at: Double = 0.0
-  @Field val place: Place? = null
-  @Field val opacity: Double? = null
+internal class Frame(json: JSONObject) {
+  val at = json.getDouble("at")
+  val place = json.child("place")?.let(::Place)
+  val opacity = if (json.has("opacity")) json.getDouble("opacity") else null
 }
 
 /** One CSS animation of transform and opacity. */
-class Play : Record {
-  @Field val frames: List<Frame> = emptyList()
-  @Field val timing: Timing = Timing()
+internal class Play(json: JSONObject) {
+  val frames = json.list("frames", ::Frame).orEmpty()
+  val timing = Timing(json.getJSONObject("timing"))
   /** Number of runs; negative for an endless animation. */
-  @Field val count: Double = 1.0
-  @Field val alternate: Boolean = false
-  @Field val reverse: Boolean = false
+  val count = json.getDouble("count")
+  val alternate = json.getBoolean("alternate")
+  val reverse = json.getBoolean("reverse")
   /** Whether the first frame shows during the delay and the last one after the end. */
-  @Field val before: Boolean = false
-  @Field val after: Boolean = false
+  val before = json.getBoolean("before")
+  val after = json.getBoolean("after")
 }
 
-class Move : Record {
-  @Field val place: Place = Place()
-  @Field val opacity: Double = 1.0
+internal class Move(json: JSONObject) {
+  val place = Place(json.getJSONObject("place"))
+  val opacity = json.getDouble("opacity")
   /** Standard deviation of a Gaussian blur over the view's content, in points. */
-  @Field val blur: Double = 0.0
+  val blur = json.getDouble("blur")
   /** Fixed point of scale and rotation: share and points across, share and points down. */
-  @Field val origin: List<Double>? = null
+  val origin = json.numbers("origin")
   /** How each value gets to its new place; absent to set it at once. */
-  @Field val placing: Timing? = null
-  @Field val fading: Timing? = null
-  @Field val softening: Timing? = null
+  val placing = json.child("placing")?.let(::Timing)
+  val fading = json.child("fading")?.let(::Timing)
+  val softening = json.child("softening")?.let(::Timing)
   /** Whether [plays] replace the animations under way, which otherwise go on. */
-  @Field val replay: Boolean = false
-  @Field val plays: List<Play>? = null
+  val replay = json.optBoolean("replay")
+  val plays = json.list("plays", ::Play)
   /** Whether a fade may flatten the box into one picture, which cuts off what it draws outside itself. */
-  @Field val flat: Boolean = true
+  val flat = json.optBoolean("flat", true)
 }
 
-class MaskStop : Record {
-  @Field val alpha: Double = 1.0
+internal class MaskStop(json: JSONObject) {
+  val alpha = json.getDouble("alpha")
   /** Place along the gradient: a share of its length plus points. */
-  @Field val part: Double = 0.0
-  @Field val points: Double = 0.0
+  val part = json.getDouble("part")
+  val points = json.getDouble("points")
 }
 
-class Mask : Record {
+internal class Mask(json: JSONObject) {
   /** Direction in degrees, 0 to the top and 90 to the right. */
-  @Field val angle: Double = 180.0
-  @Field val stops: List<MaskStop> = emptyList()
+  val angle = json.getDouble("angle")
+  val stops = json.list("stops", ::MaskStop).orEmpty()
   /** Width of the mask's picture as a share of the view's. */
-  @Field val size: Double = 1.0
+  val size = json.optDouble("size", 1.0)
   /** `mask-position` as a share, at rest and where a sweep takes it. */
-  @Field val from: Double = 0.0
-  @Field val to: Double = 0.0
-  @Field val sweepMs: Double = 0.0
+  val from = json.optDouble("from", 0.0)
+  val to = json.optDouble("to", 0.0)
+  val sweepMs = json.optDouble("sweepMs", 0.0)
   /** Share of the sweep's time after which it waits at its end. */
-  @Field val until: Double = 1.0
-  @Field val curve: Curve? = null
+  val until = json.optDouble("until", 1.0)
+  val curve = json.child("curve")?.let(::Curve)
 }
 
 /**
@@ -689,6 +693,63 @@ private class Scrolls : UIManagerListener {
   override fun didScheduleMountItems(uiManager: UIManager) {}
 }
 
+/** `position: sticky`: before each frame, holds a view at an edge of its scroller for as long as its parent lasts. */
+private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
+  private val held = WeakReference(view)
+  private val tag = view.id
+  private val density = view.resources.displayMetrics.density
+  private val top = if (edge.has("top")) edge.getDouble("top").toFloat() * density else null
+  private val bottom = edge.optDouble("bottom", 0.0).toFloat() * density
+  private var watched: ViewTreeObserver? = null
+
+  init {
+    view.addOnAttachStateChangeListener(this)
+    if (view.isAttachedToWindow) onViewAttachedToWindow(view)
+  }
+
+  override fun onViewAttachedToWindow(view: View) { watched = view.viewTreeObserver.also { it.addOnPreDrawListener(this) } }
+  override fun onViewDetachedFromWindow(view: View) {
+    watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
+    watched = null
+  }
+
+  fun stop(view: View) {
+    view.removeOnAttachStateChangeListener(this)
+    onViewDetachedFromWindow(view)
+    view.translationY = 0f
+    all.remove(view)
+  }
+
+  override fun onPreDraw(): Boolean {
+    val view = held.get() ?: return true
+    // React Native hands the view of an unmounted box to a new one.
+    if (view.id != tag) stop(view) else place(view)
+    return true
+  }
+
+  private fun place(view: View) {
+    var y = view.top.toFloat()
+    var box = view.parent as? View
+    while (box != null && box !is ReactScrollView) {
+      y += box.top + box.translationY
+      box = box.parent as? View
+    }
+    val scroller = box ?: return
+    val parent = view.parent as View
+    val shift = if (top != null) (scroller.scrollY + top - y).coerceIn(0f, max(0, parent.height - view.bottom).toFloat())
+    else (scroller.scrollY + scroller.height - bottom - y - view.height).coerceIn(-max(0, view.top).toFloat(), 0f)
+    if (view.translationY != shift) view.translationY = shift
+  }
+
+  companion object {
+    private val all = WeakHashMap<View, Sticky>()
+    fun set(view: View, edge: JSONObject?) {
+      all[view]?.stop(view)
+      if (edge != null) all[view] = Sticky(view, edge)
+    }
+  }
+}
+
 /**
  * Lets a finger pull a sheet down, wholly on the UI thread: the sheet follows it in the frame the touch arrives in, and
  * its content gets a cancel, so nothing inside scrolls or is pressed meanwhile. A finger that starts on something that
@@ -848,28 +909,37 @@ class MotionModule : Module() {
 
     Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))
 
-    Function("move") { tag: Int, move: Move ->
+    Function("carry") { given: String ->
       listen()
-      orders.give(tag) { view -> Motion.of(view).take(tag, move) }
-    }
-
-    Function("mask") { tag: Int, mask: Mask? ->
-      listen()
-      orders.give(tag) { view ->
-        val effects = Effects.of(view)
-        effects.mask = mask
-        effects.run(view)
-        effects.apply(view)
+      val list = JSONArray(given)
+      for (at in 0 until list.length()) {
+        val entry = list.getJSONArray(at)
+        val tag = entry.getInt(0)
+        val value = entry.optJSONObject(2)
+        orders.give(tag, when (entry.getString(1)) {
+          "move" -> Move(value!!).let { move -> { view -> Motion.of(view).take(tag, move) } }
+          "stick" -> { view -> Sticky.set(view, value) }
+          else -> value?.let(::Mask).let { mask -> { view ->
+            val effects = Effects.of(view)
+            effects.mask = mask
+            effects.run(view)
+            effects.apply(view)
+          } }
+        })
       }
+      orders.flush()
     }
 
     Function("sheet") { tag: Int, pulls: Boolean ->
       listen()
-      if (pulls) orders.give(tag) { view -> sheets.set(tag, view) } else main.post { sheets.clear(tag) }
+      if (pulls) {
+        orders.give(tag) { view -> sheets.set(tag, view) }
+        orders.flush()
+      } else {
+        main.post { sheets.clear(tag) }
+      }
       Unit
     }
-
-    Function("flush") { orders.flush() }
 
     Function("scroll") { tag: Int, y: Double?, by: Double, content: Double ->
       listen()

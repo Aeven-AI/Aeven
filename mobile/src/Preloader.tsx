@@ -14,7 +14,8 @@ export function Preloader({ shown }: { shown: boolean }): ReactNode {
     const timer = setTimeout(() => { setPresent(false) }, FADE_MS)
     return () => { clearTimeout(timer) }
   }, [shown])
-  if (!present && !shown) return null
+  // The page watches for this class to know that the cover is gone.
+  if (!present && !shown) return <div id="avn-preloader" className="hide screen-hidden" aria-hidden="true" />
   return (
     <div id="avn-preloader" className={shown ? 'animate entering' : 'animate hide'} style={{ backgroundColor: 'var(--avn-preloader-bg)' }} aria-hidden="true">
       <div className="container">

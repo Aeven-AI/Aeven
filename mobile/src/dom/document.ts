@@ -85,8 +85,22 @@ export class DomTarget {
   }
 }
 
-const camel = (name: string): string => name.replaceAll(/-([a-z])/gu, (_match, letter: string) => letter.toUpperCase())
-const kebab = (name: string): string => name.replaceAll(/[A-Z]/gu, letter => `-${letter.toLowerCase()}`)
+/** Rewrites names, each one once: there are few, and every element is asked for them. */
+function renamer(rewrite: (name: string) => string): (name: string) => string {
+  const known = new Map<string, string>()
+  return (name) => {
+    let found = known.get(name)
+    if (found === undefined) known.set(name, found = rewrite(name))
+    return found
+  }
+}
+const camel = renamer(name => name.replaceAll(/-([a-z])/gu, (_match, letter: string) => letter.toUpperCase()))
+const kebab = renamer(name => name.replaceAll(/[A-Z]/gu, letter => `-${letter.toLowerCase()}`))
+type Test = ReturnType<typeof selectorOf>[number]
+/** Whether a selector asks about one element alone, not about what is around it. */
+function isAlone(test: Test): boolean {
+  return test.u === undefined && test.m.p.every(([name, argument]) => name === 'empty' || (name === 'not' && Array.isArray(argument) && (argument as Test[]).every(isAlone)))
+}
 
 /** Inline style as an object with both access forms; every write reports a change. */
 function styleDeclaration(values: Record<string, string>, changed: () => void): CSSStyleDeclaration & Record<string, string> {
@@ -156,7 +170,6 @@ class ChildList {
   private readonly list = new DomList()
   private readonly late = new Set<DomElement>()
   private places: Map<DomElement, number> | undefined
-  private told = false
   /** Set once the parent itself has mounted. */
   settled = false
 
@@ -205,19 +218,38 @@ class ChildList {
     return this.places.get(child) ?? -1
   }
   /** The parent has mounted: every child it came with is in place. */
-  settle(): void { this.settled = true; this.tell() }
+  settle(): void { this.settled = true; this.ask() }
 
   private changed(): void {
     this.places = undefined
-    if (!this.settled || this.told) return
-    this.told = true
-    queueMicrotask(() => { this.tell() })
+    if (this.settled) this.ask()
   }
-  private tell(): void {
-    this.told = false
-    if (this.list.length + this.late.size === 0 || (this.parent.native === null && !this.parent.isConnected)) return
-    for (const child of [...this.ordered()]) child.followPlace?.()
+  /** Have the children look up their places again, together with everyone else's in this commit. */
+  ask(): void {
+    if (asking.size === 0) queueMicrotask(tell)
+    asking.add(this)
   }
+  /** Children that may stand elsewhere now. */
+  moved(): DomElement[] {
+    const gone = this.list.length + this.late.size === 0 || (this.parent.native === null && !this.parent.isConnected)
+    return gone ? [] : this.ordered().filter(child => child.takePlace?.() === true)
+  }
+}
+const asking = new Set<ChildList>()
+/**
+ * Every element takes its place first and is restyled after, outer ones before what they hold: a commit's elements
+ * mount from the inside out, and restyling each level as it arrives would restyle all it holds once per level.
+ */
+function tell(): void {
+  const lists = [...asking]
+  asking.clear()
+  const moved = lists.flatMap(list => list.moved()).map(element => ({ element, depth: depthOf(element) })).sort((a, b) => a.depth - b.depth)
+  for (const { element } of moved) element.replaced?.()
+}
+function depthOf(element: DomElement): number {
+  let depth = 0
+  for (let node = element.parentElement; node !== null; node = node.parentElement) depth++
+  return depth
 }
 
 /** An element: mounted by the renderer, or created by client code. */
@@ -230,8 +262,10 @@ export class DomElement extends DomTarget {
   node: StyleNode | undefined
   parentElement: DomElement | null = null
   readonly childElements = new ChildList(this)
-  /** Re-reads this element's place among its siblings; set while a rule or a margin depends on it. */
-  followPlace: (() => void) | undefined
+  /** Re-reads this element's place among its siblings and tells whether it changed; set while a rule or a margin depends on it. */
+  takePlace: (() => boolean) | undefined
+  /** Restyles it after {@link takePlace} found it elsewhere. */
+  replaced: (() => void) | undefined
   place: Position | undefined
   /** Pressed and focus-within bits its selectors see, set outside rendering. */
   flags = 0
@@ -250,8 +284,8 @@ export class DomElement extends DomTarget {
   scroll = { x: 0, y: 0, width: 0, height: 0 }
   /** The element whose native view scrolls for this one: itself, or a child drawn as its scrolling part. */
   scrollPart: DomElement | undefined
-  /** Native-driven scroll offset, for boxes that stick while this one scrolls. */
-  scrollOffset: unknown
+  /** Whether a box inside depends on this one being a view of its own. */
+  solid = false
   /** Whether its content is dropped while it is far from the reader; it still counts as having some. */
   skipped = false
   /** Told when the scrolling content changes size. */
@@ -388,7 +422,7 @@ export class DomElement extends DomTarget {
     if (other.contains(this)) return 10
     return this.native?.compareDocumentPosition?.(other.native) ?? 0
   }
-  matches(selector: string): boolean { const node = this.styleNode(); return selectorOf(selector).some(entry => matches(node, entry)) }
+  matches(selector: string): boolean { return selectorOf(selector).some(test => this.passes(test)) }
   closest(selector: string): DomElement | null {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- walks up from this element
     for (let node: DomElement | null = this; node !== null; node = node.parentElement) if (node.matches(selector)) return node
@@ -401,7 +435,7 @@ export class DomElement extends DomTarget {
     const tests = selectorOf(scoped)
     const visit = (element: DomElement): void => {
       for (const child of element.ordered()) {
-        if ((!direct || element === this) && tests.some(test => child.mayMatch(test.m) && matches(child.styleNode(), test))) out.push(child)
+        if ((!direct || element === this) && tests.some(test => child.passes(test))) out.push(child)
         if (child.childElements.size > 0) visit(child)
       }
     }
@@ -410,6 +444,9 @@ export class DomElement extends DomTarget {
   }
   querySelector(selector: string): DomElement | null { return this.querySelectorAll(selector)[0] ?? null }
 
+  private passes(test: Test): boolean {
+    return this.mayMatch(test.m) && matches(this.styleNode(!isAlone(test)), test)
+  }
   /** Whether its own tag, classes and attributes allow a match, asked before anything is built for the full test. */
   private mayMatch(wanted: { readonly t?: string; readonly c: readonly string[]; readonly a: readonly (readonly [string, ...unknown[]])[] }): boolean {
     if (wanted.t !== undefined && wanted.t !== this.localName) return false
@@ -420,11 +457,11 @@ export class DomElement extends DomTarget {
   }
 
   /** A node carrying every attribute, for selector tests outside the cascade. */
-  private styleNode(above = this.parentElement?.styleNode()): MatchNode {
+  private styleNode(around = true): MatchNode {
     const names: Record<string, string> = {}
     for (const name of [...Object.keys(this.props), ...Object.keys(this.attributes)]) { const value = this.getAttribute(name); if (value !== null) names[kebab(name)] = value }
     if (names['id'] === undefined && this.id !== '') names['id'] = this.id
-    return new MatchNode(above, this.localName, this.className, names, this.node?.state ?? 0, this.node?.match.position)
+    return new MatchNode(around ? this.parentElement?.styleNode() : undefined, this.localName, this.className, names, this.node?.state ?? 0, this.node?.match.position)
   }
 
   get textContent(): string { return this.text !== '' ? this.text : textOf(this.props['children']) + [...this.childElements].filter(child => this.props['children'] === undefined || child.props['children'] === undefined).map(child => child.textContent).join('') }
@@ -985,13 +1022,24 @@ function mediaList(query: string): object {
   }
 }
 
+/** A window opened without an address, as a page must within a click. Here nothing opens until it gets one. */
+interface PendingWindow { opener: null; readonly location: { href: string }; close(): void }
+function pendingWindow(): PendingWindow {
+  let closed = false
+  return {
+    opener: null,
+    location: { get href() { return 'about:blank' }, set href(url) { if (!closed) window.openLink?.(url) } },
+    close: () => { closed = true },
+  }
+}
+
 /** Values the window answers beyond the JavaScript globals; the rest falls through to them. */
 export interface DomWindow extends DomTarget {
   readonly location: DomLocation
   readonly history: DomHistory
   readonly localStorage: DomStorage
   readonly sessionStorage: DomStorage
-  open(url?: string | URL, target?: string): null
+  open(url?: string | URL, target?: string): PendingWindow | null
   reload?: () => void
   /** Set by the app: opens a link outside the conversation. */
   openLink?: (url: string) => void
@@ -1023,7 +1071,7 @@ const own: Record<string, unknown> = {
   matchMedia: mediaList, scrollTo: () => {}, scrollX: 0, scrollY: 0, close: () => {}, focus: () => {}, name: '', opener: null,
   getSelection: () => ({ isCollapsed: true, rangeCount: 0, anchorNode: null, focusNode: null, toString: () => '', removeAllRanges: () => {}, addRange: () => {}, getRangeAt: () => undefined }),
   getComputedStyle: (element: DomElement) => computedStyle(element),
-  open: (url?: string | URL) => { if (url !== undefined && url !== '') window.openLink?.(String(url)); return null },
+  open: (url: string | URL = '') => { if (url === '' || url === 'about:blank') return pendingWindow(); window.openLink?.(String(url)); return null },
   ResizeObserver: LayoutObserver, IntersectionObserver: VisibilityObserver, MutationObserver: TreeObserver, DOMRect: DomRect, DOMRectReadOnly: DomRect,
   Element: elementClass(), HTMLElement: HtmlElement, customElements, Node: Object.assign(elementClass() as object, { DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_CONTAINS: 8, ELEMENT_NODE: 1, TEXT_NODE: 3 }),
   HTMLInputElement: elementClass('input'), HTMLTextAreaElement: elementClass('textarea'), HTMLButtonElement: elementClass('button'), HTMLSelectElement: elementClass('select'),

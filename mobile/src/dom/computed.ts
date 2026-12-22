@@ -4,7 +4,7 @@ import { canMove, type Frame, type Mask, type Play, type Timing } from '../../mo
 import { curveOf, milliseconds, placeOf as placeAt, type Driven } from './motion'
 import { Platform, type TextStyle, type ViewStyle } from 'react-native'
 import { getEnv, styleVersion } from './env'
-import { borrows, findKeyframes, type CompiledSheet, type Declaration, type Matched, type StyleNode } from './sheet'
+import { borrows, findKeyframes, type CompiledSheet, type Declaration, type RuleSet, type StyleNode } from './sheet'
 import { clearStops, inkOf, length, linearGradient, placed, plainColors, resolveLengths, split, substitute, type Length } from './values'
 
 type Writable<T> = { -readonly [Key in keyof T]: T[Key] }
@@ -477,6 +477,7 @@ function transforms(css: Longhands, context: { em: number }): Record<string, unk
 }
 
 const BOX_SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
+const CORNERS = [['TopLeft', 'border-top-left-radius'], ['TopRight', 'border-top-right-radius'], ['BottomRight', 'border-bottom-right-radius'], ['BottomLeft', 'border-bottom-left-radius']] as const
 
 /** Colours, borders, shadows, transform and opacity. */
 function paint(css: Longhands, box: Style, context: { em: number }, color: string): void {
@@ -503,8 +504,8 @@ function paint(css: Longhands, box: Style, context: { em: number }, color: strin
     box[`border${side}Color`] = ink(css[`border-${name}-color`] ?? color)
     if (line === 'dashed' || line === 'dotted') box.borderStyle = line
   }
-  for (const corner of ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft']) {
-    const value = css[`border-${corner.replace(/(Left|Right)$/u, '-$1').toLowerCase()}-radius`]
+  for (const [corner, property] of CORNERS) {
+    const value = css[property]
     const radius = value === undefined ? undefined : length(value, context)
     if (radius !== undefined && (radius.px !== 0 || radius.pct !== 0)) box[`border${corner}Radius`] = native(radius)
   }
@@ -620,11 +621,12 @@ export function depth(style: Computed, tag: string, size: number, height: number
 /** The platform's own fixed-width face, which `ui-monospace` and `monospace` name. */
 const MONOSPACE = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 
+const faces = new Map<string, readonly [regular: string, medium: string]>()
 /** Font family for a CSS stack and weight; the app bundles the two cuts of each web face it uses. */
 function fontFamily(stack: string, weight: number): string {
-  if (/^\s*["']?Google Sans Code/iu.test(stack)) return weight >= 500 ? 'GoogleSansCode-Medium' : 'GoogleSansCode-Regular'
-  if (/mono|code/iu.test(stack)) return MONOSPACE
-  return weight >= 500 ? 'GoogleSansFlex-Medium' : 'GoogleSansFlex-Regular'
+  let known = faces.get(stack)
+  if (known === undefined) faces.set(stack, known = /^\s*["']?Google Sans Code/iu.test(stack) ? ['GoogleSansCode-Regular', 'GoogleSansCode-Medium'] : /mono|code/iu.test(stack) ? [MONOSPACE, MONOSPACE] : ['GoogleSansFlex-Regular', 'GoogleSansFlex-Medium'])
+  return known[weight >= 500 ? 1 : 0]
 }
 
 /** Whether a box takes part in the flow its siblings stack in. */
@@ -685,9 +687,36 @@ export function compute(node: StyleNode): Computed {
   let key = `${node.pseudoOf === undefined ? node.tag : ':'}|${set.id}|${parent === undefined ? '' : borrowed ? `=${idOf(parent)}` : legacy(parent)}|${outer === undefined ? '' : outer === parent ? '^' : legacy(outer)}|${node.inlineKey()}`
   if (node.position !== undefined) key += `|${node.position.index === 0}|${node.position.above}`
   let style = shared.get(key)
-  if (style === undefined) shared.set(key, style = cascade(node, set.rules, parent, outer, version))
+  if (style === undefined) shared.set(key, style = cascade(node, set, parent, outer, version))
   node.computed = style
   return style
+}
+
+/** A declaration's longhands with its variables filled in; an undefined one is taken out. */
+interface Settled { readonly text: string; readonly longhands: readonly (readonly [name: string, value: string | undefined])[] }
+/** What a shorthand resets without stating a value for it. */
+const RESETS: Readonly<Record<string, readonly string[]>> = { background: ['background-position', 'background-size', 'background-repeat', 'background-clip'] }
+const settled = new Map<string, Settled>()
+const filled = new WeakMap<object, Map<string, Settled | undefined>>()
+function settle(property: string, value: string, vars: Record<string, string>): Settled | undefined {
+  if (value.includes('var(')) {
+    let known = filled.get(vars)
+    if (known === undefined) filled.set(vars, known = new Map())
+    const key = `${property}:${value}`
+    if (!known.has(key)) { const text = substitute(value, vars); known.set(key, text === undefined ? undefined : settle(property, text, vars)) }
+    return known.get(key)
+  }
+  const key = `${property}:${value}`
+  let known = settled.get(key)
+  if (known === undefined) {
+    const text = plainColors(value)
+    const out: Longhands = {}
+    expand(out, property, text)
+    const reset = RESETS[property]?.filter(name => out[name] === undefined).map(name => [name, undefined] as const) ?? []
+    if (settled.size > 8000) settled.clear()
+    settled.set(key, known = { text, longhands: [...Object.entries(out), ...reset] })
+  }
+  return known
 }
 
 const knownVars = new Map<string, Record<string, string>>()
@@ -695,8 +724,7 @@ const knownVars = new Map<string, Record<string, string>>()
  * One object per distinct set of custom properties. An element that states its variables again with the values they
  * had passes on what it passed on before, so nothing inside it computes or draws anew.
  */
-function sameVars(outer: object, vars: Record<string, string>): Record<string, string> {
-  const key = `${idOf(outer)}|${JSON.stringify(vars)}`
+function sameVars(key: string, vars: Record<string, string>): Record<string, string> {
   const known = knownVars.get(key)
   if (known !== undefined) return known
   if (knownVars.size > 2000) knownVars.clear()
@@ -704,43 +732,47 @@ function sameVars(outer: object, vars: Record<string, string>): Record<string, s
   return vars
 }
 
-function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed | undefined, outer: Computed | undefined, version: number): Computed {
-  const normal: { d: readonly Declaration[]; important: boolean }[] = matched.map(rule => ({ d: rule.declarations, important: false }))
-  const passes = [...normal, ...matched.filter(rule => rule.declarations.some(entry => entry[2] === 1)).map(rule => ({ d: rule.declarations, important: true }))]
-  let vars = parent?.vars ?? EMPTY_VARS
-  let own = false
-  const define = (name: string, value: string): void => {
-    if (!own) { vars = Object.create(vars) as Record<string, string>; own = true }
-    vars[name] = value
-  }
-  for (const pass of passes) for (const [property, value, important] of pass.d) if (property.startsWith('--') && (important === 1) === pass.important) define(property, value)
-  if (node.inline !== undefined) for (const [property, value] of Object.entries(node.inline)) if (property.startsWith('--')) define(property, value)
+/** The custom properties an element has: its parent's, with what its rules and its own style state over them. */
+function varsOf(node: StyleNode, set: RuleSet, outer: Record<string, string>): Record<string, string> {
+  const inline = node.inline === undefined ? [] : Object.entries(node.inline).filter(([property]) => property.startsWith('--'))
+  if (set.variables.length === 0 && inline.length === 0) return outer
+  const key = `${idOf(outer)}|${set.id}|${inline.length === 0 ? '' : JSON.stringify(inline)}`
+  const known = knownVars.get(key)
+  if (known !== undefined) return known
+  const vars = Object.create(outer) as Record<string, string>
+  for (const [property, value] of set.variables) vars[property] = value
+  for (const [property, value] of inline) vars[property] = value
   // A variable stated in terms of others takes its value here, where it is declared, not where it is read.
-  if (own) for (const name of Object.keys(vars)) { const value = substitute(vars[name] as string, vars); if (value === undefined) delete vars[name]; else vars[name] = value }
-  if (own) vars = sameVars(parent?.vars ?? EMPTY_VARS, vars)
+  for (const name of Object.keys(vars)) { const value = substitute(vars[name] as string, vars); if (value === undefined) delete vars[name]; else vars[name] = value }
+  const shared = sameVars(`${idOf(outer)}=${JSON.stringify(vars)}`, vars)
+  knownVars.set(key, shared)
+  return shared
+}
+
+function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, outer: Computed | undefined, version: number): Computed {
+  const vars = varsOf(node, set, parent?.vars ?? EMPTY_VARS)
 
   const css: Longhands = {}
   for (const name of INHERITED) if (parent?.css[name] !== undefined) css[name] = parent.css[name]
   const apply = (property: string, value: string): void => {
-    const substituted = substitute(value, vars)
-    if (substituted === undefined) return
-    const resolved = plainColors(substituted)
+    const found = settle(property, value, vars)
+    if (found === undefined) return
+    const { text: resolved, longhands } = found
     const before = resolved === 'inherit' || resolved === 'unset' || resolved === 'initial' ? parent?.css : undefined
     if (before !== undefined && property !== 'font') {
-      const target: Longhands = {}
-      expand(target, property, resolved)
-      for (const name of Object.keys(target)) {
+      for (const [name, stated] of longhands) {
+        if (stated === undefined) continue
         const inherited = (INHERITED as readonly string[]).includes(name)
         if (resolved === 'inherit' || (resolved === 'unset' && inherited)) { if (before[name] !== undefined) css[name] = before[name] as string; else delete css[name] }
         else delete css[name]
       }
       return
     }
-    expand(css, property, resolved)
+    for (const [name, stated] of longhands) if (stated === undefined) delete css[name]; else css[name] = stated
     if (property === 'font' && resolved === 'inherit') for (const name of ['font-style', 'font-weight', 'font-size', 'line-height', 'font-family']) css[name] = parent?.css[name] ?? 'normal'
   }
   for (const [property, value] of UA[node.tag] ?? []) apply(property, value)
-  for (const pass of passes) for (const [property, value, important] of pass.d) if (!property.startsWith('--') && (important === 1) === pass.important) apply(property, value)
+  for (const [property, value] of set.properties) apply(property, value)
   if (node.inline !== undefined) for (const [property, value] of Object.entries(node.inline)) if (!property.startsWith('--')) apply(property, value)
 
   const parentSize = parent?.fontSize ?? 16
@@ -864,7 +896,7 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
   const pointer = css['pointer-events']
   if (pointer === 'none') box.pointerEvents = 'box-none'
 
-  const scope = [...matched].reverse().find(rule => rule.declarations.some(([property]) => property === 'animation' || property === 'animation-name'))?.scope
+  const scope = set.animates
   const plays: Play[] = []
   const animated = animations(css, box, scope, vars, context, color, plays)
   const driven = canMove ? drive(css, plays) : undefined

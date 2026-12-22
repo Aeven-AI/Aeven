@@ -48,10 +48,10 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 
 ## Conversation
 
-- [ ] Markdown: chips, lists, tables, code blocks, spacing, math, diagrams
+- [ ] Markdown: everything web renders, looking exactly the same: chips, lists, task lists, tables, quotes, footnotes, code blocks with colours, formulas (KaTeX), diagrams (Mermaid), images, spacing
 - [ ] Words and tokens fade in while a reply arrives
 - [ ] Long file paths and code chips overlap the text
-- [ ] Loader with fade when a conversation opens
+- [~] Loader with fade when a conversation opens (the native start screen never reported that it was gone)
 - [ ] Long conversations load without jumping up and down
 - [ ] Thinking and reasoning rows
 - [ ] Scroll-down button and scroll behaviour
@@ -95,11 +95,11 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] Bottom corners of the composer 20 px instead of web's 30 px (same cause)
 - [~] Avatar popup and composer settings popup do not open; the "+" popup does (popup layer lost its place while the button redrew)
 - [~] Composer settings popup 32 px too far left (a parent without an overflow rule counted as clipping)
-- [ ] "Create link" label outside its button in Share
+- [~] "Create link" label outside its button in Share (boxes stacked in one grid cell were laid below each other; 8 places)
 - [~] Popups and dialogs open and close with main's new motion (closing was skipped natively)
 - [~] To-dos fold open and closed with main's motion
 - [ ] Flashes while content loads
-- [ ] Switching conversations fades with the loader, as on web
+- [~] Switching conversations fades with the loader, as on web (loader seen on film; its fade-out not yet)
 - [~] Created and edited files fold open and closed with the to-dos' motion, on web and native
 - [ ] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer)
 - [ ] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start
@@ -110,9 +110,16 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] The "?" beside a settings label stands too low, and on a line of its own at Recovery key
 - [x] Settings: buttons and the close button are black in dark mode (as on web, whose Settings sets #111 and #000)
 - [~] Scrolling the Settings content is janky (Account: 3 of 285 frames late now)
-- [ ] Bullets and numbers of lists in the conversation are missing
+- [~] Bullets and numbers of lists in the conversation are missing
 - [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
 - [~] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now)
 - [ ] App card: long paths end in … instead of scrolling sideways; the name's pill shows while the header is not pinned
-- [ ] Starting waits 2 to 5 s for the account's lists and history after the app itself is ready in 0.5 s
-- [ ] Connecting a service (Settings › Connectors) opens an empty page in the phone's browser instead of the sign-in page
+- [ ] Starting: the JavaScript thread is the bottleneck. On the slowed emulator ready after 7.7–8.5 s (was 9.6 s); about 1,000 elements at 8 ms each, then batches of older messages. Taps are missed meanwhile
+- [~] App card: its title lies over the buttons right after the conversation loads (sticky parts are placed natively before each frame now)
+- [~] Connecting a service (Settings › Connectors) opens an empty page in the phone's browser instead of the sign-in page
+- [ ] Caching: keep parsed Markdown when a message leaves the screen; keep the last conversations and lists on the phone, so the app opens on them at once
+- [ ] Conversation loader: the avatar and the right toggle disappear for a few seconds after choosing a conversation in the left sidebar
+- [ ] A conversation can jump away from its end after loading
+- [ ] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes
+- [ ] Black half circle left of the refresh icon in the scrolled left sidebar
+- [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids

@@ -38,7 +38,7 @@ export interface Position {
   readonly above: number | undefined
 }
 
-interface Entry { readonly selector: Selector; readonly rule: Rule; readonly order: number; readonly scope: CompiledSheet; readonly need: number; readonly need2: number; readonly structural: boolean; readonly counted: boolean }
+interface Entry extends Matched { readonly selector: Selector; readonly media: readonly string[] | undefined; readonly need: number; readonly need2: number; readonly structural: boolean; readonly counted: boolean }
 
 const byClass = new Map<string, Entry[]>()
 const byTag = new Map<string, Entry[]>()
@@ -79,31 +79,50 @@ function filterOf(names: readonly string[], from = 0, from2 = 0): readonly [numb
   for (const name of names) { const at = bit(name); if (at < 32) low |= 1 << at; else high |= 1 << (at - 32) }
   return [low, high]
 }
-/** Classes a selector needs somewhere above its subject. */
-function needs(selector: Selector): readonly [number, number] {
-  return filterOf((selector.u ?? []).flatMap(([combinator, compound], at) => combinator === '+' || combinator === '~' || (at > 0 && /[+~]/u.test(selector.u?.[at - 1]?.[0] ?? '')) ? [] : compound.c))
+/** A class attribute's names and their filter; elements state few distinct ones. */
+interface Names { readonly list: readonly string[]; readonly low: number; readonly high: number }
+const names = new Map<string, Names>()
+function namesOf(className: string): Names {
+  let known = names.get(className)
+  if (known === undefined) {
+    const list = className.split(/\s+/u).filter(Boolean)
+    const [low, high] = filterOf(list)
+    names.set(className, known = { list, low, high })
+  }
+  return known
 }
 
 /** Every compound some selector tests on an ancestor: all that an element's descendants can tell about it. */
-interface Above { readonly id: number; readonly compound: Compound; readonly positional: boolean }
+interface Above { readonly id: number; readonly compound: Compound; readonly positional: boolean; readonly beside: boolean; readonly need: number; readonly need2: number }
 const aboveKnown = new Set<string>()
 const aboveByClass = new Map<string, Above[]>()
 const aboveByTag = new Map<string, Above[]>()
 const aboveRest: Above[] = []
 let sheetEpoch = 0
-function noteAbove(selector: Selector): void {
-  for (const [, compound] of selector.u ?? []) {
-    noteInner(compound)
-    const key = JSON.stringify(compound)
-    if (aboveKnown.has(key)) continue
-    aboveKnown.add(key)
-    const entry = { id: aboveKnown.size, compound, positional: usesPosition(compound) }
-    const [name] = compound.c
-    if (name !== undefined) push(aboveByClass, name, entry)
-    else if (compound.t !== undefined) push(aboveByTag, compound.t, entry)
-    else aboveRest.push(entry)
+/** @returns the filter of the classes the selector needs somewhere above its subject; siblings share theirs. */
+function noteAbove(selector: Selector): readonly [number, number] {
+  let need = 0
+  let need2 = 0
+  let beside = false
+  const steps = selector.u ?? []
+  // From the top down: the steps above a compound say where it matters, and whether the element before it does.
+  for (let at = steps.length - 1; at >= 0; at--) {
+    const [combinator, compound] = steps[at] as (typeof steps)[number]
+    const key = `${compound.t ?? ''}.${compound.c.join('.')}${compound.a.length + compound.p.length === 0 ? '' : JSON.stringify([compound.a, compound.p])} ${need}/${need2}/${beside}`
+    if (!aboveKnown.has(key)) {
+      aboveKnown.add(key)
+      noteInner(compound)
+      const entry = { id: aboveKnown.size, compound, positional: beside || usesPosition(compound), beside, need, need2 }
+      const [name] = compound.c
+      if (name !== undefined) push(aboveByClass, name, entry)
+      else if (compound.t !== undefined) push(aboveByTag, compound.t, entry)
+      else aboveRest.push(entry)
+    }
+    beside = combinator === '+' || combinator === '~'
+    if (!beside && compound.c.length > 0) [need, need2] = filterOf(compound.c, need, need2)
   }
   noteInner(selector.m)
+  return [need, need2]
 }
 function noteInner(compound: Compound): void {
   for (const [, argument] of compound.p) if (Array.isArray(argument)) for (const inner of argument as Selector[]) noteAbove(inner)
@@ -125,9 +144,8 @@ export function registerSheet(sheet: CompiledSheet): Readonly<Record<string, str
     const at = order++
     for (const selector of rule.s) {
       noteSelector(selector)
-      noteAbove(selector)
-      const [need, need2] = needs(selector)
-      const entry = { selector, rule, order: at, scope: sheet, need, need2, structural: usesPosition(selector.m) || selector.u?.[0]?.[0] === '+' || selector.u?.[0]?.[0] === '~', counted: usesPosition(selector.m, COUNTED) }
+      const [need, need2] = noteAbove(selector)
+      const entry = { selector, declarations: rule.d, specificity: selector.s, media: rule.q, order: at, scope: sheet, need, need2, structural: usesPosition(selector.m) || selector.u?.[0]?.[0] === '+' || selector.u?.[0]?.[0] === '~', counted: usesPosition(selector.m, COUNTED) }
       const [firstClass] = selector.m.c
       const [firstAttribute] = selector.m.a
       if (firstClass !== undefined) push(byClass, firstClass, entry)
@@ -161,16 +179,28 @@ export function media(query: string): boolean {
 /** One distinct list of matched rules in ascending priority; every node the same rules reach shares it. */
 export interface RuleSet {
   readonly id: number
-  readonly rules: readonly Matched[]
   /** Whether a rule takes a property from the parent that does not inherit on its own, as `border-radius: inherit` does. */
   readonly borrows: boolean
+  /** The declarations in the order they apply, important ones last: custom properties, and the others. */
+  readonly variables: readonly Declaration[]
+  readonly properties: readonly Declaration[]
+  /** The sheet whose keyframes an animation here names. */
+  readonly animates: CompiledSheet | undefined
 }
 const ruleSets = new Map<string, RuleSet>()
 function ruleSet(rules: Matched[]): RuleSet {
   rules.sort(bySpecificity)
   const key = rules.map(rule => rule.order).join()
   let set = ruleSets.get(key)
-  if (set === undefined) ruleSets.set(key, set = { id: ruleSets.size, rules, borrows: rules.some(rule => rule.declarations.some(([property, value]) => borrows(property, value))) })
+  if (set === undefined) {
+    const stated = rules.flatMap(rule => rule.declarations)
+    const ordered = stated.some(entry => entry[2] === 1) ? [...stated.filter(entry => entry[2] !== 1), ...stated.filter(entry => entry[2] === 1)] : stated
+    ruleSets.set(key, set = {
+      id: ruleSets.size, borrows: stated.some(([property, value]) => borrows(property, value)),
+      variables: ordered.filter(([property]) => property.startsWith('--')), properties: ordered.filter(([property]) => !property.startsWith('--')),
+      animates: rules.findLast(rule => rule.declarations.some(([property]) => property === 'animation' || property === 'animation-name'))?.scope,
+    })
+  }
   return set
 }
 const PASSED_ON = /^(?:font|color|line-height|letter-spacing|text-align|white-space|cursor|--)/u
@@ -183,11 +213,11 @@ type Matches = { readonly version: number; readonly own: RuleSet; readonly struc
 /** What selectors see of an element, and the rules that reach it. */
 export class MatchNode {
   readonly classes: readonly string[]
-  /** Its tag, classes and tested attributes as text: what a sibling's rules read. */
-  readonly signature: string
   /** Class filter of every ancestor, for ruling a selector out without climbing. */
   readonly above: number
   readonly above2: number
+  private readonly names: Names
+  private text: string | undefined
   private line: Lineage | undefined
   private lineEpoch = -1
   private placed = false
@@ -197,12 +227,14 @@ export class MatchNode {
     readonly parent: MatchNode | undefined, readonly tag: string, className: string,
     readonly attributes: Readonly<Record<string, string>>, readonly state: number, readonly position: Position | undefined,
   ) {
-    this.signature = `${tag}.${className}${JSON.stringify(attributes)}`
-    this.classes = className === '' ? [] : className.split(/\s+/u).filter(Boolean)
-    const above = parent === undefined ? [0, 0] as const : filterOf(parent.classes, parent.above, parent.above2)
-    this.above = above[0]
-    this.above2 = above[1]
+    this.names = namesOf(className)
+    this.classes = this.names.list
+    this.above = parent === undefined ? 0 : parent.above | parent.names.low
+    this.above2 = parent === undefined ? 0 : parent.above2 | parent.names.high
   }
+
+  /** Its tag, classes and tested attributes as text: what a sibling's rules read. */
+  get signature(): string { return (this.text ??= `${this.tag}.${this.classes.join(' ')}${JSON.stringify(this.attributes)}`) }
 
   child(tag: string, className: string, attributes: Readonly<Record<string, string>>, state: number, position: Position | undefined): MatchNode {
     let key = `${tag}|${className}|${state}`
@@ -226,15 +258,16 @@ export class MatchNode {
     const consider = (list: readonly Above[] | undefined): void => {
       if (list === undefined) return
       for (const entry of list) {
+        if ((this.above & entry.need) !== entry.need || (this.above2 & entry.need2) !== entry.need2) continue
         if (entry.positional && this.position === undefined && entry.compound.c.every(name => this.classes.includes(name)) && (entry.compound.t === undefined || entry.compound.t === this.tag)) this.placed = true
-        if (matchesCompound(this, entry.compound)) ids += `${entry.id},`
+        if (matchesCompound(this, entry.compound)) ids += entry.beside ? `${entry.id}^${this.position?.previous?.signature ?? ''},` : `${entry.id},`
       }
     }
     for (const name of this.classes) consider(aboveByClass.get(name))
     consider(aboveByTag.get(this.tag))
     consider(aboveRest)
     const above = this.parent?.lineage()
-    // Elements no selector asks about are alike, however many stand between two that matter.
+    // One element no selector asks about keeps `>` from reaching past it; more of them in a row change nothing.
     if (ids === '' && above?.empty === true) return (this.line = above)
     const key = `${sheetEpoch}:${above?.id ?? ''}|${ids}`
     let line = lineages.get(key)
@@ -255,18 +288,13 @@ export class MatchNode {
       if (list === undefined) return
       for (const entry of list) {
         if ((this.above & entry.need) !== entry.need || (this.above2 & entry.need2) !== entry.need2) continue
-        if (entry.rule.q !== undefined && !entry.rule.q.every(media)) continue
+        if (entry.media !== undefined && !entry.media.every(media)) continue
         const { selector } = entry
         if (entry.structural && this.position === undefined && (selector.m.t === undefined || selector.m.t === this.tag) && selector.m.c.every(name => this.classes.includes(name))) structural = true
         if (entry.counted && selector.m.c.every(name => this.classes.includes(name))) counted = true
         if (!matches(this, selector)) continue
-        const found = { declarations: entry.rule.d, specificity: selector.s, order: entry.order, scope: entry.scope }
-        if (selector.e === undefined) own.push(found)
-        else {
-          const known = pseudo.get(selector.e)
-          if (known === undefined) pseudo.set(selector.e, [found])
-          else known.push(found)
-        }
+        if (selector.e === undefined) own.push(entry)
+        else push(pseudo, selector.e, entry)
       }
     }
     for (const name of this.classes) consider(byClass.get(name))

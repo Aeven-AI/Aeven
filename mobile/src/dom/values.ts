@@ -1,7 +1,7 @@
 /** CSS value text: splitting, `var()` substitution, and lengths including `calc()`, `min()`, `max()` and `clamp()`. */
 
 import { processColor } from 'react-native'
-import { getEnv } from './env'
+import { getEnv, styleVersion } from './env'
 
 /** A length as a sum of pixels and a percentage of the reference box. */
 export interface Length { readonly px: number; readonly pct: number }
@@ -59,8 +59,17 @@ export interface LengthContext { readonly em: number; readonly lineHeight?: numb
 
 const TOKEN = /\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)|\s*([a-z-]+)\(|\s*([()+*/,-])/iyu
 
-/** Parse one length or math expression; undefined for keywords and unsupported units. */
+const lengths = new Map<string, Length | undefined>()
+let lengthsVersion = -1
+/** Parse one length or math expression; undefined for keywords and unsupported units. Each text is parsed once per window state. */
 export function length(text: string, context: LengthContext): Length | undefined {
+  if (lengthsVersion !== styleVersion() || lengths.size > 5000) { lengths.clear(); lengthsVersion = styleVersion() }
+  const key = `${text}|${context.em}|${context.lineHeight}`
+  let known = lengths.get(key)
+  if (known === undefined && !lengths.has(key)) lengths.set(key, known = parseLength(text, context))
+  return known
+}
+function parseLength(text: string, context: LengthContext): Length | undefined {
   const source = text.trim()
   let at = 0
   type Token = { n?: Length; unitless?: boolean; fn?: string; op?: string }
