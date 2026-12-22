@@ -252,6 +252,24 @@ describe('LocalTerminalHandle', () => {
     expect(pty.kills).toEqual(['SIGTERM'])
   })
 
+  it('leaves processes of another user to the shell that launched them', async () => {
+    const pty = new FakePty()
+    const inspector = new FakeInspector()
+    const jailed = { pid: 124, started: 'jailed' }
+    inspector.members = [jailed]
+    inspector.alive.add(124)
+    vi.spyOn(inspector, 'signalProcess').mockImplementation(({ pid }) => {
+      if (pid === 124) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
+    })
+    // The launcher ends its command as it ends, a moment later.
+    pty.onKill = () => { setTimeout(() => { inspector.alive.delete(124) }, 5) }
+    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 1000)
+    const started = Date.now()
+    await handle.terminate()
+    expect(pty.kills).toEqual(['SIGTERM'])
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
   it('keeps an early exit wait pending through descendant cleanup', async () => {
     vi.useFakeTimers()
     const pty = new FakePty()

@@ -16,6 +16,10 @@ function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+function memberKey(member: ProcessIdentity): string {
+  return `${member.pid}:${member.started}`
+}
+
 function signalName(number: number | undefined): NodeJS.Signals | null {
   if (number === undefined || number === 0) return null
   for (const [name, value] of Object.entries(constants.signals)) {
@@ -43,6 +47,8 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   private cleanup: Promise<void> | undefined
   private exited = false
   private trackedDescendants: ProcessIdentity[] = []
+  /** Descendants the system refused this process to signal, by {@link memberKey}. */
+  private readonly outOfReach = new Set<string>()
   /** The spawned shell's start identity; scans stop adopting members once the root pid no longer carries it. */
   private readonly rootIdentity: ProcessIdentity | undefined
 
@@ -192,16 +198,28 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     return survivors
   }
 
-  private signalMembers(members: ProcessIdentity[], signal: 'SIGTERM' | 'SIGKILL'): void {
+  /**
+   * Signal processes; those of another user, as behind the hosted sandbox's launcher, are only noted as out of reach.
+   * @param members - processes to signal.
+   * @param signal - what to send.
+   * @returns the processes within reach.
+   */
+  private signalMembers(members: ProcessIdentity[], signal: 'SIGTERM' | 'SIGKILL'): ProcessIdentity[] {
     for (const member of members) {
       try {
         // Each signal reads its own identity fence, inside this try: a failed
         // read must cost one target, never the rest of a teardown round.
         this.inspector.signalProcess(member, signal)
-      } catch (_alreadyExitedDuringSignal) {
+      } catch (error) {
         // The exact process identity is rechecked; a same-tick exit is success.
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') this.outOfReach.add(memberKey(member))
       }
     }
+    return this.withinReach(members)
+  }
+
+  private withinReach(members: ProcessIdentity[]): ProcessIdentity[] {
+    return members.filter(member => !this.outOfReach.has(memberKey(member)))
   }
 
   private forceStopDescendants(): void {
@@ -219,7 +237,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     const seen = new Set<string>()
     for (const group of groups) {
       for (const member of group) {
-        const key = `${member.pid}:${member.started}`
+        const key = memberKey(member)
         if (seen.has(key)) continue
         seen.add(key)
         members.push(member)
@@ -230,11 +248,9 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
 
   private async stopDescendants(): Promise<ProcessIdentity[]> {
     const captured = this.descendants(this.inspector.snapshot())
-    this.signalMembers(captured, 'SIGTERM')
-    const capturedSurvivors = await this.waitForMembers(captured)
+    const capturedSurvivors = await this.waitForMembers(this.signalMembers(captured, 'SIGTERM'))
     const members = this.unionMembers(capturedSurvivors, this.descendants(this.inspector.snapshot()))
-    this.signalMembers(members, 'SIGKILL')
-    const survivors = await this.waitForMembers(members)
+    const survivors = await this.waitForMembers(this.signalMembers(members, 'SIGKILL'))
     const observed = this.inspector.snapshot()
     return this.survivors(this.unionMembers(survivors, this.descendants(observed)), observed)
   }
@@ -314,11 +330,13 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   }
 
   private async closeOnce(): Promise<void> {
-    let survivors = await this.stopDescendants()
+    // What this user may not signal ends with the shell: its launcher ends the command as it ends.
+    let survivors = this.withinReach(await this.stopDescendants())
     if (survivors.length > 0) {
       throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
     }
     await this.stopShell()
+    await this.waitForMembers(this.trackedDescendants)
     survivors = await this.stopDescendants()
     if (survivors.length > 0) {
       throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
