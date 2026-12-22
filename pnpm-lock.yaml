@@ -11969,6 +11969,12 @@ importers:
       '@aeven/agent':
         specifier: workspace:^
         version: link:../../core/agent
+      '@aeven/agent-loop':
+        specifier: workspace:^
+        version: link:../../core/agent-loop
+      '@aeven/agent-loop-testkit':
+        specifier: workspace:^
+        version: link:../../test-support/agent-loop-testkit
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm

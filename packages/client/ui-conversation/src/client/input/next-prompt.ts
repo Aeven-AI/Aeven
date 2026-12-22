@@ -17,6 +17,7 @@ export class NextPromptPolicy {
   /** Reactive current choice; on before Host settings arrive, as the section's default is. */
   readonly enabled: SnapshotStore<boolean> = createSnapshotStore(true)
 
+  /* jscpd:ignore-start -- mirrors IncludePromptPolicy: one boolean preference per Host settings namespace. */
   /**
    * @param host - the account's durable scope.
    */
@@ -41,4 +42,5 @@ export class NextPromptPolicy {
     if (value === undefined || this.enabled.getSnapshot() === value) return
     this.enabled.set(value)
   }
+  /* jscpd:ignore-end */
 }
