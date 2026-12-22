@@ -59,10 +59,10 @@ export function SketchCanvas({ inputActions, t, onClose }: {
     const element = canvas.current
     if (element === null) return
     const fit = (): void => {
-      const box = element.getBoundingClientRect()
+      // Layout size: the dialog's opening zoom still scales the client rect here.
       const ratio = window.devicePixelRatio || 1
-      element.width = Math.max(1, Math.round(box.width * ratio))
-      element.height = Math.max(1, Math.round(box.height * ratio))
+      element.width = Math.max(1, Math.round(element.offsetWidth * ratio))
+      element.height = Math.max(1, Math.round(element.offsetHeight * ratio))
       repaint()
     }
     fit()

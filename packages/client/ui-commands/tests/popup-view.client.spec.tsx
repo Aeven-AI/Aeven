@@ -149,14 +149,15 @@ describe('PopupSelectView', () => {
   })
 
   it('holds the widest width it has shown instead of narrowing as rows filter away', async () => {
-    // jsdom lays nothing out, so the card is as wide as its row count says: a
-    // stubbed 100px per row makes "the box narrowed" observable.
-    const box = (width: number): DOMRect => ({
-      right: width, left: 0, top: 0, bottom: 0, width, height: 0,
-      x: 0, y: 0, toJSON: () => ({}),
+    // jsdom lays nothing out, so the card's layout width follows its row count,
+    // which makes "the box narrowed" observable. Its client rect is 80% of that,
+    // as while the opening animation still scales the card.
+    const widthOf = (element: HTMLElement): number => 100 + 50 * element.querySelectorAll('[role="option"]').length
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return widthOf(this)
     })
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return box(100 + 50 * this.querySelectorAll('[role="option"]').length)
+      return new DOMRect(0, 0, widthOf(this) * 0.8, 0)
     })
 
     const { search } = await mountOpen()
