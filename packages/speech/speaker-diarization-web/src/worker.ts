@@ -143,7 +143,9 @@ async function open(cache: Cache): Promise<DiarizationModels> {
   if (runtime === undefined || segmentation === undefined || embedding === undefined) throw new Error('Diarization assets are incomplete')
   ort.env.wasm.wasmBinary = runtime
   ort.env.wasm.numThreads = 1
-  const options: ort.InferenceSession.SessionOptions = { executionProviders: ['webgpu'] }
+  // Severity 3 logs errors only: at the default, each model warns that the runtime keeps its shape steps on the CPU,
+  // which it does on purpose.
+  const options: ort.InferenceSession.SessionOptions = { executionProviders: ['webgpu'], logSeverityLevel: 3 }
   const segmenter = await ort.InferenceSession.create(new Uint8Array(segmentation), options)
   const embedder = await ort.InferenceSession.create(new Uint8Array(embedding), options)
   return {
