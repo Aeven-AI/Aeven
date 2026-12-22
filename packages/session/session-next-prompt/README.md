@@ -96,8 +96,9 @@ One request per completed turn, at most `maxMessages` × `maxMessageChars` quote
 
 Independent of the conversation's prefix, which it neither reuses nor changes.
 
-<a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
 
 - **Tool work is not quoted** — the prediction reads messages only, so a step visible only in a tool result cannot be suggested.
 - **A route that always reasons** can spend `maxOutputTokens` before it answers; that turn then has no suggestion.

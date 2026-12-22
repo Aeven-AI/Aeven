@@ -96,8 +96,9 @@ kind: "package-reference"
 
 独立于会话前缀，既不复用也不改变它。
 
-<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
+
+<a id="known-limitations-and-deferred-work"></a>
 
 - **不引用工具工作**——预测只读取消息，因此仅在工具结果中可见的步骤不会被建议。
 - **始终推理的路由**可能在回答前耗尽 `maxOutputTokens`；该轮次便没有建议。

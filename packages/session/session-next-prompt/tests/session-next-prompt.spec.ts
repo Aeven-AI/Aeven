@@ -32,7 +32,7 @@ async function mount(
   if (options.enabled !== undefined) await ctx.plugin(MemorySettings, { doc: { 'next-prompt': { enabled: options.enabled } } })
   const adapter = new MockAdapter(script, reasoning)
   ctx.llm.registerAdapter(['mock'], adapter)
-  const fiber = await ctx.plugin(nextPrompt, { ...nextPrompt.Config(), ...options.config })
+  const fiber = await ctx.plugin(nextPrompt, Object.assign(nextPrompt.Config(), options.config))
   const agent = ctx.agentLoop.create(SessionId('s'), { provider: 'mock', model: 'mock' })
   const say = async (text: string, source: MessageSource = { kind: 'user' }) => {
     agent.followup(createUserMessage({ content: [{ type: 'text', text }], source }))
