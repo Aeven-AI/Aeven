@@ -1,5 +1,5 @@
 /**
- * Notifications on this device: the question after sign-in, the Settings › General switch, the presence this page
+ * Notifications on this device: the question after sign-in, the Settings › Appearance switch, the presence this page
  * reports while the reader looks at a chat (the Aeven API holds back every notification about a chat the reader looks at
  * on one of their devices), the desktop app's notification stream, and opening the chat or the invitation a clicked
  * notification names.
@@ -282,8 +282,7 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'notifications',
-    // The first Advanced row, under the Advanced heading (990).
-    order: 991,
+    order: 10,
     locale: NS,
     inject: (): NotificationsRowInjected => ({
       hooks: { notifications: state },

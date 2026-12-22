@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-16-share-question-and-advanced-switch.md
-2026-12-16-share-question-and-advanced-switch.md: 4a2cafa4b737a689dd440d639a80ff2e7b2bc895
-2026-12-16-share-question-and-advanced-switch.zh.md: e4e68b6f804162038713f54c70eee30771c9c6e8
+2026-12-16-share-question-and-advanced-switch.md: bc6d11d8843bcce6ddb86103a26b0d8458e49e8c
+2026-12-16-share-question-and-advanced-switch.zh.md: 032f9d016b3eb31f6c8a8c35314d88c960c440f8

@@ -14,7 +14,7 @@ A shared link showed the reply alone, so a reader often could not tell what it a
 
 **The Host enforces the choice.** The share request carries no flag: the Host reads the account's setting in the operation that publishes, so no caller can publish the question against it.
 
-**Advanced is a heading over the rows few people change.** Every row of Settings › General ordered after the heading (990) is an Advanced row and always shows. Notifications (991), Your Chrome (992) and Share question (993) come first; Suggestions (1010), Enter while busy (1011) and Permissions (1012) come last.
+**Advanced is a heading over the rows few people change.** The section opens with the Appearance rows (-10), which name its navigation entry and title; a General heading (-5) follows them, over everyday rows such as Notifications, Run in background and Share question. Every row ordered after the Advanced heading (990) is an Advanced row and always shows. Your Chrome (992) comes first; Suggestions (1010), Enter while busy (1011) and Permissions (1012) come last.
 
 ## Alternatives considered
 

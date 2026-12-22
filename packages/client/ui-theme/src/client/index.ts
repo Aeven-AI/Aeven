@@ -513,12 +513,12 @@ export function apply(ctx: ClientContext): void {
 
   ctx.effect(() => ctx.locale.register(SETTINGS_NS, { zh, en, es }), 'ui-theme: settings row dictionaries')
 
-  // A group inside General rather than a page of its own: its rows are a few
-  // preferences, not a list the reader manages.
+  // The first rows of the section, directly under its Appearance title; the
+  // General heading follows them.
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'appearance',
-    order: 200,
+    order: -10,
     locale: SETTINGS_NS,
     children: { 'settings.appearance.item': { kind: 'list', scope: 'root' } },
   }, AppearanceSection))

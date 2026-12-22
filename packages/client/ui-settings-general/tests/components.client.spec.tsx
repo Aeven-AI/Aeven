@@ -55,9 +55,9 @@ describe('GeneralSection', () => {
     return { view, renderSlot }
   }
 
-  it('opens with the General heading and intro above the item slot', () => {
+  it('opens with the Appearance heading and intro above the item slot', () => {
     mount()
-    expect(screen.getByRole('heading', { level: 2, name: 'General' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Appearance' })).toBeTruthy()
     expect(screen.getByText(en['general.intro'])).toBeTruthy()
   })
 

@@ -289,6 +289,8 @@ export class ClientSessions implements ISessions {
   private readonly summaryCache = new WeakMap<SessionListEntry, SessionSummary>()
 
   private readonly scopes = new Map<SessionId, ScopeRecord>()
+  /** Forks still being created or titled, keyed by their request. */
+  private readonly forks = new Map<string, Promise<SessionId>>()
   /** In-flight scope drops remain here after records leave `scopes`, so root disposal can await quiescence. */
   private readonly scopeDrops = new Set<Promise<void>>()
   /**
@@ -546,15 +548,23 @@ export class ClientSessions implements ISessions {
    *   A fractional anchor floors to a real event seq: the frozen nodes of an
    *   interrupted turn carry flow-ordering seqs between two events, and the
    *   wire takes integers only.
+   *   A request equal to one still running joins it, so a second press while
+   *   a long conversation is being copied makes no second child.
    * @returns the child session id.
    * @throws {SessionForkError} with the source id.
    * @throws {Error} when a requested child-title rename fails after creation.
    */
-  async fork(opts: {
-    sessionId: SessionId
-    atSeq?: number
-    increaseTitle?: boolean
-  }): Promise<SessionId> {
+  fork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId> {
+    const key = JSON.stringify([opts.sessionId, opts.atSeq ?? null, opts.increaseTitle === true])
+    const running = this.forks.get(key)
+    if (running !== undefined) return running
+    const started = this.createFork(opts).finally(() => { this.forks.delete(key) })
+    this.forks.set(key, started)
+    return started
+  }
+
+  /** {@link fork} once no equal request runs. */
+  private async createFork(opts: { sessionId: SessionId; atSeq?: number; increaseTitle?: boolean }): Promise<SessionId> {
     const sourceTitle = opts.increaseTitle
       ? this.list.getSnapshot().byId[opts.sessionId]?.title
       : undefined

@@ -1,5 +1,5 @@
 /**
- * Settings → General → Voice row for read-aloud voices. The selector pill opens the popupSelect card's
+ * Settings → Appearance → Voice row for read-aloud voices. The selector pill opens the popupSelect card's
  * markup and behavior — the card the composer's Image model, Video model, and voice rows open — which
  * cannot render here because it lives in the composer's overlay seat. The card lists the languages,
  * searchable by name or subtag; picking one turns it to that language's voices, and picking a voice

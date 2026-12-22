@@ -26,6 +26,7 @@ import type {
 } from './shell-contract.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
+import { GeneralHeading } from './GeneralHeading.tsx'
 import { GeneralSection } from './GeneralSection.tsx'
 import { DeveloperModeRow, type DeveloperModeRowInjected } from './DeveloperModeRow.tsx'
 import { AdvancedHeading } from './AdvancedHeading.tsx'
@@ -52,6 +53,7 @@ export type {
 export type { SettingsKey } from './locales.ts'
 export type { DeveloperModeRowInjected, DeveloperModeRowProps } from './DeveloperModeRow.tsx'
 export type { AdvancedHeadingProps } from './AdvancedHeading.tsx'
+export type { GeneralHeadingProps } from './GeneralHeading.tsx'
 export type { BackgroundModeRowInjected, BackgroundModeRowProps } from './BackgroundModeRow.tsx'
 export type { RecallPreferenceRowInjected, RecallPreferenceRowProps } from './RecallPreferenceRow.tsx'
 export type { MacExportRowInjected, MacExportRowProps } from './MacExportRow.tsx'
@@ -262,7 +264,7 @@ export function apply(ctx: ClientContext): void {
     ctx.slots.inject('settings.general.item', () => ctx.slots.register({
       name: 'settings.general.item',
       id: 'background-mode',
-      order: 1003,
+      order: 20,
       locale: NS,
       inject: (): BackgroundModeRowInjected => ({
         hooks: { backgroundMode },
@@ -288,6 +290,13 @@ export function apply(ctx: ClientContext): void {
       setMacExport: (allowed) => { macExport.setAllowed(allowed) },
     }),
   }, MacExportRow))
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'general-heading',
+    // The Appearance rows (-10) come before it; Language (0) and the rows after it are general.
+    order: -5,
+    locale: NS,
+  }, GeneralHeading))
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'advanced-heading',

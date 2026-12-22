@@ -183,7 +183,7 @@
         workspaceMount: /workspace
 
     # Suggested next message: after a turn the user started, one short call on the conversation's own
-    # model writes the message the composer offers in grey. Settings > General turns it off per account.
+    # model writes the message the composer offers in grey. Settings > Appearance turns it off per account.
     - id: session-next-prompt
       name: '@aeven/session-next-prompt'
 
