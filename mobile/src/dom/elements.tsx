@@ -10,9 +10,13 @@ import {
 import { Animated as NativeAnimated, Image, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
+import { Canvas } from './canvas'
 import { compute, easing, inFlow, sameStyle, type Computed } from './computed'
 import { checkVisibility, dispatch, document, DomElement, DomEvent, trackMounted, window, type NativeHandle } from './document'
 import { fadeOf, FadingRun } from './fade'
+import { Check, Range, Select, type Option } from './fields'
+import { markup } from './html'
+import { Frame, Sound, Video } from './media'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
 import { useRow } from './rows'
 import { EMPTY, FOCUS, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
@@ -343,7 +347,9 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   const className = element.attributes['class'] ?? (typeof props['className'] === 'string' ? props['className'] : '')
   const attributes = relevantAttributes(props)
   for (const name in element.attributes) if (name !== 'class') Object.assign(attributes, relevantAttributes({ [name]: element.attributes[name] }))
-  const given = flatten(props.children)
+  const html = (props['dangerouslySetInnerHTML'] as { __html?: string } | undefined)?.__html
+  const markedUp = html === undefined ? props.children : markup(html, elementType)
+  const given = flatten(markedUp)
   const state = (focused ? FOCUS : 0) | (given.length === 0 ? EMPTY : 0)
   const inline = inlineOf(props['style'], element.inlineStyle)
   const nodeUnder = (parent: StyleNode): StyleNode => parent.child(tag, className, attributes, state, element.place, inline)
@@ -354,7 +360,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   element.drawn = drawing(node)
   // Far rows of a long list hold their height without their content.
   const held = useRow(element, style.css['content-visibility'] === 'auto' && given.length > 0 && style.display !== 'none')
-  const children = held === undefined ? props.children : undefined
+  const children = held === undefined ? markedUp : undefined
   const items = held === undefined ? given : []
 
   useImperativeHandle(ref, () => element, [element])
@@ -449,9 +455,21 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
 
   if (tag === 'br') return around.inText ? '\n' : <Text style={style.text as never}>{'\n'}</Text>
   if (tag === 'svg') return <SvgElement element={element} style={style} props={props} attach={attach} />
+  if (tag === 'input') {
+    const type = props['type']
+    const control = { element, style, box, props, shared }
+    if (type === 'range') return <Range {...control} />
+    if (type === 'checkbox' || type === 'radio') return <Check {...control} />
+    if (type === 'file' || type === 'hidden') return null
+  }
+  if (tag === 'select') return <Select element={element} style={style} box={box} props={props} shared={shared} options={optionsOf(items)} />
+  if (tag === 'video') return <Video element={element} style={style} box={box} props={props} shared={shared} />
+  if (tag === 'audio') return <Sound element={element} style={style} box={box} props={props} shared={shared} />
+  if (tag === 'iframe') return <Frame element={element} style={style} box={box} props={props} shared={shared} />
+  if (tag === 'canvas') return <Canvas element={element} style={style} box={box} shared={shared} />
   if (tag === 'input' || tag === 'textarea') return <Field element={element} style={style} box={box} props={props} attach={attach} onLayout={onLayout} onFocused={setFocused} multiline={tag === 'textarea'} />
   if (tag === 'img') return <Picture element={element} style={style} box={box} props={props} shared={shared} />
-  if (/^(?:style|script|meta|link|title|template|audio|datalist|option)$/u.test(tag)) return null
+  if (/^(?:style|script|meta|link|title|template|source|track|datalist|option)$/u.test(tag)) return null
 
   const before = node.pseudo('before')
   const after = node.pseudo('after')
@@ -465,8 +483,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   )
   if (style.display === 'contents') return inner(around.inText, children)
 
-  const html = (props['dangerouslySetInnerHTML'] as { __html?: string } | undefined)?.__html
-  const content: ReactNode = html === undefined ? children : plainText(html)
+  const content: ReactNode = children
   const texts = (value: ReactNode): ReactNode => typeof value === 'string' ? collapse(value, style.css) : Array.isArray(value) ? Children.map(value as ReactNode[], entry => typeof entry === 'string' ? collapse(entry, style.css) : entry) : value
 
   // Inside a line of text, inline content continues the line and anything else is an inline box.
@@ -479,8 +496,8 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
     return <Text {...shared} style={[style.text, inlinePaint(style)] as never}>{inner(true, texts(content))}</Text>
   }
 
-  const list = arrange(node, style, html === undefined ? items : [content])
-  const dropped = html === undefined && list.length !== items.length
+  const list = arrange(node, style, items)
+  const dropped = list.length !== items.length
   const strings = list.some(isText)
   const known = strings || style.flex ? undefined : list.map(child => childDisplay(node, child))
   const inlineRun = known !== undefined && known.length > 0 && known.every(child => child !== undefined && child.inline)
@@ -586,8 +603,35 @@ function hasBox(style: Computed): boolean {
 }
 function inlinePaint(style: Computed): object | null { return style.box.backgroundColor === undefined ? null : { backgroundColor: style.box.backgroundColor } }
 function hasAbsolute(...nodes: (StyleNode | undefined)[]): boolean { return nodes.some(node => node !== undefined && compute(node).box.position === 'absolute') }
-function plainText(html: string): string {
-  return html.replaceAll(/<br\s*\/?>/giu, '\n').replaceAll(/<[^>]*>/gu, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', '\'').replaceAll('&nbsp;', '\u00a0').replaceAll('&amp;', '&')
+
+/** The choices written inside a select. */
+function optionsOf(children: readonly ReactNode[]): Option[] {
+  return children.flatMap((child): Option[] => {
+    if (!isValidElement<Props>(child)) return []
+    const inner = flatten(child.props.children)
+    if (tags.get(child.type as never) !== 'option') return optionsOf(inner)
+    const label = inner.filter(isText).join('')
+    return [{ value: String(child.props['value'] ?? label), label, disabled: child.props['disabled'] === true }]
+  })
+}
+
+/** A `details` element: its summary, and the rest while it is open. */
+function Details({ props }: { props: Props }): ReactNode {
+  const asked = props['open'] === true
+  const [{ open, last }, set] = useState({ open: asked, last: asked })
+  if (asked !== last) set({ open: asked, last: asked })
+  const held = useRef<DomElement | null>(null)
+  const toggled = useRef(false)
+  useImperativeHandle(props.ref, () => held.current, [])
+  useLayoutEffect(() => {
+    const element = held.current
+    if (element === null) return
+    element['open'] = open
+    element.toggle = () => { toggled.current = true; set(now => ({ ...now, open: !now.open })) }
+    if (toggled.current) { toggled.current = false; dispatch(element, new DomEvent('toggle')) }
+  }, [open])
+  const shown = open ? props.children : keyed(flatten(props.children).filter(child => isValidElement(child) && tags.get(child.type as never) === 'summary'))
+  return <HostElement tag="details" props={{ ...props, ref: held, open, children: shown } as Props} />
 }
 
 function listMarker(style: Computed, element: DomElement): ReactNode {
@@ -606,10 +650,6 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
   const placeholder = element.node?.pseudo('placeholder')
   const controlled = typeof props['value'] === 'string' || typeof props['value'] === 'number' ? String(props['value']) : undefined
   if (controlled !== undefined) element.fieldValue = controlled
-  if (type === 'checkbox' || type === 'radio' || type === 'range' || type === 'file' || type === 'color' || type === 'hidden') {
-    // These draw through their styled siblings; the field itself carries the state and the press.
-    return type === 'file' || type === 'hidden' ? null : <View ref={attach as never} collapsable={false} style={box} />
-  }
   const send = (name: string, fields: Record<string, unknown> = {}): DomEvent => { const event = new DomEvent(name, { bubbles: true, ...fields }); dispatch(element, event); return event }
   return (
     <TextInput
@@ -796,7 +836,7 @@ export function elementType(tag: string): (props: Props) => ReactNode {
   if (component === undefined) {
     component = (SVG_TAGS.has(tag)
       ? (props: Props) => props.children
-      : (props: Props) => <HostElement tag={tag} props={props} />)
+      : tag === 'details' ? (props: Props) => <Details props={props} /> : (props: Props) => <HostElement tag={tag} props={props} />)
     Object.defineProperty(component, 'name', { value: tag })
     components.set(tag, component)
     tags.set(component, tag)

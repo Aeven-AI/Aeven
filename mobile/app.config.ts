@@ -55,6 +55,13 @@ const config: ExpoConfig = {
   plugins: [
     'expo-web-browser',
     'expo-dev-client',
+    'expo-sharing',
+    'expo-image',
+    'expo-video',
+    // Dictation and calls' recordings listen; the camera dialog looks and records clips with sound.
+    ['expo-audio', { microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.' }],
+    ['expo-camera', { cameraPermission: 'Æven uses the camera for the photos and clips you attach.', microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.', recordAudioAndroid: true }],
+    ['expo-image-picker', { photosPermission: 'Æven opens your photos so you can attach them.', cameraPermission: 'Æven uses the camera for the photos and clips you attach.', microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.' }],
     // A Firebase notification that names no channel shows in the channel `src/push.ts` creates.
     ['expo-notifications', { defaultChannel: 'default' }],
     // The mark on white in light mode and on the web client's preloader background (apps/web/src/preloader.css) in dark mode.

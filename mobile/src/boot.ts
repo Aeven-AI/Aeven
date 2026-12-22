@@ -16,6 +16,7 @@ import { document, DomElement, window } from './dom/document'
 import './dom/inspect'
 import { trace } from './trace'
 import { invalidateStyles, updateEnv } from './dom/env'
+import { installShell } from './native/shell'
 import { ROSTER } from './roster'
 import { setAppearance, type Preference } from '../modules/app-appearance'
 
@@ -200,6 +201,7 @@ export async function boot(): Promise<void> {
     window.history.replaceState(null, '', `${APP_ORIGIN}/`)
     // A path is relative to the page in the web client; native fetch needs the whole address.
     window['fetch'] = (input: unknown, init?: RequestInit) => fetch((typeof input === 'string' || input instanceof URL ? new URL(input, `${APP_ORIGIN}/`).href : input) as never, init)
+    installShell()
     trace('[boot] painted')
     const [page] = await Promise.all([loadPage(), loadStorage()])
     for (const [name, value] of Object.entries(page)) window[name] = value

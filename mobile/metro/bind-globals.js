@@ -7,7 +7,8 @@ const NAMES = new Set(['document', 'window', 'globalThis', 'self', 'navigator', 
   'getComputedStyle', 'getSelection', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'DOMRect', 'Element', 'HTMLElement', 'Node', 'HTMLInputElement',
   'HTMLTextAreaElement', 'HTMLButtonElement', 'HTMLSelectElement', 'HTMLMetaElement', 'HTMLImageElement', 'HTMLIFrameElement', 'HTMLFrameElement', 'HTMLAnchorElement',
   'HTMLVideoElement', 'HTMLAudioElement', 'HTMLCanvasElement', 'HTMLFormElement', 'HTMLDialogElement', 'SVGElement', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'PointerEvent', 'InputEvent',
-  'PopStateEvent', 'WheelEvent', 'FocusEvent', 'DragEvent', 'ClipboardEvent', 'TouchEvent', 'screen', 'innerWidth', 'innerHeight', 'Image', 'Audio', 'Notification', 'addEventListener', 'removeEventListener', 'DOMParser'])
+  'PopStateEvent', 'WheelEvent', 'FocusEvent', 'DragEvent', 'ClipboardEvent', 'TouchEvent', 'screen', 'innerWidth', 'innerHeight', 'Image', 'Audio', 'Notification', 'addEventListener', 'removeEventListener', 'DOMParser',
+  'fetch', 'open', 'Blob', 'File', 'FileReader', 'FormData', 'MediaRecorder', 'AudioContext', 'AudioWorkletNode', 'MediaStream', 'devicePixelRatio'])
 
 module.exports = function bindGlobals({ types: t }) {
   return {

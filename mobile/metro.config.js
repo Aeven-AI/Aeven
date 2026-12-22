@@ -59,9 +59,11 @@ function workspaceFile(request) {
   return built === undefined ? undefined : sourceFile(path.join(directory, built))
 }
 
-/** Web modules with a hand-written native version: input that a browser's contenteditable draws. */
+/** Web modules with a hand-written native version: what a browser's contenteditable, camera and microphone do. */
 const REPLACED = new Map([
   ['packages/client/ui-conversation/src/client/input/editor/ComposerContentEditable.tsx', 'ComposerContentEditable.tsx'],
+  ['packages/client/ui-conversation/src/client/input/camera/capture.ts', 'camera-capture.ts'],
+  ['packages/client/ui-voice-input/src/client/capture.ts', 'voice-capture.ts'],
 ].map(([web, native]) => [path.join(repository, web), path.join(__dirname, 'src/native', native)]))
 
 config.watchFolders = [path.join(repository, 'apps/web/src'), path.join(repository, 'packages'), path.join(repository, 'vendor'), path.join(repository, 'node_modules')]

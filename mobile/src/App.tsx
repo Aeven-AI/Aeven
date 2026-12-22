@@ -9,6 +9,7 @@ import { useFonts } from 'expo-font'
 import * as SplashScreen from 'expo-splash-screen'
 import { boot, bootState, container } from './boot'
 import { DomRoot } from './dom/root'
+import { ShellLayer } from './native/shell'
 import { Preloader } from './Preloader'
 
 // The system splash holds the screen until the first frame can draw in the web's fonts and the chosen mode.
@@ -34,6 +35,7 @@ export function App(): ReactElement {
         <KeyboardProvider>
           <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
           {fonts && <DomRoot container={container}><Preloader shown={cover === 'shown'} /></DomRoot>}
+          <ShellLayer ready={cover === 'hidden'} />
           {failure === undefined ? null : <View style={styles.failure}><Text style={{ color: dark ? '#fff' : '#000' }}>{failure}</Text></View>}
         </KeyboardProvider>
       </SafeAreaProvider>

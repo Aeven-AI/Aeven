@@ -230,7 +230,9 @@ export class DomElement extends DomTarget {
   fieldValue = ''
   selection = { start: 0, end: 0 }
   onload: (() => void) | null = null
-  onerror: (() => void) | null = null;
+  onerror: (() => void) | null = null
+  /** Opens or closes a `details` element; set by the component that draws it. */
+  toggle: (() => void) | undefined;
   [field: string]: unknown
 
   constructor(readonly localName: string) { super() }
@@ -422,6 +424,27 @@ export class DomElement extends DomTarget {
   get value(): string { return this.fieldValue }
   set value(value: string) { this.fieldValue = value; this.native?.setNativeProps?.({ text: value }) }
   get disabled(): boolean { return this.hasAttribute('disabled') }
+  /** A checkbox's own state, while no `checked` prop decides it. */
+  private ticked: boolean | undefined
+  private partly = false
+  get checked(): boolean { return this.ticked ?? (this.props['checked'] === true || (this.props['checked'] === undefined && this.props['defaultChecked'] === true)) }
+  set checked(value: boolean) { if (value !== this.checked) { this.ticked = value; this.update?.() } }
+  get indeterminate(): boolean { return this.partly }
+  set indeterminate(value: boolean) { if (value !== this.partly) { this.partly = value; this.update?.() } }
+  /** Turn a checkbox or pick a radio, as a press does; a `checked` prop decides again once its owner has heard. */
+  turn(): void {
+    if (this.disabled || (this.getAttribute('type') === 'radio' && this.checked)) return
+    this.ticked = !this.checked
+    this.partly = false
+    dispatch(this, new DomEvent('input', { bubbles: true }))
+    dispatch(this, new DomEvent('change', { bubbles: true }))
+    if (this.props['checked'] !== undefined) this.ticked = undefined
+    this.update?.()
+  }
+  get href(): string { const own = this.getAttribute('href'); return own === null ? '' : new URL(own, window.location.href).href }
+  set href(value: string) { this.setAttribute('href', value) }
+  get download(): string { return this.getAttribute('download') ?? '' }
+  set download(value: string) { this.setAttribute('download', value) }
   setPointerCapture(): void {}
   releasePointerCapture(): void {}
   hasPointerCapture(): boolean { return false }
@@ -460,8 +483,8 @@ export class DomRect {
 function textOf(children: unknown): string {
   if (typeof children === 'string' || typeof children === 'number') return String(children)
   if (Array.isArray(children)) return children.map(textOf).join('')
-  const props = (children as { props?: { children?: unknown } } | null | undefined)?.props
-  return props === undefined ? '' : textOf(props.children)
+  const props = (children as { props?: { children?: unknown; dangerouslySetInnerHTML?: { __html?: string } } } | null | undefined)?.props
+  return props === undefined ? '' : textOf(props.children) + (props.dangerouslySetInnerHTML?.__html?.replaceAll(/<[^>]*>/gu, '') ?? '')
 }
 
 const HANDLERS: Readonly<Record<string, string>> = {
@@ -470,6 +493,8 @@ const HANDLERS: Readonly<Record<string, string>> = {
   contextmenu: 'onContextMenu', keydown: 'onKeyDown', keyup: 'onKeyUp', input: 'onInput', change: 'onChange', focus: 'onFocus', blur: 'onBlur',
   focusin: 'onFocus', focusout: 'onBlur', scroll: 'onScroll', transitionend: 'onTransitionEnd', animationend: 'onAnimationEnd', submit: 'onSubmit',
   load: 'onLoad', error: 'onError', select: 'onSelect', paste: 'onPaste', dblclick: 'onDoubleClick', beforeinput: 'onBeforeInput', pointerleave: 'onPointerLeave',
+  toggle: 'onToggle', play: 'onPlay', playing: 'onPlaying', pause: 'onPause', ended: 'onEnded', timeupdate: 'onTimeUpdate', durationchange: 'onDurationChange', loadedmetadata: 'onLoadedMetadata',
+  loadeddata: 'onLoadedData', canplay: 'onCanPlay', waiting: 'onWaiting', seeking: 'onSeeking', seeked: 'onSeeked', volumechange: 'onVolumeChange', ratechange: 'onRateChange', progress: 'onProgress', loadstart: 'onLoadStart',
 }
 
 /** Send an event through capture listeners, the element path with its React handlers, then the document and window. */
@@ -503,6 +528,8 @@ export function dispatch(target: DomElement, event: DomEvent): boolean {
   return !event.defaultPrevented
 }
 
+const change = (field: DomElement): void => { dispatch(field, new DomEvent('input', { bubbles: true })); dispatch(field, new DomEvent('change', { bubbles: true })) }
+
 /** What a browser does with an unhandled click: submit a form, follow a link, or reach a label's field. */
 function defaultClick(target: DomElement): void {
   for (let node: DomElement | null = target; node !== null; node = node.parentElement) {
@@ -512,10 +539,29 @@ function defaultClick(target: DomElement): void {
       return
     }
     const href = node.localName === 'a' ? node.getAttribute('href') : null
-    if (href !== null) { if (!href.startsWith('#')) window.open(new URL(href, window.location.href).href); return }
+    if (href !== null) {
+      if (node.hasAttribute('download')) window.saveFile?.(node.href, node.download)
+      else if (!href.startsWith('#')) window.open(node.href)
+      return
+    }
+    if (node.localName === 'summary') { node.closest('details')?.toggle?.(); return }
+    if (node.localName === 'input') {
+      const type = node.getAttribute('type')
+      if (type === 'checkbox' || type === 'radio') node.turn()
+      if (type === 'file' && !node.disabled) {
+        const field = node
+        window.pickFiles?.(field.getAttribute('accept') ?? '', field.hasAttribute('multiple')).then((files) => {
+          if (files.length === 0) return
+          field['files'] = files
+          change(field)
+        }, (error: unknown) => { console.warn('[files]', error) })
+        return
+      }
+      if (type === 'checkbox' || type === 'radio') return
+    }
     if (node.localName === 'label') {
       const field = node.querySelector('input') ?? node.querySelector('textarea')
-      if (field !== null && field !== target) { if (/^(?:checkbox|radio)$/u.test(field.getAttribute('type') ?? '')) field.click(); else field.focus() }
+      if (field !== null && field !== target) { if (/^(?:checkbox|radio)$/u.test(field.getAttribute('type') ?? '') || field.getAttribute('type') === 'file') field.click(); else field.focus() }
       return
     }
   }
@@ -714,6 +760,10 @@ export interface DomWindow extends DomTarget {
   reload?: () => void
   /** Set by the app: opens a link outside the conversation. */
   openLink?: (url: string) => void
+  /** Set by the app: hands a file to the phone. */
+  saveFile?: (url: string, name: string) => void
+  /** Set by the app: what a file field opens. */
+  pickFiles?: (accept: string, multiple: boolean) => Promise<readonly unknown[]>
   readonly navigator: Record<string, unknown>
   [field: string]: unknown
 }
