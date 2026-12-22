@@ -1,0 +1,9 @@
+io.aeven.motion-pngs-0 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/motion/android/build/generated/res/pngs/release
+io.aeven.motion-updated_navigation_xml-1 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/motion/android/build/generated/updated_navigation_xml/release
+io.aeven.motion-mergeReleaseResources-2 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/motion/android/build/intermediates/incremental/release/mergeReleaseResources/merged.dir
+io.aeven.motion-mergeReleaseResources-3 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/motion/android/build/intermediates/incremental/release/mergeReleaseResources/stripped.dir
+io.aeven.motion-release-4 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/motion/android/build/intermediates/merged_res/release/mergeReleaseResources
+io.aeven.motion-release-5 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/motion/android/build/intermediates/packaged_res/release/packageReleaseResources
+io.aeven.motion-main-6 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/motion/android/src/main/res
+io.aeven.motion-release-7 /Users/Mac/Projects/Nodejs/Aeven/aeven/mobile/modules/motion/android/src/release/res
+gradleHome-0 /Users/Mac/.gradle

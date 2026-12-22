@@ -46,6 +46,8 @@ function openLink(url: string): void {
   const routes = [xOAuthUrl, appleOAuthUrl, googleOAuthUrl, passkeyOAuthUrl].filter(route => route !== undefined)
   if (isSignInAddress(routes, url)) { void signInWithProvider(url); return }
   if (url.startsWith('file:') || url.startsWith('content:')) { void saveFile(url, url.split('/').at(-1) ?? 'file'); return }
+  // Æven's own addresses need this app's sign-in, which the system's browser does not have.
+  if (new URL(url, `${APP_ORIGIN}/`).origin === APP_ORIGIN) { void saveFile(url, '').catch((error: unknown) => { console.warn('[shell] open', error) }); return }
   if (/^https?:/u.test(url)) void WebBrowser.openBrowserAsync(url).catch(() => Linking.openURL(url))
   else void Linking.openURL(url)
 }

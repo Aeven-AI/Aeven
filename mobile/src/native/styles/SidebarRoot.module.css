@@ -1,0 +1,38 @@
+/* Added to the web's SidebarRoot.module.css. Below the breakpoint where the sidebar overlays the conversation, the web
+   widens it from zero, which natively lays the tree out on every frame. Here it keeps its open width and moves: the
+   column rides its right edge, and the rows move back by as much inside it, so the moving edge uncovers them in place. */
+@media screen and (max-width: 1024px) {
+  .root .content {
+    width: var(--dsw-aeven-sidebar-width);
+    motion: compositor;
+    transform: translateX(calc(-1 * var(--dsw-aeven-sidebar-width)));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root .panel {
+    motion: compositor;
+    width: 100%;
+    transition: opacity var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root .sideContent {
+    motion: compositor;
+    width: 100%;
+    transition: opacity var(--dsw-aeven-sidebar-transition-duration) linear;
+  }
+  .root .sideContentInner {
+    motion: compositor;
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root.visible .content,
+  .root.visible .sideContentInner {
+    transform: translateX(0px);
+  }
+}
+
+/* What the scrim covers blurs itself (AppFrame.module.css). */
+@media screen and (max-width: 1024px) and (content-blur: gpu) {
+  .root .contentBlocker,
+  .root.visible .contentBlocker {
+    backdrop-filter: none;
+  }
+}

@@ -1,0 +1,24 @@
+/* Added to the web's SidebarRightRoot.module.css. Where the panel overlays the conversation, the web widens it from
+   zero with its content pinned to the moving left edge; at its open width that is a slide, which needs no layout. */
+:global([data-rightbar-overlay]) .root .content {
+  motion: compositor;
+  width: var(--avn-frame-rightbar-open-width);
+  transform: translateX(var(--avn-frame-rightbar-open-width));
+  transition: transform var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
+}
+:global([data-rightbar-overlay]) .root.visible .content {
+  transform: translateX(0px);
+}
+:global([data-rightbar-overlay]) .root .panel {
+  motion: compositor;
+  width: 100%;
+  transition: opacity var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
+}
+:global([data-rightbar-overlay]) .root .sideContent {
+  motion: compositor;
+  width: 100%;
+  transition: opacity calc(var(--ds-transition-duration-fast) / 2) ease-out 0s;
+}
+:global([data-rightbar-overlay]) .root.visible .sideContent {
+  transition: opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-rightbar-transition-duration) * 0.4);
+}

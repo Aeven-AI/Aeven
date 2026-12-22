@@ -1,5 +1,6 @@
 /** The window facts CSS lengths and media queries resolve against, and the change signal that restyles the tree. */
 
+import { canBlur } from '../../modules/motion'
 import { Appearance, Dimensions } from 'react-native'
 import { initialWindowMetrics } from 'react-native-safe-area-context'
 
@@ -106,6 +107,8 @@ function feature(text: string): boolean {
     case 'pointer': case 'any-pointer': return raw === 'coarse'
     case 'hover': case 'any-hover': return raw === 'none'
     case 'prefers-color-scheme': return raw === (env.dark ? 'dark' : 'light')
+    // Whether what lies under a scrim can blur itself on the GPU, in place of a backdrop blur over it.
+    case 'content-blur': return raw === 'gpu' && canBlur
     case 'prefers-reduced-motion': return raw === (env.reducedMotion ? 'reduce' : 'no-preference')
     default: return false
   }

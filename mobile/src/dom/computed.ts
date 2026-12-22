@@ -1,5 +1,6 @@
 /** Turns a style node's matched CSS declarations into React Native styles, resolved against the web's own tokens. */
 
+import { canMove, type Move } from '../../modules/motion'
 import { Platform, type TextStyle, type ViewStyle } from 'react-native'
 import { getEnv, styleVersion } from './env'
 import { borrows, findKeyframes, type CompiledSheet, type Declaration, type Matched, type StyleNode } from './sheet'
@@ -31,6 +32,8 @@ export interface Computed {
   readonly blur: number
   readonly columns: string | undefined
   readonly moving: boolean
+  /** Place, opacity and blur the native side animates, absent from `box`. */
+  readonly driven: Driven | undefined
   readonly selectable: boolean
   /** Whether the height is known without the content, so a child's percentage height has a reference. */
   readonly definite: boolean
@@ -237,12 +240,9 @@ const TRANSITIONABLE: Readonly<Record<string, readonly string[]>> = {
   all: ['opacity', 'transform', 'backgroundColor', 'width', 'height'],
 }
 
-function transitions(css: Longhands, box: Style): boolean {
-  const names: string[] = []
-  const durations: string[] = []
-  const delays: string[] = []
-  const curves: unknown[] = []
-  const rows = css['transition'] !== undefined && css['transition'] !== 'none' && css['transition'] !== 'inherit'
+interface TransitionRow { readonly property: string; readonly duration: string; readonly delay: string; readonly curve: string }
+function transitionRows(css: Longhands): readonly TransitionRow[] {
+  return css['transition'] !== undefined && css['transition'] !== 'none' && css['transition'] !== 'inherit'
     ? split(css['transition'], ',').map((row) => {
       const [property = 'all', ...rest] = split(row)
       const times = rest.filter(part => /^[\d.]+m?s$/u.test(part))
@@ -254,7 +254,41 @@ function transitions(css: Longhands, box: Style): boolean {
       delay: split(css['transition-delay'] ?? '0s', ',').at(index) ?? '0s',
       curve: split(css['transition-timing-function'] ?? 'ease', ',').at(index) ?? split(css['transition-timing-function'] ?? 'ease', ',')[0] ?? 'ease',
     }))
-  for (const row of rows) {
+}
+
+/** What the compositor moves by itself (`motion: compositor`): the values an element comes to rest at, and how it gets there. */
+export interface Driven extends Move { readonly x: number; readonly y: number; readonly opacity: number }
+
+/** Take place, opacity and blur out of a box whose native view is moved outside of React and layout. */
+function drive(css: Longhands, box: Style): Driven {
+  const rows = transitionRows(css)
+  const ms = (text: string): number => Number.parseFloat(text) * (text.endsWith('ms') ? 1 : 1000)
+  const timed = (property: string): { ms: number; delay: number; curve: readonly number[] | undefined } => {
+    const row = rows.find(entry => entry.property === property)
+    const curve = row === undefined ? null : /^cubic-bezier\(([^)]+)\)$/u.exec(cssEasing[row.curve] ?? row.curve)
+    return { ms: row === undefined ? 0 : ms(row.duration), delay: row === undefined ? 0 : ms(row.delay), curve: curve?.[1]?.split(',').map(Number) }
+  }
+  const place = timed('transform')
+  const fade = timed('opacity')
+  const soften = timed('filter')
+  const steps = (box['transform'] ?? []) as Record<string, unknown>[]
+  const offset = (name: string): number => { const value = steps.find(step => name in step)?.[name]; return typeof value === 'number' ? value : 0 }
+  const blur = /blur\(([^)]*)\)/u.exec(css['filter'] ?? '')
+  const driven: Driven = {
+    x: offset('translateX'), y: offset('translateY'), placeMs: place.ms, placeDelayMs: place.delay, ...place.curve === undefined ? {} : { placeCurve: place.curve },
+    opacity: typeof box['opacity'] === 'number' ? box['opacity'] : 1, opacityMs: fade.ms, opacityDelayMs: fade.delay, ...fade.curve === undefined ? {} : { opacityCurve: fade.curve },
+    ...blur === null ? {} : { blur: Number.parseFloat(blur[1] ?? '0') || 0, blurMs: soften.ms, ...soften.curve === undefined ? {} : { blurCurve: soften.curve } },
+  }
+  for (const name of ['transform', 'opacity', 'filter', 'transitionProperty', 'transitionDuration', 'transitionDelay', 'transitionTimingFunction']) delete box[name]
+  return driven
+}
+
+function transitions(css: Longhands, box: Style): boolean {
+  const names: string[] = []
+  const durations: string[] = []
+  const delays: string[] = []
+  const curves: unknown[] = []
+  for (const row of transitionRows(css)) {
     if (Number.parseFloat(row.duration) === 0) continue
     for (const name of TRANSITIONABLE[row.property] ?? []) {
       names.push(name)
@@ -713,14 +747,15 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
 
   const scope = [...matched].reverse().find(rule => rule.declarations.some(([property]) => property === 'animation' || property === 'animation-name'))?.scope
   const animated = animations(css, box, scope, vars, context, color)
-  const moved = transitions(css, box)
+  const driven = canMove && css['motion'] === 'compositor' ? drive(css, box) : undefined
+  const moved = driven === undefined && transitions(css, box)
   const blur = /blur\(([^)]*(?:\([^)]*\))?[^)]*)\)/u.exec(css['backdrop-filter'] ?? '')
   return {
     version, vars, css, fontSize, display, flex, inline, fixed: position === 'fixed', box, text, lines,
     scrollX: clipX === 'auto' || clipX === 'scroll', scrollY: clipY === 'auto' || clipY === 'scroll',
     blur: blur === null ? 0 : length(blur[1] ?? '0', context)?.px ?? 0,
     columns: columnsText === undefined || columnsText === 'none' ? undefined : columnsText,
-    moving: animated || moved,
+    moving: animated || moved, driven,
     selectable: css['user-select'] === 'text' || css['user-select'] === 'all',
     sticky: position !== 'sticky' ? undefined : { top: length(css['top'] ?? 'auto', context)?.px, bottom: length(css['bottom'] ?? 'auto', context)?.px },
     definite, collapses, margin: outer?.flex === true || outOfFlow ? undefined : length(css['margin-top'] ?? '0', context)?.px,

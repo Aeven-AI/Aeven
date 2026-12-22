@@ -123,6 +123,10 @@ export interface NativeHandle {
 
 const mounted = new Set<DomElement>()
 
+const NO_SHIFT = { x: 0, y: 0 }
+/** Elements away from the place React's tree has for them. */
+export const shifted = new Set<DomElement>()
+
 /** Tag of the element under construction, for a custom element's class, whose constructor takes none. */
 let making = 'div'
 const customs = new Map<string, new () => DomElement>()
@@ -223,6 +227,8 @@ export class DomElement extends DomTarget {
   /** Re-reads this element's place among its siblings; set while a rule or a margin depends on it. */
   followPlace: (() => void) | undefined
   place: Position | undefined
+  /** How far the compositor moved it from the place React's tree has. */
+  shift: { readonly x: number; readonly y: number } = NO_SHIFT
   /** Pressed and focus-within bits its selectors see, set outside rendering. */
   flags = 0
   /** Its style node under a changed parent; set by the component that draws it. */
@@ -387,17 +393,25 @@ export class DomElement extends DomTarget {
     const scoped = selector.replaceAll(/:scope\s*>?\s*/gu, '')
     const out = new DomList()
     const tests = selectorOf(scoped)
-    const visit = (element: DomElement, above: MatchNode): void => {
+    const visit = (element: DomElement): void => {
       for (const child of element.ordered()) {
-        const node = child.styleNode(above)
-        if ((!direct || element === this) && tests.some(test => matches(node, test))) out.push(child)
-        if (child.childElements.size > 0) visit(child, node)
+        if ((!direct || element === this) && tests.some(test => child.mayMatch(test.m) && matches(child.styleNode(), test))) out.push(child)
+        if (child.childElements.size > 0) visit(child)
       }
     }
-    visit(this, this.styleNode())
+    visit(this)
     return out
   }
   querySelector(selector: string): DomElement | null { return this.querySelectorAll(selector)[0] ?? null }
+
+  /** Whether its own tag, classes and attributes allow a match, asked before anything is built for the full test. */
+  private mayMatch(wanted: { readonly t?: string; readonly c: readonly string[]; readonly a: readonly (readonly [string, ...unknown[]])[] }): boolean {
+    if (wanted.t !== undefined && wanted.t !== this.localName) return false
+    for (const [name] of wanted.a) if (!this.hasAttribute(name)) return false
+    if (wanted.c.length === 0) return true
+    const own = this.className
+    return wanted.c.every(name => own.includes(name))
+  }
 
   /** A node carrying every attribute, for selector tests outside the cascade. */
   private styleNode(above = this.parentElement?.styleNode()): MatchNode {
@@ -418,7 +432,11 @@ export class DomElement extends DomTarget {
   getBoundingClientRect(): DomRect {
     if (this === document.documentElement || this === document.body) return new DomRect(0, 0, getEnv().width, getEnv().height)
     const rect = this.native?.getBoundingClientRect?.()
-    return rect === undefined ? new DomRect(0, 0, 0, 0) : new DomRect(rect.x, rect.y, rect.width, rect.height)
+    if (rect === undefined) return new DomRect(0, 0, 0, 0)
+    let { x, y } = rect
+    // React's tree does not know the places the compositor moved boxes to.
+    if (shifted.size > 0) for (const box of shifted) if (box.contains(this)) { x += box.shift.x; y += box.shift.y }
+    return new DomRect(x, y, rect.width, rect.height)
   }
   getClientRects(): DomRect[] { const rect = this.getBoundingClientRect(); return rect.width === 0 && rect.height === 0 ? [] : [rect] }
   get offsetWidth(): number { return this.getBoundingClientRect().width }
@@ -441,8 +459,13 @@ export class DomElement extends DomTarget {
   set scrollLeft(value: number) { this.scrollTo({ left: value }) }
   scrollTo(options: { top?: number; left?: number; behavior?: string } | number, y?: number): void {
     const { top = this.scroll.y, left = this.scroll.x, behavior } = typeof options === 'number' ? { left: options, top: y ?? 0, behavior: undefined } : options
-    this.scroll.y = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight))
-    this.scroll.x = Math.max(0, left)
+    const y1 = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight))
+    const x1 = Math.max(0, left)
+    // Less than one screen pixel is no movement, and no movement fires no scroll event.
+    const pixel = 1 / Number(window['devicePixelRatio'] ?? 1)
+    if (Math.abs(y1 - this.scroll.y) < pixel && Math.abs(x1 - this.scroll.x) < pixel) return
+    this.scroll.y = y1
+    this.scroll.x = x1
     const part = this.scrollPart ?? this
     part.native?.scrollTo?.({ x: this.scroll.x, y: this.scroll.y, animated: behavior === 'smooth' })
   }
@@ -623,6 +646,9 @@ function defaultClick(target: DomElement): void {
 }
 
 /** The document singleton. */
+/** Children above which a list is searched by halves. */
+const LONG_LIST = 24
+
 export class DomDocument extends DomTarget {
   readonly documentElement = new DomElement('html')
   readonly head = new DomElement('head')
@@ -662,20 +688,44 @@ export class DomDocument extends DomTarget {
   /**
    * Elements under a point, topmost first.
    *
-   * Descends only through boxes that hold the point (or have no size of their own), so a long conversation costs one
-   * measurement per sibling on the path instead of one per mounted element.
+   * Descends only through boxes that hold the point, and finds the row of a long list by halving it, so a long
+   * conversation costs a few measurements instead of one per mounted element.
    */
   elementsFromPoint(x: number, y: number): DomElement[] {
     const out: DomElement[] = []
-    const visit = (element: DomElement): void => {
-      const rect = element.getBoundingClientRect()
-      const holds = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
-      if (!holds && rect.width > 0 && rect.height > 0) return
-      const children = element.children
-      for (let index = children.length - 1; index >= 0; index--) { const child = children[index]; if (child !== undefined) visit(child) }
-      if (holds) out.push(element)
+    const visit = (element: DomElement, rect: DomRect): void => {
+      const css = element.computedCss?.() ?? {}
+      if (css['display'] === 'none') return
+      const boxless = css['display'] === 'contents'
+      const holds = !boxless && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+      if (!holds && !boxless && rect.width > 0 && rect.height > 0) return
+      const { children } = element
+      const stacked = children.length > LONG_LIST && !(css['flex-direction'] ?? 'column').startsWith('row') && css['display'] !== 'grid'
+      let from = children.length - 1
+      let rects: Map<number, DomRect> | undefined
+      if (stacked) {
+        // Rows follow each other down the page: the last one starting above the point is the one that can hold it.
+        rects = new Map()
+        let low = 0
+        while (low < from) {
+          const middle = (low + from + 1) >>> 1
+          let at = middle
+          let box = (children[at] as DomElement).getBoundingClientRect()
+          while (box.height === 0 && at < from) box = (children[++at] as DomElement).getBoundingClientRect()
+          rects.set(at, box)
+          if (box.height > 0 && box.top <= y) low = at
+          else from = middle - 1
+        }
+      }
+      for (let index = from; index >= 0; index--) {
+        const child = children[index] as DomElement
+        const box = rects?.get(index) ?? child.getBoundingClientRect()
+        visit(child, box)
+        if (stacked && box.height > 0) break
+      }
+      if (holds && css['pointer-events'] !== 'none') out.push(element)
     }
-    visit(this.documentElement)
+    visit(this.documentElement, this.documentElement.getBoundingClientRect())
     return out
   }
   elementFromPoint(x: number, y: number): DomElement | null { return this.elementsFromPoint(x, y)[0] ?? null }

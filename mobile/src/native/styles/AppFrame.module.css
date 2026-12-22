@@ -1,0 +1,14 @@
+/* Added to the web's AppFrame.module.css. The open left sidebar's scrim blurs what it covers; where the GPU can blur a
+   view's own content, the covered columns do it themselves, on the scrim's curve and by its amount. */
+@media screen and (max-width: 1024px) and (content-blur: gpu) {
+  .frame .centerCol,
+  .frame .cornerDock {
+    motion: compositor;
+    filter: blur(0px);
+    transition: filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .frame:not([data-sidebar-collapsed]) .centerCol,
+  .frame:not([data-sidebar-collapsed]) .cornerDock {
+    filter: blur(2px);
+  }
+}

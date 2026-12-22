@@ -12,7 +12,8 @@ import Animated, { cubicBezier, steps } from 'react-native-reanimated'
 import { BlurTargetView, BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, easing, firstBaseline, inFlow, sameStyle, type Computed } from './computed'
-import { checkVisibility, dispatch, document, DomElement, DomEvent, trackMounted, window, type NativeHandle } from './document'
+import { checkVisibility, dispatch, document, DomElement, DomEvent, trackMounted, window, type NativeHandle, shifted } from './document'
+import { moveView } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -441,7 +442,24 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const [latched] = useState(style.moving)
   const faded = useRef(false)
   const moving = latched && style.moving
-  const plainBox = moving ? style.box : still(style)
+  const [start] = useState(style.driven)
+  const mover = useRef<ComponentRef<typeof View>>(null)
+  const driven = start === undefined ? undefined : style.driven
+  const placed = useRef(start)
+  useLayoutEffect(() => {
+    if (driven === undefined || start === undefined) return
+    const before = placed.current
+    placed.current = driven
+    const first = before === start && (driven.blur ?? 0) > 0
+    if (!first && before !== undefined && before.x === driven.x && before.y === driven.y && before.opacity === driven.opacity && before.blur === driven.blur) return
+    element.shift = { x: driven.x - start.x, y: driven.y - start.y }
+    if (element.shift.x === 0 && element.shift.y === 0) shifted.delete(element)
+    else shifted.add(element)
+    const tag = ((mover.current ?? element.native) as { readonly __nativeTag?: number } | null)?.__nativeTag
+    if (tag !== undefined) moveView(tag, driven)
+  }, [driven, start, element])
+  useLayoutEffect(() => () => { shifted.delete(element) }, [element])
+  const plainBox = start !== undefined ? { ...still(style), transform: [{ translateX: start.x }, { translateY: start.y }], opacity: start.opacity } : moving ? style.box : still(style)
   const line = around.element.baseline
   const own = line === undefined || around.inText || !inFlow(style) || (style.css['align-self'] ?? 'auto') !== 'auto' ? plainBox : { ...plainBox, marginTop: line - firstBaseline(style, tag) + (typeof style.box.marginTop === 'number' ? style.box.marginTop : 0) }
   element.baseline = style.flex && style.css['align-items'] === 'baseline' && !(style.css['flex-direction'] ?? 'row').startsWith('column')
@@ -487,7 +505,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const shared = {
     ref: attach,
     ...onLayout === undefined ? {} : { onLayout },
-    ...listens || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
+    ...listens || start !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
     ...clickable ? {
       accessible: true, accessibilityRole: (typeof props['role'] === 'string' ? ROLE_NAMES[props['role']] : undefined) ?? ROLES[tag] ?? 'button',
       accessibilityState: { disabled: props['disabled'] === true, ...typeof props['aria-expanded'] === 'boolean' ? { expanded: props['aria-expanded'] } : {}, ...typeof props['aria-checked'] === 'boolean' ? { checked: props['aria-checked'] } : {} },
@@ -597,7 +615,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const offset = (owner.scrollOffset ??= new NativeAnimated.Value(0)) as NativeAnimated.Value
     view = (
       <NativeAnimated.ScrollView
-        {...shared} style={behind ? BEHIND_FILL : outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
+        {...shared} style={behind ? BEHIND_FILL : latched || start !== undefined ? MOVED_FILL : outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
         showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
         onLayout={(event) => {
           onLayout?.(event)
@@ -612,12 +630,24 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
         onScroll={scrollHandler(owner, offset) as never}
       >{blurred}{marker}{body}</NativeAnimated.ScrollView>
     )
+    // Its own motion belongs to a box around it: the scroll view reports its offset through React Native's driver.
+    if (start !== undefined && !behind) view = <View ref={mover} collapsable={false} style={outer as never}>{view}</View>
+    else if (latched && !behind) view = <AnimatedView style={outer as never}>{view}</AnimatedView>
     if (behind) view = <ConversationTarget scroller={element} style={outer}>{view}</ConversationTarget>
   } else {
     const Box = sticks ? NativeAnimated.View : latched ? AnimatedView : View
     view = <Box {...shared} style={(pinned === undefined ? arranged : [arranged, pinned]) as never}>{blurred}{marker}{body}</Box>
   }
-  return style.fixed ? <Portal container={document.body} keepSurroundings>{view}</Portal> : view
+  if (style.fixed) return <Portal container={document.body} keepSurroundings>{view}</Portal>
+  // `lift` names the ancestor whose children a box is ordered among: natively `z-index` only orders siblings.
+  const above = style.css['lift'] === undefined ? undefined : ancestorOf(element, style.css['lift'])
+  return above === undefined ? view : <Portal container={above} keepSurroundings>{view}</Portal>
+}
+
+/** The nearest ancestor whose CSS module class has a name. */
+function ancestorOf(element: DomElement, name: string): DomElement | undefined {
+  for (let node = element.parentElement; node !== null; node = node.parentElement) if (node.className.split(' ').some(own => own.startsWith(`${name}_`))) return node
+  return undefined
 }
 
 /** The app's own view, which popups over it blur on Android; iOS blurs whatever lies behind. */
@@ -665,6 +695,7 @@ export function setContainer(element: DomElement): void { container = element }
 const NO_FADE = { duration: 0, delay: 0 }
 // Under the content: natively a positioned view otherwise covers the ones in the flow.
 const BEHIND_FILL = { flex: 1 } as const
+const MOVED_FILL = { flexGrow: 1, flexShrink: 1 } as const
 const BLUR_FILL = { position: 'absolute', zIndex: -1, top: 0, right: 0, bottom: 0, left: 0 } as const
 const ROLE_NAMES: Readonly<Record<string, string>> = { button: 'button', menuitem: 'menuitem', menuitemradio: 'radio', menuitemcheckbox: 'checkbox', tab: 'tab', switch: 'switch', checkbox: 'checkbox', radio: 'radio', link: 'link', option: 'button' }
 

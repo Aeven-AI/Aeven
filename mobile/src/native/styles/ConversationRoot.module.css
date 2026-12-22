@@ -15,3 +15,23 @@
 .root[data-phase="active"] .composerSeat {
   position: relative !important;
 }
+
+/* The sidebar's toggle rides the open panel's edge above the panel. Its bar cannot rise to carry it natively, where
+   `z-index` orders siblings only, so it is drawn among the frame's layers, at its seat in the bar. */
+@media screen and (max-width: 1024px) {
+  .header .navFold {
+    lift: frame;
+    motion: compositor;
+    position: absolute;
+    top: 0;
+    left: var(--dsw-aeven-page-inset);
+    height: var(--avn-session-header-height);
+    margin: 0;
+    z-index: 30;
+    transform: translateX(0px);
+  }
+  .header[data-sidebar-open] .navFold {
+    z-index: 51;
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+  }
+}

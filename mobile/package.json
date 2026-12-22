@@ -58,5 +58,13 @@
   },
   "devDependencies": {
     "css-tree": "^3.2.1"
+  },
+  "reanimated": {
+    "staticFeatureFlags": {
+      "ANDROID_SYNCHRONOUSLY_UPDATE_UI_PROPS": true,
+      "ANDROID_CSS_PLATFORM_TRANSITIONS": true,
+      "IOS_SYNCHRONOUSLY_UPDATE_UI_PROPS": true,
+      "IOS_CSS_CORE_ANIMATION": true
+    }
   }
 }
