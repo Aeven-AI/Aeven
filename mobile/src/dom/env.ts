@@ -1,0 +1,99 @@
+/** The window facts CSS lengths and media queries resolve against, and the change signal that restyles the tree. */
+
+export interface StyleEnv {
+  readonly width: number
+  readonly height: number
+  readonly insets: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }
+  readonly reducedMotion: boolean
+  readonly dark: boolean
+  /** Root font size in px, which every `rem` follows. */
+  readonly rem: number
+}
+
+let env: StyleEnv = {
+  width: 390, height: 844, insets: { top: 0, right: 0, bottom: 0, left: 0 }, reducedMotion: false, dark: false, rem: 16,
+}
+let version = 0
+const listeners = new Set<() => void>()
+
+export function getEnv(): StyleEnv { return env }
+export function styleVersion(): number { return version }
+
+/** Restyle everything: the window, a theme attribute on the document, or the sheet set changed. */
+export function invalidateStyles(): void {
+  version++
+  for (const listener of [...listeners]) listener()
+}
+
+export function subscribeStyles(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+/** Replace the changed window facts; an unchanged set is ignored. */
+export function updateEnv(next: Partial<StyleEnv>): void {
+  const merged = { ...env, ...next }
+  const same = (Object.keys(merged) as (keyof StyleEnv)[]).every(key => key === 'insets'
+    ? (['top', 'right', 'bottom', 'left'] as const).every(side => merged.insets[side] === env.insets[side])
+    : merged[key] === env[key])
+  if (same) return
+  env = merged
+  invalidateStyles()
+}
+
+/** Evaluate a media query list against the current window of a touch device. */
+export function matchesMedia(query: string): boolean {
+  return splitTop(query.toLowerCase(), /^,/u).some(part => evaluate(part.trim()))
+}
+
+function splitTop(text: string, separator: RegExp): string[] {
+  const out: string[] = []
+  let depth = 0
+  let from = 0
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') depth++
+    else if (text[i] === ')') depth--
+    else if (depth === 0) {
+      const match = separator.exec(text.slice(i))
+      if (match !== null) {
+        out.push(text.slice(from, i))
+        i += match[0].length - 1
+        from = i + 1
+      }
+    }
+  }
+  out.push(text.slice(from))
+  return out
+}
+
+function evaluate(condition: string): boolean {
+  const text = condition.trim()
+  if (text.startsWith('not ') || text.startsWith('not(')) return !evaluate(text.slice(3))
+  const any = splitTop(text, /^\bor\b/u)
+  if (any.length > 1) return any.some(evaluate)
+  const all = splitTop(text, /^\band\b/u)
+  if (all.length > 1) return all.every(evaluate)
+  if (text.startsWith('(') && text.endsWith(')')) {
+    const inner = text.slice(1, -1).trim()
+    if (inner.startsWith('(') || inner.startsWith('not')) return evaluate(inner)
+    return feature(inner)
+  }
+  return text === 'screen' || text === 'all' || text === 'only screen' || text === ''
+}
+
+function feature(text: string): boolean {
+  const [name = '', raw = ''] = text.split(':').map(part => part.trim())
+  const px = Number.parseFloat(raw) * (raw.endsWith('em') ? 16 : 1)
+  switch (name) {
+    case 'max-width': return env.width <= px
+    case 'min-width': return env.width >= px
+    case 'max-height': return env.height <= px
+    case 'min-height': return env.height >= px
+    case 'orientation': return raw === (env.width > env.height ? 'landscape' : 'portrait')
+    case 'pointer': case 'any-pointer': return raw === 'coarse'
+    case 'hover': case 'any-hover': return raw === 'none'
+    case 'prefers-color-scheme': return raw === (env.dark ? 'dark' : 'light')
+    case 'prefers-reduced-motion': return raw === (env.reducedMotion ? 'reduce' : 'no-preference')
+    default: return false
+  }
+}

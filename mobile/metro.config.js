@@ -1,0 +1,87 @@
+/**
+ * Metro setup for running the web client's packages natively.
+ *
+ * Workspace names resolve through the repository's own `tsconfig.base.json` paths to their TypeScript sources. React,
+ * React DOM and the element layer come from this app, so every module shares one React.
+ */
+
+const fs = require('node:fs')
+const path = require('node:path')
+const { getDefaultConfig } = require('expo/metro-config')
+
+const repository = path.resolve(__dirname, '..')
+const dom = path.join(__dirname, 'src/dom')
+const config = getDefaultConfig(__dirname)
+
+const text = fs.readFileSync(path.join(repository, 'tsconfig.base.json'), 'utf8')
+const aliases = new Map([...text.slice(text.indexOf('"paths"')).matchAll(/"([^"]+)":\s*\["\.\/([^"]+)"\]/gu)].map(([, name, target]) => [name, path.join(repository, target)]))
+
+const NATIVE = {
+  'react': path.join(dom, 'react.ts'),
+  'react/jsx-runtime': path.join(dom, 'jsx-runtime.ts'),
+  'react/jsx-dev-runtime': path.join(dom, 'jsx-dev-runtime.ts'),
+  'react-dom': path.join(dom, 'react-dom.ts'),
+  'react-dom/client': path.join(dom, 'react-dom.ts'),
+}
+const isShared = file => file.startsWith(`${repository}/packages/`) || file.startsWith(`${repository}/vendor/`)
+const isRepositoryModule = file => file.startsWith(`${repository}/node_modules/`)
+
+/** A path-mapped target as a file: itself, or its index. */
+function sourceFile(target) {
+  if (fs.existsSync(target) && fs.statSync(target).isFile()) return target
+  for (const suffix of ['.ts', '.tsx', '/index.ts', '/index.tsx']) if (fs.existsSync(target + suffix)) return target + suffix
+  return undefined
+}
+
+/** Workspace packages by name, for subpaths `tsconfig.base.json` does not list. */
+const workspaces = new Map()
+for (const group of fs.readdirSync(path.join(repository, 'packages'))) {
+  const directory = path.join(repository, 'packages', group)
+  if (!fs.statSync(directory).isDirectory()) continue
+  for (const name of fs.readdirSync(directory)) {
+    const manifest = path.join(directory, name, 'package.json')
+    if (fs.existsSync(manifest)) workspaces.set(JSON.parse(fs.readFileSync(manifest, 'utf8')).name, path.join(directory, name))
+  }
+}
+
+/** Resolve `@scope/name/sub` to the package's source, or to its built file when only the build has it. */
+function workspaceFile(request) {
+  const [scope, name, ...rest] = request.split('/')
+  const directory = workspaces.get(`${scope}/${name}`)
+  if (directory === undefined) return undefined
+  const sub = rest.join('/')
+  // `/remote` is the generated client of a Host service; only the build has it.
+  const source = sub === 'remote' ? undefined : sourceFile(sub.startsWith('src/') ? path.join(directory, sub) : path.join(directory, 'src', sub))
+  if (source !== undefined) return source
+  const entry = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8')).exports?.[sub === '' ? '.' : `./${sub}`]
+  const built = typeof entry === 'string' ? entry : entry?.default
+  return built === undefined ? undefined : sourceFile(path.join(directory, built))
+}
+
+/** Web modules with a hand-written native version: input that a browser's contenteditable draws. */
+const REPLACED = new Map([
+  ['packages/client/ui-conversation/src/client/input/editor/ComposerContentEditable.tsx', 'ComposerContentEditable.tsx'],
+].map(([web, native]) => [path.join(repository, web), path.join(__dirname, 'src/native', native)]))
+
+config.watchFolders = [path.join(repository, 'apps/web/src'), path.join(repository, 'packages'), path.join(repository, 'vendor'), path.join(repository, 'node_modules')]
+config.transformerPath = require.resolve('./metro/transform-worker.js')
+config.resolver.sourceExts = [...new Set([...config.resolver.sourceExts, 'css'])]
+config.resolver.unstable_enableSymlinks = true
+config.resolver.resolveRequest = (context, name, platform) => {
+  const from = context.originModulePath
+  if (isShared(from) && name.startsWith('.')) { const native = REPLACED.get(path.resolve(path.dirname(from), name)); if (native !== undefined) return { type: 'sourceFile', filePath: native } }
+  if (name.startsWith('@aeven-native/dom')) return context.resolveRequest(context, path.join(dom, name.slice('@aeven-native/dom'.length)), platform)
+  if (isShared(from) && NATIVE[name] !== undefined) return { type: 'sourceFile', filePath: NATIVE[name] }
+  // Libraries installed for the web client use this app's React.
+  if (isRepositoryModule(from) && /^react(?:\/|$)/u.test(name)) return context.resolveRequest({ ...context, originModulePath: path.join(__dirname, 'index.ts') }, name, platform)
+  if (isRepositoryModule(from) && /^react-dom(?:\/|$)/u.test(name)) return { type: 'sourceFile', filePath: NATIVE['react-dom'] }
+  // Libraries the shared sources use, such as Lexical, come from the web client's own installation.
+  if (!isShared(from) && /^(?:lexical|@lexical\/)/u.test(name) && !isRepositoryModule(from)) return context.resolveRequest({ ...context, originModulePath: path.join(repository, 'packages/client/ui-conversation/package.json') }, name, platform)
+  const alias = aliases.get(name)
+  if (alias !== undefined) { const filePath = sourceFile(alias); if (filePath !== undefined) return { type: 'sourceFile', filePath } }
+  if (name.startsWith('@')) { const filePath = workspaceFile(name); if (filePath !== undefined) return { type: 'sourceFile', filePath } }
+  if (name.includes('?')) return context.resolveRequest(context, name.replace(/\?.*$/u, ''), platform)
+  return context.resolveRequest(context, name, platform)
+}
+
+module.exports = config

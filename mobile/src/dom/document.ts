@@ -1,0 +1,682 @@
+/**
+ * The document the web client's code addresses: elements, events and observers backed by native views.
+ *
+ * Only what the client uses is here. Mounted elements answer geometry from their native view; `html` and `body` are plain
+ * records whose attributes and variables feed the cascade, which is how the theme plugin restyles the app.
+ */
+
+import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
+import { matches, registerSheet, relevantAttributes, StyleNode } from './sheet'
+import { selectorOf } from './selector'
+
+type Listener = ((event: DomEvent) => void) | { handleEvent(event: DomEvent): void }
+type ListenerOptions = boolean | { capture?: boolean; once?: boolean; signal?: AbortSignal; passive?: boolean } | undefined
+
+/** One dispatched event, with the fields React handlers and DOM listeners read. */
+export class DomEvent {
+  target: DomNode | null = null
+  currentTarget: unknown = null
+  defaultPrevented = false
+  stopped = false
+  stoppedNow = false
+  readonly timeStamp = performance.now()
+  readonly bubbles: boolean
+  readonly cancelable: boolean
+  readonly isTrusted = false;
+  [field: string]: unknown
+  constructor(readonly type: string, init: Record<string, unknown> = {}) {
+    const { bubbles, cancelable, ...fields } = init
+    this.bubbles = bubbles === true
+    this.cancelable = cancelable !== false
+    Object.assign(this, fields)
+  }
+  get nativeEvent(): this { return this }
+  preventDefault(): void { if (this.cancelable) this.defaultPrevented = true }
+  stopPropagation(): void { this.stopped = true }
+  stopImmediatePropagation(): void { this.stopped = true; this.stoppedNow = true }
+  isDefaultPrevented(): boolean { return this.defaultPrevented }
+  isPropagationStopped(): boolean { return this.stopped }
+  persist(): void {}
+  composedPath(): DomNode[] {
+    const path: DomNode[] = []
+    for (let node = this.target; node !== null; node = node.parentElement) path.push(node)
+    return path
+  }
+}
+
+/** Listener registry shared by elements, the document and the window. */
+export class DomTarget {
+  private readonly listeners = new Map<string, { listener: Listener; capture: boolean; once: boolean }[]>()
+  addEventListener(type: string, listener: Listener | null, options?: ListenerOptions): void {
+    if (listener === null) return
+    const capture = typeof options === 'boolean' ? options : options?.capture === true
+    const signal = typeof options === 'object' ? options.signal : undefined
+    if (signal?.aborted === true) return
+    const list = this.listeners.get(type) ?? []
+    if (list.some(entry => entry.listener === listener && entry.capture === capture)) return
+    list.push({ listener, capture, once: typeof options === 'object' && options.once === true })
+    this.listeners.set(type, list)
+    signal?.addEventListener('abort', () => { this.removeEventListener(type, listener, capture) })
+    this.listening(type)
+  }
+  removeEventListener(type: string, listener: Listener | null, options?: ListenerOptions): void {
+    const capture = typeof options === 'boolean' ? options : options?.capture === true
+    const list = this.listeners.get(type)
+    if (list !== undefined) this.listeners.set(type, list.filter(entry => entry.listener !== listener || entry.capture !== capture))
+  }
+  /** Called when a listener arrives; elements use it to subscribe to native sources. */
+  protected listening(_type: string): void {}
+  hasListener(type: string): boolean { return (this.listeners.get(type)?.length ?? 0) > 0 }
+  /** Run this target's listeners for one phase. */
+  emit(event: DomEvent, capture: boolean): void {
+    for (const entry of [...this.listeners.get(event.type) ?? []]) {
+      if (entry.capture !== capture || event.stoppedNow) continue
+      if (entry.once) this.removeEventListener(event.type, entry.listener, entry.capture)
+      event.currentTarget = this
+      if (typeof entry.listener === 'function') entry.listener.call(this as never, event)
+      else entry.listener.handleEvent(event)
+    }
+  }
+  dispatchEvent(event: DomEvent): boolean {
+    this.emit(event, true)
+    this.emit(event, false)
+    return !event.defaultPrevented
+  }
+}
+
+const camel = (name: string): string => name.replaceAll(/-([a-z])/gu, (_match, letter: string) => letter.toUpperCase())
+const kebab = (name: string): string => name.replaceAll(/[A-Z]/gu, letter => `-${letter.toLowerCase()}`)
+
+/** Inline style as an object with both access forms; every write reports a change. */
+function styleDeclaration(values: Record<string, string>, changed: () => void): CSSStyleDeclaration & Record<string, string> {
+  const set = (name: string, value: string | null): void => {
+    const key = name.startsWith('--') ? name : kebab(name)
+    const next = value === null || value === '' ? undefined : String(value)
+    if (values[key] === next) return
+    if (next === undefined) delete values[key]
+    else values[key] = next
+    changed()
+  }
+  const methods: Record<string, unknown> = {
+    setProperty: set,
+    removeProperty: (name: string) => { const before = values[name] ?? ''; set(name, null); return before },
+    getPropertyValue: (name: string) => values[name] ?? '',
+  }
+  return new Proxy(values, {
+    get: (_target, name) => typeof name !== 'string' ? undefined : methods[name] ?? values[name.startsWith('--') ? name : kebab(name)] ?? '',
+    set: (_target, name, value) => { set(name as string, value as string); return true },
+  }) as never
+}
+
+/** The native view behind a mounted element. */
+export interface NativeHandle {
+  getBoundingClientRect?(): { x: number; y: number; width: number; height: number }
+  focus?(): void
+  blur?(): void
+  scrollTo?(options: { x?: number; y?: number; animated?: boolean }): void
+  setNativeProps?(props: object): void
+  setSelection?(start: number, end: number): void
+  compareDocumentPosition?(other: unknown): number
+}
+
+const mounted = new Set<DomElement>()
+
+/** An element: mounted by the renderer, or created by client code. */
+export class DomElement extends DomTarget {
+  readonly nodeType = 1
+  readonly attributes: Record<string, string> = {}
+  /** Current React props of a mounted element, read when an event reaches it. */
+  props: Record<string, unknown> = {}
+  native: NativeHandle | null = null
+  node: StyleNode | undefined
+  parentElement: DomElement | null = null
+  readonly childElements = new Set<DomElement>()
+  /** Re-render the host after an imperative change. */
+  update: (() => void) | undefined
+  readonly inlineStyle: Record<string, string> = {}
+  readonly style = styleDeclaration(this.inlineStyle, () => { this.changed() })
+  readonly layoutListeners = new Set<(width: number, height: number) => void>()
+  layout = { width: 0, height: 0 }
+  scroll = { x: 0, y: 0, width: 0, height: 0 }
+  private text = ''
+  /** Current text of a field. */
+  fieldValue = ''
+  selection = { start: 0, end: 0 }
+  onload: (() => void) | null = null
+  onerror: (() => void) | null = null;
+  [field: string]: unknown
+
+  constructor(readonly localName: string) { super() }
+
+  get tagName(): string { return this.localName.toUpperCase() }
+  get nodeName(): string { return this.tagName }
+  get ownerDocument(): DomDocument { return document }
+  get isConnected(): boolean { return this === document.documentElement || (this.parentElement?.isConnected ?? false) }
+  get parentNode(): DomElement | null { return this.parentElement }
+  get children(): DomElement[] { return this.ordered() }
+  get childNodes(): DomElement[] { return this.ordered() }
+  get firstElementChild(): DomElement | null { return this.ordered()[0] ?? null }
+  get firstChild(): DomElement | null { return this.firstElementChild }
+  get lastElementChild(): DomElement | null { return this.ordered().at(-1) ?? null }
+  get childElementCount(): number { return this.childElements.size }
+  get nextElementSibling(): DomElement | null { const list = this.parentElement?.ordered() ?? []; return list[list.indexOf(this) + 1] ?? null }
+  get previousElementSibling(): DomElement | null { const list = this.parentElement?.ordered() ?? []; return list[list.indexOf(this) - 1] ?? null }
+
+  /** Children in visual tree order; mount order can differ after an insertion. */
+  private ordered(): DomElement[] {
+    const list = [...this.childElements]
+    if (list.length < 2 || list.some(child => child.native?.compareDocumentPosition === undefined)) return list
+    return list.sort((a, b) => ((a.native?.compareDocumentPosition?.(b.native) ?? 0) & 4) !== 0 ? -1 : 1)
+  }
+
+  private changed(): void {
+    if (this === document.documentElement || this === document.body) invalidateStyles()
+    else this.update?.()
+  }
+
+  getAttribute(name: string): string | null {
+    const own = this.attributes[name]
+    if (own !== undefined) return own
+    const value = name === 'class' ? this.props['className'] : this.props[name] ?? this.props[camel(name)]
+    return value === undefined || value === null || typeof value === 'object' || typeof value === 'function' || (value === false && !/^(?:aria|data)-/u.test(name)) ? null : value === true && !/^(?:aria|data)-/u.test(name) ? '' : String(value)
+  }
+  hasAttribute(name: string): boolean { return this.getAttribute(name) !== null }
+  setAttribute(name: string, value: string): void {
+    if (this.attributes[name] === String(value)) return
+    this.attributes[name] = String(value)
+    this.changed()
+  }
+  removeAttribute(name: string): void {
+    if (!(name in this.attributes)) return
+    delete this.attributes[name]
+    this.changed()
+  }
+  toggleAttribute(name: string, force?: boolean): boolean {
+    const on = force ?? !this.hasAttribute(name)
+    if (on) this.setAttribute(name, '')
+    else this.removeAttribute(name)
+    return on
+  }
+  get id(): string { return this.getAttribute('id') ?? '' }
+  set id(value: string) { this.setAttribute('id', value) }
+  get className(): string { return this.getAttribute('class') ?? '' }
+  set className(value: string) { this.setAttribute('class', value) }
+  get classList(): { add(...names: string[]): void; remove(...names: string[]): void; toggle(name: string, force?: boolean): boolean; contains(name: string): boolean } {
+    const read = (): string[] => this.className.split(/\s+/u).filter(Boolean)
+    const write = (names: string[]): void => { this.className = names.join(' ') }
+    return {
+      add: (...names) => { write([...new Set([...read(), ...names])]) },
+      remove: (...names) => { write(read().filter(name => !names.includes(name))) },
+      toggle: (name, force) => { const on = force ?? !read().includes(name); if (on) write([...new Set([...read(), name])]); else write(read().filter(entry => entry !== name)); return on },
+      contains: name => read().includes(name),
+    }
+  }
+  get dataset(): Record<string, string | undefined> {
+    return new Proxy({}, {
+      get: (_target, name) => this.getAttribute(`data-${kebab(String(name))}`) ?? undefined,
+      set: (_target, name, value) => { this.setAttribute(`data-${kebab(String(name))}`, String(value)); return true },
+      has: (_target, name) => this.hasAttribute(`data-${kebab(String(name))}`),
+      deleteProperty: (_target, name) => { this.removeAttribute(`data-${kebab(String(name))}`); return true },
+    })
+  }
+
+  append(...nodes: (DomElement | string)[]): void { for (const node of nodes) if (typeof node !== 'string') this.appendChild(node) }
+  prepend(...nodes: (DomElement | string)[]): void { this.append(...nodes) }
+  appendChild<T extends DomElement>(child: T): T { child.remove(); child.parentElement = this; this.childElements.add(child); return child }
+  insertBefore<T extends DomElement>(child: T, _before: DomElement | null): T { return this.appendChild(child) }
+  removeChild<T extends DomElement>(child: T): T { child.remove(); return child }
+  replaceChildren(...nodes: DomElement[]): void { for (const child of this.childElements) child.remove(); this.append(...nodes) }
+  remove(): void { this.parentElement?.childElements.delete(this); this.parentElement = null }
+  contains(other: DomElement | null): boolean {
+    for (let node = other; node !== null; node = node.parentElement) if (node === this) return true
+    return false
+  }
+  compareDocumentPosition(other: DomElement): number {
+    if (this.contains(other)) return 20
+    if (other.contains(this)) return 10
+    return this.native?.compareDocumentPosition?.(other.native) ?? 0
+  }
+  matches(selector: string): boolean { const node = this.styleNode(); return selectorOf(selector).some(entry => matches(node, entry)) }
+  closest(selector: string): DomElement | null {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias -- walks up from this element
+    for (let node: DomElement | null = this; node !== null; node = node.parentElement) if (node.matches(selector)) return node
+    return null
+  }
+  querySelectorAll(selector: string): DomElement[] {
+    const scoped = selector.replaceAll(/:scope\s*>?\s*/gu, '')
+    const out: DomElement[] = []
+    const visit = (element: DomElement): void => { for (const child of element.ordered()) { if (child.matches(scoped)) out.push(child); visit(child) } }
+    visit(this)
+    return out
+  }
+  querySelector(selector: string): DomElement | null { return this.querySelectorAll(selector)[0] ?? null }
+
+  /** A node carrying every attribute, for selector tests outside the cascade. */
+  private styleNode(): StyleNode {
+    const names: Record<string, string> = {}
+    for (const name of [...Object.keys(this.props), ...Object.keys(this.attributes)]) { const value = this.getAttribute(name); if (value !== null) names[kebab(name)] = value }
+    if (names['id'] === undefined && this.id !== '') names['id'] = this.id
+    return new StyleNode(this.parentElement?.styleNode(), this.localName, this.className, names, this.node?.state ?? 0, this.node?.position, undefined)
+  }
+
+  get textContent(): string { return this.text !== '' ? this.text : textOf(this.props['children']) + [...this.childElements].filter(child => this.props['children'] === undefined || child.props['children'] === undefined).map(child => child.textContent).join('') }
+  set textContent(value: string) { this.text = value }
+  get innerText(): string { return this.textContent }
+  get innerHTML(): string { return this.text }
+  set innerHTML(value: string) { this.text = value }
+
+  getBoundingClientRect(): DomRect {
+    if (this === document.documentElement || this === document.body) return new DomRect(0, 0, getEnv().width, getEnv().height)
+    const rect = this.native?.getBoundingClientRect?.()
+    return rect === undefined ? new DomRect(0, 0, 0, 0) : new DomRect(rect.x, rect.y, rect.width, rect.height)
+  }
+  getClientRects(): DomRect[] { const rect = this.getBoundingClientRect(); return rect.width === 0 && rect.height === 0 ? [] : [rect] }
+  get offsetWidth(): number { return this.getBoundingClientRect().width }
+  get offsetHeight(): number { return this.getBoundingClientRect().height }
+  get clientWidth(): number { return this.offsetWidth }
+  get clientHeight(): number { return this.offsetHeight }
+  get offsetParent(): DomElement | null { return this.parentElement }
+  get offsetTop(): number { return this.getBoundingClientRect().y - (this.parentElement?.getBoundingClientRect().y ?? 0) }
+  get offsetLeft(): number { return this.getBoundingClientRect().x - (this.parentElement?.getBoundingClientRect().x ?? 0) }
+  get scrollWidth(): number { return Math.max(this.scroll.width, this.offsetWidth) }
+  get scrollHeight(): number { return Math.max(this.scroll.height, this.offsetHeight) }
+  get scrollTop(): number { return this.scroll.y }
+  set scrollTop(value: number) { this.scrollTo({ top: value }) }
+  get scrollLeft(): number { return this.scroll.x }
+  set scrollLeft(value: number) { this.scrollTo({ left: value }) }
+  scrollTo(options: { top?: number; left?: number; behavior?: string } | number, y?: number): void {
+    const { top = this.scroll.y, left = this.scroll.x, behavior } = typeof options === 'number' ? { left: options, top: y ?? 0, behavior: undefined } : options
+    this.scroll.y = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight))
+    this.scroll.x = Math.max(0, left)
+    this.native?.scrollTo?.({ x: this.scroll.x, y: this.scroll.y, animated: behavior === 'smooth' })
+  }
+  scrollBy(options: { top?: number; left?: number; behavior?: string }): void {
+    this.scrollTo({ ...options, top: this.scroll.y + (options.top ?? 0), left: this.scroll.x + (options.left ?? 0) })
+  }
+  scrollIntoView(options?: { block?: string; behavior?: string } | boolean): void {
+    for (let box = this.parentElement; box !== null; box = box.parentElement) {
+      if (box.native?.scrollTo === undefined) continue
+      const own = this.getBoundingClientRect()
+      const frame = box.getBoundingClientRect()
+      const block = typeof options === 'object' ? options.block ?? 'start' : 'start'
+      const offset = own.y - frame.y + box.scroll.y
+      const visible = own.y >= frame.y && own.y + own.height <= frame.y + frame.height
+      if (block === 'nearest' && visible) return
+      const top = block === 'center' ? offset - (frame.height - own.height) / 2 : block === 'end' || (block === 'nearest' && own.y > frame.y) ? offset - frame.height + own.height : offset
+      box.scrollTo({ top, ...typeof options === 'object' && options.behavior !== undefined ? { behavior: options.behavior } : {} })
+      return
+    }
+  }
+
+  focus(): void {
+    if (this.native?.focus !== undefined && (this.localName === 'input' || this.localName === 'textarea')) this.native.focus()
+    if (document.activeElement !== this) { document.activeElement = this }
+  }
+  blur(): void { this.native?.blur?.(); if (document.activeElement === this) document.activeElement = document.body }
+  click(): void { dispatch(this, new DomEvent('click', { bubbles: true, detail: 0, button: 0 })) }
+  select(): void { this.setSelectionRange(0, this.fieldValue.length) }
+  setSelectionRange(start: number, end: number): void { this.selection = { start, end }; this.native?.setSelection?.(start, end) }
+  get selectionStart(): number { return this.selection.start }
+  set selectionStart(value: number) { this.setSelectionRange(value, Math.max(value, this.selection.end)) }
+  get selectionEnd(): number { return this.selection.end }
+  set selectionEnd(value: number) { this.setSelectionRange(Math.min(value, this.selection.start), value) }
+  get value(): string { return this.fieldValue }
+  set value(value: string) { this.fieldValue = value; this.native?.setNativeProps?.({ text: value }) }
+  get disabled(): boolean { return this.hasAttribute('disabled') }
+  setPointerCapture(): void {}
+  releasePointerCapture(): void {}
+  hasPointerCapture(): boolean { return false }
+
+  /** Web animations play as native CSS motion instead; callers only wait for the end. */
+  animate(_frames: unknown, options?: number | { duration?: number }): { finished: Promise<void>; onfinish: (() => void) | null; oncancel: (() => void) | null; cancel(): void; finish(): void; addEventListener(type: string, listener: () => void): void } {
+    const duration = typeof options === 'number' ? options : options?.duration ?? 0
+    const listeners = new Set<() => void>()
+    let settle: () => void = () => {}
+    const finished = new Promise<void>((resolve) => { settle = resolve })
+    const animation = {
+      finished, onfinish: null as (() => void) | null, oncancel: null as (() => void) | null,
+      cancel: () => { clearTimeout(timer) }, finish: () => { clearTimeout(timer); end() },
+      addEventListener: (type: string, listener: () => void) => { if (type === 'finish') listeners.add(listener) },
+    }
+    const end = (): void => { settle(); animation.onfinish?.(); listeners.forEach((listener) => { listener() }) }
+    const timer = setTimeout(end, duration)
+    return animation
+  }
+  getAnimations(): never[] { return [] }
+
+  override dispatchEvent(event: DomEvent): boolean { return dispatch(this, event) }
+  protected override listening(type: string): void { if (type === 'transitionend' || type === 'animationend') this.update?.() }
+}
+export type DomNode = DomElement
+
+export class DomRect {
+  constructor(readonly x = 0, readonly y = 0, readonly width = 0, readonly height = 0) {}
+  get left(): number { return this.x }
+  get top(): number { return this.y }
+  get right(): number { return this.x + this.width }
+  get bottom(): number { return this.y + this.height }
+  toJSON(): object { return { x: this.x, y: this.y, width: this.width, height: this.height } }
+}
+
+function textOf(children: unknown): string {
+  if (typeof children === 'string' || typeof children === 'number') return String(children)
+  if (Array.isArray(children)) return children.map(textOf).join('')
+  const props = (children as { props?: { children?: unknown } } | null | undefined)?.props
+  return props === undefined ? '' : textOf(props.children)
+}
+
+const HANDLERS: Readonly<Record<string, string>> = {
+  click: 'onClick', pointerdown: 'onPointerDown', pointerup: 'onPointerUp', pointermove: 'onPointerMove', pointercancel: 'onPointerCancel',
+  mousedown: 'onMouseDown', mouseup: 'onMouseUp', touchstart: 'onTouchStart', touchmove: 'onTouchMove', touchend: 'onTouchEnd', touchcancel: 'onTouchCancel',
+  contextmenu: 'onContextMenu', keydown: 'onKeyDown', keyup: 'onKeyUp', input: 'onInput', change: 'onChange', focus: 'onFocus', blur: 'onBlur',
+  focusin: 'onFocus', focusout: 'onBlur', scroll: 'onScroll', transitionend: 'onTransitionEnd', animationend: 'onAnimationEnd', submit: 'onSubmit',
+  load: 'onLoad', error: 'onError', select: 'onSelect', paste: 'onPaste', dblclick: 'onDoubleClick', beforeinput: 'onBeforeInput', pointerleave: 'onPointerLeave',
+}
+
+/** Send an event through capture listeners, the element path with its React handlers, then the document and window. */
+export function dispatch(target: DomElement, event: DomEvent): boolean {
+  event.target = target
+  const path: DomElement[] = []
+  for (let node: DomElement | null = target; node !== null; node = node.parentElement) path.push(node)
+  const handler = HANDLERS[event.type]
+  const call = (element: DomElement, name: string): void => {
+    const callback = element.props[name]
+    if (typeof callback !== 'function') return
+    if (element.props['disabled'] === true && /^on(?:Click|Pointer|Mouse)/u.test(name)) return
+    event.currentTarget = element
+    ;(callback as (event: DomEvent) => void)(event)
+  }
+  window.emit(event, true)
+  document.emit(event, true)
+  for (const element of [...path].reverse()) {
+    if (event.stopped) return !event.defaultPrevented
+    element.emit(event, true)
+    if (handler !== undefined) call(element, `${handler}Capture`)
+  }
+  for (const element of path) {
+    if (event.stopped) break
+    element.emit(event, false)
+    if (handler !== undefined) call(element, handler)
+    if (!event.bubbles) break
+  }
+  if (!event.stopped && event.bubbles) { document.emit(event, false); window.emit(event, false) }
+  if (event.type === 'click' && !event.defaultPrevented) defaultClick(target)
+  return !event.defaultPrevented
+}
+
+/** What a browser does with an unhandled click: submit a form, follow a link, or reach a label's field. */
+function defaultClick(target: DomElement): void {
+  for (let node: DomElement | null = target; node !== null; node = node.parentElement) {
+    if (node.localName === 'button') {
+      const form = node.closest('form')
+      if (form !== null && (node.getAttribute('type') ?? 'submit') === 'submit' && !node.disabled) dispatch(form, new DomEvent('submit', { bubbles: true }))
+      return
+    }
+    const href = node.localName === 'a' ? node.getAttribute('href') : null
+    if (href !== null) { if (!href.startsWith('#')) window.open(new URL(href, window.location.href).href); return }
+    if (node.localName === 'label') {
+      const field = node.querySelector('input') ?? node.querySelector('textarea')
+      if (field !== null && field !== target) { if (/^(?:checkbox|radio)$/u.test(field.getAttribute('type') ?? '')) field.click(); else field.focus() }
+      return
+    }
+  }
+}
+
+/** The document singleton. */
+export class DomDocument extends DomTarget {
+  readonly documentElement = new DomElement('html')
+  readonly head = new DomElement('head')
+  readonly body = new DomElement('body')
+  activeElement: DomElement | null = this.body
+  title = 'Æven'
+  visibilityState: 'visible' | 'hidden' = 'visible'
+  readonly fullscreenElement = null
+  readonly designMode = 'off'
+  readonly readyState = 'complete'
+  readonly nodeType = 9
+  cookie = ''
+  constructor() {
+    super()
+    for (const child of [this.head, this.body]) { child.parentElement = this.documentElement; this.documentElement.childElements.add(child) }
+  }
+  get hidden(): boolean { return this.visibilityState === 'hidden' }
+  get baseURI(): string { return window.location.origin + '/' }
+  get defaultView(): DomWindow { return window }
+  hasFocus(): boolean { return this.visibilityState === 'visible' }
+  createElement(tag: string): DomElement { return new DomElement(tag) }
+  createElementNS(_space: string, tag: string): DomElement { return new DomElement(tag) }
+  createTextNode(text: string): DomElement { const node = new DomElement('#text'); node.textContent = text; return node }
+  querySelector(selector: string): DomElement | null { return this.documentElement.matches(selector) ? this.documentElement : this.documentElement.querySelector(selector) }
+  querySelectorAll(selector: string): DomElement[] { return this.documentElement.querySelectorAll(selector) }
+  getElementById(id: string): DomElement | null {
+    for (const element of mounted) if (element.id === id) return element
+    for (const element of [...this.head.childElements, ...this.body.childElements]) if (element.id === id) return element
+    return null
+  }
+  elementsFromPoint(x: number, y: number): DomElement[] {
+    return [...mounted].filter((element) => { const rect = element.getBoundingClientRect(); return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom })
+      .sort((a, b) => a.contains(b) ? 1 : b.contains(a) ? -1 : 0)
+  }
+  elementFromPoint(x: number, y: number): DomElement | null { return this.elementsFromPoint(x, y)[0] ?? null }
+  execCommand(): boolean { return false }
+  getSelection(): null { return null }
+}
+
+/** Synchronous storage over a map the app loads before boot and writes through to disk. */
+export class DomStorage {
+  private readonly values = new Map<string, string>()
+  write: ((key: string, value: string | null) => void) | undefined
+  hydrate(entries: Iterable<readonly [string, string | null]>): void { for (const [key, value] of entries) if (value !== null) this.values.set(key, value) }
+  get length(): number { return this.values.size }
+  key(index: number): string | null { return [...this.values.keys()][index] ?? null }
+  getItem(key: string): string | null { return this.values.get(key) ?? null }
+  setItem(key: string, value: string): void { this.values.set(key, String(value)); this.write?.(key, String(value)) }
+  removeItem(key: string): void { this.values.delete(key); this.write?.(key, null) }
+  clear(): void { for (const key of [...this.values.keys()]) this.removeItem(key) }
+}
+
+/** The address of the view, as the web client's router keeps it in the URL. */
+class DomLocation {
+  private url = new URL('https://chat.aeven.io/')
+  get href(): string { return this.url.href }
+  set href(value: string) { this.assign(value) }
+  get origin(): string { return `${this.url.protocol}//${this.url.host}` }
+  get protocol(): string { return this.url.protocol }
+  get host(): string { return this.url.host }
+  get hostname(): string { return this.url.hostname }
+  get port(): string { return this.url.port }
+  get pathname(): string { return this.url.pathname }
+  get search(): string { return this.url.search }
+  get hash(): string { return this.url.hash }
+  set hash(value: string) { this.move(new URL(value.startsWith('#') ? value : `#${value}`, this.url.href)) }
+  /** Point the location somewhere without an event. */
+  move(next: URL): void { this.url = next }
+  assign(value: string): void {
+    const next = new URL(value, this.url.href)
+    if (next.host === this.url.host) { window.history.pushState(null, '', next.href); window.dispatchEvent(new DomEvent('popstate', { state: null })) } else window.open(next.href)
+  }
+  replace(value: string): void { this.assign(value) }
+  reload(): void { window.reload?.() }
+  toString(): string { return this.href }
+}
+
+class DomHistory {
+  private readonly entries: { state: unknown; url: string }[] = [{ state: null, url: 'https://chat.aeven.io/' }]
+  private at = 0
+  scrollRestoration = 'auto'
+  get state(): unknown { return this.entries[this.at]?.state ?? null }
+  get length(): number { return this.entries.length }
+  get canGoBack(): boolean { return this.at > 0 }
+  pushState(state: unknown, _title: string, url?: string | URL | null): void {
+    const next = new URL(url ?? window.location.href, window.location.href)
+    this.entries.splice(this.at + 1, this.entries.length, { state, url: next.href })
+    this.at++
+    window.location.move(next)
+  }
+  replaceState(state: unknown, _title: string, url?: string | URL | null): void {
+    const next = new URL(url ?? window.location.href, window.location.href)
+    this.entries[this.at] = { state, url: next.href }
+    window.location.move(next)
+  }
+  go(delta: number): void {
+    const entry = this.entries[this.at + delta]
+    if (entry === undefined || delta === 0) return
+    this.at += delta
+    window.location.move(new URL(entry.url))
+    setTimeout(() => { window.dispatchEvent(new DomEvent('popstate', { state: entry.state })) }, 0)
+  }
+  back(): void { this.go(-1) }
+  forward(): void { this.go(1) }
+}
+
+class LayoutObserver {
+  private readonly stops = new Map<DomElement, () => void>()
+  constructor(private readonly callback: (entries: unknown[], observer: LayoutObserver) => void) {}
+  observe(target: DomElement): void {
+    if (this.stops.has(target)) return
+    const report = (width: number, height: number): void => {
+      const box = [{ inlineSize: width, blockSize: height }]
+      this.callback([{ target, contentRect: new DomRect(0, 0, width, height), borderBoxSize: box, contentBoxSize: box }], this)
+    }
+    target.layoutListeners.add(report)
+    this.stops.set(target, () => { target.layoutListeners.delete(report) })
+    target.update?.()
+    if (target.layout.width !== 0 || target.layout.height !== 0) queueMicrotask(() => { if (this.stops.has(target)) report(target.layout.width, target.layout.height) })
+  }
+  unobserve(target: DomElement): void { this.stops.get(target)?.(); this.stops.delete(target) }
+  disconnect(): void { for (const stop of this.stops.values()) stop(); this.stops.clear() }
+}
+
+const visibilityChecks = new Set<() => void>()
+let visibilityQueued = false
+/** Re-evaluate visibility observers after a scroll or layout, once per frame. */
+export function checkVisibility(): void {
+  if (visibilityQueued || visibilityChecks.size === 0) return
+  visibilityQueued = true
+  requestAnimationFrame(() => { visibilityQueued = false; for (const check of [...visibilityChecks]) check() })
+}
+
+class VisibilityObserver {
+  private readonly seen = new Map<DomElement, boolean | undefined>()
+  private readonly check = (): void => {
+    const root = (this.options?.root as DomElement | null | undefined)?.getBoundingClientRect() ?? new DomRect(0, 0, getEnv().width, getEnv().height)
+    const margin = (this.options?.rootMargin ?? '0px').split(/\s+/u).map(part => part.endsWith('%') ? Number.parseFloat(part) * root.height / 100 : Number.parseFloat(part))
+    const top = margin[0] ?? 0
+    const bottom = margin[2] ?? top
+    const changes: unknown[] = []
+    for (const [target, before] of this.seen) {
+      const rect = target.getBoundingClientRect()
+      const height = Math.min(rect.bottom, root.bottom + bottom) - Math.max(rect.top, root.top - top)
+      const inside = height >= 0 && rect.right >= root.left && rect.left <= root.right && target.isConnected
+      if (inside === before) continue
+      this.seen.set(target, inside)
+      changes.push({ target, isIntersecting: inside, intersectionRatio: inside ? rect.height === 0 ? 1 : Math.min(1, height / rect.height) : 0, boundingClientRect: rect, rootBounds: root, intersectionRect: rect })
+    }
+    if (changes.length > 0) this.callback(changes, this)
+  }
+  constructor(private readonly callback: (entries: unknown[], observer: VisibilityObserver) => void, private readonly options?: { root?: unknown; rootMargin?: string; threshold?: unknown }) {}
+  observe(target: DomElement): void { this.seen.set(target, undefined); visibilityChecks.add(this.check); checkVisibility() }
+  unobserve(target: DomElement): void { this.seen.delete(target) }
+  disconnect(): void { this.seen.clear(); visibilityChecks.delete(this.check) }
+  takeRecords(): never[] { return [] }
+}
+
+class NoMutationObserver { observe(): void {} disconnect(): void {} takeRecords(): never[] { return [] } }
+
+function mediaList(query: string): object {
+  const target = new DomTarget()
+  let last = matchesMedia(query)
+  let stop: (() => void) | undefined
+  const follow = (): void => {
+    stop ??= subscribeStyles(() => {
+      const next = matchesMedia(query)
+      if (next === last) return
+      last = next
+      target.dispatchEvent(new DomEvent('change', { matches: next, media: query }))
+    })
+  }
+  return {
+    media: query,
+    get matches() { return matchesMedia(query) },
+    addEventListener: (type: string, listener: Listener) => { follow(); target.addEventListener(type, listener) },
+    removeEventListener: (type: string, listener: Listener) => { target.removeEventListener(type, listener); if (!target.hasListener('change')) { stop?.(); stop = undefined } },
+    addListener: (listener: Listener) => { follow(); target.addEventListener('change', listener) },
+    removeListener: (listener: Listener) => { target.removeEventListener('change', listener) },
+  }
+}
+
+/** Values the window answers beyond the JavaScript globals; the rest falls through to them. */
+export interface DomWindow extends DomTarget {
+  readonly location: DomLocation
+  readonly history: DomHistory
+  readonly localStorage: DomStorage
+  readonly sessionStorage: DomStorage
+  open(url?: string | URL, target?: string): null
+  reload?: () => void
+  /** Set by the app: opens a link outside the conversation. */
+  openLink?: (url: string) => void
+  readonly navigator: Record<string, unknown>
+  [field: string]: unknown
+}
+
+export const document = new DomDocument()
+
+function elementClass(...tags: string[]): unknown {
+  return class { static [Symbol.hasInstance](value: unknown): boolean { return value instanceof DomElement && (tags.length === 0 || tags.includes(value.localName)) } }
+}
+const eventClass = (defaults: Record<string, unknown> = {}): unknown => class extends DomEvent { constructor(type: string, init?: Record<string, unknown>) { super(type, { ...defaults, ...init }) } }
+
+const target = new DomTarget()
+const own: Record<string, unknown> = {
+  addEventListener: target.addEventListener.bind(target), removeEventListener: target.removeEventListener.bind(target),
+  dispatchEvent: target.dispatchEvent.bind(target), emit: target.emit.bind(target), hasListener: target.hasListener.bind(target),
+  document, location: new DomLocation(), localStorage: new DomStorage(), sessionStorage: new DomStorage(),
+  matchMedia: mediaList, scrollTo: () => {}, scrollX: 0, scrollY: 0, close: () => {}, focus: () => {}, name: '', opener: null,
+  getSelection: () => ({ isCollapsed: true, rangeCount: 0, anchorNode: null, focusNode: null, toString: () => '', removeAllRanges: () => {}, addRange: () => {}, getRangeAt: () => undefined }),
+  getComputedStyle: (element: DomElement) => computedStyle(element),
+  open: (url?: string | URL) => { if (url !== undefined && url !== '') window.openLink?.(String(url)); return null },
+  ResizeObserver: LayoutObserver, IntersectionObserver: VisibilityObserver, MutationObserver: NoMutationObserver, DOMRect: DomRect, DOMRectReadOnly: DomRect,
+  Element: elementClass(), HTMLElement: elementClass(), Node: Object.assign(elementClass() as object, { DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_CONTAINS: 8, ELEMENT_NODE: 1, TEXT_NODE: 3 }),
+  HTMLInputElement: elementClass('input'), HTMLTextAreaElement: elementClass('textarea'), HTMLButtonElement: elementClass('button'), HTMLSelectElement: elementClass('select'),
+  HTMLMetaElement: elementClass('meta'), HTMLImageElement: elementClass('img'), HTMLIFrameElement: elementClass('iframe'), HTMLFrameElement: elementClass('frame'), HTMLAnchorElement: elementClass('a'),
+  HTMLVideoElement: elementClass('video'), HTMLAudioElement: elementClass('audio'), HTMLCanvasElement: elementClass('canvas'), SVGElement: elementClass('svg', 'path', 'g'), HTMLFormElement: elementClass('form'), HTMLDialogElement: elementClass('dialog'),
+  Event: eventClass(), CustomEvent: eventClass(), KeyboardEvent: eventClass(), MouseEvent: eventClass(), PointerEvent: eventClass({ pointerType: 'touch' }), InputEvent: eventClass(), PopStateEvent: eventClass(), WheelEvent: eventClass(), FocusEvent: eventClass(), DragEvent: eventClass(), ClipboardEvent: eventClass(), TouchEvent: eventClass(),
+  navigator: { language: 'en', languages: ['en'], userAgent: 'AevenNative', maxTouchPoints: 5, onLine: true, platform: '', vendor: '' },
+  screen: { get width() { return getEnv().width }, get height() { return getEnv().height } },
+}
+Object.defineProperties(own, {
+  innerWidth: { enumerable: true, get: () => getEnv().width }, innerHeight: { enumerable: true, get: () => getEnv().height },
+  visualViewport: { enumerable: true, get: () => undefined },
+})
+
+/** The window: the document-side values above, falling through to the JavaScript globals. */
+export const window = new Proxy(own, {
+  get: (values, name) => {
+    if (name === 'window' || name === 'self' || name === 'globalThis' || name === 'top' || name === 'parent') return window
+    if (name in values) return values[name as string]
+    const value = (globalThis as Record<PropertyKey, unknown>)[name]
+    return typeof value === 'function' && /^(?:setTimeout|clearTimeout|setInterval|clearInterval|requestAnimationFrame|cancelAnimationFrame|queueMicrotask|fetch|requestIdleCallback|cancelIdleCallback)$/u.test(String(name)) ? value.bind(globalThis) : value
+  },
+  has: (values, name) => name in values || name in globalThis,
+  set: (values, name, value) => { values[name as string] = value; return true },
+}) as unknown as DomWindow
+own['history'] = new DomHistory()
+
+function computedStyle(element: DomElement): object {
+  const css = element.computedCss?.() ?? {}
+  return new Proxy({}, {
+    get: (_target, name) => {
+      if (name === 'getPropertyValue') return (property: string) => element.computedValue?.(property) ?? css[property] ?? ''
+      return typeof name === 'string' ? css[kebab(name)] ?? '' : undefined
+    },
+  })
+}
+export interface DomElement { computedCss?: () => Record<string, string>; computedValue?: (property: string) => string | undefined }
+
+/** Track a mounted element for identifier lookups. */
+export function trackMounted(element: DomElement): () => void {
+  mounted.add(element)
+  return () => { mounted.delete(element) }
+}
+
+export { registerSheet, relevantAttributes }

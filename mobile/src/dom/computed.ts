@@ -1,0 +1,625 @@
+/** Turns a style node's matched CSS declarations into React Native styles, resolved against the web's own tokens. */
+
+import type { TextStyle, ViewStyle } from 'react-native'
+import { getEnv, styleVersion } from './env'
+import { findKeyframes, type CompiledSheet, type Declaration, type StyleNode } from './sheet'
+import { length, resolveLengths, split, substitute, type Length } from './values'
+
+type Writable<T> = { -readonly [Key in keyof T]: T[Key] }
+type Style = Writable<ViewStyle & TextStyle> & Record<string, unknown>
+type Longhands = Record<string, string>
+
+/** Everything the element renderer needs to know about one node. */
+export interface Computed {
+  readonly version: number
+  readonly vars: Record<string, string>
+  /** Computed CSS longhands by property name, variables substituted. */
+  readonly css: Longhands
+  readonly fontSize: number
+  /** Outer CSS display, `none` and `contents` included. */
+  readonly display: string
+  /** Whether children are laid out as flex items. */
+  readonly flex: boolean
+  readonly inline: boolean
+  readonly fixed: boolean
+  readonly box: Style
+  /** Full inherited text style, for the `Text` this element renders. */
+  readonly text: Style
+  readonly lines: number | undefined
+  readonly scrollX: boolean
+  readonly scrollY: boolean
+  readonly blur: number
+  readonly columns: string | undefined
+  readonly moving: boolean
+  readonly selectable: boolean
+}
+
+const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align',
+  'text-transform', 'white-space', 'font-variant-numeric', 'visibility', 'user-select', 'pointer-events', 'fill', 'stroke', 'stroke-width',
+  'stroke-linecap', 'stroke-linejoin', 'word-break', 'overflow-wrap', 'list-style-type'] as const
+
+const INLINE_TAGS = new Set(['span', 'a', 'b', 'i', 'em', 'strong', 'code', 'small', 'time', 'kbd', 'mark', 'sub', 'sup', 'u', 's', 'del', 'ins',
+  'abbr', 'cite', 'q', 'label', 'br', 'bdi', 'samp', 'var', 'data', 'output'])
+const INLINE_BLOCK_TAGS = new Set(['button', 'input', 'select', 'textarea', 'svg', 'img', 'canvas', 'video', 'audio', 'iframe'])
+
+/** The parts of the browser's own stylesheet the web client's CSS relies on. */
+const UA: Readonly<Record<string, readonly Declaration[]>> = {
+  strong: [['font-weight', '700']], b: [['font-weight', '700']],
+  em: [['font-style', 'italic']], i: [['font-style', 'italic']], cite: [['font-style', 'italic']],
+  code: [['font-family', 'monospace']], pre: [['font-family', 'monospace'], ['white-space', 'pre'], ['margin', '1em 0']],
+  kbd: [['font-family', 'monospace']], samp: [['font-family', 'monospace']],
+  small: [['font-size', '0.8333em']],
+  h1: [['font-size', '2em'], ['font-weight', '700'], ['margin', '0.67em 0']], h2: [['font-size', '1.5em'], ['font-weight', '700'], ['margin', '0.83em 0']],
+  h3: [['font-size', '1.17em'], ['font-weight', '700'], ['margin', '1em 0']], h4: [['font-weight', '700'], ['margin', '1.33em 0']],
+  h5: [['font-size', '0.83em'], ['font-weight', '700'], ['margin', '1.67em 0']], h6: [['font-size', '0.67em'], ['font-weight', '700'], ['margin', '2.33em 0']],
+  p: [['margin', '1em 0']], ul: [['margin', '1em 0'], ['padding-left', '40px'], ['list-style-type', 'disc']],
+  ol: [['margin', '1em 0'], ['padding-left', '40px'], ['list-style-type', 'decimal']], dl: [['margin', '1em 0']], dd: [['margin-left', '40px']],
+  blockquote: [['margin', '1em 40px']], figure: [['margin', '1em 40px']], fieldset: [['border', '2px solid gray'], ['padding', '0.35em 0.75em 0.625em']],
+  button: [['padding', '1px 6px'], ['text-align', 'center'], ['box-sizing', 'border-box'], ['font-size', '13.333px'], ['line-height', 'normal'], ['letter-spacing', 'normal'], ['white-space', 'normal']],
+  input: [['box-sizing', 'border-box'], ['font-size', '13.333px'], ['line-height', 'normal']], textarea: [['font-size', '13.333px'], ['line-height', 'normal']],
+  hr: [['border-top', '1px solid gray'], ['margin', '0.5em 0']], th: [['font-weight', '700'], ['text-align', 'center']],
+  a: [], u: [['text-decoration', 'underline']], s: [['text-decoration', 'line-through']], del: [['text-decoration', 'line-through']],
+  dialog: [['position', 'absolute']],
+}
+
+function sides(value: string): [string, string, string, string] {
+  const [top = '0', right = top, bottom = top, left = right] = split(value)
+  return [top, right, bottom, left]
+}
+
+const LINE_STYLES = new Set(['none', 'solid', 'dashed', 'dotted', 'double', 'hidden', 'inset', 'outset'])
+
+/** Expand shorthands into longhands, in cascade order. */
+function expand(out: Longhands, property: string, value: string): void {
+  const each = (prefix: string, suffix: string): void => {
+    const [top, right, bottom, left] = sides(value)
+    out[`${prefix}top${suffix}`] = top
+    out[`${prefix}right${suffix}`] = right
+    out[`${prefix}bottom${suffix}`] = bottom
+    out[`${prefix}left${suffix}`] = left
+  }
+  const border = (names: readonly string[]): void => {
+    let width = 'medium'
+    let line = 'none'
+    let color = 'currentcolor'
+    for (const part of split(value)) {
+      if (LINE_STYLES.has(part)) line = part
+      else if (/^(?:[\d.+-]|calc|min|max|thin|medium|thick)/u.test(part)) width = part
+      else color = part
+    }
+    for (const side of names) {
+      out[`border-${side}-width`] = width
+      out[`border-${side}-style`] = line
+      out[`border-${side}-color`] = color
+    }
+  }
+  const pair = (a: string, b: string): void => {
+    const [first = '0', second = first] = split(value)
+    out[a] = first
+    out[b] = second
+  }
+  switch (property) {
+    case 'margin': each('margin-', ''); return
+    case 'padding': each('padding-', ''); return
+    case 'inset': each('', ''); return
+    case 'border-width': each('border-', '-width'); return
+    case 'border-style': each('border-', '-style'); return
+    case 'border-color': each('border-', '-color'); return
+    case 'border': border(['top', 'right', 'bottom', 'left']); return
+    case 'border-top': case 'border-right': case 'border-bottom': case 'border-left': border([property.slice(7)]); return
+    case 'border-block-start': border(['top']); return
+    case 'border-block-end': border(['bottom']); return
+    case 'border-inline-start': border(['left']); return
+    case 'border-inline-end': border(['right']); return
+    case 'border-block': border(['top', 'bottom']); return
+    case 'border-inline': border(['left', 'right']); return
+    case 'border-radius': {
+      const [a, b, c, d] = sides(value.split('/')[0] ?? value)
+      out['border-top-left-radius'] = a; out['border-top-right-radius'] = b
+      out['border-bottom-right-radius'] = c; out['border-bottom-left-radius'] = d
+      return
+    }
+    case 'margin-block': pair('margin-top', 'margin-bottom'); return
+    case 'margin-inline': pair('margin-left', 'margin-right'); return
+    case 'padding-block': pair('padding-top', 'padding-bottom'); return
+    case 'padding-inline': pair('padding-left', 'padding-right'); return
+    case 'inset-block': pair('top', 'bottom'); return
+    case 'inset-inline': pair('left', 'right'); return
+    case 'margin-block-start': out['margin-top'] = value; return
+    case 'margin-block-end': out['margin-bottom'] = value; return
+    case 'margin-inline-start': out['margin-left'] = value; return
+    case 'margin-inline-end': out['margin-right'] = value; return
+    case 'padding-block-start': out['padding-top'] = value; return
+    case 'padding-block-end': out['padding-bottom'] = value; return
+    case 'padding-inline-start': out['padding-left'] = value; return
+    case 'padding-inline-end': out['padding-right'] = value; return
+    case 'inset-block-start': out['top'] = value; return
+    case 'inset-block-end': out['bottom'] = value; return
+    case 'inset-inline-start': out['left'] = value; return
+    case 'inset-inline-end': out['right'] = value; return
+    case 'inline-size': out['width'] = value; return
+    case 'block-size': out['height'] = value; return
+    case 'gap': case 'grid-gap': pair('row-gap', 'column-gap'); return
+    case 'overflow': pair('overflow-x', 'overflow-y'); return
+    case 'place-items': pair('align-items', 'justify-items'); return
+    case 'place-content': pair('align-content', 'justify-content'); return
+    case 'place-self': pair('align-self', 'justify-self'); return
+    case 'flex-flow':
+      for (const part of split(value)) out[part.includes('wrap') ? 'flex-wrap' : 'flex-direction'] = part
+      return
+    case 'flex': {
+      if (value === 'none') { out['flex-grow'] = '0'; out['flex-shrink'] = '0'; out['flex-basis'] = 'auto'; return }
+      if (value === 'auto') { out['flex-grow'] = '1'; out['flex-shrink'] = '1'; out['flex-basis'] = 'auto'; return }
+      if (value === 'initial') { out['flex-grow'] = '0'; out['flex-shrink'] = '1'; out['flex-basis'] = 'auto'; return }
+      const numbers: string[] = []
+      let basis: string | undefined
+      for (const part of split(value)) /^[\d.]+$/u.test(part) && numbers.length < 2 ? numbers.push(part) : basis = part
+      out['flex-grow'] = numbers[0] ?? '1'
+      out['flex-shrink'] = numbers[1] ?? '1'
+      out['flex-basis'] = basis ?? '0%'
+      return
+    }
+    case 'font': {
+      if (value === 'inherit') { for (const name of ['font-style', 'font-weight', 'font-size', 'line-height', 'font-family']) out[name] = 'inherit'; return }
+      const parts = split(value)
+      const at = parts.findIndex(part => /^(?:[\d.]+(?:px|rem|em|%)|calc\(|max\(|min\(|clamp\()/u.test(part))
+      if (at === -1) return
+      out['font-style'] = 'normal'; out['font-weight'] = '400'; out['line-height'] = 'normal'
+      for (const part of parts.slice(0, at)) {
+        if (part === 'italic') out['font-style'] = 'italic'
+        else if (/^(?:\d+|bold|normal)$/u.test(part) && part !== 'normal') out['font-weight'] = part
+      }
+      // `size/line-height` may also be written with spaces around the slash.
+      const rest = parts.slice(at).join(' ').replace(/\s*\/\s*/u, '/')
+      const [head = '', ...family] = split(rest)
+      const [size = head, line] = split(head, '/')
+      out['font-size'] = size
+      if (line !== undefined) out['line-height'] = line
+      if (family.length > 0) out['font-family'] = family.join(' ')
+      return
+    }
+    case 'background': {
+      out['background-image'] = 'none'
+      out['background-color'] = 'transparent'
+      const layers = split(value, ',')
+      const images = layers.map(layer => split(layer).find(part => /gradient\(|^url\(/u.test(part))).filter(part => part !== undefined)
+      if (images.length > 0) out['background-image'] = images.join(', ')
+      const color = split(layers.at(-1) ?? '').find(part => /^(?:#|rgba?\(|hsla?\(|currentcolor|inherit|transparent|white|black|[a-z]+$)/iu.test(part)
+        && !/^(?:no-repeat|repeat|center|top|bottom|left|right|cover|contain|none|fixed|local|border-box|padding-box|content-box|text)$/u.test(part))
+      if (color !== undefined) out['background-color'] = color
+      return
+    }
+    case 'list-style': out['list-style-type'] = split(value)[0] ?? 'none'; return
+    case 'text-decoration': case 'text-decoration-line': out['text-decoration'] = value; return
+    case '-webkit-user-select': out['user-select'] = value; return
+    case '-webkit-backdrop-filter': out['backdrop-filter'] = value; return
+    case '-webkit-mask-image': out['mask-image'] = value; return
+    case 'word-wrap': out['overflow-wrap'] = value; return
+    default: out[property] = value
+  }
+}
+
+const cssEasing: Readonly<Record<string, string>> = {
+  ease: 'cubic-bezier(0.25,0.1,0.25,1)', 'ease-in': 'cubic-bezier(0.42,0,1,1)', 'ease-out': 'cubic-bezier(0,0,0.58,1)', 'ease-in-out': 'cubic-bezier(0.42,0,0.58,1)',
+}
+
+/** CSS timing functions in the form Reanimated takes; bound by `motion.ts` so this module stays free of native imports. */
+export const easing: { cubic?: (x1: number, y1: number, x2: number, y2: number) => unknown; steps?: (count: number) => unknown } = {}
+
+function timing(value: string): unknown {
+  const text = cssEasing[value] ?? value
+  const curve = /^cubic-bezier\(([^)]+)\)$/u.exec(text)
+  if (curve !== null) {
+    const [a = 0, b = 0, c = 1, d = 1] = (curve[1] ?? '').split(',').map(Number)
+    return easing.cubic?.(a, b, c, d) ?? 'ease'
+  }
+  const steps = /^steps\((\d+)/u.exec(text)
+  if (steps !== null) return easing.steps?.(Number(steps[1])) ?? 'linear'
+  return 'linear'
+}
+
+const TRANSITIONABLE: Readonly<Record<string, readonly string[]>> = {
+  background: ['backgroundColor'], 'background-color': ['backgroundColor'], color: ['color'], opacity: ['opacity'], transform: ['transform'],
+  translate: ['transform'], rotate: ['transform'], scale: ['transform'], width: ['width'], height: ['height'], 'max-height': ['maxHeight'], 'max-width': ['maxWidth'],
+  'min-width': ['minWidth'], left: ['left'], right: ['right'], top: ['top'], bottom: ['bottom'], 'border-color': ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor'],
+  'border-radius': ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius'], 'box-shadow': ['boxShadow'],
+  padding: ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'], 'padding-left': ['paddingLeft'], 'padding-right': ['paddingRight'], 'padding-top': ['paddingTop'],
+  'padding-bottom': ['paddingBottom'], margin: ['marginTop', 'marginRight', 'marginBottom', 'marginLeft'], 'margin-left': ['marginLeft'], 'margin-right': ['marginRight'],
+  'margin-top': ['marginTop'], 'margin-bottom': ['marginBottom'], gap: ['rowGap', 'columnGap'], 'flex-basis': ['flexBasis'],
+  all: ['opacity', 'transform', 'backgroundColor', 'width', 'height'],
+}
+
+function transitions(css: Longhands, box: Style): boolean {
+  const names: string[] = []
+  const durations: string[] = []
+  const delays: string[] = []
+  const curves: unknown[] = []
+  const rows = css['transition'] !== undefined && css['transition'] !== 'none' && css['transition'] !== 'inherit'
+    ? split(css['transition'], ',').map((row) => {
+      const [property = 'all', ...rest] = split(row)
+      const times = rest.filter(part => /^[\d.]+m?s$/u.test(part))
+      return { property, duration: times[0] ?? '0s', delay: times[1] ?? '0s', curve: rest.find(part => /^(?:cubic|steps|ease|linear)/u.test(part)) ?? 'ease' }
+    })
+    : split(css['transition-property'] ?? '', ',').map((property, index) => ({
+      property,
+      duration: split(css['transition-duration'] ?? '0s', ',').at(index) ?? split(css['transition-duration'] ?? '0s', ',')[0] ?? '0s',
+      delay: split(css['transition-delay'] ?? '0s', ',').at(index) ?? '0s',
+      curve: split(css['transition-timing-function'] ?? 'ease', ',').at(index) ?? split(css['transition-timing-function'] ?? 'ease', ',')[0] ?? 'ease',
+    }))
+  for (const row of rows) {
+    if (Number.parseFloat(row.duration) === 0) continue
+    for (const name of TRANSITIONABLE[row.property] ?? []) {
+      names.push(name)
+      durations.push(row.duration)
+      delays.push(row.delay)
+      curves.push(timing(row.curve))
+    }
+  }
+  if (names.length === 0) return false
+  Object.assign(box, { transitionProperty: names, transitionDuration: durations, transitionDelay: delays, transitionTimingFunction: curves })
+  return true
+}
+
+function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined, vars: Record<string, string>, context: { em: number }, color: string): boolean {
+  const frames: unknown[] = []
+  const parts: Record<'duration' | 'delay' | 'iteration' | 'direction' | 'fill' | 'curve', unknown[]> = { duration: [], delay: [], iteration: [], direction: [], fill: [], curve: [] }
+  const text = css['animation'] ?? css['animation-name']
+  if (text === undefined || text === 'none') return false
+  for (const row of split(text, ',')) {
+    let name: string | undefined
+    const times: string[] = []
+    let iteration: number | 'infinite' = 1
+    let direction = 'normal'
+    let fill = 'none'
+    let curve = 'ease'
+    for (const part of split(row)) {
+      if (/^[\d.]+m?s$/u.test(part)) times.push(part)
+      else if (part === 'infinite') iteration = 'infinite'
+      else if (/^[\d.]+$/u.test(part)) iteration = Number(part)
+      else if (/^(?:normal|reverse|alternate|alternate-reverse)$/u.test(part)) direction = part
+      else if (/^(?:none|forwards|backwards|both)$/u.test(part)) fill = part
+      else if (/^(?:ease|linear|cubic-bezier|steps|ease-in|ease-out|ease-in-out)\b/u.test(part)) curve = part
+      else if (part !== 'running' && part !== 'paused') name = part
+    }
+    const found = name === undefined ? undefined : findKeyframes(scope, name)
+    if (found === undefined) continue
+    const native: Record<string, Style> = {}
+    for (const [key, declarations] of Object.entries(found.frames)) {
+      const longhands: Longhands = {}
+      for (const [property, value] of declarations) {
+        const resolved = substitute(value, vars)
+        if (resolved !== undefined) expand(longhands, property, resolved)
+      }
+      const style: Style = {}
+      paint(longhands, style, context, color)
+      size(longhands, style, context)
+      native[key] = style
+    }
+    // Reanimated interpolates between stated ends; CSS takes a missing end from the element itself.
+    const start = native['from'] ?? native['0%']
+    const end = native['to'] ?? native['100%']
+    const rest = (other: Style | undefined): Style => Object.fromEntries(Object.keys(other ?? {}).map(property => [property, restValue(property, box, other)]))
+    if (start === undefined) native['from'] = rest(end)
+    if (end === undefined) native['to'] = rest(start)
+    frames.push(native)
+    parts.duration.push(css['animation-duration'] ?? times[0] ?? '0s')
+    parts.delay.push(css['animation-delay'] ?? times[1] ?? '0s')
+    parts.iteration.push(iteration)
+    parts.direction.push(direction)
+    parts.fill.push(fill)
+    parts.curve.push(timing(curve))
+  }
+  if (frames.length === 0) return false
+  Object.assign(box, {
+    animationName: frames, animationDuration: parts.duration, animationDelay: parts.delay, animationIterationCount: parts.iteration,
+    animationDirection: parts.direction, animationFillMode: parts.fill, animationTimingFunction: parts.curve,
+  })
+  return true
+}
+
+function restValue(property: string, box: Style, other: Style | undefined): unknown {
+  if (box[property] !== undefined) return box[property]
+  if (property === 'opacity') return 1
+  if (property === 'transform') {
+    return ((other?.transform ?? []) as Record<string, unknown>[]).map((step) => {
+      const [name = 'rotate'] = Object.keys(step)
+      return { [name]: name.startsWith('scale') ? 1 : name.startsWith('rotate') ? '0deg' : 0 }
+    })
+  }
+  return 0
+}
+
+function native(value: Length): number | `${number}%` { return value.pct !== 0 ? `${value.pct}%` : value.px }
+
+function transforms(css: Longhands, context: { em: number }): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = []
+  const move = (axis: 'translateX' | 'translateY', text: string | undefined): void => {
+    const value = text === undefined ? undefined : length(text, context)
+    if (value === undefined) return
+    if (value.pct !== 0 || value.px === 0) out.push({ [axis]: value.pct === 0 ? 0 : `${value.pct}%` })
+    if (value.px !== 0) out.push({ [axis]: value.px })
+  }
+  const { translate, rotate, scale, transform } = css
+  if (translate !== undefined && translate !== 'none') { const [x, y] = split(translate); move('translateX', x); move('translateY', y) }
+  if (rotate !== undefined && rotate !== 'none') out.push({ rotate })
+  if (scale !== undefined && scale !== 'none') out.push({ scale: Number(split(scale)[0]) })
+  if (transform !== undefined && transform !== 'none') {
+    for (const [, name = '', raw = ''] of transform.matchAll(/([a-zA-Z0-9]+)\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/gu)) {
+      const args = split(raw, ',')
+      switch (name) {
+        case 'translate': case 'translate3d': move('translateX', args[0]); move('translateY', args[1]); break
+        case 'translateX': move('translateX', args[0]); break
+        case 'translateY': move('translateY', args[0]); break
+        case 'scale': case 'scale3d': if (args[1] === undefined) out.push({ scale: Number(args[0]) }); else out.push({ scaleX: Number(args[0]) }, { scaleY: Number(args[1]) }); break
+        case 'scaleX': out.push({ scaleX: Number(args[0]) }); break
+        case 'scaleY': out.push({ scaleY: Number(args[0]) }); break
+        case 'rotate': case 'rotateZ': out.push({ rotate: args[0] === '0' ? '0deg' : args[0] }); break
+        case 'rotateX': out.push({ rotateX: args[0] }); break
+        case 'rotateY': out.push({ rotateY: args[0] }); break
+        case 'skewX': out.push({ skewX: args[0] }); break
+        case 'skewY': out.push({ skewY: args[0] }); break
+        default: break
+      }
+    }
+  }
+  return out
+}
+
+const BOX_SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const
+
+/** Colours, borders, shadows, transform and opacity. */
+function paint(css: Longhands, box: Style, context: { em: number }, color: string): void {
+  const ink = (value: string): string => value.replaceAll(/currentcolor/giu, color)
+  if (css['opacity'] !== undefined) { const value = length(css['opacity'], context); if (value !== undefined) box.opacity = value.pct !== 0 ? value.pct / 100 : value.px }
+  const background = css['background-color']
+  if (background !== undefined && background !== 'transparent' && background !== 'none' && background !== 'inherit' && background !== 'initial') box.backgroundColor = ink(background)
+  else if (background === 'transparent') box.backgroundColor = 'transparent'
+  const image = css['background-image']
+  if (image?.includes('gradient(') === true && !image.includes('conic-')) box['experimental_backgroundImage'] = ink(resolveLengths(image, context))
+  for (const side of BOX_SIDES) {
+    const name = side.toLowerCase()
+    const line = css[`border-${name}-style`]
+    if (line === undefined || line === 'none' || line === 'hidden') continue
+    const width = length(css[`border-${name}-width`] ?? '3px', context)?.px ?? 3
+    if (width === 0) continue
+    box[`border${side}Width`] = width
+    box[`border${side}Color`] = ink(css[`border-${name}-color`] ?? color)
+    if (line === 'dashed' || line === 'dotted') box.borderStyle = line
+  }
+  for (const corner of ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft']) {
+    const value = css[`border-${corner.replace(/(Left|Right)$/u, '-$1').toLowerCase()}-radius`]
+    const radius = value === undefined ? undefined : length(value, context)
+    if (radius !== undefined && (radius.px !== 0 || radius.pct !== 0)) box[`border${corner}Radius`] = native(radius)
+  }
+  const shadow = css['box-shadow']
+  if (shadow !== undefined && shadow !== 'none' && shadow !== 'inherit') box.boxShadow = ink(resolveLengths(shadow, context))
+  if (css['filter'] !== undefined && css['filter'] !== 'none') box.filter = ink(resolveLengths(css['filter'], context)) as never
+  const steps = transforms(css, context)
+  if (steps.length > 0) box.transform = steps as never
+  if (css['transform-origin'] !== undefined) {
+    const parts = split(css['transform-origin']).slice(0, 2).map(part => /^[a-z]+$/u.test(part) ? part : resolveLengths(part, context))
+    box.transformOrigin = parts.join(' ')
+  }
+}
+
+/** Box dimensions, offsets and spacing. */
+function size(css: Longhands, box: Style, context: { em: number }): void {
+  const set = (name: string, property: string): void => {
+    const text = css[property]
+    if (text === undefined) return
+    if (text === 'auto') { if (name.startsWith('margin')) box[name] = 'auto'; return }
+    // `min(760px, 100%)` caps a fluid width: both terms apply, whichever is smaller.
+    if (name === 'width') {
+      const parts = /^min\(/u.test(text) ? split(text.slice(4, -1), ',').map(part => length(part, context)) : []
+      const fluid = parts.find(part => part !== undefined && part.pct !== 0 && part.px === 0)
+      const cap = parts.find(part => part !== undefined && part.pct === 0)
+      if (parts.length === 2 && fluid !== undefined && cap !== undefined) { box.width = `${fluid.pct}%`; box.maxWidth = cap.px; return }
+    }
+    const value = length(text, context)
+    if (value === undefined) return
+    if (value.pct !== 0 && value.px !== 0) {
+      // A sum of a percentage and pixels has no native form: a full-width sum is margins around a stretched box.
+      if (name === 'width' && value.pct === 100) {
+        const left = length(css['margin-left'] ?? '0', context)?.px ?? 0
+        box.marginRight = -value.px - left
+        box.alignSelf = 'stretch'
+        return
+      }
+      const reference = name === 'height' || name === 'top' || name === 'bottom' || name.endsWith('Height') ? getEnv().height : getEnv().width
+      box[name] = value.px + value.pct * reference / 100
+      return
+    }
+    box[name] = native(value)
+  }
+  set('width', 'width'); set('height', 'height'); set('minWidth', 'min-width'); set('maxWidth', 'max-width'); set('minHeight', 'min-height'); set('maxHeight', 'max-height')
+  if (css['max-width'] === 'none') delete box.maxWidth
+  for (const side of BOX_SIDES) {
+    const name = side.toLowerCase()
+    if (box[`margin${side}`] === undefined) set(`margin${side}`, `margin-${name}`)
+    set(`padding${side}`, `padding-${name}`)
+    if (css['position'] !== undefined && css['position'] !== 'static' && css['position'] !== 'sticky') set(name, name)
+  }
+  set('rowGap', 'row-gap'); set('columnGap', 'column-gap')
+}
+
+const FLEX_VALUES: Readonly<Record<string, string>> = { start: 'flex-start', end: 'flex-end', left: 'flex-start', right: 'flex-end', normal: 'stretch', 'self-start': 'flex-start', 'self-end': 'flex-end' }
+const align = (value: string): string => FLEX_VALUES[value] ?? value.replace(/^(?:safe|unsafe|first|last) /u, '')
+
+/** Font family for a CSS stack and weight; the app bundles the two cuts of the web's face it uses. */
+function fontFamily(stack: string, weight: number): string {
+  if (/monospace|code/iu.test(stack)) return 'monospace'
+  return weight >= 500 ? 'GoogleSansFlex-Medium' : 'GoogleSansFlex-Regular'
+}
+
+const EMPTY_VARS: Record<string, string> = {}
+
+/** Compute a node's style once per window and theme state. */
+export function compute(node: StyleNode): Computed {
+  const cached = node.computed as Computed | undefined
+  const version = styleVersion()
+  if (cached?.version === version) return cached
+  const parent = node.parent === undefined ? undefined : compute(node.parent)
+  const matched = node.rules()
+
+  const normal: { d: readonly Declaration[]; important: boolean }[] = matched.map(rule => ({ d: rule.declarations, important: false }))
+  const passes = [...normal, ...matched.filter(rule => rule.declarations.some(entry => entry[2] === 1)).map(rule => ({ d: rule.declarations, important: true }))]
+  let vars = parent?.vars ?? EMPTY_VARS
+  let own = false
+  const define = (name: string, value: string): void => {
+    if (!own) { vars = Object.create(vars) as Record<string, string>; own = true }
+    vars[name] = value
+  }
+  for (const pass of passes) for (const [property, value, important] of pass.d) if (property.startsWith('--') && (important === 1) === pass.important) define(property, value)
+  if (node.inline !== undefined) for (const [property, value] of Object.entries(node.inline)) if (property.startsWith('--')) define(property, value)
+  // A variable stated in terms of others takes its value here, where it is declared, not where it is read.
+  if (own) for (const name of Object.keys(vars)) { const value = substitute(vars[name] as string, vars); if (value === undefined) delete vars[name]; else vars[name] = value }
+
+  const css: Longhands = {}
+  for (const name of INHERITED) if (parent?.css[name] !== undefined) css[name] = parent.css[name]
+  const apply = (property: string, value: string): void => {
+    const resolved = substitute(value, vars)
+    if (resolved === undefined) return
+    const before = resolved === 'inherit' || resolved === 'unset' || resolved === 'initial' ? parent?.css : undefined
+    if (before !== undefined && property !== 'font') {
+      const target: Longhands = {}
+      expand(target, property, resolved)
+      for (const name of Object.keys(target)) {
+        const inherited = (INHERITED as readonly string[]).includes(name)
+        if (resolved === 'inherit' || (resolved === 'unset' && inherited)) { if (before[name] !== undefined) css[name] = before[name] as string; else delete css[name] }
+        else delete css[name]
+      }
+      return
+    }
+    expand(css, property, resolved)
+    if (property === 'font' && resolved === 'inherit') for (const name of ['font-style', 'font-weight', 'font-size', 'line-height', 'font-family']) css[name] = parent?.css[name] ?? 'normal'
+  }
+  for (const [property, value] of UA[node.tag] ?? []) apply(property, value)
+  for (const pass of passes) for (const [property, value, important] of pass.d) if (!property.startsWith('--') && (important === 1) === pass.important) apply(property, value)
+  if (node.inline !== undefined) for (const [property, value] of Object.entries(node.inline)) if (!property.startsWith('--')) apply(property, value)
+
+  const parentSize = parent?.fontSize ?? 16
+  const sizeText = css['font-size']
+  const parsed = sizeText === undefined ? undefined : length(sizeText, { em: parentSize })
+  const inheritedSize = sizeText !== undefined && sizeText === parent?.css['font-size'] ? parent.fontSize : undefined
+  const fontSize = inheritedSize ?? (parsed === undefined ? parentSize : parsed.pct !== 0 ? parentSize * parsed.pct / 100 : parsed.px)
+  css['font-size'] = `${fontSize}px`
+  const context = { em: fontSize }
+  if (css['color'] === undefined || /^currentcolor$/iu.test(css['color'])) css['color'] = parent?.css['color'] ?? '#000'
+  const color = css['color']
+
+  // A `display: contents` element draws no box, so layout looks past it to the box around it.
+  let holder = node.parent
+  while (holder !== undefined && compute(holder).display === 'contents') holder = holder.parent
+  const outer = holder === undefined ? undefined : compute(holder)
+  const tagInline = node.pseudoOf !== undefined || INLINE_TAGS.has(node.tag)
+  let display = css['display'] ?? (tagInline ? 'inline' : INLINE_BLOCK_TAGS.has(node.tag) ? 'inline-block' : 'block')
+  const position = css['position'] ?? 'static'
+  const outOfFlow = position === 'absolute' || position === 'fixed'
+  // Flex items and out-of-flow boxes are blockified.
+  if (outer?.flex === true || outOfFlow) display = display === 'inline-flex' ? 'flex' : display === 'inline-grid' ? 'grid' : display === 'inline-block' || display === 'inline' ? 'block' : display
+  const grid = display === 'grid' || display === 'inline-grid'
+  const flex = display === 'flex' || display === 'inline-flex' || grid || display === '-webkit-box'
+  const inline = display === 'inline' || display.startsWith('inline-')
+
+  const box: Style = { position: outOfFlow ? 'absolute' : position === 'static' ? 'static' : 'relative' }
+  if (display === 'none') box.display = 'none'
+  if (css['box-sizing'] !== 'border-box') box.boxSizing = 'content-box'
+  size(css, box, context)
+  paint(css, box, context, color)
+  if (css['aspect-ratio'] !== undefined && css['aspect-ratio'] !== 'auto') box.aspectRatio = css['aspect-ratio'].replaceAll(/\s/gu, '') as never
+  if (css['z-index'] !== undefined && css['z-index'] !== 'auto') box.zIndex = Number(css['z-index'])
+
+  const columnsText = grid ? css['grid-template-columns'] : undefined
+  if (flex) {
+    if (grid) {
+      box.flexDirection = 'column'
+      const items = css['align-items']
+      const across = css['justify-items']
+      if (across !== undefined && across !== 'normal') box.alignItems = align(across) as never
+      if (items !== undefined && items !== 'normal' && items !== 'stretch') box.justifyContent = align(items) as never
+      if (css['justify-content'] !== undefined) box.alignItems = align(css['justify-content']) as never
+      if (css['align-content'] !== undefined) box.justifyContent = align(css['align-content']) as never
+    } else {
+      box.flexDirection = display === '-webkit-box' ? 'column' : (css['flex-direction'] ?? 'row') as never
+      if (css['align-items'] !== undefined) box.alignItems = align(css['align-items']) as never
+      if (css['justify-content'] !== undefined) box.justifyContent = align(css['justify-content']).replace('stretch', 'flex-start') as never
+      if (css['flex-wrap'] !== undefined) box.flexWrap = css['flex-wrap'] as never
+      if (css['align-content'] !== undefined && css['flex-wrap']?.startsWith('wrap') === true) box.alignContent = align(css['align-content']) as never
+    }
+  }
+
+  const clipX = css['overflow-x'] ?? 'visible'
+  const clipY = css['overflow-y'] ?? 'visible'
+  if (clipX !== 'visible' || clipY !== 'visible') box.overflow = 'hidden'
+  const text = textStyle(css, fontSize, color)
+
+  if (!outOfFlow && outer !== undefined) {
+    if (outer.flex && outer.display !== 'grid' && outer.display !== 'inline-grid') {
+      const column = outer.css['flex-direction']?.startsWith('column') === true
+      box.flexGrow = Number(css['flex-grow'] ?? 0)
+      const basis = css['flex-basis']
+      if (basis !== undefined && basis !== 'auto' && basis !== 'content') {
+        const value = length(basis, context)
+        if (value !== undefined) box.flexBasis = value.pct === 0 && value.px === 0 ? '0%' : native(value)
+      }
+      // CSS keeps a flex item at its content's size unless it states a minimum or clips; Yoga has no such floor.
+      const free = css[column ? 'min-height' : 'min-width'] !== undefined || (column ? clipY : clipX) !== 'visible'
+      const rigid = column || length(css['width'] ?? 'auto', context)?.pct === 0 || (css['white-space'] === 'nowrap')
+      box.flexShrink = free || !rigid ? Number(css['flex-shrink'] ?? 1) : 0
+      if (free && box.minWidth === undefined && !column) box.minWidth = 0
+      if (css['align-self'] !== undefined && css['align-self'] !== 'auto') box.alignSelf = align(css['align-self']) as never
+    } else if (outer.flex) {
+      if (css['justify-self'] !== undefined) box.alignSelf = align(css['justify-self']) as never
+    } else if (inline || /^(?:fit-content|max-content|min-content)$/u.test(css['width'] ?? '')) {
+      const along = outer.css['text-align']
+      box.alignSelf = along === 'center' ? 'center' : along === 'right' || along === 'end' ? 'flex-end' : 'flex-start'
+      box.maxWidth ??= '100%'
+    }
+  }
+  if (outer === undefined || (!outer.flex && !outOfFlow && box.flexShrink === undefined)) box.flexShrink = 0
+
+  const clampLines = Number(css['-webkit-line-clamp'] ?? css['line-clamp'])
+  const single = css['white-space'] === 'nowrap'
+  const lines = clampLines > 0 ? clampLines : single ? 1 : undefined
+  if (css['visibility'] === 'hidden') { box.opacity = 0; box.pointerEvents = 'none' }
+  const pointer = css['pointer-events']
+  if (pointer === 'none') box.pointerEvents = parent?.css['pointer-events'] === 'none' ? 'auto' : 'box-none'
+
+  const scope = [...matched].reverse().find(rule => rule.declarations.some(([property]) => property === 'animation' || property === 'animation-name'))?.scope
+  const animated = animations(css, box, scope, vars, context, color)
+  const moved = transitions(css, box)
+  const blur = /blur\(([^)]*(?:\([^)]*\))?[^)]*)\)/u.exec(css['backdrop-filter'] ?? '')
+  const computed: Computed = {
+    version, vars, css, fontSize, display, flex, inline, fixed: position === 'fixed', box, text, lines,
+    scrollX: clipX === 'auto' || clipX === 'scroll', scrollY: clipY === 'auto' || clipY === 'scroll',
+    blur: blur === null ? 0 : length(blur[1] ?? '0', context)?.px ?? 0,
+    columns: columnsText === undefined || columnsText === 'none' ? undefined : columnsText,
+    moving: animated || moved,
+    selectable: css['user-select'] === 'text' || css['user-select'] === 'all',
+  }
+  node.computed = computed
+  return computed
+}
+
+function textStyle(css: Longhands, fontSize: number, color: string): Style {
+  const weightText = css['font-weight'] ?? '400'
+  // The product draws nothing above weight 500; heavier CSS weights use the medium cut.
+  const weight = weightText === 'bold' || weightText === 'bolder' ? 700 : weightText === 'normal' ? 400 : Number(weightText) || 400
+  const style: Style = { color, fontSize, fontFamily: fontFamily(css['font-family'] ?? '', weight) }
+  if (css['font-style'] === 'italic') style.fontStyle = 'italic'
+  const line = css['line-height']
+  if (line !== undefined && line !== 'normal') {
+    const value = length(line, { em: fontSize })
+    if (value !== undefined) style.lineHeight = value.pct !== 0 ? fontSize * value.pct / 100 : /^[\d.]+$/u.test(line.trim()) ? fontSize * value.px : value.px
+  }
+  const spacing = css['letter-spacing']
+  if (spacing !== undefined && spacing !== 'normal') { const value = length(spacing, { em: fontSize }); if (value !== undefined) style.letterSpacing = value.px }
+  const along = css['text-align']
+  if (along !== undefined) style.textAlign = (along === 'start' ? 'left' : along === 'end' ? 'right' : along) as never
+  if (css['text-transform'] !== undefined && css['text-transform'] !== 'none') style.textTransform = css['text-transform'] as never
+  if (css['font-variant-numeric'] === 'tabular-nums') style.fontVariant = ['tabular-nums']
+  const decoration = css['text-decoration']
+  if (decoration !== undefined) style.textDecorationLine = /underline/u.test(decoration) ? 'underline' : /line-through/u.test(decoration) ? 'line-through' : 'none'
+  style['includeFontPadding'] = false
+  return style
+}

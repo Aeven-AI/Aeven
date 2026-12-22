@@ -1,0 +1,136 @@
+/** The native view the whole client draws in: window facts, touches turned into web events, and body-level popups. */
+
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { AccessibilityInfo, AppState, BackHandler, Dimensions, useColorScheme, View, type GestureResponderEvent } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { compute } from './computed'
+import { dispatch, document, DomEvent, window, type DomElement } from './document'
+import { BodyPortals, bodySurroundings, owners, SurroundingsContext, useStyleVersion } from './elements'
+import { getEnv, updateEnv } from './env'
+import { mounted } from './react-dom'
+
+/** Distance a finger may drift before its press stops being a click. */
+const SLOP = 10
+const LONG_PRESS_MS = 500
+
+function ownerOf(target: unknown): DomElement {
+  for (let node = target as { parentNode?: unknown } | null | undefined; node !== null && node !== undefined; node = node.parentNode as typeof node) {
+    const owner = owners.get(node)
+    if (owner !== undefined) return owner
+  }
+  return document.body
+}
+
+interface Press { readonly element: DomElement; readonly x: number; readonly y: number; moved: boolean; held: ReturnType<typeof setTimeout> }
+
+function useTouches(): object {
+  const press = useRef<Press | undefined>(undefined)
+  const fields = (event: GestureResponderEvent): Record<string, unknown> => {
+    const { pageX, pageY, identifier } = event.nativeEvent
+    const touch = { clientX: pageX, clientY: pageY, pageX, pageY, identifier }
+    return { bubbles: true, clientX: pageX, clientY: pageY, pageX, pageY, screenX: pageX, screenY: pageY, button: 0, buttons: 1, detail: 1, pointerId: Number(identifier) + 1, pointerType: 'touch', isPrimary: true,
+      ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, touches: event.nativeEvent.touches.map(entry => ({ clientX: entry.pageX, clientY: entry.pageY, identifier: entry.identifier })), changedTouches: [touch] }
+  }
+  const drop = (): void => { if (press.current !== undefined) clearTimeout(press.current.held); press.current = undefined }
+  return {
+    onTouchStart: (event: GestureResponderEvent) => {
+      const element = ownerOf(event.target)
+      const at = fields(event)
+      drop()
+      const { pageX: x, pageY: y } = event.nativeEvent
+      press.current = { element, x, y, moved: false, held: setTimeout(() => {
+        if (press.current === undefined || press.current.moved) return
+        // A long press opens the context menu where one is offered; the release that follows is not a click.
+        if (!dispatch(element, new DomEvent('contextmenu', at))) press.current = undefined
+      }, LONG_PRESS_MS) }
+      dispatch(element, new DomEvent('pointerdown', at))
+      dispatch(element, new DomEvent('touchstart', at))
+      dispatch(element, new DomEvent('mousedown', at))
+      const active = document.activeElement
+      if (active !== null && (active.localName === 'input' || active.localName === 'textarea') && element.closest('input,textarea,button,label,[role]') === null) active.blur()
+    },
+    onTouchMove: (event: GestureResponderEvent) => {
+      const current = press.current
+      if (current === undefined) return
+      const { pageX, pageY } = event.nativeEvent
+      if (Math.hypot(pageX - current.x, pageY - current.y) > SLOP) current.moved = true
+      dispatch(current.element, new DomEvent('pointermove', fields(event)))
+      dispatch(current.element, new DomEvent('touchmove', fields(event)))
+    },
+    onTouchEnd: (event: GestureResponderEvent) => {
+      const current = press.current
+      drop()
+      if (current === undefined) return
+      const at = { ...fields(event), buttons: 0 }
+      dispatch(current.element, new DomEvent('pointerup', at))
+      dispatch(current.element, new DomEvent('touchend', at))
+      dispatch(current.element, new DomEvent('mouseup', at))
+      if (!current.moved) dispatch(current.element, new DomEvent('click', at))
+    },
+    onTouchCancel: (event: GestureResponderEvent) => {
+      const current = press.current
+      drop()
+      if (current === undefined) return
+      dispatch(current.element, new DomEvent('pointercancel', fields(event)))
+      dispatch(current.element, new DomEvent('touchcancel', fields(event)))
+    },
+  }
+}
+
+/** The mount fills the window; a definite height is what the frame's `height: 100%` measures against. */
+const FILL = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, width: undefined, height: undefined } as const
+
+const subscribe = (listener: () => void): (() => void) => { mounted.listeners.add(listener); return () => { mounted.listeners.delete(listener) } }
+
+/** Draw the mounted client. */
+export function DomRoot({ container, children }: { container: DomElement; children?: ReactNode }): ReactNode {
+  useStyleVersion()
+  const insets = useSafeAreaInsets()
+  const scheme = useColorScheme()
+  const content = useSyncExternalStore(subscribe, () => mounted.content)
+  const touches = useTouches()
+
+  useEffect(() => {
+    const follow = (): void => { const { width, height } = Dimensions.get('window'); updateEnv({ width, height }); window.dispatchEvent(new DomEvent('resize')) }
+    const size = Dimensions.addEventListener('change', follow)
+    const app = AppState.addEventListener('change', (state) => {
+      document.visibilityState = state === 'active' ? 'visible' : 'hidden'
+      document.dispatchEvent(new DomEvent('visibilitychange'))
+      window.dispatchEvent(new DomEvent('visibilitychange'))
+      window.dispatchEvent(new DomEvent(state === 'active' ? 'focus' : 'blur'))
+    })
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      const escape = new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' })
+      dispatch(document.activeElement ?? document.body, escape)
+      if (escape.defaultPrevented) return true
+      if (!window.history.canGoBack) return false
+      window.history.back()
+      return true
+    })
+    const motion = AccessibilityInfo.addEventListener('reduceMotionChanged', (reducedMotion) => { updateEnv({ reducedMotion }) })
+    void AccessibilityInfo.isReduceMotionEnabled().then((reducedMotion) => { updateEnv({ reducedMotion }) })
+    return () => { size.remove(); app.remove(); back.remove(); motion.remove() }
+  }, [])
+  useEffect(() => {
+    const { width, height } = Dimensions.get('window')
+    updateEnv({ width, height, insets: { top: insets.top, right: insets.right, bottom: insets.bottom, left: insets.left }, dark: scheme === 'dark' })
+  }, [insets.top, insets.right, insets.bottom, insets.left, scheme])
+
+  const body = bodySurroundings()
+  const node = body.node.child('div', '', container.attributes, 0, undefined, undefined)
+  container.node = node
+  document.body.childElements.add(container)
+  const style = compute(node)
+  // Text sizes are the web's rem sizes; the root size arrives as the theme writes it to the document.
+  const size = Number.parseFloat(document.documentElement.inlineStyle['font-size'] ?? '')
+  useEffect(() => { if (Number.isFinite(size) && size !== getEnv().rem) updateEnv({ rem: size }) }, [size])
+  return (
+    <View style={{ flex: 1, backgroundColor: compute(body.node).box.backgroundColor }} {...touches}>
+      <View style={[style.box, FILL] as never}>
+        <SurroundingsContext value={{ node, element: container, inText: false }}>{content}</SurroundingsContext>
+      </View>
+      <BodyPortals />
+      {children}
+    </View>
+  )
+}
