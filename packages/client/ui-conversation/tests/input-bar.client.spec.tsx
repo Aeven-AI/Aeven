@@ -66,6 +66,10 @@ interface BenchOptions {
     maxImageDimension: number
     mediaTypes: readonly ('image/png' | 'image/jpeg' | 'image/webp' | 'image/gif')[]
   }
+  /** The `nextPrompt` projection value: the suggested next message. */
+  nextPrompt?: string
+  /** The account's choice to see suggestions (default on). */
+  nextPromptEnabled?: boolean
   draft?: string
   running?: boolean
   subagent?: Exclude<SessionSnapshot['subagent'], null>
@@ -175,7 +179,7 @@ function bench(over?: BenchOptions) {
     useProjection: ((key: string, selector?: (v: unknown) => unknown) =>
       (selector ?? (v => v))(key === 'permissions'
         ? over?.permissions
-        : key === 'plan' ? over?.plan : key === 'imageLimits' ? over?.imageLimits : undefined)),
+        : key === 'plan' ? over?.plan : key === 'imageLimits' ? over?.imageLimits : key === 'nextPrompt' ? over?.nextPrompt : undefined)),
     useInput: bindSnapshotSelector(shell.state),
     inputActions: shell.actions,
     keyboard: shell,
@@ -197,6 +201,7 @@ function bench(over?: BenchOptions) {
     useNotices: bindSnapshotSelector(shell.notices),
     useLexicon: bindSnapshotSelector(shell.lexicon),
     useMenuLauncher: bindSnapshotSelector(menuLauncher),
+    useNextPromptEnabled: bindSnapshotSelector(createSnapshotStore(over?.nextPromptEnabled ?? true)),
     stop,
     command: over?.command ?? (() => Promise.resolve(true)),
     // Mirrors the real lookup chain (conversation namespace, then common).
@@ -305,6 +310,68 @@ describe('composer placeholder visibility', () => {
     expect(view.container.querySelector('[data-composer-placeholder]')).toBeNull()
     writeDraft(shell, '')
     expect(view.container.querySelector('[data-composer-placeholder]')).not.toBeNull()
+  })
+})
+
+describe('suggested next message', () => {
+  const nextPrompt = 'Yes, deploy it'
+  const idle = '问我任何问题'
+  const placeholder = (b: ReturnType<typeof bench>) => b.view.container.querySelector('[data-composer-placeholder]')
+  const press = async (b: ReturnType<typeof bench>, init: KeyboardEventInit & { keyCode: number }) => {
+    await act(async () => { fireEvent.keyDown(b.textarea, init); await Promise.resolve() })
+  }
+
+  it.each([
+    { key: 'Tab', keyCode: 9 },
+    { key: 'ArrowRight', keyCode: 39 },
+  ])('shows in place of the placeholder and $key fills it in without sending', async (init) => {
+    const b = bench({ nextPrompt })
+    expect(placeholder(b)?.textContent).toBe(nextPrompt)
+    await press(b, init)
+    expect(b.shell.snapshot.draft).toBe(nextPrompt)
+    expect(placeholder(b)).toBeNull()
+    expect(b.sink).not.toHaveBeenCalled()
+    await press(b, { key: 'Enter', keyCode: 13 })
+    expect(b.sink.mock.calls[0]?.[0]).toBe(nextPrompt)
+    // Sent once, it is not offered again.
+    expect(placeholder(b)?.textContent).toBe(idle)
+  })
+
+  it('leaves Shift+Tab to the browser and stays after Enter on an empty draft', async () => {
+    const b = bench({ nextPrompt })
+    await press(b, { key: 'Tab', keyCode: 9, shiftKey: true })
+    await press(b, { key: 'Enter', keyCode: 13 })
+    expect(b.shell.snapshot.draft).toBe('')
+    expect(b.sink).not.toHaveBeenCalled()
+    expect(placeholder(b)?.textContent).toBe(nextPrompt)
+  })
+
+  it('gives way to a draft, a running turn and an owner placeholder', () => {
+    expect(placeholder(bench({ nextPrompt, draft: 'my own' }))).toBeNull()
+    expect(placeholder(bench({ nextPrompt, running: true }))?.textContent).toBe(idle)
+    expect(placeholder(bench({ nextPrompt, placeholder: 'X' }))?.textContent).toBe('X')
+  })
+
+  it('is neither shown nor filled in while the account has it off', async () => {
+    const b = bench({ nextPrompt, nextPromptEnabled: false })
+    expect(placeholder(b)?.textContent).toBe(idle)
+    await press(b, { key: 'Tab', keyCode: 9 })
+    expect(b.shell.snapshot.draft).toBe('')
+  })
+
+  it.each([
+    { pointerType: 'touch', draft: nextPrompt },
+    { pointerType: 'mouse', draft: '' },
+  ])('a $pointerType press leaves the draft at "$draft"', ({ pointerType, draft }) => {
+    const b = bench({ nextPrompt })
+    const target = placeholder(b)!
+    act(() => {
+      // jsdom has no PointerEvent, so the pointer type rides on a plain event.
+      target.dispatchEvent(Object.assign(new Event('pointerdown', { bubbles: true }), { pointerType }))
+      fireEvent.mouseDown(target)
+      fireEvent.click(target)
+    })
+    expect(b.shell.snapshot.draft).toBe(draft)
   })
 })
 

@@ -15,7 +15,7 @@ import type { Scoped } from '@aeven/scope'
 import { messageSender, type Message, type MessageSender } from '@aeven/llm'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from './types.ts'
 import type { TypertLookup } from '@aeven/typert-protocol'
-import type { CreateSessionOptions, EpochHeader, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SurfaceIntent, SurfaceEventType } from './types.ts'
+import type { CreateSessionOptions, EpochHeader, InformationalIntent, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SurfaceIntent, SurfaceEventType } from './types.ts'
 import { deriveEventMessage, SurfaceManager } from './surface.ts'
 import type { SessionSurface } from './surface.ts'
 import { canonicalHeader } from './request-header.ts'
@@ -729,7 +729,8 @@ export class Session {
    *   declare how it joins the surface, the sole source of derived model
    *   history) and
    *   rejected by the compiler for non-surface types like `turn/start` or
-   *   `assistant/chunk`.
+   *   `assistant/chunk`, which accept `{ ignorable: true }` instead when the
+   *   event is informational ({@link InformationalIntent}).
    * @returns the logged event — its assigned `seq`/`time` plus the SNAPSHOT of
    *   `data` that entered the log, so reading `event.data` back sees the logged
    *   value, never the caller's still-mutable input.
@@ -750,10 +751,12 @@ export class Session {
   append<T extends SessionEventType>(
     type: T,
     data: SessionEventMap[T],
-    ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : []
+    ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : [opts?: InformationalIntent]
   ): SessionEvent<T> {
     if (this.header.replica) throw new Error(`session "${this.id}" is a replica; fork it to continue`)
-    const surfaceOpts: SurfaceIntent | undefined = opts[0]
+    const intent: SurfaceIntent | InformationalIntent | undefined = opts[0]
+    const ignorable = intent !== undefined && 'ignorable' in intent
+    const surfaceOpts = intent === undefined || 'ignorable' in intent ? undefined : intent
     const dataSnapshot = snapshotJsonValue(data)
     if (dataSnapshot === undefined) {
       throw new Error(`session event "${type}" carries non-JSON-serializable data`)
@@ -780,6 +783,7 @@ export class Session {
       seq: SessionSeq(this.log.length),
       time: Date.now(),
       data: dataSnapshot,
+      ...ignorable ? { ignorable: true } : {},
       ...(surfaceMetadataSnapshot ?? {}),
     } as unknown as SessionEvent<T>)
     this.surfaceManager.validateNext(event as SessionEvent)

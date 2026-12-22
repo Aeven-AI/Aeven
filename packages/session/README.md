@@ -50,6 +50,7 @@ The group splits into three families: durable storage (persistence seam, backend
 | [`session-turn-outline/`](session-turn-outline/README.md) | Serves the whole-log turn outline (turn, `turn/start` seq, prompt preview) through the `turnOutline` unit | registers on `ctx.sessionProjections` |
 | [`session-title-first-prompt-llm/`](session-title-first-prompt-llm/README.md) | Titles a session from its first eligible human message | registers on `ctx.sessionTitle` |
 | [`session-title-all-prompts-llm/`](session-title-all-prompts-llm/README.md) | Titles a session from all eligible human messages | registers on `ctx.sessionTitle` |
+| [`session-next-prompt/`](session-next-prompt/README.md) | Suggests the user's next message after a completed turn through the `nextPrompt` unit | registers on `ctx.sessionProjections` |
 
 Only one title provider may register at a time, and a revision it leaves untitled falls back to the service's deterministic title. The subsystem pages below are the backend-neutral references for each family.
 

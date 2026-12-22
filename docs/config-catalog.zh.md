@@ -5142,6 +5142,34 @@ export interface Config {
 
 来源：[`packages/session/session-log-deepseek/src/index.ts`](../packages/session/session-log-deepseek/src/index.ts)
 
+<a id="aevensession-next-prompt"></a>
+
+## `@aeven/session-next-prompt`
+
+需要：`llm` · `sessions` · `sessionProjections`
+
+```ts config-catalog
+/** Plugin configuration; every field is changeable from `cordis.yml`. */
+export interface Config {
+  /** Latest user messages and replies quoted to the model. */
+  maxMessages: number
+  /** Cap on the characters quoted from one message; its head and tail are kept. */
+  maxMessageChars: number
+  /** Word count the model is asked to stay within. */
+  maxWords: number
+  /** Longest suggestion accepted, in characters; a longer answer is dropped, never cut. */
+  maxSuggestionChars: number
+  /** Output-token cap of the call. */
+  maxOutputTokens: number
+  /** Reasoning efforts to request, best first; the first one the route offers is used. */
+  reasoningEfforts: string[]
+  /** End-to-end deadline of one call in milliseconds. */
+  timeoutMs: number
+}
+```
+
+来源：[`packages/session/session-next-prompt/src/index.ts`](../packages/session/session-next-prompt/src/index.ts)
+
 <a id="aevensession-persistence-jsonl"></a>
 
 ## `@aeven/session-persistence-jsonl`

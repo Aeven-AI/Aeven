@@ -33,7 +33,7 @@ kind: "package-reference"
 
 ### 「通用」分区
 
-「通用」分区承载由功能包注册进 `settings.general.item` 的行，另有五行归本包所有。本包的「高级」标题带有一个开关，默认关闭，按账户以 `open` 字段存于本包注册的 `ui-advanced` 命名空间。排在该标题之后的每一行只在开关打开时显示：通知、使用你的 Chrome、分享时包含问题、浏览器扩展、筛选记忆、在共享项目中使用我的记忆、开发者模式、后台运行，然后是「为其他设备制作 Pages 和 Keynote 文件」。「后台运行」只出现在桌面应用中，由其 preload 桥保存该选项；浏览器版本没有该桥，也不显示此行。「开发者模式」以 `enabled` 字段存于本包注册的 `ui-developer` 设置命名空间。Agent 预设名单等开发者表面只在它开启时挂载；使用方从 `./client` 导入该命名空间的类型，并通过 `ctx.settingsScope` 绑定。「筛选记忆」写入 `@aeven/memory-memos` 注册的按账户 `memory-recall` 命名空间中的 `judge`；默认关闭，其问号图标说明开启后每个回答大约晚一秒开始。「为其他设备制作 Pages 和 Keynote 文件」写入 `@aeven/mac-export` 仅在 Mac 桌面 Host 上注册的 `mac-export` 命名空间中的 `allowRequests`；默认开启，在其他地方该命名空间不可用，此行不渲染任何内容。功能插件拥有各自的行文案与行为。例如「语言」行位于 client-locale，「外观」分区位于 ui-theme。
+「通用」分区承载由功能包注册进 `settings.general.item` 的行，另有五行归本包所有。本包还注册「高级」标题。排在该标题之后的各行即高级行：通知、你的 Chrome、分享问题、浏览器扩展、筛选记忆、共享记忆、开发者模式、后台运行、「Pages 和 Keynote」、建议、忙碌时按 Enter，最后是权限。「后台运行」只出现在桌面应用中，由其 preload 桥保存该选项；浏览器版本没有该桥，也不显示此行。「开发者模式」以 `enabled` 字段存于本包注册的 `ui-developer` 设置命名空间。Agent 预设名单等开发者表面只在它开启时挂载；使用方从 `./client` 导入该命名空间的类型，并通过 `ctx.settingsScope` 绑定。「筛选记忆」写入 `@aeven/memory-memos` 注册的按账户 `memory-recall` 命名空间中的 `judge`；默认关闭，其问号图标说明开启后每个回答大约晚一秒开始。「Pages 和 Keynote」写入 `@aeven/mac-export` 仅在 Mac 桌面 Host 上注册的 `mac-export` 命名空间中的 `allowRequests`；默认开启，在其他地方该命名空间不可用，此行不渲染任何内容。功能插件拥有各自的行文案与行为。例如「语言」行位于 client-locale，「外观」分区位于 ui-theme。
 
 ### 打开配置文件
 
@@ -102,7 +102,7 @@ Models、Agent presets、Plugins 与 Subscriptions（`grok-build`）各有自己
 
 这些限制说明外壳自身提供什么、功能包必须提供什么；它们是当前包约束。
 
-- **「通用」分区只自带「后台运行」「筛选记忆」「在共享项目中使用我的记忆」「开发者模式」与「为其他设备制作 Pages 和 Keynote 文件」五行**：其余每一行仅在其所属功能插件挂载时出现。
+- **「通用」分区只自带「后台运行」「筛选记忆」「共享记忆」「开发者模式」与「Pages 和 Keynote」五行**：其余每一行仅在其所属功能插件挂载时出现。
 
 <a id="dev-note"></a>
 

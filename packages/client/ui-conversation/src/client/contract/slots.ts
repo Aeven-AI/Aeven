@@ -498,6 +498,8 @@ export interface ComposerBarInjected {
     notices: ObservableSnapshot<InputNotice | null>
     lexicon: ObservableSnapshot<ReadonlyMap<'/' | '@', readonly string[]>>
     menuLauncher: ObservableSnapshot<string | null>
+    /** Whether the account wants the suggested next message in the empty composer, bound as useNextPromptEnabled. */
+    nextPromptEnabled: ObservableSnapshot<boolean>
   }
 }
 

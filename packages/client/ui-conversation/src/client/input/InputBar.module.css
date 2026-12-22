@@ -176,6 +176,15 @@
   user-select: none;
 }
 
+/* The suggested next message: one line, because the empty draft is one line tall. */
+.suggestion {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+  pointer-events: auto;
+}
+
 .inputDisabled {
   color: var(--dsw-alias-label-tertiary);
   cursor: not-allowed;

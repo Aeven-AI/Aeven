@@ -50,6 +50,7 @@ session 组让 agent（智能体）的对话在实时 loop 之外持久可复用
 | [`session-turn-outline/`](session-turn-outline/README.zh.md) | 通过 `turnOutline` 单元提供全量日志的轮次大纲（轮次、`turn/start` seq、提示词预览） | 注册到 `ctx.sessionProjections` |
 | [`session-title-first-prompt-llm/`](session-title-first-prompt-llm/README.zh.md) | 根据第一条合格的人类消息为会话生成标题 | 注册到 `ctx.sessionTitle` |
 | [`session-title-all-prompts-llm/`](session-title-all-prompts-llm/README.zh.md) | 根据所有合格的人类消息为会话生成标题 | 注册到 `ctx.sessionTitle` |
+| [`session-next-prompt/`](session-next-prompt/README.zh.md) | 在轮次完成后通过 `nextPrompt` 单元建议用户的下一条消息 | 注册到 `ctx.sessionProjections` |
 
 同一时间只允许一个标题提供方注册，它未产生标题的修订会退回服务的确定性标题。下面的子系统页面是各家族后端无关的参考资料。
 

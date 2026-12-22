@@ -465,6 +465,14 @@ export interface SurfaceIntent {
 }
 
 /**
+ * Marks a log-only event as informational for {@link Session.append}: a build that does not know the event's type
+ * skips it instead of refusing the session. For records whose loss cannot change how the rest of the log is read.
+ */
+export interface InformationalIntent {
+  readonly ignorable: true
+}
+
+/**
  * One immutable entry in the session log.
  *
  * A proper discriminated union over `type` (not independent `type`/`data`

@@ -802,6 +802,28 @@ Source: [`packages/session/working-directory/src/types.ts`](../packages/session/
 
 Source: [`packages/core/session/src/types.ts`](../packages/core/session/src/types.ts)
 
+<a id="sessionnext-prompt--log-only"></a>
+
+#### `session/next-prompt` — log-only
+
+```ts persistence-catalog
+/** Log-only suggestion of the user's next message; appended as ignorable. */
+'session/next-prompt': NextPromptEventData
+```
+
+Source: [`packages/session/session-next-prompt/src/types.ts`](../packages/session/session-next-prompt/src/types.ts)
+
+<a id="sessionnext-prompt-request--log-only"></a>
+
+#### `session/next-prompt-request` — log-only
+
+```ts persistence-catalog
+/** Log-only pre-dispatch record of one next-message suggestion request; appended as ignorable. */
+'session/next-prompt-request': NextPromptRequestEventData
+```
+
+Source: [`packages/session/session-next-prompt/src/types.ts`](../packages/session/session-next-prompt/src/types.ts)
+
 <a id="sessionrewind--log-only"></a>
 
 #### `session/rewind` — log-only

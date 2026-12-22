@@ -77,7 +77,7 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'share-include-prompt',
-    // Under the Advanced switch (990), after Notifications (991) and Use your Chrome (992).
+    // Under the Advanced heading (990), after Notifications (991) and Your Chrome (992).
     order: 993,
     locale: NS,
     inject: (): IncludePromptRowInjected => ({

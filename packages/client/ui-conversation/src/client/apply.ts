@@ -28,6 +28,8 @@ import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
 import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
 import { ReplyHapticsRow, type ReplyHapticsRowInjected } from './settings/ReplyHapticsRow.tsx'
+import { NextPromptRow, type NextPromptRowInjected } from './settings/NextPromptRow.tsx'
+import { NEXT_PROMPT_SETTINGS_NAMESPACE, NextPromptPolicy, type NextPromptSettings } from './input/next-prompt.ts'
 import { ReplyHaptics } from './input/reply-haptics.ts'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
@@ -172,8 +174,8 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'composer-enter',
-    // Straight after the language row, which the section leads with.
-    order: 10,
+    // Under the Advanced heading (990), after Suggestions (1010), before Permissions (1012).
+    order: 1011,
     locale: NS,
     inject: (): EnterBehaviorRowInjected => ({
       hooks: { busyEnter: submissionPolicy.busyEnter },
@@ -181,13 +183,28 @@ export function apply(ctx: Context): void {
     }),
   }, EnterBehaviorRow))
 
+  const nextPrompt = new NextPromptPolicy(
+    ctx.settingsScope.bind<NextPromptSettings>({ namespace: NEXT_PROMPT_SETTINGS_NAMESPACE }),
+  )
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'next-prompt',
+    // Under the Advanced heading (990), before Enter while busy (1011) and Permissions (1012).
+    order: 1010,
+    locale: NS,
+    inject: (): NextPromptRowInjected => ({
+      hooks: { nextPromptEnabled: nextPrompt.enabled },
+      setNextPromptEnabled: (enabled) => { nextPrompt.setEnabled(enabled) },
+    }),
+  }, NextPromptRow))
+
   const replyHaptics = new ReplyHaptics()
   if (replyHaptics.available) {
     ctx.effect(() => replyHaptics.follow(sessions), 'ui-conversation: reply haptics')
     ctx.slots.inject('settings.general.item', () => ctx.slots.register({
       name: 'settings.general.item',
       id: 'reply-haptics',
-      // After Composer enter (10), before the browser's search engine (30).
+      // After the language row, before the browser's search engine (30).
       order: 15,
       locale: NS,
       inject: (): ReplyHapticsRowInjected => ({
@@ -474,6 +491,7 @@ export function apply(ctx: Context): void {
             notices: ABSENT_NOTICES,
             lexicon: ABSENT_LEXICON,
             menuLauncher: ABSENT_MENU_LAUNCHER,
+            nextPromptEnabled: nextPrompt.enabled,
           },
         }
       }
@@ -575,6 +593,7 @@ export function apply(ctx: Context): void {
           notices: shell.notices,
           lexicon: shell.lexicon,
           menuLauncher: inputTriggers?.launcher ?? ABSENT_MENU_LAUNCHER,
+          nextPromptEnabled: nextPrompt.enabled,
         },
       }
     },
