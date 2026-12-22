@@ -13,13 +13,12 @@ import '../../packages/client/web/src/base.css'
 import '../../apps/web/src/preloader.css'
 import { APP_ORIGIN } from './config'
 import { document, DomElement, window } from './dom/document'
-import { logTree } from './dom/inspect'
+import './dom/inspect'
 import { trace } from './trace'
 import { invalidateStyles, updateEnv } from './dom/env'
 import { ROSTER } from './roster'
 import { setAppearance, type Preference } from '../modules/app-appearance'
 
-const INSPECT_DEPTH = 9
 const PAGE_KEY = 'aeven.page'
 const THEME_KEY = 'aeven.theme'
 const STORAGE_PREFIX = 'web:'
@@ -183,7 +182,6 @@ async function runOnce(): Promise<void> {
   await workspace?.whenInitialDataReady?.()
   setCover('hidden')
   trace('[boot] ready')
-  if (__DEV__) setTimeout(() => { logTree(container, INSPECT_DEPTH) }, 1500)
   await ended
   setCover('shown')
   await ctx.fiber.dispose()

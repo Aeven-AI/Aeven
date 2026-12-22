@@ -1,14 +1,24 @@
-/** Development aid: writes the mounted element tree with sizes to the log, without any of its text. */
+/** Development aid: answers questions about the mounted elements through the debugger, without any of their text. */
 
 import { compute } from './computed'
-import type { DomElement } from './document'
+import { dispatch, document, DomEvent, window, type DomElement } from './document'
 
-/** Log an element and its children down to a depth. */
-export function logTree(element: DomElement, depth: number, indent = 0): void {
+function describe(element: DomElement): string {
   const rect = element.getBoundingClientRect()
   const style = element.node === undefined ? undefined : compute(element.node)
-  const box = style === undefined ? '' : ['display', 'position', 'flexDirection', 'flexGrow', 'flexShrink', 'flexBasis', 'width', 'height', 'minHeight', 'alignSelf', 'opacity']
-    .map(name => name === 'display' ? style.display : style.box[name] === undefined ? '' : `${name}:${String(style.box[name])}`).filter(Boolean).join(' ')
-  console.log(`TREE ${'.'.repeat(indent)}${element.localName}${element.className === '' ? '' : `.${element.className.split(' ').slice(0, 2).join('.')}`} [${[rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',')}] ${box}`)
-  if (depth > 0) for (const child of element.children) logTree(child, depth - 1, indent + 1)
+  const box = style === undefined ? '' : [style.display, ...Object.entries(style.box).filter(([, value]) => typeof value !== 'object').map(([name, value]) => `${name}:${String(value)}`)].join(' ')
+  return `${element.localName}${element.className === '' ? '' : `.${element.className.split(' ').slice(0, 3).join('.')}`} [${[rect.x, rect.y, rect.width, rect.height].map(Math.round).join(',')}] ${box}`
+}
+
+/** Describe an element and its children down to a depth, one per line. */
+function tree(element: DomElement, depth: number, indent = 0): string {
+  return [`${'.'.repeat(indent)}${describe(element)}`, ...depth > 0 ? element.children.map(child => tree(child, depth - 1, indent + 1)) : []].join('\n')
+}
+
+/** Elements whose native box covers a point, innermost first. */
+function at(x: number, y: number, count = 12): string { return document.elementsFromPoint(x, y).slice(0, count).map(describe).join('\n') }
+
+if (__DEV__) (globalThis as Record<string, unknown>)['__dom'] = {
+  document, window, tree: (selector: string, depth = 3) => { const found = document.querySelector(selector); return found === null ? 'none' : tree(found, depth) }, at, describe, compute,
+  click: (selector: string, index = 0) => { const found = document.querySelectorAll(selector)[index]; if (found === undefined) return 'none'; dispatch(found, new DomEvent('click', { bubbles: true, button: 0 })); return describe(found) },
 }

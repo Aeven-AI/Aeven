@@ -120,7 +120,7 @@ export class StyleNode {
   child(tag: string, className: string, attributes: Readonly<Record<string, string>>, state: number, position: Position | undefined, inline: Readonly<Record<string, string>> | undefined): StyleNode {
     let key = `${tag}|${className}|${state}`
     for (const name in attributes) key += `|${name}=${attributes[name]}`
-    if (position !== undefined) key += `#${position.index}/${position.count}/${position.previous?.classes.join('.') ?? ''}`
+    if (position !== undefined) key += `#${position.index}/${position.count}/${position.previous === undefined ? '' : `${position.previous.tag}.${position.previous.classes.join('.')}`}`
     if (inline !== undefined) key += JSON.stringify(inline)
     let node = this.children.get(key)
     if (node === undefined) {

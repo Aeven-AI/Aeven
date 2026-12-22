@@ -1,0 +1,17 @@
+/* Added to the web's ConversationRoot.module.css. The web scrolls the transcript and the composer together and sticks
+   the composer to the floor; here the transcript scrolls alone, on behalf of `.scrollBody`, so the composer is still. */
+.scrollBody {
+  overflow: hidden !important;
+}
+.scrollBody .viewArea {
+  flex: 1 1 0 !important;
+  min-height: 0;
+  overflow-y: auto !important;
+  scroll-owner: parent;
+}
+.root[data-phase="hero"] .scrollBody .viewArea {
+  flex: 0 1 auto !important;
+}
+.root[data-phase="active"] .composerSeat {
+  position: relative !important;
+}

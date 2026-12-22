@@ -32,6 +32,14 @@ export interface Computed {
   readonly columns: string | undefined
   readonly moving: boolean
   readonly selectable: boolean
+  /** Whether the height is known without the content, so a child's percentage height has a reference. */
+  readonly definite: boolean
+  /** A block whose top margin merges with the margin above it, so it must know its previous sibling. */
+  readonly collapses: boolean
+  /** Top margin in px that a first child's margin merges with; undefined where margins stay inside. */
+  readonly margin: number | undefined
+  /** Offsets a `position: sticky` box keeps from its scroller's edges. */
+  readonly sticky: { readonly top: number | undefined; readonly bottom: number | undefined } | undefined
 }
 
 const INHERITED = ['color', 'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing', 'text-align',
@@ -288,7 +296,7 @@ function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined
       const longhands: Longhands = {}
       for (const [property, value] of declarations) {
         const resolved = substitute(value, vars)
-        if (resolved !== undefined) expand(longhands, property, resolved)
+        if (resolved !== undefined) expand(longhands, property, plainColors(resolved))
       }
       const style: Style = {}
       paint(longhands, style, context, color)
@@ -451,6 +459,23 @@ function fontFamily(stack: string, weight: number): string {
   return weight >= 500 ? 'GoogleSansFlex-Medium' : 'GoogleSansFlex-Regular'
 }
 
+/** Write `rgb(0 0 0 / 5%)` as `rgba(0, 0, 0, 0.05)`, the form every native parser reads. */
+function plainColors(value: string): string {
+  if (!value.includes('rgb')) return value
+  return value.replaceAll(/rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*(?:\/\s*([^)]+?)\s*)?\)/gu, (_match, r: string, g: string, b: string, alpha?: string) => {
+    const opacity = alpha === undefined ? 1 : alpha.endsWith('%') ? Number.parseFloat(alpha) / 100 : Number.parseFloat(alpha)
+    return `rgba(${r}, ${g}, ${b}, ${Number.isFinite(opacity) ? opacity : 1})`
+  })
+}
+
+/** Whether a box takes part in the flow its siblings stack in. */
+function inFlow(style: Computed): boolean { return style.box.position !== 'absolute' && style.display !== 'none' && !style.inline }
+/** Whether a first child's margin reaches past its parent's top edge: nothing separates the two. */
+function passesMargin(style: Computed): boolean {
+  const { box } = style
+  return style.margin !== undefined && !style.flex && !style.inline && box.overflow === undefined && !Number(box.paddingTop ?? 0) && box.borderTopWidth === undefined
+}
+
 const EMPTY_VARS: Record<string, string> = {}
 
 /** Compute a node's style once per window and theme state. */
@@ -477,8 +502,9 @@ export function compute(node: StyleNode): Computed {
   const css: Longhands = {}
   for (const name of INHERITED) if (parent?.css[name] !== undefined) css[name] = parent.css[name]
   const apply = (property: string, value: string): void => {
-    const resolved = substitute(value, vars)
-    if (resolved === undefined) return
+    const substituted = substitute(value, vars)
+    if (substituted === undefined) return
+    const resolved = plainColors(substituted)
     const before = resolved === 'inherit' || resolved === 'unset' || resolved === 'initial' ? parent?.css : undefined
     if (before !== undefined && property !== 'font') {
       const target: Longhands = {}
@@ -578,6 +604,25 @@ export function compute(node: StyleNode): Computed {
   }
   if (outer === undefined || (!outer.flex && !outOfFlow && box.flexShrink === undefined)) box.flexShrink = 0
 
+  // Vertical margins of blocks that touch become the larger of the two instead of their sum.
+  const collapses = outer !== undefined && !outer.flex && !outOfFlow && !inline && typeof box.marginTop === 'number' && box.marginTop > 0
+  if (collapses && node.position !== undefined) {
+    let before = node.position.previous
+    while (before !== undefined && !inFlow(compute(before))) before = before.position?.previous
+    const touching = before !== undefined ? compute(before).box.marginBottom : node.position.index === 0 && passesMargin(outer) ? outer.margin : 0
+    if (typeof touching === 'number' && touching > 0) box.marginTop = Math.max(0, (box.marginTop as number) - touching)
+  }
+
+  const heightText = css['height']
+  const stated = heightText === undefined || heightText === 'auto' ? undefined : length(heightText, context)
+  const stretched = outer !== undefined && outer.definite && outer.flex && !outOfFlow && (outer.css['flex-direction']?.startsWith('column') === true
+    ? Number(css['flex-grow'] ?? 0) > 0
+    : heightText === undefined && !/^(?:center|flex-start|flex-end|start|end|baseline)$/u.test(css['align-self'] ?? outer.css['align-items'] ?? 'stretch'))
+  const definite = stated !== undefined ? stated.pct === 0 || outer === undefined || outer.definite || outOfFlow
+    : (outOfFlow && css['top'] !== undefined && css['top'] !== 'auto' && css['bottom'] !== undefined && css['bottom'] !== 'auto') || stretched
+  // A percentage of a height that depends on its content is `auto`.
+  if (!outOfFlow && outer !== undefined && !outer.definite) for (const name of ['height', 'minHeight', 'maxHeight'] as const) if (typeof box[name] === 'string') delete box[name]
+
   const clampLines = Number(css['-webkit-line-clamp'] ?? css['line-clamp'])
   const single = css['white-space'] === 'nowrap'
   const lines = clampLines > 0 ? clampLines : single ? 1 : undefined
@@ -596,6 +641,8 @@ export function compute(node: StyleNode): Computed {
     columns: columnsText === undefined || columnsText === 'none' ? undefined : columnsText,
     moving: animated || moved,
     selectable: css['user-select'] === 'text' || css['user-select'] === 'all',
+    sticky: position !== 'sticky' ? undefined : { top: length(css['top'] ?? 'auto', context)?.px, bottom: length(css['bottom'] ?? 'auto', context)?.px },
+    definite, collapses, margin: outer?.flex === true || outOfFlow ? undefined : length(css['margin-top'] ?? '0', context)?.px,
   }
   node.computed = computed
   return computed

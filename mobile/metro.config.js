@@ -7,6 +7,7 @@
 
 const fs = require('node:fs')
 const path = require('node:path')
+const { createHash } = require('node:crypto')
 const { getDefaultConfig } = require('expo/metro-config')
 
 const repository = path.resolve(__dirname, '..')
@@ -65,6 +66,9 @@ const REPLACED = new Map([
 
 config.watchFolders = [path.join(repository, 'apps/web/src'), path.join(repository, 'packages'), path.join(repository, 'vendor'), path.join(repository, 'node_modules')]
 config.transformerPath = require.resolve('./metro/transform-worker.js')
+// Transformed files are cached by their own content; what else decides their output counts through this version.
+config.cacheVersion = ['metro', 'src/native/styles'].flatMap(folder => fs.readdirSync(path.join(__dirname, folder)).sort().map(name => path.join(__dirname, folder, name)))
+  .reduce((hash, file) => hash.update(file).update(fs.readFileSync(file)), createHash('sha1')).digest('hex')
 config.resolver.sourceExts = [...new Set([...config.resolver.sourceExts, 'css'])]
 config.resolver.unstable_enableSymlinks = true
 config.resolver.resolveRequest = (context, name, platform) => {

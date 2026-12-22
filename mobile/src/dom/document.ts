@@ -138,6 +138,12 @@ export class DomElement extends DomTarget {
   readonly layoutListeners = new Set<(width: number, height: number) => void>()
   layout = { width: 0, height: 0 }
   scroll = { x: 0, y: 0, width: 0, height: 0 }
+  /** The element whose native view scrolls for this one: itself, or a child drawn as its scrolling part. */
+  scrollPart: DomElement | undefined
+  /** Native-driven scroll offset, for boxes that stick while this one scrolls. */
+  scrollOffset: unknown
+  /** Told when the scrolling content changes size. */
+  readonly contentListeners = new Set<() => void>()
   private text = ''
   /** Current text of a field. */
   fieldValue = ''
@@ -279,7 +285,10 @@ export class DomElement extends DomTarget {
   get offsetTop(): number { return this.getBoundingClientRect().y - (this.parentElement?.getBoundingClientRect().y ?? 0) }
   get offsetLeft(): number { return this.getBoundingClientRect().x - (this.parentElement?.getBoundingClientRect().x ?? 0) }
   get scrollWidth(): number { return Math.max(this.scroll.width, this.offsetWidth) }
-  get scrollHeight(): number { return Math.max(this.scroll.height, this.offsetHeight) }
+  get scrollHeight(): number {
+    const beside = this.scrollPart === undefined || this.scrollPart === this ? 0 : this.offsetHeight - this.scrollPart.offsetHeight
+    return Math.max(this.scroll.height + beside, this.offsetHeight)
+  }
   get scrollTop(): number { return this.scroll.y }
   set scrollTop(value: number) { this.scrollTo({ top: value }) }
   get scrollLeft(): number { return this.scroll.x }
@@ -288,14 +297,15 @@ export class DomElement extends DomTarget {
     const { top = this.scroll.y, left = this.scroll.x, behavior } = typeof options === 'number' ? { left: options, top: y ?? 0, behavior: undefined } : options
     this.scroll.y = Math.max(0, Math.min(top, this.scrollHeight - this.clientHeight))
     this.scroll.x = Math.max(0, left)
-    this.native?.scrollTo?.({ x: this.scroll.x, y: this.scroll.y, animated: behavior === 'smooth' })
+    const part = this.scrollPart ?? this
+    part.native?.scrollTo?.({ x: this.scroll.x, y: this.scroll.y, animated: behavior === 'smooth' })
   }
   scrollBy(options: { top?: number; left?: number; behavior?: string }): void {
     this.scrollTo({ ...options, top: this.scroll.y + (options.top ?? 0), left: this.scroll.x + (options.left ?? 0) })
   }
   scrollIntoView(options?: { block?: string; behavior?: string } | boolean): void {
     for (let box = this.parentElement; box !== null; box = box.parentElement) {
-      if (box.native?.scrollTo === undefined) continue
+      if (box.scrollPart === undefined) continue
       const own = this.getBoundingClientRect()
       const frame = box.getBoundingClientRect()
       const block = typeof options === 'object' ? options.block ?? 'start' : 'start'

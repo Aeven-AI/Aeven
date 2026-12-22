@@ -7,7 +7,7 @@ import {
   Children, Component, createContext, Fragment, isValidElement, use, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
   createElement as h, type Context, type ReactElement, type ReactNode, type Ref,
 } from 'react'
-import { Image, ScrollView, Text, TextInput, View, type LayoutChangeEvent } from 'react-native'
+import { Animated as NativeAnimated, Image, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { compute, easing, type Computed } from './computed'
@@ -90,6 +90,24 @@ function childDisplay(node: StyleNode, child: ReactNode): Computed | undefined {
   return compute(node.child(tag, typeof props['className'] === 'string' ? props['className'] : '', relevantAttributes(props), 0, undefined, inlineOf(props['style'], {})))
 }
 
+const isBlank = (child: ReactNode): boolean => typeof child === 'string' && /^[ \t\r\n]*$/u.test(child)
+const isBlock = (style: Computed | undefined): boolean => style !== undefined && !style.inline && style.display !== 'contents'
+
+/** Children that make boxes: whitespace beside a block or between flex items draws nothing. */
+function arrange(node: StyleNode, style: Computed, items: ReactNode[]): ReactNode[] {
+  if (!items.some(isBlank) || /^(?:pre|pre-wrap|break-spaces)$/u.test(style.css['white-space'] ?? '')) return items
+  const solid = items.filter(child => !isBlank(child))
+  if (solid.length === 0) return items
+  if (style.flex) return solid
+  if (solid.some(isText)) return items
+  return solid.every(child => childDisplay(node, child)?.inline === true) ? items : solid
+}
+
+/** Children of a list with a stable key each. */
+function keyed(list: readonly ReactNode[]): ReactNode[] {
+  return list.map((child, index) => isValidElement(child) ? <Fragment key={child.key ?? `item-${index}`}>{child}</Fragment> : child)
+}
+
 function collapse(text: string, css: Computed['css']): string {
   const space = css['white-space']
   return space === 'pre' || space === 'pre-wrap' || space === 'break-spaces' ? text : space === 'pre-line' ? text.replaceAll(/[ \t]+/gu, ' ') : text.replaceAll(/[ \t\r\n]+/gu, ' ')
@@ -161,6 +179,68 @@ function gridRows(children: ReactNode, style: Computed): ReactNode {
   return rows
 }
 
+const scrollHandlers = new WeakMap<DomElement, unknown>()
+/** One handler per scroller: the offset moves on the UI thread, the web's `scroll` event follows in JavaScript. */
+function scrollHandler(owner: DomElement, offset: NativeAnimated.Value): unknown {
+  let handler = scrollHandlers.get(owner)
+  if (handler === undefined) {
+    scrollHandlers.set(owner, handler = NativeAnimated.event([{ nativeEvent: { contentOffset: { y: offset } } }], {
+      useNativeDriver: true,
+      listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+        const { contentOffset, contentSize } = event.nativeEvent
+        owner.scroll = { x: contentOffset.x, y: contentOffset.y, width: contentSize.width, height: contentSize.height }
+        dispatch(owner, new DomEvent('scroll'))
+        checkVisibility()
+      },
+    }))
+  }
+  return handler
+}
+
+/** The element whose box holds this one's; `display: contents` elements between them have none. */
+function boxParent(element: DomElement): DomElement {
+  let parent = element.parentElement ?? document.body
+  while (parent.node !== undefined && compute(parent.node).display === 'contents' && parent.parentElement !== null) parent = parent.parentElement
+  return parent
+}
+
+/** Style that holds a sticky box at its scroller's edge, driven on the UI thread by the scroll position. */
+function useSticky(element: DomElement, sticky: Computed['sticky']): object | undefined {
+  const [pin, setPin] = useState<{ readonly key: string; readonly style: object }>()
+  const top = sticky?.top
+  const bottom = sticky?.bottom
+  useLayoutEffect(() => {
+    if (top === undefined && bottom === undefined) return
+    let scroller = element.parentElement
+    while (scroller !== null && scroller.scrollPart === undefined) scroller = scroller.parentElement
+    if (scroller === null) return
+    const around = scroller
+    const measure = (): void => {
+      const frame = around.getBoundingClientRect()
+      const own = element.getBoundingClientRect()
+      const holder = boxParent(element)
+      const block = holder === around ? { y: frame.y - around.scroll.y, height: Math.max(around.scroll.height, frame.height) } : holder.getBoundingClientRect()
+      if (own.height === 0 || frame.height === 0) return
+      const start = own.y - frame.y + around.scroll.y
+      const from = block.y - frame.y + around.scroll.y
+      const room = top !== undefined ? from + block.height - start - own.height : start - from
+      const [input, output] = top !== undefined
+        ? [[start - top, start - top + Math.max(room, 1)], [0, Math.max(room, 0)]]
+        : [[start + own.height + (bottom ?? 0) - frame.height - Math.max(room, 1), start + own.height + (bottom ?? 0) - frame.height], [-Math.max(room, 0), 0]]
+      const key = [...input, ...output].map(Math.round).join()
+      setPin(before => before?.key === key ? before : { key, style: { transform: [{ translateY: (around.scrollOffset as NativeAnimated.Value).interpolate({ inputRange: input, outputRange: output, extrapolate: 'clamp' }) }] } })
+    }
+    const later = (): void => { requestAnimationFrame(measure) }
+    measure()
+    around.contentListeners.add(later)
+    element.layoutListeners.add(later)
+    around.layoutListeners.add(later)
+    if (around.layoutListeners.size === 1) around.update?.()
+    return () => { around.contentListeners.delete(later); element.layoutListeners.delete(later); around.layoutListeners.delete(later) }
+  }, [element, top, bottom])
+  return top === undefined && bottom === undefined ? undefined : pin?.style
+}
+
 const LISTENED = ['onClick', 'onPointerDown', 'onPointerUp', 'onPointerMove', 'onMouseDown', 'onContextMenu', 'onTouchStart', 'onTouchMove', 'onTouchEnd', 'onDoubleClick', 'href'] as const
 const ROLES: Readonly<Record<string, string>> = { button: 'button', a: 'link', h1: 'header', h2: 'header', h3: 'header', img: 'image' }
 
@@ -200,7 +280,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   }, [element, around.element])
 
   // Sibling rules (`:first-child`, `+`) need the element's place, which only the mounted tree knows.
-  const positioned = node.needsPosition() || position !== undefined
+  const positioned = node.needsPosition() || position !== undefined || style.collapses
   useLayoutEffect(() => {
     if (!positioned) return
     const siblings = around.element.children
@@ -231,6 +311,9 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
     return () => { clearTimeout(timer) }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one end event per animation, whatever else restyles
   }, [animation, element])
+
+  const [sticks] = useState(style.sticky !== undefined)
+  const pinned = useSticky(element, sticks ? style.sticky : undefined)
 
   const attach = (native: unknown): void => { element.native = native as NativeHandle | null; if (native !== null) owners.set(native as object, element) }
   const onLayout = element.layoutListeners.size === 0 ? undefined : (event: LayoutChangeEvent) => {
@@ -287,7 +370,8 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
     return <Run {...shared} style={[style.text, inlinePaint(style)] as never}>{inner(true, texts(content))}</Run>
   }
 
-  const list = html === undefined ? items : [content]
+  const list = arrange(node, style, html === undefined ? items : [content])
+  const dropped = html === undefined && list.length !== items.length
   const strings = list.some(isText)
   const known = strings || style.flex ? undefined : list.map(child => childDisplay(node, child))
   const inlineRun = known !== undefined && known.length > 0 && known.every(child => child !== undefined && child.inline)
@@ -295,7 +379,20 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   const marker = tag === 'li' ? listMarker(style, element, position) : undefined
 
   let body: ReactElement
-  if (textRun) {
+  if (strings && !style.flex && list.some(child => isBlock(childDisplay(node, child)))) {
+    // Text beside blocks: each stretch of inline content is a line box of its own between them.
+    const runs: ReactNode[][] = []
+    let open = false
+    for (const child of list) {
+      const block = isBlock(childDisplay(node, child))
+      if (block || !open) runs.push([child])
+      else runs.at(-1)?.push(child)
+      open = !block
+    }
+    body = inner(false, runs.map((run, index) => run.some(isText) || !isBlock(childDisplay(node, run[0]))
+      ? run.every(isBlank) ? null : <SurroundingsContext key={`run-${index}`} value={surroundings(element, node, true)}><Text selectable={style.selectable} style={style.text as never}>{keyed(run.map((child, at) => typeof child === 'string' ? collapse(at === 0 ? child.trimStart() : child, style.css) : child))}</Text></SurroundingsContext>
+      : <Fragment key={`run-${index}`}>{run[0]}</Fragment>))
+  } else if (textRun) {
     const Run = moving ? AnimatedText : Text
     const lines = style.lines === undefined ? {} : { numberOfLines: style.lines, ellipsizeMode: 'tail' as const }
     const plain = !around.inText && style.blur === 0 && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
@@ -306,9 +403,9 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
       ? list.map((child, index) => isText(child)
         ? <Text key={`text-${index}`} style={[style.text, { flexShrink: 1 }] as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{collapse(String(child), style.css)}</Text>
         : isValidElement(child) && child.key === null ? <Fragment key={`item-${index}`}>{child}</Fragment> : child)
-      : children
+      : dropped ? keyed(list) : children
     body = inner(false, style.columns === undefined ? wrapped : gridRows(wrapped, style))
-  } else body = inner(false, content)
+  } else body = inner(false, dropped ? keyed(list) : content)
 
   // Inline boxes in a block sit side by side and wrap, as they do on a line.
   const arranged = inlineRun && !textRun && known.length > 1
@@ -319,26 +416,29 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   let view: ReactElement
   if (style.scrollX || style.scrollY) {
     const { outer, inner: innerStyle } = scrollStyles(box as Record<string, unknown>)
+    const owner = style.css['scroll-owner'] === 'parent' ? boxParent(element) : element
+    owner.scrollPart = element
+    const offset = (owner.scrollOffset ??= new NativeAnimated.Value(0)) as NativeAnimated.Value
     view = (
-      <ScrollView
+      <NativeAnimated.ScrollView
         {...shared} style={outer} contentContainerStyle={innerStyle} horizontal={style.scrollX && !style.scrollY} nestedScrollEnabled
         showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
         onLayout={(event) => {
           onLayout?.(event)
           element.layout = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }
         }}
-        onContentSizeChange={(width, height) => { element.scroll.width = width; element.scroll.height = height; checkVisibility() }}
-        onScroll={(event) => {
-          const { contentOffset, contentSize } = event.nativeEvent
-          element.scroll = { x: contentOffset.x, y: contentOffset.y, width: contentSize.width, height: contentSize.height }
-          dispatch(element, new DomEvent('scroll'))
+        onContentSizeChange={(width, height) => {
+          owner.scroll.width = width
+          owner.scroll.height = height
+          for (const listener of [...owner.contentListeners]) listener()
           checkVisibility()
         }}
-      >{blurred}{marker}{body}</ScrollView>
+        onScroll={scrollHandler(owner, offset) as never}
+      >{blurred}{marker}{body}</NativeAnimated.ScrollView>
     )
   } else {
-    const Box = latched ? AnimatedView : View
-    view = <Box {...shared} style={arranged as never}>{blurred}{marker}{body}</Box>
+    const Box = sticks ? NativeAnimated.View : latched ? AnimatedView : View
+    view = <Box {...shared} style={(pinned === undefined ? arranged : [arranged, pinned]) as never}>{blurred}{marker}{body}</Box>
   }
   return style.fixed ? <Portal container={document.body} keepSurroundings>{view}</Portal> : view
 }
@@ -358,12 +458,13 @@ function still(style: Computed): Computed['box'] {
   return box as Computed['box']
 }
 
-const held = new WeakMap<DomElement, Surroundings>()
+const held = [new WeakMap<DomElement, Surroundings>(), new WeakMap<DomElement, Surroundings>()] as const
 function surroundings(element: DomElement, node: StyleNode, inText: boolean): Surroundings {
-  const before = held.get(element)
-  if (before !== undefined && before.node === node && before.inText === inText) return before
+  const known = held[inText ? 1 : 0]
+  const before = known.get(element)
+  if (before !== undefined && before.node === node) return before
   const next = { node, element, inText }
-  held.set(element, next)
+  known.set(element, next)
   return next
 }
 

@@ -2,6 +2,8 @@
 
 import './src/polyfills'
 import { registerRootComponent } from 'expo'
+import { LogBox } from 'react-native'
 import { App } from './src/App'
 
+if (__DEV__) LogBox.ignoreAllLogs()
 registerRootComponent(App)
