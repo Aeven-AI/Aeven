@@ -1,5 +1,5 @@
 /**
- * Settings → General → Voice: the dictation model, where it stands, the switch that turns voice input on,
+ * Settings → Appearance → Voice: the dictation model, where it stands, the switch that turns voice input on,
  * and the rows other plugins add to the group.
  */
 import { useState } from 'react'

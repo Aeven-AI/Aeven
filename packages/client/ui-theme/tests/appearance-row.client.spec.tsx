@@ -13,7 +13,6 @@ import type { ThemePreference } from '../src/client/index.ts'
 afterEach(cleanup)
 
 const COPY: Record<string, string> = {
-  'appearance.title': 'Appearance',
   'appearance.light': 'Light',
   'appearance.dark': 'Dark',
   'appearance.system': 'System',

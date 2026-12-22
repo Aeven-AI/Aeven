@@ -7,7 +7,7 @@ import { SettingsGroup } from '@aeven/client-ui-primitives'
 export type AdvancedHeadingProps = PropsRuntime<'settings.general.item'> & PropsLocale<'settings'>
 
 /**
- * Render the Advanced heading; the rows registered after it, such as Notifications and Developer mode, read as its group.
+ * Render the Advanced heading; the rows registered after it, such as Your Chrome and Developer mode, read as its group.
  * @param props - composed Settings slot props.
  * @returns the heading.
  */

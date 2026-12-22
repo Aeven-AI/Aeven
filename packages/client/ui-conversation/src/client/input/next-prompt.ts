@@ -1,6 +1,6 @@
 /**
  * The account's choice to see a suggested next message. `@aeven/session-next-prompt` registers the section and reads
- * it after each turn; Settings › General writes it here.
+ * it after each turn; Settings › Appearance writes it here.
  */
 
 import { createSnapshotStore, type SnapshotStore } from '@aeven/client-store'

@@ -1,5 +1,5 @@
 /**
- * The Mac's choice whether it makes Pages and Keynote files for the account's other devices, as Settings → General
+ * The Mac's choice whether it makes Pages and Keynote files for the account's other devices, as Settings → Appearance
  * reads and writes it. `@aeven/mac-export` registers the section only on a Mac desktop Host; the names here are the
  * ones it registers.
  */

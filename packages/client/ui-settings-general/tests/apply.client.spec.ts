@@ -8,6 +8,7 @@ import { TestRemote } from '@aeven/client-test-runtime'
 import { apply as settingsApply, inject as settingsInject } from '@aeven/client-ui-settings/client'
 import { apply, inject } from '@aeven/client-ui-settings-general/client'
 import { CloseLabel, HeaderContent, TriggerContent } from '../src/client/chrome.tsx'
+import { GeneralHeading } from '../src/client/GeneralHeading.tsx'
 import { GeneralSection } from '../src/client/GeneralSection.tsx'
 import { DeveloperModeRow } from '../src/client/DeveloperModeRow.tsx'
 import { RecallPreferenceRow } from '../src/client/RecallPreferenceRow.tsx'
@@ -93,20 +94,22 @@ describe('ui-settings-general apply', () => {
     const entry = generalEntry(before.slots)!
     expect(entry.options).toMatchObject({ id: 'general', order: 20 })
     // The nav label is a locale-following thunk; owners resolve at read time.
-    expect(resolveSlotLabel(entry.options.label)).toBe('通用设置')
+    expect(resolveSlotLabel(entry.options.label)).toBe('外观')
     expect(before.slots.spec('settings.general.item')).toEqual({ kind: 'list', scope: 'root' })
-    const [advancedHeading, recallRow, sharedMemoryRow, developerRow, macExportRow] = before.slots.entries('settings.general.item')
+    const [generalHeading, advancedHeading, recallRow, sharedMemoryRow, developerRow, macExportRow] = before.slots.entries('settings.general.item')
     expect(recallRow!.component).toBe(RecallPreferenceRow)
     expect(recallRow!.options).toMatchObject({ id: 'recall-judge', order: 1000 })
     expect(sharedMemoryRow!.component).toBe(RecallPreferenceRow)
     expect(sharedMemoryRow!.options).toMatchObject({ id: 'shared-memory', order: 1001 })
+    expect(generalHeading!.component).toBe(GeneralHeading)
+    expect(generalHeading!.options).toMatchObject({ id: 'general-heading', order: -5 })
     expect(advancedHeading!.component).toBe(AdvancedHeading)
     expect(advancedHeading!.options).toMatchObject({ id: 'advanced-heading', order: 990 })
     expect(developerRow!.component).toBe(DeveloperModeRow)
     expect(developerRow!.options).toMatchObject({ id: 'developer-mode', order: 1002 })
     expect(macExportRow!.component).toBe(MacExportRow)
     expect(macExportRow!.options).toMatchObject({ id: 'mac-export', order: 1004 })
-    expect(before.slots.entries('settings.general.item')).toHaveLength(5)
+    expect(before.slots.entries('settings.general.item')).toHaveLength(6)
     // The onboarding hole stays declared for feature-owned steps; this plugin
     // no longer seats one.
     expect(before.slots.entries('settings.onboarding')).toEqual([])
@@ -160,9 +163,9 @@ describe('ui-settings-general apply', () => {
       expect(b.slots.getVersion(name)).toBe(zhVersions[i]!)
       expect(b.slots.entries(name)).toHaveLength(1)
     })
-    expect(resolveSlotLabel(generalEntry(b.slots)!.options.label)).toBe('General')
+    expect(resolveSlotLabel(generalEntry(b.slots)!.options.label)).toBe('Appearance')
     b.locale.setLocale('zh')
-    expect(resolveSlotLabel(generalEntry(b.slots)!.options.label)).toBe('通用设置')
+    expect(resolveSlotLabel(generalEntry(b.slots)!.options.label)).toBe('外观')
   })
 
   it('re-registers after an HMR collapse of the declaring chain (stale disposers must not block)', async () => {
@@ -179,11 +182,11 @@ describe('ui-settings-general apply', () => {
     for (const [name, component] of SEATS) {
       expect(b.slots.entries(name)[0]!.component).toBe(component)
     }
-    expect(b.slots.entries('settings.general.item').map(entry => entry.component)).toEqual([AdvancedHeading, RecallPreferenceRow, RecallPreferenceRow, DeveloperModeRow, MacExportRow])
+    expect(b.slots.entries('settings.general.item').map(entry => entry.component)).toEqual([GeneralHeading, AdvancedHeading, RecallPreferenceRow, RecallPreferenceRow, DeveloperModeRow, MacExportRow])
     expect(b.slots.spec('settings.general.item')).toEqual({ kind: 'list', scope: 'root' })
     // The recovered registrations still ride the locale path.
     b.locale.setLocale('en')
-    expect(resolveSlotLabel(generalEntry(b.slots)!.options.label)).toBe('General')
+    expect(resolveSlotLabel(generalEntry(b.slots)!.options.label)).toBe('Appearance')
     b.locale.setLocale('zh')
   })
 

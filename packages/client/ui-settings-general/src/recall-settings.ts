@@ -1,5 +1,5 @@
 /**
- * The account's recall preference as Settings → General reads and writes it. `@aeven/memory-memos` registers the
+ * The account's recall preference as Settings → Appearance reads and writes it. `@aeven/memory-memos` registers the
  * section and reads it on every turn-start recall; the names here are the ones it registers.
  */
 

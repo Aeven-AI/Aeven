@@ -1,4 +1,4 @@
-/** Copy of the Notifications row in Settings › General and of the question after sign-in. */
+/** Copy of the Notifications row in Settings › Appearance and of the question after sign-in. */
 
 /** English dictionary; the other locales mirror its keys. */
 export const en = {

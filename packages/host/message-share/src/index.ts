@@ -113,7 +113,7 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Settings namespace of each account's share preferences; Settings › General writes it. */
+/** Settings namespace of each account's share preferences; Settings › Appearance writes it. */
 export const MESSAGE_SHARE_SETTINGS_NAMESPACE: MessageShareSettingsNamespace = 'message-share'
 
 const MessageShareSettingsSchema: s<MessageShareSettings> = s.object({
