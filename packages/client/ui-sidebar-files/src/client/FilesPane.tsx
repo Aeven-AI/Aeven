@@ -419,6 +419,9 @@ export function FilesPane({
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [watching, setWatching] = useState(false)
+  /** Whether the pane has been on screen, and whether it was from the start or stood unseen first, as in a closed sidebar. */
+  const [seen, setSeen] = useState<'at-once' | 'late' | undefined>(visible ? 'at-once' : undefined)
+  if (visible && seen === undefined) setSeen('late')
 
   // Each folder's newest request: an answer from an older one is dropped, and a new request aborts the old.
   const generations = useRef(new Map<string, number>())
@@ -522,8 +525,10 @@ export function FilesPane({
   }, [refreshing, revalidate])
 
   // Changes elsewhere in the workspace (a shell command, an agent turn, another device) reach the tree through the
-  // Host's change stream, gathered into one reload per visible folder per burst.
+  // Host's change stream, gathered into one reload per visible folder per burst. A Host may have to walk the whole
+  // workspace to watch it, so a pane nobody has seen yet follows nothing.
   useEffect(() => {
+    if (seen === undefined) return undefined
     const lifetime = new AbortController()
     const folderChanges = new Set<string>()
     let fileChanged = false
@@ -563,7 +568,8 @@ export function FilesPane({
     })
     const stopped = (): boolean => lifetime.signal.aborted
     void (async () => {
-      for (let attempt = 0; !stopped(); attempt += 1) {
+      // What a pane read before it was seen may be out of date, as after a time without the Host.
+      for (let attempt = seen === 'late' ? 1 : 0; !stopped(); attempt += 1) {
         try {
           for await (const batch of remote.workspaceFiles.changes(session, lifetime.signal)) {
             // A pane opened while the Host was away, as while it restarts, read nothing until now either.
@@ -591,7 +597,7 @@ export function FilesPane({
       lifetime.abort()
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [remote, session, reload, revalidate, shownFolders])
+  }, [remote, session, reload, revalidate, seen, shownFolders])
 
   // Without a change stream, the tree and the open file revalidate whenever the window comes back.
   useEffect(() => {

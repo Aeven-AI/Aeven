@@ -108,7 +108,9 @@ function mount(props: Partial<FilesPaneProps> = {}, history?: readonly unknown[]
   const { rerender } = render(pane())
   /** Draw the pane again as its parent does when its own state changes: with new callbacks. */
   const redraw = (): void => { rerender(pane({ openInNewTab: vi.fn(), setTab: vi.fn() })) }
-  return { setTab, openInNewTab, reads, redraw }
+  /** Open or close the sidebar around the pane. */
+  const show = (visible: boolean): void => { rerender(pane({ visible })) }
+  return { setTab, openInNewTab, reads, redraw, show }
 }
 
 /** Switch a page, which opens running, to its source, where the tree docks beside it. */
@@ -873,6 +875,27 @@ describe('a site another device of the account changed', () => {
     up = true
     expect(await screen.findByRole('button', { name: 'Publish' }, { timeout: 4000 })).toBeTruthy()
     await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
+  })
+
+  it('follows changes from when it is first seen, then reads again what it had read unseen', async () => {
+    const { remote } = remoteDouble()
+    const files = (remote as unknown as { workspaceFiles: Record<string, (...args: never[]) => unknown> }).workspaceFiles
+    const list = vi.spyOn(files, 'list')
+    let followed = 0
+    files.changes = async function* (_session: string, signal: AbortSignal) {
+      followed += 1
+      yield { changes: [] }
+      await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    }
+    const { show } = mount({ remote, visible: false, requestedFile: undefined })
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(1) })
+    expect(followed).toBe(0)
+    show(true)
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(2) })
+    show(false)
+    show(true)
+    expect(followed).toBe(1)
+    expect(list).toHaveBeenCalledTimes(2)
   })
 
   it('says that a page is gone, with only its menu beside the path, and opens it on Try again once it is there', async () => {

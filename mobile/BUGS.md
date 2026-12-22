@@ -186,6 +186,10 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] App preview checked: spinner, light and dark, turning, code, menu, Back
 - [x] Install: the dialog opened unseen, under its own blur; also its phone had oval corners and iPhone was chosen on Android
 - [x] Text sat up to 3 px low in small discs and buttons whose line is taller than they are
+- [x] Start took 2.7 to 7 s before the conversation showed: the Files tab in the closed sidebar had the server walk every project folder at each start (4 s of its time; web too with a Files tab open), and Android sent only 5 requests at a time. Now 1.8 to 2.8 s, the server works 0.4 to 1.6 s instead of 4.7 s
+- [~] Æven Cloud: a closed terminal was never ended on the server and closing was tried again at every start. Fixed with a test, works once the server has it
+- [ ] Æven Cloud: opening the Files tab still has the server walk all folders (about 4 s of its time); keep the watch for a while, or watch only the folders shown
+- [ ] Start from what the phone still knows (list and last conversation) and refresh it then: the rest of the start is waiting for the server
 - [ ] A page that has no site of its own (never on Æven Cloud) cannot be opened with the globe
 - [ ] Opened from a notification or a link, Back closes the app instead of putting it away, so it starts from nothing next time
 - [~] The keyboard sometimes comes up by itself on return to the app (one cause was the tap through a popup)

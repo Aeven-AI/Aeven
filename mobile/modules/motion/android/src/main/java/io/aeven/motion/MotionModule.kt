@@ -944,6 +944,7 @@ class MotionModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("AevenMotion")
+    allowManyRequests { appContext.reactContext }
 
     Events("onSheetClosed")
 

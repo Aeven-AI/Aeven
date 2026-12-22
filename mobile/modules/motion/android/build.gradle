@@ -17,4 +17,6 @@ android {
 dependencies {
   // The scroll view and the mount listener.
   implementation 'com.facebook.react:react-android'
+  // The client behind `fetch`; the version is React Native's.
+  implementation 'com.squareup.okhttp3:okhttp'
 }
