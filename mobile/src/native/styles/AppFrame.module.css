@@ -12,3 +12,12 @@
     filter: blur(2px);
   }
 }
+
+/* The left sidebar (50) lies over the right one at all times, its closing included. The web drops the right one to this
+   level only while the left is open. */
+@media screen and (max-width: 1024px) {
+  .frame .detailsCol,
+  .frame[data-rightbar-overlay] .rightbarCol {
+    z-index: 49;
+  }
+}

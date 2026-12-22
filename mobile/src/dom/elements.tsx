@@ -7,18 +7,19 @@ import {
   Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
   createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
-import { Animated as NativeAnimated, Image, Platform, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { Animated as NativeAnimated, Image, PixelRatio, Platform, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, steps } from 'react-native-reanimated'
 import { BlurTargetView, BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, easing, firstBaseline, inFlow, sameStyle, type Computed } from './computed'
 import { checkVisibility, dispatch, document, DomElement, DomEvent, trackMounted, window, type NativeHandle, shifted } from './document'
-import { moveView } from '../../modules/motion'
+import { maskView, moveView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
 import { markup } from './html'
-import { Frame, Sound, Video } from './media'
+import { Sound, Video } from './media'
+import { Frame } from './frame'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
 import { useRow } from './rows'
 import { EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
@@ -229,8 +230,42 @@ function PseudoElement({ node, element, inText }: { node: StyleNode; element: Do
   const text = contentText(node, element)
   if (text === undefined || style.display === 'none') return null
   if (inText && style.box.position !== 'absolute' && text !== '') return <Text style={style.text as never}>{text}</Text>
+  if (style.blur > 0 || style.mask !== undefined) return <SeenThrough element={element} style={style} />
   const Box = style.moving ? AnimatedView : View
   return <Box style={style.box as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
+}
+
+/** A pseudo-element that blurs what lies behind it, seen through its mask. */
+function SeenThrough({ element, style }: { element: DomElement; style: Computed }): ReactNode {
+  const view = useRef<ComponentRef<typeof View>>(null)
+  useMask(() => (view.current as { readonly __nativeTag?: number } | null)?.__nativeTag, style.mask)
+  return <View ref={view} collapsable={false} style={still(style) as never} pointerEvents="none">{style.blur > 0 ? <Backdrop element={element} style={style} /> : null}</View>
+}
+
+/** Keep a view's `mask-image` on it. */
+function useMask(tagOf: () => number | undefined, mask: Mask | undefined): void {
+  const worn = useRef<Mask | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (worn.current === mask) return
+    const tag = tagOf()
+    if (tag === undefined) return
+    worn.current = mask
+    maskView(tag, mask ?? null)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the tag is read when the mask changes
+  }, [mask])
+}
+
+/** Whether a mounted box's content has one width only, which CSS never squeezes it below: controls, icons, single lines. */
+function isFirm(element: DomElement): boolean {
+  let some = false
+  for (const child of element.childElements) {
+    const style = child.node === undefined ? undefined : compute(child.node)
+    if (style === undefined || style.box.position === 'absolute' || style.display === 'none') continue
+    some = true
+    if (typeof style.box.width === 'number' || child.localName === 'svg' || child.localName === 'img' || style.css['white-space'] === 'nowrap') continue
+    if (style.scrollX || style.box.overflow === 'hidden' || (style.text !== undefined && child.childElements.size === 0) || !isFirm(child)) return false
+  }
+  return some
 }
 
 const CONTENT_KEYS = new Set(['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'rowGap', 'columnGap', 'flexDirection', 'alignItems', 'justifyContent', 'flexWrap', 'alignContent'])
@@ -290,7 +325,7 @@ function scrollHandler(owner: DomElement, offset: NativeAnimated.Value): unknown
       useNativeDriver: true,
       listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => {
         const { contentOffset, contentSize } = event.nativeEvent
-        owner.scroll = { x: contentOffset.x, y: contentOffset.y, width: contentSize.width, height: contentSize.height }
+        owner.scrolled(contentOffset, contentSize)
         dispatch(owner, new DomEvent('scroll'))
         checkVisibility()
       },
@@ -459,13 +494,18 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     if (tag !== undefined) moveView(tag, driven)
   }, [driven, start, element])
   useLayoutEffect(() => () => { shifted.delete(element) }, [element])
+  const mask = style.mask
+  useMask(() => ((mover.current ?? element.native) as { readonly __nativeTag?: number } | null)?.__nativeTag, mask)
+  const [firm, setFirm] = useState(false)
+  useLayoutEffect(() => { const next = style.yields && isFirm(element); if (next !== firm) setFirm(next) })
   const plainBox = start !== undefined ? { ...still(style), transform: [{ translateX: start.x }, { translateY: start.y }], opacity: start.opacity } : moving ? style.box : still(style)
   const line = around.element.baseline
   const own = line === undefined || around.inText || !inFlow(style) || (style.css['align-self'] ?? 'auto') !== 'auto' ? plainBox : { ...plainBox, marginTop: line - firstBaseline(style, tag) + (typeof style.box.marginTop === 'number' ? style.box.marginTop : 0) }
   element.baseline = style.flex && style.css['align-items'] === 'baseline' && !(style.css['flex-direction'] ?? 'row').startsWith('column')
     ? Math.max(...items.map(child => { const known = childDisplay(node, child); return known === undefined || !inFlow(known) ? firstBaseline({ ...style, box: {} }, 'span') : firstBaseline(known, tags.get((child as ReactElement).type as never) ?? 'span') }), 0)
     : undefined
-  const box = held === undefined ? own : { ...own, height: held }
+  const sized = firm ? { ...own, flexShrink: 0 } : own
+  const box = held === undefined ? sized : { ...sized, height: held }
   const previousBox = useRef(style)
   useLayoutEffect(() => {
     const before = previousBox.current
@@ -492,7 +532,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const attach = (native: unknown): void => { element.native = native as NativeHandle | null; if (native !== null) owners.set(native as object, element) }
   const onLayout = element.layoutListeners.size === 0 ? undefined : (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout
-    if (width === element.layout.width && height === element.layout.height) return
+    if (Math.abs(width - element.layout.width) < 0.1 && Math.abs(height - element.layout.height) < 0.1) return
     element.layout = { width, height }
     for (const listener of [...element.layoutListeners]) listener(width, height)
     checkVisibility()
@@ -505,7 +545,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const shared = {
     ref: attach,
     ...onLayout === undefined ? {} : { onLayout },
-    ...listens || start !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
+    ...listens || start !== undefined || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
     ...clickable ? {
       accessible: true, accessibilityRole: (typeof props['role'] === 'string' ? ROLE_NAMES[props['role']] : undefined) ?? ROLES[tag] ?? 'button',
       accessibilityState: { disabled: props['disabled'] === true, ...typeof props['aria-expanded'] === 'boolean' ? { expanded: props['aria-expanded'] } : {}, ...typeof props['aria-checked'] === 'boolean' ? { checked: props['aria-checked'] } : {} },
@@ -661,8 +701,10 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   const target = container?.contains(element) === false ? behindPopups : conversation?.scroller.contains(element) === false ? conversation.view : undefined
   if (android && target === undefined) return null
   return (
+    // The library tints a blur by its intensity; CSS only blurs. A slight one with a small divisor
+    // keeps the radius, which Skia derives from the deviation CSS states.
     <BlurView
-      intensity={Math.min(100, style.blur * 4)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} pointerEvents="none"
+      intensity={android ? 1 : Math.min(100, style.blur * 4)} blurReductionFactor={1 / Math.max((style.blur * PixelRatio.get() - 0.5) / 0.57735, 0.1)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} pointerEvents="none"
       {...android ? { blurTarget: target as RefObject<BlurTarget | null>, blurMethod: 'dimezisBlurViewSdk31Plus' as const } : {}}
       style={[BLUR_FILL, { borderRadius: style.box.borderRadius ?? style.box.borderTopLeftRadius, overflow: 'hidden' }] as never}
     >{style.box.backgroundColor === undefined ? null : <View style={[BLUR_FILL, { zIndex: 1, backgroundColor: style.box.backgroundColor }]} />}</BlurView>

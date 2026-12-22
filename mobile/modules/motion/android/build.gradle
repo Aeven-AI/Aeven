@@ -13,3 +13,8 @@ android {
     versionName '0.0.0'
   }
 }
+
+dependencies {
+  // The scroll view and the mount listener.
+  implementation 'com.facebook.react:react-android'
+}

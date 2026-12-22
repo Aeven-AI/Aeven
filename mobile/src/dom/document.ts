@@ -5,6 +5,7 @@
  * records whose attributes and variables feed the cascade, which is how the theme plugin restyles the app.
  */
 
+import { canSettle, scrollView } from '../../modules/motion'
 import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
 import { matches, MatchNode, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
@@ -110,6 +111,9 @@ function styleDeclaration(values: Record<string, string>, changed: () => void): 
 
 /** The native view behind a mounted element. */
 export interface NativeHandle {
+  readonly __nativeTag?: number
+  /** A scroller's offset in the layout `getBoundingClientRect` measures. */
+  readonly scrollTop?: number
   /** Height of a scroller's content as laid out, known without waiting for its event. */
   readonly scrollHeight?: number
   getBoundingClientRect?(): { x: number; y: number; width: number; height: number }
@@ -436,6 +440,13 @@ export class DomElement extends DomTarget {
     let { x, y } = rect
     // React's tree does not know the places the compositor moved boxes to.
     if (shifted.size > 0) for (const box of shifted) if (box.contains(this)) { x += box.shift.x; y += box.shift.y }
+    // Its measurements hold the offset a scroller last reported to it, which a scroll set here has already left behind.
+    for (let box = this.parentElement; box !== null; box = box.parentElement) {
+      const part = box.scrollPart
+      if (part === undefined || (part !== box && !part.contains(this))) continue
+      const known = part.native?.scrollTop
+      if (known !== undefined) y += known - box.scroll.y
+    }
     return new DomRect(x, y, rect.width, rect.height)
   }
   getClientRects(): DomRect[] { const rect = this.getBoundingClientRect(); return rect.width === 0 && rect.height === 0 ? [] : [rect] }
@@ -464,10 +475,39 @@ export class DomElement extends DomTarget {
     // Less than one screen pixel is no movement, and no movement fires no scroll event.
     const pixel = 1 / Number(window['devicePixelRatio'] ?? 1)
     if (Math.abs(y1 - this.scroll.y) < pixel && Math.abs(x1 - this.scroll.x) < pixel) return
+    const by = y1 - this.scroll.y
+    if (behavior === 'smooth') { this.glide(y1, x1, by); return }
     this.scroll.y = y1
     this.scroll.x = x1
     const part = this.scrollPart ?? this
-    part.native?.scrollTo?.({ x: this.scroll.x, y: this.scroll.y, animated: behavior === 'smooth' })
+    const content = part.native?.scrollHeight ?? 0
+    // The offset belongs to a layout that is not on screen yet: it is applied with that layout, and until then a
+    // movement the reader makes adds to it.
+    if (canSettle && by !== 0 && part.native?.__nativeTag !== undefined && content > 0 && Math.abs(content - this.scroll.height) > 1) {
+      const floor = y1 >= this.scrollHeight - this.clientHeight - 1
+      this.owed = { by: (this.owed?.by ?? 0) + by, content }
+      scrollView(part.native.__nativeTag, floor ? y1 : null, by, content)
+      return
+    }
+    this.owed = undefined
+    part.native?.scrollTo?.({ x: this.scroll.x, y: this.scroll.y, animated: false })
+  }
+  /** Travel to an offset on the UI thread; the position here follows from its events. */
+  private glide(top: number, left: number, by: number): void {
+    const room = this.clientHeight
+    const floor = top >= this.scrollHeight - room - 1
+    const go = (): void => { (this.scrollPart ?? this).native?.scrollTo?.({ x: left, y: floor ? this.scrollHeight - this.clientHeight : top, animated: true }) }
+    if (Math.abs(by) <= 2 * room) { go(); return }
+    // Rows on a long way are not mounted, and their heights would move the end while it travels: it starts close to it.
+    this.scrollTo({ top: top - Math.sign(by) * 1.5 * room })
+    setTimeout(go, 48)
+  }
+  /** A scroll waiting for its layout to reach the screen: events before that state offsets without it. */
+  owed: { readonly by: number; readonly content: number } | undefined
+  /** Take the offset the native scroller reports. */
+  scrolled(offset: { readonly x: number; readonly y: number }, size: { readonly width: number; readonly height: number }): void {
+    if (this.owed !== undefined && Math.abs(size.height - this.owed.content) <= 1) this.owed = undefined
+    this.scroll = { x: offset.x, y: offset.y + (this.owed?.by ?? 0), width: size.width, height: size.height }
   }
   scrollBy(options: { top?: number; left?: number; behavior?: string }): void {
     this.scrollTo({ ...options, top: this.scroll.y + (options.top ?? 0), left: this.scroll.x + (options.left ?? 0) })
@@ -816,6 +856,21 @@ class LayoutObserver {
   }
   unobserve(target: DomElement): void { this.stops.get(target)?.(); this.stops.delete(target) }
   disconnect(): void { for (const stop of this.stops.values()) stop(); this.stops.clear() }
+}
+
+/**
+ * Tell what observes the boxes around an element their sizes in the layout just committed, before that layout is drawn.
+ * The native events that carry them otherwise arrive a frame after it.
+ * @param from - the innermost box whose size may have changed.
+ */
+export function reportLayout(from: DomElement): void {
+  for (let box: DomElement | null = from; box !== null && box.scrollPart === undefined; box = box.parentElement) {
+    if (box.layoutListeners.size === 0) continue
+    const rect = box.native?.getBoundingClientRect?.()
+    if (rect === undefined || (Math.abs(rect.width - box.layout.width) < 0.5 && Math.abs(rect.height - box.layout.height) < 0.5)) continue
+    box.layout = { width: rect.width, height: rect.height }
+    for (const listener of [...box.layoutListeners]) listener(rect.width, rect.height)
+  }
 }
 
 const visibilityChecks = new Set<() => void>()

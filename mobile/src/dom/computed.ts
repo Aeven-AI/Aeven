@@ -1,10 +1,10 @@
 /** Turns a style node's matched CSS declarations into React Native styles, resolved against the web's own tokens. */
 
-import { canMove, type Move } from '../../modules/motion'
+import { canMove, type Mask, type Move } from '../../modules/motion'
 import { Platform, type TextStyle, type ViewStyle } from 'react-native'
 import { getEnv, styleVersion } from './env'
 import { borrows, findKeyframes, type CompiledSheet, type Declaration, type Matched, type StyleNode } from './sheet'
-import { length, resolveLengths, split, substitute, type Length } from './values'
+import { clearStops, inkOf, length, linearGradient, placed, plainColors, resolveLengths, split, substitute, type Length } from './values'
 
 type Writable<T> = { -readonly [Key in keyof T]: T[Key] }
 type Style = Writable<ViewStyle & TextStyle> & Record<string, unknown>
@@ -30,10 +30,14 @@ export interface Computed {
   readonly scrollX: boolean
   readonly scrollY: boolean
   readonly blur: number
+  /** The gradient the box is seen through, applied by the GPU. */
+  readonly mask: Mask | undefined
   readonly columns: string | undefined
   readonly moving: boolean
   /** Place, opacity and blur the native side animates, absent from `box`. */
   readonly driven: Driven | undefined
+  /** A row item that may shrink natively past the width CSS keeps for its content. */
+  readonly yields: boolean
   readonly selectable: boolean
   /** Whether the height is known without the content, so a child's percentage height has a reference. */
   readonly definite: boolean
@@ -198,13 +202,23 @@ function expand(out: Longhands, property: string, value: string): void {
       const color = split(layers.at(-1) ?? '').find(part => /^(?:#|rgba?\(|hsla?\(|currentcolor|inherit|transparent|white|black|[a-z]+$)/iu.test(part)
         && !/^(?:no-repeat|repeat|center|top|bottom|left|right|cover|contain|none|fixed|local|border-box|padding-box|content-box|text)$/u.test(part))
       if (color !== undefined) out['background-color'] = color
+      for (const name of ['background-position', 'background-size', 'background-repeat', 'background-clip']) delete out[name]
+      const words = split(layers[0] ?? '')
+      const slash = words.indexOf('/')
+      const isPlace = (word: string | undefined): word is string => word !== undefined && /^(?:-?[\d.]|calc\(|left$|right$|top$|bottom$|center$)/u.test(word)
+      const place = words.slice(0, slash < 0 ? undefined : slash).filter(isPlace)
+      if (place.length > 0) out['background-position'] = place.join(' ')
+      if (slash >= 0) out['background-size'] = words.slice(slash + 1, slash + 3).filter(word => isPlace(word) || word === 'auto' || word === 'cover' || word === 'contain').join(' ')
+      const repeat = words.find(word => /^(?:no-)?repeat(?:-[xy])?$/u.test(word))
+      if (repeat !== undefined) out['background-repeat'] = repeat
       return
     }
     case 'list-style': out['list-style-type'] = split(value)[0] ?? 'none'; return
     case 'text-decoration': case 'text-decoration-line': out['text-decoration'] = value; return
     case '-webkit-user-select': out['user-select'] = value; return
     case '-webkit-backdrop-filter': out['backdrop-filter'] = value; return
-    case '-webkit-mask-image': out['mask-image'] = value; return
+    case '-webkit-mask-image': case '-webkit-mask-size': case '-webkit-mask-position': out[property.slice(8)] = value; return
+    case '-webkit-background-clip': out['background-clip'] = value; return
     case 'word-wrap': out['overflow-wrap'] = value; return
     default: out[property] = value
   }
@@ -337,6 +351,8 @@ function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined
       size(longhands, style, context)
       native[key] = style
     }
+    // Properties drawn by other means, such as a mask's place, leave nothing to animate here.
+    if (Object.values(native).every(style => Object.keys(style).length === 0)) continue
     // Reanimated interpolates between stated ends; CSS takes a missing end from the element itself.
     const start = native['from'] ?? native['0%']
     const end = native['to'] ?? native['100%']
@@ -357,6 +373,28 @@ function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined
     animationDirection: parts.direction, animationFillMode: parts.fill, animationTimingFunction: parts.curve,
   })
   return true
+}
+
+/** `mask-image` with one linear gradient, and the endless movement of its `mask-position`. */
+function maskOf(css: Longhands, scope: CompiledSheet | undefined, vars: Record<string, string>, context: { em: number }): Mask | undefined {
+  const image = css['mask-image']
+  if (image === undefined || image === 'none') return undefined
+  const gradient = linearGradient(image, context)
+  if (gradient === undefined) return undefined
+  const stops = placed(gradient.stops).map(({ color, at }) => ({ alpha: inkOf(color)?.[3] ?? 1, part: at.pct / 100, points: at.px }))
+  const size = length(split(css['mask-size'] ?? '100%')[0] ?? '100%', context)
+  if (size === undefined || size.pct === 0 || size.pct === 100) return { angle: gradient.angle, stops }
+  const placeOf = (value: string | undefined): number => (length(split(value ?? '0%')[0] ?? '0%', context)?.pct ?? 0) / 100
+  const from = placeOf(css['mask-position'])
+  const still = { angle: gradient.angle, stops, size: size.pct / 100, from, to: from }
+  const words = split(css['animation'] ?? '')
+  const frames = words.map(word => findKeyframes(scope, word)).find(found => found !== undefined)?.frames
+  const moved = frames === undefined ? undefined : Object.entries(frames).map(([key, declarations]) => ({ at: key === 'to' ? 1 : key === 'from' ? 0 : Number.parseFloat(key) / 100, value: declarations.find(([property]) => property === 'mask-position')?.[1] }))
+    .filter(frame => frame.value !== undefined && frame.at > 0).sort((a, b) => a.at - b.at)[0]
+  const time = words.find(word => /^[\d.]+m?s$/u.test(word))
+  if (moved === undefined || time === undefined) return still
+  const curve = /^cubic-bezier\(([^)]+)\)$/u.exec(words.map(word => cssEasing[word] ?? word).find(word => word.startsWith('cubic-bezier')) ?? '')
+  return { ...still, to: placeOf(substitute(moved.value ?? '0%', vars)), sweepMs: Number.parseFloat(time) * (time.endsWith('ms') ? 1 : 1000), until: moved.at, ...curve === null ? {} : { curve: (curve[1] ?? '').split(',').map(Number) } }
 }
 
 function restValue(property: string, box: Style, other: Style | undefined): unknown {
@@ -417,7 +455,13 @@ function paint(css: Longhands, box: Style, context: { em: number }, color: strin
   if (background !== undefined && background !== 'transparent' && background !== 'none' && background !== 'inherit' && background !== 'initial') box.backgroundColor = ink(background)
   else if (background === 'transparent') box.backgroundColor = 'transparent'
   const image = css['background-image']
-  if (image?.includes('gradient(') === true && !image.includes('conic-')) box['experimental_backgroundImage'] = ink(resolveLengths(image, context))
+  if (image?.includes('gradient(') === true && !image.includes('conic-')) {
+    box['experimental_backgroundImage'] = clearStops(ink(resolveLengths(image, context)))
+    for (const [from, to] of [['background-size', 'experimental_backgroundSize'], ['background-position', 'experimental_backgroundPosition'], ['background-repeat', 'experimental_backgroundRepeat']] as const) {
+      const value = css[from]
+      if (value !== undefined && value !== 'initial') box[to] = resolveLengths(value, context)
+    }
+  }
   for (const side of BOX_SIDES) {
     const name = side.toLowerCase()
     const line = css[`border-${name}-style`]
@@ -530,15 +574,6 @@ function fontFamily(stack: string, weight: number): string {
   if (/^\s*["']?Google Sans Code/iu.test(stack)) return weight >= 500 ? 'GoogleSansCode-Medium' : 'GoogleSansCode-Regular'
   if (/mono|code/iu.test(stack)) return MONOSPACE
   return weight >= 500 ? 'GoogleSansFlex-Medium' : 'GoogleSansFlex-Regular'
-}
-
-/** Write `rgb(0 0 0 / 5%)` as `rgba(0, 0, 0, 0.05)`, the form every native parser reads. */
-function plainColors(value: string): string {
-  if (!value.includes('rgb')) return value
-  return value.replaceAll(/rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*(?:\/\s*([^)]+?)\s*)?\)/gu, (_match, r: string, g: string, b: string, alpha?: string) => {
-    const opacity = alpha === undefined ? 1 : alpha.endsWith('%') ? Number.parseFloat(alpha) / 100 : Number.parseFloat(alpha)
-    return `rgba(${r}, ${g}, ${b}, ${Number.isFinite(opacity) ? opacity : 1})`
-  })
 }
 
 /** Whether a box takes part in the flow its siblings stack in. */
@@ -667,6 +702,9 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
   if (css['box-sizing'] !== 'border-box') box.boxSizing = 'content-box'
   size(css, box, context)
   paint(css, box, context, color)
+  // A background clipped to the glyphs is their colour.
+  const glyphs = css['background-clip'] === 'text' && css['-webkit-text-fill-color'] === 'transparent' ? box.backgroundColor : undefined
+  if (css['background-clip'] === 'text') { delete box.backgroundColor; delete box['experimental_backgroundImage'] }
   if (css['aspect-ratio'] !== undefined && css['aspect-ratio'] !== 'auto') box.aspectRatio = css['aspect-ratio'].replaceAll(/\s/gu, '') as never
   if (css['z-index'] !== undefined && css['z-index'] !== 'auto') box.zIndex = Number(css['z-index'])
 
@@ -694,8 +732,9 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
   // Native boxes clip both axes or neither; `clip visible` asks for the open axis, and the window ends the other.
   const open = (clipX === 'clip' && clipY === 'visible') || (clipX === 'visible' && clipY === 'clip')
   if (!open && (clipX !== 'visible' || clipY !== 'visible')) box.overflow = 'hidden'
-  const text = textStyle(css, fontSize, color)
+  const text = textStyle(css, fontSize, typeof glyphs === 'string' && glyphs !== 'transparent' ? glyphs : color)
 
+  let yields = false
   if (!outOfFlow && outer !== undefined) {
     if (outer.flex && outer.display !== 'grid' && outer.display !== 'inline-grid') {
       const column = outer.css['flex-direction']?.startsWith('column') === true
@@ -706,8 +745,9 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
         if (value !== undefined) box.flexBasis = value.pct === 0 && value.px === 0 ? '0%' : native(value)
       }
       // CSS keeps a flex item at its content's size unless it states a minimum or clips; Yoga has no such floor.
-      const free = css[column ? 'min-height' : 'min-width'] !== undefined || (column ? clipY : clipX) !== 'visible'
+      const free: boolean = css[column ? 'min-height' : 'min-width'] !== undefined || (column ? clipY : clipX) !== 'visible'
       const rigid = column || length(css['width'] ?? 'auto', context)?.pct === 0 || (css['white-space'] === 'nowrap')
+      yields = !column && !free && !rigid && flex && css['flex-direction']?.startsWith('column') !== true
       box.flexShrink = free || !rigid ? Number(css['flex-shrink'] ?? 1) : 0
       if (free && box.minWidth === undefined && !column) box.minWidth = 0
       if (css['align-self'] !== undefined && css['align-self'] !== 'auto') box.alignSelf = align(css['align-self']) as never
@@ -754,9 +794,10 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
     version, vars, css, fontSize, display, flex, inline, fixed: position === 'fixed', box, text, lines,
     scrollX: clipX === 'auto' || clipX === 'scroll', scrollY: clipY === 'auto' || clipY === 'scroll',
     blur: blur === null ? 0 : length(blur[1] ?? '0', context)?.px ?? 0,
+    mask: maskOf(css, scope, vars, context),
     columns: columnsText === undefined || columnsText === 'none' ? undefined : columnsText,
     moving: animated || moved, driven,
-    selectable: css['user-select'] === 'text' || css['user-select'] === 'all',
+    yields, selectable: css['user-select'] === 'text' || css['user-select'] === 'all',
     sticky: position !== 'sticky' ? undefined : { top: length(css['top'] ?? 'auto', context)?.px, bottom: length(css['bottom'] ?? 'auto', context)?.px },
     definite, collapses, margin: outer?.flex === true || outOfFlow ? undefined : length(css['margin-top'] ?? '0', context)?.px,
   }

@@ -5,8 +5,8 @@
  * dropped while it is far away, and the box holds the height the content last had.
  */
 
-import { startTransition, useLayoutEffect, useState } from 'react'
-import type { DomElement } from './document'
+import { startTransition, useLayoutEffect, useRef, useState } from 'react'
+import { reportLayout, type DomElement } from './document'
 import { getEnv } from './env'
 
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
@@ -49,6 +49,13 @@ class Rows {
       this.show(row, true)
       filled += row.height ?? UNKNOWN
     }
+  }
+  private settling = false
+  /** Rows changed height: whoever holds the reader's place hears of it before the new layout is drawn. */
+  settle(list: DomElement): void {
+    if (this.settling) return
+    this.settling = true
+    queueMicrotask(() => { this.settling = false; reportLayout(list) })
   }
   private show(row: Row, shown: boolean): void { if (row.shown !== shown) { row.shown = shown; row.show(shown) } }
 
@@ -122,6 +129,12 @@ export function useRow(element: DomElement, enabled: boolean): number | undefine
     if (list !== null) queueMicrotask(() => { rows.open(list) })
     return () => { remove(); element.layoutListeners.delete(measure); element.removeEventListener('pointerdown', keep) }
   }, [element, enabled, row])
+  const counted = useRef(shown)
+  useLayoutEffect(() => {
+    if (counted.current === shown) return
+    counted.current = shown
+    if (element.parentElement !== null) rowsOf(element)?.settle(element.parentElement)
+  }, [element, shown])
   element.skipped = enabled && !shown
   return enabled && !shown ? row.height ?? UNKNOWN : undefined
 }

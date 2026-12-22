@@ -43,6 +43,7 @@
     "expo-video": "~58.0.14",
     "expo-web-browser": "~58.1.0",
     "htmlparser2": "^12.0.0",
+    "linkedom": "^0.18.15",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-gesture-handler": "~3.3.0",

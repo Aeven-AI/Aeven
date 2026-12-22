@@ -17,7 +17,8 @@
 }
 
 /* The sidebar's toggle rides the open panel's edge above the panel. Its bar cannot rise to carry it natively, where
-   `z-index` orders siblings only, so it is drawn among the frame's layers, at its seat in the bar. */
+   `z-index` orders siblings only, so it is drawn among the frame's layers, at its seat in the bar. It stays above the
+   account avatar (52), where it lands, and under an open right sidebar (50). */
 @media screen and (max-width: 1024px) {
   .header .navFold {
     lift: frame;
@@ -31,7 +32,10 @@
     transform: translateX(0px);
   }
   .header[data-sidebar-open] .navFold {
-    z-index: 51;
     transform: translateX(var(--dsw-aeven-sidebar-width));
+  }
+  :global([data-rightbar-collapsed]) .header .navFold,
+  .header[data-sidebar-open] .navFold {
+    z-index: 53;
   }
 }

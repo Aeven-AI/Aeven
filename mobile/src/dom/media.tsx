@@ -1,5 +1,5 @@
 /**
- * `<video>`, `<audio>` and `<iframe>` as native players and a web view. The elements carry the playback members the
+ * `<video>` and `<audio>` as native players. The elements carry the playback members the
  * client's own controls drive, so the product's player chrome works on them unchanged.
  */
 
@@ -8,20 +8,19 @@ import { View } from 'react-native'
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio'
 import { CameraView } from 'expo-camera'
 import { useVideoPlayer, VideoView } from 'expo-video'
-import { WebView } from 'react-native-webview'
 import type { CameraStream } from '../native/camera-capture'
 import type { Computed } from './computed'
 import { dispatch, DomEvent, window, type DomElement } from './document'
 
-const absolute = (source: string): string => new URL(source, window.location.href).href
+export const absolute = (source: string): string => new URL(source, window.location.href).href
 const flag = (props: Record<string, unknown>, name: string): boolean => props[name] === true || props[name] === ''
 /** Give an element live members a player answers. */
-function drive(element: DomElement, members: PropertyDescriptorMap): void {
+export function drive(element: DomElement, members: PropertyDescriptorMap): void {
   Object.defineProperties(element, Object.fromEntries(Object.entries(members).map(([name, member]) => [name, { configurable: true, enumerable: true, ...member }])))
 }
-const tell = (element: DomElement, type: string): void => { dispatch(element, new DomEvent(type)) }
+export const tell = (element: DomElement, type: string): void => { dispatch(element, new DomEvent(type)) }
 
-interface MediaProps { readonly element: DomElement; readonly style: Computed; readonly box: object; readonly props: Record<string, unknown>; readonly shared: object }
+export interface MediaProps { readonly element: DomElement; readonly style: Computed; readonly box: object; readonly props: Record<string, unknown>; readonly shared: object }
 
 /** A clip, or the live camera when the element's `srcObject` is a camera stream. */
 export function Video(props: MediaProps): ReactNode {
@@ -135,32 +134,4 @@ export function Sound({ element, props }: MediaProps): null {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a player lives as long as its address
   }, [element, source])
   return null
-}
-
-/** A page inside the page: what it holds is a web page, so a web view draws it. */
-export function Frame({ element, box, props, shared }: MediaProps): ReactNode {
-  const html = typeof props['srcDoc'] === 'string' ? props['srcDoc'] : undefined
-  const source = typeof props['src'] === 'string' && props['src'] !== '' ? absolute(props['src']) : undefined
-  if (html === undefined && source === undefined) return <View {...shared} style={box} />
-  return (
-    <View {...shared} style={[{ width: 300, height: 150 }, box, { overflow: 'hidden' }]}>
-      <WebView
-        source={html === undefined ? { uri: source as string } : { html, baseUrl: window.location.origin }}
-        style={{ flex: 1, backgroundColor: 'transparent' }}
-        allowsInlineMediaPlayback sharedCookiesEnabled thirdPartyCookiesEnabled allowsFullscreenVideo setSupportMultipleWindows={false} nestedScrollEnabled
-        allowFileAccess
-        ref={(view) => {
-          element['contentWindow'] = view === null ? null : { postMessage: (data: unknown) => { view.injectJavaScript(`window.dispatchEvent(new MessageEvent('message',{data:${JSON.stringify(data)}}));true;`) }, focus: () => { view.requestFocus() } }
-        }}
-        injectedJavaScriptBeforeContentLoaded="window.parent={postMessage:function(data){window.ReactNativeWebView.postMessage(JSON.stringify(data))}};true;"
-        onMessage={(event) => {
-          let data: unknown = event.nativeEvent.data
-          try { data = JSON.parse(event.nativeEvent.data) } catch { /* A page may post plain text. */ }
-          window.dispatchEvent(new DomEvent('message', { data, origin: 'null', source: element['contentWindow'] }))
-        }}
-        onLoad={() => { tell(element, 'load') }}
-        onError={() => { tell(element, 'error') }}
-      />
-    </View>
-  )
 }

@@ -14,6 +14,7 @@ import * as WebBrowser from 'expo-web-browser'
 import { Directory, File as DiskFile, Paths } from 'expo-file-system'
 import { parseBrowserMessage, PlacedBrowser, useBrowserLayer, type BrowserMessage } from '../browser'
 import { APP_ORIGIN } from '../config'
+import { PageParser, PictureLoader } from '../dom/loaders'
 import { createObjectURL, NativeBlob, NativeFile, NativeFileReader, NativeFormData, revokeObjectURL } from '../dom/blob'
 import { DomEvent, window } from '../dom/document'
 import { natives } from '../dom/elements'
@@ -108,7 +109,7 @@ export function installShell(): void {
   window['avnMobile'] = { protocolVersion: 1, platform: Platform.OS, capabilities: CAPABILITIES }
   window['ReactNativeWebView'] = { postMessage: receive }
   window['devicePixelRatio'] = PixelRatio.get()
-  Object.assign(window, { Blob: NativeBlob, File: NativeFile, FileReader: NativeFileReader, FormData: NativeFormData, AudioContext: NativeAudioContext })
+  Object.assign(window, { Blob: NativeBlob, File: NativeFile, FileReader: NativeFileReader, FormData: NativeFormData, AudioContext: NativeAudioContext, Image: PictureLoader, DOMParser: PageParser })
   Object.assign(URL, { createObjectURL, revokeObjectURL })
 }
 
