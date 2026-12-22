@@ -20,7 +20,7 @@ import { DomEvent, window } from '../dom/document'
 import { natives } from '../dom/elements'
 import { DiagramPage } from './mermaid'
 import { isSignInAddress, runProviderSignIn } from '../provider-sign-in'
-import { goBack } from './back'
+import { closeTop, goBack } from './back'
 import { NativeAudioContext } from './audio-context'
 import { mediaDevices, SoundRecorder } from './sound-streams'
 import { pickFiles } from './picking'
@@ -137,7 +137,7 @@ export function ShellLayer({ ready }: { ready: boolean }): ReactNode {
     return () => { browser = undefined }
   }, [layer.handle])
   useEffect(() => {
-    const presses = BackHandler.addEventListener('hardwareBackPress', () => layer.back() || goBack())
+    const presses = BackHandler.addEventListener('hardwareBackPress', () => closeTop() || layer.back() || goBack())
     return () => { presses.remove() }
   }, [layer.back])
   useEffect(() => {

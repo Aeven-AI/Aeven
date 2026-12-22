@@ -870,7 +870,7 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   )
   if (BackdropView !== undefined) return tag === null ? null : (
     <>
-      <BackdropView target={tag} sigma={style.blur} ground={processColor(groundOf(element)) as number} radius={typeof radius === 'number' ? radius : 0}
+      <BackdropView target={tag} over={target === behindPopups} sigma={style.blur} ground={processColor(groundOf(element)) as number} radius={typeof radius === 'number' ? radius : 0}
         share={typeof radius === 'string' && radius.endsWith('%') ? Number.parseFloat(radius) / 100 : 0} style={BLUR_FILL} pointerEvents="none" />
       {tint}
     </>

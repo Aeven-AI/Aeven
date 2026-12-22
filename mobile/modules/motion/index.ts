@@ -166,6 +166,8 @@ export const BackdropSource: ComponentType<ViewProps & { readonly ref?: Ref<Comp
 export const BackdropView: ComponentType<ViewProps & {
   /** The source's view tag. */
   readonly target: number
+  /** Whether the source is the whole app, as for a popup. */
+  readonly over: boolean
   /** Standard deviation of the blur in points. */
   readonly sigma: number
   /** What the page shows where the source draws nothing, as a processed colour. */

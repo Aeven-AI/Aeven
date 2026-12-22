@@ -10,15 +10,18 @@ const OPEN = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"
 /** Below this width the sidebars lie over the conversation (`AppFrame.module.css`). */
 const OVERLAID = 1024
 
-/** @returns whether something on top took the gesture; the system leaves the app otherwise. */
-export function goBack(): boolean {
+/** @returns whether a menu or dialog was open, which now closes. */
+export function closeTop(): boolean {
   const top = [...document.querySelectorAll(OPEN)].at(-1)
-  if (top !== undefined) {
-    // A tap leaves the focus where it was, so the key starts in what lies on top unless the focus is in there.
-    const focused = document.activeElement
-    dispatch(focused !== null && top.contains(focused) ? focused : top, new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' }))
-    return true
-  }
+  if (top === undefined) return false
+  // A tap leaves the focus where it was, so the key starts in what lies on top unless the focus is in there.
+  const focused = document.activeElement
+  dispatch(focused !== null && top.contains(focused) ? focused : top, new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' }))
+  return true
+}
+
+/** @returns whether something in the page took the gesture; the system leaves the app otherwise. */
+export function goBack(): boolean {
   if (getEnv().width <= OVERLAID) {
     const scrim = document.querySelector(`.${left['visible']} .${left['contentBlocker']}`)
     if (scrim !== null) { scrim.click(); return true }

@@ -938,6 +938,7 @@ class MotionModule : Module() {
     View(BackdropSource::class) {}
     View(Backdrop::class) {
       Prop("target") { view: Backdrop, tag: Int -> view.setTarget(tag) }
+      Prop("over") { view: Backdrop, whole: Boolean -> view.setOver(whole) }
       Prop("sigma") { view: Backdrop, points: Float -> view.setSigma(points) }
       Prop("ground") { view: Backdrop, color: Int -> view.setGround(color) }
       Prop("radius") { view: Backdrop, points: Float -> view.setRadius(points) }

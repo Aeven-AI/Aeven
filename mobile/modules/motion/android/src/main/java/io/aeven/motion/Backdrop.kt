@@ -1,17 +1,25 @@
 package io.aeven.motion
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.webkit.WebView
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
 import kotlin.math.ceil
@@ -40,10 +48,20 @@ class BackdropSource(context: Context, appContext: AppContext) : ExpoView(contex
   }
 }
 
+/** Whether a web page shows in a view. */
+private fun showsPage(view: View): Boolean = view.visibility == View.VISIBLE && when (view) {
+  is WebView -> view.getGlobalVisibleRect(Rect())
+  is ViewGroup -> (0 until view.childCount).any { showsPage(view.getChildAt(it)) }
+  else -> false
+}
+
 /**
  * `backdrop-filter: blur()`: the part of a [BackdropSource] behind this view, blurred on the GPU. The view must not lie in
  * that source. The picture is only as large as the view and as fine as its blur can show, and the GPU keeps it until
  * something in the source changes or this view moves over it.
+ *
+ * A web page can be drawn in one place only: shown here as well, it goes blank. A popup over one blurs a picture of the
+ * window as it was before the popup.
  */
 @SuppressLint("ViewConstructor")
 class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
@@ -62,6 +80,10 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
   /** Where the source's corner lies from this view's; NaN while nothing is recorded. */
   private var x = Float.NaN
   private var y = Float.NaN
+  /** Whether this view lies over the whole window, as a popup does. */
+  private var over = false
+  private var pictured = false
+  private var picture: Bitmap? = null
   private var watched: ViewTreeObserver? = null
   private val watch = ViewTreeObserver.OnPreDrawListener { follow(); true }
 
@@ -107,6 +129,8 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
     invalidateOutline()
   }
 
+  fun setOver(whole: Boolean) { over = whole }
+
   /** @param color what the page shows where the source has nothing. */
   fun setGround(color: Int) {
     ground = color
@@ -140,6 +164,7 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
       at = at.parent as? View
     }
     if (left == x && top == y) return
+    if (over && !pictured && x.isNaN() && picture == null && showsPage(source)) photograph()
     x = left
     y = top
     node.setPosition(0, 0, ceil((width + 2 * margin) / coarse).toInt(), ceil((height + 2 * margin) / coarse).toInt())
@@ -148,11 +173,26 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
       canvas.drawColor(ground)
       canvas.scale(1 / coarse, 1 / coarse)
       canvas.translate(margin - left, margin - top)
-      canvas.drawRenderNode(shared)
+      if (!pictured) canvas.drawRenderNode(shared)
+      else picture?.let { canvas.drawBitmap(it, null, Rect(0, 0, source.width, source.height), null) }
     } finally {
       node.endRecording()
     }
     invalidate()
+  }
+
+  /** Take the picture from the window's last frame, in which this view does not show yet. */
+  private fun photograph() {
+    val window = (appContext.currentActivity as? Activity)?.window ?: return
+    val whole = window.decorView
+    val bitmap = Bitmap.createBitmap(ceil(whole.width / coarse).toInt(), ceil(whole.height / coarse).toInt(), Bitmap.Config.ARGB_8888)
+    pictured = true
+    PixelCopy.request(window, bitmap, { result ->
+      if (result == PixelCopy.SUCCESS && pictured) {
+        picture = bitmap
+        forget()
+      }
+    }, Handler(Looper.getMainLooper()))
   }
 
   override fun onDraw(canvas: Canvas) {
@@ -180,6 +220,8 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
     watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(watch)
     watched = null
     source = null
+    pictured = false
+    picture = null
     x = Float.NaN
     node?.discardDisplayList()
     super.onDetachedFromWindow()
