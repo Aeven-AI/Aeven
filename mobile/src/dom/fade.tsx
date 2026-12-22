@@ -27,13 +27,9 @@ function tick(now: number): void {
 
 /** Timing of a one-shot opacity fade, or undefined when the style animates anything else. */
 export function fadeOf(style: Computed): { readonly duration: number; readonly delay: number } | undefined {
-  const { animationName: frames, animationIterationCount: count, animationDuration, animationDelay } = style.box as Record<string, unknown>
-  const only = Array.isArray(frames) && frames.length === 1 ? frames[0] as Record<string, Record<string, unknown>> : undefined
-  if (only === undefined || (Array.isArray(count) && String(count[0]) === 'infinite')) return undefined
-  const from = only['from'] ?? only['0%']
-  if (from?.['opacity'] === undefined || Object.keys(from).length !== 1) return undefined
-  const ms = (value: unknown): number => { const text = String(Array.isArray(value) ? value[0] : value ?? '0s'); return Number.parseFloat(text) * (text.endsWith('ms') ? 1 : 1000) || 0 }
-  return { duration: ms(animationDuration), delay: ms(animationDelay) }
+  const play = style.driven?.plays?.length === 1 ? style.driven.plays[0] : undefined
+  if (play === undefined || play.count < 0 || play.frames.some(frame => frame.place !== undefined) || (play.frames[0]?.opacity ?? 1) > 0) return undefined
+  return { duration: play.timing.ms, delay: play.timing.delayMs }
 }
 
 /** A run of text that arrives transparent and becomes opaque. */

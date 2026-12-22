@@ -32,7 +32,7 @@ function usePageVisible(): boolean {
  * empty-Hero fact is active. Visible dialog chrome belongs to the step, so a
  * mounted-but-deciding step paints nothing here.
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import {
@@ -126,6 +126,24 @@ function whenIdle(run: () => void): () => void {
   const id = setTimeout(run, 50)
   return () => { clearTimeout(id) }
 }
+
+/** One opened section. It renders for its own changes only: opening another tab leaves the rest of them as they are. */
+const SectionPane = memo(function SectionPane({ id, active, shown, detail, renderSlot, onSelect, onClose }: {
+  id: string
+  active: boolean
+  shown: boolean
+  detail: string | undefined
+  renderSlot: SettingsRootComponentProps['renderSlot']
+  onSelect: (id: string, detail?: string) => void
+  onClose: () => void
+}) {
+  const showDetail = useCallback((page?: string) => { onSelect(id, page) }, [id, onSelect])
+  return (
+    <div className={active ? css.paneActive : css.pane}>
+      {renderSlot('settings.section', { close: onClose, shown, detail, showDetail }, { only: id })}
+    </div>
+  )
+})
 
 type PanelProps = {
   /** Whether the panel shows; a closed panel stays mounted and hidden, so its sections keep what they read. */
@@ -280,18 +298,16 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
             <div ref={options} className={clsx(css.options, 'no-scrollbar')}>
               <div ref={optionsBody}>
                 {mounted.map(id => (
-                  <div key={id} className={id === active ? css.paneActive : css.pane}>
-                    {renderSlot(
-                      'settings.section',
-                      {
-                        close: onClose,
-                        shown: shown && id === active,
-                        detail: id === active ? detail : undefined,
-                        showDetail: (page?: string) => { onSelect(id, page) },
-                      },
-                      { only: id },
-                    )}
-                  </div>
+                  <SectionPane
+                    key={id}
+                    id={id}
+                    active={id === active}
+                    shown={shown && id === active}
+                    detail={id === active ? detail : undefined}
+                    renderSlot={renderSlot}
+                    onSelect={onSelect}
+                    onClose={onClose}
+                  />
                 ))}
               </div>
             </div>

@@ -47,7 +47,7 @@ function draw(children: ReactNode, node: StyleNode, inherited: Computed, key = '
 }
 
 /** One `svg` element in a native view that carries its box, motion and presses. */
-export function SvgElement({ element, style, props, attach }: { element: DomElement; style: Computed; props: Record<string, unknown>; attach: (native: unknown) => void }): ReactNode {
+export function SvgElement({ element, style, box, moving, props, attach }: { element: DomElement; style: Computed; box: object; moving: boolean; props: Record<string, unknown>; attach: (native: unknown) => void }): ReactNode {
   const node = element.node as StyleNode
   const size = (name: 'width' | 'height'): number | string | undefined => {
     const own = style.box[name]
@@ -58,8 +58,8 @@ export function SvgElement({ element, style, props, attach }: { element: DomElem
   const [, , boxWidth = 24, boxHeight = 24] = String(props['viewBox'] ?? '0 0 24 24').split(/[\s,]+/u).map(Number)
   const width = size('width')
   const height = size('height')
-  const Box = style.moving ? Animated.View : View
-  const frame = { ...style.box, ...width === undefined ? {} : { width }, ...height === undefined ? {} : { height }, ...width === undefined || height === undefined ? { aspectRatio: boxWidth / boxHeight } : {} }
+  const Box = moving ? Animated.View : View
+  const frame = { ...box, ...width === undefined ? {} : { width }, ...height === undefined ? {} : { height }, ...width === undefined || height === undefined ? { aspectRatio: boxWidth / boxHeight } : {} }
   const { width: _width, height: _height, ...rest } = attributes(props, undefined, undefined)
   const paint: Record<string, unknown> = {}
   for (const name of ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin'] as const) {

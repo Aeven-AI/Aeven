@@ -1,10 +1,18 @@
 /* Added to the web's SettingsRoot.module.css. On a phone the web lifts the title, tabs, header and options out of their
    boxes into one grid with named areas, which native layout does not have. Here the same rows stand in a column, and the
-   header's end lies over the title row's right side, where the grid seats it. */
+   header's end lies over the title row's right side, where the grid seats it. The sheet starts below the status bar, as
+   it starts below the browser's own bar, so its rounded corners show. */
 @media (max-width: 768px) {
+  .overlay {
+    top: env(safe-area-inset-top, 0px);
+  }
   .overlay .panel {
     display: flex;
     flex-direction: column;
+    padding-top: 0;
+  }
+  .overlay .grabber {
+    top: 10px;
   }
   .panel .nav {
     display: flex;
@@ -29,7 +37,7 @@
   }
   .panel .headerEnd {
     position: absolute;
-    top: env(safe-area-inset-top, 0px);
+    top: 0;
     right: 0;
     height: 56px;
   }

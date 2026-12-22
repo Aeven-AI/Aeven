@@ -5,7 +5,7 @@
  * records whose attributes and variables feed the cascade, which is how the theme plugin restyles the app.
  */
 
-import { canSettle, scrollView } from '../../modules/motion'
+import { canSettle, scrollView, type Place } from '../../modules/motion'
 import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
 import { matches, MatchNode, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
@@ -116,6 +116,7 @@ export interface NativeHandle {
   readonly scrollTop?: number
   /** Height of a scroller's content as laid out, known without waiting for its event. */
   readonly scrollHeight?: number
+  readonly scrollWidth?: number
   getBoundingClientRect?(): { x: number; y: number; width: number; height: number }
   focus?(): void
   blur?(): void
@@ -127,9 +128,8 @@ export interface NativeHandle {
 
 const mounted = new Set<DomElement>()
 
-const NO_SHIFT = { x: 0, y: 0 }
 /** Elements away from the place React's tree has for them. */
-export const shifted = new Set<DomElement>()
+export const shifted = new Map<DomElement, Place>()
 
 /** Tag of the element under construction, for a custom element's class, whose constructor takes none. */
 let making = 'div'
@@ -170,6 +170,7 @@ class ChildList {
     if (this.settled && this.list.length > 0) this.late.add(child)
     else this.list.push(child)
     this.changed()
+    if (treeObservers.size > 0) noteChild(this.parent, child, true)
   }
   delete(child: DomElement): void {
     if (!this.late.delete(child)) {
@@ -178,6 +179,7 @@ class ChildList {
       this.list.splice(at, 1)
     }
     this.changed()
+    if (treeObservers.size > 0) noteChild(this.parent, child, false)
   }
   ordered(): DomList {
     if (this.late.size > 0) {
@@ -231,8 +233,6 @@ export class DomElement extends DomTarget {
   /** Re-reads this element's place among its siblings; set while a rule or a margin depends on it. */
   followPlace: (() => void) | undefined
   place: Position | undefined
-  /** How far the compositor moved it from the place React's tree has. */
-  shift: { readonly x: number; readonly y: number } = NO_SHIFT
   /** Pressed and focus-within bits its selectors see, set outside rendering. */
   flags = 0
   /** Its style node under a changed parent; set by the component that draws it. */
@@ -319,11 +319,13 @@ export class DomElement extends DomTarget {
     if (this.attributes[name] === String(value)) return
     this.attributes[name] = String(value)
     this.changed()
+    noteAttribute(this, name)
   }
   removeAttribute(name: string): void {
     if (!(name in this.attributes)) return
     delete this.attributes[name]
     this.changed()
+    noteAttribute(this, name)
   }
   toggleAttribute(name: string, force?: boolean): boolean {
     const on = force ?? !this.hasAttribute(name)
@@ -439,7 +441,12 @@ export class DomElement extends DomTarget {
     if (rect === undefined) return new DomRect(0, 0, 0, 0)
     let { x, y } = rect
     // React's tree does not know the places the compositor moved boxes to.
-    if (shifted.size > 0) for (const box of shifted) if (box.contains(this)) { x += box.shift.x; y += box.shift.y }
+    if (shifted.size > 0) for (const [box, place] of shifted) {
+      if (!box.contains(this)) continue
+      const size = place.xPart === 0 && place.yPart === 0 ? undefined : box === this ? rect : box.native?.getBoundingClientRect?.()
+      x += place.x + place.xPart * (size?.width ?? 0)
+      y += place.y + place.yPart * (size?.height ?? 0)
+    }
     // Its measurements hold the offset a scroller last reported to it, which a scroll set here has already left behind.
     for (let box = this.parentElement; box !== null; box = box.parentElement) {
       const part = box.scrollPart
@@ -457,7 +464,10 @@ export class DomElement extends DomTarget {
   get offsetParent(): DomElement | null { return this.parentElement }
   get offsetTop(): number { return this.getBoundingClientRect().y - (this.parentElement?.getBoundingClientRect().y ?? 0) }
   get offsetLeft(): number { return this.getBoundingClientRect().x - (this.parentElement?.getBoundingClientRect().x ?? 0) }
-  get scrollWidth(): number { return Math.max(this.scroll.width, this.offsetWidth) }
+  get scrollWidth(): number {
+    const content = (this.scrollPart ?? this).native?.scrollWidth ?? 0
+    return Math.max(content > 0 ? content : this.scroll.width, this.offsetWidth)
+  }
   get scrollHeight(): number {
     const beside = this.scrollPart === undefined || this.scrollPart === this ? 0 : this.offsetHeight - this.scrollPart.offsetHeight
     // Asked for in the commit that mounted the content, before the scroller reported its size.
@@ -907,7 +917,46 @@ class VisibilityObserver {
   takeRecords(): never[] { return [] }
 }
 
-class NoMutationObserver { observe(): void {} disconnect(): void {} takeRecords(): never[] { return [] } }
+interface MutationOptions { readonly childList?: boolean; readonly attributes?: boolean; readonly subtree?: boolean; readonly attributeFilter?: readonly string[] }
+interface MutationRecord { readonly type: 'childList' | 'attributes'; readonly target: DomElement; readonly attributeName: string | null; readonly addedNodes: DomElement[]; readonly removedNodes: DomElement[] }
+class TreeObserver {
+  readonly watched = new Map<DomElement, MutationOptions>()
+  private records: MutationRecord[] = []
+  constructor(private readonly callback: (records: MutationRecord[], observer: TreeObserver) => void) {}
+  observe(target: DomElement, options: MutationOptions): void { this.watched.set(target, options); treeObservers.add(this); attributeObservers = countAttributeObservers() }
+  disconnect(): void { this.watched.clear(); this.records = []; treeObservers.delete(this); attributeObservers = countAttributeObservers() }
+  takeRecords(): MutationRecord[] { return this.records.splice(0) }
+  /** Keep a change for the callback, which hears of all of them at the end of the task. */
+  note(record: MutationRecord): void {
+    const wanted = [...this.watched].some(([target, options]) => (options.subtree === true ? target === document.body || target.contains(record.target) : target === record.target)
+      && (record.type === 'childList' ? options.childList === true : (options.attributes === true || options.attributeFilter !== undefined) && (options.attributeFilter?.includes(record.attributeName ?? '') ?? true)))
+    if (!wanted) return
+    if (this.records.length === 0) queueMicrotask(() => { const records = this.takeRecords(); if (records.length > 0) this.callback(records, this) })
+    this.records.push(record)
+  }
+}
+const treeObservers = new Set<TreeObserver>()
+let attributeObservers = 0
+const countAttributeObservers = (): number => [...treeObservers].filter(observer => [...observer.watched.values()].some(options => options.attributes === true || options.attributeFilter !== undefined)).length
+const NONE: DomElement[] = []
+function noteChild(target: DomElement, child: DomElement, added: boolean): void {
+  for (const observer of treeObservers) observer.note({ type: 'childList', target, attributeName: null, addedNodes: added ? [child] : NONE, removedNodes: added ? NONE : [child] })
+}
+function noteAttribute(target: DomElement, attributeName: string): void {
+  if (attributeObservers > 0) for (const observer of treeObservers) observer.note({ type: 'attributes', target, attributeName, addedNodes: NONE, removedNodes: NONE })
+}
+/**
+ * Tell mutation observers which attributes a render changed.
+ * @param element - the rendered element.
+ * @param before - its props in the render before.
+ * @param after - its props now.
+ */
+export function noteProps(element: DomElement, before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): void {
+  if (attributeObservers === 0 || before === after) return
+  for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (before[name] !== after[name] && name !== 'children' && typeof (after[name] ?? before[name]) !== 'function' && typeof (after[name] ?? before[name]) !== 'object') noteAttribute(element, name === 'className' ? 'class' : name)
+  }
+}
 
 function mediaList(query: string): object {
   const target = new DomTarget()
@@ -970,7 +1019,7 @@ const own: Record<string, unknown> = {
   getSelection: () => ({ isCollapsed: true, rangeCount: 0, anchorNode: null, focusNode: null, toString: () => '', removeAllRanges: () => {}, addRange: () => {}, getRangeAt: () => undefined }),
   getComputedStyle: (element: DomElement) => computedStyle(element),
   open: (url?: string | URL) => { if (url !== undefined && url !== '') window.openLink?.(String(url)); return null },
-  ResizeObserver: LayoutObserver, IntersectionObserver: VisibilityObserver, MutationObserver: NoMutationObserver, DOMRect: DomRect, DOMRectReadOnly: DomRect,
+  ResizeObserver: LayoutObserver, IntersectionObserver: VisibilityObserver, MutationObserver: TreeObserver, DOMRect: DomRect, DOMRectReadOnly: DomRect,
   Element: elementClass(), HTMLElement: HtmlElement, customElements, Node: Object.assign(elementClass() as object, { DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_CONTAINS: 8, ELEMENT_NODE: 1, TEXT_NODE: 3 }),
   HTMLInputElement: elementClass('input'), HTMLTextAreaElement: elementClass('textarea'), HTMLButtonElement: elementClass('button'), HTMLSelectElement: elementClass('select'),
   HTMLMetaElement: elementClass('meta'), HTMLImageElement: elementClass('img'), HTMLIFrameElement: elementClass('iframe'), HTMLFrameElement: elementClass('frame'), HTMLAnchorElement: elementClass('a'),
@@ -984,13 +1033,35 @@ Object.defineProperties(own, {
   visualViewport: { enumerable: true, get: () => undefined },
 })
 
+let quietAt = 0
+/** Work that can wait stays out of the way for this many milliseconds: a finger is down or something moves. */
+export function busyFor(ms: number): void { quietAt = Math.max(quietAt, performance.now() + ms) }
+
+const LONGEST_IDLE_WAIT_MS = 5000
+let idleIds = 0
+const idles = new Map<number, ReturnType<typeof setTimeout>>()
+own['requestIdleCallback'] = (run: (deadline: object) => void): number => {
+  const id = ++idleIds
+  const since = performance.now()
+  const wait = (): void => {
+    const left = quietAt - performance.now()
+    if (left > 0 && performance.now() - since < LONGEST_IDLE_WAIT_MS) { idles.set(id, setTimeout(wait, left + 16)); return }
+    idles.delete(id)
+    run({ didTimeout: false, timeRemaining: () => 8 })
+  }
+  // Two frames at the least, so that what asked is on screen first.
+  idles.set(id, setTimeout(wait, 34))
+  return id
+}
+own['cancelIdleCallback'] = (id: number): void => { clearTimeout(idles.get(id)); idles.delete(id) }
+
 /** The window: the document-side values above, falling through to the JavaScript globals. */
 export const window = new Proxy(own, {
   get: (values, name) => {
     if (name === 'window' || name === 'self' || name === 'globalThis' || name === 'top' || name === 'parent') return window
     if (name in values) return values[name as string]
     const value = (globalThis as Record<PropertyKey, unknown>)[name]
-    return typeof value === 'function' && /^(?:setTimeout|clearTimeout|setInterval|clearInterval|requestAnimationFrame|cancelAnimationFrame|queueMicrotask|fetch|requestIdleCallback|cancelIdleCallback)$/u.test(String(name)) ? value.bind(globalThis) : value
+    return typeof value === 'function' && /^(?:setTimeout|clearTimeout|setInterval|clearInterval|requestAnimationFrame|cancelAnimationFrame|queueMicrotask|fetch)$/u.test(String(name)) ? value.bind(globalThis) : value
   },
   has: (values, name) => name in values || name in globalThis,
   set: (values, name, value) => { values[name as string] = value; return true },

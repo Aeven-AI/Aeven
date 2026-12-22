@@ -4,16 +4,16 @@
  */
 
 import {
-  Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
+  Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
   createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
-import { Animated as NativeAnimated, Image, PixelRatio, Platform, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
-import Animated, { cubicBezier, steps } from 'react-native-reanimated'
+import { Animated as NativeAnimated, findNodeHandle, Image, Platform, processColor, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
 import { BlurTargetView, BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
-import { compute, easing, firstBaseline, inFlow, sameStyle, type Computed } from './computed'
-import { checkVisibility, dispatch, document, DomElement, DomEvent, trackMounted, window, type NativeHandle, shifted } from './document'
-import { maskView, moveView, type Mask } from '../../modules/motion'
+import { compute, depth, easing, firstBaseline, inFlow, sameStyle, transitionRows, type Computed } from './computed'
+import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
+import { BackdropView, canMove, maskView, moveView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -26,9 +26,11 @@ import { EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, relevantAttributes, StyleNode, t
 import { SVG_TAGS, SvgElement } from './svg'
 import { tags } from './tags'
 import { split } from './values'
+import { milliseconds, poseOf, withoutPose } from './motion'
 
 easing.cubic = cubicBezier
 easing.steps = count => steps(count)
+easing.points = points => linear(...points)
 
 type Props = Record<string, unknown> & { children?: ReactNode; ref?: Ref<unknown> }
 
@@ -177,9 +179,35 @@ function inlineOf(style: unknown, imperative: Record<string, string>): Record<st
 
 /** Children without the wrappers React allows around them. */
 function flatten(children: ReactNode, out: ReactNode[] = []): ReactNode[] {
-  if (Array.isArray(children)) { for (const child of children) flatten(child as ReactNode, out) } else if (isValidElement<{ children?: ReactNode }>(children) && children.type === Fragment) flatten(children.props.children, out)
+  if (Array.isArray(children)) { for (const child of children) flatten(child as ReactNode, out) } else if (isValidElement<{ children?: ReactNode }>(children) && (children.type === Fragment || children.type === TextFragment)) flatten(children.props.children, out)
   else if (children !== null && children !== undefined && typeof children !== 'boolean' && children !== '') out.push(children)
   return out
+}
+
+/**
+ * A fragment that holds text of its own. An element reads its children through it; where a component returned it, the
+ * text needs a native text view unless it already lies in one.
+ */
+export function TextFragment({ children }: { children?: ReactNode }): ReactNode {
+  const around = use(SurroundingsContext)
+  if (around === null || around.inText || around.element.node === undefined) return children
+  const style = compute(around.element.node)
+  const runs: ReactNode[][] = []
+  let open = false
+  for (const child of flatten(children)) {
+    const inline = isText(child) || childDisplay(around.element.node, child)?.inline === true
+    if (inline && open && !style.flex) runs.at(-1)?.push(child)
+    else runs.push([child])
+    open = inline
+  }
+  return runs.map((run, index) => !run.some(isText) ? <Fragment key={`run-${index}`}>{run}</Fragment> : run.every(isBlank) ? null
+    : <SurroundingsContext key={`run-${index}`} value={surroundings(around.element, true)}><Text style={style.text as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{keyed(run.map(child => typeof child === 'string' ? collapse(child, style.css) : child))}</Text></SurroundingsContext>)
+}
+
+/** The component for a JSX type: HTML tags are native elements, and a fragment with text in it brings that text along. */
+export function nativeType(type: unknown, children: unknown): unknown {
+  if (typeof type === 'string') return elementType(type)
+  return type === Fragment && (Array.isArray(children) ? children.some(child => typeof child === 'string' || typeof child === 'number') : typeof children === 'string' || typeof children === 'number') ? TextFragment : type
 }
 
 const isText = (child: ReactNode): boolean => typeof child === 'string' || typeof child === 'number'
@@ -227,27 +255,87 @@ function contentText(node: StyleNode, element: DomElement): string | undefined {
 
 function PseudoElement({ node, element, inText }: { node: StyleNode; element: DomElement; inText: boolean }): ReactNode {
   const style = compute(node)
+  const view = useRef<ComponentRef<typeof View>>(null)
+  const drives = useMotion(() => tagOf(view.current), style, true)
   const text = contentText(node, element)
   if (text === undefined || style.display === 'none') return null
   if (inText && style.box.position !== 'absolute' && text !== '') return <Text style={style.text as never}>{text}</Text>
   if (style.blur > 0 || style.mask !== undefined) return <SeenThrough element={element} style={style} />
   const Box = style.moving ? AnimatedView : View
-  return <Box style={style.box as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
+  return <Box ref={view} collapsable={!drives} style={(drives ? withoutPose(style, style.box) : style.box) as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
 }
 
 /** A pseudo-element that blurs what lies behind it, seen through its mask. */
 function SeenThrough({ element, style }: { element: DomElement; style: Computed }): ReactNode {
   const view = useRef<ComponentRef<typeof View>>(null)
-  useMask(() => (view.current as { readonly __nativeTag?: number } | null)?.__nativeTag, style.mask)
+  useMask(() => tagOf(view.current), style.mask)
   return <View ref={view} collapsable={false} style={still(style) as never} pointerEvents="none">{style.blur > 0 ? <Backdrop element={element} style={style} /> : null}</View>
 }
 
+const tagOf = (view: unknown): number | undefined => (view as { readonly __nativeTag?: number } | null)?.__nativeTag
+
+/**
+ * Let the native side set a box's transform, opacity and blur once its CSS animates one of them.
+ * @returns whether it does, so React Native must not.
+ */
+function useMotion(tag: () => number | undefined, style: Computed, able: boolean): boolean {
+  const on = useRef(false)
+  if (able && canMove && style.driven !== undefined) on.current = true
+  const pose = on.current ? poseOf(style) : undefined
+  const drives = on.current && pose !== undefined
+  const sent = useRef<{ readonly tag: number; readonly pose: string; readonly plays: string; readonly shown: boolean }>(undefined)
+  const last = useRef(style)
+  useLayoutEffect(() => {
+    const before = last.current
+    last.current = style
+    if (pose === undefined) return
+    const own = tag()
+    if (own === undefined) { sent.current = undefined; return }
+    const shown = style.display !== 'none'
+    const plays = shown ? style.driven?.key ?? '' : ''
+    const known = sent.current?.tag === own ? sent.current : undefined
+    if (known === undefined ? pose.key === REST_KEY && plays === '' : known.pose === pose.key && known.plays === plays) {
+      sent.current = { tag: own, pose: pose.key, plays, shown }
+      return
+    }
+    sent.current = { tag: own, pose: pose.key, plays, shown }
+    const from = poseOf(before)
+    // The motion may only now have come to a view React Native had placed: it starts from there.
+    const joins = known === undefined && before !== style && before.display !== 'none' && from !== undefined
+    if (joins) moveView(own, from)
+    const timings = [style.driven?.placing, style.driven?.fading, ...(style.driven?.plays ?? []).filter(play => play.count >= 0).map(play => play.timing)]
+    busyFor(QUIET_MS + Math.max(0, ...timings.map(timing => timing === undefined ? 0 : timing.ms + timing.delayMs)))
+    const { placing, fading, softening } = (known?.shown === true || joins) && shown ? style.driven ?? {} : {}
+    moveView(own, {
+      ...pose, ...placing === undefined ? {} : { placing }, ...fading === undefined ? {} : { fading }, ...softening === undefined ? {} : { softening },
+      ...plays === (known?.plays ?? '') ? {} : { replay: true, plays: plays === '' ? [] : style.driven?.plays ?? [] }, flat: style.box.boxShadow === undefined,
+    })
+  })
+  return drives
+}
+/** How long after a movement or a touch the next one is likely. */
+export const QUIET_MS = 250
+const REST_KEY = JSON.stringify({ place: { xPart: 0, x: 0, yPart: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0 }, opacity: 1, blur: 0 })
+
+/** Hold a changed value back for a time, as a transition of a property that has no values in between. */
+function useLagging<Value>(value: Value, lag: number): Value {
+  const shown = useRef(value)
+  const [, refresh] = useReducer((count: number) => count + 1, 0)
+  const late = lag > 0 && value !== shown.current
+  useLayoutEffect(() => {
+    if (!late) { shown.current = value; return }
+    const timer = setTimeout(() => { shown.current = value; refresh() }, lag)
+    return () => { clearTimeout(timer) }
+  }, [late, value, lag])
+  return late ? shown.current : value
+}
+
 /** Keep a view's `mask-image` on it. */
-function useMask(tagOf: () => number | undefined, mask: Mask | undefined): void {
+function useMask(tagFor: () => number | undefined, mask: Mask | undefined): void {
   const worn = useRef<Mask | undefined>(undefined)
   useLayoutEffect(() => {
     if (worn.current === mask) return
-    const tag = tagOf()
+    const tag = tagFor()
     if (tag === undefined) return
     worn.current = mask
     maskView(tag, mask ?? null)
@@ -477,35 +565,42 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const [latched] = useState(style.moving)
   const faded = useRef(false)
   const moving = latched && style.moving
-  const [start] = useState(style.driven)
+  const [sticks] = useState(style.sticky !== undefined)
+  const pinned = useSticky(element, sticks ? style.sticky : undefined)
   const mover = useRef<ComponentRef<typeof View>>(null)
-  const driven = start === undefined ? undefined : style.driven
-  const placed = useRef(start)
-  useLayoutEffect(() => {
-    if (driven === undefined || start === undefined) return
-    const before = placed.current
-    placed.current = driven
-    const first = before === start && (driven.blur ?? 0) > 0
-    if (!first && before !== undefined && before.x === driven.x && before.y === driven.y && before.opacity === driven.opacity && before.blur === driven.blur) return
-    element.shift = { x: driven.x - start.x, y: driven.y - start.y }
-    if (element.shift.x === 0 && element.shift.y === 0) shifted.delete(element)
-    else shifted.add(element)
-    const tag = ((mover.current ?? element.native) as { readonly __nativeTag?: number } | null)?.__nativeTag
-    if (tag !== undefined) moveView(tag, driven)
-  }, [driven, start, element])
-  useLayoutEffect(() => () => { shifted.delete(element) }, [element])
+  // A box in a line of text is part of that text's view.
+  const written = around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)
+  const own = (): number | undefined => tagOf(mover.current ?? element.native)
+  const drives = useMotion(own, style, !sticks && !written)
+  const [wrapped] = useState(drives)
+  const at = drives ? poseOf(style)?.place : undefined
+  useInsertionEffect(() => {
+    // Whoever measures a box in this commit's effects finds it where it is going to be.
+    if (at === undefined || (at.x === 0 && at.xPart === 0 && at.y === 0 && at.yPart === 0)) shifted.delete(element)
+    else shifted.set(element, at)
+  }, [at, element])
+  useInsertionEffect(() => () => { shifted.delete(element) }, [element])
   const mask = style.mask
-  useMask(() => ((mover.current ?? element.native) as { readonly __nativeTag?: number } | null)?.__nativeTag, mask)
+  useMask(own, mask)
   const [firm, setFirm] = useState(false)
   useLayoutEffect(() => { const next = style.yields && isFirm(element); if (next !== firm) setFirm(next) })
-  const plainBox = start !== undefined ? { ...still(style), transform: [{ translateX: start.x }, { translateY: start.y }], opacity: start.opacity } : moving ? style.box : still(style)
+  const colored = moving ? style.box : still(style)
+  const layer = useLagging(style.box.zIndex, style.lag)
+  const posed = drives ? withoutPose(style, colored) : colored
+  const plainBox = layer === style.box.zIndex ? posed : { ...posed, zIndex: layer }
   const line = around.element.baseline
-  const own = line === undefined || around.inText || !inFlow(style) || (style.css['align-self'] ?? 'auto') !== 'auto' ? plainBox : { ...plainBox, marginTop: line - firstBaseline(style, tag) + (typeof style.box.marginTop === 'number' ? style.box.marginTop : 0) }
+  const seated = line === undefined || around.inText || !inFlow(style) || (style.css['align-self'] ?? 'auto') !== 'auto' ? plainBox : { ...plainBox, marginTop: line - firstBaseline(style, tag) + (typeof style.box.marginTop === 'number' ? style.box.marginTop : 0) }
   element.baseline = style.flex && style.css['align-items'] === 'baseline' && !(style.css['flex-direction'] ?? 'row').startsWith('column')
     ? Math.max(...items.map(child => { const known = childDisplay(node, child); return known === undefined || !inFlow(known) ? firstBaseline({ ...style, box: {} }, 'span') : firstBaseline(known, tags.get((child as ReactElement).type as never) ?? 'span') }), 0)
     : undefined
-  const sized = firm ? { ...own, flexShrink: 0 } : own
+  // A box in a line of text stands on the baseline natively; CSS seats its own text there, or what `vertical-align` says.
+  const inLine = around.inText && !written && !drives && style.box.position !== 'absolute' && style.display !== 'none' && style.display !== 'contents'
+  const deep = inLine ? depth(style, tag, around.element.node === undefined ? style.fontSize : compute(around.element.node).fontSize, typeof style.box.height === 'number' ? style.box.height : undefined) : 0
+  const sunk = deep === 0 ? seated : { ...seated, transform: [{ translateY: deep }, ...(seated.transform as object[] | undefined) ?? []] }
+  const sized = firm ? { ...sunk, flexShrink: 0 } : sunk
   const box = held === undefined ? sized : { ...sized, height: held }
+  const rendered = useRef(props)
+  useLayoutEffect(() => { const before = rendered.current; rendered.current = props; noteProps(element, before, props) })
   const previousBox = useRef(style)
   useLayoutEffect(() => {
     const before = previousBox.current
@@ -513,21 +608,19 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     if (before === style) return
     const wants = typeof props['onTransitionEnd'] === 'function' || element.hasListener('transitionend')
     if (!wants) return
-    const after = motionEnd(style.box['transitionDuration'], style.box['transitionDelay'])
-    const names = (style.box['transitionProperty'] as string[] | undefined) ?? ['all']
-    const timer = setTimeout(() => { for (const name of new Set(names)) dispatch(element, new DomEvent('transitionend', { bubbles: true, propertyName: name.replaceAll(/[A-Z]/gu, letter => `-${letter.toLowerCase()}`) })) }, after)
+    const rows = transitionRows(style.css).filter(row => row.property === 'all' || before.css[row.property] !== style.css[row.property] || (before.css[row.property] === undefined && /^(?:background|border|margin|padding|inset|flex|font)/u.test(row.property)))
+    if (rows.length === 0) return
+    const after = Math.max(...rows.map(row => milliseconds(row.duration) + milliseconds(row.delay))) + MOUNTING_MS
+    const timer = setTimeout(() => { for (const row of rows) dispatch(element, new DomEvent('transitionend', { bubbles: true, propertyName: row.property })) }, after)
     return () => { clearTimeout(timer) }
   }, [style, element, props])
   const animation = style.css['animation'] ?? style.css['animation-name']
   useLayoutEffect(() => {
     if (animation === undefined || animation === 'none' || animation.includes('infinite')) return
-    const timer = setTimeout(() => { dispatch(element, new DomEvent('animationend', { bubbles: true, animationName: split(animation)[0] })) }, motionEnd(style.box['animationDuration'], style.box['animationDelay']))
+    const timer = setTimeout(() => { dispatch(element, new DomEvent('animationend', { bubbles: true, animationName: split(animation)[0] })) }, Math.max(motionEnd(style.box['animationDuration'], style.box['animationDelay']), ...(style.driven?.plays ?? []).map(({ timing, count }) => timing.delayMs + timing.ms * Math.max(count, 0) + MOUNTING_MS)))
     return () => { clearTimeout(timer) }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one end event per animation, whatever else restyles
   }, [animation, element])
-
-  const [sticks] = useState(style.sticky !== undefined)
-  const pinned = useSticky(element, sticks ? style.sticky : undefined)
 
   const attach = (native: unknown): void => { element.native = native as NativeHandle | null; if (native !== null) owners.set(native as object, element) }
   const onLayout = element.layoutListeners.size === 0 ? undefined : (event: LayoutChangeEvent) => {
@@ -545,7 +638,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const shared = {
     ref: attach,
     ...onLayout === undefined ? {} : { onLayout },
-    ...listens || start !== undefined || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
+    ...listens || drives || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
     ...clickable ? {
       accessible: true, accessibilityRole: (typeof props['role'] === 'string' ? ROLE_NAMES[props['role']] : undefined) ?? ROLES[tag] ?? 'button',
       accessibilityState: { disabled: props['disabled'] === true, ...typeof props['aria-expanded'] === 'boolean' ? { expanded: props['aria-expanded'] } : {}, ...typeof props['aria-checked'] === 'boolean' ? { checked: props['aria-checked'] } : {} },
@@ -557,7 +650,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   }
 
   if (tag === 'br') return around.inText ? '\n' : <Text style={style.text as never}>{'\n'}</Text>
-  if (tag === 'svg') return <SvgElement element={element} style={style} props={props} attach={attach} />
+  if (tag === 'svg') return <SvgElement element={element} style={style} props={props} attach={attach} box={plainBox} moving={moving} />
   if (tag === 'input') {
     const type = props['type']
     const control = { element, style, box, props, shared }
@@ -578,9 +671,13 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
 
   const before = node.pseudo('before')
   const after = node.pseudo('after')
+  // CSS blurs what a box itself has painted along with what lies behind it. A native blur sees only the latter and would
+  // cover the box's gradient, so the gradient goes over it.
+  const veil = before !== undefined && compute(before).blur > 0 ? style.box['experimental_backgroundImage'] : undefined
   const inner = (inText: boolean, content: ReactNode): ReactElement => (
     <SurroundingsContext value={surroundings(element, inText)}>
       {before === undefined ? null : <PseudoElement node={before} element={element} inText={inText} />}
+      {veil === undefined ? null : <View pointerEvents="none" style={[VEIL, { experimental_backgroundImage: veil }] as never} />}
       {content}
       {after === undefined ? null : <PseudoElement node={after} element={element} inText={inText} />}
       {element.portals === undefined ? null : <PortalContent element={element} />}
@@ -592,9 +689,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const texts = (value: ReactNode): ReactNode => typeof value === 'string' ? collapse(value, style.css) : Array.isArray(value) ? Children.map(value as ReactNode[], entry => typeof entry === 'string' ? collapse(entry, style.css) : entry) : value
 
   // Inside a line of text, inline content continues the line and anything else is an inline box.
-  if (around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)) {
-    const fade = latched ? fadeOf(style) : undefined
-    if (latched && (fade !== undefined || faded.current)) {
+  if (written) {
+    const fade = fadeOf(style)
+    if ((fade !== undefined || faded.current)) {
       faded.current = true
       return <FadingRun {...shared as object} fade={fade ?? NO_FADE} style={[style.text, inlinePaint(style)]}>{inner(true, texts(content))}</FadingRun>
     }
@@ -626,7 +723,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   } else if (textRun) {
     const Run = moving ? AnimatedText : Text
     const lines = style.lines === undefined ? {} : { numberOfLines: style.lines, ellipsizeMode: 'tail' as const }
-    const plain = !around.inText && style.blur === 0 && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
+    // A button centres its text in the height it is given; a text view of that height starts at its top.
+    const seated = tag === 'button' && (box.height !== undefined || box.minHeight !== undefined)
+    const plain = !seated && !around.inText && style.blur === 0 && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
     if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, box] as never}>{inner(true, texts(content))}</Run>
     body = <Text {...lines} selectable={style.selectable} style={style.text as never}>{inner(true, texts(content))}</Text>
   } else if (style.flex) {
@@ -642,7 +741,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const spanning = style.display === 'inline' && !around.inText && list.some(child => isBlock(childDisplay(node, child)))
   const arranged = spanning ? [box, { alignSelf: 'stretch' }] : inlineRun && !textRun && known.length > 1
     ? [box, { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: style.css['text-align'] === 'center' ? 'center' : 'flex-start' }]
-    : tag === 'button' && !style.flex && !textRun ? [box, { alignItems: 'center', justifyContent: 'center' }] : box
+    : tag === 'button' && !style.flex ? [box, textRun ? { justifyContent: 'center' } : { alignItems: 'center', justifyContent: 'center' }] : box
   const blurred = style.blur > 0 ? <Backdrop element={element} style={style} /> : null
 
   let view: ReactElement
@@ -655,7 +754,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const offset = (owner.scrollOffset ??= new NativeAnimated.Value(0)) as NativeAnimated.Value
     view = (
       <NativeAnimated.ScrollView
-        {...shared} style={behind ? BEHIND_FILL : latched || start !== undefined ? MOVED_FILL : outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
+        {...shared} style={behind ? BEHIND_FILL : latched || wrapped ? MOVED_FILL : outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
         showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
         onLayout={(event) => {
           onLayout?.(event)
@@ -671,12 +770,13 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
       >{blurred}{marker}{body}</NativeAnimated.ScrollView>
     )
     // Its own motion belongs to a box around it: the scroll view reports its offset through React Native's driver.
-    if (start !== undefined && !behind) view = <View ref={mover} collapsable={false} style={outer as never}>{view}</View>
+    if (wrapped && !behind) view = <View ref={mover} collapsable={false} style={outer as never}>{view}</View>
     else if (latched && !behind) view = <AnimatedView style={outer as never}>{view}</AnimatedView>
     if (behind) view = <ConversationTarget scroller={element} style={outer}>{view}</ConversationTarget>
   } else {
     const Box = sticks ? NativeAnimated.View : latched ? AnimatedView : View
-    view = <Box {...shared} style={(pinned === undefined ? arranged : [arranged, pinned]) as never}>{blurred}{marker}{body}</Box>
+    const drawn = veil === undefined ? arranged : [arranged, UNVEILED]
+    view = <Box {...shared} style={(pinned === undefined ? drawn : [drawn, pinned]) as never}>{blurred}{marker}{body}</Box>
   }
   if (style.fixed) return <Portal container={document.body} keepSurroundings>{view}</Portal>
   // `lift` names the ancestor whose children a box is ordered among: natively `z-index` only orders siblings.
@@ -699,16 +799,31 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   const conversation = useSyncExternalStore(subscribeConversation, readConversation)
   // An Android blur cannot draw a view it lies in: inside the app it blurs the conversation, and within that nothing.
   const target = container?.contains(element) === false ? behindPopups : conversation?.scroller.contains(element) === false ? conversation.view : undefined
-  if (android && target === undefined) return null
-  return (
-    // The library tints a blur by its intensity; CSS only blurs. A slight one with a small divisor
-    // keeps the radius, which Skia derives from the deviation CSS states.
-    <BlurView
-      intensity={android ? 1 : Math.min(100, style.blur * 4)} blurReductionFactor={1 / Math.max((style.blur * PixelRatio.get() - 0.5) / 0.57735, 0.1)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} pointerEvents="none"
-      {...android ? { blurTarget: target as RefObject<BlurTarget | null>, blurMethod: 'dimezisBlurViewSdk31Plus' as const } : {}}
-      style={[BLUR_FILL, { borderRadius: style.box.borderRadius ?? style.box.borderTopLeftRadius, overflow: 'hidden' }] as never}
-    >{style.box.backgroundColor === undefined ? null : <View style={[BLUR_FILL, { zIndex: 1, backgroundColor: style.box.backgroundColor }]} />}</BlurView>
+  const [tag, setTag] = useState<number | null>(null)
+  useLayoutEffect(() => { setTag(target === undefined ? null : findNodeHandle(target.current as never) ?? null) }, [target])
+  const radius = style.box.borderRadius ?? style.box.borderTopLeftRadius
+  const tint = style.box.backgroundColor === undefined ? null : <View style={[BLUR_FILL, { zIndex: 1, backgroundColor: style.box.backgroundColor, borderRadius: radius }] as never} />
+  if (BackdropView !== undefined) return tag === null ? null : (
+    <>
+      <BackdropView target={tag} sigma={style.blur} ground={processColor(groundOf(element)) as number} radius={typeof radius === 'number' ? radius : 0} style={BLUR_FILL} pointerEvents="none" />
+      {tint}
+    </>
   )
+  if (android) return null
+  return (
+    <BlurView intensity={Math.min(100, style.blur * 4)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} pointerEvents="none"
+      style={[BLUR_FILL, { borderRadius: radius, overflow: 'hidden' }] as never}
+    >{tint}</BlurView>
+  )
+}
+/** The colour a page shows behind an element where nothing else is drawn. */
+function groundOf(element: DomElement): string {
+  for (let node = element.parentElement; node !== null; node = node.parentElement) {
+    const color = node.node === undefined ? undefined : compute(node.node).box.backgroundColor
+    if (typeof color === 'string' && !/^(?:transparent|rgba?\([^)]*[,/]\s*0?\.\d+\)|rgba\([^)]*,\s*0\))$/u.test(color)) return color
+  }
+  const page = document.body.node === undefined ? undefined : compute(document.body.node).box.backgroundColor
+  return typeof page === 'string' ? page : '#000'
 }
 type BlurTarget = ComponentRef<typeof View>
 /** The conversation's scroller, over which the app's own bars, menus and sidebars lie. */
@@ -734,6 +849,10 @@ function ConversationTarget({ scroller, style, children }: { scroller: DomElemen
 let container: DomElement | undefined
 export function setContainer(element: DomElement): void { container = element }
 
+/** A movement starts with the frame after the one that mounts its first values. */
+const MOUNTING_MS = 34
+const UNVEILED = { experimental_backgroundImage: undefined }
+const VEIL = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } as const
 const NO_FADE = { duration: 0, delay: 0 }
 // Under the content: natively a positioned view otherwise covers the ones in the flow.
 const BEHIND_FILL = { flex: 1 } as const

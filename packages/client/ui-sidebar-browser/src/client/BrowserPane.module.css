@@ -373,7 +373,14 @@
    AppFrame.module.css), so the row ends 5px further in than that inset, half the avatar's extra 10px, and the
    30px menu control stands centred under the avatar. */
 @media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  /* The tab bar starts at the page inset here, and its glyphs with it; the back glyph stands 6px inside its control. */
   .row {
     padding-right: calc(var(--dsw-aeven-page-inset) + 5px);
+    padding-left: calc(var(--dsw-aeven-page-inset) - 6px);
+  }
+
+  /* The corner's toggle and avatar are 40px wide and 8px apart; capture and menu stand under their centres. */
+  .control[data-control="capture"] {
+    margin-right: 10px;
   }
 }

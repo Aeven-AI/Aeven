@@ -5,8 +5,8 @@ import { AccessibilityInfo, AppState, Dimensions, useColorScheme, View, type Ges
 import { BlurTargetView } from 'expo-blur'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { compute } from './computed'
-import { dispatch, document, DomEvent, window, type DomElement } from './document'
-import { behindPopups, BodyPortals, mark, owners, restyleInside, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
+import { busyFor, dispatch, document, DomEvent, window, type DomElement } from './document'
+import { behindPopups, BodyPortals, mark, owners, QUIET_MS, restyleInside, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
 import { getEnv, updateEnv } from './env'
 import { mounted } from './react-dom'
 import { ACTIVE, type StyleNode } from './sheet'
@@ -41,6 +41,7 @@ function useTouches(): object {
     onTouchStart: (event: GestureResponderEvent) => {
       const element = ownerOf(event.target)
       const at = fields(event)
+      busyFor(QUIET_MS)
       drop()
       const { pageX: x, pageY: y } = event.nativeEvent
       press.current = { element, x, y, moved: false, held: setTimeout(() => {
@@ -57,6 +58,7 @@ function useTouches(): object {
     onTouchMove: (event: GestureResponderEvent) => {
       const current = press.current
       if (current === undefined) return
+      busyFor(QUIET_MS)
       const { pageX, pageY } = event.nativeEvent
       if (Math.hypot(pageX - current.x, pageY - current.y) > SLOP && !current.moved) { current.moved = true; clearTimeout(current.shown); release() }
       dispatch(current.element, new DomEvent('pointermove', fields(event)))

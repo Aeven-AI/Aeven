@@ -17,12 +17,12 @@
 }
 
 /* The sidebar's toggle rides the open panel's edge above the panel. Its bar cannot rise to carry it natively, where
-   `z-index` orders siblings only, so it is drawn among the frame's layers, at its seat in the bar. It stays above the
-   account avatar (52), where it lands, and under an open right sidebar (50). */
+   `z-index` orders siblings only, so it is drawn among the frame's layers, at its seat in the bar. While the
+   left sidebar is out, its way back included, it lies above the account avatar (52), where it lands; otherwise it stays
+   under the right sidebar (49), whose own closing uncovers it. */
 @media screen and (max-width: 1024px) {
   .header .navFold {
     lift: frame;
-    motion: compositor;
     position: absolute;
     top: 0;
     left: var(--dsw-aeven-page-inset);
@@ -30,12 +30,13 @@
     margin: 0;
     z-index: 30;
     transform: translateX(0px);
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      z-index 0s linear var(--dsw-aeven-sidebar-transition-duration);
   }
-  .header[data-sidebar-open] .navFold {
-    transform: translateX(var(--dsw-aeven-sidebar-width));
-  }
-  :global([data-rightbar-collapsed]) .header .navFold,
   .header[data-sidebar-open] .navFold {
     z-index: 53;
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
   }
 }

@@ -1,6 +1,7 @@
 /** Turns a style node's matched CSS declarations into React Native styles, resolved against the web's own tokens. */
 
-import { canMove, type Mask, type Move } from '../../modules/motion'
+import { canMove, type Frame, type Mask, type Play, type Timing } from '../../modules/motion'
+import { curveOf, milliseconds, placeOf as placeAt, type Driven } from './motion'
 import { Platform, type TextStyle, type ViewStyle } from 'react-native'
 import { getEnv, styleVersion } from './env'
 import { borrows, findKeyframes, type CompiledSheet, type Declaration, type Matched, type StyleNode } from './sheet'
@@ -34,11 +35,15 @@ export interface Computed {
   readonly mask: Mask | undefined
   readonly columns: string | undefined
   readonly moving: boolean
-  /** Place, opacity and blur the native side animates, absent from `box`. */
+  /** How the native side moves, fades and blurs the box; undefined when nothing of it does. */
   readonly driven: Driven | undefined
+  /** Milliseconds a changed `z-index` waits before it counts. */
+  readonly lag: number
   /** A row item that may shrink natively past the width CSS keeps for its content. */
   readonly yields: boolean
   readonly selectable: boolean
+  /** Whether the width comes from the content, so a flexible child has no room to take but its own content's. */
+  readonly fits: boolean
   /** Whether the height is known without the content, so a child's percentage height has a reference. */
   readonly definite: boolean
   /** A block whose top margin merges with the margin above it, so it must know its previous sibling. */
@@ -224,38 +229,37 @@ function expand(out: Longhands, property: string, value: string): void {
   }
 }
 
-const cssEasing: Readonly<Record<string, string>> = {
-  ease: 'cubic-bezier(0.25,0.1,0.25,1)', 'ease-in': 'cubic-bezier(0.42,0,1,1)', 'ease-out': 'cubic-bezier(0,0,0.58,1)', 'ease-in-out': 'cubic-bezier(0.42,0,0.58,1)',
-}
-
 /** CSS timing functions in the form Reanimated takes; bound by `motion.ts` so this module stays free of native imports. */
-export const easing: { cubic?: (x1: number, y1: number, x2: number, y2: number) => unknown; steps?: (count: number) => unknown } = {}
+export const easing: { cubic?: (x1: number, y1: number, x2: number, y2: number) => unknown; steps?: (count: number) => unknown; points?: (points: readonly number[]) => unknown } = {}
 
 function timing(value: string): unknown {
-  const text = cssEasing[value] ?? value
-  const curve = /^cubic-bezier\(([^)]+)\)$/u.exec(text)
-  if (curve !== null) {
-    const [a = 0, b = 0, c = 1, d = 1] = (curve[1] ?? '').split(',').map(Number)
-    return easing.cubic?.(a, b, c, d) ?? 'ease'
-  }
-  const steps = /^steps\((\d+)/u.exec(text)
-  if (steps !== null) return easing.steps?.(Number(steps[1])) ?? 'linear'
+  const curve = curveOf(value)
+  const { bezier, points, steps } = curve ?? {}
+  if (bezier !== undefined) return easing.cubic?.(bezier[0] ?? 0, bezier[1] ?? 0, bezier[2] ?? 1, bezier[3] ?? 1) ?? 'ease'
+  if (points !== undefined) return easing.points?.(points) ?? 'ease'
+  if (steps !== undefined) return easing.steps?.(steps) ?? 'linear'
   return 'linear'
 }
 
+/** What Reanimated transitions; transform, opacity and blur belong to the motion module. */
 const TRANSITIONABLE: Readonly<Record<string, readonly string[]>> = {
-  background: ['backgroundColor'], 'background-color': ['backgroundColor'], color: ['color'], opacity: ['opacity'], transform: ['transform'],
-  translate: ['transform'], rotate: ['transform'], scale: ['transform'], width: ['width'], height: ['height'], 'max-height': ['maxHeight'], 'max-width': ['maxWidth'],
+  background: ['backgroundColor'], 'background-color': ['backgroundColor'], color: ['color'],
+  width: ['width'], height: ['height'], 'max-height': ['maxHeight'], 'max-width': ['maxWidth'],
   'min-width': ['minWidth'], left: ['left'], right: ['right'], top: ['top'], bottom: ['bottom'], 'border-color': ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor'],
   'border-radius': ['borderTopLeftRadius', 'borderTopRightRadius', 'borderBottomLeftRadius', 'borderBottomRightRadius'], 'box-shadow': ['boxShadow'],
   padding: ['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft'], 'padding-left': ['paddingLeft'], 'padding-right': ['paddingRight'], 'padding-top': ['paddingTop'],
   'padding-bottom': ['paddingBottom'], margin: ['marginTop', 'marginRight', 'marginBottom', 'marginLeft'], 'margin-left': ['marginLeft'], 'margin-right': ['marginRight'],
   'margin-top': ['marginTop'], 'margin-bottom': ['marginBottom'], gap: ['rowGap', 'columnGap'], 'flex-basis': ['flexBasis'],
-  all: ['opacity', 'transform', 'backgroundColor', 'width', 'height'],
+  all: ['backgroundColor', 'width', 'height'],
 }
 
 interface TransitionRow { readonly property: string; readonly duration: string; readonly delay: string; readonly curve: string }
-function transitionRows(css: Longhands): readonly TransitionRow[] {
+/**
+ * The transitions a style states.
+ * @param css - its longhands.
+ * @returns one row per transitioned property.
+ */
+export function transitionRows(css: Longhands): readonly TransitionRow[] {
   return css['transition'] !== undefined && css['transition'] !== 'none' && css['transition'] !== 'inherit'
     ? split(css['transition'], ',').map((row) => {
       const [property = 'all', ...rest] = split(row)
@@ -270,31 +274,26 @@ function transitionRows(css: Longhands): readonly TransitionRow[] {
     }))
 }
 
-/** What the compositor moves by itself (`motion: compositor`): the values an element comes to rest at, and how it gets there. */
-export interface Driven extends Move { readonly x: number; readonly y: number; readonly opacity: number }
-
-/** Take place, opacity and blur out of a box whose native view is moved outside of React and layout. */
-function drive(css: Longhands, box: Style): Driven {
+/** The transitions of transform, opacity and blur, with the animations of the first two. */
+function drive(css: Longhands, plays: readonly Play[]): Driven | undefined {
   const rows = transitionRows(css)
-  const ms = (text: string): number => Number.parseFloat(text) * (text.endsWith('ms') ? 1 : 1000)
-  const timed = (property: string): { ms: number; delay: number; curve: readonly number[] | undefined } => {
-    const row = rows.find(entry => entry.property === property)
-    const curve = row === undefined ? null : /^cubic-bezier\(([^)]+)\)$/u.exec(cssEasing[row.curve] ?? row.curve)
-    return { ms: row === undefined ? 0 : ms(row.duration), delay: row === undefined ? 0 : ms(row.delay), curve: curve?.[1]?.split(',').map(Number) }
+  const timed = (...properties: string[]): Timing | undefined => {
+    const row = rows.findLast(entry => entry.property === 'all' || properties.includes(entry.property))
+    if (row === undefined || (milliseconds(row.duration) === 0 && milliseconds(row.delay) === 0)) return undefined
+    const curve = curveOf(row.curve)
+    return { ms: milliseconds(row.duration), delayMs: milliseconds(row.delay), ...curve === undefined ? {} : { curve } }
   }
-  const place = timed('transform')
-  const fade = timed('opacity')
-  const soften = timed('filter')
-  const steps = (box['transform'] ?? []) as Record<string, unknown>[]
-  const offset = (name: string): number => { const value = steps.find(step => name in step)?.[name]; return typeof value === 'number' ? value : 0 }
-  const blur = /blur\(([^)]*)\)/u.exec(css['filter'] ?? '')
-  const driven: Driven = {
-    x: offset('translateX'), y: offset('translateY'), placeMs: place.ms, placeDelayMs: place.delay, ...place.curve === undefined ? {} : { placeCurve: place.curve },
-    opacity: typeof box['opacity'] === 'number' ? box['opacity'] : 1, opacityMs: fade.ms, opacityDelayMs: fade.delay, ...fade.curve === undefined ? {} : { opacityCurve: fade.curve },
-    ...blur === null ? {} : { blur: Number.parseFloat(blur[1] ?? '0') || 0, blurMs: soften.ms, ...soften.curve === undefined ? {} : { blurCurve: soften.curve } },
+  const placing = timed('transform', 'translate', 'scale', 'rotate')
+  const faded = timed('opacity')
+  // `visibility` holds its old value until its transition ends when it hides, and changes at once when it shows.
+  const hiding = css['visibility'] === 'hidden' ? timed('visibility') : undefined
+  const fading = faded ?? (hiding === undefined ? undefined : { ms: 0, delayMs: hiding.ms + hiding.delayMs })
+  const softening = timed('filter')
+  if (placing === undefined && fading === undefined && softening === undefined && plays.length === 0) return undefined
+  return {
+    ...placing === undefined ? {} : { placing }, ...fading === undefined ? {} : { fading }, ...softening === undefined ? {} : { softening },
+    ...plays.length === 0 ? {} : { plays }, key: plays.length === 0 ? '' : JSON.stringify(plays),
   }
-  for (const name of ['transform', 'opacity', 'filter', 'transitionProperty', 'transitionDuration', 'transitionDelay', 'transitionTimingFunction']) delete box[name]
-  return driven
 }
 
 function transitions(css: Longhands, box: Style): boolean {
@@ -316,7 +315,7 @@ function transitions(css: Longhands, box: Style): boolean {
   return true
 }
 
-function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined, vars: Record<string, string>, context: { em: number }, color: string): boolean {
+function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined, vars: Record<string, string>, context: { em: number }, color: string, plays: Play[]): boolean {
   const frames: unknown[] = []
   const parts: Record<'duration' | 'delay' | 'iteration' | 'direction' | 'fill' | 'curve', unknown[]> = { duration: [], delay: [], iteration: [], direction: [], fill: [], curve: [] }
   const text = css['animation'] ?? css['animation-name']
@@ -339,7 +338,14 @@ function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined
     }
     const found = name === undefined ? undefined : findKeyframes(scope, name)
     if (found === undefined) continue
+    iteration = css['animation-iteration-count'] === undefined ? iteration : css['animation-iteration-count'] === 'infinite' ? 'infinite' : Number(css['animation-iteration-count'])
+    direction = css['animation-direction'] ?? direction
+    fill = css['animation-fill-mode'] ?? fill
+    curve = css['animation-timing-function'] ?? curve
+    const duration = css['animation-duration'] ?? times[0] ?? '0s'
+    const delay = css['animation-delay'] ?? times[1] ?? '0s'
     const native: Record<string, Style> = {}
+    const moved: Frame[] = []
     for (const [key, declarations] of Object.entries(found.frames)) {
       const longhands: Longhands = {}
       for (const [property, value] of declarations) {
@@ -347,9 +353,31 @@ function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined
         if (resolved !== undefined) expand(longhands, property, plainColors(resolved))
       }
       const style: Style = {}
+      if (canMove) {
+        const { opacity } = longhands
+        const names = TRANSFORMS.filter(property => longhands[property] !== undefined)
+        // What the frame leaves out of `translate`, `scale`, `rotate` and `transform` stays as the box states it.
+        const place = names.length === 0 ? undefined : placeAt(transforms({ ...Object.fromEntries(TRANSFORMS.map(property => [property, css[property]])), ...Object.fromEntries(names.map(property => [property, longhands[property]])) } as Longhands, context))
+        const ink = opacity === undefined ? undefined : length(opacity, context)
+        if (place !== undefined || ink !== undefined) for (const at of key.split(',').map(frameAt)) moved.push({ at, ...place === undefined ? {} : { place }, ...ink === undefined ? {} : { opacity: ink.pct !== 0 ? ink.pct / 100 : ink.px } })
+        for (const property of [...TRANSFORMS, 'opacity']) delete longhands[property]
+      }
       paint(longhands, style, context, color)
       size(longhands, style, context)
       native[key] = style
+    }
+    if (moved.length > 0) {
+      const rest = { place: placeAt((box.transform ?? []) as Record<string, unknown>[]), opacity: typeof box.opacity === 'number' ? box.opacity : 1 }
+      for (const property of ['place', 'opacity'] as const) {
+        if (rest[property] === undefined || !moved.some(frame => frame[property] !== undefined)) continue
+        for (const at of [0, 1]) if (!moved.some(frame => frame.at === at && frame[property] !== undefined)) moved.push({ at, [property]: rest[property] })
+      }
+      const shape = curveOf(curve)
+      plays.push({
+        frames: moved.sort((a, b) => a.at - b.at), timing: { ms: milliseconds(duration), delayMs: milliseconds(delay), ...shape === undefined ? {} : { curve: shape } },
+        count: iteration === 'infinite' ? -1 : iteration, alternate: direction.startsWith('alternate'), reverse: direction.endsWith('reverse'),
+        before: fill === 'backwards' || fill === 'both', after: fill === 'forwards' || fill === 'both',
+      })
     }
     // Properties drawn by other means, such as a mask's place, leave nothing to animate here.
     if (Object.values(native).every(style => Object.keys(style).length === 0)) continue
@@ -360,8 +388,8 @@ function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined
     if (start === undefined) native['from'] = rest(end)
     if (end === undefined) native['to'] = rest(start)
     frames.push(native)
-    parts.duration.push(css['animation-duration'] ?? times[0] ?? '0s')
-    parts.delay.push(css['animation-delay'] ?? times[1] ?? '0s')
+    parts.duration.push(duration)
+    parts.delay.push(delay)
     parts.iteration.push(iteration)
     parts.direction.push(direction)
     parts.fill.push(fill)
@@ -374,6 +402,9 @@ function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined
   })
   return true
 }
+
+const TRANSFORMS = ['translate', 'rotate', 'scale', 'transform'] as const
+const frameAt = (key: string): number => { const name = key.trim(); return name === 'from' ? 0 : name === 'to' ? 1 : Number.parseFloat(name) / 100 }
 
 /** `mask-image` with one linear gradient, and the endless movement of its `mask-position`. */
 function maskOf(css: Longhands, scope: CompiledSheet | undefined, vars: Record<string, string>, context: { em: number }): Mask | undefined {
@@ -393,8 +424,8 @@ function maskOf(css: Longhands, scope: CompiledSheet | undefined, vars: Record<s
     .filter(frame => frame.value !== undefined && frame.at > 0).sort((a, b) => a.at - b.at)[0]
   const time = words.find(word => /^[\d.]+m?s$/u.test(word))
   if (moved === undefined || time === undefined) return still
-  const curve = /^cubic-bezier\(([^)]+)\)$/u.exec(words.map(word => cssEasing[word] ?? word).find(word => word.startsWith('cubic-bezier')) ?? '')
-  return { ...still, to: placeOf(substitute(moved.value ?? '0%', vars)), sweepMs: Number.parseFloat(time) * (time.endsWith('ms') ? 1 : 1000), until: moved.at, ...curve === null ? {} : { curve: (curve[1] ?? '').split(',').map(Number) } }
+  const curve = curveOf(words.find(word => /^(?:ease|cubic-bezier|steps|linear)/u.test(word)) ?? 'ease')
+  return { ...still, to: placeOf(substitute(moved.value ?? '0%', vars)), sweepMs: milliseconds(time), until: moved.at, ...curve === undefined ? {} : { curve } }
 }
 
 function restValue(property: string, box: Style, other: Style | undefined): unknown {
@@ -566,6 +597,25 @@ export function firstBaseline(style: Computed, tag: string): number {
   return above + (text.lineHeight ?? style.fontSize * 1.252) / 2 + style.fontSize * 0.34
 }
 
+/**
+ * How far a box in a line of text reaches below the line's baseline. Native text stands such a box on the baseline.
+ * @param style - the box.
+ * @param tag - its element.
+ * @param size - the font size around it.
+ * @param height - its height, when stated.
+ * @returns the distance in points.
+ */
+export function depth(style: Computed, tag: string, size: number, height: number | undefined): number {
+  const { box, text } = style
+  const px = (value: unknown): number => typeof value === 'number' ? value : 0
+  const place = style.css['vertical-align'] ?? 'baseline'
+  if (place === 'middle' && height !== undefined) return height / 2 - size * 0.26
+  const raised = length(place, { em: style.fontSize })
+  const own = tag === 'svg' || tag === 'img' || (height !== undefined && box.paddingTop === undefined) ? 0
+    : (text.lineHeight ?? style.fontSize * 1.252) / 2 - style.fontSize * 0.34 + px(box.paddingBottom) + px(box.borderBottomWidth)
+  return own + px(box.marginBottom) - (raised === undefined ? 0 : raised.px + raised.pct / 100 * (text.lineHeight ?? style.fontSize * 1.252))
+}
+
 /** The platform's own fixed-width face, which `ui-monospace` and `monospace` name. */
 const MONOSPACE = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 
@@ -602,7 +652,7 @@ function legacy(style: Computed): number {
   let id = legacies.get(style)
   if (id !== undefined) return id
   const { css } = style
-  let key = `${idOf(style.vars)}|${style.fontSize}|${style.display}|${style.definite}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}`
+  let key = `${idOf(style.vars)}|${style.fontSize}|${style.display}|${style.definite}|${style.fits}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}`
   for (const name of INHERITED) key += `|${css[name]}`
   id = legacyIds.get(key)
   if (id === undefined) legacyIds.set(key, id = legacyIds.size + 1)
@@ -639,6 +689,20 @@ export function compute(node: StyleNode): Computed {
   return style
 }
 
+const knownVars = new Map<string, Record<string, string>>()
+/**
+ * One object per distinct set of custom properties. An element that states its variables again with the values they
+ * had passes on what it passed on before, so nothing inside it computes or draws anew.
+ */
+function sameVars(outer: object, vars: Record<string, string>): Record<string, string> {
+  const key = `${idOf(outer)}|${JSON.stringify(vars)}`
+  const known = knownVars.get(key)
+  if (known !== undefined) return known
+  if (knownVars.size > 2000) knownVars.clear()
+  knownVars.set(key, vars)
+  return vars
+}
+
 function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed | undefined, outer: Computed | undefined, version: number): Computed {
   const normal: { d: readonly Declaration[]; important: boolean }[] = matched.map(rule => ({ d: rule.declarations, important: false }))
   const passes = [...normal, ...matched.filter(rule => rule.declarations.some(entry => entry[2] === 1)).map(rule => ({ d: rule.declarations, important: true }))]
@@ -652,6 +716,7 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
   if (node.inline !== undefined) for (const [property, value] of Object.entries(node.inline)) if (property.startsWith('--')) define(property, value)
   // A variable stated in terms of others takes its value here, where it is declared, not where it is read.
   if (own) for (const name of Object.keys(vars)) { const value = substitute(vars[name] as string, vars); if (value === undefined) delete vars[name]; else vars[name] = value }
+  if (own) vars = sameVars(parent?.vars ?? EMPTY_VARS, vars)
 
   const css: Longhands = {}
   for (const name of INHERITED) if (parent?.css[name] !== undefined) css[name] = parent.css[name]
@@ -742,7 +807,9 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
       const basis = css['flex-basis']
       if (basis !== undefined && basis !== 'auto' && basis !== 'content') {
         const value = length(basis, context)
-        if (value !== undefined) box.flexBasis = value.pct === 0 && value.px === 0 ? '0%' : native(value)
+        // In a row as wide as its content, CSS counts a flexible item at its content's width; Yoga would count nothing.
+        // The same holds in a column whose height its content makes.
+        if (value !== undefined && (value.pct + value.px !== 0 ? !(column && value.pct !== 0 && !outer.definite) : column ? outer.definite : !outer.fits)) box.flexBasis = value.pct === 0 && value.px === 0 ? '0%' : native(value)
       }
       // CSS keeps a flex item at its content's size unless it states a minimum or clips; Yoga has no such floor.
       const free: boolean = css[column ? 'min-height' : 'min-width'] !== undefined || (column ? clipY : clipX) !== 'visible'
@@ -778,6 +845,15 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
   // A percentage of a height that depends on its content is `auto`.
   if (!outOfFlow && outer !== undefined && !outer.definite) for (const name of ['height', 'minHeight', 'maxHeight'] as const) if (typeof box[name] === 'string') delete box[name]
 
+  const autoWidth = /^(?:auto|fit-content|max-content|min-content)$/u.test(css['width'] ?? 'auto')
+  const beside = outer !== undefined && outer.flex && outer.display !== 'grid' && outer.display !== 'inline-grid'
+  const fits = autoWidth && ((css['width'] ?? 'auto') !== 'auto' ? true
+    : outOfFlow ? !((css['left'] ?? 'auto') !== 'auto' && (css['right'] ?? 'auto') !== 'auto')
+      : outer === undefined ? false
+        : beside && outer.css['flex-direction']?.startsWith('column') !== true ? (Number(css['flex-grow'] ?? 0) === 0 && !/^-?[\d.]/u.test(css['flex-basis'] ?? 'auto')) || outer.fits
+          : beside && !/^(?:stretch|normal)$/u.test(css['align-self'] === undefined || css['align-self'] === 'auto' ? outer.css['align-items'] ?? 'stretch' : css['align-self']) ? true
+            : inline || node.tag === 'button' ? true : outer.fits)
+
   const clampLines = Number(css['-webkit-line-clamp'] ?? css['line-clamp'])
   const single = css['white-space'] === 'nowrap'
   const lines = clampLines > 0 ? clampLines : single ? 1 : undefined
@@ -786,9 +862,11 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
   if (pointer === 'none') box.pointerEvents = parent?.css['pointer-events'] === 'none' ? 'auto' : 'box-none'
 
   const scope = [...matched].reverse().find(rule => rule.declarations.some(([property]) => property === 'animation' || property === 'animation-name'))?.scope
-  const animated = animations(css, box, scope, vars, context, color)
-  const driven = canMove && css['motion'] === 'compositor' ? drive(css, box) : undefined
-  const moved = driven === undefined && transitions(css, box)
+  const plays: Play[] = []
+  const animated = animations(css, box, scope, vars, context, color, plays)
+  const driven = canMove ? drive(css, plays) : undefined
+  const moved = transitions(css, box)
+  const layer = transitionRows(css).find(row => row.property === 'z-index')
   const blur = /blur\(([^)]*(?:\([^)]*\))?[^)]*)\)/u.exec(css['backdrop-filter'] ?? '')
   return {
     version, vars, css, fontSize, display, flex, inline, fixed: position === 'fixed', box, text, lines,
@@ -796,19 +874,24 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
     blur: blur === null ? 0 : length(blur[1] ?? '0', context)?.px ?? 0,
     mask: maskOf(css, scope, vars, context),
     columns: columnsText === undefined || columnsText === 'none' ? undefined : columnsText,
-    moving: animated || moved, driven,
+    moving: animated || moved, driven, lag: layer === undefined ? 0 : milliseconds(layer.duration) + milliseconds(layer.delay),
     yields, selectable: css['user-select'] === 'text' || css['user-select'] === 'all',
     sticky: position !== 'sticky' ? undefined : { top: length(css['top'] ?? 'auto', context)?.px, bottom: length(css['bottom'] ?? 'auto', context)?.px },
-    definite, collapses, margin: outer?.flex === true || outOfFlow ? undefined : length(css['margin-top'] ?? '0', context)?.px,
+    fits, definite, collapses, margin: outer?.flex === true || outOfFlow ? undefined : length(css['margin-top'] ?? '0', context)?.px,
   }
 }
 
 /** Whether two styles draw the same, custom properties aside. */
 export function sameStyle(a: Computed, b: Computed): boolean {
   if (a === b) return true
-  for (const name of Object.keys(a) as (keyof Computed)[]) if (name !== 'version' && name !== 'vars' && !equal(a[name], b[name])) return false
-  return true
+  let known = compared.get(a)
+  if (known === undefined) compared.set(a, known = new WeakMap())
+  let same = known.get(b)
+  if (same === undefined) known.set(b, same = (Object.keys(a) as (keyof Computed)[]).every(name => name === 'version' || name === 'vars' || equal(a[name], b[name])))
+  return same
 }
+/** Many elements share a style and go from one to the same other. */
+const compared = new WeakMap<Computed, WeakMap<Computed, boolean>>()
 function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false

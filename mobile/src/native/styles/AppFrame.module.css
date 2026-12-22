@@ -3,8 +3,16 @@
 @media screen and (max-width: 1024px) and (content-blur: gpu) {
   .frame .centerCol,
   .frame .cornerDock {
-    motion: compositor;
     filter: blur(0px);
+    transition: filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  /* The corner stays under the sidebar until that has gone. */
+  .frame .cornerDock {
+    transition:
+      filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      z-index 0s linear var(--dsw-aeven-sidebar-transition-duration);
+  }
+  .frame:not([data-sidebar-collapsed]) .cornerDock {
     transition: filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
   }
   .frame:not([data-sidebar-collapsed]) .centerCol,

@@ -11,6 +11,7 @@
  * @module @aeven/client-ui-settings-general/sheetMotion
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { applyCurve, CLOSE_RESPONSE, OPEN_RESPONSE, SETTLE_RESPONSE, springCurve } from './sheetSpring.ts'
 
 /** The viewports on which the panel is a sheet; the same width the stylesheet regrids at. */
 const SHEET_MEDIA = '(max-width: 768px)'
@@ -27,65 +28,8 @@ const VELOCITY_WINDOW_MS = 100
 /** A finger resting this long, in milliseconds, before it lifts releases the sheet at rest. */
 const STALE_MS = 60
 
-/** Spring response, in seconds, of the sheet rising. */
-const OPEN_RESPONSE = 0.46
-
-/** Spring response, in seconds, of the sheet leaving. */
-const CLOSE_RESPONSE = 0.38
-
-/** Spring response, in seconds, of the sheet springing back after a drag. */
-const SETTLE_RESPONSE = 0.4
-
 /** Reach, in pixels, of the rubber band a drag back up past rest stretches. */
 const RUBBER_BAND = 64
-
-/** Points sampled along a spring for its `linear()` easing. */
-const EASING_POINTS = 48
-
-/** Distance from rest, in pixels, at which a spring counts as settled. */
-const REST_PIXELS = 0.5
-
-/** Longest spring, in seconds. */
-const MAX_SPRING_SECONDS = 1
-
-/** A timing for one animation: its duration in milliseconds and a CSS easing. */
-interface Curve {
-  readonly duration: number
-  readonly easing: string
-}
-
-/**
- * Sample a critically damped spring as a CSS `linear()` easing.
- * @param distance - pixels the spring travels, which decide when it counts as settled.
- * @param velocity - starting speed toward the target, in pixels per millisecond; negative moves away first.
- * @param response - the spring's response in seconds: the period it would oscillate at undamped.
- * @returns the spring's duration and easing.
- */
-function springCurve(distance: number, velocity: number, response: number): Curve {
-  const span = Math.max(distance, 1)
-  const omega = (2 * Math.PI) / response
-  // Progress runs from 0 to 1; its starting speed is the finger's speed over the distance, in progress per second.
-  const speed = (velocity * 1000) / span
-  const offset = (t: number): number => (-1 + (speed - omega) * t) * Math.exp(-omega * t)
-  let seconds = 1 / 60
-  while (seconds < MAX_SPRING_SECONDS && Math.abs(offset(seconds)) * span > REST_PIXELS) seconds += 1 / 240
-  const points: string[] = []
-  for (let index = 0; index <= EASING_POINTS; index += 1) {
-    const progress = index === EASING_POINTS ? 1 : 1 + offset((seconds * index) / EASING_POINTS)
-    points.push(String(Math.round(progress * 10_000) / 10_000))
-  }
-  return { duration: Math.round(seconds * 1000), easing: `linear(${points.join(', ')})` }
-}
-
-/**
- * Give the sheet's stylesheet animations a timing.
- * @param sheet - the sheet element.
- * @param curve - the timing.
- */
-function applyCurve(sheet: HTMLElement, curve: Curve): void {
-  sheet.style.setProperty('--avn-settings-sheet-duration', `${curve.duration}ms`)
-  sheet.style.setProperty('--avn-settings-sheet-ease', curve.easing)
-}
 
 /**
  * Whether an element between the touched node and the sheet can still scroll up,

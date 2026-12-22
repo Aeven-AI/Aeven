@@ -4,26 +4,34 @@
 @media screen and (max-width: 1024px) {
   .root .content {
     width: var(--dsw-aeven-sidebar-width);
-    motion: compositor;
     transform: translateX(calc(-1 * var(--dsw-aeven-sidebar-width)));
     transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
   }
   .root .panel {
-    motion: compositor;
     width: 100%;
     transition: opacity var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
   }
   .root .sideContent {
-    motion: compositor;
     width: 100%;
     transition: opacity var(--dsw-aeven-sidebar-transition-duration) linear;
   }
   .root .sideContentInner {
-    motion: compositor;
     transform: translateX(var(--dsw-aeven-sidebar-width));
     transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
   }
+  /* The search stands still at its place, as the rows do, and fades with them. */
+  .root .headerLeading {
+    opacity: 0;
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      opacity var(--dsw-aeven-sidebar-transition-duration) linear;
+  }
+  .root.visible .headerLeading {
+    opacity: 1;
+  }
   .root.visible .content,
+  .root.visible .headerLeading,
   .root.visible .sideContentInner {
     transform: translateX(0px);
   }

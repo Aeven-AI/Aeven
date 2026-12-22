@@ -1,24 +1,70 @@
 /** Moves and fades mounted views on the compositor: JavaScript starts a movement and takes no part in it. */
 
-import { requireOptionalNativeModule } from 'expo'
+import { requireNativeView, requireOptionalNativeModule } from 'expo'
+import type { ComponentType } from 'react'
+import { Platform, type ViewProps } from 'react-native'
 
-/** One movement of a view to its new place and opacity. */
-export interface Move {
-  /** Offsets from the view's laid-out place, in points; absent when it keeps its place. */
-  readonly x?: number
-  readonly y?: number
-  readonly placeMs?: number
-  readonly placeDelayMs?: number
-  /** Control points of the cubic Bézier curve. */
-  readonly placeCurve?: readonly number[]
+/** A CSS timing function: a cubic Bézier curve, evenly spaced points of `linear()`, or equal steps; none is linear. */
+export interface Curve {
+  readonly bezier?: readonly number[]
+  readonly points?: readonly number[]
+  readonly steps?: number
+}
+
+export interface Timing {
+  readonly ms: number
+  readonly delayMs: number
+  readonly curve?: Curve
+}
+
+/** Where a transform puts a box: shares of its own size plus points, factors and degrees. */
+export interface Place {
+  readonly xPart: number
+  readonly x: number
+  readonly yPart: number
+  readonly y: number
+  readonly scaleX: number
+  readonly scaleY: number
+  readonly rotate: number
+}
+
+/** One keyframe. A frame without a place or an opacity leaves that one to the frames around it. */
+export interface Frame {
+  readonly at: number
+  readonly place?: Place
   readonly opacity?: number
-  readonly opacityMs?: number
-  readonly opacityDelayMs?: number
-  readonly opacityCurve?: readonly number[]
+}
+
+/** One CSS animation of transform and opacity. */
+export interface Play {
+  readonly frames: readonly Frame[]
+  readonly timing: Timing
+  /** Number of runs; negative for an endless animation. */
+  readonly count: number
+  readonly alternate: boolean
+  readonly reverse: boolean
+  /** Whether the first frame shows during the delay and the last one after the end. */
+  readonly before: boolean
+  readonly after: boolean
+}
+
+/** The values a view belongs at, how it gets there, and the animations over them. */
+export interface Move {
+  readonly place: Place
+  readonly opacity: number
   /** Standard deviation of a Gaussian blur over the view's content, in points. */
-  readonly blur?: number
-  readonly blurMs?: number
-  readonly blurCurve?: readonly number[]
+  readonly blur: number
+  /** Fixed point of scale and rotation: share and points across, share and points down; the centre when absent. */
+  readonly origin?: readonly number[]
+  /** How each value gets to its new place; absent to set it at once. */
+  readonly placing?: Timing
+  readonly fading?: Timing
+  readonly softening?: Timing
+  /** Whether `plays` replace the animations under way, which otherwise go on. */
+  readonly replay?: boolean
+  readonly plays?: readonly Play[]
+  /** Whether a fade may flatten the box into one picture, which cuts off what it draws outside itself. */
+  readonly flat?: boolean
 }
 
 /** One stop of a mask's gradient. */
@@ -42,14 +88,17 @@ export interface Mask {
   readonly sweepMs?: number
   /** Share of the sweep's time after which it waits at its end. */
   readonly until?: number
-  readonly curve?: readonly number[]
+  readonly curve?: Curve
 }
 
 interface Native {
   readonly canBlur: boolean
   move(tag: number, move: Move): void
   mask?(tag: number, mask: Mask | null): void
+  flush?(): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
+  sheet?(tag: number, pulls: boolean): void
+  addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
 }
 const native = requireOptionalNativeModule<Native>('AevenMotion')
 
@@ -59,18 +108,27 @@ export const canMove = native !== null
 export const canBlur = native?.canBlur === true
 
 /**
- * Take a view from where it is now to where it belongs, replacing a movement under way.
+ * Take a view from where it is now to where it belongs, replacing a movement under way. A view that has yet to mount
+ * gets it before its first frame is drawn.
  * @param tag - the view's native tag.
- * @param move - the target; a duration of 0 or none sets it at once.
+ * @param move - the values it belongs at, and how it gets there.
  */
-export function moveView(tag: number, move: Move): void { native?.move(tag, move) }
+export function moveView(tag: number, move: Move): void { native?.move(tag, move); handOver() }
 
 /**
  * Show a view through a gradient.
  * @param tag - the view's native tag.
  * @param mask - the gradient, or null to show the view whole.
  */
-export function maskView(tag: number, mask: Mask | null): void { native?.mask?.(tag, mask) }
+export function maskView(tag: number, mask: Mask | null): void { native?.mask?.(tag, mask); handOver() }
+
+let handing = false
+/** Tell the native side when this task's tree is out of JavaScript's hands: React Native sends it as the task ends. */
+function handOver(): void {
+  if (handing) return
+  handing = true
+  setTimeout(() => { handing = false; native?.flush?.() }, 0)
+}
 
 /** Whether a scroll can wait for the layout it was computed for. */
 export const canSettle = native?.scroll !== undefined
@@ -83,3 +141,27 @@ export const canSettle = native?.scroll !== undefined
  * @param content - the content's height in points in that layout.
  */
 export function scrollView(tag: number, y: number | null, by: number, content: number): void { native?.scroll?.(tag, y, by, content) }
+
+/**
+ * Let a finger pull a sheet down to close it. The sheet follows the finger and leaves by itself on the UI thread.
+ * @param tag - the sheet's native tag.
+ * @param onClose - told the moment a finger lets go of a sheet that will leave.
+ * @returns stops it.
+ */
+export function pullSheet(tag: number, onClose: () => void): () => void {
+  if (native?.sheet === undefined) return () => {}
+  const events = native.addListener?.('onSheetClosed', (event) => { if (event.tag === tag) onClose() })
+  native.sheet(tag, true)
+  handOver()
+  return () => { events?.remove(); native.sheet?.(tag, false) }
+}
+
+/** Blurs a target view's picture behind it, on Android; the target is one of expo-blur's. */
+export const BackdropView: ComponentType<ViewProps & {
+  readonly target: number
+  /** Standard deviation of the blur in points. */
+  readonly sigma: number
+  /** What the page shows where the target draws nothing, as a processed colour. */
+  readonly ground: number
+  readonly radius?: number
+}> | undefined = Platform.OS === 'android' && native !== null ? requireNativeView('AevenMotion') : undefined

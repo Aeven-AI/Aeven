@@ -65,6 +65,7 @@ const REPLACED = new Map([
   ['packages/client/ui-conversation/src/client/input/camera/capture.ts', 'camera-capture.ts'],
   ['packages/client/ui-voice-input/src/client/capture.ts', 'voice-capture.ts'],
   ['packages/client/ui-sidebar-browser/src/client/mobile-engine.ts', 'browser-engine.ts'],
+  ['packages/client/ui-settings-general/src/client/sheetMotion.ts', 'sheetMotion.ts'],
   ['packages/client/ui-auth-aeven/src/client/auth/com/MarkBackdrop.tsx', 'MarkBackdrop.tsx'],
 ].map(([web, native]) => [path.join(repository, web), path.join(__dirname, 'src/native', native)]))
 

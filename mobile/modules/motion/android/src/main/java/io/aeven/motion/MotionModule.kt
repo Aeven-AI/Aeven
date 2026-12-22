@@ -1,27 +1,35 @@
 package io.aeven.motion
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ObjectAnimator
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.graphics.BlendMode
 import android.graphics.Color
 import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.util.Property
+import android.view.Choreographer
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
+import android.widget.ScrollView
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UIManager
 import com.facebook.react.bridge.UIManagerListener
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
+import com.facebook.react.uimanager.PointerEvents
+import com.facebook.react.uimanager.ReactPointerEventsView
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.common.UIManagerType
 import com.facebook.react.views.scroll.ReactScrollView
@@ -30,26 +38,77 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
 import java.util.WeakHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-class Move : Record {
-  @Field val x: Double? = null
-  @Field val y: Double? = null
-  @Field val placeMs: Double = 0.0
-  @Field val placeDelayMs: Double = 0.0
-  @Field val placeCurve: List<Double>? = null
+/** A CSS timing function: a cubic Bézier curve, evenly spaced points of `linear()`, or equal steps. */
+class Curve : Record {
+  @Field val bezier: List<Double>? = null
+  @Field val points: List<Double>? = null
+  @Field val steps: Int = 0
+}
+
+class Timing : Record {
+  @Field val ms: Double = 0.0
+  @Field val delayMs: Double = 0.0
+  @Field val curve: Curve? = null
+}
+
+/** Where a transform puts a box: shares of its own size plus points, factors and degrees. */
+class Place : Record {
+  @Field val xPart: Double = 0.0
+  @Field val x: Double = 0.0
+  @Field val yPart: Double = 0.0
+  @Field val y: Double = 0.0
+  @Field val scaleX: Double = 1.0
+  @Field val scaleY: Double = 1.0
+  @Field val rotate: Double = 0.0
+}
+
+/** One keyframe. A frame without a place or an opacity leaves that one to the frames around it. */
+class Frame : Record {
+  @Field val at: Double = 0.0
+  @Field val place: Place? = null
   @Field val opacity: Double? = null
-  @Field val opacityMs: Double = 0.0
-  @Field val opacityDelayMs: Double = 0.0
-  @Field val opacityCurve: List<Double>? = null
-  @Field val blur: Double? = null
-  @Field val blurMs: Double = 0.0
-  @Field val blurCurve: List<Double>? = null
+}
+
+/** One CSS animation of transform and opacity. */
+class Play : Record {
+  @Field val frames: List<Frame> = emptyList()
+  @Field val timing: Timing = Timing()
+  /** Number of runs; negative for an endless animation. */
+  @Field val count: Double = 1.0
+  @Field val alternate: Boolean = false
+  @Field val reverse: Boolean = false
+  /** Whether the first frame shows during the delay and the last one after the end. */
+  @Field val before: Boolean = false
+  @Field val after: Boolean = false
+}
+
+class Move : Record {
+  @Field val place: Place = Place()
+  @Field val opacity: Double = 1.0
+  /** Standard deviation of a Gaussian blur over the view's content, in points. */
+  @Field val blur: Double = 0.0
+  /** Fixed point of scale and rotation: share and points across, share and points down. */
+  @Field val origin: List<Double>? = null
+  /** How each value gets to its new place; absent to set it at once. */
+  @Field val placing: Timing? = null
+  @Field val fading: Timing? = null
+  @Field val softening: Timing? = null
+  /** Whether [plays] replace the animations under way, which otherwise go on. */
+  @Field val replay: Boolean = false
+  @Field val plays: List<Play>? = null
+  /** Whether a fade may flatten the box into one picture, which cuts off what it draws outside itself. */
+  @Field val flat: Boolean = true
 }
 
 class MaskStop : Record {
@@ -71,7 +130,7 @@ class Mask : Record {
   @Field val sweepMs: Double = 0.0
   /** Share of the sweep's time after which it waits at its end. */
   @Field val until: Double = 1.0
-  @Field val curve: List<Double>? = null
+  @Field val curve: Curve? = null
 }
 
 /**
@@ -142,6 +201,8 @@ private class Effects {
   companion object {
     private val all = WeakHashMap<View, Effects>()
 
+    fun known(view: View): Effects? = all[view]
+
     fun of(view: View): Effects = all.getOrPut(view) {
       Effects().also { effects ->
         view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -159,18 +220,357 @@ private class Effects {
   }
 }
 
-private fun curveOf(curve: List<Double>?): TimeInterpolator =
-  if (curve == null) LinearInterpolator() else PathInterpolator(curve[0].toFloat(), curve[1].toFloat(), curve[2].toFloat(), curve[3].toFloat())
-
-/** A Gaussian blur of a view's content, by its standard deviation in pixels. */
-private object Blur : Property<View, Float>(Float::class.java, "blur") {
-  override fun get(view: View): Float = Effects.of(view).sigma
-
-  override fun set(view: View, sigma: Float) {
-    val effects = Effects.of(view)
-    effects.sigma = sigma
-    effects.apply(view)
+private fun curveOf(curve: Curve?): TimeInterpolator {
+  curve?.bezier?.let { return PathInterpolator(it[0].toFloat(), it[1].toFloat(), it[2].toFloat(), it[3].toFloat()) }
+  curve?.points?.let { points ->
+    val values = FloatArray(points.size) { points[it].toFloat() }
+    return TimeInterpolator { share ->
+      val at = share * (values.size - 1)
+      val index = at.toInt().coerceIn(0, values.size - 2)
+      values[index] + (values[index + 1] - values[index]) * (at - index)
+    }
   }
+  val steps = curve?.steps ?: 0
+  if (steps > 0) return TimeInterpolator { share -> floor(share * steps) / steps }
+  return LinearInterpolator()
+}
+
+/** A place in pixels and shares, as the numbers between which movement interpolates. */
+private class Pose(val values: FloatArray) {
+  constructor(place: Place, density: Float) : this(floatArrayOf(
+    place.xPart.toFloat(), place.x.toFloat() * density, place.yPart.toFloat(), place.y.toFloat() * density, place.scaleX.toFloat(), place.scaleY.toFloat(), place.rotate.toFloat(),
+  ))
+
+  fun toward(other: Pose, share: Float) = Pose(FloatArray(values.size) { values[it] + (other.values[it] - values[it]) * share })
+  override fun equals(other: Any?) = other is Pose && values.contentEquals(other.values)
+  override fun hashCode() = values.contentHashCode()
+
+  companion object {
+    val REST = Pose(floatArrayOf(0f, 0f, 0f, 0f, 1f, 1f, 0f))
+  }
+}
+
+/** A value on its way to where it belongs. */
+private class Passage<T>(private val from: T, private val to: T, timing: Timing, private val blend: (T, T, Float) -> T) {
+  private val ms = timing.ms
+  private val delay = timing.delayMs
+  private val curve = curveOf(timing.curve)
+  var since = -1L
+
+  fun done(now: Long) = since >= 0 && now - since >= delay + ms
+
+  fun at(now: Long): T {
+    val time = if (since < 0) 0.0 else now - since - delay
+    return if (time <= 0) from else if (time >= ms) to else blend(from, to, curve.getInterpolation((time / ms).toFloat()))
+  }
+}
+
+/** A critically damped spring that starts at the finger's speed. */
+private class Spring(private val from: Float, private val to: Float, speed: Float, response: Float) {
+  private val span = max(abs(to - from), 1f)
+  private val omega = 2 * PI / response
+  private val pace = speed * 1000 / span
+  var since = -1L
+
+  private fun left(now: Long): Double {
+    val seconds = if (since < 0) 0.0 else (now - since) / 1000.0
+    return (-1 + (pace - omega) * seconds) * exp(-omega * seconds)
+  }
+
+  fun at(now: Long): Float = if (done(now)) to else (from + (to - from) * (1 + left(now))).toFloat()
+  fun done(now: Long) = since >= 0 && now > since && (abs(left(now)) * span < 0.5 || now - since > 1000)
+}
+
+/** A view a finger holds, or one on its way from where the finger let go. */
+private class Held(var y: Float, val spring: Spring? = null, val stays: Boolean = false)
+
+private class Playing(play: Play, density: Float) {
+  private val timing = play.timing
+  private val curve = curveOf(play.timing.curve)
+  private val count = play.count
+  private val alternate = play.alternate
+  private val reverse = play.reverse
+  private val before = play.before
+  private val after = play.after
+  private val places = play.frames.mapNotNull { frame -> frame.place?.let { frame.at.toFloat() to Pose(it, density) } }
+  private val opacities = play.frames.mapNotNull { frame -> frame.opacity?.let { frame.at.toFloat() to it.toFloat() } }
+  val fades = opacities.size > 1 && count >= 0
+  var since = -1L
+
+  fun done(now: Long) = count >= 0 && since >= 0 && now - since >= timing.delayMs + timing.ms * count
+
+  /** How far through its keyframes the animation is, or null while it has no effect. */
+  private fun progress(now: Long): Float? {
+    val time = (if (since < 0) 0L else now - since) - timing.delayMs
+    if (time < 0 && !before) return null
+    val total = if (timing.ms <= 0) count else time / timing.ms
+    val ended = count >= 0 && total >= count
+    if (ended && !after) return null
+    val runs = if (time < 0) 0.0 else if (ended) count else total
+    var run = floor(runs)
+    var share = runs - run
+    if (ended && share == 0.0 && run > 0) { run -= 1; share = 1.0 }
+    val back = reverse != (alternate && run % 2 == 1.0)
+    return (if (back) 1 - share else share).toFloat()
+  }
+
+  fun place(now: Long): Pose? = progress(now)?.let { along(places, it) { from, to, share -> from.toward(to, share) } }
+  fun opacity(now: Long): Float? = progress(now)?.let { along(opacities, it) { from, to, share -> from + (to - from) * share } }
+
+  /** CSS applies the timing function between each two keyframes, not over the whole animation. */
+  private fun <T> along(track: List<Pair<Float, T>>, share: Float, blend: (T, T, Float) -> T): T? {
+    if (track.isEmpty()) return null
+    val next = track.indexOfFirst { it.first > share }
+    if (next < 0) return track.last().second
+    if (next == 0) return track.first().second
+    val (start, from) = track[next - 1]
+    val (end, to) = track[next]
+    return blend(from, to, curve.getInterpolation((share - start) / (end - start)))
+  }
+}
+
+/**
+ * Transform, opacity and blur of one view: the values CSS states, the transitions toward them and the animations over
+ * them. All are render properties, so no frame measures, lays out or draws a view again. A fading view is kept in a GPU
+ * texture for as long as it fades, since its children would otherwise be blended anew every frame.
+ */
+private class Motion(private val view: View) {
+  private var tag = 0
+  private val density = view.resources.displayMetrics.density
+  private var place = Pose.REST
+  private var opacity = 1f
+  private var blur = 0f
+  private var placing: Passage<Pose>? = null
+  private var fading: Passage<Float>? = null
+  private var softening: Passage<Float>? = null
+  private var plays = emptyList<Playing>()
+  private var origin: List<Double>? = null
+  private var flat = true
+  private var layered = false
+  private var clipped = false
+  private var held: Held? = null
+
+  init {
+    view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+      if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) apply(SystemClock.uptimeMillis())
+    }
+    view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(view: View) { android.util.Log.d("AEMO", "attach $tag moving=${moving()} id=${view.id}"); if (moving()) Ticker.add(this@Motion) }
+      override fun onViewDetachedFromWindow(view: View) { android.util.Log.d("AEMO", "detach $tag moving=${moving()}"); Ticker.remove(this@Motion) } // TEMP
+    })
+  }
+
+  private fun moving() = held?.spring != null || placing != null || fading != null || softening != null || plays.isNotEmpty()
+
+  fun take(tag: Int, move: Move) {
+    if (tag != this.tag) {
+      // React Native hands the view of an unmounted box to a new one.
+      this.tag = tag
+      place = Pose.REST
+      opacity = 1f
+      blur = 0f
+      placing = null
+      fading = null
+      softening = null
+      plays = emptyList()
+      held = null
+    }
+    val now = SystemClock.uptimeMillis()
+    val nextPlace = Pose(move.place, density)
+    val nextOpacity = move.opacity.toFloat()
+    val nextBlur = move.blur.toFloat() * density
+    if (nextPlace != place) {
+      val from = placing?.at(now) ?: place
+      placing = move.placing?.let { Passage(from, nextPlace, it) { a, b, share -> a.toward(b, share) } }
+      place = nextPlace
+    }
+    if (nextOpacity != opacity) {
+      val from = fading?.at(now) ?: opacity
+      fading = move.fading?.let { Passage(from, nextOpacity, it) { a, b, share -> a + (b - a) * share } }
+      opacity = nextOpacity
+    }
+    if (nextBlur != blur) {
+      val from = softening?.at(now) ?: blur
+      softening = move.softening?.let { Passage(from, nextBlur, it) { a, b, share -> a + (b - a) * share } }
+      blur = nextBlur
+    }
+    if (move.replay) plays = move.plays.orEmpty().map { Playing(it, density) }
+    origin = move.origin
+    flat = move.flat
+    apply(now)
+    if (moving()) Ticker.add(this)
+    android.util.Log.d("AEMO", "take $tag o=$opacity place=${place.values.toList().take(4)} placing=${placing != null} fading=${fading != null} plays=${plays.size} replay=${move.replay} attached=${view.isAttachedToWindow}") // TEMP
+  }
+  fun state() = "tag=$tag id=${view.id} alpha=${view.alpha} tx=${view.translationX} o=$opacity fading=${fading?.since} placing=${placing?.since} plays=${plays.map { it.since }} held=$held ticking=${Ticker.has(this)} layer=${view.layerType} shown=${view.isShown}" // TEMP
+
+  /** Take the view from wherever its motion has it, and stop that motion. @return how far down it is. */
+  fun grab(): Float {
+    val y = view.translationY
+    placing = null
+    plays = emptyList()
+    held = Held(y)
+    return y
+  }
+
+  fun drag(y: Float) {
+    held = Held(y)
+    apply(SystemClock.uptimeMillis())
+  }
+
+  /** Let the view go on to [to] by itself, at the finger's [speed] in pixels per millisecond toward it. */
+  fun release(to: Float, speed: Float, response: Float, stays: Boolean) {
+    val from = held?.y ?: return
+    held = Held(from, Spring(from, to, speed, response), stays)
+    Ticker.add(this)
+  }
+
+  /** Give the view back to what CSS states. */
+  fun drop() {
+    if (held == null) return
+    held = null
+    apply(SystemClock.uptimeMillis())
+  }
+
+  /** @return whether the view still moves. */
+  fun tick(now: Long): Boolean {
+    // The clock starts a frame after the one that mounted the view, which draws all of it and takes longest. The first
+    // frame's values are on screen already.
+    val since = now - 8
+    placing?.let { if (it.since < 0) it.since = since }
+    fading?.let { if (it.since < 0) it.since = since }
+    softening?.let { if (it.since < 0) it.since = since }
+    for (play in plays) if (play.since < 0) play.since = since
+    if (placing?.done(now) == true) placing = null
+    if (fading?.done(now) == true) fading = null
+    if (softening?.done(now) == true) softening = null
+    held?.let { hold ->
+      val spring = hold.spring ?: return@let
+      if (spring.since < 0) spring.since = since
+      hold.y = spring.at(now)
+      if (spring.done(now)) held = if (hold.stays) Held(hold.y) else null
+    }
+    apply(now)
+    return held?.spring != null || placing != null || fading != null || softening != null || plays.any { !it.done(now) }
+  }
+
+  fun apply(now: Long) {
+    var pose = placing?.at(now) ?: place
+    var alpha = fading?.at(now) ?: opacity
+    var fades = fading != null
+    for (play in plays) {
+      play.place(now)?.let { pose = it }
+      play.opacity(now)?.let { alpha = it }
+      if (play.fades && !play.done(now)) fades = true
+    }
+    val (xPart, x, yPart, y) = pose.values
+    view.translationX = view.width * xPart + x
+    view.translationY = held?.y ?: (view.height * yPart + y)
+    view.scaleX = pose.values[4]
+    view.scaleY = pose.values[5]
+    view.rotation = pose.values[6]
+    origin?.let {
+      view.pivotX = (view.width * it[0] + it[1] * density).toFloat()
+      view.pivotY = (view.height * it[2] + it[3] * density).toFloat()
+    }
+    if (layered != (fades && flat)) {
+      layered = fades && flat
+      view.setLayerType(if (layered) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE, null)
+    }
+    view.alpha = alpha
+    val sigma = softening?.at(now) ?: blur
+    // A blur repeats the picture's edge beyond the view, which the page's own would not show.
+    val clip = if (sigma > 0) Rect(0, 0, view.width, view.height) else null
+    if (clip != view.clipBounds && (clip != null || clipped)) view.clipBounds = clip
+    clipped = clip != null
+    val effects = if (sigma > 0) Effects.of(view) else Effects.known(view)
+    if (effects != null && effects.sigma != sigma) {
+      effects.sigma = sigma
+      effects.apply(view)
+    }
+  }
+
+  companion object {
+    /** The view itself holds its motion, so both go together. */
+    private const val KEY = 0x7e41564e
+
+    fun known(view: View): Motion? = view.getTag(KEY) as? Motion
+    fun of(view: View): Motion = known(view) ?: Motion(view).also { view.setTag(KEY, it) }
+  }
+}
+
+/** One frame callback for every view that moves. */
+private object Ticker : Choreographer.FrameCallback {
+  private val moving = LinkedHashSet<Motion>()
+  private var posted = false
+
+  fun add(motion: Motion) {
+    moving.add(motion)
+    post()
+  }
+
+  fun remove(motion: Motion) { moving.remove(motion) }
+  fun has(motion: Motion) = motion in moving // TEMP
+
+  private fun post() {
+    if (posted || moving.isEmpty()) return
+    posted = true
+    Choreographer.getInstance().postFrameCallback(this)
+  }
+
+  override fun doFrame(nanos: Long) {
+    posted = false
+    val now = nanos / 1_000_000
+    for (motion in moving.toList()) if (!motion.tick(now)) moving.remove(motion)
+    post()
+  }
+}
+
+/**
+ * Commands to views, carried out with the mount of the tree JavaScript sent them for: a movement then starts in the frame
+ * that shows what else changed, and a new view has its place before it is first drawn. A mount also resets what React Native itself had set, so views given a command before it are
+ * [settle]d after it.
+ */
+@OptIn(UnstableReactNativeAPI::class)
+private class Orders(private val find: (Int) -> View?, private val settle: (View) -> Unit) : UIManagerListener {
+  private class Order(val tag: Int, val since: Long, val run: (View) -> Unit)
+
+  private val main = Handler(Looper.getMainLooper())
+  private val incoming = ConcurrentLinkedQueue<Order>()
+  private val waiting = ArrayList<Order>()
+  private val early = ArrayList<View>()
+
+  fun give(tag: Int, run: (View) -> Unit) { incoming.add(Order(tag, SystemClock.uptimeMillis(), run)) }
+
+  /** JavaScript has handed its tree over. A tree in which nothing but these commands is new has no mount to wait for. */
+  fun flush() { main.post { Choreographer.getInstance().postFrameCallback { carryOut() } } }
+
+  private fun carryOut() {
+    while (true) waiting.add(incoming.poll() ?: break)
+    if (waiting.isEmpty()) return
+    val now = SystemClock.uptimeMillis()
+    val iterator = waiting.iterator()
+    while (iterator.hasNext()) {
+      val order = iterator.next()
+      val view = find(order.tag)
+      if (view != null) {
+        order.run(view)
+        early.add(view)
+      }
+      // A view whose commit was replaced before it mounted never comes.
+      if (view != null || now - order.since > 30_000) iterator.remove()
+    }
+  }
+
+  override fun didMountItems(uiManager: UIManager) {
+    for (view in early) settle(view)
+    early.clear()
+    carryOut()
+  }
+
+  override fun didDispatchMountItems(uiManager: UIManager) = carryOut()
+  override fun willDispatchViewUpdates(uiManager: UIManager) {}
+  override fun willMountItems(uiManager: UIManager) {}
+  override fun didScheduleMountItems(uiManager: UIManager) {}
 }
 
 /**
@@ -214,47 +614,191 @@ private class Scrolls : UIManagerListener {
 }
 
 /**
- * Animates translation and alpha as render properties: no frame measures, lays out or draws the views again. A fading
- * view is kept in a GPU texture for as long as it fades, since its children would otherwise be blended anew every frame.
+ * Lets a finger pull a sheet down, wholly on the UI thread: the sheet follows it in the frame the touch arrives in, and
+ * its content gets a cancel, so nothing inside scrolls or is pressed meanwhile. A finger that starts on something that
+ * can still scroll up scrolls that instead.
  */
+private class Sheets(private val released: (Int) -> Unit) {
+  private class Pull(val sheet: View, val x: Float, val y: Float, val velocity: VelocityTracker) {
+    var dragging = false
+    var origin = 0f
+    var base = 0f
+    var offset = 0f
+    var last = 0L
+  }
+
+  private var sheet: View? = null
+  private var tag = 0
+  private var pull: Pull? = null
+
+  fun set(tag: Int, view: View) {
+    this.tag = tag
+    sheet = view
+    Motion.of(view).drop()
+    val window = (view.context as? ReactContext)?.currentActivity?.window ?: return
+    if (window.callback !is Taps) window.callback = Taps(window.callback)
+  }
+
+  fun clear(tag: Int) {
+    if (tag != this.tag) return
+    sheet = null
+    drop()
+  }
+
+  private fun drop() {
+    pull?.velocity?.recycle()
+    pull = null
+  }
+
+  private fun start(event: MotionEvent) {
+    drop()
+    val sheet = sheet?.takeIf { it.isAttachedToWindow && it.isShown } ?: return
+    val root = sheet.rootView as? ViewGroup ?: return
+    val inside = ArrayList<View>()
+    if (!pathTo(root, event.x, event.y, inside)) return
+    val at = inside.indexOf(sheet)
+    if (at < 0 || inside.drop(at + 1).any { it is ScrollView && it.canScrollVertically(-1) }) return
+    pull = Pull(sheet, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) })
+  }
+
+  /** The views under a point, outermost first, following the topmost at every level; false when none takes touches. */
+  private fun pathTo(view: View, x: Float, y: Float, path: MutableList<View>): Boolean {
+    if (view.visibility != View.VISIBLE) return false
+    val events = (view as? ReactPointerEventsView)?.pointerEvents
+    if (events == PointerEvents.NONE) return false
+    val inside = x >= 0 && y >= 0 && x < view.width && y < view.height
+    val group = view as? ViewGroup
+    if (!inside && group?.clipChildren != false) return false
+    path.add(view)
+    if (group != null && events != PointerEvents.BOX_ONLY) for (index in group.childCount - 1 downTo 0) {
+      val child = group.getChildAt(index)
+      val point = floatArrayOf(x + group.scrollX - child.left, y + group.scrollY - child.top)
+      if (!child.matrix.isIdentity) Matrix().also { child.matrix.invert(it) }.mapPoints(point)
+      if (pathTo(child, point[0], point[1], path)) return true
+    }
+    if (inside && events != PointerEvents.BOX_NONE) return true
+    path.removeAt(path.size - 1)
+    return false
+  }
+
+  /** @return whether the touch belongs to the sheet rather than to its content. */
+  fun touch(event: MotionEvent, cancel: () -> Unit): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) { start(event); return false }
+    val pull = pull ?: return false
+    pull.velocity.addMovement(event)
+    val density = pull.sheet.resources.displayMetrics.density
+    when (event.actionMasked) {
+      MotionEvent.ACTION_POINTER_DOWN -> if (!pull.dragging) { drop(); return false }
+      MotionEvent.ACTION_MOVE -> {
+        if (!pull.dragging) {
+          val dx = event.x - pull.x
+          val dy = event.y - pull.y
+          if (abs(dx) < SLOP * density && abs(dy) < SLOP * density) return false
+          if (dy <= abs(dx)) { drop(); return false }
+          pull.dragging = true
+          pull.origin = event.y
+          pull.base = Motion.of(pull.sheet).grab()
+          cancel()
+        }
+        val travel = pull.base + event.y - pull.origin
+        val band = RUBBER_BAND * density
+        pull.offset = if (travel < 0) -(1 - 1 / ((-travel * 0.55f) / band + 1)) * band else travel
+        pull.last = event.eventTime
+        Motion.of(pull.sheet).drag(pull.offset)
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        if (!pull.dragging) { drop(); return false }
+        pull.velocity.computeCurrentVelocity(1)
+        val speed = if (event.eventTime - pull.last < STALE_MS) pull.velocity.yVelocity else 0f
+        val height = pull.sheet.height.toFloat()
+        val rests = pull.offset + speed * DECELERATION / (1 - DECELERATION)
+        val closes = event.actionMasked == MotionEvent.ACTION_UP && pull.offset > 0 && rests > height / 2
+        val motion = Motion.of(pull.sheet)
+        if (closes) motion.release(height, speed, CLOSE_RESPONSE, stays = true)
+        else motion.release(0f, if (pull.offset > 0) -speed else speed, SETTLE_RESPONSE, stays = false)
+        drop()
+        if (closes) released(tag)
+      }
+    }
+    return pull.dragging
+  }
+
+  /** The window's callback with the sheet's gesture before it. */
+  private inner class Taps(private val inner: Window.Callback) : Window.Callback by inner {
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean = touch(event) {
+      val cancel = MotionEvent.obtain(event)
+      cancel.action = MotionEvent.ACTION_CANCEL
+      inner.dispatchTouchEvent(cancel)
+      cancel.recycle()
+    } || inner.dispatchTouchEvent(event)
+
+    // Kotlin does not delegate an interface's default methods.
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>?, menu: Menu?, deviceId: Int) = inner.onProvideKeyboardShortcuts(data, menu, deviceId)
+    override fun onPointerCaptureChanged(hasCapture: Boolean) = inner.onPointerCaptureChanged(hasCapture)
+  }
+
+  companion object {
+    /** Finger travel, in points, before the gesture is read as a pull or as something else. */
+    private const val SLOP = 6f
+    /** UIScrollView's normal deceleration rate per millisecond. */
+    private const val DECELERATION = 0.998f
+    private const val STALE_MS = 60
+    private const val RUBBER_BAND = 64f
+    private const val CLOSE_RESPONSE = 0.38f
+    private const val SETTLE_RESPONSE = 0.4f
+  }
+}
+
+/** Moves, fades, blurs and masks mounted views on the UI thread and the GPU; JavaScript only starts a movement. */
 class MotionModule : Module() {
   private val main = Handler(Looper.getMainLooper())
   private val scrolls = Scrolls()
+  private val orders = Orders({ appContext.findView<View>(it) }, { Motion.known(it)?.apply(SystemClock.uptimeMillis()) })
+  private val sheets = Sheets { sendEvent("onSheetClosed", mapOf("tag" to it)) }
   private var listening = false
-  private val running = WeakHashMap<View, HashMap<Property<View, Float>, ObjectAnimator>>()
 
   override fun definition() = ModuleDefinition {
     Name("AevenMotion")
 
+    Events("onSheetClosed")
+
+    View(Backdrop::class) {
+      Prop("target") { view: Backdrop, tag: Int -> view.setTarget(tag) }
+      Prop("sigma") { view: Backdrop, points: Float -> view.setSigma(points) }
+      Prop("ground") { view: Backdrop, color: Int -> view.setGround(color) }
+      Prop("radius") { view: Backdrop, points: Float -> view.setRadius(points) }
+    }
+
     Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))
 
     Function("move") { tag: Int, move: Move ->
-      main.post {
-        val view = appContext.findView<View>(tag) ?: return@post
-        val density = view.resources.displayMetrics.density
-        move.x?.let { run(view, View.TRANSLATION_X, (it * density).toFloat(), move.placeMs, move.placeDelayMs, move.placeCurve, false) }
-        move.y?.let { run(view, View.TRANSLATION_Y, (it * density).toFloat(), move.placeMs, move.placeDelayMs, move.placeCurve, false) }
-        move.opacity?.let { run(view, View.ALPHA, it.toFloat(), move.opacityMs, move.opacityDelayMs, move.opacityCurve, true) }
-        move.blur?.let { run(view, Blur, (it * density).toFloat(), move.blurMs, 0.0, move.blurCurve, false) }
-      }
-      Unit
+      listen()
+      orders.give(tag) { view -> Motion.of(view).take(tag, move) }
     }
 
     Function("mask") { tag: Int, mask: Mask? ->
-      main.post {
-        val view = appContext.findView<View>(tag) ?: return@post
+      listen()
+      orders.give(tag) { view ->
         val effects = Effects.of(view)
         effects.mask = mask
         effects.run(view)
         effects.apply(view)
       }
+    }
+
+    Function("sheet") { tag: Int, pulls: Boolean ->
+      listen()
+      if (pulls) orders.give(tag) { view -> sheets.set(tag, view) } else main.post { sheets.clear(tag) }
       Unit
     }
 
+    Function("state") { tag: Int -> main.post { android.util.Log.d("AEMO", "STATE " + (appContext.findView<View>(tag)?.let { v -> Motion.known(v)?.state() ?: "no motion alpha=${v.alpha}" } ?: "no view $tag")) }; Unit } // TEMP
+    Function("flush") { orders.flush() }
+
     Function("scroll") { tag: Int, y: Double?, by: Double, content: Double ->
+      listen()
       main.post {
         val view = appContext.findView<View>(tag) as? ReactScrollView ?: return@post
-        listen()
         val density = view.resources.displayMetrics.density
         scrolls.scroll(view, if (y == null) -1 else (y * density).roundToInt(), (by * density).roundToInt(), (content * density).roundToInt())
       }
@@ -266,31 +810,9 @@ class MotionModule : Module() {
   private fun listen() {
     if (listening) return
     val context = appContext.reactContext as? ReactContext ?: return
-    UIManagerHelper.getUIManager(context, UIManagerType.FABRIC)?.addUIManagerEventListener(scrolls)
+    val manager = UIManagerHelper.getUIManager(context, UIManagerType.FABRIC) ?: return
+    manager.addUIManagerEventListener(orders)
+    manager.addUIManagerEventListener(scrolls)
     listening = true
-  }
-
-  private fun run(view: View, property: Property<View, Float>, to: Float, ms: Double, delayMs: Double, curve: List<Double>?, layer: Boolean) {
-    val own = running.getOrPut(view) { HashMap() }
-    own.remove(property)?.cancel()
-    if (ms <= 0) {
-      property.set(view, to)
-      return
-    }
-    if (property.get(view) == to) return
-    ObjectAnimator.ofFloat(view, property, to).apply {
-      duration = ms.toLong()
-      startDelay = delayMs.toLong()
-      interpolator = curveOf(curve)
-      if (layer) view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-      addListener(object : AnimatorListenerAdapter() {
-        override fun onAnimationEnd(animation: Animator) {
-          if (own[property] === animation) own.remove(property)
-          if (layer && own[property] == null) view.setLayerType(View.LAYER_TYPE_NONE, null)
-        }
-      })
-      own[property] = this
-      start()
-    }
   }
 }

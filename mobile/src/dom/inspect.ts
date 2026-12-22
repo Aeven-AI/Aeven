@@ -1,5 +1,13 @@
-/** Development aid: answers questions about the mounted elements through the debugger, without any of their text. */
+/**
+ * Development aid: answers questions about the mounted elements through the debugger, without any of their text.
+ *
+ * A release build runs without a debugger. One built with `EXPO_PUBLIC_AEVEN_INSPECT=1` evaluates the expression in an
+ * `aeven://inspect` link and writes the answer to the system log; the variable is read at build time, so no other build
+ * holds this code.
+ */
 
+import { Linking } from 'react-native'
+import { requireOptionalNativeModule } from 'expo'
 import { compute } from './computed'
 import { countMounted, dispatch, document, DomEvent, window, type DomElement } from './document'
 
@@ -19,6 +27,26 @@ function tree(element: DomElement, depth: number, indent = 0): string {
 function at(x: number, y: number, count = 12): string { return document.elementsFromPoint(x, y).slice(0, count).map(describe).join('\n') }
 
 if (__DEV__ || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') (globalThis as Record<string, unknown>)['__dom'] = {
+  motionState: (tag: number) => { (requireOptionalNativeModule('AevenMotion') as { state?(tag: number): void } | null)?.state?.(tag) }, // TEMP
   document, window, tree: (selector: string, depth = 3) => { const found = document.querySelector(selector); return found === null ? 'none' : tree(found, depth) }, at, describe, compute, count: countMounted,
   click: (selector: string, index = 0) => { const found = document.querySelectorAll(selector)[index]; if (found === undefined) return 'none'; dispatch(found, new DomEvent('click', { bubbles: true, button: 0 })); return describe(found) },
+}
+
+if (process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') {
+  console.log('AEVEN INSPECT BUILD')
+  Linking.addEventListener('url', ({ url }) => {
+    const [, id = '', code = ''] = /^aeven:\/\/inspect\/(\w+)\/([\w-]+)/u.exec(url) ?? []
+    if (code === '') return
+    void (async () => {
+      let answer: string
+      try {
+        // eslint-disable-next-line no-eval -- the expression is what this aid evaluates
+        const value = await ((0, eval)(atob(code.replaceAll('-', '+').replaceAll('_', '/'))) as unknown)
+        answer = typeof value === 'string' ? value : JSON.stringify(value) ?? 'undefined'
+      } catch (error) { answer = `threw ${String(error)}` }
+      const text = encodeURIComponent(answer)
+      const parts = Math.ceil(text.length / 3000)
+      for (let part = 0; part < parts; part += 1) console.log(`[inspect ${id} ${part + 1}/${parts}] ${text.slice(part * 3000, (part + 1) * 3000)}`)
+    })()
+  })
 }
