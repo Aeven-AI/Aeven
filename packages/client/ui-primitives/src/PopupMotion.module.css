@@ -9,8 +9,8 @@
      ahead: growth that happens before the popup is opaque reads as a plain
      fade instead of as coming from the origin. */
   animation:
-    avn-popup-fade-in 80ms ease-out,
-    avn-popup-grow 300ms cubic-bezier(0.32, 0.72, 0, 1);
+    avn-popup-fade-in 140ms ease-out,
+    avn-popup-grow 340ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 /* Leaving runs one animation: its end unmounts the popup, so the popup takes

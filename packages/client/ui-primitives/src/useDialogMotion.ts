@@ -1,6 +1,6 @@
 /**
  * Open and close motion for a dialog over a page mask: the mask fades and the
- * card fades with a light zoom, and on close both play the reverse before the
+ * card fades with a zoom, and on close both play the reverse before the
  * dialog unmounts ([stylesheet](./DialogMotion.module.css)).
  * @module @aeven/client-ui-primitives/useDialogMotion
  */

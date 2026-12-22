@@ -1,5 +1,5 @@
 /* Shared open/close motion for dialogs over a page mask: the mask fades, the
-   card fades with a light zoom. Each animates its own opacity: a fading
+   card fades and zooms up from 85% of its size. Each animates its own opacity: a fading
    ancestor would be a backdrop root and drop the mask's blur until the fade
    ended. The card's leave is the longest animation, since its end unmounts
    the dialog (useDialogMotion); nothing takes presses meanwhile. */
@@ -14,7 +14,7 @@
 .dialog {
   animation:
     avn-dialog-fade-in 160ms ease-out,
-    avn-dialog-zoom-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+    avn-dialog-zoom-in 340ms cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 .mask[data-leaving] {
@@ -33,7 +33,7 @@
 
 @keyframes avn-dialog-zoom-in {
   from {
-    scale: 0.98;
+    scale: 0.85;
   }
 }
 
@@ -46,7 +46,7 @@
 @keyframes avn-dialog-leave {
   to {
     opacity: 0;
-    scale: 0.98;
+    scale: 0.85;
   }
 }
 
