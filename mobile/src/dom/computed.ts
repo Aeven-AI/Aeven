@@ -268,7 +268,7 @@ export function transitionRows(css: Longhands): readonly TransitionRow[] {
   const text = css['transition']
   const stated = text === undefined || text === 'none' || text === 'inherit' ? [] : split(text, ',').map((row) => {
     const parts = split(row)
-    const times = parts.filter(part => /^[\d.]+m?s$/u.test(part))
+    const times = parts.filter(part => /^(?:[\d.]+m?s$|calc\()/u.test(part))
     const curve = parts.find(part => /^(?:cubic|steps|ease|linear)/u.test(part))
     return { property: parts.find(part => part !== curve && !times.includes(part)) ?? 'all', duration: times[0] ?? '0s', delay: times[1] ?? '0s', curve: curve ?? 'ease' }
   })

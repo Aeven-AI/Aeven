@@ -6,7 +6,7 @@
  */
 
 import { canBlur, type Curve, type Place, type Play, type Timing } from '../../modules/motion'
-import { split } from './values'
+import { length, split } from './values'
 
 /** The motion a box's CSS states, besides the values themselves. */
 export interface Driven {
@@ -34,10 +34,11 @@ const POINTS = 64
 
 /**
  * Milliseconds in a CSS time.
- * @param text - the time, in seconds or milliseconds.
+ * @param text - the time, in seconds or milliseconds, or a `calc()` of them.
  * @returns its length; 0 for anything else.
  */
 export function milliseconds(text: string | undefined): number {
+  if (text?.startsWith('calc(') === true) return length(text.replace(/([\d.]+)(m?)s\b/gu, (_time, value: string, milli: string) => `${String(Number(value) * (milli === '' ? 1000 : 1))}px`), { em: 0 })?.px ?? 0
   const value = Number.parseFloat(text ?? '')
   return Number.isFinite(value) ? value * ((text ?? '').trim().endsWith('ms') ? 1 : 1000) : 0
 }

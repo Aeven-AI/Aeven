@@ -958,13 +958,15 @@ class VisibilityObserver {
     const ahead = scroller?.ahead ?? 0
     const margin = (this.options?.rootMargin ?? '0px').split(/\s+/u).map(part => part.endsWith('%') ? Number.parseFloat(part) * root.height / 100 : Number.parseFloat(part))
     const top = margin[0] ?? 0
+    const right = margin[1] ?? top
     const bottom = margin[2] ?? top
+    const left = margin[3] ?? right
     const changes: unknown[] = []
     for (const [target, before] of this.seen) {
       const seat = target.getBoundingClientRect()
       const rect = ahead === 0 ? seat : new DomRect(seat.x, seat.y - ahead, seat.width, seat.height)
       const height = Math.min(rect.bottom, root.bottom + bottom) - Math.max(rect.top, root.top - top)
-      const inside = height >= 0 && rect.right >= root.left && rect.left <= root.right && target.isConnected
+      const inside = height >= 0 && rect.right >= root.left - left && rect.left <= root.right + right && target.isConnected
       if (inside === before) continue
       this.seen.set(target, inside)
       changes.push({ target, isIntersecting: inside, intersectionRatio: inside ? rect.height === 0 ? 1 : Math.min(1, height / rect.height) : 0, boundingClientRect: rect, rootBounds: root, intersectionRect: rect })

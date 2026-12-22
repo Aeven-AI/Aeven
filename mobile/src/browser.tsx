@@ -7,12 +7,12 @@
  * the data of an answer or a console line.
  */
 
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import { Dimensions, Linking, PixelRatio, StyleSheet, View, type HostInstance } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
 import { captureRef } from 'react-native-view-shot'
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
-import type { DomElement } from './dom/document'
+import { window, type DomElement } from './dom/document'
 
 /** A rectangle of the Æven page's viewport, in CSS pixels, which are the screen's points. */
 interface Frame {
@@ -175,10 +175,12 @@ interface Guest {
   readonly again: boolean
   /** The key its answers carry. */
   readonly nonce: string
+  /** Whether the page has a web view: from when its pane is first seen or the page is asked something, until it closes. */
+  readonly live: boolean
 }
 
 /** The open browsers with how to draw them, read by the placeholders that hold them. */
-let drawn: ReadonlyMap<number, { readonly guest: Guest; readonly draw: (guest: Guest) => ReactElement }> = new Map()
+let drawn: ReadonlyMap<number, { readonly guest: Guest; readonly seen: () => void; readonly draw: (guest: Guest) => ReactElement | null }> = new Map()
 const drawnListeners = new Set<() => void>()
 const subscribeDrawn = (listener: () => void): (() => void) => { drawnListeners.add(listener); return () => { drawnListeners.delete(listener) } }
 /** The placeholder element of each mounted browser. */
@@ -192,6 +194,16 @@ export function PlacedBrowser({ element }: { readonly element: DomElement }): Re
     placeholders.set(id, element)
     return () => { placeholders.delete(id) }
   }, [element, id])
+  const live = entry?.guest.live
+  const seen = entry?.seen
+  useEffect(() => {
+    if (live !== false) return
+    const Observer = window['IntersectionObserver'] as new (report: (entries: Array<{ isIntersecting: boolean }>) => void, options: { rootMargin: string }) => { observe(target: DomElement): void; disconnect(): void }
+    // A page starts once the pane that brought it has come to rest. A closed sidebar's pane touches the screen's edge.
+    const observer = new Observer((entries) => { if (entries.at(-1)?.isIntersecting === true) (window['requestIdleCallback'] as (run: () => void) => void)(() => { seen?.() }) }, { rootMargin: '0px -1px' })
+    observer.observe(element)
+    return () => { observer.disconnect() }
+  }, [element, live, seen])
   return entry?.draw(entry.guest)
 }
 
@@ -228,7 +240,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
    * Each browser's document count and its load in progress. A body that arrives during a load waits for it to end,
    * since a script sent into a document being replaced never answers.
    */
-  const loads = useRef(new Map<number, { document: number; held: Array<{ readonly id: string; readonly body: string }> | undefined }>())
+  const loads = useRef(new Map<number, { document: number; held: Array<{ readonly id: string; readonly run: () => void }> | undefined }>())
 
   const fail = useCallback((id: string, error: string) => { answer({ event: 'result', id, ok: false, error }) }, [answer])
 
@@ -273,8 +285,23 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     }
     const held = entry.held ?? []
     entry.held = undefined
-    for (const body of held) inject(guest, body.id, body.body)
-  }, [fail, inject])
+    for (const request of held) request.run()
+  }, [fail])
+
+  /** Give a page its web view. A page restored in a closed sidebar has none, since loading it would hold up the start. */
+  const enliven = useCallback((id: number) => {
+    if (latest.current.find(guest => guest.id === id)?.live !== false) return
+    setGuests(current => current.map(guest => guest.id === id ? { ...guest, live: true } : guest))
+  }, [])
+
+  /** Run a request in a browser's page now, or once the page it has to wait for has loaded. */
+  const ask = useCallback((guest: number, id: string, run: () => void, duringLoad: boolean) => {
+    if (latest.current.find(candidate => candidate.id === guest)?.live === false && loads.current.get(guest) === undefined) loads.current.set(guest, { document: 0, held: [] })
+    const held = loads.current.get(guest)?.held
+    if (held === undefined || (duringLoad && views.current.has(guest))) run()
+    else held.push({ id, run })
+    enliven(guest)
+  }, [enliven])
 
   const shoot = useCallback(async (guest: number): Promise<string> => {
     const view = shots.current.get(guest)
@@ -297,7 +324,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
       case 'open': {
         const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
         setGuests(current => [...current.filter(guest => guest.id !== message.guest), {
-          id: message.guest, source: message.url, again: false, nonce,
+          id: message.guest, source: message.url, again: false, nonce, live: false,
         }])
         return
       }
@@ -332,16 +359,15 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
       case 'clear-cache':
         views.current.get(message.guest)?.clearCache?.(true)
         return
-      case 'eval': {
-        const held = loads.current.get(message.guest)?.held
-        if (held === undefined) inject(message.guest, message.id, message.body)
-        else held.push({ id: message.id, body: message.body })
+      case 'eval':
+        ask(message.guest, message.id, () => { inject(message.guest, message.id, message.body) }, false)
         return
-      }
       case 'screenshot':
-        shoot(message.guest).then((data) => { answer({ event: 'result', id: message.id, ok: true, value: data }) }, (error: unknown) => {
-          fail(message.id, `the page could not be captured: ${String(error)}`)
-        })
+        ask(message.guest, message.id, () => {
+          shoot(message.guest).then((data) => { answer({ event: 'result', id: message.id, ok: true, value: data }) }, (error: unknown) => {
+            fail(message.id, `the page could not be captured: ${String(error)}`)
+          })
+        }, true)
         return
       case 'capture':
         shoot(message.guest).then(async (data) => {
@@ -384,7 +410,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
         throw new Error(`unknown browser message ${JSON.stringify(unknown)}`)
       }
     }
-  }, [abandon, answer, fail, inject, shoot])
+  }, [abandon, answer, ask, fail, inject, shoot])
 
   const back = useCallback((): boolean => {
     for (const [id, entry] of history.current) {
@@ -428,13 +454,15 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     }
   }, [answer, fail])
 
-  const draw = (guest: Guest): ReactElement => (
+  const draw = (guest: Guest): ReactElement | null => !guest.live ? null : (
         <View
           collapsable={false}
           ref={(view) => { if (view === null) shots.current.delete(guest.id); else shots.current.set(guest.id, view) }}
           style={styles.fill}
         >
           <WebView<object>
+            // A GPU layer of its own: the page fades and slides with its pane, and a popup's blur can show it a second time.
+            androidLayerType="hardware"
             ref={(view) => { if (view === null) views.current.delete(guest.id); else views.current.set(guest.id, view) }}
             // iOS loads a host-less address as a file URL, which throws for about:blank; an empty document with
             // the default about:blank base is the same page on both platforms.
@@ -478,9 +506,9 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
   const drawing = useRef(draw)
   drawing.current = draw
   useLayoutEffect(() => {
-    drawn = new Map(guests.map(guest => [guest.id, { guest, draw: entry => drawing.current(entry) }]))
+    drawn = new Map(guests.map(guest => [guest.id, { guest, seen: () => { enliven(guest.id) }, draw: entry => drawing.current(entry) }]))
     for (const listener of [...drawnListeners]) listener()
-  }, [guests])
+  }, [enliven, guests])
 
   return { handle, back }
 }

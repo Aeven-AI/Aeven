@@ -296,6 +296,8 @@ function useMotion(tag: () => number | undefined, style: Computed, able: boolean
     const joins = known === undefined && before !== style && before.display !== 'none' && from !== undefined
     if (joins) moveView(own, from)
     const timings = [style.driven?.placing, style.driven?.fading, ...(style.driven?.plays ?? []).filter(play => play.count >= 0).map(play => play.timing)]
+    // What the movement brings into view hears of it, though no layout changes.
+    checkVisibility()
     busyFor(QUIET_MS + Math.max(0, ...timings.map(timing => timing === undefined ? 0 : timing.ms + timing.delayMs)))
     const { placing, fading, softening } = (known?.shown === true || joins) && shown ? style.driven ?? {} : {}
     moveView(own, {
@@ -870,7 +872,7 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   )
   if (BackdropView !== undefined) return tag === null ? null : (
     <>
-      <BackdropView target={tag} over={target === behindPopups} sigma={style.blur} ground={processColor(groundOf(element)) as number} radius={typeof radius === 'number' ? radius : 0}
+      <BackdropView target={tag} sigma={style.blur} ground={processColor(groundOf(element)) as number} radius={typeof radius === 'number' ? radius : 0}
         share={typeof radius === 'string' && radius.endsWith('%') ? Number.parseFloat(radius) / 100 : 0} style={BLUR_FILL} pointerEvents="none" />
       {tint}
     </>

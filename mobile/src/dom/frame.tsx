@@ -98,6 +98,8 @@ export function Frame({ element, style, box, props, shared }: MediaProps): React
   return (
     <View {...shared} style={[{ width: 300, height: 150 }, box, { overflow: 'hidden' }]}>
       <WebView<object>
+        // A GPU layer of its own: the page fades and slides with what holds it, and a blur can show it a second time.
+        androidLayerType="hardware"
         ref={view}
         source={holder}
         originWhitelist={['*']}

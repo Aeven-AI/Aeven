@@ -10,22 +10,25 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [~] Right sidebar: nothing native in it got touches (terminal, browser, previews, scrolling), because its column has no width
 - [~] Parts inside something that lets touches through caught them themselves
 - [~] Endless animations ran on for parts nobody sees
-- [~] The Back button does not close an open menu (avatar and options menu seen closing; "+" and composer settings still to check)
+- [x] The Back button does not close an open menu (all four seen closing)
 - [x] Account menu: content behind it blurs
-- [~] Composer popups: the conversation behind them blurs but the composer and its to-dos do not; popups now lie in a layer of their own over the whole app
-- [~] Composer input and buttons stay blurred after a popup was open (blur drew past its edges)
+- [x] Composer popups: the conversation behind them blurs but the composer and its to-dos do not; popups now lie in a layer of their own over the whole app
+- [x] Composer input and buttons stay blurred after a popup was open (blur drew past its edges)
 - [ ] Settings popup in the composer: compare with web
-- [~] Browser: nothing shows between entering an address and the page; show the app's spinner in the page area
-- [~] Browser menu: zoom and clear cache
+- [x] Browser: nothing shows between entering an address and the page; show the app's spinner in the page area
+- [x] Browser menu: zoom and clear cache (seen; clear cache not pressed)
+- [x] Opening a menu over a web page turned the page white; Back left the page instead of closing the menu
+- [x] Right sidebar: its content did not wait for the slide and fade in as on web (`calc()` in transition times was not read)
+- [x] Right sidebar with a web page in it opened in 3 frames; the page did not fade along (60 frames a second now)
 - [ ] Browser menu: clear cookies (Android keeps the app's own sign-in in the same store, so it must spare that) and appearance (Android's web view follows the app and has no switch per page)
-- [ ] Browser: the address field shows the end of a long address, web shows the start
+- [~] Browser: the address field shows the end of a long address, web shows the start
 - [~] App icon: the logo a little smaller, as large as the web app's
 - [ ] Popups and dialogs move as web does now (popup grows from 80%, dialog from 85%, to-do list opens in height; web branch feat/todo-panel-motion)
-- [~] Browser: white background in dark mode, on web as well
+- [x] Browser: white background in dark mode, on web as well
 - [~] Terminal: the key row lies behind the keyboard, as everything at the foot of the page: the page now ends above the keyboard as on web (not seen on screen yet)
-- [~] Formulas are not drawn: KaTeX's layout is now drawn natively (18 formulas compared with web in a browser: equal; not seen in the app yet)
-- [~] Diagrams (Mermaid) are not drawn natively: a hidden page only lays them out, the app draws them (8 kinds compared with web in a browser: equal; not seen in the app yet)
-- [ ] Taps right after starting are missed or late
+- [x] Formulas are not drawn: KaTeX's layout is now drawn natively (seen in the app; a long one scrolls sideways)
+- [x] Diagrams (Mermaid) are not drawn natively: a hidden page only lays them out, the app draws them (seen in the app; its box was 10 px too wide, so the right edge was cut off)
+- [x] Taps right after starting are missed or late (a page in the closed sidebar loaded at the start; it now waits until its pane is seen. Most of the lateness measured on 2026-12-22 was macOS slowing down the hidden emulator)
 - [~] The app stands still for seconds when a page of older messages comes in (searches of the page about 3 times faster; pages of 50 messages instead of 150 were measured and are worse, 2 to 3 times the total)
 - [ ] App card: icons drawn over the file names; folded-out files at the wrong x position
 - [ ] Fades: conversation top and bottom, left sidebar top and bottom, top pill (agent) cut off hard
@@ -33,10 +36,10 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 
 ## Sidebars
 
-- [~] Left toggle stays above the avatar while the sidebar opens and closes
-- [~] Search button keeps its end position; only its alpha changes, with the content
-- [~] Content behind the left sidebar blurs
-- [ ] Right sidebar: a strip stays visible at the edge after a quick close
+- [x] Left toggle stays above the avatar while the sidebar opens and closes
+- [x] Search button keeps its end position; only its alpha changes, with the content
+- [x] Content behind the left sidebar blurs
+- [x] Right sidebar: a strip stays visible at the edge after a quick close
 - [ ] Right sidebar lies under the left toggle button
 - [ ] Right sidebar: design and speed equal to web
 - [ ] Both sidebars as smooth on the phone as on web
@@ -94,9 +97,9 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 
 ## Reported 2026-12-22, 16:00
 
-- [~] Glass of the composer's "+" and send buttons gone, the placeholder gone (the "+" button's blur filled the whole composer)
+- [x] Glass of the composer's "+" and send buttons gone, the placeholder gone (the "+" button's blur filled the whole composer)
 - [~] Bottom corners of the composer 20 px instead of web's 30 px (same cause)
-- [~] Avatar popup and composer settings popup do not open; the "+" popup does (popup layer lost its place while the button redrew)
+- [x] Avatar popup and composer settings popup do not open; the "+" popup does (popup layer lost its place while the button redrew)
 - [~] Composer settings popup 32 px too far left (a parent without an overflow rule counted as clipping)
 - [~] "Create link" label outside its button in Share (boxes stacked in one grid cell were laid below each other; 8 places)
 - [~] Popups and dialogs open and close with main's new motion (closing was skipped natively)
@@ -105,29 +108,32 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Switching conversations fades with the loader, as on web
 - [~] Created and edited files fold open and closed with the to-dos' motion, on web and native
 - [ ] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer)
-- [ ] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start
-- [ ] Left sidebar closing: the options and folder icons slide over the search icon; web clips them there
+- [x] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start (filmed)
+- [x] Left sidebar closing: the options and folder icons stayed in place over the right toggle instead of leaving with the edge
+- [x] A movement jumped ahead one frame at its start and stepped back (two clocks: a view placed late was placed by the time on the wall)
+- [x] Sign-in on iOS: the heading was cut off at the top and bottom
+- [x] The conversation's top fade vanished at once when the left sidebar opened (web hides it too; natively it can stay)
 - [ ] The conversation scrolls far too fast: a short scroll moves it many times as far
 - [~] Loading a conversation shifts its layout and does not end at the end of the conversation (0 px moved after the fade; paragraphs were laid out twice, images forgot their size, an old scroll order overtook a newer one)
 - [x] Switches in Settings: the knob stood outside the track
-- [ ] The "?" beside a settings label stands too low, and on a line of its own at Recovery key
+- [x] The "?" beside a settings label stands too low (at Recovery key it takes a line of its own, as web's rules give at this width)
 - [x] Settings: buttons and the close button are black in dark mode (as on web, whose Settings sets #111 and #000)
 - [~] Scrolling the Settings content is janky (Account: 3 of 285 frames late now)
-- [~] Bullets and numbers of lists in the conversation are missing (bullets seen; numbers use a CSS counter the app did not know, now added, not seen yet)
+- [x] Bullets and numbers of lists in the conversation are missing (bullets seen; numbers use a CSS counter the app did not know, now added, not seen yet)
 - [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
 - [~] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now)
 - [ ] App card: long paths end in … instead of scrolling sideways; the name's pill shows while the header is not pinned
-- [ ] Starting: the JavaScript thread is the bottleneck. On the slowed emulator ready after 4.6–6.6 s (was 9.6 s). Taps right after it are still missed
+- [~] Starting: ready after 2.5 s on the emulator at full speed, of which 0.3 s until the app is mounted; the rest is loading the lists and the conversation
 - [~] App card: its title lies over the buttons right after the conversation loads (sticky parts are placed natively before each frame now)
 - [~] Connecting a service (Settings › Connectors) opens an empty page in the phone's browser instead of the sign-in page
 - [ ] Caching: keep parsed Markdown when a message leaves the screen; keep the last conversations and lists on the phone, so the app opens on them at once
-- [ ] Conversation loader: the avatar and the right toggle disappear for a few seconds after choosing a conversation in the left sidebar
+- [x] Conversation loader: the avatar and the right toggle disappear for a few seconds after choosing a conversation in the left sidebar
 - [x] A conversation can jump away from its end after loading (an old scroll order overtook a newer one)
 - [ ] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes
 - [ ] Black half circle left of the refresh icon in the scrolled left sidebar
 - [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids
 - [ ] An image never shown before still grows from its placeholder to its size, as on web; keep image sizes on the phone
-- [ ] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
+- [~] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
 - [ ] Numbered lists that start at another number than 1 restart at 1, on web as well (its CSS counter ignores `start`)
 - [ ] Scroll to end: button, smooth travel and following the end, compared with web
 - [x] App card: the file details fold open and closed in 360 ms, the conversation stays at its end in every frame (filmed)
@@ -144,10 +150,12 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 
 ## Reported 2026-12-22, 19:45
 
-- [~] Sign-in: button text hangs low (web too on phones: 17 px text in lines meant for 16; fixed in the shared stylesheet)
-- [~] Sign-in on iOS: the notes are white, web has them black
-- [~] Sign-in: inputs (text centred, no automatic capital letters, email keyboard, autofill), field labels 3 px too tall, footer narrower than web's
-- [~] Sign-in: band at the status bar is dark on the light page
-- [~] Markdown: nested rules of the stylesheet were left out (lists, tables, quotes, diagrams)
-- [~] App crashed on a table without a heading row (text size 0)
+- [x] Sign-in: button text hangs low (web too on phones: 17 px text in lines meant for 16; fixed in the shared stylesheet)
+- [x] Sign-in on iOS: the notes are white, web has them black
+- [x] Sign-in: inputs (text centred, no automatic capital letters, email keyboard, autofill), field labels 3 px too tall, footer narrower than web's
+- [x] Sign-in: band at the status bar is dark on the light page
+- [x] Markdown: nested rules of the stylesheet were left out (lists, tables, quotes, diagrams)
+- [x] Markdown: table without columns, code and formulas wrapped instead of scrolling sideways, check boxes too small
+- [x] A numbered formula on its own line broke in two
+- [x] App crashed on a table without a heading row (text size 0)
 - [ ] Web: exponents at full size, last letter of diagram labels cut off (native draws them right)
