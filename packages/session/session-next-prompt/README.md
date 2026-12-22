@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`avn-session-next-prompt` predicts the message a user will send next. When a turn the user started has completed and the agent is idle, one short model call on the conversation's own route writes one line, which the composer shows in grey while its draft is empty. The suggestion is a log-only event, so every device that shows the conversation offers the same one, and it never enters a later request. A new turn or a rewind clears it. Each account turns it off in Settings › General.
+`avn-session-next-prompt` predicts the message a user will send next. When a turn the user started has completed and the agent is idle, one short model call on the conversation's own route writes one line, which the composer shows in grey while its draft is empty. The suggestion is a log-only event, so every device that shows the conversation offers the same one, and it never enters a later request. A new turn or a rewind clears it. Each account turns it off in Settings › General, under Advanced.
 
 ## Table of Contents
 

@@ -189,8 +189,8 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'next-prompt',
-    // Straight after Composer enter (10).
-    order: 12,
+    // Under the Advanced switch (990), second to last, before Permission mode (1011).
+    order: 1010,
     locale: NS,
     inject: (): NextPromptRowInjected => ({
       hooks: { nextPromptEnabled: nextPrompt.enabled },

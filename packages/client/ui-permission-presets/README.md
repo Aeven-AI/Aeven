@@ -25,7 +25,7 @@ This package provides permission preset surfaces for two lifetimes in the Web GU
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this plugin alongside the settings and commands packages; the permission row then appears in General settings, and the `/permission` picker replaces the bare command invocation. The current-session picker is available exactly while the projection key is present; a permission-less composition shows neither picker nor Settings row.
+Mount this plugin alongside the settings and commands packages; the permission row then appears as the last Advanced row in General settings, and the `/permission` picker replaces the bare command invocation. The current-session picker is available exactly while the projection key is present; a permission-less composition shows neither picker nor Settings row.
 
 ### The picker
 

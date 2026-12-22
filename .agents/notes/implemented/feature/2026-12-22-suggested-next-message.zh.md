@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决定
 
-[`session-next-prompt`](../../../../packages/session/session-next-prompt/README.zh.md) 在用户发起的轮次完成、智能体空闲后发出一次简短的模型调用，并把建议的消息写入日志。[`ui-conversation`](../../../../packages/client/ui-conversation/README.zh.md) 用它替换占位文字。按 Tab 或右方向键填入，触摸屏上点按填入；在用户发送之前不会发送任何内容。“设置 › 通用”为每个账户提供一个开关，默认开启。
+[`session-next-prompt`](../../../../packages/session/session-next-prompt/README.zh.md) 在用户发起的轮次完成、智能体空闲后发出一次简短的模型调用，并把建议的消息写入日志。[`ui-conversation`](../../../../packages/client/ui-conversation/README.zh.md) 用它替换占位文字。按 Tab 或右方向键填入，触摸屏上点按填入；在用户发送之前不会发送任何内容。“设置 › 通用”的“高级”下为每个账户提供一个开关，默认开启。
 
 调用使用会话自己的提供方与模型。建议是会话事件，因此账户的各设备显示同一条。`Session.append()` 对仅写入日志的事件接受 `{ ignorable: true }`，两个事件都带有它：已同步的会话在不认识它们的构建上仍能打开。
 
