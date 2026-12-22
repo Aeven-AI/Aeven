@@ -6,6 +6,8 @@
 }
 
 .body {
+  /* Keeps the header's z-index inside this section. */
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   font-size: 1rem;
@@ -14,6 +16,9 @@
 }
 
 .header {
+  /* Takes presses where the open list's top fade reaches under it. */
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -54,22 +59,35 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* Opens and closes the list. Every row is one 1.5rem line, so the open height follows from the row count and
-   needs no `calc-size()`, which Safari and the native client do not have. It is the 8px under the header plus the
-   list: its rows and the 8px gaps between them, up to the list's own max-height. */
+/* Opens and closes the list, and fades it at both ends. Every row is one 1.5rem line, so the open height follows
+   from the row count and needs no `calc-size()`, which Safari and the native client do not have: the rows and the
+   8px gaps between them, up to the scroll cap, plus a fade's height at each end. The list pads its ends by the same
+   height, so its first and last rows are clear of the fades at the ends of the scroll. The margins lay the fades
+   over the 8px under the header and the section's bottom padding, so they add no space. */
 .reveal {
-  --avn-todo-list-max-height: 180px;
+  --avn-todo-rows-max-height: 180px;
+  --avn-todo-fade: 12px;
 
   flex: none;
   height: 0;
+  margin: 0;
   overflow: hidden;
-  transition-property: height;
+  transition-property: height, margin-top, margin-bottom;
   transition-duration: 360ms;
   transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--avn-todo-fade),
+    #000 calc(100% - var(--avn-todo-fade)),
+    transparent 100%
+  );
 }
 
 .reveal[data-open] {
-  height: calc(8px + min(var(--avn-todo-count) * (1.5rem + 8px) - 8px, var(--avn-todo-list-max-height)));
+  height: calc(min(var(--avn-todo-count) * (1.5rem + 8px) - 8px, var(--avn-todo-rows-max-height)) + 2 * var(--avn-todo-fade));
+  margin-top: calc(8px - var(--avn-todo-fade));
+  margin-bottom: calc(0px - var(--avn-todo-fade));
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -82,10 +100,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  margin: 8px 0 0;
-  padding: 0;
+  margin: 0;
+  padding: var(--avn-todo-fade) 0;
   list-style: none;
-  max-height: var(--avn-todo-list-max-height);
+  box-sizing: border-box;
+  max-height: calc(var(--avn-todo-rows-max-height) + 2 * var(--avn-todo-fade));
   overflow-y: auto;
 }
 
