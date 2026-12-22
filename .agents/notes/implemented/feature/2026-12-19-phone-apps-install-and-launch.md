@@ -10,7 +10,7 @@ The preview of a phone app ended its bar with Publish, as a website does, and Pu
 
 ## Decision
 
-The bar of a phone app, and of its code, ends with Launch and Install instead of Publish. Install tries the app on an iPhone through TestFlight or on an Android phone by direct download. Launch shows the app's store listing, where it stands in the App Store, and the file for Google Play. Share puts the browser version online with the phone drawn around it, so no second action does.
+The bar of a phone app, and of its code, ends with Install instead of Publish, and its options menu begins with Share and Launch app. Install tries the app on an iPhone through TestFlight or on an Android phone by direct download. Launch shows the app's store listing, where it stands in the App Store, and the file for Google Play. Share puts the browser version online with the phone drawn around it, so no second action does.
 
 - **The build runs where the app and the tools are.** The desktop Host already holds the project, the device service already finds the Android SDK and Java, and a Mac with Xcode builds for iPhone. No build service or extra account is involved.
 - **It runs in a folder of its own.** `expo prebuild` writes native projects and changes `app.json`, and the builds write gigabytes. In the app's folder all of it would show in the file tree, reach file sync and the kept versions, and invite the agent to edit generated code. The copy keeps its packages and native projects, so a later build is much shorter than the first.

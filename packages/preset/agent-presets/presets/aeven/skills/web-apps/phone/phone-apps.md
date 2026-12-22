@@ -63,11 +63,11 @@ Follow `$SKILL/database/backend.md` with these differences:
 
 ## Giving it to people
 
-Three buttons above the preview do this, and the person presses them. When they ask you instead, such as “install it on my phone” or “put it in the App Store”, call `phone_app`: it starts the same build and opens the same dialog for them. Say what is next for them, in a sentence, and end your reply: the dialog follows the build. Never ask for an Apple or Google password or key: Æven's own dialogs take what is needed.
+Three controls above the preview do this, and the person presses them. When they ask you instead, such as “install it on my phone” or “put it in the App Store”, call `phone_app`: it starts the same build and opens the same dialog for them. Say what is next for them, in a sentence, and end your reply: the dialog follows the build. Never ask for an Apple or Google password or key: Æven's own dialogs take what is needed.
 
 - **Install** puts the app on the person's own phone. For Android, Æven builds it on their computer and shows a code that the phone scans on the same Wi-Fi; it needs Android Studio there. In Æven's cloud it builds in about a minute and the phone needs no shared Wi-Fi. Opened on the Android phone itself, the dialog shows no code there: the phone downloads the app when it is ready. For iPhone it goes through TestFlight, which needs a Mac with Xcode and CocoaPods and a paid Apple developer account.
-- **Launch your app**, the round button beside it, prepares the stores: the App Store through the same TestFlight build, which the person then submits for review in App Store Connect, and a file to upload in Google Play Console.
-- **Share** puts the browser version online in a drawn phone, at an address that opens anywhere.
+- **Launch app**, in the options menu beside it, prepares the stores: the App Store through the same TestFlight build, which the person then submits for review in App Store Connect, and a file to upload in Google Play Console.
+- **Share**, first in the same menu, puts the browser version online in a drawn phone, at an address that opens anywhere.
 
 The first build takes several minutes. When one fails, the dialog names the cause; fix it in the app's own files.
 

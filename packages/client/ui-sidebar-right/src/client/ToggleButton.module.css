@@ -28,10 +28,12 @@
   cursor: pointer;
 }
 
-/* The left sidebar's three-line fold glyph at its own 18px grapheme. */
+/* The left sidebar's three-line fold glyph at its own 18px grapheme, mirrored so
+   its lines end at the right. */
 .toggleIcon {
   width: 18px;
   height: 18px;
+  transform: scaleX(-1);
 }
 
 /* At the small breakpoint it grows with the band's other controls to a 40px

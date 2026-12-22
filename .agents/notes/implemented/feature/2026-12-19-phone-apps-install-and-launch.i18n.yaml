@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-19-phone-apps-install-and-launch.md
-2026-12-19-phone-apps-install-and-launch.md: 63cd85860799a7f7bea32567d7e6cf142718aa12
-2026-12-19-phone-apps-install-and-launch.zh.md: dbe67a269344a3d82660891ecd7a7f75a9adfadc
+2026-12-19-phone-apps-install-and-launch.md: 33a569331c272afdca0a90d76558008f4a23eebe
+2026-12-19-phone-apps-install-and-launch.zh.md: c49f6c2296a0e0e3527f30ce708b9dc8625434c2

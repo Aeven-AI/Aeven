@@ -32,8 +32,8 @@ import {
   Button, extensionOf, fileGlyph, fileKindOf, ImageLightbox, IconLucideAppWindowMac, IconLucideArrowDownToLine,
   IconLucideCheck, IconLucideCode, IconLucideFile, IconLucideFolder, IconLucideFolderOpen, IconLucideGlobe,
   IconLucideHistory, IconLucideList, IconLucideListIndentDecrease, IconLucideListIndentIncrease,
-  IconLucideRefreshCw, IconLucideSearch, IconLucideShare2, IconLucideTablet, IconLucideTvMinimalPlay, IconLucideX,
-  MarkdownText, Menu,
+  IconLucideRectangleVerticalArrowDown, IconLucideRefreshCw, IconLucideSearch, IconLucideShare2, IconLucideTablet,
+  IconLucideTvMinimalPlay, IconLucideX, MarkdownText, Menu,
   Modal, Spinner, Tooltip,
   VideoPlayer, videoPlayerLabels, writeClipboard,
   type ImageLightboxLabels, type MarkdownLabels, type MenuEntry,
@@ -62,7 +62,7 @@ import {
 } from './app-preview.ts'
 import { PhoneFrame, usePhoneControls, type PhoneDeviceAccess } from './PhoneFrame.tsx'
 import { InstallButton } from './InstallButton.tsx'
-import { LaunchButton } from './LaunchButton.tsx'
+import { LaunchDialog } from './LaunchDialog.tsx'
 import { PublishDialog } from './PublishDialog.tsx'
 import { ShareDialog, useShareLinks } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
@@ -2321,6 +2321,7 @@ function FileView({
   const [published, setPublished] = useState<PublishedPage | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
+  const [launchOpen, setLaunchOpen] = useState(false)
   const shareLinks = useShareLinks()
   // The Host's answer for this page and when it was asked for, until the frame's first request for a grant takes the
   // one that came with it.
@@ -2469,7 +2470,9 @@ function FileView({
     share: !failure.lost && onDevice === true ? kept.share : 'none',
   } as const
   const failureScreen = failure === null ? null : <FileFailure reason={failure} name={name} t={t} onRetry={onRefresh} />
-  const shareButton = places.share === 'none' ? null : places.share === 'held' ? <span className={css.heldPlace} aria-hidden /> : (
+  // A web page's and a phone app's options menu holds Share, in either view; any other file has the button in its bar.
+  const sharesInMenu = (isHtml && !isFilm) || phonePage !== null
+  const shareButton = sharesInMenu || places.share === 'none' ? null : places.share === 'held' ? <span className={css.heldPlace} aria-hidden /> : (
     <Tooltip label={t('share.tooltip')} side="top" anchor="icon">
       <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
         <IconLucideShare2 />
@@ -2642,8 +2645,8 @@ function FileView({
   // Restore. A review asked for this file opens it on the version kept before the agent's latest change.
   const [historyDialog, setHistoryDialog] = useState<{ readonly prefer: 'latest' | 'agent' } | null>(null)
   const [versionsOpen, setVersionsOpen] = useState(false)
-  // Close, Reload, the tree toggle, Download and Earlier versions sit, in that order, in one menu under the bar's
-  // options button.
+  // One menu under the bar's options button holds, in this order, a page's or phone app's Share and Launch, or any other
+  // file's Close, then Reload, the tree toggle, Download and Earlier versions.
   const [optionsOpen, setOptionsOpen] = useState(false)
   const reviewed = useRef(false)
   useEffect(() => {
@@ -2764,7 +2767,7 @@ function FileView({
     </Tooltip>
   )
   useEffect(() => { setTyped(shownPath) }, [shownPath])
-  // The options menu, drawn as a list glyph, sits after Share on every file.
+  // The options menu, drawn as a list glyph, sits after the file's own controls on every file.
   const optionsMenu = (
     <Menu
       open={optionsOpen}
@@ -2772,7 +2775,10 @@ function FileView({
       align="end"
       onClose={() => { setOptionsOpen(false) }}
       items={[
-        { id: 'close', label: t('file.close'), icon: <IconLucideX /> },
+        ...sharesInMenu ? [] : [{ id: 'close', label: t('file.close'), icon: <IconLucideX /> }],
+        ...sharesInMenu && places.share === 'shown' ? [{ id: 'share', label: t('share.tooltip'), icon: <IconLucideShare2 /> }] : [],
+        ...places.publish === 'shown' && installed !== null
+          ? [{ id: 'launch', label: t('launch.button'), icon: <IconLucideRectangleVerticalArrowDown /> }] : [],
         // A page reloads from its path pill's refresh button instead.
         ...media || isHtml ? [] : [{ id: 'reload', label: t('file.refresh'), icon: <IconLucideRefreshCw /> }],
         ...canDock && !showPreview ? [{
@@ -2797,6 +2803,8 @@ function FileView({
       onSelect={(id) => {
         setOptionsOpen(false)
         if (id === 'close') onClose()
+        else if (id === 'share') setShareOpen(true)
+        else if (id === 'launch') setLaunchOpen(true)
         else if (id === 'reload') onRefresh()
         else if (id === 'tree') onToggleTree()
         else if (id === 'history') setHistoryDialog({ prefer: 'latest' })
@@ -2965,7 +2973,7 @@ function FileView({
         {optionsMenu}
         {places.publish === 'shown' && installed !== null && (
           <>
-            <LaunchButton key={`launch:${installed}`} sessionId={sessionId} path={installed} name={installedName} draft={draft} asked={asked} onAsked={onPhoneWindow} t={t} />
+            <LaunchDialog key={`launch:${installed}`} open={launchOpen} onOpen={setLaunchOpen} sessionId={sessionId} path={installed} name={installedName} draft={draft} asked={asked} onAsked={onPhoneWindow} t={t} />
             <InstallButton key={`install:${installed}`} sessionId={sessionId} path={installed} name={installedName} asked={asked} onAsked={onPhoneWindow} t={t} />
           </>
         )}
