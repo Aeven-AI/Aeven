@@ -220,7 +220,7 @@ export function apply(ctx: ClientContext): void {
   })
 
   // Where the composer shows the seat: the Options menu's last row or the
-  // control row. Its Settings row sits right after Conversation display.
+  // control row. Its Settings row sits right after Chat display.
   const placement = new ModelSeatPlacementPolicy(
     ctx.settingsScope.bind<ModelSelectionSettings>({ namespace: MODEL_SELECTION_SETTINGS_NAMESPACE }),
   )

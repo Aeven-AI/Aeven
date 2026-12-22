@@ -282,7 +282,7 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'notifications',
-    // The first Advanced row, under the Advanced switch (990).
+    // The first Advanced row, under the Advanced heading (990).
     order: 991,
     locale: NS,
     inject: (): NotificationsRowInjected => ({

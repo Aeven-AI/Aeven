@@ -15,7 +15,7 @@ kind: "package-reference"
 
 无论在桌面外壳还是网页上，本回合内其代理在扩展标签页中操作过的会话，都会通过扩展的 `indicate` 操作把移交和回合结束告诉那个标签页（`extension-attention.ts`）：移交时发送带有代理说明的 `input`，回合结束（`api-session/status` 为 false）时发送 `done`，除非还有移交在等待。扩展在标签页中并以通知显示这两种情况；不认识 `indicate` 的旧扩展会拒绝它，这一拒绝会被忽略。
 
-在 Æven 手机应用中（外壳的 `browser` 能力），窗格与桌面相同：`<avn-mobile-browser>` 占位元素位于 `<webview>` 所在的位置，应用在其正上方叠放一个原生 web view（`mobile-guest.ts`、mobile `src/browser.tsx`）。布局移动时占位元素报告其矩形；菜单、对话框或地址栏建议与之重叠时，web view 移到屏幕外。代理的页面操作针对该 web view 运行同一个 `@aeven/browser-engine`：`mobile-cdp.ts` 用应用在页面中运行的 JavaScript 应答引擎发送的 Chrome DevTools Protocol 命令，不受页面 Content-Security-Policy 约束。鼠标和按键输入以 DOM 事件派发，截图由应用按 CSS 像素尺寸生成，指针使用同一个覆盖层脚本。引擎和指针脚本由 Web 构建作为单独文件提供，页面在 `<meta name="avn-browser-engine">` 和 `<meta name="avn-browser-overlay">` 中给出其地址，只有手机会导入它们。三点菜单在手机上只提供重新加载：手机 web view 没有 DevTools、外观覆盖、缩放档位或可清除的分区。“在…中打开”控件在应用的浏览器面板中打开页面，“使用你的 Chrome”一行不显示。
+在 Æven 手机应用中（外壳的 `browser` 能力），窗格与桌面相同：`<avn-mobile-browser>` 占位元素位于 `<webview>` 所在的位置，应用在其正上方叠放一个原生 web view（`mobile-guest.ts`、mobile `src/browser.tsx`）。布局移动时占位元素报告其矩形；菜单、对话框或地址栏建议与之重叠时，web view 移到屏幕外。代理的页面操作针对该 web view 运行同一个 `@aeven/browser-engine`：`mobile-cdp.ts` 用应用在页面中运行的 JavaScript 应答引擎发送的 Chrome DevTools Protocol 命令，不受页面 Content-Security-Policy 约束。鼠标和按键输入以 DOM 事件派发，截图由应用按 CSS 像素尺寸生成，指针使用同一个覆盖层脚本。引擎和指针脚本由 Web 构建作为单独文件提供，页面在 `<meta name="avn-browser-engine">` 和 `<meta name="avn-browser-overlay">` 中给出其地址，只有手机会导入它们。三点菜单在手机上只提供重新加载：手机 web view 没有 DevTools、外观覆盖、缩放档位或可清除的分区。“在…中打开”控件在应用的浏览器面板中打开页面，“你的 Chrome”一行不显示。
 
 在移动端布局中，扩展提示框的每个操作按钮各占一行，宽度与对话框的内容区一致。
 

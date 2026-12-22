@@ -103,7 +103,7 @@ describe('Chat apply wiring', () => {
     expect(b.runtime.slots.spec('conversation.chat.node'))
       .toMatchObject({ kind: 'keyed', scope: 'session' })
     expect(b.runtime.slots.entries('settings.general.item').map(row => row.options.id))
-      .toEqual(['composer-enter'])
+      .toEqual(['next-prompt', 'composer-enter'])
     expect(b.runtime.slots.entries('settings.appearance.item').map(row => row.options.id))
       .toEqual(['text-animation', 'transcript-view'])
     expect(b.runtime.slots.entries('details')).toHaveLength(1)

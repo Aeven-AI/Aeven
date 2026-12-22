@@ -174,8 +174,8 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'composer-enter',
-    // Straight after the language row, which the section leads with.
-    order: 10,
+    // Under the Advanced heading (990), after Suggestions (1010), before Permissions (1012).
+    order: 1011,
     locale: NS,
     inject: (): EnterBehaviorRowInjected => ({
       hooks: { busyEnter: submissionPolicy.busyEnter },
@@ -189,7 +189,7 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'next-prompt',
-    // Under the Advanced switch (990), second to last, before Permission mode (1011).
+    // Under the Advanced heading (990), before Enter while busy (1011) and Permissions (1012).
     order: 1010,
     locale: NS,
     inject: (): NextPromptRowInjected => ({
@@ -204,7 +204,7 @@ export function apply(ctx: Context): void {
     ctx.slots.inject('settings.general.item', () => ctx.slots.register({
       name: 'settings.general.item',
       id: 'reply-haptics',
-      // After Composer enter (10), before the browser's search engine (30).
+      // After the language row, before the browser's search engine (30).
       order: 15,
       locale: NS,
       inject: (): ReplyHapticsRowInjected => ({

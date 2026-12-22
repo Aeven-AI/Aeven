@@ -33,7 +33,7 @@ Models stay grouped by provider, and each row carries the provider name as its d
 
 ### Seat placement
 
-Settings › General › Appearance carries a **Model selector location** row right after Conversation display. **In menu**, the default, draws the seat as the last row of the composer Options popup, and its Model/Effort chooser opens beside that row; **In composer** keeps the seat as its own disc on the control row. The choice is the `placement` field of the account-reach `ui-model-selection` settings section that this package registers on the Host; the composer renders the seat at both sites and the instance at the site that does not match renders nothing.
+Settings › General › Appearance carries a **Model selector** row right after Chat display. **In menu**, the default, draws the seat as the last row of the composer Options popup, and its Model/Effort chooser opens beside that row; **In composer** keeps the seat as its own disc on the control row. The choice is the `placement` field of the account-reach `ui-model-selection` settings section that this package registers on the Host; the composer renders the seat at both sites and the instance at the site that does not match renders nothing.
 
 ### Unroutable sessions
 
