@@ -53,6 +53,8 @@ export type MobileBrowserEvent =
 
 /** The page's link to the shell's browsers. */
 export interface MobileShell {
+  /** Whether the shell draws a guest inside its placeholder, so the placeholder reports no frame. */
+  readonly inPlace: boolean
   /**
    * Send one message to the shell.
    * @param message - the message.
@@ -82,6 +84,7 @@ export function mobileShell(): MobileShell | undefined {
   const native = scope.ReactNativeWebView
   if (scope.avnMobile?.capabilities.includes('browser') !== true || native === undefined) return undefined
   return {
+    inPlace: scope.avnMobile.capabilities.includes('browser-in-place'),
     post: (message) => { native.postMessage(JSON.stringify({ type: 'browser', ...message })) },
     listen: (listener) => {
       const handle = (event: Event): void => { listener((event as CustomEvent<MobileBrowserEvent>).detail) }

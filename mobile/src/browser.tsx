@@ -1,18 +1,18 @@
 /**
- * The sidebar browser's native half. The page holds a placeholder where the right sidebar shows a browser and sends
- * its rectangle; this layer lays one native web view over each placeholder, loads and steers it on the page's
- * request, runs the page's function bodies in it (the agent's actions, `@aeven/client-ui-sidebar-browser`
+ * The sidebar browser's native half. The client holds a placeholder element where the right sidebar shows a browser;
+ * this module draws one native web view inside each placeholder, loads and steers it on the client's request, runs the page's function bodies in it (the agent's actions, `@aeven/client-ui-sidebar-browser`
  * `mobile-cdp.ts`), and reports its loads back as `aeven:browser` window events.
  *
  * A browsed page is not trusted: it gets none of the shell's bridge, and what it posts reaches the Æven page only as
  * the data of an answer or a console line.
  */
 
-import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
 import { Dimensions, Linking, PixelRatio, StyleSheet, View, type HostInstance } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
 import { captureRef } from 'react-native-view-shot'
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
+import type { DomElement } from './dom/document'
 
 /** A rectangle of the Æven page's viewport, in CSS pixels, which are the screen's points. */
 interface Frame {
@@ -164,15 +164,29 @@ interface Guest {
    * view loads a source only when it differs from the last one, and `method` is the one field that changes nothing.
    */
   readonly again: boolean
-  /** Where it shows, or null while it waits off screen. */
-  readonly frame: Frame | null
-  /** The size it last showed at, kept off screen so its page does not reflow. */
-  readonly size: { readonly width: number; readonly height: number }
   /** The key its answers carry. */
   readonly nonce: string
 }
 
-/** The layer and the operations the shell's screen calls. */
+/** The open browsers with how to draw them, read by the placeholders that hold them. */
+let drawn: ReadonlyMap<number, { readonly guest: Guest; readonly draw: (guest: Guest) => ReactElement }> = new Map()
+const drawnListeners = new Set<() => void>()
+const subscribeDrawn = (listener: () => void): (() => void) => { drawnListeners.add(listener); return () => { drawnListeners.delete(listener) } }
+/** The placeholder element of each mounted browser. */
+const placeholders = new Map<number, DomElement>()
+
+/** The native web view of one placeholder element. */
+export function PlacedBrowser({ element }: { readonly element: DomElement }): ReactNode {
+  const id = (element['getWebContentsId'] as () => number).call(element)
+  const entry = useSyncExternalStore(subscribeDrawn, () => drawn.get(id))
+  useLayoutEffect(() => {
+    placeholders.set(id, element)
+    return () => { placeholders.delete(id) }
+  }, [element, id])
+  return entry?.draw(entry.guest)
+}
+
+/** The operations the shell calls. */
 export interface BrowserLayer {
   /** Apply one browser message of the Æven page. */
   handle(message: BrowserMessage): void
@@ -181,14 +195,12 @@ export interface BrowserLayer {
    * @returns true when a browser took the step.
    */
   back(): boolean
-  /** The native browsers, drawn over the Æven page. */
-  readonly layer: ReactElement
 }
 
 /**
  * The native browsers the Æven page has open.
  * @param answer - dispatches one `aeven:browser` event in the Æven page.
- * @returns the layer.
+ * @returns the operations; {@link PlacedBrowser} draws the web views.
  */
 export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer {
   const [guests, setGuests] = useState<readonly Guest[]>([])
@@ -198,7 +210,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
   const views = useRef(new Map<number, WebView<object>>())
   const shots = useRef(new Map<number, HostInstance>())
   /** The browsers' latest history state, which the back button reads. */
-  const history = useRef(new Map<number, { canGoBack: boolean; shown: boolean }>())
+  const history = useRef(new Map<number, { canGoBack: boolean }>())
   /** Function bodies the page waits on, by request id, with the guest they run in and the document they went to. */
   const pending = useRef(new Map<string, { readonly guest: number; readonly document: number }>())
   /**
@@ -257,10 +269,11 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     const view = shots.current.get(guest)
     const entry = latest.current.find(candidate => candidate.id === guest)
     if (view === undefined || entry === undefined) throw new Error('the browser has closed')
+    const size = placeholders.get(guest)?.getBoundingClientRect() ?? Dimensions.get('window')
     // CSS pixels, so a point the agent reads off the picture is a point it can click; the capture size is in device
     // pixels' points, so it is divided by the pixel ratio.
     const ratio = PixelRatio.get()
-    return await captureRef(view, { format: 'jpg', quality: 0.8, result: 'base64', width: entry.size.width / ratio, height: entry.size.height / ratio })
+    return await captureRef(view, { format: 'jpg', quality: 0.8, result: 'base64', width: size.width / ratio, height: size.height / ratio })
   }, [])
 
   const handle = useCallback((message: BrowserMessage): void => {
@@ -271,10 +284,9 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
         setGuests([])
         return
       case 'open': {
-        const window = Dimensions.get('window')
         const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
         setGuests(current => [...current.filter(guest => guest.id !== message.guest), {
-          id: message.guest, source: message.url, again: false, frame: null, size: { width: window.width, height: window.height }, nonce,
+          id: message.guest, source: message.url, again: false, nonce,
         }])
         return
       }
@@ -283,16 +295,8 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
         history.current.delete(message.guest)
         setGuests(current => current.filter(guest => guest.id !== message.guest))
         return
-      case 'frame': {
-        const entry = history.current.get(message.guest)
-        if (entry !== undefined) entry.shown = message.frame !== null
-        setGuests(current => current.map(guest => guest.id !== message.guest ? guest : {
-          ...guest,
-          frame: message.frame,
-          size: message.frame === null ? guest.size : { width: message.frame.width, height: message.frame.height },
-        }))
+      case 'frame': // The view sits inside its placeholder and moves with it.
         return
-      }
       case 'load':
         // Through the source, so a page that ignores script still loads the address.
         setGuests(current => current.map(guest => guest.id !== message.guest ? guest : { ...guest, source: message.url, again: !guest.again }))
@@ -365,7 +369,8 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
 
   const back = useCallback((): boolean => {
     for (const [id, entry] of history.current) {
-      if (!entry.shown || !entry.canGoBack) continue
+      const rect = placeholders.get(id)?.getBoundingClientRect()
+      if (!entry.canGoBack || rect === undefined || rect.width === 0 || rect.left >= Dimensions.get('window').width) continue
       views.current.get(id)?.goBack()
       return true
     }
@@ -400,16 +405,11 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     }
   }, [answer, fail])
 
-  const layer = useMemo(() => (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-      {guests.map(guest => (
+  const draw = (guest: Guest): ReactElement => (
         <View
-          key={guest.id}
           collapsable={false}
           ref={(view) => { if (view === null) shots.current.delete(guest.id); else shots.current.set(guest.id, view) }}
-          style={[styles.guest, guest.frame === null
-            ? { left: -2 * guest.size.width, top: 0, width: guest.size.width, height: guest.size.height }
-            : { left: guest.frame.x, top: guest.frame.y, width: guest.frame.width, height: guest.frame.height }]}
+          style={styles.fill}
         >
           <WebView<object>
             ref={(view) => { if (view === null) views.current.delete(guest.id); else views.current.set(guest.id, view) }}
@@ -432,8 +432,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
             }}
             onError={(event) => { answer({ guest: guest.id, event: 'load-error', url: event.nativeEvent.url, description: event.nativeEvent.description }) }}
             onNavigationStateChange={(state) => {
-              const entry = history.current.get(guest.id)
-              history.current.set(guest.id, { canGoBack: state.canGoBack, shown: entry?.shown ?? guest.frame !== null })
+              history.current.set(guest.id, { canGoBack: state.canGoBack })
               answer({ guest: guest.id, event: 'state', ...pageState(state) })
             }}
             onShouldStartLoadWithRequest={(request) => {
@@ -452,14 +451,17 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
             setSupportMultipleWindows={false}
           />
         </View>
-      ))}
-    </View>
-  ), [answer, guests, loadEnded, loadStarted, receive])
+  )
+  const drawing = useRef(draw)
+  drawing.current = draw
+  useLayoutEffect(() => {
+    drawn = new Map(guests.map(guest => [guest.id, { guest, draw: entry => drawing.current(entry) }]))
+    for (const listener of [...drawnListeners]) listener()
+  }, [guests])
 
-  return { handle, back, layer }
+  return { handle, back }
 }
 
 const styles = StyleSheet.create({
-  guest: { position: 'absolute', overflow: 'hidden' },
   fill: { flex: 1 },
 })

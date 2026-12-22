@@ -5,7 +5,7 @@
 
 import {
   Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
-  createElement as h, type ComponentRef, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
+  createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
 import { Animated as NativeAnimated, Image, Platform, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, steps } from 'react-native-reanimated'
@@ -20,7 +20,7 @@ import { markup } from './html'
 import { Frame, Sound, Video } from './media'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
 import { useRow } from './rows'
-import { EMPTY, FOCUS, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
+import { EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
 import { tags } from './tags'
 import { split } from './values'
@@ -109,6 +109,21 @@ export function restyleInside(element: DomElement): void {
   for (const child of element.childElements) if (restyle(child)) changed = true
   if (changed) for (const child of element.childElements) child.followPlace?.()
 }
+
+/**
+ * Turn a state on for an element and everything around it, off for the elements that had it before.
+ * @param flag - the selector state bit.
+ * @param element - innermost element in the state, or null for none.
+ */
+export function mark(flag: number, element: DomElement | null): void {
+  const before = marked.get(flag) ?? []
+  const now: DomElement[] = []
+  for (let node = element; node !== null && node !== document.body; node = node.parentElement) now.unshift(node)
+  marked.set(flag, now)
+  for (const node of before) if (!now.includes(node)) { node.flags &= ~flag; restyle(node) }
+  for (const node of now) if ((node.flags & flag) === 0) { node.flags |= flag; restyle(node) }
+}
+const marked = new Map<number, readonly DomElement[]>()
 
 /** Where an element stands among its siblings, in the values its rules and margins read. */
 function placeOf(element: DomElement, exact: boolean): Position | undefined {
@@ -336,10 +351,33 @@ function motionEnd(value: unknown, delays: unknown): number {
   return Array.isArray(value) ? Math.max(0, ...value.map((entry, index) => ms(entry) + ms((delays as unknown[] | undefined)?.[index]))) : 0
 }
 
-function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
+/** Native views for custom elements, by tag. */
+export const natives = new Map<string, ComponentType<{ readonly element: DomElement }>>()
+
+/** An element the page made and appended itself. */
+function MadeElement({ element }: { element: DomElement }): ReactNode {
+  const { class: className, style: _style, ...attributes } = element.attributes
+  const children = [...element.ownText === '' ? [] : [element.ownText], ...madeOf(element)]
+  return <HostElement tag={element.localName} made={element} props={{ ...attributes, ...className === undefined ? {} : { className }, children } as Props} />
+}
+const madeKeys = new WeakMap<DomElement, number>()
+let madeCount = 0
+function madeOf(element: DomElement): ReactNode[] {
+  return element.made.map((child) => {
+    if (child.localName === '#text') return child.ownText
+    let key = madeKeys.get(child)
+    if (key === undefined) madeKeys.set(child, key = madeCount++)
+    return <MadeElement key={`made-${String(key)}`} element={child} />
+  })
+}
+
+function HostElement({ tag, props: asked, made }: { tag: string; props: Props; made?: DomElement }): ReactNode {
   const around = use(SurroundingsContext) ?? bodySurroundings()
   const [, rerender] = useReducer((count: number) => count + 1, 0)
-  const [element] = useState(() => { const created = new DomElement(tag); created.update = rerender; return created })
+  const [element] = useState(() => made ?? new DomElement(tag))
+  element.update = rerender
+  // What the page appended to a React element follows React's own children.
+  const props = made !== undefined || element.made.length === 0 ? asked : { ...asked, children: [...flatten(asked.children), ...madeOf(element)] }
   const [focused, setFocused] = useState(false)
   element.props = props
   element.parentElement = around.element
@@ -353,7 +391,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   const given = flatten(markedUp)
   const state = (focused ? FOCUS : 0) | (given.length === 0 ? EMPTY : 0)
   const inline = inlineOf(props['style'], element.inlineStyle)
-  const nodeUnder = (parent: StyleNode): StyleNode => parent.child(tag, className, attributes, state, element.place, inline)
+  const nodeUnder = (parent: StyleNode): StyleNode => parent.child(tag, className, attributes, state | element.flags, element.place, inline)
   const node = nodeUnder(around.element.node as StyleNode)
   const style = compute(node)
   element.nodeUnder = nodeUnder
@@ -369,7 +407,8 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
     const parent = around.element
     parent.childElements.add(element)
     const untrack = trackMounted(element)
-    return () => { parent.childElements.delete(element); untrack() }
+    element.plug(true)
+    return () => { parent.childElements.delete(element); untrack(); element.plug(false) }
   }, [element, around.element])
 
   // Sibling rules (`:first-child`, `+`) need the element's place, which only the mounted tree knows.
@@ -468,6 +507,8 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
     if (type === 'checkbox' || type === 'radio') return <Check {...control} />
     if (type === 'file' || type === 'hidden') return null
   }
+  const Native = natives.get(tag)
+  if (Native !== undefined) return <View {...shared} style={[box, { overflow: 'hidden' }] as never}><Native element={element} /></View>
   if (tag === 'select') return <Select element={element} style={style} box={box} props={props} shared={shared} options={optionsOf(items)} />
   if (tag === 'video') return <Video element={element} style={style} box={box} props={props} shared={shared} />
   if (tag === 'audio') return <Sound element={element} style={style} box={box} props={props} shared={shared} />
@@ -726,8 +767,8 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
         send('change')
       }}
       onSelectionChange={(event) => { element.selection = { ...event.nativeEvent.selection }; document.dispatchEvent(new DomEvent('selectionchange')); send('select') }}
-      onFocus={() => { document.activeElement = element; onFocused(true); send('focus') }}
-      onBlur={() => { if (document.activeElement === element) document.activeElement = document.body; onFocused(false); send('blur') }}
+      onFocus={() => { document.activeElement = element; onFocused(true); mark(FOCUS_WITHIN, element); send('focus') }}
+      onBlur={() => { if (document.activeElement === element) { document.activeElement = document.body; mark(FOCUS_WITHIN, null) } onFocused(false); send('blur') }}
       onKeyPress={(event) => { send('keydown', { key: event.nativeEvent.key, code: event.nativeEvent.key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, keyCode: event.nativeEvent.key === 'Enter' ? 13 : 0 }) }}
       onSubmitEditing={() => {
         if (multiline) return

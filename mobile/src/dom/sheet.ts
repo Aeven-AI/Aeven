@@ -125,8 +125,6 @@ export function registerSheet(sheet: CompiledSheet): Readonly<Record<string, str
     const at = order++
     for (const selector of rule.s) {
       noteSelector(selector)
-      // Nothing hovers on a touch screen.
-      if (hovers(selector)) continue
       noteAbove(selector)
       const [need, need2] = needs(selector)
       const entry = { selector, rule, order: at, scope: sheet, need, need2, structural: usesPosition(selector.m) || selector.u?.[0]?.[0] === '+' || selector.u?.[0]?.[0] === '~', counted: usesPosition(selector.m, COUNTED) }
@@ -352,10 +350,6 @@ export interface Matched { readonly declarations: readonly Declaration[]; readon
 function bySpecificity(a: Matched, b: Matched): number { return a.specificity - b.specificity || a.order - b.order }
 
 const POSITION = new Set(['first-child', 'last-child', 'only-child', 'nth-child', 'nth-of-type', 'first-of-type', 'last-of-type', 'nth-last-child'])
-function hovers(selector: Selector): boolean {
-  const has = (compound: Compound): boolean => compound.p.some(([name]) => name === 'hover')
-  return has(selector.m) || (selector.u?.some(([, compound]) => has(compound)) ?? false)
-}
 const COUNTED = new Set(['nth-child', 'nth-of-type', 'nth-last-child'])
 function usesPosition(compound: Compound, names = POSITION): boolean {
   return compound.p.some(([name, argument]) => names.has(name) || (Array.isArray(argument) && (argument as Selector[]).some(inner => usesPosition(inner.m, names))))
@@ -413,7 +407,8 @@ function matchesPseudo(node: MatchNode, [name, argument]: Pseudo): boolean {
     case 'disabled': return node.attributes['disabled'] !== undefined
     case 'enabled': return node.attributes['disabled'] === undefined
     case 'checked': return node.attributes['checked'] !== undefined
-    case 'active': return (node.state & ACTIVE) !== 0
+    // A finger on an element hovers it, as in a phone's browser.
+    case 'hover': case 'active': return (node.state & ACTIVE) !== 0
     case 'focus': return (node.state & FOCUS) !== 0
     // The ring answers a keyboard; a focused text field also matches it in browsers.
     case 'focus-visible': return (node.state & FOCUS) !== 0 && (node.tag === 'input' || node.tag === 'textarea')

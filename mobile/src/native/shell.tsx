@@ -4,7 +4,7 @@
  * (`window.avnMobile` and `ReactNativeWebView.postMessage`); here the same process answers it.
  */
 
-import { useEffect, type ReactElement } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { BackHandler, Linking, PixelRatio, Platform } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
@@ -12,10 +12,11 @@ import * as Notifications from 'expo-notifications'
 import * as Sharing from 'expo-sharing'
 import * as WebBrowser from 'expo-web-browser'
 import { Directory, File as DiskFile, Paths } from 'expo-file-system'
-import { parseBrowserMessage, useBrowserLayer, type BrowserMessage } from '../browser'
+import { parseBrowserMessage, PlacedBrowser, useBrowserLayer, type BrowserMessage } from '../browser'
 import { APP_ORIGIN } from '../config'
 import { createObjectURL, NativeBlob, NativeFile, NativeFileReader, NativeFormData, revokeObjectURL } from '../dom/blob'
 import { DomEvent, window } from '../dom/document'
+import { natives } from '../dom/elements'
 import { isSignInAddress, runProviderSignIn } from '../provider-sign-in'
 import { goBack } from './back'
 import { NativeAudioContext } from './audio-context'
@@ -23,7 +24,7 @@ import { pickFiles } from './picking'
 import { answerPushRegister, tappedTarget, type PushTarget } from '../push'
 
 /** What this binary does for the client, by the names its features ask for. */
-const CAPABILITIES = ['provider-sign-in', 'open-external', 'push', 'haptics', 'browser'] as const
+const CAPABILITIES = ['provider-sign-in', 'open-external', 'push', 'haptics', 'browser', 'browser-in-place'] as const
 
 function emit(name: string, detail?: unknown): void { window.dispatchEvent(new DomEvent(name, { detail })) }
 
@@ -89,6 +90,7 @@ function receive(text: string): void {
 
 /** Put the machine's half of the browser interface on the window. Called once, before any plugin runs. */
 export function installShell(): void {
+  natives.set('avn-mobile-browser', PlacedBrowser)
   Object.assign(window.navigator, {
     clipboard: {
       writeText: async (text: string) => { await Clipboard.setStringAsync(text) },
@@ -111,8 +113,8 @@ export function installShell(): void {
 /** Open what a tapped notification names, once the client listens. */
 function follow(target: PushTarget | undefined): void { if (target !== undefined) emit('aeven:push-open', target) }
 
-/** The native layers over the client: the sidebar's browsers. */
-export function ShellLayer({ ready }: { ready: boolean }): ReactElement {
+/** Answers what the client asks while it is on screen: its browsers, back presses and tapped notifications. */
+export function ShellLayer({ ready }: { ready: boolean }): ReactNode {
   const layer = useBrowserLayer(detail => { emit('aeven:browser', detail) })
   useEffect(() => {
     browser = layer.handle
@@ -130,5 +132,5 @@ export function ShellLayer({ ready }: { ready: boolean }): ReactElement {
     const taps = Notifications.addNotificationResponseReceivedListener((response) => { follow(tappedTarget(response)) })
     return () => { taps.remove() }
   }, [ready])
-  return layer.layer
+  return null
 }

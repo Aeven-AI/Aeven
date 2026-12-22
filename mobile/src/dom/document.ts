@@ -123,6 +123,21 @@ export interface NativeHandle {
 
 const mounted = new Set<DomElement>()
 
+/** Tag of the element under construction, for a custom element's class, whose constructor takes none. */
+let making = 'div'
+const customs = new Map<string, new () => DomElement>()
+/** The page's custom elements; one that needs a native view of its own has it registered under its tag (`natives`). */
+const customElements = {
+  get: (name: string) => customs.get(name),
+  define: (name: string, element: new () => DomElement): void => { customs.set(name, element) },
+}
+
+/** Elements in tree order, with the index access of a browser's `NodeList`. */
+export class DomList extends Array<DomElement> {
+  /** @returns the element at `index`, or null past the end. */
+  item(index: number): DomElement | null { return this[index] ?? null }
+}
+
 /**
  * An element's children in tree order.
  *
@@ -130,7 +145,7 @@ const mounted = new Set<DomElement>()
  * a settled parent is placed by comparing native views, from the end, where most insertions land.
  */
 class ChildList {
-  private readonly list: DomElement[] = []
+  private readonly list = new DomList()
   private readonly late = new Set<DomElement>()
   private places: Map<DomElement, number> | undefined
   private told = false
@@ -156,7 +171,7 @@ class ChildList {
     }
     this.changed()
   }
-  ordered(): DomElement[] {
+  ordered(): DomList {
     if (this.late.size > 0) {
       for (const child of this.late) {
         const own = child.placed()
@@ -208,6 +223,8 @@ export class DomElement extends DomTarget {
   /** Re-reads this element's place among its siblings; set while a rule or a margin depends on it. */
   followPlace: (() => void) | undefined
   place: Position | undefined
+  /** Pressed and focus-within bits its selectors see, set outside rendering. */
+  flags = 0
   /** Its style node under a changed parent; set by the component that draws it. */
   nodeUnder: ((parent: StyleNode) => StyleNode) | undefined
   /** The styles its last render drew: its own, then its pseudo-elements'. */
@@ -239,15 +256,28 @@ export class DomElement extends DomTarget {
   toggle: (() => void) | undefined;
   [field: string]: unknown
 
-  constructor(readonly localName: string) { super() }
+  /** Children the page made itself (`createElement`, then `append`), which React does not know. */
+  made: readonly DomElement[] = []
+  private plugged = false
+
+  constructor(readonly localName: string = making) { super() }
+
+  /** Tell a custom element and everything made inside it that it joined or left the page. */
+  plug(on: boolean): void {
+    if (this.plugged === on) return
+    this.plugged = on
+    const told = this[on ? 'connectedCallback' : 'disconnectedCallback']
+    if (typeof told === 'function') (told as () => void).call(this)
+    for (const child of this.made) child.plug(on)
+  }
 
   get tagName(): string { return this.localName.toUpperCase() }
   get nodeName(): string { return this.tagName }
   get ownerDocument(): DomDocument { return document }
   get isConnected(): boolean { return this === document.documentElement || (this.parentElement?.isConnected ?? false) }
   get parentNode(): DomElement | null { return this.parentElement }
-  get children(): DomElement[] { return this.ordered() }
-  get childNodes(): DomElement[] { return this.ordered() }
+  get children(): DomList { return this.ordered() }
+  get childNodes(): DomList { return this.ordered() }
   get firstElementChild(): DomElement | null { return this.ordered()[0] ?? null }
   get firstChild(): DomElement | null { return this.firstElementChild ?? (this.skipped ? new DomElement('span') : null) }
   get lastElementChild(): DomElement | null { return this.ordered().at(-1) ?? null }
@@ -255,7 +285,7 @@ export class DomElement extends DomTarget {
   get nextElementSibling(): DomElement | null { const near = this.parentElement?.childElements; return near?.ordered()[near.indexOf(this) + 1] ?? null }
   get previousElementSibling(): DomElement | null { const near = this.parentElement?.childElements; return near?.ordered()[near.indexOf(this) - 1] ?? null }
 
-  private ordered(): DomElement[] { return this.childElements.ordered() }
+  private ordered(): DomList { return this.childElements.ordered() }
   /** A native view inside this element's place in the tree; a `display: contents` element has none of its own. */
   placed(): NativeHandle | undefined {
     if (this.native !== null && this.native !== undefined) return this.native.compareDocumentPosition === undefined ? undefined : this.native
@@ -314,13 +344,29 @@ export class DomElement extends DomTarget {
     })
   }
 
-  append(...nodes: (DomElement | string)[]): void { for (const node of nodes) if (typeof node !== 'string') this.appendChild(node) }
-  prepend(...nodes: (DomElement | string)[]): void { this.append(...nodes) }
-  appendChild<T extends DomElement>(child: T): T { child.remove(); child.parentElement = this; this.childElements.add(child); return child }
-  insertBefore<T extends DomElement>(child: T, _before: DomElement | null): T { return this.appendChild(child) }
+  append(...nodes: (DomElement | string)[]): void { for (const node of nodes) this.appendChild(typeof node === 'string' ? document.createTextNode(node) : node) }
+  prepend(...nodes: (DomElement | string)[]): void { const [first] = this.made; for (const node of nodes) this.insertBefore(typeof node === 'string' ? document.createTextNode(node) : node, first ?? null) }
+  appendChild<T extends DomElement>(child: T): T { return this.insertBefore(child, null) }
+  insertBefore<T extends DomElement>(child: T, before: DomElement | null): T {
+    child.remove()
+    child.parentElement = this
+    const at = before === null ? -1 : this.made.indexOf(before)
+    this.made = at < 0 ? [...this.made, child] : [...this.made.slice(0, at), child, ...this.made.slice(at)]
+    if (child.localName !== '#text') this.childElements.add(child)
+    this.update?.()
+    if (this.isConnected) child.plug(true)
+    return child
+  }
   removeChild<T extends DomElement>(child: T): T { child.remove(); return child }
-  replaceChildren(...nodes: DomElement[]): void { for (const child of this.childElements) child.remove(); this.append(...nodes) }
-  remove(): void { this.parentElement?.childElements.delete(this); this.parentElement = null }
+  replaceChildren(...nodes: (DomElement | string)[]): void { this.text = ''; for (const child of this.made) child.remove(); this.append(...nodes) }
+  remove(): void {
+    const parent = this.parentElement
+    if (parent === null) return
+    parent.childElements.delete(this)
+    if (parent.made.includes(this)) { parent.made = parent.made.filter(child => child !== this); parent.update?.() }
+    this.parentElement = null
+    this.plug(false)
+  }
   contains(other: DomElement | null): boolean {
     for (let node = other; node !== null; node = node.parentElement) if (node === this) return true
     return false
@@ -336,14 +382,15 @@ export class DomElement extends DomTarget {
     for (let node: DomElement | null = this; node !== null; node = node.parentElement) if (node.matches(selector)) return node
     return null
   }
-  querySelectorAll(selector: string): DomElement[] {
+  querySelectorAll(selector: string): DomList {
+    const direct = /^\s*:scope\s*>/u.test(selector)
     const scoped = selector.replaceAll(/:scope\s*>?\s*/gu, '')
-    const out: DomElement[] = []
+    const out = new DomList()
     const tests = selectorOf(scoped)
     const visit = (element: DomElement, above: MatchNode): void => {
       for (const child of element.ordered()) {
         const node = child.styleNode(above)
-        if (tests.some(test => matches(node, test))) out.push(child)
+        if ((!direct || element === this) && tests.some(test => matches(node, test))) out.push(child)
         if (child.childElements.size > 0) visit(child, node)
       }
     }
@@ -361,7 +408,9 @@ export class DomElement extends DomTarget {
   }
 
   get textContent(): string { return this.text !== '' ? this.text : textOf(this.props['children']) + [...this.childElements].filter(child => this.props['children'] === undefined || child.props['children'] === undefined).map(child => child.textContent).join('') }
-  set textContent(value: string) { this.text = value }
+  set textContent(value: string) { this.text = value; this.update?.() }
+  /** Text set on an element the page made. */
+  get ownText(): string { return this.text }
   get innerText(): string { return this.textContent }
   get innerHTML(): string { return this.text }
   set innerHTML(value: string) { this.text = value }
@@ -594,19 +643,40 @@ export class DomDocument extends DomTarget {
   get baseURI(): string { return window.location.origin + '/' }
   get defaultView(): DomWindow { return window }
   hasFocus(): boolean { return this.visibilityState === 'visible' }
-  createElement(tag: string): DomElement { return new DomElement(tag) }
+  createElement(tag: string): DomElement {
+    const name = tag.toLowerCase()
+    const custom = customs.get(name)
+    if (custom === undefined) return new DomElement(name)
+    making = name
+    return new custom()
+  }
   createElementNS(_space: string, tag: string): DomElement { return new DomElement(tag) }
   createTextNode(text: string): DomElement { const node = new DomElement('#text'); node.textContent = text; return node }
   querySelector(selector: string): DomElement | null { return this.documentElement.matches(selector) ? this.documentElement : this.documentElement.querySelector(selector) }
-  querySelectorAll(selector: string): DomElement[] { return this.documentElement.querySelectorAll(selector) }
+  querySelectorAll(selector: string): DomList { return this.documentElement.querySelectorAll(selector) }
   getElementById(id: string): DomElement | null {
     for (const element of mounted) if (element.id === id) return element
     for (const element of [...this.head.childElements, ...this.body.childElements]) if (element.id === id) return element
     return null
   }
+  /**
+   * Elements under a point, topmost first.
+   *
+   * Descends only through boxes that hold the point (or have no size of their own), so a long conversation costs one
+   * measurement per sibling on the path instead of one per mounted element.
+   */
   elementsFromPoint(x: number, y: number): DomElement[] {
-    return [...mounted].filter((element) => { const rect = element.getBoundingClientRect(); return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom })
-      .sort((a, b) => a.contains(b) ? 1 : b.contains(a) ? -1 : 0)
+    const out: DomElement[] = []
+    const visit = (element: DomElement): void => {
+      const rect = element.getBoundingClientRect()
+      const holds = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom
+      if (!holds && rect.width > 0 && rect.height > 0) return
+      const children = element.children
+      for (let index = children.length - 1; index >= 0; index--) { const child = children[index]; if (child !== undefined) visit(child) }
+      if (holds) out.push(element)
+    }
+    visit(this.documentElement)
+    return out
   }
   elementFromPoint(x: number, y: number): DomElement | null { return this.elementsFromPoint(x, y)[0] ?? null }
   execCommand(): boolean { return false }
@@ -776,6 +846,11 @@ export interface DomWindow extends DomTarget {
 
 export const document = new DomDocument()
 
+/** The base a custom element extends; `instanceof` accepts every element for the base itself. */
+class HtmlElement extends DomElement {
+  static override [Symbol.hasInstance](value: unknown): boolean { return this === HtmlElement ? value instanceof DomElement : Function.prototype[Symbol.hasInstance].call(this, value) }
+}
+
 function elementClass(...tags: string[]): unknown {
   return class { static [Symbol.hasInstance](value: unknown): boolean { return value instanceof DomElement && (tags.length === 0 || tags.includes(value.localName)) } }
 }
@@ -791,7 +866,7 @@ const own: Record<string, unknown> = {
   getComputedStyle: (element: DomElement) => computedStyle(element),
   open: (url?: string | URL) => { if (url !== undefined && url !== '') window.openLink?.(String(url)); return null },
   ResizeObserver: LayoutObserver, IntersectionObserver: VisibilityObserver, MutationObserver: NoMutationObserver, DOMRect: DomRect, DOMRectReadOnly: DomRect,
-  Element: elementClass(), HTMLElement: elementClass(), Node: Object.assign(elementClass() as object, { DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_CONTAINS: 8, ELEMENT_NODE: 1, TEXT_NODE: 3 }),
+  Element: elementClass(), HTMLElement: HtmlElement, customElements, Node: Object.assign(elementClass() as object, { DOCUMENT_POSITION_FOLLOWING: 4, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_CONTAINS: 8, ELEMENT_NODE: 1, TEXT_NODE: 3 }),
   HTMLInputElement: elementClass('input'), HTMLTextAreaElement: elementClass('textarea'), HTMLButtonElement: elementClass('button'), HTMLSelectElement: elementClass('select'),
   HTMLMetaElement: elementClass('meta'), HTMLImageElement: elementClass('img'), HTMLIFrameElement: elementClass('iframe'), HTMLFrameElement: elementClass('frame'), HTMLAnchorElement: elementClass('a'),
   HTMLVideoElement: elementClass('video'), HTMLAudioElement: elementClass('audio'), HTMLCanvasElement: elementClass('canvas'), SVGElement: elementClass('svg', 'path', 'g'), HTMLFormElement: elementClass('form'), HTMLDialogElement: elementClass('dialog'),

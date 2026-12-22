@@ -6,14 +6,16 @@ import { BlurTargetView } from 'expo-blur'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { compute } from './computed'
 import { dispatch, document, DomEvent, window, type DomElement } from './document'
-import { behindPopups, BodyPortals, owners, restyleInside, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
+import { behindPopups, BodyPortals, mark, owners, restyleInside, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
 import { getEnv, updateEnv } from './env'
 import { mounted } from './react-dom'
-import type { StyleNode } from './sheet'
+import { ACTIVE, type StyleNode } from './sheet'
 
 /** Distance a finger may drift before its press stops being a click. */
 const SLOP = 10
 const LONG_PRESS_MS = 500
+/** A press shows after this long, so a scroll does not flash what it starts on; a tap shows for as long after it. */
+const PRESS_MS = 60
 
 function ownerOf(target: unknown): DomElement {
   for (let node = target as { parentNode?: unknown } | null | undefined; node !== null && node !== undefined; node = node.parentNode as typeof node) {
@@ -23,7 +25,7 @@ function ownerOf(target: unknown): DomElement {
   return document.body
 }
 
-interface Press { readonly element: DomElement; readonly x: number; readonly y: number; moved: boolean; held: ReturnType<typeof setTimeout> }
+interface Press { readonly element: DomElement; readonly x: number; readonly y: number; moved: boolean; held: ReturnType<typeof setTimeout>; shown: ReturnType<typeof setTimeout> }
 
 function useTouches(): object {
   const press = useRef<Press | undefined>(undefined)
@@ -33,7 +35,8 @@ function useTouches(): object {
     return { bubbles: true, clientX: pageX, clientY: pageY, pageX, pageY, screenX: pageX, screenY: pageY, button: 0, buttons: 1, detail: 1, pointerId: Number(identifier) + 1, pointerType: 'touch', isPrimary: true,
       ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, touches: event.nativeEvent.touches.map(entry => ({ clientX: entry.pageX, clientY: entry.pageY, identifier: entry.identifier })), changedTouches: [touch] }
   }
-  const drop = (): void => { if (press.current !== undefined) clearTimeout(press.current.held); press.current = undefined }
+  const release = (): void => { mark(ACTIVE, null) }
+  const drop = (): void => { if (press.current !== undefined) { clearTimeout(press.current.held); clearTimeout(press.current.shown) } press.current = undefined }
   return {
     onTouchStart: (event: GestureResponderEvent) => {
       const element = ownerOf(event.target)
@@ -44,7 +47,7 @@ function useTouches(): object {
         if (press.current === undefined || press.current.moved) return
         // A long press opens the context menu where one is offered; the release that follows is not a click.
         if (!dispatch(element, new DomEvent('contextmenu', at))) press.current = undefined
-      }, LONG_PRESS_MS) }
+      }, LONG_PRESS_MS), shown: setTimeout(() => { mark(ACTIVE, element) }, PRESS_MS) }
       dispatch(element, new DomEvent('pointerdown', at))
       dispatch(element, new DomEvent('touchstart', at))
       dispatch(element, new DomEvent('mousedown', at))
@@ -55,7 +58,7 @@ function useTouches(): object {
       const current = press.current
       if (current === undefined) return
       const { pageX, pageY } = event.nativeEvent
-      if (Math.hypot(pageX - current.x, pageY - current.y) > SLOP) current.moved = true
+      if (Math.hypot(pageX - current.x, pageY - current.y) > SLOP && !current.moved) { current.moved = true; clearTimeout(current.shown); release() }
       dispatch(current.element, new DomEvent('pointermove', fields(event)))
       dispatch(current.element, new DomEvent('touchmove', fields(event)))
     },
@@ -67,11 +70,15 @@ function useTouches(): object {
       dispatch(current.element, new DomEvent('pointerup', at))
       dispatch(current.element, new DomEvent('touchend', at))
       dispatch(current.element, new DomEvent('mouseup', at))
-      if (!current.moved) dispatch(current.element, new DomEvent('click', at))
+      if (current.moved) return
+      dispatch(current.element, new DomEvent('click', at))
+      mark(ACTIVE, current.element)
+      setTimeout(() => { if (press.current === undefined) release() }, PRESS_MS * 2)
     },
     onTouchCancel: (event: GestureResponderEvent) => {
       const current = press.current
       drop()
+      release()
       if (current === undefined) return
       dispatch(current.element, new DomEvent('pointercancel', fields(event)))
       dispatch(current.element, new DomEvent('touchcancel', fields(event)))
