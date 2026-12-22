@@ -965,27 +965,6 @@
   }
 }
 
-/* Launch is a black disc as the bar's other filled controls. */
-.launchButton {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: none;
-  border-radius: 15px;
-  background: var(--dsw-static-neutral-1000);
-  color: var(--dsw-static-neutral-00);
-  cursor: pointer;
-}
-
-.launchButton svg {
-  width: 16px;
-  height: 16px;
-}
-
 /* The publish dialog. The card's own gap and bottom padding give way to the dialog's rhythm: a status heading,
    an intro block, the site's address as one bordered row, and the actions. */
 .publishCard {

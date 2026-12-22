@@ -2,7 +2,7 @@
 
 Apple and Google ask that digital goods in a phone app, such as a premium version, a subscription or credits, are bought through them; they keep 15 to 30 percent and pay the rest to the owner. For real things and services, such as an appointment or a delivery, use Stripe instead (`$SKILL/functions/payments.md`). Follow “Server functions” in `$SKILL/database/backend.md`.
 
-Tell the person first: buying works only in the app from TestFlight, the App Store or Google Play, not in the preview, on a simulator or in the Android app Æven's cloud makes, and it needs the app in the store's own site once (**Launch your app**, or `phone_app` with action `launch`).
+Tell the person first: buying works only in the app from TestFlight, the App Store or Google Play, not in the preview, on a simulator or in the Android app Æven's cloud makes, and it needs the app in the store's own site once (**Launch app** in the app's options menu, or `phone_app` with action `launch`).
 
 1. The app needs its identifier before anything can be sold. When `ios.bundleIdentifier` and `android.package` are not in `app.json` yet, have the person start a launch once, which writes them. Never change them later.
 2. On the person's computer, run `npx expo install expo-iap` in the app's folder and add `"expo-iap"` to `plugins` in `app.json`. In Æven's cloud no package can be added: build the rest, and tell the person to open the conversation in Æven Desktop for this step.

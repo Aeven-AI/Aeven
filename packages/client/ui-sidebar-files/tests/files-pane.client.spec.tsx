@@ -220,9 +220,23 @@ describe('the bar of a phone app', () => {
     return { asked: route => requests.filter(request => request.route === route).map(request => request.body) }
   }
 
-  /** Open the modal of one of the app's two buttons. */
+  /** Open the modal of the app's Install button. */
   async function openSheet(button: string): Promise<HTMLElement> {
     fireEvent.click(await screen.findByRole('button', { name: button }))
+    return await screen.findByRole('dialog')
+  }
+
+  /** The options menu's rows, once it is open. */
+  async function openOptions(): Promise<string[]> {
+    fireEvent.click(await screen.findByRole('button', { name: en['file.options'] }))
+    return (await screen.findAllByRole('menuitem')).map(item => item.textContent)
+  }
+
+  /** Open the Launch modal from the options menu, which has it once the Host has named the page a phone app's. */
+  async function openLaunch(): Promise<HTMLElement> {
+    await screen.findByRole('button', { name: en['install.install'] })
+    await openOptions()
+    fireEvent.click(await screen.findByRole('menuitem', { name: en['launch.button'] }))
     return await screen.findByRole('dialog')
   }
 
@@ -359,7 +373,7 @@ describe('the bar of a phone app', () => {
       'phone-build': [[200, { state: 'none' }], [200, { state: 'building' }]],
     })
     mount()
-    const sheet = await openSheet(en['launch.button'])
+    const sheet = await openLaunch()
     expect(await within(sheet).findByText(en['launch.state.inReview'])).toBeTruthy()
     expect(await within(sheet).findByText('Still needed: an icon, 2 screenshots')).toBeTruthy()
     expect(within(sheet).getByRole('heading', { name: 'Launch BiteCount' })).toBeTruthy()
@@ -403,7 +417,7 @@ describe('the bar of a phone app', () => {
       'phone-listing': [[200, listing], [200, { ...listing, screenshots: [shot('2.png')] }]], 'phone-store': [[200, { step: 'key' }]],
     })
     mount()
-    const sheet = await openSheet(en['launch.button'])
+    const sheet = await openLaunch()
     const second = await within(sheet).findByRole('button', { name: 'Screenshot 2' })
     const sources = (): string[] => [...sheet.querySelectorAll('img')].map(image => new URL(image.src).searchParams.get('v') ?? '')
     expect(sources()).toEqual(['stamp-1.png', 'stamp-1.png', 'stamp-2.png'])
@@ -421,7 +435,7 @@ describe('the bar of a phone app', () => {
       'phone-store': [[409, { error: 'unavailable' }]], 'phone-build': [[409, { error: 'unavailable' }]],
     })
     mount()
-    const sheet = await openSheet(en['launch.button'])
+    const sheet = await openLaunch()
     const name = await within(sheet).findByRole('textbox', { name: en['launch.name'] })
     expect(await within(sheet).findByText(en['install.elsewhere'])).toBeTruthy()
     fireEvent.click(within(sheet).getByRole('button', { name: en['launch.playStore'] }))
@@ -438,7 +452,7 @@ describe('the bar of a phone app', () => {
     })
     const draft = vi.fn(() => true)
     mount({ draft })
-    const sheet = await openSheet(en['launch.button'])
+    const sheet = await openLaunch()
     fireEvent.click(await within(sheet).findByRole('button', { name: en['launch.ask'] }))
     expect(draft).toHaveBeenCalledExactlyOnceWith(t('launch.askDraft', { name: 'BiteCount', parts: en['launch.part.icon'] }))
     await waitFor(() => { expect(sheet.isConnected).toBe(false) })
@@ -449,7 +463,7 @@ describe('the bar of a phone app', () => {
       'phone-listing': [[200, { name: 'BiteCount', description: '', screenshots: [], missing: [] }]], 'phone-store': [[200, { step: 'key' }]],
     })
     mount()
-    const sheet = await openSheet(en['launch.button'])
+    const sheet = await openLaunch()
     const words = (): HTMLTextAreaElement => within(sheet).getByRole('textbox', { name: en['launch.description'] })
     await within(sheet).findByRole('textbox', { name: en['launch.description'] })
     fireEvent.change(words(), { target: { value: 'Count bites.' } })
@@ -527,7 +541,7 @@ describe('the bar of a phone app', () => {
       'phone-listing': [[200, { name: 'BiteCount', description: '', screenshots: [], missing: [] }], [500, {}]], 'phone-store': [[200, { step: 'key' }]],
     })
     mount()
-    const sheet = await openSheet(en['launch.button'])
+    const sheet = await openLaunch()
     fireEvent.change(await within(sheet).findByRole('textbox', { name: en['launch.description'] }), { target: { value: 'Count bites.' } })
     fireEvent.click(within(sheet).getByRole('button', { name: en['publish.close'] }))
     expect(await readProblem()).toBe(en['publish.failed'])
@@ -585,11 +599,11 @@ describe('the bar of a phone app', () => {
     phoneHost({ 'phone-listing': [[200, listing]], 'phone-store': [[200, { step: 'key' }]] })
     const sessionId = `session-${String(Math.random())}`
     mount({ sessionId })
-    fireEvent.click(within(await openSheet(en['launch.button'])).getByRole('button', { name: en['publish.close'] }))
+    fireEvent.click(within(await openLaunch()).getByRole('button', { name: en['publish.close'] }))
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
     const first = Promise.withResolvers<Response>()
     answering('phone-listing', body => 'name' in body ? Promise.resolve(json({ ...listing, name: 'Bites' })) : first.promise)
-    const sheet = await openSheet(en['launch.button'])
+    const sheet = await openLaunch()
     const name = await within(sheet).findByRole('textbox', { name: en['launch.name'] })
     fireEvent.change(name, { target: { value: 'Bites' } })
     fireEvent.blur(name)
@@ -637,15 +651,18 @@ describe('the bar of a phone app', () => {
     onTestFinished(() => { setShareLinks(undefined) })
     phoneHost({})
     mount()
-    const last = [en['share.tooltip'], en['file.options'], en['launch.button']]
-    await screen.findByRole('button', { name: en['launch.button'] })
+    const last = [en['file.options'], '']
+    await screen.findByRole('button', { name: en['install.install'] })
     await waitFor(() => { expect(barLabels()).toContain(en['file.source']) })
-    expect(barLabels().slice(-4, -1)).toEqual(last)
+    expect(barLabels().slice(-2)).toEqual(last)
+    expect((await openOptions()).slice(0, 2)).toEqual([en['share.tooltip'], en['launch.button']])
+    expect(screen.queryByRole('menuitem', { name: en['file.close'] })).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: en['file.source'] }))
     await screen.findByRole('button', { name: en['file.preview'] })
-    await waitFor(() => { expect(barLabels().slice(-4, -1)).toEqual(last) })
-    const labels = barLabels()
-    expect(labels.indexOf(en['file.preview'])).toBeLessThan(labels.indexOf(en['share.tooltip']))
+    await waitFor(() => { expect(barLabels().slice(-2)).toEqual(last) })
+    expect((await openOptions()).slice(0, 2)).toEqual([en['share.tooltip'], en['launch.button']])
+    expect(screen.queryByRole('menuitem', { name: en['file.close'] })).toBeNull()
     expect(screen.getByRole('button', { name: en['install.install'] })).toBeTruthy()
   })
 
@@ -669,7 +686,7 @@ describe('the bar of a phone app', () => {
     phoneHost({})
     let control: Parameters<NonNullable<FilesPaneProps['registerControl']>>[0] | undefined
     mount({ registerControl: (given) => { control = given; return () => {} } })
-    await screen.findByRole('button', { name: en['launch.button'] })
+    await screen.findByRole('button', { name: en['install.install'] })
     act(() => { control?.view({ html: 'source' }) })
   }
 
@@ -1018,7 +1035,7 @@ describe('the places of the file bar\'s controls', () => {
 })
 
 describe('an HTML file in the Files pane', () => {
-  it('shows its path from the site folder in a pill, the homepage as /, with reload, the view toggle, the options and Share beside it', async () => {
+  it('shows its path from the site folder in a pill, the homepage as /, with reload, the view toggle and the options beside it, and Share first in the options', async () => {
     // Share shows where the message share plugin offers public links.
     setShareLinks({
       FileShareDialog: () => null, fileLinks: async () => ({ ok: true, value: { links: [] } }),
@@ -1027,15 +1044,17 @@ describe('an HTML file in the Files pane', () => {
     onTestFinished(() => { setShareLinks(undefined) })
     mount()
     expect(await screen.findByLabelText('Page path')).toHaveProperty('value', '/')
-    expect(barLabels().slice(0, 5)).toEqual(['Reload page', 'Show the source', 'Open in browser', 'Share', 'More options'])
+    expect(barLabels().slice(0, 4)).toEqual(['Reload page', 'Show the source', 'Open in browser', 'More options'])
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    expect((await screen.findAllByRole('menuitem')).map(item => item.textContent)).toEqual(['Share', 'Download file'])
   })
 
-  it('offers Close file, Hide file tree, Download file and Earlier versions, in that order, under the options button of a source', async () => {
+  it('offers Hide file tree, Download file and Earlier versions, in that order, under the options button of a source', async () => {
     mount()
     await showSource()
     fireEvent.click(await screen.findByRole('button', { name: 'More options' }))
     expect((await screen.findAllByRole('menuitem')).map(item => item.textContent))
-      .toEqual(['Close file', 'Hide file tree', 'Download file', 'Earlier versions'])
+      .toEqual(['Hide file tree', 'Download file', 'Earlier versions'])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hide file tree' }))
     await waitFor(() => { expect(document.querySelector('[data-docked]')).toBeNull() })
   })

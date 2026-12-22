@@ -1,19 +1,18 @@
 /**
- * A phone app's Launch button and its modal: the app's screens in its phone, its icon, name and description, changed in
+ * A phone app's Launch modal, which the options menu opens: the app's screens in its phone, its icon, name and description, changed in
  * place, and the steps that bring it into the App Store and Google Play. What the store page still needs can be handed
  * to the agent, as a request in the composer that the person sends.
  * @module
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, IconCloseOutline16, IconLucideCamera, IconLucideRectangleVerticalArrowDown, IconPlusOutline20, phonePlatform, Tooltip, workspaceFileUrl } from '@aeven/client-ui-primitives'
+import { Button, IconCloseOutline16, IconLucideCamera, IconPlusOutline20, phonePlatform, Tooltip, workspaceFileUrl } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import { downloadPhoneFile, knownPhoneListing, phoneListing, type ListingFields, type ListedPicture, type PhoneListing } from './app-preview.ts'
 import { AppStoreSteps, PageButton } from './AppStoreSteps.tsx'
-import { AppPicture, loadAppPicture, type PhoneAppProps } from './InstallButton.tsx'
+import { AppPicture, type PhoneAppProps } from './InstallButton.tsx'
 import { PhoneSheet, SheetNote, SheetProblem, Step, Steps } from './PhoneSheet.tsx'
 import { AppStoreMark, GooglePlayMark } from './StoreMarks.tsx'
 import { usePhoneBuild } from './use-phone-build.ts'
-import pane from './FilesPane.module.css'
 import css from './PhoneSheet.module.css'
 
 /** The width and height of the icon both stores take, in pixels. */
@@ -58,8 +57,14 @@ async function iconOf(file: Blob): Promise<Blob> {
   })
 }
 
-/** The Launch button's app, and the way to the conversation's composer. */
-export interface LaunchButtonProps extends PhoneAppProps {
+/** The Launch modal's app, whether it is open, and the way to the conversation's composer. */
+export interface LaunchDialogProps extends PhoneAppProps {
+  readonly open: boolean
+  /**
+   * Open or close the modal; its identity stays the same between renders.
+   * @param open - whether the modal is to be open.
+   */
+  readonly onOpen: (open: boolean) => void
   /**
    * Add a request to the conversation's composer, for the person to send.
    * @param text - the request.
@@ -75,41 +80,36 @@ type LaunchWay = 'appStore' | 'play'
 const ownWay = (): LaunchWay => phonePlatform() === 'android' ? 'play' : 'appStore'
 
 /**
- * The Launch button of one phone app.
- * @param props - see {@link LaunchButtonProps}.
- * @returns the button, with its modal while it is open.
+ * The Launch modal of one phone app. It stays mounted while closed, to answer the window the model asked for.
+ * @param props - see {@link LaunchDialogProps}.
+ * @returns the modal while it is open, or the failure told after it closed.
  */
-export function LaunchButton(props: LaunchButtonProps): ReactNode {
-  const { sessionId, path, asked, onAsked, t } = props
-  const [open, setOpen] = useState(false)
+export function LaunchDialog(props: LaunchDialogProps): ReactNode {
+  const { open, onOpen, asked, onAsked, t } = props
   const [way, setWay] = useState<LaunchWay>(ownWay)
   // Closing the modal keeps what was typed last, so a failure of that is told after the modal is gone.
   const [problem, setProblem] = useState<string | null>(null)
   useEffect(() => {
     if (asked === undefined) return
     if (asked.sheet === 'launch') setWay(asked.platform === 'ios' ? 'appStore' : 'play')
-    setOpen(asked.sheet === 'launch')
+    onOpen(asked.sheet === 'launch')
     onAsked?.()
-  }, [asked, onAsked])
+  }, [asked, onAsked, onOpen])
   return (
     <>
-      <Tooltip label={t('launch.button')} side="top" anchor="icon">
-        <button
-          type="button"
-          className={pane.launchButton}
-          aria-label={t('launch.button')}
-          aria-haspopup="dialog"
-          onPointerEnter={() => { loadAppPicture(sessionId, path) }}
-          onClick={() => {
-            setWay(ownWay())
-            setOpen(true)
-          }}
-        >
-          <IconLucideRectangleVerticalArrowDown />
-        </button>
-      </Tooltip>
       {open && (
-        <LaunchSheet {...props} way={way} setWay={setWay} problem={problem} setProblem={setProblem} onClose={() => { setOpen(false) }} />
+        <LaunchSheet
+          {...props}
+          way={way}
+          setWay={setWay}
+          problem={problem}
+          setProblem={setProblem}
+          onClose={() => {
+            // The next opening from the menu starts on this device's own store.
+            setWay(ownWay())
+            onOpen(false)
+          }}
+        />
       )}
       {!open && problem !== null && <SheetProblem problem={problem} onRead={() => { setProblem(null) }} t={t} />}
     </>
@@ -117,7 +117,7 @@ export function LaunchButton(props: LaunchButtonProps): ReactNode {
 }
 
 /** The modal, which reads the app's store page each time it opens. */
-function LaunchSheet({ sessionId, path, name, draft, t, way, setWay, problem, setProblem, onClose }: LaunchButtonProps & {
+function LaunchSheet({ sessionId, path, name, draft, t, way, setWay, problem, setProblem, onClose }: LaunchDialogProps & {
   readonly way: LaunchWay
   readonly setWay: (way: LaunchWay) => void
   readonly problem: string | null
