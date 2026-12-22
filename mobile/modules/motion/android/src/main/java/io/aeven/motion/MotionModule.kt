@@ -2,6 +2,7 @@ package io.aeven.motion
 
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
+import android.content.Context
 import android.graphics.BlendMode
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -24,6 +25,7 @@ import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
+import android.view.inputmethod.InputMethodManager
 import android.widget.ScrollView
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UIManager
@@ -428,6 +430,7 @@ private class Motion(private val view: View) {
       val from = fading?.at(now) ?: opacity
       fading = move.fading?.let { Passage(from, nextOpacity, it) { a, b, share -> a + (b - a) * share } }
       opacity = nextOpacity
+      if (nextOpacity == 0f) view.findFocus()?.let(::unfocus)
     }
     if (nextBlur != blur) {
       val from = softening?.at(now) ?: blur
@@ -439,6 +442,12 @@ private class Motion(private val view: View) {
     flat = move.flat
     apply(now)
     if (moving()) Ticker.add(this)
+  }
+
+  /** What goes out of sight gives up the keys, and the keyboard with them. */
+  private fun unfocus(focused: View) {
+    (view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(view.windowToken, 0)
+    focused.clearFocus()
   }
 
   val drawing: ViewTreeObserver get() = view.viewTreeObserver

@@ -3,6 +3,7 @@
 
 import { MarkdownText } from '@aeven/client-ui-primitives'
 import Authenticate from '../../../packages/client/ui-auth-aeven/src/client/auth/views/Authenticate'
+import { CodeView } from '../native/CodeView'
 import { bodyPortals } from './elements'
 
 const ID = -1
@@ -37,6 +38,21 @@ export function signIn(path: string | undefined): void {
       <div id="app-root" style={{ height: '100%', width: '100%' }}>
         <div className="view-container"><Authenticate match={{ path, params: authType === undefined ? {} : { authType } }} /></div>
       </div>
+    </div>
+  ))
+}
+
+/**
+ * Show the source view with a text of its own over the whole app, or take it away. What is typed there goes nowhere.
+ * @param text - the text, or undefined for none.
+ * @param name - the file name its grammar is chosen by.
+ * @param look - whether lines wrap and carry numbers.
+ */
+export function code(text: string | undefined, name = 'specimen.ts', look: { readonly wrap?: boolean; readonly numbers?: boolean } = {}): void {
+  if (text === undefined) { bodyPortals.delete(ID); return }
+  bodyPortals.set(ID, (
+    <div data-specimen="" style={{ position: 'absolute', inset: 0, zIndex: 9999, display: 'flex', flexDirection: 'column', paddingTop: '52px', background: 'var(--dsw-specific-sidebar-fill)', ['--files-fade-top' as string]: '20px', ['--files-fade-bottom' as string]: '40px' }}>
+      <CodeView text={text} loads={0} name={name} visible label={name} editable markLabels={{ keep: 'Keep', revert: 'Revert' }} clipped={[]} showLineNumbers={look.numbers === true} wrapLines={look.wrap === true} />
     </div>
   ))
 }

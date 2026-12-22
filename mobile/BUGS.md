@@ -72,7 +72,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Files: the tabs and the search field scrolled away with the list
 - [x] Right sidebar's tabs stayed scrolled out of view after closing one
 - [ ] Web preview
-- [ ] App preview (does nothing, crashed before)
+- [x] App preview (does nothing, crashed before)
 - [ ] File details alignment
 
 ## Whole app
@@ -162,3 +162,16 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] A numbered formula on its own line broke in two
 - [x] App crashed on a table without a heading row (text size 0)
 - [ ] Web: exponents at full size, last letter of diagram labels cut off (native draws them right)
+
+## Found 2026-12-22, evening
+
+- [x] Right sidebar opens with nothing in it: the code button of a preview crashed the whole pane, the web's editor needs a browser page. The code view is native now: colours, line numbers, wrapping, typing, undo, selection, menu, change marks
+- [x] Code view: Enter, Backspace at the start of a line and a tap on another line keep the keyboard, the colours and the caret
+- [x] Keyboard stays over the conversation after the sidebar with its field closed
+- [~] Terminal: keys typed fast went out one request at a time (about 150 ms each); they leave together now, speed not measured again
+- [~] A new tab in the right sidebar opened out of sight
+- [ ] Code view: in the line being typed in a tab is narrower than in the others
+- [ ] Code view: a selection over several lines cannot be stretched with handles
+- [ ] Versions of a file ("what changed"): crashes the same way as the code view did
+- [ ] Opened from a notification or a link, Back closes the app instead of putting it away, so it starts from nothing next time
+- [ ] The keyboard sometimes comes up by itself on return to the app

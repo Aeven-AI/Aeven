@@ -575,18 +575,23 @@ export class DomElement extends DomTarget {
   scrollBy(options: { top?: number; left?: number; behavior?: string }): void {
     this.scrollTo({ ...options, top: this.scroll.y + (options.top ?? 0), left: this.scroll.x + (options.left ?? 0) })
   }
-  scrollIntoView(options?: { block?: string; behavior?: string } | boolean): void {
+  scrollIntoView(options?: { block?: string; inline?: string; behavior?: string } | boolean): void {
+    const { block = 'start', inline = 'nearest', behavior } = typeof options === 'object' ? options : {}
+    const own = this.getBoundingClientRect()
+    /** Where a scroller goes along one axis: where it is when `nearest` finds the element in view. */
+    const goal = (how: string, now: number, from: number, size: number, start: number, room: number): number => {
+      if (how === 'nearest' && from >= start && from + size <= start + room) return now
+      const offset = from - start + now
+      return how === 'center' ? offset - (room - size) / 2 : how === 'end' || (how === 'nearest' && from > start) ? offset - room + size : offset
+    }
     for (let box = this.parentElement; box !== null; box = box.parentElement) {
       if (box.scrollPart === undefined) continue
-      const own = this.getBoundingClientRect()
       const frame = box.getBoundingClientRect()
-      const block = typeof options === 'object' ? options.block ?? 'start' : 'start'
-      const offset = own.y - frame.y + box.scroll.y
-      const visible = own.y >= frame.y && own.y + own.height <= frame.y + frame.height
-      if (block === 'nearest' && visible) return
-      const top = block === 'center' ? offset - (frame.height - own.height) / 2 : block === 'end' || (block === 'nearest' && own.y > frame.y) ? offset - frame.height + own.height : offset
-      box.scrollTo({ top, ...typeof options === 'object' && options.behavior !== undefined ? { behavior: options.behavior } : {} })
-      return
+      const rises = box.scrollHeight > box.clientHeight
+      const top = rises ? goal(block, box.scroll.y, own.y, own.height, frame.y, frame.height) : box.scroll.y
+      const left = box.scrollWidth > box.clientWidth ? Math.min(goal(inline, box.scroll.x, own.x, own.width, frame.x, frame.width), box.scrollWidth - box.clientWidth) : box.scroll.x
+      box.scrollTo({ top, left, ...behavior === undefined ? {} : { behavior } })
+      if (rises) return
     }
   }
 

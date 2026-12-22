@@ -73,6 +73,7 @@ const REPLACED = new Map([
   ['packages/client/hypermarkdown/src/engine/element-tag.ts', 'element-tag.ts'],
   ['packages/client/ui-deliverables/src/client/FileRows.tsx', 'FileRows.tsx'],
   ['packages/client/ui-auth-aeven/src/client/auth/com/MarkBackdrop.tsx', 'MarkBackdrop.tsx'],
+  ['packages/client/ui-sidebar-files/src/client/CodeView.tsx', 'CodeView.tsx'],
 ].map(([web, native]) => [path.join(repository, web), path.join(__dirname, 'src/native', native)]))
 
 /** xterm.js draws in a browser's page; the native screen has the part of it the terminal pane uses. */
@@ -103,6 +104,7 @@ config.resolver.resolveRequest = (context, name, platform) => {
   // Libraries the shared sources use, such as Lexical, come from the web client's own installation.
   if (!isShared(from) && /^(?:lexical|@lexical\/)/u.test(name) && !isRepositoryModule(from)) return context.resolveRequest({ ...context, originModulePath: path.join(repository, 'packages/client/ui-conversation/package.json') }, name, platform)
   if (!isShared(from) && name === 'katex') return context.resolveRequest({ ...context, originModulePath: path.join(repository, 'packages/client/hypermarkdown/package.json') }, name, platform)
+  if (!isShared(from) && !isRepositoryModule(from) && /^@(?:codemirror|lezer)\//u.test(name)) return context.resolveRequest({ ...context, originModulePath: path.join(repository, 'packages/client/ui-sidebar-files/package.json') }, name, platform)
   const alias = aliases.get(name)
   if (alias !== undefined) { const filePath = sourceFile(alias); if (filePath !== undefined) return { type: 'sourceFile', filePath } }
   if (name.startsWith('@')) { const filePath = workspaceFile(name); if (filePath !== undefined) return { type: 'sourceFile', filePath } }
