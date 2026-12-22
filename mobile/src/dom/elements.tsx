@@ -7,7 +7,8 @@ import {
   Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
   createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
-import { findNodeHandle, Image, Platform, processColor, ScrollView, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
+import { Image as Drawing } from 'expo-image'
+import { findNodeHandle, Image, Platform, processColor, ScrollView, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from 'react-native'
 import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
@@ -807,9 +808,10 @@ function inTopLayer(element: DomElement): boolean {
 }
 
 /**
- * Draws a popup over the whole app, at the place it has in it: a box as large as the one that contains it, in the same
- * spot, holds it there. So it covers everything, what it blurs is the finished app beneath, and Android, which gives a
- * touch to a view only inside its parents, lets it hang out of a small button.
+ * Draws a popup over the whole app, at the place it has in it: the box that holds it has its inside where the one that
+ * contains it lies. So it covers everything, and what it blurs is the finished app beneath. The box itself, borders and
+ * all, is as large as the window: Android gives a touch to a view only inside its parents, and one outside a box as small
+ * as a button would go to the native views below the popup.
  */
 function TopLayer({ element, inside, children }: { element: DomElement; inside: DomElement; children: ReactNode }): ReactNode {
   // The first render comes before the element has its parent; what it is written inside is known.
@@ -832,9 +834,18 @@ function TopLayer({ element, inside, children }: { element: DomElement; inside: 
   if (anchor === undefined) return children
   return frame === undefined ? null : (
     <Portal container={document.body} keepSurroundings>
-      <View pointerEvents="box-none" collapsable={false} style={{ position: 'absolute', ...frame }}>{children}</View>
+      <View pointerEvents="box-none" collapsable={false} style={around(frame)}>{children}</View>
     </Portal>
   )
+}
+/** A box over the window whose inside, within its borders, is the frame. */
+function around({ left, top, width, height }: { left: number; top: number; width: number; height: number }): ViewStyle {
+  const { width: across, height: down } = getEnv()
+  const [right, bottom] = [across - left - width, down - top - height]
+  return {
+    position: 'absolute', left: Math.min(0, left), top: Math.min(0, top), right: Math.min(0, right), bottom: Math.min(0, bottom), borderColor: 'transparent',
+    borderLeftWidth: Math.max(0, left), borderTopWidth: Math.max(0, top), borderRightWidth: Math.max(0, right), borderBottomWidth: Math.max(0, bottom),
+  }
 }
 /** The box in the app that what is written inside an element is placed in. */
 function anchorOf(inside: DomElement): DomElement | undefined {
@@ -1122,6 +1133,15 @@ function fitted(natural: { width: number; height: number; room: number }, width:
   return { width: fit, height: fit / ratio, maxWidth: undefined, maxHeight: undefined }
 }
 
+const vectors = new Map<string, string>()
+/** A vector image written into its address, in the one encoding the native side reads. */
+function vector(uri: string): string {
+  if (!uri.startsWith('data:') || uri.slice(0, uri.indexOf(',')).endsWith(';base64')) return uri
+  let known = vectors.get(uri)
+  if (known === undefined) vectors.set(uri, known = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(decodeURIComponent(uri.slice(uri.indexOf(',') + 1)))))}`)
+  return known
+}
+
 function Picture({ element, style, box, props, shared }: { element: DomElement; style: Computed; box: object; props: Props; shared: object }): ReactNode {
   const [natural, setNatural] = useState<{ readonly width: number; readonly height: number; readonly room: number }>()
   const source = typeof props['src'] === 'string' && props['src'] !== '' ? props['src'] : undefined
@@ -1149,7 +1169,18 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
   }, [unsized, uri, element])
   if (uri === undefined) return <View {...shared} style={box} />
   const fit = style.css['object-fit']
+  const drawing = /^data:image\/svg\+xml|\.svg(?:[?#]|$)/u.test(uri)
   const intrinsic = natural === undefined || (width !== undefined && height !== undefined) || aspectRatio !== undefined ? null : fitted(natural, width, height, style.box)
+  // React Native's image has no vectors.
+  if (drawing) {
+    return (
+      <Drawing
+        {...shared} source={{ uri: vector(uri), ...headers === undefined ? {} : { headers } }} style={[box, { width, height }] as never}
+        contentFit={fit === 'cover' || fit === 'scale-down' ? fit : fit === 'fill' ? 'fill' : 'contain'}
+        onLoad={() => { element.complete = true; dispatch(element, new DomEvent('load')) }} onError={() => { dispatch(element, new DomEvent('error')) }}
+      />
+    )
+  }
   return (
     <Image
       {...shared}

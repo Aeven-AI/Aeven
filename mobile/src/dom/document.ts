@@ -586,7 +586,10 @@ export class DomElement extends DomTarget {
     }
     for (let box = this.parentElement; box !== null; box = box.parentElement) {
       if (box.scrollPart === undefined) continue
-      const frame = box.getBoundingClientRect()
+      const outer = box.getBoundingClientRect()
+      const css = box.computedCss?.() ?? {}
+      const pad = (side: 'top' | 'right' | 'bottom' | 'left'): number => Number.parseFloat(css[`scroll-padding-${side}`] ?? '') || 0
+      const frame = { x: outer.x + pad('left'), y: outer.y + pad('top'), width: outer.width - pad('left') - pad('right'), height: outer.height - pad('top') - pad('bottom') }
       const rises = box.scrollHeight > box.clientHeight
       const top = rises ? goal(block, box.scroll.y, own.y, own.height, frame.y, frame.height) : box.scroll.y
       const left = box.scrollWidth > box.clientWidth ? Math.min(goal(inline, box.scroll.x, own.x, own.width, frame.x, frame.width), box.scrollWidth - box.clientWidth) : box.scroll.x

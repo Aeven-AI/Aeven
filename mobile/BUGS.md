@@ -172,6 +172,11 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] A new tab in the right sidebar opened out of sight
 - [ ] Code view: in the line being typed in a tab is narrower than in the others
 - [ ] Code view: a selection over several lines cannot be stretched with handles
-- [ ] Versions of a file ("what changed"): crashes the same way as the code view did
+- [x] Versions of a file ("what changed"): crashed the same way; lines, folds and colours are native now, checked with texts of its own
+- [x] Versions dialog: the changes covered the versions and the buttons (the row that takes what is left did not give way)
+- [x] A tap on a popup also reached what lies under it: the terminal opened its keyboard, a page or list could take the tap
+- [x] Settings: logos of the connectors were black discs (pictures that are vector drawings)
+- [x] Settings: the chosen tab stood cut off at the left edge
+- [x] Things placed at a share of a padded box stood too high, as in "unchanged lines" cut off at the foot
 - [ ] Opened from a notification or a link, Back closes the app instead of putting it away, so it starts from nothing next time
-- [ ] The keyboard sometimes comes up by itself on return to the app
+- [~] The keyboard sometimes comes up by itself on return to the app (one cause was the tap through a popup)

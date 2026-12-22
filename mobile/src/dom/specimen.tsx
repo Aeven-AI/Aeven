@@ -3,6 +3,8 @@
 
 import { MarkdownText } from '@aeven/client-ui-primitives'
 import Authenticate from '../../../packages/client/ui-auth-aeven/src/client/auth/views/Authenticate'
+import { HistoryDialog } from '../../../packages/client/ui-sidebar-files/src/client/VersionsDialog'
+import { en } from '../../../packages/client/ui-sidebar-files/src/client/locales'
 import { CodeView } from '../native/CodeView'
 import { bodyPortals } from './elements'
 
@@ -55,4 +57,21 @@ export function code(text: string | undefined, name = 'specimen.ts', look: { rea
       <CodeView text={text} loads={0} name={name} visible label={name} editable markLabels={{ keep: 'Keep', revert: 'Revert' }} clipped={[]} showLineNumbers={look.numbers === true} wrapLines={look.wrap === true} />
     </div>
   ))
+}
+
+/**
+ * Show the dialog of a file's earlier versions with texts of its own, or take it away. Its Restore does nothing.
+ * @param before - the text of every earlier version, or undefined for no dialog.
+ * @param now - the file's text now.
+ * @param name - the file name its grammar is chosen by.
+ */
+export function versions(before: string | undefined, now = '', name = 'specimen.ts'): void {
+  if (before === undefined) { bodyPortals.delete(ID); return }
+  const entries = Array.from({ length: 5 }, (_, index) => ({ version: String(index), at: Date.now() - index * 9 * 3_600_000, by: index % 2 === 0 ? 'agent' : 'editor' }))
+  const workspaceFiles = {
+    fileHistory: () => Promise.resolve({ ok: true, value: { available: true, entries } }),
+    historyVersion: () => Promise.resolve({ ok: true, value: { text: before } }),
+  }
+  const t = (key: keyof typeof en, values: Readonly<Record<string, string>> = {}): string => en[key].replace(/\{(\w+)\}/gu, (_, value: string) => values[value] ?? '')
+  bodyPortals.set(ID, <HistoryDialog sessionId="" path="" name={name} current={now} prefer="latest" writable remote={{ workspaceFiles } as never} t={t as never} onClose={() => { bodyPortals.delete(ID) }} onRestore={() => {}} />)
 }

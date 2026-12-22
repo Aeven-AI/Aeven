@@ -1,7 +1,7 @@
 /** Root of the native Æven app: fonts, safe areas and keyboard around the client the plugins draw. */
 
 import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
-import { StatusBar, StyleSheet, Text, useColorScheme, View } from 'react-native'
+import { experimental_LayoutConformance as LayoutConformance, StatusBar, StyleSheet, Text, useColorScheme, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
@@ -37,7 +37,8 @@ export function App(): ReactElement {
       <SafeAreaProvider>
         <KeyboardProvider>
           <StatusBar barStyle={dark && !signingIn ? 'light-content' : 'dark-content'} />
-          {fonts && <Recover><Page><DomRoot container={container}><Preloader shown={cover === 'shown'} /></DomRoot></Page></Recover>}
+          {/* Percentages count from the padding box, as in CSS; React Native's own default leaves the padding out. */}
+          {fonts && <Recover><Page><LayoutConformance mode="strict"><DomRoot container={container}><Preloader shown={cover === 'shown'} /></DomRoot></LayoutConformance></Page></Recover>}
           <ShellLayer ready={cover === 'hidden'} />
           {failure === undefined ? null : <View style={styles.failure}><Text style={{ color: dark ? '#fff' : '#000' }}>{failure}</Text></View>}
         </KeyboardProvider>

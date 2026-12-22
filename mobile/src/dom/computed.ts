@@ -126,6 +126,8 @@ function expand(out: Longhands, property: string, value: string): void {
       return
     case 'margin': each('margin-', ''); return
     case 'padding': each('padding-', ''); return
+    case 'scroll-padding': each('scroll-padding-', ''); return
+    case 'scroll-padding-inline': pair('scroll-padding-left', 'scroll-padding-right'); return
     case 'inset': each('', ''); return
     case 'border-width': each('border-', '-width'); return
     case 'border-style': each('border-', '-style'); return
@@ -890,6 +892,13 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
       if (css['align-self'] !== undefined && css['align-self'] !== 'auto') box.alignSelf = align(css['align-self']) as never
     } else if (outer.flex) {
       if (css['justify-self'] !== undefined) box.alignSelf = align(css['justify-self']) as never
+      // In a grid of one column the row with a share of the height gives way and grows as a flexible item does.
+      const rows = outer.css['grid-template-rows']
+      if (rows?.includes('fr') === true && split(outer.css['grid-template-columns'] ?? '').length < 2) {
+        const share = /([\d.]+)fr\)?$/u.exec(split(rows)[(Number.parseInt(css['grid-row'] ?? '', 10) || (node.position?.index ?? 0) + 1) - 1] ?? '')
+        box.flexShrink = share === null ? 0 : 1
+        if (share !== null) Object.assign(box, { flexGrow: Number(share[1]), flexBasis: 0, minHeight: 0 })
+      }
     } else if (inline || (node.tag === 'button' && (css['width'] ?? 'auto') === 'auto') || /^(?:fit-content|max-content|min-content)$/u.test(css['width'] ?? '')) {
       const along = outer.css['text-align']
       box.alignSelf = along === 'center' ? 'center' : along === 'right' || along === 'end' ? 'flex-end' : 'flex-start'
