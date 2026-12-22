@@ -592,7 +592,12 @@ export class DomElement extends DomTarget {
     const timer = setTimeout(end, duration)
     return animation
   }
-  getAnimations(): never[] { return [] }
+  /** The animations the element's current style plays, one entry each; the client only asks whether there are any. */
+  getAnimations(): object[] {
+    const css = this.computedCss?.() ?? {}
+    const text = css['animation'] ?? css['animation-name'] ?? 'none'
+    return text === 'none' ? [] : [{ animationName: text }]
+  }
 
   override dispatchEvent(event: DomEvent): boolean { return dispatch(this, event) }
   protected override listening(type: string): void { if (type === 'transitionend' || type === 'animationend') this.update?.() }

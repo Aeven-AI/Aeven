@@ -603,16 +603,17 @@ export function firstBaseline(style: Computed, tag: string): number {
  * @param tag - its element.
  * @param size - the font size around it.
  * @param height - its height, when stated.
+ * @param picture - whether it holds an icon and no text, which stands on its lower edge.
  * @returns the distance in points.
  */
-export function depth(style: Computed, tag: string, size: number, height: number | undefined): number {
+export function depth(style: Computed, tag: string, size: number, height: number | undefined, picture = false): number {
   const { box, text } = style
   const px = (value: unknown): number => typeof value === 'number' ? value : 0
   const place = style.css['vertical-align'] ?? 'baseline'
   if (place === 'middle' && height !== undefined) return height / 2 - size * 0.26
   const raised = length(place, { em: style.fontSize })
   const own = tag === 'svg' || tag === 'img' || (height !== undefined && box.paddingTop === undefined) ? 0
-    : (text.lineHeight ?? style.fontSize * 1.252) / 2 - style.fontSize * 0.34 + px(box.paddingBottom) + px(box.borderBottomWidth)
+    : picture ? px(box.paddingBottom) + px(box.borderBottomWidth) : (text.lineHeight ?? style.fontSize * 1.252) / 2 - style.fontSize * 0.34 + px(box.paddingBottom) + px(box.borderBottomWidth)
   return own + px(box.marginBottom) - (raised === undefined ? 0 : raised.px + raised.pct / 100 * (text.lineHeight ?? style.fontSize * 1.252))
 }
 

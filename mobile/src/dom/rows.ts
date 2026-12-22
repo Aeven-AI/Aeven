@@ -1,19 +1,24 @@
 /**
  * `content-visibility: auto`: a long list mounts only the rows near the reader.
  *
- * A row keeps its own box always, so positions, anchors and the scrollable range stay what they are. Its content is
- * dropped while it is far away, and the box holds the height the content last had.
+ * A row's content is dropped while it is far away, and its box holds the height the content last had. A row that never
+ * rendered has no known height, and many render nothing at all: it takes no room until it is mounted, from the reader
+ * outward, so nothing in the list ever has a height that turns out to be another.
  */
 
 import { startTransition, useLayoutEffect, useRef, useState } from 'react'
-import { reportLayout, type DomElement } from './document'
+import { reportLayout, window, type DomElement } from './document'
 import { getEnv } from './env'
 
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
 const DROP_BEYOND = 4
-/** Height assumed for a row that never rendered. */
-const UNKNOWN = 140
+/** Rows measured at a time. */
+const BATCH = 8
+/** How many points of a first screen one more row is counted for, to mount about a screen before the first paint. */
+const LIKELY = 140
+/** What {@link useRow} returns for a row whose height nobody knows yet. */
+export const UNMEASURED = -1
 
 interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; kept: boolean; show(next: boolean): void }
 
@@ -37,27 +42,37 @@ class Rows {
     this.queued = true
     requestAnimationFrame(() => { this.queued = false; this.update() })
   }
-  /** Mount the end of the list before its first paint: a conversation opens at its newest message. */
+  /** Mount the end of the list before it is painted: a conversation opens at its newest message, and grows there. */
   open(list: DomElement): void {
-    if (this.opened) return
+    let filled = this.opened ? Infinity : 0
     this.opened = true
-    let filled = 0
     const children = list.children
-    for (let at = children.length - 1; at >= 0 && filled < getEnv().height * 1.2; at--) {
+    for (let at = children.length - 1; at >= 0; at--) {
       const row = this.rows.get(children[at] as DomElement)
       if (row === undefined) continue
+      if (row.shown || row.height !== undefined) { if (filled === Infinity) return; continue }
+      if (filled !== Infinity && filled >= getEnv().height * 1.2) return
       this.show(row, true)
-      filled += row.height ?? UNKNOWN
+      filled += LIKELY
     }
   }
   private settling = false
   /** Rows changed height: whoever holds the reader's place hears of it before the new layout is drawn. */
   settle(list: DomElement): void {
+    this.queue()
     if (this.settling) return
     this.settling = true
     queueMicrotask(() => { this.settling = false; reportLayout(list) })
   }
   private show(row: Row, shown: boolean): void { if (row.shown !== shown) { row.shown = shown; row.show(shown) } }
+
+  private idle = 0
+  /** Mount rows of unknown height; the commit that shows them asks for the next ones. */
+  private measure(rows: readonly Row[], waits: boolean): void {
+    (window.cancelIdleCallback as (id: number) => void)(this.idle)
+    if (!waits) { for (const row of rows) this.show(row, true); return }
+    this.idle = (window.requestIdleCallback as (run: () => void) => number)(() => { startTransition(() => { for (const row of rows) this.show(row, true) }) })
+  }
 
   private update(): void {
     const frame = this.scroller.getBoundingClientRect()
@@ -65,9 +80,12 @@ class Rows {
     if (frame.height === 0) return
     const near: Row[] = []
     const far: Row[] = []
+    const next: Row[] = []
+    let waits = true
     for (const list of new Set([...this.rows.values()].map(row => row.element.parentElement))) {
       if (list === null) continue
-      const rows = list.children.map(child => this.rows.get(child)).filter(row => row !== undefined)
+      const all = list.children.map(child => this.rows.get(child)).filter(row => row !== undefined)
+      const rows = all.filter(row => row.shown || row.height !== undefined)
       // Rows are in flow order, so the first one in reach is found by halving and the rest follow it.
       const box = (at: number): { top: number; bottom: number } => (rows[at] as Row).element.getBoundingClientRect()
       const first = (limit: number): number => {
@@ -81,8 +99,16 @@ class Rows {
       for (let at = from; at <= Math.min(to, rows.length - 1); at++) near.push(rows[at] as Row)
       const keepFrom = first(frame.top - screen * DROP_BEYOND)
       const keepTo = first(frame.bottom + screen * DROP_BEYOND)
+      if (rows.length < all.length) {
+        const reader = rows.length === 0 ? all.length : all.indexOf(rows[Math.min(first(frame.top), rows.length - 1)] as Row)
+        next.push(...all.map((row, at) => ({ row, away: Math.abs(at - reader) })).filter(({ row }) => !row.shown && row.height === undefined)
+          .sort((a, b) => a.away - b.away).slice(0, BATCH).map(({ row }) => row))
+        // Without enough measured rows around it the screen would run out of content.
+        if (rows.length === 0 || box(0).top > frame.top - screen * MOUNT_WITHIN) waits = false
+      }
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
+    if (next.length > 0) this.measure(next, waits)
     const missing = near.filter(row => !row.shown)
     if (missing.length === 0 && far.length === 0) return
     const visible = missing.filter((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return bottom > frame.top && top < frame.bottom })
@@ -108,7 +134,8 @@ function rowsOf(element: DomElement): Rows | undefined {
  * Follow whether a row's content is mounted.
  * @param element - the row.
  * @param enabled - whether its style asks for `content-visibility: auto`.
- * @returns the height to hold while the content is dropped, or undefined while it is mounted.
+ * @returns the height to hold while the content is dropped, {@link UNMEASURED} before it is known, or undefined while
+ *   the content is mounted.
  */
 export function useRow(element: DomElement, enabled: boolean): number | undefined {
   const [row] = useState<Row>(() => ({ element, shown: !enabled, height: undefined, kept: false, show: () => {} }))
@@ -119,7 +146,7 @@ export function useRow(element: DomElement, enabled: boolean): number | undefine
     const rows = rowsOf(element)
     if (rows === undefined) { setShown(true); return }
     const remove = rows.add(row)
-    const measure = (_width: number, height: number): void => { if (row.shown && height > 0) row.height = height }
+    const measure = (_width: number, height: number): void => { if (row.shown) row.height = height }
     // A row the reader touched holds state of its own, such as an opened tool call: it stays.
     const keep = (): void => { row.kept = true }
     element.layoutListeners.add(measure)
@@ -136,5 +163,5 @@ export function useRow(element: DomElement, enabled: boolean): number | undefine
     if (element.parentElement !== null) rowsOf(element)?.settle(element.parentElement)
   }, [element, shown])
   element.skipped = enabled && !shown
-  return enabled && !shown ? row.height ?? UNKNOWN : undefined
+  return enabled && !shown ? row.height ?? UNMEASURED : undefined
 }

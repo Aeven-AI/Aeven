@@ -148,18 +148,23 @@ function blurOf(css: Readonly<Record<string, string>>): number | undefined {
   return blur === null ? undefined : Number(blur[1])
 }
 
-const resting = new WeakMap<object, object>()
+const restingShown = new WeakMap<object, object>()
+const restingHidden = new WeakMap<object, object>()
 /**
  * A box's style without the values the module sets.
  * @param style - its computed style.
  * @param box - the part of it to clean.
+ * @param hidden - whether the box is mounted clear, for the native side to fade in. This never changes afterwards, so
+ *   React Native does not set the opacity again.
  * @returns the style for React Native.
  */
-export function withoutPose<Box extends object>(style: { readonly css: Readonly<Record<string, string>> }, box: Box): Box {
+export function withoutPose<Box extends object>(style: { readonly css: Readonly<Record<string, string>> }, box: Box, hidden = false): Box {
+  const resting = hidden ? restingHidden : restingShown
   const known = resting.get(box)
   if (known !== undefined) return known as Box
   const { transform: _transform, transformOrigin: _origin, opacity: _opacity, ...rest } = box as Record<string, unknown>
   if (blurOf(style.css) !== undefined) delete rest['filter']
+  if (hidden) rest['opacity'] = 0
   resting.set(box, rest)
   return rest as Box
 }

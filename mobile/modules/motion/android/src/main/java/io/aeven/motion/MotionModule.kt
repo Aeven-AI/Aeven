@@ -38,6 +38,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
@@ -137,8 +138,14 @@ class Mask : Record {
 /**
  * What the GPU does to a view's finished picture: a Gaussian blur and a mask. Both are render effects, so a change of
  * either draws no view again.
+ *
+ * React Native clears a view's render effect and layer type with every change of its props. The view therefore keeps a
+ * hardware layer while it has an effect: a layer that is gone shows that the effect is too, and [keep] restores both
+ * before the frame is drawn.
  */
 private class Effects {
+  private var worn = false
+  private var watched: ViewTreeObserver? = null
   var sigma = 0f
   var mask: Mask? = null
   var position = 0.0
@@ -150,8 +157,26 @@ private class Effects {
     val radius = (sigma - 0.5f) / 0.57735f
     val blur = if (radius <= 0f) null else RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP)
     val shader = mask?.let { shaderOf(it, view) }
-    view.setRenderEffect(if (shader == null) blur
-      else RenderEffect.createBlendModeEffect(blur ?: RenderEffect.createOffsetEffect(0f, 0f), RenderEffect.createShaderEffect(shader), BlendMode.DST_IN))
+    val effect = if (shader == null) blur
+      else RenderEffect.createBlendModeEffect(blur ?: RenderEffect.createOffsetEffect(0f, 0f), RenderEffect.createShaderEffect(shader), BlendMode.DST_IN)
+    view.setRenderEffect(effect)
+    if (effect != null) view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+    else if (worn) view.setLayerType(View.LAYER_TYPE_NONE, null)
+    worn = effect != null
+  }
+
+  private fun keep(view: View) {
+    if (worn && view.layerType != View.LAYER_TYPE_HARDWARE) apply(view)
+  }
+
+  private fun watch(view: View, listener: ViewTreeObserver.OnPreDrawListener) {
+    unwatch(listener)
+    watched = view.viewTreeObserver.also { it.addOnPreDrawListener(listener) }
+  }
+
+  private fun unwatch(listener: ViewTreeObserver.OnPreDrawListener) {
+    watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(listener)
+    watched = null
   }
 
   private fun shaderOf(mask: Mask, view: View): Shader? {
@@ -206,12 +231,20 @@ private class Effects {
 
     fun of(view: View): Effects = all.getOrPut(view) {
       Effects().also { effects ->
+        // The map holds its keys weakly, so nothing its values reach may hold the view.
+        val held = WeakReference(view)
+        val listener = ViewTreeObserver.OnPreDrawListener { held.get()?.let(effects::keep); true }
+        if (view.isAttachedToWindow) effects.watch(view, listener)
         view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
           if (effects.mask != null && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) effects.apply(view)
         }
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-          override fun onViewAttachedToWindow(view: View) { if (effects.sweep == null) effects.run(view) }
+          override fun onViewAttachedToWindow(view: View) {
+            effects.watch(view, listener)
+            if (effects.sweep == null) effects.run(view)
+          }
           override fun onViewDetachedFromWindow(view: View) {
+            effects.unwatch(listener)
             effects.sweep?.cancel()
             effects.sweep = null
           }

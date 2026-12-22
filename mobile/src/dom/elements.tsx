@@ -21,7 +21,7 @@ import { markup } from './html'
 import { Sound, Video } from './media'
 import { Frame } from './frame'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
-import { useRow } from './rows'
+import { UNMEASURED, useRow } from './rows'
 import { EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
 import { tags } from './tags'
@@ -257,12 +257,13 @@ function PseudoElement({ node, element, inText }: { node: StyleNode; element: Do
   const style = compute(node)
   const view = useRef<ComponentRef<typeof View>>(null)
   const drives = useMotion(() => tagOf(view.current), style, true)
+  const [hidden] = useState(() => drives && startsHidden(style))
   const text = contentText(node, element)
   if (text === undefined || style.display === 'none') return null
   if (inText && style.box.position !== 'absolute' && text !== '') return <Text style={style.text as never}>{text}</Text>
   if (style.blur > 0 || style.mask !== undefined) return <SeenThrough element={element} style={style} />
   const Box = style.moving ? AnimatedView : View
-  return <Box ref={view} collapsable={!drives} style={(drives ? withoutPose(style, style.box) : style.box) as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
+  return <Box ref={view} collapsable={!drives} style={(drives ? withoutPose(style, style.box, hidden) : style.box) as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
 }
 
 /** A pseudo-element that blurs what lies behind it, seen through its mask. */
@@ -312,6 +313,21 @@ function useMotion(tag: () => number | undefined, style: Computed, able: boolean
     })
   })
   return drives
+}
+/** Native text gives a box in a line no margins beside it; one without paint of its own holds them inside instead. */
+function spaced<Box extends object>(box: Box): Box {
+  const { marginLeft, marginRight, paddingLeft, paddingRight, width, backgroundColor, borderLeftWidth } = box as Record<string, unknown>
+  const px = (value: unknown): number => typeof value === 'number' ? value : 0
+  if ((px(marginLeft) <= 0 && px(marginRight) <= 0) || width !== undefined || backgroundColor !== undefined || px(borderLeftWidth) > 0) return box
+  return { ...box, marginLeft: 0, marginRight: 0, paddingLeft: px(paddingLeft) + px(marginLeft), paddingRight: px(paddingRight) + px(marginRight) }
+}
+
+/**
+ * Whether an animation has a box start out clear. It is mounted so: the native side starts the fade once the view is
+ * there, and a frame drawn before that would show the box as it ends up.
+ */
+function startsHidden(style: Computed): boolean {
+  return style.driven?.plays?.some(play => !play.reverse && (play.before || play.timing.delayMs === 0) && play.frames.find(frame => frame.opacity !== undefined)?.opacity === 0) ?? false
 }
 /** How long after a movement or a touch the next one is likely. */
 export const QUIET_MS = 250
@@ -573,6 +589,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const own = (): number | undefined => tagOf(mover.current ?? element.native)
   const drives = useMotion(own, style, !sticks && !written)
   const [wrapped] = useState(drives)
+  const [hidden] = useState(() => drives && startsHidden(style))
   const at = drives ? poseOf(style)?.place : undefined
   useInsertionEffect(() => {
     // Whoever measures a box in this commit's effects finds it where it is going to be.
@@ -586,7 +603,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   useLayoutEffect(() => { const next = style.yields && isFirm(element); if (next !== firm) setFirm(next) })
   const colored = moving ? style.box : still(style)
   const layer = useLagging(style.box.zIndex, style.lag)
-  const posed = drives ? withoutPose(style, colored) : colored
+  const posed = drives ? withoutPose(style, colored, hidden) : colored
   const plainBox = layer === style.box.zIndex ? posed : { ...posed, zIndex: layer }
   const line = around.element.baseline
   const seated = line === undefined || around.inText || !inFlow(style) || (style.css['align-self'] ?? 'auto') !== 'auto' ? plainBox : { ...plainBox, marginTop: line - firstBaseline(style, tag) + (typeof style.box.marginTop === 'number' ? style.box.marginTop : 0) }
@@ -595,10 +612,11 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     : undefined
   // A box in a line of text stands on the baseline natively; CSS seats its own text there, or what `vertical-align` says.
   const inLine = around.inText && !written && !drives && style.box.position !== 'absolute' && style.display !== 'none' && style.display !== 'contents'
-  const deep = inLine ? depth(style, tag, around.element.node === undefined ? style.fontSize : compute(around.element.node).fontSize, typeof style.box.height === 'number' ? style.box.height : undefined) : 0
-  const sunk = deep === 0 ? seated : { ...seated, transform: [{ translateY: deep }, ...(seated.transform as object[] | undefined) ?? []] }
+  const deep = inLine ? depth(style, tag, around.element.node === undefined ? style.fontSize : compute(around.element.node).fontSize, typeof style.box.height === 'number' ? style.box.height : undefined, typeof props['aria-label'] === 'string' && !items.some(isText)) : 0
+  const lined = inLine ? spaced(seated) : seated
+  const sunk = deep === 0 ? lined : { ...lined, transform: [{ translateY: deep }, ...(lined.transform as object[] | undefined) ?? []] }
   const sized = firm ? { ...sunk, flexShrink: 0 } : sunk
-  const box = held === undefined ? sized : { ...sized, height: held }
+  const box = held === undefined ? sized : held === UNMEASURED ? { ...sized, display: 'none' as const } : { ...sized, height: held }
   const rendered = useRef(props)
   useLayoutEffect(() => { const before = rendered.current; rendered.current = props; noteProps(element, before, props) })
   const previousBox = useRef(style)
@@ -606,14 +624,13 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const before = previousBox.current
     previousBox.current = style
     if (before === style) return
-    const wants = typeof props['onTransitionEnd'] === 'function' || element.hasListener('transitionend')
-    if (!wants) return
+    if (typeof rendered.current['onTransitionEnd'] !== 'function' && !element.hasListener('transitionend')) return
     const rows = transitionRows(style.css).filter(row => row.property === 'all' || before.css[row.property] !== style.css[row.property] || (before.css[row.property] === undefined && /^(?:background|border|margin|padding|inset|flex|font)/u.test(row.property)))
     if (rows.length === 0) return
     const after = Math.max(...rows.map(row => milliseconds(row.duration) + milliseconds(row.delay))) + MOUNTING_MS
     const timer = setTimeout(() => { for (const row of rows) dispatch(element, new DomEvent('transitionend', { bubbles: true, propertyName: row.property })) }, after)
     return () => { clearTimeout(timer) }
-  }, [style, element, props])
+  }, [style, element])
   const animation = style.css['animation'] ?? style.css['animation-name']
   useLayoutEffect(() => {
     if (animation === undefined || animation === 'none' || animation.includes('infinite')) return
@@ -741,8 +758,11 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const spanning = style.display === 'inline' && !around.inText && list.some(child => isBlock(childDisplay(node, child)))
   const arranged = spanning ? [box, { alignSelf: 'stretch' }] : inlineRun && !textRun && known.length > 1
     ? [box, { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: style.css['text-align'] === 'center' ? 'center' : 'flex-start' }]
-    : tag === 'button' && !style.flex ? [box, textRun ? { justifyContent: 'center' } : { alignItems: 'center', justifyContent: 'center' }] : box
+    // A button centres its content down its height, and across it what is in a line; a block in it starts at its edge.
+    : tag === 'button' && !style.flex ? [box, textRun || known?.some(isBlock) === true ? { justifyContent: 'center' } : { alignItems: 'center', justifyContent: 'center' }] : box
   const blurred = style.blur > 0 ? <Backdrop element={element} style={style} /> : null
+  // What is hung in the box here is placed by it, which a `static` box natively leaves to one around it.
+  const holding = marker !== undefined && style.box.position === 'static' ? [arranged, HOLDS] : arranged
 
   let view: ReactElement
   if (style.scrollX || style.scrollY) {
@@ -775,7 +795,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     if (behind) view = <ConversationTarget scroller={element} style={outer}>{view}</ConversationTarget>
   } else {
     const Box = sticks ? NativeAnimated.View : latched ? AnimatedView : View
-    const drawn = veil === undefined ? arranged : [arranged, UNVEILED]
+    const drawn = veil === undefined ? holding : [holding, UNVEILED]
     view = <Box {...shared} style={(pinned === undefined ? drawn : [drawn, pinned]) as never}>{blurred}{marker}{body}</Box>
   }
   if (style.fixed) return <Portal container={document.body} keepSurroundings>{view}</Portal>
@@ -784,6 +804,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const above = style.css['lift'] === undefined ? undefined : ancestorOf(element, style.css['lift'])
   return above === undefined ? view : <Portal container={above} keepSurroundings>{view}</Portal>
 }
+
+const HOLDS = { position: 'relative' } as const
 
 /** The animations every popup opens and closes with (ui-primitives PopupMotion.module.css). */
 const POPUP = /\bavn-popup-/u
@@ -999,7 +1021,9 @@ function listMarker(style: Computed, element: DomElement): ReactNode {
   if (kind === undefined || kind === 'none' || style.flex) return undefined
   const start = Number(element.parentElement?.getAttribute('start') ?? 1)
   const text = kind === 'decimal' ? `${(element.place?.index ?? element.parentElement?.children.indexOf(element) ?? 0) + start}.` : kind === 'circle' ? '◦' : kind === 'square' ? '▪' : '•'
-  return <Text style={[style.text, { position: 'absolute', right: '100%', paddingRight: 8 }] as never}>{text}</Text>
+  const own = element.node?.pseudo('marker')
+  const color = own === undefined ? undefined : compute(own).css['color']
+  return <Text style={[style.text, { position: 'absolute', right: '100%', paddingRight: 8 }, color === undefined ? undefined : { color }] as never}>{text}</Text>
 }
 
 function Field({ element, style, box, props, attach, onLayout, onFocused, multiline }: {

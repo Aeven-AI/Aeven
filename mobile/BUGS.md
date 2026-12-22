@@ -96,4 +96,20 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] Avatar popup and composer settings popup do not open; the "+" popup does (popup layer lost its place while the button redrew)
 - [~] Composer settings popup 32 px too far left (a parent without an overflow rule counted as clipping)
 - [ ] "Create link" label outside its button in Share
-- [ ] Popup, dialog and to-do motion as changed on main
+- [~] Popups and dialogs open and close with main's new motion (closing was skipped natively)
+- [~] To-dos fold open and closed with main's motion
+- [ ] Flashes while content loads
+- [ ] Switching conversations fades with the loader, as on web
+- [ ] Created and edited files fold open and closed with the to-dos' motion, on web and native
+- [ ] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer)
+- [ ] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start
+- [ ] Left sidebar closing: the options and folder icons slide over the search icon; web clips them there
+- [ ] The conversation scrolls far too fast: a short scroll moves it many times as far
+- [ ] Loading a conversation shifts its layout and does not end at the end of the conversation
+- [ ] Switches in Settings: the knob stands too far right, outside the track when on
+- [ ] The "?" beside a settings label stands too low, and on a line of its own at Recovery key
+- [ ] Settings: buttons and the close button are black in dark mode, compare with web
+- [ ] Scrolling the Settings content is janky
+- [ ] Bullets and numbers of lists in the conversation are missing
+- [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
+- [ ] App card: the file details are broken when folded out (since the folding animation)
