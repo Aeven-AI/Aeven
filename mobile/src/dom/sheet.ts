@@ -92,6 +92,9 @@ function namesOf(className: string): Names {
   return known
 }
 
+/** The names in a class attribute. */
+export function classesOf(className: string): readonly string[] { return namesOf(className).list }
+
 /** Every compound some selector tests on an ancestor: all that an element's descendants can tell about it. */
 interface Above { readonly id: number; readonly compound: Compound; readonly positional: boolean; readonly beside: boolean; readonly need: number; readonly need2: number }
 const aboveKnown = new Set<string>()
@@ -210,8 +213,18 @@ const NO_RULES = ruleSet([])
 
 type Matches = { readonly version: number; readonly own: RuleSet; readonly structural: boolean; readonly counted: boolean; readonly pseudo: ReadonlyMap<string, RuleSet> }
 
+/** What a selector asks of an element. */
+export interface Matchable {
+  readonly tag: string
+  readonly classes: readonly string[]
+  readonly state: number
+  readonly position: Position | undefined
+  readonly parent: Matchable | undefined
+  attribute(name: string): string | undefined
+}
+
 /** What selectors see of an element, and the rules that reach it. */
-export class MatchNode {
+export class MatchNode implements Matchable {
   readonly classes: readonly string[]
   /** Class filter of every ancestor, for ruling a selector out without climbing. */
   readonly above: number
@@ -232,6 +245,8 @@ export class MatchNode {
     this.above = parent === undefined ? 0 : parent.above | parent.names.low
     this.above2 = parent === undefined ? 0 : parent.above2 | parent.names.high
   }
+
+  attribute(name: string): string | undefined { return this.attributes[name] }
 
   /** Its tag, classes and tested attributes as text: what a sibling's rules read. */
   get signature(): string { return (this.text ??= `${this.tag}.${this.classes.join(' ')}${JSON.stringify(this.attributes)}`) }
@@ -384,12 +399,12 @@ function usesPosition(compound: Compound, names = POSITION): boolean {
 }
 
 /** Test a full selector, ancestors included. */
-export function matches(node: MatchNode, selector: Selector): boolean {
+export function matches(node: Matchable, selector: Selector): boolean {
   if (!matchesCompound(node, selector.m)) return false
   return selector.u === undefined || climb(node, selector.u, 0)
 }
 
-function climb(node: MatchNode, up: NonNullable<Selector['u']>, at: number): boolean {
+function climb(node: Matchable, up: NonNullable<Selector['u']>, at: number): boolean {
   const step = up[at]
   if (step === undefined) return true
   const [combinator, compound] = step
@@ -397,14 +412,14 @@ function climb(node: MatchNode, up: NonNullable<Selector['u']>, at: number): boo
     const previous = node.position?.previous
     return previous !== undefined && matchesCompound(previous, compound) && climb(previous, up, at + 1)
   }
-  for (let ancestor = node.parent; ancestor !== undefined; ancestor = ancestor.parent) {
+  for (let ancestor: Matchable | undefined = node.parent; ancestor !== undefined; ancestor = ancestor.parent) {
     if (matchesCompound(ancestor, compound) && climb(ancestor, up, at + 1)) return true
     if (combinator === '>') return false
   }
   return false
 }
 
-function matchesCompound(node: MatchNode, compound: Compound): boolean {
+function matchesCompound(node: Matchable, compound: Compound): boolean {
   if (compound.t !== undefined && compound.t !== node.tag) return false
   for (const name of compound.c) if (!node.classes.includes(name)) return false
   for (const test of compound.a) if (!matchesAttribute(node, test)) return false
@@ -412,8 +427,8 @@ function matchesCompound(node: MatchNode, compound: Compound): boolean {
   return true
 }
 
-function matchesAttribute(node: MatchNode, [name, operator, value]: AttributeTest): boolean {
-  const actual = name === 'class' ? node.classes.join(' ') : node.attributes[name]
+function matchesAttribute(node: Matchable, [name, operator, value]: AttributeTest): boolean {
+  const actual = name === 'class' ? node.classes.join(' ') : node.attribute(name)
   if (actual === undefined) return false
   if (operator === undefined || value === undefined) return true
   switch (operator) {
@@ -427,14 +442,14 @@ function matchesAttribute(node: MatchNode, [name, operator, value]: AttributeTes
   }
 }
 
-function matchesPseudo(node: MatchNode, [name, argument]: Pseudo): boolean {
+function matchesPseudo(node: Matchable, [name, argument]: Pseudo): boolean {
   switch (name) {
     case 'root': return node.parent === undefined
     case 'not': return !(argument as readonly Selector[]).some(inner => matches(node, inner))
     case 'is': case 'where': return (argument as readonly Selector[]).some(inner => matches(node, inner))
-    case 'disabled': return node.attributes['disabled'] !== undefined
-    case 'enabled': return node.attributes['disabled'] === undefined
-    case 'checked': return node.attributes['checked'] !== undefined
+    case 'disabled': return node.attribute('disabled') !== undefined
+    case 'enabled': return node.attribute('disabled') === undefined
+    case 'checked': return node.attribute('checked') !== undefined
     // A finger on an element hovers it, as in a phone's browser.
     case 'hover': case 'active': return (node.state & ACTIVE) !== 0
     case 'focus': return (node.state & FOCUS) !== 0

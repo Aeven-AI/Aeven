@@ -10,7 +10,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [~] Right sidebar: nothing native in it got touches (terminal, browser, previews, scrolling), because its column has no width
 - [~] Parts inside something that lets touches through caught them themselves
 - [~] Endless animations ran on for parts nobody sees
-- [ ] The Back button does not close an open menu
+- [~] The Back button does not close an open menu (avatar and options menu seen closing; "+" and composer settings still to check)
 - [x] Account menu: content behind it blurs
 - [~] Composer popups: the conversation behind them blurs but the composer and its to-dos do not; popups now lie in a layer of their own over the whole app
 - [~] Composer input and buttons stay blurred after a popup was open (blur drew past its edges)
@@ -22,8 +22,9 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [~] App icon: the logo a little smaller, as large as the web app's
 - [ ] Popups and dialogs move as web does now (popup grows from 80%, dialog from 85%, to-do list opens in height; web branch feat/todo-panel-motion)
 - [~] Browser: white background in dark mode, on web as well
-- [ ] Terminal: the key row lies behind the keyboard
+- [~] Terminal: the key row lies behind the keyboard, as everything at the foot of the page: the page now ends above the keyboard as on web (not seen on screen yet)
 - [ ] Taps right after starting are missed or late
+- [~] The app stands still for seconds when a page of older messages comes in (searches of the page about 3 times faster; next: pages of 50 messages instead of 150, not measured yet)
 - [ ] App card: icons drawn over the file names; folded-out files at the wrong x position
 - [ ] Fades: conversation top and bottom, left sidebar top and bottom, top pill (agent) cut off hard
 - [ ] Settings: odd animation on opening and closing

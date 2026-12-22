@@ -12,8 +12,11 @@ const OVERLAID = 1024
 
 /** @returns whether something on top took the gesture; the system leaves the app otherwise. */
 export function goBack(): boolean {
-  if (document.querySelector(OPEN) !== null) {
-    dispatch(document.activeElement ?? document.body, new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' }))
+  const top = [...document.querySelectorAll(OPEN)].at(-1)
+  if (top !== undefined) {
+    // A tap leaves the focus where it was, so the key starts in what lies on top unless the focus is in there.
+    const focused = document.activeElement
+    dispatch(focused !== null && top.contains(focused) ? focused : top, new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' }))
     return true
   }
   if (getEnv().width <= OVERLAID) {

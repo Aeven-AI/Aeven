@@ -7,7 +7,7 @@
 
 import { canSettle, scrollView, type Place } from '../../modules/motion'
 import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
-import { matches, MatchNode, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
+import { classesOf, matches, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
 import { beforePaint } from './priority'
 
@@ -97,11 +97,6 @@ function renamer(rewrite: (name: string) => string): (name: string) => string {
 }
 const camel = renamer(name => name.replaceAll(/-([a-z])/gu, (_match, letter: string) => letter.toUpperCase()))
 const kebab = renamer(name => name.replaceAll(/[A-Z]/gu, letter => `-${letter.toLowerCase()}`))
-type Test = ReturnType<typeof selectorOf>[number]
-/** Whether a selector asks about one element alone, not about what is around it. */
-function isAlone(test: Test): boolean {
-  return test.u === undefined && test.m.p.every(([name, argument]) => name === 'empty' || (name === 'not' && Array.isArray(argument) && (argument as Test[]).every(isAlone)))
-}
 
 /** Inline style as an object with both access forms; every write reports a change. */
 function styleDeclaration(values: Record<string, string>, changed: () => void): CSSStyleDeclaration & Record<string, string> {
@@ -439,47 +434,37 @@ export class DomElement extends DomTarget {
     if (other.contains(this)) return 10
     return this.native?.compareDocumentPosition?.(other.native) ?? 0
   }
-  matches(selector: string): boolean { return selectorOf(selector).some(test => this.passes(test)) }
+  matches(selector: string): boolean { return selectorOf(selector).some(test => matches(this, test)) }
   closest(selector: string): DomElement | null {
     // eslint-disable-next-line @typescript-eslint/no-this-alias -- walks up from this element
     for (let node: DomElement | null = this; node !== null; node = node.parentElement) if (node.matches(selector)) return node
     return null
   }
-  querySelectorAll(selector: string): DomList {
+  querySelectorAll(selector: string): DomList { return this.find(selector, Infinity) }
+  querySelector(selector: string): DomElement | null { return this.find(selector, 1)[0] ?? null }
+  private find(selector: string, limit: number): DomList {
     const direct = /^\s*:scope\s*>/u.test(selector)
-    const scoped = selector.replaceAll(/:scope\s*>?\s*/gu, '')
+    const tests = selectorOf(selector.replaceAll(/:scope\s*>?\s*/gu, ''))
     const out = new DomList()
-    const tests = selectorOf(scoped)
     const visit = (element: DomElement): void => {
-      for (const child of element.ordered()) {
-        if ((!direct || element === this) && tests.some(test => child.passes(test))) out.push(child)
-        if (child.childElements.size > 0) visit(child)
+      const list = element.ordered()
+      for (let at = 0; at < list.length && out.length < limit; at++) {
+        const child = list[at] as DomElement
+        for (const test of tests) if (matches(child, test)) { out.push(child); break }
+        if (!direct && child.childElements.size > 0) visit(child)
       }
     }
     visit(this)
     return out
   }
-  querySelector(selector: string): DomElement | null { return this.querySelectorAll(selector)[0] ?? null }
 
-  private passes(test: Test): boolean {
-    return this.mayMatch(test.m) && matches(this.styleNode(!isAlone(test)), test)
-  }
-  /** Whether its own tag, classes and attributes allow a match, asked before anything is built for the full test. */
-  private mayMatch(wanted: { readonly t?: string; readonly c: readonly string[]; readonly a: readonly (readonly [string, ...unknown[]])[] }): boolean {
-    if (wanted.t !== undefined && wanted.t !== this.localName) return false
-    for (const [name] of wanted.a) if (!this.hasAttribute(name)) return false
-    if (wanted.c.length === 0) return true
-    const own = this.className
-    return wanted.c.every(name => own.includes(name))
-  }
-
-  /** A node carrying every attribute, for selector tests outside the cascade. */
-  private styleNode(around = true): MatchNode {
-    const names: Record<string, string> = {}
-    for (const name of [...Object.keys(this.props), ...Object.keys(this.attributes)]) { const value = this.getAttribute(name); if (value !== null) names[kebab(name)] = value }
-    if (names['id'] === undefined && this.id !== '') names['id'] = this.id
-    return new MatchNode(around ? this.parentElement?.styleNode() : undefined, this.localName, this.className, names, this.node?.state ?? 0, this.node?.match.position)
-  }
+  // What selectors ask of an element (`Matchable`), read from it as it is now.
+  get tag(): string { return this.localName }
+  get classes(): readonly string[] { return classesOf(this.className) }
+  get state(): number { return this.node?.state ?? 0 }
+  get position(): Position | undefined { return this.node?.match.position }
+  get parent(): DomElement | undefined { return this.parentElement ?? undefined }
+  attribute(name: string): string | undefined { return this.getAttribute(name) ?? undefined }
 
   get textContent(): string { return this.text !== '' ? this.text : textOf(this.props['children']) + [...this.childElements].filter(child => this.props['children'] === undefined || child.props['children'] === undefined).map(child => child.textContent).join('') }
   set textContent(value: string) { this.text = value; this.update?.() }
