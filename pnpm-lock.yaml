@@ -2752,6 +2752,9 @@ importers:
       '@aeven/recordings':
         specifier: workspace:^
         version: link:../../speech/recordings
+      '@aeven/session-next-prompt':
+        specifier: workspace:^
+        version: link:../../session/session-next-prompt
       '@aeven/session-reference':
         specifier: workspace:^
         version: link:../../context/session-reference
@@ -3753,6 +3756,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-next-prompt':
+        specifier: workspace:^
+        version: link:../../session/session-next-prompt
       '@aeven/settings':
         specifier: workspace:^
         version: link:../../settings/settings
@@ -11947,6 +11953,37 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
+  packages/session/session-next-prompt:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: ^4.4.3
+        version: 4.6.7
+    devDependencies:
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@aeven/llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@aeven/session-projection':
+        specifier: workspace:^
+        version: link:../session-projection
+      '@aeven/settings':
+        specifier: workspace:^
+        version: link:../../settings/settings
+      '@aeven/timeout':
+        specifier: workspace:^
+        version: link:../../util/timeout
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis

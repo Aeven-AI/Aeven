@@ -27,6 +27,8 @@ import type { MenuEntry } from '@aeven/client-ui-primitives'
 import type {} from '@aeven/plan-mode/client'
 // Type-only: the `goal` projection key merge (hint disambiguation).
 import type {} from '@aeven/goal/client'
+// Type-only: the `nextPrompt` projection key merge (the suggested next message).
+import type {} from '@aeven/session-next-prompt/client'
 // The `imageLimits` projection key merge (intake pre-check) arrives with the
 // wire types: apiproxy's sessions contract declares it, and client-runtime's
 // api-remotes import already places it in every client program.
@@ -100,7 +102,7 @@ export type InputBarProps = ComposerBarProps
 export const InputBar = memo(function InputBar({
   useSession, useInput, inputActions, keyboard, addImages, addFiles, removeImage, draftImages, subscribeDrafts,
   resolveSubmitMode, invokeCommand, stop, command, handleRefusal, mentionNames, t,
-  renderSlot, useNotices, useLexicon, useMenuLauncher,
+  renderSlot, useNotices, useLexicon, useMenuLauncher, useNextPromptEnabled,
   useProjection, sessionId, variant, disabled: inert = false, blocked,
   workspacePickerOpen = false, onRequestWorkspace,
   placeholder, accessory,
@@ -460,13 +462,32 @@ export const InputBar = memo(function InputBar({
     [claimActive, draft, chatMentionNames],
   )
 
+  // The message suggested after the last turn, offered in grey while the draft is empty. One the user passed over by
+  // sending something else stays hidden until the turn they started clears it, so it never shows again in between.
+  const nextPrompt = useProjection('nextPrompt', text => text ?? null)
+  const nextPromptEnabled = useNextPromptEnabled(enabled => enabled)
+  const [passedOver, setPassedOver] = useState<string | null>(null)
+  useEffect(() => { if (nextPrompt === null) setPassedOver(null) }, [nextPrompt])
+  useEffect(() => { setPassedOver(null) }, [sessionId])
+  const suggestion = nextPromptEnabled && nextPrompt !== passedOver && placeholder === undefined && editable && !running
+    && draft === '' && attachments.length === 0 && !claimActive
+    ? nextPrompt
+    : null
+  const acceptSuggestion = (): boolean => {
+    if (suggestion === null || keyboard === undefined) return false
+    return keyboard.insertText(suggestion, { start: 0, end: 0, draftRev: keyboard.snapshot.draftRev })
+  }
+  const passOver = (): void => { if (!empty) setPassedOver(nextPrompt) }
+
   // The keymap handlers read live bar state through this ref so the editor
   // registration survives re-renders without re-arming per keystroke.
   const gate = useRef({
     locked, machineBusy, canSteerQueue, running, subagent, resolveSubmitMode, intakeAttachments, filesBlockText, sendBlocked, mentionGhost,
+    acceptSuggestion, passOver,
   })
   gate.current = {
     locked, machineBusy, canSteerQueue, running, subagent, resolveSubmitMode, intakeAttachments, filesBlockText, sendBlocked, mentionGhost,
+    acceptSuggestion, passOver,
   }
 
   useEffect(() => {
@@ -475,7 +496,8 @@ export const InputBar = memo(function InputBar({
       arbitrate: (key, composing) => keyboard.arbitrate(key, composing),
       acceptGhost: () => {
         const g = gate.current
-        if (g.locked || g.machineBusy || g.mentionGhost === null) return false
+        if (g.locked || g.machineBusy) return false
+        if (g.mentionGhost === null) return g.acceptSuggestion()
         const sel = keyboard.caretSpan()
         if (sel.start !== sel.end || sel.end !== g.mentionGhost.end) return false
         const applied = keyboard.insertText(g.mentionGhost.replacement, {
@@ -505,6 +527,7 @@ export const InputBar = memo(function InputBar({
           g.sendBlocked(g.filesBlockText)
           return
         }
+        g.passOver()
         keyboard.submit(g.resolveSubmitMode(
           g.running,
           accelerated ? 'accelerated' : 'enter',
@@ -525,7 +548,7 @@ export const InputBar = memo(function InputBar({
   // not moved, and the next keystroke gets the browser's native one. A touch
   // or pen press leaves focus where it is: focusing the draft from a tap
   // raises the on-screen keyboard over the popup the button opens.
-  const keepFocus = (e: MouseEvent<HTMLButtonElement>): void => {
+  const keepFocus = (e: MouseEvent<HTMLElement>): void => {
     e.preventDefault()
     if (lastPressWasTouch()) return
     editor?.getRootElement()?.focus({ preventScroll: true })
@@ -604,6 +627,7 @@ export const InputBar = memo(function InputBar({
     /* v8 ignore next -- defensive: the primary button is disabled while empty||disabled, so a click cannot reach the false arm. */
     if (empty || disabled) return
     // The button is the plain-Enter gesture: during a running turn it follows the Queue/Steer preference.
+    passOver()
     keyboard.submit(resolveSubmitMode(running, 'enter', subagent === null))
   }
 
@@ -621,6 +645,13 @@ export const InputBar = memo(function InputBar({
     const translated = (t as Translate)(hintKey)
     return translated !== hintKey ? translated : rawHint
   })()
+
+  // A finger has no Tab, so a tap on the grey text takes it. A mouse press there starts typing, as anywhere in the draft.
+  const pressSuggestion = (): void => {
+    if (lastPressWasTouch()) acceptSuggestion()
+    editor?.getRootElement()?.focus({ preventScroll: true })
+    editor?.focus()
+  }
 
   const shortcutHintFits = useShortcutHintFits()
   const placeholderText = placeholder ?? (parentOffline
@@ -714,6 +745,7 @@ export const InputBar = memo(function InputBar({
               // The placeholder was the textarea's accessible name; a div's
               // data attribute is not, so the label restores it.
               aria-label={workspaceTrigger ? t('hero.chooseWorkspace') : placeholderText}
+              aria-placeholder={suggestion ?? undefined}
               aria-haspopup={workspaceTrigger ? 'menu' : undefined}
               aria-expanded={workspaceTrigger ? workspacePickerOpen : undefined}
               tabIndex={workspaceTrigger ? 0 : undefined}
@@ -721,8 +753,14 @@ export const InputBar = memo(function InputBar({
               style={hint === null ? undefined : { '--avn-composer-hint': JSON.stringify(hint) } as CSSProperties}
             />
             {draft === '' && attachments.length === 0 && !claimActive && (
-              <div aria-hidden className={css.placeholder} data-composer-placeholder>
-                {placeholderText}
+              <div
+                aria-hidden
+                className={clsx(css.placeholder, suggestion !== null && css.suggestion)}
+                data-composer-placeholder
+                onMouseDown={suggestion === null ? undefined : keepFocus}
+                onClick={suggestion === null ? undefined : pressSuggestion}
+              >
+                {suggestion ?? placeholderText}
               </div>
             )}
             <DecoratorPortals editor={workspaceTrigger ? null : editor} />

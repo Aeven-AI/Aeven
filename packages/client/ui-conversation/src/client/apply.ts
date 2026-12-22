@@ -28,6 +28,8 @@ import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
 import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
 import { ReplyHapticsRow, type ReplyHapticsRowInjected } from './settings/ReplyHapticsRow.tsx'
+import { NextPromptRow, type NextPromptRowInjected } from './settings/NextPromptRow.tsx'
+import { NEXT_PROMPT_SETTINGS_NAMESPACE, NextPromptPolicy, type NextPromptSettings } from './input/next-prompt.ts'
 import { ReplyHaptics } from './input/reply-haptics.ts'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
@@ -180,6 +182,21 @@ export function apply(ctx: Context): void {
       setBusyEnter: (behavior) => { submissionPolicy.setBusyEnter(behavior) },
     }),
   }, EnterBehaviorRow))
+
+  const nextPrompt = new NextPromptPolicy(
+    ctx.settingsScope.bind<NextPromptSettings>({ namespace: NEXT_PROMPT_SETTINGS_NAMESPACE }),
+  )
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'next-prompt',
+    // Straight after Composer enter (10).
+    order: 12,
+    locale: NS,
+    inject: (): NextPromptRowInjected => ({
+      hooks: { nextPromptEnabled: nextPrompt.enabled },
+      setNextPromptEnabled: (enabled) => { nextPrompt.setEnabled(enabled) },
+    }),
+  }, NextPromptRow))
 
   const replyHaptics = new ReplyHaptics()
   if (replyHaptics.available) {
@@ -474,6 +491,7 @@ export function apply(ctx: Context): void {
             notices: ABSENT_NOTICES,
             lexicon: ABSENT_LEXICON,
             menuLauncher: ABSENT_MENU_LAUNCHER,
+            nextPromptEnabled: nextPrompt.enabled,
           },
         }
       }
@@ -575,6 +593,7 @@ export function apply(ctx: Context): void {
           notices: shell.notices,
           lexicon: shell.lexicon,
           menuLauncher: inputTriggers?.launcher ?? ABSENT_MENU_LAUNCHER,
+          nextPromptEnabled: nextPrompt.enabled,
         },
       }
     },
