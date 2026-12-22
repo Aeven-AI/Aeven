@@ -21,6 +21,7 @@ import { turnRailMarks, type TurnRailMark } from './turn-rail-marks.ts'
 import { callsAeven } from '@aeven/session/group'
 import type { SessionSeq } from '@aeven/session/types'
 import a11yCss from './accessibility.module.css'
+import { heightAbove } from './runway.ts'
 import css from './ChatView.module.css'
 
 const FOLLOW_THRESHOLD = 24
@@ -1227,7 +1228,7 @@ export const ChatView = memo(function ChatView({
       loadNewer()
       return
     }
-    if (hasMore && !(el.scrollTop > margin && scrollable)) loadOlder()
+    if (hasMore && !(heightAbove(el) > margin && scrollable)) loadOlder()
   }
 
   // ChatView commits inside a resident shell whose sticky composer and cover

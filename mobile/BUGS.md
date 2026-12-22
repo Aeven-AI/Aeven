@@ -137,4 +137,4 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] The conversation jumped 120 px while the file details unfolded and stopped short of its end; the native scroller now keeps it there in the same frame (filmed)
 - [ ] Recorder like Granola: in-person meetings through the microphone, on with the screen locked, transcript and notes afterwards. Calls inside the app (Granola's dialer, iPhone only) need a telephony service: to be decided by the user
 - [~] A conversation stood in the wrong place for one frame while older messages loaded (an order for a layout that came late was applied to the old one)
-- [ ] A tap on a button is lost while a conversation loads (right sidebar's button, 4 s after the start)
+- [~] A tap right after a conversation opens arrives late: JavaScript drew older messages nobody saw. Work after the start 7.6 → 4.6 s on the slow emulator (rows measured 3 screens around the reader instead of 9, unmeasured rows counted). Left: one block of about 2 s when a page of older messages comes in

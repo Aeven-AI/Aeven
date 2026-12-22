@@ -14,12 +14,11 @@ import { beforePaint } from './priority'
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
 const DROP_BEYOND = 4
-/** Screens above the reader within which rows are measured soon: a little more than the 8 within which ChatView asks for
- * older ones. Rows further away wait until nothing has moved for {@link REST} ms. */
-const MEASURE_WITHIN = 9
-const REST = 2000
-/** When rows of unknown height mount: before the reader runs out of content, in idle time, or once all is quiet. */
-type Pace = 'now' | 'idle' | 'later'
+/** Screens around the reader within which rows are measured in idle time. Those further away wait until the reader comes
+ * closer: measuring one costs as much as showing it. */
+const MEASURE_WITHIN = 3
+/** When rows of unknown height mount: before the reader runs out of content, or in idle time. */
+type Pace = 'now' | 'idle'
 /** Rows measured at a time. */
 const BATCH = 8
 /** How many points of a first screen one more row is counted for, to mount about a screen before the first paint. */
@@ -74,14 +73,18 @@ class Rows {
   private show(row: Row, shown: boolean): void { if (row.shown !== shown) { row.shown = shown; row.show(shown) } }
 
   private idle = 0
-  private rest: ReturnType<typeof setTimeout> | undefined
   /** Mount rows of unknown height; the commit that shows them asks for the next ones. */
   private measure(rows: readonly Row[], pace: Pace): void {
     (window.cancelIdleCallback as (id: number) => void)(this.idle)
-    clearTimeout(this.rest)
-    if (pace === 'later') { this.rest = setTimeout(() => { this.measure(rows, 'idle') }, REST); return }
     if (pace === 'now') { for (const row of rows) this.show(row, true); return }
     this.idle = (window.requestIdleCallback as (run: () => void) => number)(() => { startTransition(() => { for (const row of rows) this.show(row, true) }) })
+  }
+
+  /** What the rows nobody has measured may take, for whoever asks how much content there is. */
+  waiting(): number {
+    let count = 0
+    for (const row of this.rows.values()) if (!row.shown && row.height === undefined) count++
+    return count * LIKELY
   }
 
   private update(): void {
@@ -111,12 +114,12 @@ class Rows {
       const keepTo = first(frame.bottom + screen * DROP_BEYOND)
       if (rows.length < all.length) {
         const reader = rows.length === 0 ? all.length : all.indexOf(rows[Math.min(first(frame.top), rows.length - 1)] as Row)
-        next.push(...all.map((row, at) => ({ row, away: Math.abs(at - reader) })).filter(({ row }) => !row.shown && row.height === undefined)
-          .sort((a, b) => a.away - b.away).slice(0, BATCH).map(({ row }) => row))
         // Without enough measured rows around it the screen would run out of content.
         const above = rows.length === 0 ? 0 : (frame.top - box(0).top) / screen
-        if (above < MOUNT_WITHIN) pace = 'now'
-        else if (above > MEASURE_WITHIN && pace !== 'now') pace = 'later'
+        const below = rows.length === 0 ? 0 : (box(rows.length - 1).bottom - frame.bottom) / screen
+        const waiting = all.map((row, at) => ({ row, at })).filter(({ row, at }) => !row.shown && row.height === undefined && (at < reader ? above : below) < MEASURE_WITHIN)
+        if (waiting.some(({ at }) => (at < reader ? above : below) < MOUNT_WITHIN)) pace = 'now'
+        next.push(...waiting.sort((a, b) => Math.abs(a.at - reader) - Math.abs(b.at - reader)).slice(0, BATCH).map(({ row }) => row))
       }
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
@@ -133,6 +136,13 @@ class Rows {
 }
 
 const scrollers = new WeakMap<DomElement, Rows>()
+/**
+ * What the rows of a scroller that nobody has measured yet may take: they have no height until then.
+ * @param scroller - the scroller.
+ * @returns their likely height in points.
+ */
+export function unmeasuredHeight(scroller: DomElement): number { return scrollers.get(scroller)?.waiting() ?? 0 }
+
 function rowsOf(element: DomElement): Rows | undefined {
   let scroller = element.parentElement
   while (scroller !== null && scroller.scrollPart === undefined) scroller = scroller.parentElement
