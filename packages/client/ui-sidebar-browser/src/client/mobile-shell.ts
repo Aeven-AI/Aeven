@@ -23,6 +23,10 @@ export type MobileBrowserMessage =
   | { readonly op: 'frame'; readonly guest: number; readonly frame: MobileFrame | null }
   | { readonly op: 'load'; readonly guest: number; readonly url: string }
   | { readonly op: 'back' | 'forward' | 'reload' | 'stop'; readonly guest: number }
+  /** Draw the guest's pages this much larger, those it opens later included. */
+  | { readonly op: 'zoom'; readonly guest: number; readonly factor: number }
+  /** Drop the pictures, scripts and pages the web views keep on the phone. */
+  | { readonly op: 'clear-cache'; readonly guest: number }
   /** Run a function body in the guest's page; its return value, awaited, is the result. */
   | { readonly op: 'eval'; readonly guest: number; readonly id: string; readonly body: string }
   /** The guest's visible page as a JPEG, base64, in CSS pixels. */
@@ -45,6 +49,8 @@ export interface MobilePageState {
 export type MobileBrowserEvent =
   | ({ readonly guest: number; readonly event: 'load-start' | 'load-end' | 'state' } & MobilePageState)
   | { readonly guest: number; readonly event: 'load-error'; readonly url: string; readonly description: string }
+  /** The page's own content is there; its pictures and scripts may still load. */
+  | { readonly guest: number; readonly event: 'dom-ready' }
   /** A same-document navigation or title change the page reported itself. */
   | { readonly guest: number; readonly event: 'in-page'; readonly url: string; readonly title: string }
   | { readonly guest: number; readonly event: 'console'; readonly level: string; readonly text: string }
@@ -55,6 +61,8 @@ export type MobileBrowserEvent =
 export interface MobileShell {
   /** Whether the shell draws a guest inside its placeholder, so the placeholder reports no frame. */
   readonly inPlace: boolean
+  /** Whether the shell takes `zoom` and `clear-cache`. */
+  readonly controls: boolean
   /**
    * Send one message to the shell.
    * @param message - the message.
@@ -85,6 +93,7 @@ export function mobileShell(): MobileShell | undefined {
   if (scope.avnMobile?.capabilities.includes('browser') !== true || native === undefined) return undefined
   return {
     inPlace: scope.avnMobile.capabilities.includes('browser-in-place'),
+    controls: scope.avnMobile.capabilities.includes('browser-controls'),
     post: (message) => { native.postMessage(JSON.stringify({ type: 'browser', ...message })) },
     listen: (listener) => {
       const handle = (event: Event): void => { listener((event as CustomEvent<MobileBrowserEvent>).detail) }

@@ -98,6 +98,7 @@ class MobileBrowserGuest extends ElementBase {
   #state: MobilePageState = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
   #loads = 0
   #frame = ''
+  #ready = false
   #measuring = 0
   #stillFrames = 0
   #cleanup: Array<() => void> = []
@@ -138,6 +139,7 @@ class MobileBrowserGuest extends ElementBase {
     switch (event.event) {
       case 'load-start': {
         this.#loads++
+        this.#ready = false
         this.#update({ ...event, loading: true })
         this.dispatchEvent(new Event('did-start-loading'))
         this.#emit('Page.frameStartedLoading', { frameId: MAIN_FRAME })
@@ -148,12 +150,14 @@ class MobileBrowserGuest extends ElementBase {
         return
       case 'load-end': {
         this.#update({ ...event, loading: false })
-        this.dispatchEvent(new Event('dom-ready'))
+        this.#becomeReady()
         this.dispatchEvent(new Event('did-stop-loading'))
-        this.#emit('Page.domContentEventFired', {})
         this.#emit('Page.loadEventFired', {})
         return
       }
+      case 'dom-ready':
+        this.#becomeReady()
+        return
       case 'load-error':
         this.#update({ ...this.#state, loading: false })
         this.dispatchEvent(new Event('did-fail-load'))
@@ -170,6 +174,14 @@ class MobileBrowserGuest extends ElementBase {
         console.warn('ui-sidebar-browser: unknown phone browser event', unknown)
       }
     }
+  }
+
+  /** The document's content is there. A shell that does not report it leaves this to the end of the load. */
+  #becomeReady(): void {
+    if (this.#ready) return
+    this.#ready = true
+    this.dispatchEvent(new Event('dom-ready'))
+    this.#emit('Page.domContentEventFired', {})
   }
 
   /**
@@ -314,8 +326,8 @@ class MobileBrowserGuest extends ElementBase {
   stop(): void { this.#shell.post({ op: 'stop', guest: this.#id }) }
   /** A phone web view has no DevTools the reader can open; the pane does not offer it. */
   openDevTools(): void {}
-  /** The phone zooms with a pinch; the pane does not offer zoom steps. */
-  setZoomFactor(): void {}
+  setZoomFactor(factor: number): void { if (this.#shell.controls) this.#shell.post({ op: 'zoom', guest: this.#id, factor }) }
+  clearCache(): void { if (this.#shell.controls) this.#shell.post({ op: 'clear-cache', guest: this.#id }) }
   getWebContentsId(): number { return this.#id }
 
   async executeJavaScript(code: string): Promise<unknown> {
@@ -362,7 +374,11 @@ export function mobileBrowser(): DesktopBrowserBridge | undefined {
       return Promise.resolve()
     },
     setColorScheme: () => Promise.resolve(),
-    clearData: () => Promise.resolve(),
+    clearData: (_partition, data) => {
+      // The web views share the app's cookies, its own sign-in among them, so only the cache goes.
+      if (data === 'cache') for (const guest of guests.values()) guest.clearCache()
+      return Promise.resolve()
+    },
     capture: async (webContentsId) => {
       const guest = guests.get(webContentsId)
       if (guest === undefined) throw new Error('the browser has closed')

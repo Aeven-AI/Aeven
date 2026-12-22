@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
-  fileGlyph, fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
+  fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
   IconLucideFolderSearch2, IconLucideList, IconLucidePlay, Tooltip, VideoPlayer, videoPlayerLabels,
 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@aeven/client-ui-slots'
@@ -14,6 +14,7 @@ import {
 import { revealLabel } from './file-menu.ts'
 import { openProducedFile } from './file-links.ts'
 import type { NS } from './locales.ts'
+import { Counts, FileRows } from './FileRows.tsx'
 import css from './ProducedFiles.module.css'
 
 /** Rows or cards shown before the fold. */
@@ -95,8 +96,6 @@ function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page:
   const name = appNameOf(folder) || (root !== undefined && root !== '' ? basename(root) : basename(page.path).replace(WEB_PAGE, ''))
   return { page, name }
 }
-
-const GROUPED = new Intl.NumberFormat('en-US')
 
 /** Registration-side Host capability facts. */
 export interface ProducedFilesInjected {
@@ -469,14 +468,6 @@ function MediaPlayer({ path, src, t }: { path: string; src: string; t: Translate
     : <audio className={css.audio} src={src} controls preload="metadata" aria-label={name} onError={onError} />
 }
 
-/** Added and deleted line counts in the card's colors. */
-function Counts({ counts, t }: { counts: NonNullable<ProducedFile['counts']>; t: Translate }) {
-  return <>
-    <span className={css.added}>{t('changes.added', { count: GROUPED.format(counts.added) })}</span>
-    <span className={css.deleted}>{t('changes.deleted', { count: GROUPED.format(counts.deleted) })}</span>
-  </>
-}
-
 /** Expand or collapse a folded list. */
 function FoldToggle({ expanded, count, onToggle, className, t }: {
   expanded: boolean
@@ -534,24 +525,7 @@ function FilesTable({ files, created = false, openFile, menu, openWorkspace, t }
     <div className={css.card} data-changed-files={!created || undefined} data-created-files={created || undefined}>
       <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} />
       <div className={css.content}>
-        <div className={css.list}>
-          <ul className={css.rows}>
-            {rows.map(file => (
-              <li key={file.path} data-produced-file={created || undefined}>
-                <button type="button" className={css.row} title={file.path}
-                  aria-label={t('produced.open', { name: file.path })}
-                  onClick={() => { openFile(file) }}
-                  onContextMenu={menu?.(file.path)}>
-                  <span className={css.rowName}>
-                    {fileGlyph(basename(file.path))}
-                    <span className={css.path}>{file.path}</span>
-                  </span>
-                  {!created && file.counts !== undefined && <span className={css.counts}><Counts counts={file.counts} t={t} /></span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <FileRows files={rows} created={created} openFile={openFile} menu={menu} t={t} />
         {foldable && (
           <FoldToggle className={css.listToggle} expanded={expanded} count={files.length} t={t}
             onToggle={() => { setExpanded(value => !value) }} />

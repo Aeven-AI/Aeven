@@ -9,11 +9,11 @@ import {
 } from 'react'
 import { Animated as NativeAnimated, findNodeHandle, Image, Platform, processColor, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
-import { BlurTargetView, BlurView } from 'expo-blur'
+import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, inFlow, sameStyle, transitionRows, type Computed } from './computed'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
-import { BackdropView, canMove, maskView, moveView, type Mask } from '../../modules/motion'
+import { BackdropSource, BackdropView, canMove, maskView, moveView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -779,9 +779,61 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     view = <Box {...shared} style={(pinned === undefined ? drawn : [drawn, pinned]) as never}>{blurred}{marker}{body}</Box>
   }
   if (style.fixed) return <Portal container={document.body} keepSurroundings>{view}</Portal>
+  if (style.css['position'] === 'absolute' && POPUP.test(`${style.css['animation'] ?? ''} ${style.css['animation-name'] ?? ''}`)) return <TopLayer element={element} inside={around.element}>{view}</TopLayer>
   // `lift` names the ancestor whose children a box is ordered among: natively `z-index` only orders siblings.
   const above = style.css['lift'] === undefined ? undefined : ancestorOf(element, style.css['lift'])
   return above === undefined ? view : <Portal container={above} keepSurroundings>{view}</Portal>
+}
+
+/** The animations every popup opens and closes with (ui-primitives PopupMotion.module.css). */
+const POPUP = /\bavn-popup-/u
+const topLayer = new WeakSet<DomElement>()
+function inTopLayer(element: DomElement): boolean {
+  for (let node: DomElement | null = element; node !== null; node = node.parentElement) if (topLayer.has(node)) return true
+  return false
+}
+
+/**
+ * Draws a popup over the whole app, at the place it has in it: a box as large as the one that contains it, in the same
+ * spot, holds it there. So it covers everything, what it blurs is the finished app beneath, and Android, which gives a
+ * touch to a view only inside its parents, lets it hang out of a small button.
+ */
+function TopLayer({ element, inside, children }: { element: DomElement; inside: DomElement; children: ReactNode }): ReactNode {
+  // The first render comes before the element has its parent; what it is written inside is known.
+  const anchor = anchorOf(inside)
+  if (anchor !== undefined) topLayer.add(element)
+  const [frame, setFrame] = useState(() => frameOf(anchor))
+  useLayoutEffect(() => {
+    const follow = (): void => {
+      const next = frameOf(anchor)
+      // Between two commits a box has no view for a moment; it is still where it was.
+      if (next !== undefined) setFrame(before => before !== undefined && before.left === next.left && before.top === next.top && before.width === next.width && before.height === next.height ? before : next)
+    }
+    // A box drawn in this same commit gets its view after the effects of what is inside it.
+    if (frameOf(anchor) === undefined) queueMicrotask(follow)
+    else follow()
+    window.addEventListener('resize', follow)
+    return () => { window.removeEventListener('resize', follow) }
+  })
+  // Without a box in the app to stand in, a popup is among the body's own already.
+  if (anchor === undefined) return children
+  return frame === undefined ? null : (
+    <Portal container={document.body} keepSurroundings>
+      <View pointerEvents="box-none" collapsable={false} style={{ position: 'absolute', ...frame }}>{children}</View>
+    </Portal>
+  )
+}
+/** The box in the app that what is written inside an element is placed in. */
+function anchorOf(inside: DomElement): DomElement | undefined {
+  for (let node: DomElement | null = inside; node !== null; node = node.parentElement) {
+    if (node.node !== undefined && node.native !== undefined && compute(node.node).box.position !== 'static') return node
+  }
+  return undefined
+}
+function frameOf(anchor: DomElement | undefined): { left: number; top: number; width: number; height: number } | undefined {
+  if (anchor === undefined || anchor.native === null || anchor.native === undefined) return undefined
+  const rect = anchor.getBoundingClientRect()
+  return { left: rect.x, top: rect.y, width: rect.width, height: rect.height }
 }
 
 /** The nearest ancestor whose CSS module class has a name. */
@@ -797,12 +849,21 @@ export const behindPopups = createRef<ComponentRef<typeof View>>()
 function Backdrop({ element, style }: { element: DomElement; style: Computed }): ReactNode {
   const android = Platform.OS === 'android'
   const conversation = useSyncExternalStore(subscribeConversation, readConversation)
-  // An Android blur cannot draw a view it lies in: inside the app it blurs the conversation, and within that nothing.
-  const target = container?.contains(element) === false ? behindPopups : conversation?.scroller.contains(element) === false ? conversation.view : undefined
+  // An Android blur cannot draw a view it lies in: a popup blurs the finished app, a bar in the app the conversation, and
+  // what lies in the conversation, or on a surface of its own, has nothing to blur.
+  const target = coveredBehind(element, conversation?.scroller) ? undefined
+    : container?.contains(element) === false || inTopLayer(element) ? behindPopups
+      : conversation?.scroller.contains(element) === false ? conversation.view : undefined
   const [tag, setTag] = useState<number | null>(null)
   useLayoutEffect(() => { setTag(target === undefined ? null : findNodeHandle(target.current as never) ?? null) }, [target])
   const radius = style.box.borderRadius ?? style.box.borderTopLeftRadius
-  const tint = style.box.backgroundColor === undefined ? null : <View style={[BLUR_FILL, { zIndex: 1, backgroundColor: style.box.backgroundColor, borderRadius: radius }] as never} />
+  // The box's own paint lies over the blur, which would cover it otherwise.
+  const inset = typeof style.box.boxShadow === 'string' ? style.box.boxShadow.split(/,(?![^(]*\))/u).filter(shadow => /\binset\b/u.test(shadow)).join(',') : ''
+  const tint = (
+    <View style={[BLUR_FILL, {
+      backgroundColor: style.box.backgroundColor, experimental_backgroundImage: style.box['experimental_backgroundImage'], borderRadius: radius, ...inset === '' ? {} : { boxShadow: inset },
+    }] as never} />
+  )
   if (BackdropView !== undefined) return tag === null ? null : (
     <>
       <BackdropView target={tag} sigma={style.blur} ground={processColor(groundOf(element)) as number} radius={typeof radius === 'number' ? radius : 0} style={BLUR_FILL} pointerEvents="none" />
@@ -816,11 +877,25 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
     >{tint}</BlurView>
   )
 }
+const isOpaque = (color: unknown): color is string => typeof color === 'string' && !/^(?:transparent|rgba?\([^)]*[,/]\s*0?\.\d+\)|rgba\([^)]*,\s*0\))$/u.test(color)
+/** Whether a surface between an element and the conversation hides what a blur would show: a solid one, or one that blurs itself. */
+function coveredBehind(element: DomElement, scroller: DomElement | undefined): boolean {
+  if (topLayer.has(element)) return false
+  for (let node = element.parentElement; node !== null && node !== document.body; node = node.parentElement) {
+    if (scroller !== undefined && node.contains(scroller)) return false
+    if (node.node !== undefined) {
+      const { blur, box } = compute(node.node)
+      if (blur > 0 || isOpaque(box.backgroundColor)) return true
+    }
+    if (topLayer.has(node)) return false
+  }
+  return false
+}
 /** The colour a page shows behind an element where nothing else is drawn. */
 function groundOf(element: DomElement): string {
   for (let node = element.parentElement; node !== null; node = node.parentElement) {
     const color = node.node === undefined ? undefined : compute(node.node).box.backgroundColor
-    if (typeof color === 'string' && !/^(?:transparent|rgba?\([^)]*[,/]\s*0?\.\d+\)|rgba\([^)]*,\s*0\))$/u.test(color)) return color
+    if (isOpaque(color)) return color
   }
   const page = document.body.node === undefined ? undefined : compute(document.body.node).box.backgroundColor
   return typeof page === 'string' ? page : '#000'
@@ -842,7 +917,7 @@ function ConversationTarget({ scroller, style, children }: { scroller: DomElemen
       for (const listener of [...conversationListeners]) listener()
     }
   }, [scroller])
-  return <BlurTargetView ref={view} style={style}>{children}</BlurTargetView>
+  return <BackdropSource ref={view} style={style as never}>{children}</BackdropSource>
 }
 
 /** The application's mount point, set by the root view. */

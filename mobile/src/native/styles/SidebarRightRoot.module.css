@@ -2,6 +2,7 @@
    zero with its content pinned to the moving left edge; at its open width that is a slide, which needs no layout. */
 :global([data-rightbar-overlay]) .root .content {
   width: var(--avn-frame-rightbar-open-width);
+  pointer-events: auto;
   transform: translateX(var(--avn-frame-rightbar-open-width));
   transition: transform var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
 }

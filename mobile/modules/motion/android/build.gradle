@@ -17,6 +17,4 @@ android {
 dependencies {
   // The scroll view and the mount listener.
   implementation 'com.facebook.react:react-android'
-  // The version expo-blur draws its targets with.
-  implementation 'com.github.Dimezis:BlurView:version-3.1.0'
 }

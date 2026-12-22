@@ -20,6 +20,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
@@ -295,6 +296,7 @@ private class Playing(play: Play, density: Float) {
   private val places = play.frames.mapNotNull { frame -> frame.place?.let { frame.at.toFloat() to Pose(it, density) } }
   private val opacities = play.frames.mapNotNull { frame -> frame.opacity?.let { frame.at.toFloat() to it.toFloat() } }
   val fades = opacities.size > 1 && count >= 0
+  val endless = count < 0
   var since = -1L
 
   fun done(now: Long) = count >= 0 && since >= 0 && now - since >= timing.delayMs + timing.ms * count
@@ -355,8 +357,8 @@ private class Motion(private val view: View) {
       if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) apply(SystemClock.uptimeMillis())
     }
     view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-      override fun onViewAttachedToWindow(view: View) { android.util.Log.d("AEMO", "attach $tag moving=${moving()} id=${view.id}"); if (moving()) Ticker.add(this@Motion) }
-      override fun onViewDetachedFromWindow(view: View) { android.util.Log.d("AEMO", "detach $tag moving=${moving()}"); Ticker.remove(this@Motion) } // TEMP
+      override fun onViewAttachedToWindow(view: View) { if (moving()) Ticker.add(this@Motion) }
+      override fun onViewDetachedFromWindow(view: View) { Ticker.remove(this@Motion) }
     })
   }
 
@@ -399,9 +401,30 @@ private class Motion(private val view: View) {
     flat = move.flat
     apply(now)
     if (moving()) Ticker.add(this)
-    android.util.Log.d("AEMO", "take $tag o=$opacity place=${place.values.toList().take(4)} placing=${placing != null} fading=${fading != null} plays=${plays.size} replay=${move.replay} attached=${view.isAttachedToWindow}") // TEMP
   }
-  fun state() = "tag=$tag id=${view.id} alpha=${view.alpha} tx=${view.translationX} o=$opacity fading=${fading?.since} placing=${placing?.since} plays=${plays.map { it.since }} held=$held ticking=${Ticker.has(this)} layer=${view.layerType} shown=${view.isShown}" // TEMP
+
+  val drawing: ViewTreeObserver get() = view.viewTreeObserver
+
+  /** @return whether all that moves the view repeats for ever. */
+  fun endless() = held?.spring == null && placing == null && fading == null && softening == null && plays.isNotEmpty() && plays.all { it.endless }
+
+  /** @return whether any of the view can show: it and its parents are drawn, and it is not moved off the screen. */
+  fun seen(): Boolean {
+    var x = 0f
+    var y = 0f
+    var at: View = view
+    while (true) {
+      // The animation itself may be at the point where the view is clear.
+      if (at.visibility != View.VISIBLE || (at !== view && at.alpha == 0f)) return false
+      x += at.left + at.translationX
+      y += at.top + at.translationY
+      val parent = at.parent as? View ?: break
+      x -= parent.scrollX
+      y -= parent.scrollY
+      at = parent
+    }
+    return x + view.width > 0 && y + view.height > 0 && x < at.width && y < at.height
+  }
 
   /** Take the view from wherever its motion has it, and stop that motion. @return how far down it is. */
   fun grab(): Float {
@@ -498,9 +521,11 @@ private class Motion(private val view: View) {
   }
 }
 
-/** One frame callback for every view that moves. */
+/** One frame callback for every view that moves. An endless animation nobody can see rests until the screen changes. */
 private object Ticker : Choreographer.FrameCallback {
   private val moving = LinkedHashSet<Motion>()
+  private val resting = LinkedHashSet<Motion>()
+  private val watched = WeakHashMap<ViewTreeObserver, Unit>()
   private var posted = false
 
   fun add(motion: Motion) {
@@ -508,8 +533,23 @@ private object Ticker : Choreographer.FrameCallback {
     post()
   }
 
-  fun remove(motion: Motion) { moving.remove(motion) }
-  fun has(motion: Motion) = motion in moving // TEMP
+  fun remove(motion: Motion) {
+    moving.remove(motion)
+    resting.remove(motion)
+  }
+
+  /** Nothing becomes visible without the window being drawn. */
+  private fun rest(motion: Motion) {
+    moving.remove(motion)
+    resting.add(motion)
+    val drawing = motion.drawing
+    if (watched.put(drawing, Unit) == null) drawing.addOnPreDrawListener { wake(); true }
+  }
+
+  private fun wake() {
+    if (resting.isEmpty()) return
+    for (motion in resting.toList()) if (motion.seen()) { resting.remove(motion); add(motion) }
+  }
 
   private fun post() {
     if (posted || moving.isEmpty()) return
@@ -520,7 +560,10 @@ private object Ticker : Choreographer.FrameCallback {
   override fun doFrame(nanos: Long) {
     posted = false
     val now = nanos / 1_000_000
-    for (motion in moving.toList()) if (!motion.tick(now)) moving.remove(motion)
+    for (motion in moving.toList()) {
+      if (!motion.tick(now)) moving.remove(motion)
+      else if (motion.endless() && !motion.seen()) rest(motion)
+    }
     post()
   }
 }
@@ -762,6 +805,7 @@ class MotionModule : Module() {
 
     Events("onSheetClosed")
 
+    View(BackdropSource::class) {}
     View(Backdrop::class) {
       Prop("target") { view: Backdrop, tag: Int -> view.setTarget(tag) }
       Prop("sigma") { view: Backdrop, points: Float -> view.setSigma(points) }
@@ -792,7 +836,6 @@ class MotionModule : Module() {
       Unit
     }
 
-    Function("state") { tag: Int -> main.post { android.util.Log.d("AEMO", "STATE " + (appContext.findView<View>(tag)?.let { v -> Motion.known(v)?.state() ?: "no motion alpha=${v.alpha}" } ?: "no view $tag")) }; Unit } // TEMP
     Function("flush") { orders.flush() }
 
     Function("scroll") { tag: Int, y: Double?, by: Double, content: Double ->

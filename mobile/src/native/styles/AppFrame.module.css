@@ -29,3 +29,10 @@
     z-index: 49;
   }
 }
+
+/* An overlaying right sidebar hangs out of a column without width. Android gives a touch to a native view (a scroller, a
+   page, the terminal) only inside its parents, so the column has the panel's width and lets touches beside it through. */
+.frame[data-rightbar-overlay] .rightbarCol {
+  width: var(--avn-frame-rightbar-open-width);
+  pointer-events: none;
+}

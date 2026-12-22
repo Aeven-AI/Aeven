@@ -25,7 +25,7 @@ import { pickFiles } from './picking'
 import { answerPushRegister, tappedTarget, type PushTarget } from '../push'
 
 /** What this binary does for the client, by the names its features ask for. */
-const CAPABILITIES = ['provider-sign-in', 'open-external', 'push', 'haptics', 'browser', 'browser-in-place'] as const
+const CAPABILITIES = ['provider-sign-in', 'open-external', 'push', 'haptics', 'browser', 'browser-in-place', 'browser-controls'] as const
 
 function emit(name: string, detail?: unknown): void { window.dispatchEvent(new DomEvent(name, { detail })) }
 

@@ -1068,12 +1068,14 @@ export const window = new Proxy(own, {
 }) as unknown as DomWindow
 own['history'] = new DomHistory()
 
+/** What a browser reports for properties no rule states, where the client reads them. */
+const INITIAL: Record<string, string> = { 'overflow-x': 'visible', 'overflow-y': 'visible', 'position': 'static' }
 function computedStyle(element: DomElement): object {
   const css = element.computedCss?.() ?? {}
   return new Proxy({}, {
     get: (_target, name) => {
       if (name === 'getPropertyValue') return (property: string) => element.computedValue?.(property) ?? css[property] ?? ''
-      return typeof name === 'string' ? css[kebab(name)] ?? '' : undefined
+      return typeof name === 'string' ? css[kebab(name)] ?? INITIAL[kebab(name)] ?? '' : undefined
     },
   })
 }

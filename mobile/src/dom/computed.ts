@@ -762,7 +762,9 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
   const flex = display === 'flex' || display === 'inline-flex' || grid || display === '-webkit-box'
   const inline = display === 'inline' || display.startsWith('inline-')
 
-  const box: Style = { position: outOfFlow ? 'absolute' : position === 'static' ? 'static' : 'relative' }
+  // These hold what is placed inside them, as a positioned box does.
+  const holds = ['backdrop-filter', 'filter', 'transform'].some(name => (css[name] ?? 'none') !== 'none')
+  const box: Style = { position: outOfFlow ? 'absolute' : position === 'static' && !holds ? 'static' : 'relative' }
   if (display === 'none') box.display = 'none'
   if (css['box-sizing'] !== 'border-box') box.boxSizing = 'content-box'
   size(css, box, context)
@@ -859,7 +861,7 @@ function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed 
   const lines = clampLines > 0 ? clampLines : single ? 1 : undefined
   if (css['visibility'] === 'hidden') { box.opacity = 0; box.pointerEvents = 'none' }
   const pointer = css['pointer-events']
-  if (pointer === 'none') box.pointerEvents = parent?.css['pointer-events'] === 'none' ? 'auto' : 'box-none'
+  if (pointer === 'none') box.pointerEvents = 'box-none'
 
   const scope = [...matched].reverse().find(rule => rule.declarations.some(([property]) => property === 'animation' || property === 'animation-name'))?.scope
   const plays: Play[] = []

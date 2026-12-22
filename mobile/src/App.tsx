@@ -9,6 +9,7 @@ import { useFonts } from 'expo-font'
 import * as SplashScreen from 'expo-splash-screen'
 import { boot, bootState, container } from './boot'
 import { DomRoot } from './dom/root'
+import { Recover } from './errors'
 import { ShellLayer } from './native/shell'
 import { Preloader } from './Preloader'
 
@@ -34,7 +35,7 @@ export function App(): ReactElement {
       <SafeAreaProvider>
         <KeyboardProvider>
           <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
-          {fonts && <DomRoot container={container}><Preloader shown={cover === 'shown'} /></DomRoot>}
+          {fonts && <Recover><DomRoot container={container}><Preloader shown={cover === 'shown'} /></DomRoot></Recover>}
           <ShellLayer ready={cover === 'hidden'} />
           {failure === undefined ? null : <View style={styles.failure}><Text style={{ color: dark ? '#fff' : '#000' }}>{failure}</Text></View>}
         </KeyboardProvider>

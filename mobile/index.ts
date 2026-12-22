@@ -1,6 +1,7 @@
 /** Entry point: registers the shell's one screen with React Native. */
 
 import './src/polyfills'
+import './src/errors'
 import { registerRootComponent } from 'expo'
 import { LogBox } from 'react-native'
 import { App } from './src/App'

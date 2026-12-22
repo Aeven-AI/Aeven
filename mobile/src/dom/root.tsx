@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { AccessibilityInfo, AppState, Dimensions, useColorScheme, View, type GestureResponderEvent } from 'react-native'
-import { BlurTargetView } from 'expo-blur'
+import { BackdropSource } from '../../modules/motion'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { compute } from './computed'
 import { busyFor, dispatch, document, DomEvent, window, type DomElement } from './document'
@@ -132,11 +132,11 @@ export function DomRoot({ container, children }: { container: DomElement; childr
   useLayoutEffect(() => { restyleInside(document.body) }, [version])
   return (
     <View style={{ flex: 1, backgroundColor: compute(body).box.backgroundColor }} {...touches}>
-      <BlurTargetView ref={behindPopups} style={FILL}>
-        <View style={[style.box, FILL] as never}>
+      <BackdropSource ref={behindPopups} style={FILL}>
+        <View ref={(native) => { container.native = native as never }} collapsable={false} style={[style.box, FILL] as never}>
           <SurroundingsContext value={contents}>{content}</SurroundingsContext>
         </View>
-      </BlurTargetView>
+      </BackdropSource>
       <BodyPortals />
       {children}
     </View>

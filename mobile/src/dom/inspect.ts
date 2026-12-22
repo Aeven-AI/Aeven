@@ -27,7 +27,6 @@ function tree(element: DomElement, depth: number, indent = 0): string {
 function at(x: number, y: number, count = 12): string { return document.elementsFromPoint(x, y).slice(0, count).map(describe).join('\n') }
 
 if (__DEV__ || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') (globalThis as Record<string, unknown>)['__dom'] = {
-  motionState: (tag: number) => { (requireOptionalNativeModule('AevenMotion') as { state?(tag: number): void } | null)?.state?.(tag) }, // TEMP
   document, window, tree: (selector: string, depth = 3) => { const found = document.querySelector(selector); return found === null ? 'none' : tree(found, depth) }, at, describe, compute, count: countMounted,
   click: (selector: string, index = 0) => { const found = document.querySelectorAll(selector)[index]; if (found === undefined) return 'none'; dispatch(found, new DomEvent('click', { bubbles: true, button: 0 })); return describe(found) },
 }

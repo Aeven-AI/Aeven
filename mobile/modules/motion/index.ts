@@ -1,8 +1,8 @@
 /** Moves and fades mounted views on the compositor: JavaScript starts a movement and takes no part in it. */
 
 import { requireNativeView, requireOptionalNativeModule } from 'expo'
-import type { ComponentType } from 'react'
-import { Platform, type ViewProps } from 'react-native'
+import type { ComponentRef, ComponentType, Ref } from 'react'
+import { Platform, View, type ViewProps } from 'react-native'
 
 /** A CSS timing function: a cubic Bézier curve, evenly spaced points of `linear()`, or equal steps; none is linear. */
 export interface Curve {
@@ -156,12 +156,16 @@ export function pullSheet(tag: number, onClose: () => void): () => void {
   return () => { events?.remove(); native.sheet?.(tag, false) }
 }
 
-/** Blurs a target view's picture behind it, on Android; the target is one of expo-blur's. */
+/** A layer of the app a {@link BackdropView} can show; an ordinary view where the system blurs by itself. */
+export const BackdropSource: ComponentType<ViewProps & { readonly ref?: Ref<ComponentRef<typeof View>> }> = Platform.OS === 'android' && native !== null ? requireNativeView('AevenMotion', 'BackdropSource') : View
+
+/** Blurs the part of a {@link BackdropSource} behind it, on Android. It must not lie in that source. */
 export const BackdropView: ComponentType<ViewProps & {
+  /** The source's view tag. */
   readonly target: number
   /** Standard deviation of the blur in points. */
   readonly sigma: number
-  /** What the page shows where the target draws nothing, as a processed colour. */
+  /** What the page shows where the source draws nothing, as a processed colour. */
   readonly ground: number
   readonly radius?: number
-}> | undefined = Platform.OS === 'android' && native !== null ? requireNativeView('AevenMotion') : undefined
+}> | undefined = Platform.OS === 'android' && native !== null ? requireNativeView('AevenMotion', 'Backdrop') : undefined

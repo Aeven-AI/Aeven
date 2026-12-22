@@ -189,6 +189,38 @@
   min-height: 0;
 }
 
+.page {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Between asking for an address and the first of its page, the app's own loader; it fades off the page. */
+.loader {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-specific-sidebar-fill);
+  transition: opacity 200ms ease;
+}
+
+.loader[data-loaded] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loader {
+    transition: none;
+  }
+}
+
 /* The Aeven extension's status tag (`apps/chrome-extension/src/indicator-page.ts`), without its glow. */
 .pill {
   position: absolute;
@@ -232,6 +264,11 @@
   flex: 1 1 auto;
   min-width: 0;
   border: none;
+  background: var(--dsw-specific-sidebar-fill);
+}
+
+/* A page that states no background counts on the browser's white one. */
+.guest[data-page] {
   background: #fff;
 }
 

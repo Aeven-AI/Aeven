@@ -67,7 +67,7 @@ export function SvgElement({ element, style, box, moving, props, attach }: { ele
     if (value !== undefined) paint[camel(name)] = /^[\d.]+px$/u.test(value) ? Number.parseFloat(value) : value
   }
   return (
-    <Box ref={attach as never} style={frame as never} pointerEvents={props['onClick'] === undefined ? 'box-only' : 'auto'} collapsable={false}>
+    <Box ref={attach as never} style={frame as never} pointerEvents={style.css['pointer-events'] === 'none' ? 'none' : props['onClick'] === undefined ? 'box-only' : 'auto'} collapsable={false}>
       <Svg.Svg width="100%" height="100%" color={style.css['color'] as never} {...rest} {...paint}>{draw(props['children'] as ReactNode, node, style)}</Svg.Svg>
     </Box>
   )

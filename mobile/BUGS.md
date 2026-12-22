@@ -1,0 +1,99 @@
+# Native app: open bugs
+
+Everything reported, compared with the web app. `[x]` = compared with web on the emulator and equal. `[~]` = changed, not yet proven. `[ ]` = open. Nothing goes on the phone while a line that worked before is broken.
+
+## Now
+
+- [~] Terminal: opening it crashes the app (native screen now; opens, takes the keyboard and typing on the emulator)
+- [~] Any pane that fails takes the whole app down
+- [x] Menus look half transparent (account menu): their tint lay over the text
+- [~] Right sidebar: nothing native in it got touches (terminal, browser, previews, scrolling), because its column has no width
+- [~] Parts inside something that lets touches through caught them themselves
+- [~] Endless animations ran on for parts nobody sees
+- [ ] The Back button does not close an open menu
+- [x] Account menu: content behind it blurs
+- [~] Composer popups: the conversation behind them blurs but the composer and its to-dos do not; popups now lie in a layer of their own over the whole app
+- [~] Composer input and buttons stay blurred after a popup was open (blur drew past its edges)
+- [ ] Settings popup in the composer: compare with web
+- [~] Browser: nothing shows between entering an address and the page; show the app's spinner in the page area
+- [~] Browser menu: zoom and clear cache
+- [ ] Browser menu: clear cookies (Android keeps the app's own sign-in in the same store, so it must spare that) and appearance (Android's web view follows the app and has no switch per page)
+- [ ] Browser: the address field shows the end of a long address, web shows the start
+- [~] App icon: the logo a little smaller, as large as the web app's
+- [ ] Popups and dialogs move as web does now (popup grows from 80%, dialog from 85%, to-do list opens in height; web branch feat/todo-panel-motion)
+- [~] Browser: white background in dark mode, on web as well
+- [ ] Terminal: the key row lies behind the keyboard
+- [ ] Taps right after starting are missed or late
+- [ ] App card: icons drawn over the file names; folded-out files at the wrong x position
+- [ ] Fades: conversation top and bottom, left sidebar top and bottom, top pill (agent) cut off hard
+- [ ] Settings: odd animation on opening and closing
+
+## Sidebars
+
+- [~] Left toggle stays above the avatar while the sidebar opens and closes
+- [~] Search button keeps its end position; only its alpha changes, with the content
+- [~] Content behind the left sidebar blurs
+- [ ] Right sidebar: a strip stays visible at the edge after a quick close
+- [ ] Right sidebar lies under the left toggle button
+- [ ] Right sidebar: design and speed equal to web
+- [ ] Both sidebars as smooth on the phone as on web
+- [ ] Workspace (work folder) selection
+
+## Settings
+
+- [~] Rounded top under the status bar
+- [~] Dragging down to close: sheet follows the finger, content does not bounce
+- [ ] Opening, closing and switching tabs fast
+- [ ] Every tab: labels, switches, spacing
+
+## Conversation
+
+- [ ] Markdown: chips, lists, tables, code blocks, spacing, math, diagrams
+- [ ] Words and tokens fade in while a reply arrives
+- [ ] Long file paths and code chips overlap the text
+- [ ] Loader with fade when a conversation opens
+- [ ] Long conversations load without jumping up and down
+- [ ] Thinking and reasoning rows
+- [ ] Scroll-down button and scroll behaviour
+- [ ] Goals and to-dos in the composer
+- [ ] Text alignment and font size on buttons
+
+## Browser, previews, terminal
+
+- [~] Browser buttons and icons aligned; back arrow in line with the icon above it
+- [ ] Browser in the sidebar does not work; nu.nl loads very slowly
+- [ ] Web preview
+- [ ] App preview (does nothing, crashed before)
+- [ ] File details alignment
+
+## Whole app
+
+- [ ] Behaves like the desktop app; the web app sets the design
+- [ ] Speed: every tap answers at once, all animations on the GPU
+- [ ] Meeting recorder
+- [ ] Spinners
+- [ ] Splash and light, dark and system mode
+- [ ] iOS build
+- [ ] Workspace buttons, popups and menus: labels and positions equal to web
+
+## On the phone itself, as the desktop app does on a computer
+
+Asked for on 2026-12-22. The desktop app is the reference for what the app can do, the web app for how it looks.
+
+- [ ] Terminal screen drawn natively on both systems, with Ghostty's engine (module from t3code, MIT). First for the shells web and desktop already have
+- [ ] A shell on the phone itself. Android: works in the app's own files, with the commands the app ships. iOS: only commands built into the app, since Apple lets no app start other programs
+- [ ] Dictation with a local model: Whisper, the desktop's own model file (190 MB, downloaded once)
+- [ ] Meeting recorder and transcription with the same local model; goes on with the screen locked. A phone lets no app record calls or another app's sound, only the microphone
+- [ ] Speaker labels in meetings with a local model (32 MB)
+- [ ] Memory on the device
+- [ ] File browser for the phone's own files. iOS: only folders the user picks
+- [ ] Local workspaces: a folder on the phone as a workspace, where the system gives access to it
+
+## Reported 2026-12-22, 16:00
+
+- [~] Glass of the composer's "+" and send buttons gone, the placeholder gone (the "+" button's blur filled the whole composer)
+- [~] Bottom corners of the composer 20 px instead of web's 30 px (same cause)
+- [~] Avatar popup and composer settings popup do not open; the "+" popup does (popup layer lost its place while the button redrew)
+- [~] Composer settings popup 32 px too far left (a parent without an overflow rule counted as clipping)
+- [ ] "Create link" label outside its button in Share
+- [ ] Popup, dialog and to-do motion as changed on main

@@ -30,6 +30,8 @@ export type BrowserMessage =
   | { readonly op: 'frame'; readonly guest: number; readonly frame: Frame | null }
   | { readonly op: 'load'; readonly guest: number; readonly url: string }
   | { readonly op: 'back' | 'forward' | 'reload' | 'stop'; readonly guest: number }
+  | { readonly op: 'zoom'; readonly guest: number; readonly factor: number }
+  | { readonly op: 'clear-cache'; readonly guest: number }
   | { readonly op: 'eval'; readonly guest: number; readonly id: string; readonly body: string }
   | { readonly op: 'screenshot' | 'capture'; readonly guest: number; readonly id: string }
   | { readonly op: 'fetch'; readonly id: string; readonly url: string }
@@ -76,6 +78,10 @@ export function parseBrowserMessage(message: Record<string, unknown>): BrowserMe
       const x = pixels(frame?.x), y = pixels(frame?.y), width = pixels(frame?.width), height = pixels(frame?.height)
       return x === undefined || y === undefined || width === undefined || height === undefined ? undefined : { op, guest, frame: { x, y, width, height } }
     }
+    case 'zoom':
+      return typeof message.factor === 'number' && message.factor > 0 ? { op, guest, factor: message.factor } : undefined
+    case 'clear-cache':
+      return { op, guest }
     case 'eval':
       return typeof id === 'string' && typeof message.body === 'string' ? { op, guest, id, body: message.body } : undefined
     case 'screenshot':
@@ -114,10 +120,13 @@ const PAGE_HOOKS = `(function () {
   window.addEventListener('popstate', report);
   window.addEventListener('hashchange', report);
   document.addEventListener('DOMContentLoaded', function () {
+    if (window === window.top) send({ avn: 'ready' });
     var title = document.querySelector('title');
     if (title) new MutationObserver(report).observe(title, { childList: true, characterData: true, subtree: true });
   });
 })(); true;`
+
+const zoomScript = (factor: number): string => `document.documentElement.style.zoom = ${String(factor)}; true;`
 
 /**
  * The script that runs one function body of the Æven page in a browsed page and posts its awaited value back.
@@ -209,6 +218,8 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
   latest.current = guests
   const views = useRef(new Map<number, WebView<object>>())
   const shots = useRef(new Map<number, HostInstance>())
+  /** The browsers' zoom, which each new document starts without. */
+  const zooms = useRef(new Map<number, number>())
   /** The browsers' latest history state, which the back button reads. */
   const history = useRef(new Map<number, { canGoBack: boolean }>())
   /** Function bodies the page waits on, by request id, with the guest they run in and the document they went to. */
@@ -293,6 +304,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
       case 'close':
         abandon(message.guest)
         history.current.delete(message.guest)
+        zooms.current.delete(message.guest)
         setGuests(current => current.filter(guest => guest.id !== message.guest))
         return
       case 'frame': // The view sits inside its placeholder and moves with it.
@@ -312,6 +324,13 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
         return
       case 'stop':
         views.current.get(message.guest)?.stopLoading()
+        return
+      case 'zoom':
+        zooms.current.set(message.guest, message.factor)
+        views.current.get(message.guest)?.injectJavaScript(zoomScript(message.factor))
+        return
+      case 'clear-cache':
+        views.current.get(message.guest)?.clearCache?.(true)
         return
       case 'eval': {
         const held = loads.current.get(message.guest)?.held
@@ -400,6 +419,10 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     }
     if (message.avn === 'console' && typeof message.level === 'string' && typeof message.text === 'string') {
       answer({ guest: guest.id, event: 'console', level: message.level, text: message.text.slice(0, 2000) })
+    } else if (message.avn === 'ready') {
+      const zoom = zooms.current.get(guest.id)
+      if (zoom !== undefined) views.current.get(guest.id)?.injectJavaScript(zoomScript(zoom))
+      answer({ guest: guest.id, event: 'dom-ready' })
     } else if (message.avn === 'nav' && typeof message.url === 'string' && typeof message.title === 'string') {
       answer({ guest: guest.id, event: 'in-page', url: message.url, title: message.title })
     }
@@ -418,7 +441,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
             source={guest.source === 'about:blank'
               ? { html: '' }
               : guest.again ? { uri: guest.source, method: 'GET' } : { uri: guest.source }}
-            style={styles.fill}
+            style={styles.page}
             originWhitelist={['http://*', 'https://*', 'about:*', 'data:*', 'blob:*']}
             injectedJavaScriptBeforeContentLoaded={PAGE_HOOKS}
             onMessage={(event) => { receive(guest, event) }}
@@ -464,4 +487,6 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  // The placeholder behind it holds the background the client's CSS states.
+  page: { flex: 1, backgroundColor: 'transparent' },
 })

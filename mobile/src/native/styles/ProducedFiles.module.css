@@ -1,0 +1,25 @@
+/* Added to the web's ProducedFiles.module.css. The icon column stands beside the scroller instead of behind it. */
+.list {
+  display: flex;
+  padding-left: 0;
+}
+.icons {
+  flex: none;
+  width: 28px;
+}
+/* As high as a row: a 30px line in 6px of padding. */
+.icon {
+  display: flex;
+  align-items: center;
+  height: calc(1.875rem + 12px);
+  padding-left: 2px;
+  color: var(--dsw-alias-label-tertiary);
+}
+.icon > svg {
+  width: 14px;
+  height: 14px;
+}
+.rows {
+  flex: 1;
+  min-width: 0;
+}

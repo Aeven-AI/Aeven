@@ -66,8 +66,12 @@ const REPLACED = new Map([
   ['packages/client/ui-voice-input/src/client/capture.ts', 'voice-capture.ts'],
   ['packages/client/ui-sidebar-browser/src/client/mobile-engine.ts', 'browser-engine.ts'],
   ['packages/client/ui-settings-general/src/client/sheetMotion.ts', 'sheetMotion.ts'],
+  ['packages/client/ui-deliverables/src/client/FileRows.tsx', 'FileRows.tsx'],
   ['packages/client/ui-auth-aeven/src/client/auth/com/MarkBackdrop.tsx', 'MarkBackdrop.tsx'],
 ].map(([web, native]) => [path.join(repository, web), path.join(__dirname, 'src/native', native)]))
+
+/** xterm.js draws in a browser's page; the native screen has the part of it the terminal pane uses. */
+const TERMINAL = new Set(['@xterm/xterm', '@xterm/addon-fit'])
 
 config.watchFolders = [path.join(repository, 'apps/web/src'), path.join(repository, 'packages'), path.join(repository, 'vendor'), path.join(repository, 'node_modules')]
 config.transformerPath = require.resolve('./metro/transform-worker.js')
@@ -80,6 +84,7 @@ config.resolver.resolveRequest = (context, name, platform) => {
   const from = context.originModulePath
   if (isShared(from) && name.startsWith('.')) { const native = REPLACED.get(path.resolve(path.dirname(from), name)); if (native !== undefined) return { type: 'sourceFile', filePath: native } }
   if (name.startsWith('@aeven-native/dom')) return context.resolveRequest(context, path.join(dom, name.slice('@aeven-native/dom'.length)), platform)
+  if (isShared(from) && TERMINAL.has(name)) return { type: 'sourceFile', filePath: path.join(__dirname, 'src/native/xterm.tsx') }
   if (isShared(from) && NATIVE[name] !== undefined) return { type: 'sourceFile', filePath: NATIVE[name] }
   // Libraries installed for the web client use this app's React.
   if (isRepositoryModule(from) && /^react(?:\/|$)/u.test(name)) return context.resolveRequest({ ...context, originModulePath: path.join(__dirname, 'index.ts') }, name, platform)
