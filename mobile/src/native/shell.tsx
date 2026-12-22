@@ -18,6 +18,7 @@ import { PageParser, PictureLoader } from '../dom/loaders'
 import { createObjectURL, NativeBlob, NativeFile, NativeFileReader, NativeFormData, revokeObjectURL } from '../dom/blob'
 import { DomEvent, window } from '../dom/document'
 import { natives } from '../dom/elements'
+import { DiagramPage } from './mermaid'
 import { isSignInAddress, runProviderSignIn } from '../provider-sign-in'
 import { goBack } from './back'
 import { NativeAudioContext } from './audio-context'
@@ -139,5 +140,5 @@ export function ShellLayer({ ready }: { ready: boolean }): ReactNode {
     const taps = Notifications.addNotificationResponseReceivedListener((response) => { follow(tappedTarget(response)) })
     return () => { taps.remove() }
   }, [ready])
-  return null
+  return <DiagramPage />
 }

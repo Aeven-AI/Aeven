@@ -68,9 +68,10 @@ export function Check({ element, style, box, props, shared }: ControlProps): Rea
   const paint = props['disabled'] === true ? dark ? '#5c5c5c' : '#b2b2b2' : accent !== undefined && accent !== 'auto' ? accent : dark ? '#99c8ff' : '#0075ff'
   const mark = dark && (accent === undefined || accent === 'auto') ? '#3b3b3b' : '#fff'
   const round = props['type'] === 'radio'
+  const { width = 13, height = 13 } = style.box
   return (
-    <View {...shared} {...access} style={[{ width: 13, height: 13, marginTop: 3, marginRight: 3, marginBottom: 3, marginLeft: 4 }, box] as never}>
-      <Svg.Svg width="100%" height="100%" viewBox="0 0 13 13">
+    <View {...shared} {...access} style={[{ marginTop: 3, marginRight: 3, marginBottom: 3, marginLeft: 4 }, box] as never}>
+      <Svg.Svg width={width as number} height={height as number} viewBox="0 0 13 13">
         <Svg.Rect x={0.5} y={0.5} width={12} height={12} rx={round ? 6 : 2} fill={filled && !round ? paint : dark ? '#3b3b3b' : '#fff'} stroke={filled ? paint : dark ? '#858585' : '#767676'} strokeWidth={1} />
         {round && checked ? <Svg.Circle cx={6.5} cy={6.5} r={3.5} fill={paint} /> : null}
         {!round && element.indeterminate ? <Svg.Path d="M3 6.5h7" stroke={mark} strokeWidth={2} /> : !round && checked ? <Svg.Path d="M2.8 6.8 5.4 9.4 10.3 3.6" stroke={mark} strokeWidth={2} fill="none" /> : null}

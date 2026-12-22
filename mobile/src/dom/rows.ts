@@ -19,8 +19,8 @@ const DROP_BEYOND = 4
 const MEASURE_WITHIN = 3
 /** When rows of unknown height mount: before the reader runs out of content, or in idle time. */
 type Pace = 'now' | 'idle'
-/** Rows measured at a time. */
-const BATCH = 8
+/** Rows measured at a time: as many as the reader may need soon, or few enough that a touch does not wait for them. */
+const BATCH = { now: 8, idle: 2 }
 /** How many points of a first screen one more row is counted for, to mount about a screen before the first paint. */
 const LIKELY = 140
 /** What {@link useRow} returns for a row whose height nobody knows yet. */
@@ -119,11 +119,11 @@ class Rows {
         const below = rows.length === 0 ? 0 : (box(rows.length - 1).bottom - frame.bottom) / screen
         const waiting = all.map((row, at) => ({ row, at })).filter(({ row, at }) => !row.shown && row.height === undefined && (at < reader ? above : below) < MEASURE_WITHIN)
         if (waiting.some(({ at }) => (at < reader ? above : below) < MOUNT_WITHIN)) pace = 'now'
-        next.push(...waiting.sort((a, b) => Math.abs(a.at - reader) - Math.abs(b.at - reader)).slice(0, BATCH).map(({ row }) => row))
+        next.push(...waiting.sort((a, b) => Math.abs(a.at - reader) - Math.abs(b.at - reader)).slice(0, BATCH.now).map(({ row }) => row))
       }
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
-    if (next.length > 0) this.measure(next, pace)
+    if (next.length > 0) this.measure(next.slice(0, BATCH[pace]), pace)
     const missing = near.filter(row => !row.shown)
     if (missing.length === 0 && far.length === 0) return
     const visible = missing.filter((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return bottom > frame.top && top < frame.bottom })

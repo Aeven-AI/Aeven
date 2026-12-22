@@ -1,0 +1,4 @@
+/* The app's page reaches under the phone's status bar, so it takes the sign-in screens' own light ground. */
+body #root[data-sign-in] {
+  background-color: rgb(242, 242, 242);
+}

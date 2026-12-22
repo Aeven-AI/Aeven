@@ -23,8 +23,10 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [ ] Popups and dialogs move as web does now (popup grows from 80%, dialog from 85%, to-do list opens in height; web branch feat/todo-panel-motion)
 - [~] Browser: white background in dark mode, on web as well
 - [~] Terminal: the key row lies behind the keyboard, as everything at the foot of the page: the page now ends above the keyboard as on web (not seen on screen yet)
+- [~] Formulas are not drawn: KaTeX's layout is now drawn natively (18 formulas compared with web in a browser: equal; not seen in the app yet)
+- [~] Diagrams (Mermaid) are not drawn natively: a hidden page only lays them out, the app draws them (8 kinds compared with web in a browser: equal; not seen in the app yet)
 - [ ] Taps right after starting are missed or late
-- [~] The app stands still for seconds when a page of older messages comes in (searches of the page about 3 times faster; next: pages of 50 messages instead of 150, not measured yet)
+- [~] The app stands still for seconds when a page of older messages comes in (searches of the page about 3 times faster; pages of 50 messages instead of 150 were measured and are worse, 2 to 3 times the total)
 - [ ] App card: icons drawn over the file names; folded-out files at the wrong x position
 - [ ] Fades: conversation top and bottom, left sidebar top and bottom, top pill (agent) cut off hard
 - [ ] Settings: odd animation on opening and closing
@@ -139,3 +141,13 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Recorder like Granola: in-person meetings through the microphone, on with the screen locked, transcript and notes afterwards. Calls inside the app (Granola's dialer, iPhone only) need a telephony service: to be decided by the user
 - [~] A conversation stood in the wrong place for one frame while older messages loaded (an order for a layout that came late was applied to the old one)
 - [~] A tap right after a conversation opens arrives late: JavaScript drew older messages nobody saw. Work after the start 7.6 → 4.6 s on the slow emulator (rows measured 3 screens around the reader instead of 9, unmeasured rows counted). Left: one block of about 2 s when a page of older messages comes in
+
+## Reported 2026-12-22, 19:45
+
+- [~] Sign-in: button text hangs low (web too on phones: 17 px text in lines meant for 16; fixed in the shared stylesheet)
+- [~] Sign-in on iOS: the notes are white, web has them black
+- [~] Sign-in: inputs (text centred, no automatic capital letters, email keyboard, autofill), field labels 3 px too tall, footer narrower than web's
+- [~] Sign-in: band at the status bar is dark on the light page
+- [~] Markdown: nested rules of the stylesheet were left out (lists, tables, quotes, diagrams)
+- [~] App crashed on a table without a heading row (text size 0)
+- [ ] Web: exponents at full size, last letter of diagram labels cut off (native draws them right)

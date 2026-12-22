@@ -2,6 +2,7 @@
 /** Development aid of an inspect build: draws a Markdown text over the app, to compare with the web's rendering of it. */
 
 import { MarkdownText } from '@aeven/client-ui-primitives'
+import Authenticate from '../../../packages/client/ui-auth-aeven/src/client/auth/views/Authenticate'
 import { bodyPortals } from './elements'
 
 const ID = -1
@@ -19,6 +20,22 @@ export function specimen(text: string | undefined, top = 0, streaming = false): 
     <div data-specimen="" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-alias-bg-base)', overflow: 'hidden' }}>
       <div style={{ position: 'absolute', top: -top, left: 0, right: 0, padding: '52px 16px 0' }}>
         <MarkdownText text={text} labels={LABELS} streaming={streaming} />
+      </div>
+    </div>
+  ))
+}
+
+/**
+ * Show a sign-in screen over the whole app, or take it away.
+ * @param path - the screen's path, such as `/sign-in/email`, or undefined for none.
+ */
+export function signIn(path: string | undefined): void {
+  if (path === undefined) { bodyPortals.delete(ID); return }
+  const authType = path.split('/')[2]
+  bodyPortals.set(ID, (
+    <div style={{ position: 'absolute', inset: 0, zIndex: 9999 }}>
+      <div id="app-root" style={{ height: '100%', width: '100%' }}>
+        <div className="view-container"><Authenticate match={{ path, params: authType === undefined ? {} : { authType } }} /></div>
       </div>
     </div>
   ))

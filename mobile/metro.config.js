@@ -23,6 +23,8 @@ const NATIVE = {
   'react/jsx-dev-runtime': path.join(dom, 'jsx-dev-runtime.ts'),
   'react-dom': path.join(dom, 'react-dom.ts'),
   'react-dom/client': path.join(dom, 'react-dom.ts'),
+  'rehype-katex': path.join(__dirname, 'src/native/math.tsx'),
+  'mermaid': path.join(__dirname, 'src/native/mermaid.tsx'),
 }
 const isShared = file => file.startsWith(`${repository}/packages/`) || file.startsWith(`${repository}/vendor/`)
 const isRepositoryModule = file => file.startsWith(`${repository}/node_modules/`)
@@ -68,6 +70,7 @@ const REPLACED = new Map([
   ['packages/client/ui-chat/src/client/chat/runway.ts', 'runway.ts'],
   ['packages/client/ui-sidebar-browser/src/client/mobile-engine.ts', 'browser-engine.ts'],
   ['packages/client/ui-settings-general/src/client/sheetMotion.ts', 'sheetMotion.ts'],
+  ['packages/client/hypermarkdown/src/engine/element-tag.ts', 'element-tag.ts'],
   ['packages/client/ui-deliverables/src/client/FileRows.tsx', 'FileRows.tsx'],
   ['packages/client/ui-auth-aeven/src/client/auth/com/MarkBackdrop.tsx', 'MarkBackdrop.tsx'],
 ].map(([web, native]) => [path.join(repository, web), path.join(__dirname, 'src/native', native)]))
@@ -82,6 +85,10 @@ config.cacheVersion = ['metro', 'src/native/styles'].flatMap(folder => fs.readdi
   .reduce((hash, file) => hash.update(file).update(fs.readFileSync(file)), createHash('sha1')).digest('hex')
 config.resolver.sourceExts = [...new Set([...config.resolver.sourceExts, 'css'])]
 config.resolver.unstable_enableSymlinks = true
+// Mermaid runs in a page of its own (`mermaid.tsx`): its script goes along as a file, not as part of the bundle.
+config.resolver.assetExts = [...config.resolver.assetExts, 'jslib']
+fs.mkdirSync(path.join(__dirname, '.generated'), { recursive: true })
+fs.copyFileSync(path.join(repository, 'packages/client/hypermarkdown/node_modules/mermaid/dist/mermaid.min.js'), path.join(__dirname, '.generated/mermaid.jslib'))
 config.resolver.resolveRequest = (context, name, platform) => {
   const from = context.originModulePath
   if (isShared(from) && name.startsWith('.')) { const native = REPLACED.get(path.resolve(path.dirname(from), name)); if (native !== undefined) return { type: 'sourceFile', filePath: native } }
@@ -90,9 +97,12 @@ config.resolver.resolveRequest = (context, name, platform) => {
   if (isShared(from) && NATIVE[name] !== undefined) return { type: 'sourceFile', filePath: NATIVE[name] }
   // Libraries installed for the web client use this app's React.
   if (isRepositoryModule(from) && /^react(?:\/|$)/u.test(name)) return context.resolveRequest({ ...context, originModulePath: path.join(__dirname, 'index.ts') }, name, platform)
+  // A font of such a library is registered with this app's React Native.
+  if (isRepositoryModule(from) && name === 'react-native/asset-registry') return context.resolveRequest({ ...context, originModulePath: path.join(__dirname, 'index.ts') }, name, platform)
   if (isRepositoryModule(from) && /^react-dom(?:\/|$)/u.test(name)) return { type: 'sourceFile', filePath: NATIVE['react-dom'] }
   // Libraries the shared sources use, such as Lexical, come from the web client's own installation.
   if (!isShared(from) && /^(?:lexical|@lexical\/)/u.test(name) && !isRepositoryModule(from)) return context.resolveRequest({ ...context, originModulePath: path.join(repository, 'packages/client/ui-conversation/package.json') }, name, platform)
+  if (!isShared(from) && name === 'katex') return context.resolveRequest({ ...context, originModulePath: path.join(repository, 'packages/client/hypermarkdown/package.json') }, name, platform)
   const alias = aliases.get(name)
   if (alias !== undefined) { const filePath = sourceFile(alias); if (filePath !== undefined) return { type: 'sourceFile', filePath } }
   if (name.startsWith('@')) { const filePath = workspaceFile(name); if (filePath !== undefined) return { type: 'sourceFile', filePath } }

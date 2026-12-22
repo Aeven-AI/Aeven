@@ -29,12 +29,15 @@ export type Cover = 'shown' | 'hidden'
 let cover: Cover = 'shown'
 let failure: string | undefined
 let painted = false
+let signingIn = false
 const listeners = new Set<() => void>()
 export const bootState = {
   read: (): Cover => cover,
   failure: (): string | undefined => failure,
   /** Whether the kept mode is on the document, so the first frame draws in it. */
   painted: (): boolean => painted,
+  /** Whether a sign-in screen owns the page, which is light in either mode. */
+  signingIn: (): boolean => signingIn,
   subscribe: (listener: () => void): (() => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
 }
 function setCover(next: Cover): void { cover = next; for (const listener of [...listeners]) listener() }
@@ -122,8 +125,12 @@ async function signIn(): Promise<void> {
       : result.state === 'unnamed' ? auth.mountNameScreen(native, pathname + search)
         : (auth.requireSignIn(pathname + search), auth.mountAuthScreen(native, window.location.pathname, { show: () => { setCover('shown') }, hide: () => { setCover('hidden') } }))
     if (screen === undefined) throw new Error('No sign-in screen owns the page')
+    signingIn = true
+    container.setAttribute('data-sign-in', '')
     setCover('hidden')
     await screen.authenticated
+    signingIn = false
+    container.removeAttribute('data-sign-in')
     setCover('shown')
     screen.unmount()
   }

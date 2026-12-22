@@ -1,0 +1,5 @@
+/* The web draws these screens before its token sheet loads, on the page's own black. The app's sheets are all in place
+   from the start, so the ink is stated. */
+#app-root {
+  color: #000000;
+}

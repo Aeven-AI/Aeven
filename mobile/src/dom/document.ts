@@ -293,6 +293,8 @@ export class DomElement extends DomTarget {
   readonly style = styleDeclaration(this.inlineStyle, () => { this.changed() })
   readonly layoutListeners = new Set<(width: number, height: number) => void>()
   layout = { width: 0, height: 0 }
+  /** Width of the table column a cell stands in. */
+  columnWidth: number | undefined
   scroll = { x: 0, y: 0, width: 0, height: 0 }
   /** The element whose native view scrolls for this one: itself, or a child drawn as its scrolling part. */
   scrollPart: DomElement | undefined
@@ -1114,6 +1116,8 @@ let quietAt = 0
 export function busyFor(ms: number): void { quietAt = Math.max(quietAt, performance.now() + ms) }
 
 const LONGEST_IDLE_WAIT_MS = 5000
+/** What a piece of idle work may take: half a frame, so a touch that comes in is answered in the next one. */
+const IDLE_MS = 8
 let idleIds = 0
 const idles = new Map<number, ReturnType<typeof setTimeout> | undefined>()
 own['requestIdleCallback'] = (run: (deadline: object) => void): number => {
@@ -1123,7 +1127,8 @@ own['requestIdleCallback'] = (run: (deadline: object) => void): number => {
     const left = quietAt - performance.now()
     if (left > 0 && performance.now() - since < LONGEST_IDLE_WAIT_MS) { idles.set(id, setTimeout(wait, left + 16)); return }
     idles.delete(id)
-    run({ didTimeout: false, timeRemaining: () => 8 })
+    const until = performance.now() + IDLE_MS
+    run({ didTimeout: false, timeRemaining: () => Math.max(0, until - performance.now()) })
   }
   // What asked is on screen first, and what waited for that (a loader that fades) has started.
   requestAnimationFrame(() => { requestAnimationFrame(() => { if (idles.has(id)) idles.set(id, setTimeout(wait, 16)) }) })

@@ -43,9 +43,21 @@ export function subscribeStyles(listener: () => void): () => void {
 /** Follow the document's root font size. The caller already restyles, so nothing is signalled. */
 export function setRem(rem: number): void { if (rem !== env.rem) env = { ...env, rem } }
 
+/** The window without a keyboard, and how much of its foot the keyboard takes. */
+let whole = { height: env.height, insets: env.insets }
+let keyboard = 0
+
+/** End the page above the keyboard, as `interactive-widget=resizes-content` does on the web. */
+export function coverFoot(points: number): void {
+  if (points === keyboard) return
+  keyboard = points
+  updateEnv({})
+}
+
 /** Replace the changed window facts; an unchanged set is ignored. */
 export function updateEnv(next: Partial<StyleEnv>): void {
-  const merged = { ...env, ...next }
+  whole = { height: next.height ?? whole.height, insets: next.insets ?? whole.insets }
+  const merged = { ...env, ...next, height: whole.height - keyboard, insets: keyboard > 0 ? { ...whole.insets, bottom: 0 } : whole.insets }
   const same = (Object.keys(merged) as (keyof StyleEnv)[]).every(key => key === 'insets'
     ? (['top', 'right', 'bottom', 'left'] as const).every(side => merged.insets[side] === env.insets[side])
     : merged[key] === env[key])

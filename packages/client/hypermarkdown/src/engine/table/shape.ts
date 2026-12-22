@@ -2,6 +2,7 @@ import React, {
   type ReactElement,
   type ReactNode,
 } from 'react'
+import { isTag } from '../element-tag.ts'
 
 /**
  * What the rendered table's children say about its shape, latched so the table
@@ -72,7 +73,7 @@ export function readTableShape(
   for (let i = 0, iCount = tableChildren.length; i < iCount; i++) {
     const child = tableChildren[i]!
 
-    if (child.type === 'thead') {
+    if (isTag(child.type, 'thead')) {
       const headRow = React.Children.toArray(child.props.children).find(
         isTableElement,
       )
@@ -84,7 +85,7 @@ export function readTableShape(
       for (let j = 0, jCount = headCells.length; j < jCount; j++) {
         const cell = headCells[j]!
 
-        if (cell.type === 'th') {
+        if (isTag(cell.type, 'th')) {
           headerColumns++
 
           if (cell.props.children) {
@@ -94,7 +95,7 @@ export function readTableShape(
       }
     }
 
-    if (child.type === 'tbody') {
+    if (isTag(child.type, 'tbody')) {
       // Only whether there are more than a couple matters; toArray() over
       // every row of a long table on every chunk is what made this quadratic.
       bodyRows = React.Children.count(child.props.children)

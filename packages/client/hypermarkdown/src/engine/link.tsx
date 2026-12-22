@@ -1,5 +1,6 @@
 import React, { memo } from 'react'
 
+import { isTag } from './element-tag.ts'
 import * as runtime from './runtime.ts'
 
 interface AnchorProps extends React.AnchorHTMLAttributes<HTMLAnchorElement> {
@@ -83,7 +84,7 @@ function footnoteLabel(
 
       if (
         React.isValidElement<FootnoteChildProps>(first) &&
-        first.type === 'span'
+        isTag(first.type, 'span')
       ) {
         current = first.props.children
 
@@ -99,7 +100,7 @@ function footnoteLabel(
     return String(value) === String(children) ? children : value
   }
 
-  if (children.type === 'span') {
+  if (isTag(children.type, 'span')) {
     current = children.props.children
     return String(value) === String(current)
       ? children

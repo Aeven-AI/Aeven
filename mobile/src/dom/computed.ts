@@ -5,7 +5,7 @@ import { curveOf, milliseconds, placeOf as placeAt, type Driven } from './motion
 import { Platform, type TextStyle, type ViewStyle } from 'react-native'
 import { getEnv, styleVersion } from './env'
 import { borrows, findKeyframes, type CompiledSheet, type Declaration, type RuleSet, type StyleNode } from './sheet'
-import { clearStops, inkOf, length, linearGradient, placed, plainColors, resolveLengths, split, substitute, type Length } from './values'
+import { clearStops, CODE_DIGIT, inkOf, length, linearGradient, placed, plainColors, resolveLengths, split, substitute, type Length } from './values'
 
 type Writable<T> = { -readonly [Key in keyof T]: T[Key] }
 type Style = Writable<ViewStyle & TextStyle> & Record<string, unknown>
@@ -77,7 +77,8 @@ const UA: Readonly<Record<string, readonly Declaration[]>> = {
   blockquote: [['margin', '1em 40px']], figure: [['margin', '1em 40px']], fieldset: [['border', '2px solid gray'], ['padding', '0.35em 0.75em 0.625em']],
   button: [['padding', '1px 6px'], ['text-align', 'center'], ['box-sizing', 'border-box'], ['font-size', '13.333px'], ['line-height', 'normal'], ['letter-spacing', 'normal'], ['white-space', 'normal']],
   input: [['box-sizing', 'border-box'], ['font-size', '13.333px'], ['line-height', 'normal']], textarea: [['font-size', '13.333px'], ['line-height', 'normal']],
-  hr: [['border-top', '1px solid gray'], ['margin', '0.5em 0']], th: [['font-weight', '700'], ['text-align', 'center']],
+  hr: [['border-top', '1px solid gray'], ['margin', '0.5em 0']], th: [['font-weight', '700'], ['text-align', 'center'], ['padding', '1px'], ['flex-shrink', '0']], td: [['padding', '1px'], ['flex-shrink', '0']],
+  tr: [['display', 'flex']],
   a: [], u: [['text-decoration', 'underline']], s: [['text-decoration', 'line-through']], del: [['text-decoration', 'line-through']],
   dialog: [['position', 'absolute']],
 }
@@ -594,6 +595,20 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
   Object.assign(box, held)
   set('rowGap', 'row-gap'); set('columnGap', 'column-gap')
 }
+
+/**
+ * A box outside the flow is as wide as the positioned box around it with its padding; Yoga leaves the padding out. One
+ * that fills it is held by both edges instead.
+ */
+function fill(css: Longhands, box: Style, outer: Computed): void {
+  const pads = (one: string, other: string): boolean => [outer.box[one], outer.box[other]].some(value => value !== undefined && value !== 0)
+  const free = (side: string): boolean => (css[side] ?? 'auto') === 'auto'
+  if (box.width === '100%' && pads('paddingLeft', 'paddingRight')) {
+    const centred = outer.flex && (outer.css['flex-direction']?.startsWith('column') === true ? outer.css['align-items'] : outer.css['justify-content']) === 'center'
+    if (free('left') && free('right') ? centred : box.left === 0 || (free('left') && box.right === 0)) { delete box.width; box.left = 0; box.right = 0 }
+  }
+  if (box.height === '100%' && pads('paddingTop', 'paddingBottom') && (box.top === 0 || (free('top') && box.bottom === 0))) { delete box.height; box.top = 0; box.bottom = 0 }
+}
 const OFFSETS: Readonly<Record<string, string>> = { top: 'Top', right: 'Right', bottom: 'Bottom', left: 'Left' }
 
 // Baselines are aligned in `elements.tsx`: the native layout's own baseline alignment aborts debug builds.
@@ -627,7 +642,7 @@ export function depth(style: Computed, tag: string, size: number, height: number
   const place = style.css['vertical-align'] ?? 'baseline'
   if (place === 'middle' && height !== undefined) return height / 2 - size * 0.26
   const raised = length(place, { em: style.fontSize })
-  const own = tag === 'svg' || tag === 'img' || (height !== undefined && box.paddingTop === undefined) ? 0
+  const own = tag === 'svg' || tag === 'img' || tag === 'input' || (height !== undefined && box.paddingTop === undefined) ? 0
     : picture ? px(box.paddingBottom) + px(box.borderBottomWidth) : (text.lineHeight ?? style.fontSize * 1.252) / 2 - style.fontSize * 0.34 + px(box.paddingBottom) + px(box.borderBottomWidth)
   return own + px(box.marginBottom) - (raised === undefined ? 0 : raised.px + raised.pct / 100 * (text.lineHeight ?? style.fontSize * 1.252))
 }
@@ -795,7 +810,7 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
   const inheritedSize = sizeText !== undefined && sizeText === parent?.css['font-size'] ? parent.fontSize : undefined
   const fontSize = inheritedSize ?? (parsed === undefined ? parentSize : parsed.pct !== 0 ? parentSize * parsed.pct / 100 : parsed.px)
   css['font-size'] = `${fontSize}px`
-  const context = { em: fontSize }
+  const context = /mono|code/iu.test(css['font-family'] ?? '') ? { em: fontSize, digit: CODE_DIGIT } : { em: fontSize }
   if (css['color'] === undefined || /^currentcolor$/iu.test(css['color'])) css['color'] = parent?.css['color'] ?? '#000'
   const color = css['color']
 
@@ -815,6 +830,7 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
   if (display === 'none') box.display = 'none'
   if (css['box-sizing'] !== 'border-box') box.boxSizing = 'content-box'
   size(css, box, context)
+  if (outOfFlow && outer !== undefined && outer.box.position !== 'static') fill(css, box, outer)
   paint(css, box, context, color)
   // A background clipped to the glyphs is their colour.
   const glyphs = css['background-clip'] === 'text' && css['-webkit-text-fill-color'] === 'transparent' ? box.backgroundColor : undefined
@@ -965,12 +981,16 @@ function textStyle(css: Longhands, fontSize: number, color: string): Style {
   const weightText = css['font-weight'] ?? '400'
   // The product draws nothing above weight 500; heavier CSS weights use the medium cut.
   const weight = weightText === 'bold' || weightText === 'bolder' ? 700 : weightText === 'normal' ? 400 : Number(weightText) || 400
-  const style: Style = { color, fontSize, fontFamily: fontFamily(css['font-family'] ?? '', weight) }
+  // Native text refuses a size of nothing, which a stylesheet states to fold a line away.
+  const style: Style = { color, fontSize: Math.max(fontSize, 0.01), fontFamily: fontFamily(css['font-family'] ?? '', weight) }
   if (css['font-style'] === 'italic') style.fontStyle = 'italic'
   const line = css['line-height']
   if (line !== undefined && line !== 'normal') {
     const value = length(line, { em: fontSize })
     if (value !== undefined) style.lineHeight = value.pct !== 0 ? fontSize * value.pct / 100 : /^[\d.]+$/u.test(line.trim()) ? fontSize * value.px : value.px
+  } else if (String(style.fontFamily).startsWith('GoogleSans')) {
+    // The face's own line, its ascent and descent rounded as a browser rounds them; native text measures it taller.
+    style.lineHeight = Math.max(Math.round(fontSize * 0.966) + Math.round(fontSize * 0.286), 1)
   }
   const spacing = css['letter-spacing']
   if (spacing !== undefined && spacing !== 'normal') { const value = length(spacing, { em: fontSize }); if (value !== undefined) style.letterSpacing = value.px }

@@ -24,6 +24,7 @@ import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
 import { UNMEASURED, useRow } from './rows'
 import { EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
+import { inlineOf } from './inline'
 import { tags } from './tags'
 import { split } from './values'
 import { milliseconds, poseOf, withoutPose } from './motion'
@@ -159,27 +160,6 @@ DomElement.prototype.computedValue = function computedValue(this: DomElement, pr
 }
 
 export const SurroundingsContext = createContext<Surroundings | null>(null)
-
-const inlineStyles = new WeakMap<object, Record<string, string>>()
-const UNITLESS = /^(?:opacity|z-index|zoom|flex|flex-grow|flex-shrink|order|font-weight|line-height|scale|orphans|widows|-webkit-line-clamp|fill-opacity|stroke-opacity|--.*)$/u
-/** A React style object as CSS declarations. */
-function inlineOf(style: unknown, imperative: Record<string, string>): Record<string, string> | undefined {
-  let out: Record<string, string> | undefined
-  if (typeof style === 'object' && style !== null) {
-    out = inlineStyles.get(style)
-    if (out === undefined) {
-      out = {}
-      for (const [name, value] of Object.entries(style)) {
-        if (value === undefined || value === null || value === false || value === '') continue
-        const property = name.startsWith('--') ? name : name.replaceAll(/[A-Z]/gu, letter => `-${letter.toLowerCase()}`).replace(/^webkit-/u, '-webkit-')
-        out[property] = typeof value === 'number' && value !== 0 && !UNITLESS.test(property) ? `${value}px` : String(value)
-      }
-      inlineStyles.set(style, out)
-    }
-  }
-  for (const _name in imperative) return { ...out, ...imperative }
-  return out
-}
 
 /** Children without the wrappers React allows around them. */
 function flatten(children: ReactNode, out: ReactNode[] = []): ReactNode[] {
@@ -391,10 +371,13 @@ function scrollStyles(box: Record<string, unknown>, across: boolean): { outer: o
   let parts = scrollParts.get(box)
   if (parts === undefined) {
     const outer: Record<string, unknown> = {}
-    const inner: Record<string, unknown> = across ? {} : { flexGrow: 1 }
+    // What scrolls sideways is at least as wide as the box, as a block in it is.
+    const inner: Record<string, unknown> = across ? { minWidth: '100%', ...box['flexDirection'] === undefined ? { flexDirection: 'column' } : {} } : { flexGrow: 1 }
     for (const key in box) (CONTENT_KEYS.has(key) ? inner : outer)[key] = box[key]
     // React Native gives a scroll view `flexGrow: 1`; the web box only grows when its CSS says so.
     outer['flexGrow'] ??= 0
+    // Only a scrolling box lets its content be wider than itself; one that clips has it wrap.
+    if (across) outer['overflow'] = 'scroll'
     parts = { outer, inner }
     scrollParts.set(box, parts)
   }
@@ -605,7 +588,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const lined = inLine ? spaced(seated) : seated
   const sunk = deep === 0 ? lined : { ...lined, transform: [{ translateY: deep }, ...(lined.transform as object[] | undefined) ?? []] }
   const sized = firm ? { ...sunk, flexShrink: 0 } : sunk
-  const box = held === undefined ? sized : held === UNMEASURED ? { ...sized, display: 'none' as const } : { ...sized, height: held }
+  const cell = element.columnWidth === undefined ? sized : inColumn(sized, element.columnWidth)
+  const box = held === undefined ? cell : held === UNMEASURED ? { ...sized, display: 'none' as const } : { ...sized, height: held }
+  useColumns(element, tag)
   const rendered = useRef(props)
   useLayoutEffect(() => { const before = rendered.current; rendered.current = props; noteProps(element, before, props) })
   const previousBox = useRef(style)
@@ -665,7 +650,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     if (type === 'file' || type === 'hidden') return null
   }
   const Native = natives.get(tag)
-  if (Native !== undefined) return <View {...shared} style={[box, { overflow: 'hidden' }] as never}><Native element={element} /></View>
+  if (Native !== undefined) return <View {...shared} style={[box, tag === 'avn-math' ? box.position === 'static' ? HOLDS : undefined : { overflow: 'hidden' }] as never}><Native element={element} /></View>
   if (tag === 'select') return <Select element={element} style={style} box={box} props={props} shared={shared} options={optionsOf(items)} />
   if (tag === 'video') return <Video element={element} style={style} box={box} props={props} shared={shared} />
   if (tag === 'audio') return <Sound element={element} style={style} box={box} props={props} shared={shared} />
@@ -680,12 +665,14 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   // CSS blurs what a box itself has painted along with what lies behind it. A native blur sees only the latter and would
   // cover the box's gradient, so the gradient goes over it.
   const veil = before !== undefined && compute(before).blur > 0 ? style.box['experimental_backgroundImage'] : undefined
+  // What is hung on a box beside a line of its own text stays out of that text.
+  const hung = (one: StyleNode | undefined, inText: boolean): boolean => inText && !around.inText && hasAbsolute(one)
   const inner = (inText: boolean, content: ReactNode): ReactElement => (
     <SurroundingsContext value={surroundings(element, inText)}>
-      {before === undefined ? null : <PseudoElement node={before} element={element} inText={inText} />}
+      {before === undefined || hung(before, inText) ? null : <PseudoElement node={before} element={element} inText={inText} />}
       {veil === undefined ? null : <View pointerEvents="none" style={[VEIL, { experimental_backgroundImage: veil }] as never} />}
       {content}
-      {after === undefined ? null : <PseudoElement node={after} element={element} inText={inText} />}
+      {after === undefined || hung(after, inText) ? null : <PseudoElement node={after} element={element} inText={inText} />}
       {element.portals === undefined ? null : <PortalContent element={element} />}
     </SurroundingsContext>
   )
@@ -733,7 +720,14 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const seated = tag === 'button' && (box.height !== undefined || box.minHeight !== undefined)
     const plain = !seated && !around.inText && style.blur === 0 && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
     if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, box] as never}>{inner(true, texts(content))}</Run>
-    body = <Text {...lines} selectable={style.selectable} style={style.text as never}>{inner(true, texts(content))}</Text>
+    const line = <Text {...lines} selectable={style.selectable} style={style.text as never}>{inner(true, texts(content))}</Text>
+    body = !hung(before, true) && !hung(after, true) ? line : (
+      <>
+        {hung(before, true) ? <PseudoElement node={before as StyleNode} element={element} inText={false} /> : null}
+        {line}
+        {hung(after, true) ? <PseudoElement node={after as StyleNode} element={element} inText={false} /> : null}
+      </>
+    )
   } else if (style.flex) {
     const wrapped = strings
       ? list.map((child, index) => isText(child)
@@ -983,6 +977,40 @@ function hasBox(style: Computed): boolean {
 function inlinePaint(style: Computed): object | null { return style.box.backgroundColor === undefined ? null : { backgroundColor: style.box.backgroundColor } }
 function hasAbsolute(...nodes: (StyleNode | undefined)[]): boolean { return nodes.some(node => node !== undefined && compute(node).box.position === 'absolute') }
 
+/** A cell as wide as its column, free to grow to the most it may be. */
+function inColumn<Box extends object>(box: Box, width: number): Box {
+  const { maxWidth, paddingLeft, paddingRight, boxSizing } = box as Record<string, unknown>
+  const pads = boxSizing === 'content-box' ? Number(paddingLeft ?? 0) + Number(paddingRight ?? 0) : 0
+  return { ...box, boxSizing: 'border-box', minWidth: width, maxWidth: typeof maxWidth === 'number' ? Math.max(width, maxWidth + pads) : maxWidth }
+}
+
+/**
+ * Give the cells of a table the width of their columns: the widest cell's, and a share of what the table has left, as a
+ * browser lays a table out. The widths are set before the table is first shown.
+ */
+function useColumns(element: DomElement, tag: string): void {
+  const widest = useRef<number[]>([])
+  useLayoutEffect(() => {
+    if (tag !== 'table') return
+    const rows = element.children.flatMap(part => part.localName === 'tr' ? [part] : part.children.filter(row => row.localName === 'tr')).map(row => row.children)
+    const columns = widest.current
+    for (const cells of rows) cells.forEach((cell, index) => {
+      const { width } = cell.getBoundingClientRect()
+      // A pixel's rounding is no wider content.
+      if (width > Math.max(columns[index] ?? 0, cell.columnWidth ?? 0) + 0.5) columns[index] = width
+    })
+    const total = columns.reduce((sum, width) => sum + width, 0)
+    const room = element.parentElement?.getBoundingClientRect().width ?? 0
+    const share = total > 0 ? Math.max(1, room / total) : 1
+    for (const cells of rows) cells.forEach((cell, index) => {
+      const width = (columns[index] ?? 0) * share
+      if (width === 0 || Math.abs((cell.columnWidth ?? 0) - width) < 0.1) return
+      cell.columnWidth = width
+      cell.update?.()
+    })
+  })
+}
+
 /** The choices written inside a select. */
 function optionsOf(children: readonly ReactNode[]): Option[] {
   return children.flatMap((child): Option[] => {
@@ -1022,6 +1050,10 @@ function listMarker(style: Computed, element: DomElement): ReactNode {
   return <Text style={[style.text, { position: 'absolute', right: '100%', paddingRight: 8 }, color === undefined ? undefined : { color }] as never}>{text}</Text>
 }
 
+/** A field of one line centres its text whatever its line height, as a browser's does. */
+const ONE_LINE = { lineHeight: undefined }
+const CAPITALS: Readonly<Record<string, 'none' | 'sentences' | 'words' | 'characters'>> = { none: 'none', off: 'none', sentences: 'sentences', on: 'sentences', words: 'words', characters: 'characters' }
+
 function Field({ element, style, box, props, attach, onLayout, onFocused, multiline }: {
   element: DomElement; style: Computed; box: object; props: Props; attach: (native: unknown) => void
   onLayout: ((event: LayoutChangeEvent) => void) | undefined; onFocused: (focused: boolean) => void; multiline: boolean
@@ -1035,15 +1067,18 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
     <TextInput
       ref={attach as never}
       {...onLayout === undefined ? {} : { onLayout }}
-      style={[style.text, { textAlignVertical: multiline ? 'top' : 'center', paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0 }, box] as never}
+      style={[style.text, multiline ? undefined : ONE_LINE, { textAlignVertical: multiline ? 'top' : 'center', paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0 }, box] as never}
       multiline={multiline}
       {...controlled === undefined ? { defaultValue: typeof props['defaultValue'] === 'string' ? props['defaultValue'] : undefined } : { value: controlled }}
       placeholder={typeof props['placeholder'] === 'string' ? props['placeholder'] : undefined}
       placeholderTextColor={(placeholder === undefined ? '#757575' : compute(placeholder).css['color'])}
       editable={props['disabled'] !== true && props['readOnly'] !== true}
       secureTextEntry={type === 'password'}
-      keyboardType={type === 'email' ? 'email-address' : type === 'number' || props['inputMode'] === 'numeric' ? 'number-pad' : type === 'tel' ? 'phone-pad' : type === 'url' ? 'url' : 'default'}
-      autoCapitalize={type === 'text' && !multiline ? 'sentences' : multiline ? 'sentences' : 'none'}
+      keyboardType={type === 'email' || props['inputMode'] === 'email' ? 'email-address' : type === 'number' || props['inputMode'] === 'numeric' ? 'number-pad' : type === 'tel' ? 'phone-pad' : type === 'url' ? 'url' : 'default'}
+      autoCapitalize={multiline || type === 'text' ? CAPITALS[String(props['autoCapitalize'])] ?? 'sentences' : 'none'}
+      {...props['autoCorrect'] === undefined ? {} : { autoCorrect: props['autoCorrect'] !== 'off' }}
+      {...props['spellCheck'] === undefined ? {} : { spellCheck: props['spellCheck'] !== false }}
+      {...typeof props['autoComplete'] === 'string' ? { autoComplete: props['autoComplete'] as never } : {}}
       autoFocus={props['autoFocus'] === true}
       maxLength={typeof props['maxLength'] === 'number' ? props['maxLength'] : undefined}
       accessibilityLabel={typeof props['aria-label'] === 'string' ? props['aria-label'] : undefined}

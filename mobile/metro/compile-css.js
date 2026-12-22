@@ -8,6 +8,7 @@
 
 const crypto = require('node:crypto')
 const csstree = require('css-tree')
+const postcss = require('postcss')
 
 /** Marks a class written inside `:global(...)`, which keeps its own name. */
 const GLOBAL_MARK = '__global__'
@@ -31,6 +32,36 @@ function markGlobals(css) {
     out += inner.replaceAll(/\.(-?[A-Za-z_][\w-]*)/gu, `.${GLOBAL_MARK}$1`)
     at = end
   }
+}
+
+/** Write nested rules out with their parents' selectors; a sheet without any stays as it is. */
+function unnest(css, filename) {
+  const root = postcss.parse(css, { from: filename })
+  let found = false
+  root.walkRules((rule) => { if (/^(?:rule|atrule)$/u.test(rule.parent.type) && rule.parent.selectors !== undefined) found = true })
+  root.walkAtRules('media', (rule) => { if (rule.parent.type === 'rule') found = true })
+  if (!found) return css
+  const out = postcss.root()
+  /** `outer`: the selectors around these nodes; `into`: where their rules go, the sheet or a media block. */
+  const write = (nodes, outer, into) => {
+    let own
+    for (const node of nodes) {
+      if (node.type === 'decl') {
+        if (own === undefined) into.append(own = postcss.rule({ selectors: outer }))
+        own.append(node.clone())
+      } else if (node.type === 'rule') {
+        own = undefined
+        write(node.nodes, outer === undefined ? node.selectors : outer.flatMap(parent => node.selectors.map(entry => entry.includes('&') ? entry.replaceAll('&', parent) : `${parent} ${entry}`)), into)
+      } else if (node.type === 'atrule' && node.name === 'media') {
+        own = undefined
+        const block = postcss.atRule({ name: 'media', params: node.params })
+        into.append(block)
+        write(node.nodes, outer, block)
+      } else if (node.type === 'atrule') into.append(node.clone())
+    }
+  }
+  write(root.nodes, undefined, out)
+  return out.toString()
 }
 
 /** @returns a compiler for one stylesheet's selectors, which also records the class names it meets. */
@@ -123,7 +154,7 @@ function compileCss(source, filename) {
     return (classes[raw] ??= scopeName(raw))
   }
   const compileSelector = selectorCompiler(scopeClass)
-  const ast = csstree.parse(markGlobals(source), { parseValue: false, parseCustomProperty: false })
+  const ast = csstree.parse(markGlobals(unnest(source, filename)), { parseValue: false, parseCustomProperty: false })
 
   function declarations(block) {
     const out = []

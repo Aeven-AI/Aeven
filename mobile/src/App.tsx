@@ -10,6 +10,7 @@ import * as SplashScreen from 'expo-splash-screen'
 import { boot, bootState, container } from './boot'
 import { DomRoot } from './dom/root'
 import { Recover } from './errors'
+import { Page } from './native/Page'
 import { ShellLayer } from './native/shell'
 import { Preloader } from './Preloader'
 
@@ -20,6 +21,7 @@ export function App(): ReactElement {
   const dark = useColorScheme() === 'dark'
   const cover = useSyncExternalStore(bootState.subscribe, bootState.read)
   const painted = useSyncExternalStore(bootState.subscribe, bootState.painted)
+  const signingIn = useSyncExternalStore(bootState.subscribe, bootState.signingIn)
   const [loaded] = useFonts({
     'GoogleSansFlex-Regular': require('../assets/fonts/GoogleSansFlex-Regular.ttf') as number,
     'GoogleSansFlex-Medium': require('../assets/fonts/GoogleSansFlex-Medium.ttf') as number,
@@ -34,8 +36,8 @@ export function App(): ReactElement {
     <GestureHandlerRootView style={styles.fill}>
       <SafeAreaProvider>
         <KeyboardProvider>
-          <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
-          {fonts && <Recover><DomRoot container={container}><Preloader shown={cover === 'shown'} /></DomRoot></Recover>}
+          <StatusBar barStyle={dark && !signingIn ? 'light-content' : 'dark-content'} />
+          {fonts && <Recover><Page><DomRoot container={container}><Preloader shown={cover === 'shown'} /></DomRoot></Page></Recover>}
           <ShellLayer ready={cover === 'hidden'} />
           {failure === undefined ? null : <View style={styles.failure}><Text style={{ color: dark ? '#fff' : '#000' }}>{failure}</Text></View>}
         </KeyboardProvider>

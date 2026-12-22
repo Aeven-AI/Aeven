@@ -7,6 +7,7 @@ import * as Svg from 'react-native-svg'
 import { compute, type Computed } from './computed'
 import type { DomElement } from './document'
 import { relevantAttributes, type StyleNode } from './sheet'
+import { inlineOf } from './inline'
 import { tags } from './tags'
 
 const DRAWINGS = {
@@ -41,7 +42,7 @@ function draw(children: ReactNode, node: StyleNode, inherited: Computed, key = '
   const Drawing = DRAWINGS[tag]
   if (Drawing === undefined) return null
   const { props } = children
-  const child = node.child(tag, typeof props['className'] === 'string' ? props['className'] : '', relevantAttributes(props), 0, undefined, undefined)
+  const child = node.child(tag, typeof props['className'] === 'string' ? props['className'] : '', relevantAttributes(props), 0, undefined, inlineOf(props['style'], {}))
   const style = compute(child)
   return h(Drawing, attributes(props, style, inherited), typeof props['children'] === 'string' ? props['children'] : draw(props['children'] as ReactNode, child, style))
 }

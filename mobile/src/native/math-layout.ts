@@ -3,6 +3,8 @@
  * page; this adds the widths up from its own glyph metrics, by the rules of `katex.css`.
  */
 
+import metrics from '../../../packages/client/hypermarkdown/node_modules/katex/src/fontMetricsData'
+
 /** A node of `katex.__renderToDomTree`. */
 export interface KatexNode {
   readonly children?: readonly KatexNode[]
@@ -54,6 +56,8 @@ const FACES: Readonly<Record<string, string>> = {
 const BOLD = new Set(['textbf', 'mathbf', 'boldsymbol', 'mathboldfrak', 'textboldfrak', 'mathboldsf', 'textboldsf'])
 const ITALIC = new Set(['textit', 'mathnormal', 'mathit', 'boldsymbol', 'mathsfit', 'mathitsf', 'textitsf'])
 const UPRIGHT = new Set(['mathrm', 'mainrm'])
+/** Chinese, Japanese and Korean: KaTeX states a Latin letter's metrics for them, and its fonts lack them. */
+const WIDE = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/u
 /** Padding on both sides, in em. */
 const PADS: Readonly<Record<string, readonly [number, number]>> = {
   'x-arrow-pad': [0.5, 0.5], 'cd-arrow-pad': [0.27778, 0.55556], boxpad: [0.3, 0.3], 'cancel-pad': [0.2, 0.2], anglpad: [0.03889, 0.03889],
@@ -77,6 +81,11 @@ function fontOf({ face, bold, italic }: Context): string {
   const wanted = `${bold ? 'Bold' : ''}${italic ? 'Italic' : ''}` || 'Regular'
   const cut = [wanted, bold ? 'Bold' : '', italic ? 'Italic' : '', 'Regular'].find(name => cuts.includes(name)) ?? cuts[0] as string
   return `KaTeX_${face}-${cut}`
+}
+
+/** A letter's advance in em: the fifth number KaTeX states of it. */
+function widthOf(font: string, letter: string): number | undefined {
+  return (metrics as Readonly<Record<string, Readonly<Record<string, readonly number[]>> | undefined>>)[font.replace('KaTeX_', '')]?.[letter === '\u00a0' ? 32 : letter.codePointAt(0) ?? 0]?.[4]
 }
 
 /** A CSS length in points: em of the box's own size, px, or a share of the room. */
@@ -187,9 +196,13 @@ function place(node: KatexNode, around: Context): Box {
   if (node.text !== undefined && node.children === undefined) {
     const text = node.text.replaceAll('​', '')
     // Characters outside KaTeX's fonts, such as Chinese in `\text{}`, come from the system's, one em wide.
-    const known = node.width !== undefined && node.width > 0
-    const width = (known ? node.width : [...text].length) * size + Math.max(0, node.italic ?? 0) * size
-    return outer({ width, marks: text === '' || text === ' ' ? [] : [{ kind: 'text', x: 0, y: 0, text, font: known ? fontOf(context) : '', size, color }] })
+    const known = node.width !== undefined && node.width > 0 && !WIDE.test(text)
+    const font = known ? fontOf(context) : ''
+    // KaTeX joins letters of one kind into a node that keeps the first one's width.
+    const letters = [...text]
+    const own = !known ? letters.length : letters.length === 1 ? node.width : letters.reduce((sum, letter) => sum + (widthOf(font, letter) ?? node.width ?? 0), 0)
+    const width = (own + Math.max(0, node.italic ?? 0)) * size
+    return outer({ width, marks: text === '' || text === ' ' ? [] : [{ kind: 'text', x: 0, y: 0, text, font, size, color }] })
   }
   if (has('vlist-t')) return outer(stack(node, context))
   if (has('nulldelimiter')) return { width: 0.12 * size, marks: [] }
@@ -197,18 +210,18 @@ function place(node: KatexNode, around: Context): Box {
 
   const line = has('frac-line') || has('overline-line') || has('underline-line') || has('katex-hline') || has('katex-hdashline')
   if (line) {
-    const height = Math.max(1, length('borderBottomWidth'))
-    return outer({ width: 0, marks: [{ kind: 'rect', x: 0, y: -height, width: room ?? 0, height, color }] })
+    const height = length('borderBottomWidth')
+    return outer({ width: room ?? 0, marks: [{ kind: 'rect', x: 0, y: -height, width: room ?? 0, height, color }] })
   }
   if (has('katex-rule')) {
     const width = length('borderRightWidth')
-    const height = Math.max(1, length('borderTopWidth'))
+    const height = length('borderTopWidth')
     return outer({ width: width + length('width'), marks: width === 0 ? [] : [{ kind: 'rect', x: 0, y: -height, width, height, color }] })
   }
   if (has('vertical-separator')) {
-    const width = Math.max(1, length('borderRightWidth'))
+    const width = length('borderRightWidth')
     const height = length('height')
-    return { width: width - 0.04 * size, marks: [{ kind: 'rect', x: -0.02 * size, y: -height - length('verticalAlign'), width, height, color }] }
+    return { width: Math.max(1, width) - 0.04 * size, marks: [{ kind: 'rect', x: -0.02 * size, y: -height - length('verticalAlign'), width, height, color }] }
   }
   const lap = ['llap', 'rlap', 'clap'].find(has)
   if (lap !== undefined) {
@@ -222,7 +235,7 @@ function place(node: KatexNode, around: Context): Box {
     const height = style['height'] === undefined ? (node.height ?? 0) * size : length('height')
     const least = length('minWidth')
     const width = has('overlay') || has('accent-body') || room === undefined ? least : Math.max(least, room)
-    return outer({ width: share === 1 ? least : 0, marks: pictures.flatMap(picture => drawing(picture, start * width, -height, width * share, height, color)) })
+    return outer({ width: share === 1 ? width : 0, marks: pictures.flatMap(picture => drawing(picture, start * width, -height, width * share, height, color)) })
   }
 
   const pad = PADS[classes.find(name => PADS[name] !== undefined) ?? ''] ?? [0, 0]

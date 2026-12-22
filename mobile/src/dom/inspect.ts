@@ -6,7 +6,8 @@
  * holds this code.
  */
 
-import { Linking } from 'react-native'
+import { Linking, Platform } from 'react-native'
+import { File, Paths } from 'expo-file-system'
 import { requireOptionalNativeModule } from 'expo'
 import { compute } from './computed'
 import { countMounted, dispatch, document, DomEvent, window, type DomElement } from './document'
@@ -30,6 +31,8 @@ if (__DEV__ || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') (globalThis as Rec
   document, window, tree: (selector: string, depth = 3) => { const found = document.querySelector(selector); return found === null ? 'none' : tree(found, depth) }, at, describe, compute, count: countMounted,
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- only an inspect build that asks for it loads it
   specimen: (text: string | undefined, top?: number, streaming?: boolean) => { (require('./specimen') as typeof import('./specimen')).specimen(text, top, streaming); return 'ok' },
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- only an inspect build that asks for it loads it
+  signIn: (path?: string) => { (require('./specimen') as typeof import('./specimen')).signIn(path); return 'ok' },
   click: (selector: string, index = 0) => { const found = document.querySelectorAll(selector)[index]; if (found === undefined) return 'none'; dispatch(found, new DomEvent('click', { bubbles: true, button: 0 })); return describe(found) },
 }
 
@@ -45,6 +48,8 @@ if (process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') {
         const value = await ((0, eval)(atob(code.replaceAll('-', '+').replaceAll('_', '/'))) as unknown)
         answer = typeof value === 'string' ? value : JSON.stringify(value) ?? 'undefined'
       } catch (error) { answer = `threw ${String(error)}` }
+      // An iOS release build writes none of JavaScript's log lines to the system log: the answer goes to a file in the app's documents.
+      if (Platform.OS === 'ios') { const file = new File(Paths.document, `inspect-${id}.txt`); file.create({ overwrite: true }); file.write(answer); return }
       const text = encodeURIComponent(answer)
       const parts = Math.ceil(text.length / 3000)
       for (let part = 0; part < parts; part += 1) console.log(`[inspect ${id} ${part + 1}/${parts}] ${text.slice(part * 3000, (part + 1) * 3000)}`)

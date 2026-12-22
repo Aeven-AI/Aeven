@@ -55,7 +55,11 @@ export function substitute(text: string, vars: Readonly<Record<string, string>>,
   }
 }
 
-export interface LengthContext { readonly em: number; readonly lineHeight?: number }
+/** Width of a digit in the text face, and in the code face, in em. */
+const DIGIT = 0.6695
+export const CODE_DIGIT = 0.6
+
+export interface LengthContext { readonly em: number; readonly lineHeight?: number; /** The digit's width in em. */ readonly digit?: number }
 
 const TOKEN = /\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)|\s*([a-z-]+)\(|\s*([()+*/,-])/iyu
 
@@ -64,7 +68,7 @@ let lengthsVersion = -1
 /** Parse one length or math expression; undefined for keywords and unsupported units. Each text is parsed once per window state. */
 export function length(text: string, context: LengthContext): Length | undefined {
   if (lengthsVersion !== styleVersion() || lengths.size > 5000) { lengths.clear(); lengthsVersion = styleVersion() }
-  const key = `${text}|${context.em}|${context.lineHeight}`
+  const key = `${text}|${context.em}|${context.lineHeight}|${context.digit}`
   let known = lengths.get(key)
   if (known === undefined && !lengths.has(key)) lengths.set(key, known = parseLength(text, context))
   return known
@@ -175,7 +179,7 @@ function unit(value: number, name: string, context: LengthContext): Length | und
     case 'rem': return { px: value * env.rem, pct: 0 }
     case 'em': return { px: value * context.em, pct: 0 }
     case 'lh': return { px: value * (context.lineHeight ?? context.em * 1.2), pct: 0 }
-    case 'ch': case 'ex': return { px: value * context.em * 0.5, pct: 0 }
+    case 'ch': case 'ex': return { px: value * context.em * (context.digit ?? DIGIT), pct: 0 }
     case 'vw': case 'dvw': case 'svw': case 'lvw': case 'cqw': case 'cqi': return { px: value * env.width / 100, pct: 0 }
     case 'vh': case 'dvh': case 'svh': case 'lvh': case 'cqh': case 'cqb': return { px: value * env.height / 100, pct: 0 }
     case 'vmin': return { px: value * Math.min(env.width, env.height) / 100, pct: 0 }
