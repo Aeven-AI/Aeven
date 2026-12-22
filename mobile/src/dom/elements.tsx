@@ -1084,13 +1084,19 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
   if (controlled !== undefined) element.fieldValue = controlled
   // Android leaves a field at its cursor, the end of a long text; at rest it shows the start, as the web does.
   const rewind = (): void => { if (Platform.OS === 'android' && !multiline) (element.native as { setSelection?(start: number, end: number): void } | null)?.setSelection?.(0, 0) }
-  useLayoutEffect(() => { if (document.activeElement !== element) rewind() }, [controlled]) // eslint-disable-line react-hooks/exhaustive-deps -- for each new text
+  // The field's own word for it: the page can hold another element as active while the keyboard writes here.
+  const writing = useRef(false)
+  useLayoutEffect(() => { if (!writing.current) rewind() }, [controlled]) // eslint-disable-line react-hooks/exhaustive-deps -- for each new text
+  // One line tall where nothing states a height; natively a text it holds makes no height at all.
+  const { height, minHeight, paddingTop, paddingBottom, borderTopWidth, borderBottomWidth, borderWidth } = style.box
+  const tall = multiline || height !== undefined || minHeight !== undefined ? undefined
+    : { minHeight: [style.text.lineHeight, paddingTop, paddingBottom, borderTopWidth ?? borderWidth, borderBottomWidth ?? borderWidth].reduce<number>((sum, part) => sum + (typeof part === 'number' ? part : 0), 0) }
   const send = (name: string, fields: Record<string, unknown> = {}): DomEvent => { const event = new DomEvent(name, { bubbles: true, ...fields }); dispatch(element, event); return event }
   return (
     <TextInput
       ref={attach as never}
       {...onLayout === undefined ? {} : { onLayout }}
-      style={[style.text, multiline ? undefined : ONE_LINE, { textAlignVertical: multiline ? 'top' : 'center', paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0 }, box] as never}
+      style={[style.text, multiline ? undefined : ONE_LINE, { textAlignVertical: multiline ? 'top' : 'center', paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0 }, tall, box] as never}
       multiline={multiline}
       {...controlled === undefined ? { defaultValue: typeof props['defaultValue'] === 'string' ? props['defaultValue'] : undefined } : { value: controlled }}
       placeholder={typeof props['placeholder'] === 'string' ? props['placeholder'] : undefined}
@@ -1112,8 +1118,8 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
         send('change')
       }}
       onSelectionChange={(event) => { element.selection = { ...event.nativeEvent.selection }; document.dispatchEvent(new DomEvent('selectionchange')); send('select') }}
-      onFocus={() => { document.activeElement = element; onFocused(true); mark(FOCUS_WITHIN, element); send('focus') }}
-      onBlur={() => { if (document.activeElement === element) { document.activeElement = document.body; mark(FOCUS_WITHIN, null) } onFocused(false); rewind(); send('blur') }}
+      onFocus={() => { writing.current = true; document.activeElement = element; onFocused(true); mark(FOCUS_WITHIN, element); send('focus') }}
+      onBlur={() => { writing.current = false; if (document.activeElement === element) { document.activeElement = document.body; mark(FOCUS_WITHIN, null) } onFocused(false); rewind(); send('blur') }}
       onKeyPress={(event) => { send('keydown', { key: event.nativeEvent.key, code: event.nativeEvent.key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, keyCode: event.nativeEvent.key === 'Enter' ? 13 : 0 }) }}
       onSubmitEditing={() => {
         if (multiline) return

@@ -586,6 +586,12 @@ export class DomElement extends DomTarget {
     }
     for (let box = this.parentElement; box !== null; box = box.parentElement) {
       if (box.scrollPart === undefined) continue
+      // Asked for in the commit that draws it: there is no place to scroll to before the first layout.
+      if (box.scroll.width === 0) {
+        const again = (): void => { box.contentListeners.delete(again); if (this.isConnected) this.scrollIntoView(options) }
+        box.contentListeners.add(again)
+        return
+      }
       const outer = box.getBoundingClientRect()
       const css = box.computedCss?.() ?? {}
       const pad = (side: 'top' | 'right' | 'bottom' | 'left'): number => Number.parseFloat(css[`scroll-padding-${side}`] ?? '') || 0

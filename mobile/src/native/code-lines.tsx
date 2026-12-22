@@ -168,7 +168,7 @@ function Lines({ element }: { readonly element: DomElement }): ReactNode {
   const look = lookOf(element)
   const [share, setShare] = useState(letterShare)
   const [slide] = useState(() => new Animated.Value(0))
-  const list = useRef<VirtualizedList<number>>(null)
+  const list = useRef<InstanceType<typeof VirtualizedList>>(null)
   const view = useRef({ top: 0, height: 0 })
   // A field the caret leaves stays until the next one has the keyboard, which would otherwise close and open again.
   const [focused, setFocused] = useState<number>()

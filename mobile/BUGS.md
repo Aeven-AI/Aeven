@@ -168,8 +168,11 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Right sidebar opens with nothing in it: the code button of a preview crashed the whole pane, the web's editor needs a browser page. The code view is native now: colours, line numbers, wrapping, typing, undo, selection, menu, change marks
 - [x] Code view: Enter, Backspace at the start of a line and a tap on another line keep the keyboard, the colours and the caret
 - [x] Keyboard stays over the conversation after the sidebar with its field closed
-- [~] Terminal: keys typed fast went out one request at a time (about 150 ms each); they leave together now, speed not measured again
+- [x] Terminal: keys typed fast went out one request at a time (about 150 ms each); they leave together now, 21 characters in about 0.35 s instead of 3 s
 - [~] A new tab in the right sidebar opened out of sight
+- [x] The chosen tab of the right sidebar was out of sight after a start
+- [x] File search: letters typed fast came out scrambled ("app.json" as ".jsonapp") and found the wrong files
+- [x] File search: the typed text was invisible (a one-line field without a stated height was 0 high)
 - [ ] Code view: in the line being typed in a tab is narrower than in the others
 - [ ] Code view: a selection over several lines cannot be stretched with handles
 - [x] Versions of a file ("what changed"): crashed the same way; lines, folds and colours are native now, checked with texts of its own
