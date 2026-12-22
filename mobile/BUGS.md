@@ -181,5 +181,11 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Settings: logos of the connectors were black discs (pictures that are vector drawings)
 - [x] Settings: the chosen tab stood cut off at the left edge
 - [x] Things placed at a share of a padded box stood too high, as in "unchanged lines" cut off at the foot
+- [x] Right sidebar: a tab whose name gets longer was cut off at the edge (web too)
+- [x] App preview: the globe did nothing; it opens the page in a browser over the app
+- [x] App preview checked: spinner, light and dark, turning, code, menu, Back
+- [x] Install: the dialog opened unseen, under its own blur; also its phone had oval corners and iPhone was chosen on Android
+- [x] Text sat up to 3 px low in small discs and buttons whose line is taller than they are
+- [ ] A page that has no site of its own (never on Æven Cloud) cannot be opened with the globe
 - [ ] Opened from a notification or a link, Back closes the app instead of putting it away, so it starts from nothing next time
 - [~] The keyboard sometimes comes up by itself on return to the app (one cause was the tap through a popup)

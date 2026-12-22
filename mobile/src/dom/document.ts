@@ -1064,12 +1064,14 @@ function mediaList(query: string): object {
 }
 
 /** A window opened without an address, as a page must within a click. Here nothing opens until it gets one. */
-interface PendingWindow { opener: null; readonly location: { href: string }; close(): void }
+interface PendingWindow { opener: null; readonly closed: boolean; readonly location: { href: string; assign(url: string): void; replace(url: string): void }; close(): void }
 function pendingWindow(): PendingWindow {
   let closed = false
+  const go = (url: string): void => { if (!closed) window.openLink?.(url) }
   return {
     opener: null,
-    location: { get href() { return 'about:blank' }, set href(url) { if (!closed) window.openLink?.(url) } },
+    get closed() { return closed },
+    location: { get href() { return 'about:blank' }, set href(url) { go(url) }, assign: go, replace: go },
     close: () => { closed = true },
   }
 }

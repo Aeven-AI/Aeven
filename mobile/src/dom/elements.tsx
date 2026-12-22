@@ -316,6 +316,12 @@ function spaced<Box extends object>(box: Box): Box {
   return { ...box, marginLeft: 0, marginRight: 0, paddingLeft: px(paddingLeft) + px(marginLeft), paddingRight: px(paddingRight) + px(marginRight) }
 }
 
+/** Whether a parent is a fixed box from edge to edge: a fixed box in it stands where the window would put it, and in the parent's own layer. */
+function coversWindow(parent: DomElement): boolean {
+  const css = parent.computedCss?.()
+  return css?.['position'] === 'fixed' && ['top', 'right', 'bottom', 'left'].every(side => Number.parseFloat(css[side] ?? '') === 0)
+}
+
 /**
  * Whether an animation has a box start out clear. It is mounted so: the native side starts the fade once the view is
  * there, and a frame drawn before that would show the box as it ends up.
@@ -702,6 +708,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const textRun = !style.flex && (strings || (inlineRun && known.every(child => child?.display === 'inline')))
   const marker = tag === 'li' ? listMarker(style, element) : undefined
 
+  // A line taller than its box sticks out on both sides of it, as in CSS; natively it would be cut to the box and start at its top.
+  const oneLine = { minHeight: style.text.lineHeight }
   let body: ReactElement
   if (strings && !style.flex && list.some(child => isBlock(childDisplay(node, child)))) {
     // Text beside blocks: each stretch of inline content is a line box of its own between them.
@@ -723,7 +731,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const seated = tag === 'button' && (box.height !== undefined || box.minHeight !== undefined)
     const plain = !seated && !around.inText && style.blur === 0 && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
     if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, box] as never}>{inner(true, texts(content))}</Run>
-    const line = <Text {...lines} selectable={style.selectable} style={style.text as never}>{inner(true, texts(content))}</Text>
+    const line = <Text {...lines} selectable={style.selectable} style={[style.text, seated ? oneLine : undefined] as never}>{inner(true, texts(content))}</Text>
     body = !hung(before, true) && !hung(after, true) ? line : (
       <>
         {hung(before, true) ? <PseudoElement node={before as StyleNode} element={element} inText={false} /> : null}
@@ -734,7 +742,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   } else if (style.flex) {
     const wrapped = strings
       ? list.map((child, index) => isText(child)
-        ? <Text key={`text-${index}`} style={[style.text, { flexShrink: 1 }] as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{collapse(String(child), style.css)}</Text>
+        ? <Text key={`text-${index}`} style={[style.text, oneLine, { flexShrink: 1 }] as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{collapse(String(child), style.css)}</Text>
         : isValidElement(child) && child.key === null ? <Fragment key={`item-${index}`}>{child}</Fragment> : child)
       : dropped ? keyed(list) : children
     body = inner(false, style.columns !== undefined ? gridRows(wrapped, style) : isPile(style, list.map(child => childDisplay(node, child))) ? pile(list, style) : wrapped)
@@ -790,7 +798,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const drawn = veil === undefined ? holding : [holding, UNVEILED]
     view = <Box {...shared} style={drawn as never}>{blurred}{marker}{body}</Box>
   }
-  if (style.fixed) return <Portal container={document.body} keepSurroundings>{view}</Portal>
+  if (style.fixed && !coversWindow(around.element)) return <Portal container={document.body} keepSurroundings>{view}</Portal>
   if (style.css['position'] === 'absolute' && POPUP.test(`${style.css['animation'] ?? ''} ${style.css['animation-name'] ?? ''}`)) return <TopLayer element={element} inside={around.element}>{view}</TopLayer>
   // `lift` names the ancestor whose children a box is ordered among: natively `z-index` only orders siblings.
   const above = style.css['lift'] === undefined ? undefined : ancestorOf(element, style.css['lift'])

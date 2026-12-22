@@ -104,6 +104,9 @@ function receive(text: string): void {
 export function installShell(): void {
   natives.set('avn-mobile-browser', PlacedBrowser)
   Object.assign(window.navigator, {
+    // Which phone this is, for the steps web shows on it; and the app is installed already.
+    userAgent: Platform.OS === 'ios' ? 'AevenNative (iPhone)' : 'AevenNative (Android)',
+    standalone: true,
     clipboard: {
       writeText: async (text: string) => { await Clipboard.setStringAsync(text) },
       readText: () => Clipboard.getStringAsync(),

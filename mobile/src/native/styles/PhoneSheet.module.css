@@ -1,0 +1,12 @@
+/* The words of a step stand under its number and title: web lets the body's children be cells of the step's grid, which
+   native views have no counterpart for. The number's column and the gap beside it are 40px. */
+@media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
+  .stepBody {
+    display: block;
+  }
+
+  .stepOpen,
+  .stepOpen[data-code] {
+    margin: 8px 0 0 -40px;
+  }
+}

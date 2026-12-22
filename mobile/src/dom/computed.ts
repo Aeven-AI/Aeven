@@ -141,7 +141,9 @@ function expand(out: Longhands, property: string, value: string): void {
     case 'border-block': border(['top', 'bottom']); return
     case 'border-inline': border(['left', 'right']); return
     case 'border-radius': {
-      const [a, b, c, d] = sides(value.split('/')[0] ?? value)
+      const [across, down] = value.split('/')
+      const [a, b, c, d] = sides(across ?? value)
+      out['radius-down'] = down?.trim() ?? ''
       out['border-top-left-radius'] = a; out['border-top-right-radius'] = b
       out['border-bottom-right-radius'] = c; out['border-bottom-left-radius'] = d
       return
@@ -518,7 +520,10 @@ function paint(css: Longhands, box: Style, context: { em: number }, color: strin
   for (const [corner, property] of CORNERS) {
     const value = css[property]
     const radius = value === undefined ? undefined : length(value, context)
-    if (radius !== undefined && (radius.px !== 0 || radius.pct !== 0)) box[`border${corner}Radius`] = native(radius)
+    // `17.4% / 8.24%` is one round corner on a box of known height; natively one share counts for both directions.
+    const down = typeof box.height === 'number' && css['radius-down'] !== undefined && css['radius-down'] !== '' ? length(css['radius-down'], context) : undefined
+    if (down !== undefined) box[`border${corner}Radius`] = down.px + down.pct * box.height / 100
+    else if (radius !== undefined && (radius.px !== 0 || radius.pct !== 0)) box[`border${corner}Radius`] = native(radius)
   }
   const shadow = css['box-shadow']
   if (shadow !== undefined && shadow !== 'none' && shadow !== 'inherit') box.boxShadow = ink(resolveLengths(shadow, context))

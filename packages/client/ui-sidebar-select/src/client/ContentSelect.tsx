@@ -171,7 +171,7 @@ export function ContentSelect(props: ContentSelectComponentProps) {
     else if (id === 'close-all') close(state.surfaces.map(surface => surface.id))
   }
 
-  const strip = useStripScroll(state.active)
+  const strip = useStripScroll(state.active, state.active === null ? undefined : tabs.get(state.active)?.title)
   usePillDrag(strip.element, `${sessionId}\n${state.surfaces.map(surface => surface.id).join('\n')}`, {
     move: (id, index) => { update(current => moveSurface(current, id, index)) },
     menu: (surfaceId, x, y) => { setPillMenu({ surfaceId, x, y }) },
@@ -375,9 +375,10 @@ function Launcher({ t, kinds, onOpen }: {
  * the right edge fades while more pills lie past it, and the shown pill
  * scrolls into view.
  * @param active - the shown surface id, re-revealed when it changes.
+ * @param title - the shown surface's title; a longer one can push the pill past the edge.
  * @returns the strip's element, its callback ref, and which edges fade.
  */
-function useStripScroll(active: string | null) {
+function useStripScroll(active: string | null, title: string | undefined) {
   // State, not a ref object: the strip mounts with the first open surface,
   // after this hook's first effects, and the listeners must bind to it then.
   const [strip, ref] = useState<HTMLDivElement | null>(null)
@@ -414,7 +415,7 @@ function useStripScroll(active: string | null) {
   useEffect(() => {
     strip?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     measure()
-  }, [active, strip, measure])
+  }, [active, title, strip, measure])
 
   return { element: strip, ref, fadeLeft, fadeRight }
 }
