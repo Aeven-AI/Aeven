@@ -37,7 +37,7 @@ That load was the last one no provider or deployment had chosen, and it cost the
 
 ## Consequences
 
-An RPC refused for an expired session, and another tab's sign-out, now return the reader to the sign-in screen in the document they are in, and signing in again resumes where they were. No document load remains on any path a session can take.
+An RPC refused for an expired session, and another tab's sign-out, now return the reader to the sign-in screen in the document they are in, and signing in again resumes where they were, through [one document load](2026-12-22-signing-in-again-loads-the-document.md).
 
 The cost is that the kernel holds the page's session state across passes: a pass that ends leaves its `Context` disposed, its container empty, and its latch spent, and the next pass rebuilds all three. A plugin that kept process-wide state outside its fiber would survive that teardown; the repository's registration rules already require every contribution to be an effect, which is what makes it safe.
 

@@ -50,7 +50,7 @@ Aeven 无法抵达时，`restoreSession` 会用它所保留的最近一份 profi
 
 ### 界面成功后做什么
 
-界面通过离开认证界面来报告成功，而 boot gate 等待的正是这一点：它在读者已经身处的文档中启动应用，因此登录完成的读者绝不会被送进一次文档加载。目标路径是读者最初请求的那一条（包括其查询字符串），记在 `authReferrer` 中；命名界面以相同方式报告成功，先通过 `/set-display-name` 保存名字，随后 gate 重新读取 profile，而不是相信读者已经完成。
+界面通过离开认证界面来报告成功，而 boot gate 等待的正是这一点：它在读者已经身处的文档中启动应用，因此登录完成的读者不会被送进一次文档加载。例外是已经运行过应用的文档：它会在遮盖下重新加载（[会话结束时](../web/README.zh.md#when-the-session-ends)）。目标路径是读者最初请求的那一条（包括其查询字符串），记在 `authReferrer` 中；命名界面以相同方式报告成功，先通过 `/set-display-name` 保存名字，随后 gate 重新读取 profile，而不是相信读者已经完成。
 
 `/apps/authorize` 是在 Aeven 中制作的应用网站把读者带去用 Aeven 账号登录的页面（`mountAppAuthorizeScreen`、`isAppAuthorizeRoute`）。会话存在后，gate 用它代替应用挂载。它从查询字符串读取 OAuth 2.0 请求，通过 `/api/app-sign-in/describe` 确认返回地址属于该应用，并在第一次时询问一次，说明应用名称以及应用会获得读者的名字和电子邮件；已经同意过的读者直接返回应用。继续会向 `/api/app-sign-in/authorize` 提交，并带着授权码和 `state` 前往返回地址；取消则带着 `error=access_denied` 离开。API 拒绝的请求显示一条提示，绝不前往其返回地址。`provider=google`、`x` 或 `apple` 指明读者在应用里按下的按钮：未登录的读者无需再按一次就前往该提供方，每个 `state` 只有一次，因此从提供方退回时会显示所有登录方式（`takeAppProvider`）。
 
@@ -106,7 +106,7 @@ API 每次交换都会轮换 refresh token，拒绝被替换的旧 token，并�
 
 ### 启动后的会话生命周期
 
-`installAuthenticatedTransport` 还会在 access token 过期前不久续期，并在页面重新可见或网络恢复时再次续期；每次续期都会轮换有效期一年的 refresh token，因此打开的页面保持登录。Host 返回 401 时会续期 bearer 并重试该调用一次。当 API 以 400 或 401 拒绝续期，或另一个标签页的登出移除了已存储的 bearer 时，页面丢弃持有的 bearer，并通过 `onSessionEnded` 告知拥有该页面的那一方——也就是 boot kernel：它 dispose 客户端插件树并再次运行 gate，于是读者在**当前这份文档**里回到登录界面，而不是被送进新的一份。因再次 boot 而第二次安装传输时，会替换此前的 watcher 而不是叠加。传输失败或 5xx 不影响会话，稍后重试。在页面上发起的登出（`signOut`）会在请求 API 之前先让页面脱离会话：此后该文档不再续期 bearer、不再获取 `aeven-session-refresh` 锁，也不再运行 gate，因为调用方会自己加载下一份文档，而在加载期间持有该锁的续期会让新文档的 gate 一直等待这把锁。
+`installAuthenticatedTransport` 还会在 access token 过期前不久续期，并在页面重新可见或网络恢复时再次续期；每次续期都会轮换有效期一年的 refresh token，因此打开的页面保持登录。Host 返回 401 时会续期 bearer 并重试该调用一次。当 API 以 400 或 401 拒绝续期，或另一个标签页的登出移除了已存储的 bearer 时，页面丢弃持有的 bearer，并通过 `onSessionEnded` 告知拥有该页面的那一方——也就是 boot kernel：它 dispose 客户端插件树并再次运行 gate，于是读者在**当前这份文档**里回到登录界面，而不是被送进新的一份。第二次安装传输时，会替换此前的 watcher 而不是叠加。传输失败或 5xx 不影响会话，稍后重试。在页面上发起的登出（`signOut`）会在请求 API 之前先让页面脱离会话：此后该文档不再续期 bearer、不再获取 `aeven-session-refresh` 锁，也不再运行 gate，因为调用方会自己加载下一份文档，而在加载期间持有该锁的续期会让新文档的 gate 一直等待这把锁。
 
 Aeven 无法抵达期间，access token 会过期而没有续期能替换它，因此调用会在不带 `Authorization` header 的情况下发出，Host 仅凭 refresh cookie 完成认证。请求会继续成功，Aeven 恢复后的第一次续期就会恢复 bearer。在此期间重连的 Remote stream socket 会等待续期，因为单凭 cookie 无法证明它属于本页面的账号。
 
@@ -166,7 +166,7 @@ None, as the authentication surface is browser-side UI and transport wiring that
 
 以下是该界面的当前约束，不是任务积压。
 
-- **登录需要一次文档加载**——界面通过导航来报告成功，gate 在新文档上重新运行。就地把控制权交给应用，需要 boot 在界面占据页面期间保持挂起。
+- **会话结束后再次登录需要一次文档加载**——一份文档只启动一次应用，因此只有第一次登录会就地继续。
 - **该界面只能依据浏览器选择语言**——显式的 locale 偏好保存在 Host 用户设置中，只有已登录的读者才有，因此登录界面无法遵循它。若读者所选语言与浏览器语言不同，登录界面会以浏览器语言显示。
 - **存储失败会降级为无会话页面**——隐私模式与被拦截的站点数据会让 bearer 存储不可读，这会表现为没有会话。页面仍可工作；读者重新登录即可。
 - **同一时间只支持一个 Aeven 账号**——页面会话是模块级单例，与移植界面的预期一致。

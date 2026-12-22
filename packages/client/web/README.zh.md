@@ -39,7 +39,12 @@ kind: "package-library"
 
 常规 Web 外壳在应用 root 前承载 `#avn-preloader`。生产构建会在 document head 中内联其样式表，使全屏背景、品牌标识与转轮从 document 字节绘制；其余样式表不再阻塞该绘制。`AppWebEntry` 在插件树激活、应用接管挂载点，以及——当存在 `uiWorkspace` 时——第一份侧边栏列表与所选会话历史到达之后，才淡出该视觉。
 
-`BootPage` 使用原生 DOM 与本地 CSS 作为失败回退。静态预加载页拥有加载呈现时它保持视觉静默；导入或激活失败后，内核会立即揭开它，并由 BootPage 按名称和原因报告错误。不含静态外壳的 document 仍使用 BootPage 的进度转轮。
+`BootPage` 使用原生 DOM 与本地 CSS 作为失败回退。静态预加载页拥有加载呈现时它保持视觉静默；导入或激活失败后，内核会立即揭开它，并由 BootPage 按名称和原因报告错误。不含静态外壳的 document 仍使用 BootPage 的进度转轮。登录之后发生的失败以同样方式报告：启动页会从取代它的登录界面那里收回挂载点。
+
+<a id="when-the-session-ends"></a>
+### 会话结束时
+
+应用运行期间会话结束时，内核会 dispose 插件树，并在同一份 document 中显示登录界面。一份 document 只启动一次应用，因此随后的会话会在预加载页的遮盖下，于读者所在的地址重新加载 document。新 document 携带当前的启动图，不含前一个账号的插件留在内存中的任何内容。
 
 ### 共享模块表
 
