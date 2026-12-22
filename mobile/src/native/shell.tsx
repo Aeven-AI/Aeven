@@ -60,17 +60,24 @@ async function saveFile(url: string, name: string): Promise<void> {
   const folder = new Directory(Paths.cache, 'saved')
   folder.create({ intermediates: true, idempotent: true })
   const address = new URL(url, `${APP_ORIGIN}/`)
-  const title = (name === '' ? decodeURIComponent(address.pathname.split('/').at(-1) ?? 'file') : name).replaceAll(/[/\\:]/gu, '-')
-  const file = new DiskFile(folder, title)
-  if (file.exists) file.delete()
-  if (address.protocol === 'file:' || address.protocol === 'content:') await new DiskFile(url).copy(file)
+  const at = (title: string): DiskFile => {
+    const file = new DiskFile(folder, title.replaceAll(/[/\\:]/gu, '-'))
+    if (file.exists) file.delete()
+    return file
+  }
+  const last = decodeURIComponent(address.pathname.split('/').at(-1) ?? 'file')
+  let file: DiskFile
+  if (address.protocol === 'file:' || address.protocol === 'content:') await new DiskFile(url).copy(file = at(name || last))
   else {
     const response = await (window['fetch'] as typeof fetch)(address.href, { credentials: 'include' })
     if (!response.ok) throw new Error(`The file could not be loaded (${String(response.status)})`)
+    // As in a browser: the page's name for it, else the server's, else the address's.
+    const served = /filename\*=UTF-8''([^;]+)/iu.exec(response.headers.get('content-disposition') ?? '')?.[1]
+    file = at(name || (served === undefined ? last : decodeURIComponent(served)))
     file.create()
     await file.write(new Uint8Array(await response.arrayBuffer()))
   }
-  await Sharing.shareAsync(file.uri, { dialogTitle: title })
+  await Sharing.shareAsync(file.uri, { dialogTitle: file.name })
 }
 
 let browser: ((message: BrowserMessage) => void) | undefined
