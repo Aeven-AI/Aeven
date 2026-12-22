@@ -1,204 +1,163 @@
 /**
- * The shell's one screen: the Æven web client in a full-screen WebView. The page draws under the status bar
- * and the home indicator and pads itself with `env(safe-area-inset-*)`.
+ * Root of the native Æven React Native client.
  *
- * On iOS the WebView shrinks above the keyboard instead of letting WebKit scroll the document to the focused
- * field: WKWebView ignores `interactive-widget=resizes-content`, and its scroll would push the page's header
- * under the status bar. The page lays itself out to the viewport and scrolls inside its own panes, so the
- * WebView's own scrolling is off.
+ * Loads Google Sans Flex (matching the web client) and wires `@react-navigation/native-stack` (`react-native-screens`),
+ * `react-native-gesture-handler`, `react-native-keyboard-controller`, and direct RPC/WebSocket transport (`AevenClient`).
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { BackHandler, KeyboardAvoidingView, Linking, Platform, StyleSheet, useColorScheme } from 'react-native'
-import * as Haptics from 'expo-haptics'
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { ActivityIndicator, Linking, StatusBar, StyleSheet, View, useColorScheme } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { KeyboardProvider } from 'react-native-keyboard-controller'
+import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { NavigationContainer } from '@react-navigation/native'
+import { createNativeStackNavigator } from '@react-navigation/native-stack'
+import { useFonts } from 'expo-font'
 import * as Notifications from 'expo-notifications'
-import * as WebBrowser from 'expo-web-browser'
-import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
-import {
-  BEFORE_CONTENT_SCRIPT,
-  PROBE_SCRIPT,
-  exchangeScript,
-  parsePageMessage,
-  providerSignInReportScript,
-  type PageConfig,
-} from './bridge'
-import { APP_ORIGIN, DEEP_LINK_SCHEME } from './config'
-import { isSignInAddress, runProviderSignIn } from './provider-sign-in'
-import { useBrowserLayer } from './browser'
-import { answerPushRegister, openTargetScript, pushTokenScript, SESSION_ID, tappedTarget, targetPath } from './push'
-import { trace } from './trace'
+import { AuthManager } from './api/auth'
+import { AevenClient } from './api/client'
+import { DEEP_LINK_SCHEME } from './config'
+import { SESSION_ID, tappedTarget } from './push'
+import { BrowserScreen } from './screens/BrowserScreen'
+import { ChatScreen } from './screens/ChatScreen'
+import { SettingsScreen } from './screens/SettingsScreen'
+import { SignInScreen } from './screens/SignInScreen'
+import { DARK_THEME, FONT_MEDIUM, FONT_REGULAR, LIGHT_THEME } from './theme'
 
-/** Schemes the WebView loads itself whatever the origin: documents the page makes, not places it goes. */
-const INLINE_SCHEMES: ReadonlySet<string> = new Set(['about:', 'blob:', 'data:'])
+type RootStackParamList = {
+  Chat: undefined
+  Settings: undefined
+  Browser: { readonly url?: string } | undefined
+}
 
-/**
- * The app address an `aeven://` link opens: `aeven://c/<conversation>` that conversation, `aeven://` the app.
- * @param url - the link the operating system handed over.
- * @returns the address to show, or undefined for anything else.
- */
-function deepLinkAddress(url: string): string | undefined {
+const Stack = createNativeStackNavigator<RootStackParamList>()
+
+function deepLinkSessionId(url: string): string | undefined {
   if (!URL.canParse(url)) return undefined
   const parsed = new URL(url)
   if (parsed.protocol !== `${DEEP_LINK_SCHEME}:`) return undefined
   const segments = [parsed.hostname, ...parsed.pathname.split('/')].filter(segment => segment !== '')
-  if (segments.length === 0) return `${APP_ORIGIN}/`
   const [kind, id] = segments
-  return segments.length === 2 && kind === 'c' && id !== undefined && SESSION_ID.test(id) ? `${APP_ORIGIN}/c/${id}` : undefined
+  return segments.length === 2 && kind === 'c' && id !== undefined && SESSION_ID.test(id) ? id : undefined
 }
 
-/** The shell's root component. */
 export function App(): ReactElement {
-  // The component's props are `WebViewProps & P` and `P` defaults to `undefined`, which leaves no props at all.
-  const web = useRef<WebView<object>>(null)
-  const page = useRef<PageConfig | undefined>(undefined)
-  const canGoBack = useRef(false)
-  const [address, setAddress] = useState(`${APP_ORIGIN}/`)
-  const answerBrowser = useCallback((detail: object): void => {
-    web.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('aeven:browser', { detail: ${JSON.stringify(detail)} })); true;`)
-  }, [])
-  const browser = useBrowserLayer(answerBrowser)
-  // The message and back handlers are made once and read the layer's latest operations here.
-  const browserRef = useRef(browser)
-  browserRef.current = browser
+  const scheme = useColorScheme()
+  const theme = scheme === 'dark' ? DARK_THEME : LIGHT_THEME
+  const [fontsLoaded] = useFonts({
+    [FONT_REGULAR]: require('../assets/fonts/GoogleSansFlex-Regular.ttf') as number,
+    [FONT_MEDIUM]: require('../assets/fonts/GoogleSansFlex-Medium.ttf') as number,
+  })
+
+  const auth = useMemo(() => new AuthManager(), [])
+  const client = useMemo(() => new AevenClient(auth), [auth])
+  const authState = useSyncExternalStore(
+    listener => auth.subscribe(listener),
+    () => auth.getSnapshot(),
+  )
+  const [pendingSessionId, setPendingSessionId] = useState<string | undefined>(undefined)
 
   useEffect(() => {
-    const open = (url: string | null | undefined): void => {
-      const target = typeof url === 'string' ? deepLinkAddress(url) : undefined
-      if (target !== undefined) setAddress(target)
+    void auth.boot()
+  }, [auth])
+
+  useEffect(() => {
+    const handleUrl = (url: string | null | undefined): void => {
+      if (typeof url !== 'string') return
+      const id = deepLinkSessionId(url)
+      if (id !== undefined) setPendingSessionId(id)
     }
-    void Linking.getInitialURL().then(open)
-    const subscription = Linking.addEventListener('url', ({ url }) => { open(url) })
-    return () => { subscription.remove() }
+    void Linking.getInitialURL().then(handleUrl)
+    const sub = Linking.addEventListener('url', ({ url }) => { handleUrl(url) })
+    return () => { sub.remove() }
   }, [])
 
-  // A tapped notification opens its chat or invitation: in the loaded page when there is one, else as the address the app starts on.
   useEffect(() => {
-    const open = (response: Notifications.NotificationResponse | null): void => {
+    const handleResponse = (response: Notifications.NotificationResponse | null): void => {
       const target = response === null ? undefined : tappedTarget(response)
-      if (target === undefined) return
-      if (page.current === undefined) setAddress(`${APP_ORIGIN}${targetPath(target)}`)
-      else web.current?.injectJavaScript(openTargetScript(target))
+      if (target !== undefined && 'sessionId' in target) setPendingSessionId(target.sessionId)
     }
-    open(Notifications.getLastNotificationResponse())
-    const subscription = Notifications.addNotificationResponseReceivedListener(open)
-    return () => { subscription.remove() }
+    handleResponse(Notifications.getLastNotificationResponse())
+    const sub = Notifications.addNotificationResponseReceivedListener(handleResponse)
+    return () => { sub.remove() }
   }, [])
 
   useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (browserRef.current.back()) return true
-      if (!canGoBack.current) return false
-      web.current?.goBack()
-      return true
-    })
-    return () => { subscription.remove() }
-  }, [])
-
-  const signIn = useCallback(async (providerUrl: string): Promise<void> => {
-    trace('provider sign-in started', providerUrl)
-    const landing = await runProviderSignIn(providerUrl)
-    const config = page.current
-    trace('provider sign-in', landing === undefined ? 'ended without a session' : 'collected a session')
-    web.current?.injectJavaScript(
-      landing === undefined || config === undefined ? providerSignInReportScript('ended') : exchangeScript(config.apiUrl, landing),
-    )
-  }, [])
-
-  /**
-   * Route an address the page navigates to or opens.
-   * @returns true when the WebView should load it itself.
-   */
-  const route = useCallback((url: string): boolean => {
-    if (!URL.canParse(url)) return false
-    const { origin, protocol } = new URL(url)
-    if (INLINE_SCHEMES.has(protocol)) return true
-    if (isSignInAddress(page.current?.oauthUrls ?? [], url)) {
-      void signIn(url)
-      return false
+    if (authState.phase === 'authenticated') {
+      void client.start(pendingSessionId)
+      if (pendingSessionId !== undefined) setPendingSessionId(undefined)
+    } else if (authState.phase === 'unauthenticated') {
+      client.stop()
     }
-    if (origin === APP_ORIGIN) return true
-    if (protocol === 'http:' || protocol === 'https:') void WebBrowser.openBrowserAsync(url)
-    else void Linking.openURL(url)
-    return false
-  }, [signIn])
+  }, [authState.phase, client, pendingSessionId])
 
-  const onMessage = useCallback((event: WebViewMessageEvent): void => {
-    if (!URL.canParse(event.nativeEvent.url) || new URL(event.nativeEvent.url).origin !== APP_ORIGIN) return
-    const message = parsePageMessage(event.nativeEvent.data)
-    if (message === undefined) return
-    switch (message.type) {
-      case 'config':
-        page.current = message
-        return
-      case 'sign-in-exchanged':
-        trace('sign-in exchange', message.ok ? 'succeeded' : 'failed')
-        web.current?.injectJavaScript(providerSignInReportScript(message.ok ? 'signed-in' : 'ended'))
-        // Under the `redirect` flow the page expected to leave and come back, so it boots again on the session.
-        if (message.ok && page.current?.oauthFlow !== 'window') web.current?.reload()
-        return
-      case 'probe':
-        trace('WebView probe', JSON.stringify(message.report, null, 2))
-        return
-      case 'push-register':
-        answerPushRegister((script) => { web.current?.injectJavaScript(script) }).catch((error: unknown) => {
-          trace('push token failed', String(error))
-          web.current?.injectJavaScript(pushTokenScript({ ok: false, reason: 'unavailable' }))
-        })
-        return
-      case 'haptic':
-        Haptics.selectionAsync().catch(() => {
-          // A device without a haptic engine rejects; the tap is decoration, so nothing else needs to know.
-        })
-        return
-      case 'browser':
-        browserRef.current.handle(message.message)
-        return
-    }
-  }, [])
-
-  const backdrop = useColorScheme() === 'dark' ? styles.dark : styles.light
   return (
-    <KeyboardAvoidingView style={[styles.root, backdrop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <WebView<object>
-        ref={web}
-        source={{ uri: address }}
-        style={[styles.web, backdrop]}
-        originWhitelist={['*']}
-        applicationNameForUserAgent="AevenMobile/1"
-        injectedJavaScriptBeforeContentLoaded={BEFORE_CONTENT_SCRIPT}
-        injectedJavaScript={__DEV__ ? PROBE_SCRIPT : 'true;'}
-        webviewDebuggingEnabled={__DEV__}
-        onMessage={onMessage}
-        onShouldStartLoadWithRequest={request => !request.isTopFrame || route(request.url)}
-        onOpenWindow={(event) => { route(event.nativeEvent.targetUrl) }}
-        onNavigationStateChange={(state: WebViewNavigation) => { canGoBack.current = state.canGoBack }}
-        // A new document, such as the sign-in page or a reload, owns none of the browsers the previous one opened;
-        // a page that never loads the sidebar browser would otherwise leave them drawn over it.
-        onLoadStart={() => { browserRef.current.handle({ op: 'reset' }) }}
-        onContentProcessDidTerminate={() => { web.current?.reload() }}
-        contentInsetAdjustmentBehavior="never"
-        automaticallyAdjustContentInsets={false}
-        bounces={false}
-        scrollEnabled={false}
-        hideKeyboardAccessoryView
-        overScrollMode="never"
-        allowsInlineMediaPlayback
-        mediaPlaybackRequiresUserAction={false}
-        mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
-        allowsBackForwardNavigationGestures
-        sharedCookiesEnabled
-        domStorageEnabled
-        setSupportMultipleWindows
-      />
-      {browser.layer}
-    </KeyboardAvoidingView>
+    <GestureHandlerRootView style={[styles.root, { backgroundColor: theme.bg }]}>
+      <SafeAreaProvider>
+        <KeyboardProvider>
+          <StatusBar barStyle={theme.dark ? 'light-content' : 'dark-content'} />
+          {(!fontsLoaded || authState.phase === 'loading') && (
+            <View style={[styles.center, { backgroundColor: theme.bg }]}>
+              <ActivityIndicator size="small" color={theme.text} />
+            </View>
+          )}
+          {fontsLoaded && authState.phase === 'unauthenticated' && (
+            <SignInScreen auth={auth} config={authState.config} theme={theme} />
+          )}
+          {fontsLoaded && authState.phase === 'authenticated' && (
+            <NavigationContainer>
+              <Stack.Navigator
+                screenOptions={{
+                  headerShown: false,
+                  contentStyle: { backgroundColor: theme.bg },
+                  animation: 'slide_from_right',
+                }}
+              >
+                <Stack.Screen name="Chat">
+                  {({ navigation }) => (
+                    <ChatScreen
+                      client={client}
+                      profile={authState.profile}
+                      mediaUrl={authState.config.mediaUrl}
+                      theme={theme}
+                      onOpenSettings={() => { navigation.navigate('Settings') }}
+                      onOpenBrowser={(url) => { navigation.navigate('Browser', url === undefined ? undefined : { url }) }}
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen name="Settings" options={{ animation: 'slide_from_bottom' }}>
+                  {({ navigation }) => (
+                    <SettingsScreen
+                      client={client}
+                      profile={authState.profile}
+                      theme={theme}
+                      onBack={() => { navigation.goBack() }}
+                      onSignOut={() => {
+                        navigation.popToTop()
+                        void auth.signOut()
+                      }}
+                    />
+                  )}
+                </Stack.Screen>
+                <Stack.Screen name="Browser" options={{ animation: 'slide_from_right' }}>
+                  {({ navigation, route }) => (
+                    <BrowserScreen
+                      initialUrl={route.params?.url}
+                      theme={theme}
+                      onClose={() => { navigation.goBack() }}
+                    />
+                  )}
+                </Stack.Screen>
+              </Stack.Navigator>
+            </NavigationContainer>
+          )}
+        </KeyboardProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   )
 }
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  web: { flex: 1 },
-  // The splash backgrounds (app.config.ts), so the screen keeps one colour from the splash until the page paints.
-  light: { backgroundColor: '#ffffff' },
-  dark: { backgroundColor: '#111111' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 })
