@@ -1,0 +1,4 @@
+/* Added to the web's ChatView.module.css. Rows far from the reader keep their height and drop their views. */
+.flowItem {
+  content-visibility: auto;
+}

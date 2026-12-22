@@ -170,14 +170,17 @@ async function runOnce(): Promise<void> {
     console.error(`[boot] ${name}:`, error instanceof Error ? error.stack : error)
   })))
   if (__DEV__) reportPending(ctx)
+  trace('[boot] plugins')
   // The first render needs every layout entry registered, so it waits for the whole graph as the web's loader does.
   await settled(ctx)
+  trace('[boot] settled')
   await new Promise<void>((resolve) => {
     ctx.inject(['uiRenderer'], (scope) => {
       scope.effect(() => (scope as unknown as { uiRenderer: { mount(container: unknown): () => void } }).uiRenderer.mount(container), 'native boot: application mount')
       resolve()
     })
   })
+  trace('[boot] mounted')
   const workspace = (ctx as unknown as { get(name: string): { whenInitialDataReady?: () => Promise<void> } | undefined }).get('uiWorkspace')
   await workspace?.whenInitialDataReady?.()
   setCover('hidden')
@@ -191,6 +194,7 @@ async function runOnce(): Promise<void> {
 export async function boot(): Promise<void> {
   try {
     container.parentElement = document.body
+    trace('[boot] start')
     await paintTheme()
     window.location.move(new URL(`${APP_ORIGIN}/`))
     window.history.replaceState(null, '', `${APP_ORIGIN}/`)

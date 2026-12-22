@@ -1,5 +1,8 @@
 /** The window facts CSS lengths and media queries resolve against, and the change signal that restyles the tree. */
 
+import { Appearance, Dimensions } from 'react-native'
+import { initialWindowMetrics } from 'react-native-safe-area-context'
+
 export interface StyleEnv {
   readonly width: number
   readonly height: number
@@ -10,14 +13,20 @@ export interface StyleEnv {
   readonly rem: number
 }
 
+const { width, height } = Dimensions.get('window')
 let env: StyleEnv = {
-  width: 390, height: 844, insets: { top: 0, right: 0, bottom: 0, left: 0 }, reducedMotion: false, dark: false, rem: 16,
+  width, height, insets: initialWindowMetrics?.insets ?? { top: 0, right: 0, bottom: 0, left: 0 },
+  reducedMotion: false, dark: Appearance.getColorScheme() === 'dark', rem: 16,
 }
 let version = 0
+let matchEpoch = 0
 const listeners = new Set<() => void>()
 
 export function getEnv(): StyleEnv { return env }
 export function styleVersion(): number { return version }
+/** Changes when a rule may start or stop matching: a media fact or the sheet set moved, not a value. */
+export function matchVersion(): number { return matchEpoch }
+export function invalidateMatches(): void { matchEpoch++; invalidateStyles() }
 
 /** Restyle everything: the window, a theme attribute on the document, or the sheet set changed. */
 export function invalidateStyles(): void {
@@ -30,6 +39,9 @@ export function subscribeStyles(listener: () => void): () => void {
   return () => { listeners.delete(listener) }
 }
 
+/** Follow the document's root font size. The caller already restyles, so nothing is signalled. */
+export function setRem(rem: number): void { if (rem !== env.rem) env = { ...env, rem } }
+
 /** Replace the changed window facts; an unchanged set is ignored. */
 export function updateEnv(next: Partial<StyleEnv>): void {
   const merged = { ...env, ...next }
@@ -37,6 +49,7 @@ export function updateEnv(next: Partial<StyleEnv>): void {
     ? (['top', 'right', 'bottom', 'left'] as const).every(side => merged.insets[side] === env.insets[side])
     : merged[key] === env[key])
   if (same) return
+  if (merged.width !== env.width || merged.height !== env.height || merged.dark !== env.dark || merged.reducedMotion !== env.reducedMotion) matchEpoch++
   env = merged
   invalidateStyles()
 }

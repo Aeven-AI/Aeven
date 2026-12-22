@@ -1,13 +1,14 @@
 /** The native view the whole client draws in: window facts, touches turned into web events, and body-level popups. */
 
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { AccessibilityInfo, AppState, BackHandler, Dimensions, useColorScheme, View, type GestureResponderEvent } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { compute } from './computed'
 import { dispatch, document, DomEvent, window, type DomElement } from './document'
-import { BodyPortals, bodySurroundings, owners, SurroundingsContext, useStyleVersion } from './elements'
+import { BodyPortals, owners, restyleInside, stylePage, SurroundingsContext, useStyleVersion } from './elements'
 import { getEnv, updateEnv } from './env'
 import { mounted } from './react-dom'
+import type { StyleNode } from './sheet'
 
 /** Distance a finger may drift before its press stops being a click. */
 const SLOP = 10
@@ -84,7 +85,8 @@ const subscribe = (listener: () => void): (() => void) => { mounted.listeners.ad
 
 /** Draw the mounted client. */
 export function DomRoot({ container, children }: { container: DomElement; children?: ReactNode }): ReactNode {
-  useStyleVersion()
+  const version = useStyleVersion()
+  const contents = useMemo(() => ({ element: container, inText: false }), [container])
   const insets = useSafeAreaInsets()
   const scheme = useColorScheme()
   const content = useSyncExternalStore(subscribe, () => mounted.content)
@@ -116,18 +118,19 @@ export function DomRoot({ container, children }: { container: DomElement; childr
     updateEnv({ width, height, insets: { top: insets.top, right: insets.right, bottom: insets.bottom, left: insets.left }, dark: scheme === 'dark' })
   }, [insets.top, insets.right, insets.bottom, insets.left, scheme])
 
-  const body = bodySurroundings()
-  const node = body.node.child('div', '', container.attributes, 0, undefined, undefined)
-  container.node = node
+  stylePage()
+  const body = document.body.node as StyleNode
+  const nodeUnder = (parent: StyleNode): StyleNode => parent.child('div', '', { ...container.attributes }, 0, undefined, undefined)
+  container.nodeUnder = nodeUnder
+  container.node = nodeUnder(body)
   document.body.childElements.add(container)
-  const style = compute(node)
-  // Text sizes are the web's rem sizes; the root size arrives as the theme writes it to the document.
-  const size = Number.parseFloat(document.documentElement.inlineStyle['font-size'] ?? '')
-  useEffect(() => { if (Number.isFinite(size) && size !== getEnv().rem) updateEnv({ rem: size }) }, [size])
+  const style = compute(container.node)
+  // The window, the theme or the sheets changed: what is mounted follows without rendering the application again.
+  useLayoutEffect(() => { restyleInside(document.body) }, [version])
   return (
-    <View style={{ flex: 1, backgroundColor: compute(body.node).box.backgroundColor }} {...touches}>
+    <View style={{ flex: 1, backgroundColor: compute(body).box.backgroundColor }} {...touches}>
       <View style={[style.box, FILL] as never}>
-        <SurroundingsContext value={{ node, element: container, inText: false }}>{content}</SurroundingsContext>
+        <SurroundingsContext value={contents}>{content}</SurroundingsContext>
       </View>
       <BodyPortals />
       {children}

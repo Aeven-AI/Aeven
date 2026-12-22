@@ -10,10 +10,12 @@ import {
 import { Animated as NativeAnimated, Image, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
-import { compute, easing, type Computed } from './computed'
+import { compute, easing, inFlow, sameStyle, type Computed } from './computed'
 import { checkVisibility, dispatch, document, DomElement, DomEvent, trackMounted, window, type NativeHandle } from './document'
-import { getEnv, styleVersion, subscribeStyles } from './env'
-import { EMPTY, FOCUS, relevantAttributes, StyleNode, type Position } from './sheet'
+import { fadeOf, FadingRun } from './fade'
+import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
+import { useRow } from './rows'
+import { EMPTY, FOCUS, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
 import { tags } from './tags'
 import { split } from './values'
@@ -25,7 +27,7 @@ type Props = Record<string, unknown> & { children?: ReactNode; ref?: Ref<unknown
 
 /** What an element inherits from the one around it. */
 export interface Surroundings {
-  readonly node: StyleNode
+  /** Its `node` is the style parent; a restyle replaces that without a render, so read it when rendering. */
   readonly element: DomElement
   /** Whether the element sits inside a `Text`, where only text and inline boxes may render. */
   readonly inText: boolean
@@ -35,18 +37,97 @@ const AnimatedText = Animated.Text
 const AnimatedView = Animated.View
 
 let bodyVersion = -1
-let bodyNode: StyleNode | undefined
-/** The body's style node for the current theme attributes; everything inherits from it. */
-export function bodySurroundings(): Surroundings {
-  if (bodyNode === undefined || bodyVersion !== styleVersion()) {
-    bodyVersion = styleVersion()
-    const html = document.documentElement
-    const htmlNode = new StyleNode(undefined, 'html', html.className, html.attributes, 0, undefined, { ...html.inlineStyle })
-    bodyNode = new StyleNode(htmlNode, 'body', document.body.className, document.body.attributes, 0, undefined, { ...document.body.inlineStyle })
-    html.node = htmlNode
-    document.body.node = bodyNode
+let page: { readonly key: string; readonly html: MatchNode; readonly body: MatchNode } | undefined
+let pageInline: { readonly key: string; readonly html: StyleNode; readonly body: StyleNode } | undefined
+/** Bring the document's own style nodes up to the current theme attributes; everything inherits from them. */
+export function stylePage(): void {
+  if (bodyVersion === styleVersion() && document.body.node !== undefined) return
+  bodyVersion = styleVersion()
+  const html = document.documentElement
+  const { body } = document
+  // Text sizes are the web's rem sizes; the root size arrives as the theme writes it to the document.
+  const size = Number.parseFloat(html.inlineStyle['font-size'] ?? '')
+  if (Number.isFinite(size)) setRem(size)
+  const key = JSON.stringify([html.className, html.attributes, body.className, body.attributes])
+  if (page?.key !== key) {
+    const htmlMatch = new MatchNode(undefined, 'html', html.className, { ...html.attributes }, 0, undefined)
+    page = { key, html: htmlMatch, body: new MatchNode(htmlMatch, 'body', body.className, { ...body.attributes }, 0, undefined) }
+    pageInline = undefined
   }
-  return { node: bodyNode, element: document.body, inText: false }
+  const inlineKey = JSON.stringify([html.inlineStyle, body.inlineStyle])
+  if (pageInline?.key !== inlineKey) {
+    const htmlNode = new StyleNode(undefined, page.html, { ...html.inlineStyle })
+    pageInline = { key: inlineKey, html: htmlNode, body: new StyleNode(htmlNode, page.body, { ...body.inlineStyle }) }
+  }
+  html.node = pageInline.html
+  body.node = pageInline.body
+}
+
+/** Surroundings of what the application and its popups draw in. */
+export function bodySurroundings(): Surroundings {
+  stylePage()
+  return surroundings(document.body, false)
+}
+
+/** What a node draws: its own style and its pseudo-elements'. */
+function drawing(node: StyleNode): readonly unknown[] {
+  return [compute(node), ...['before', 'after', 'placeholder'].map((name) => { const pseudo = node.pseudo(name); return pseudo === undefined ? undefined : compute(pseudo) })]
+}
+
+/** Give an element the style its place and parent now call for; it renders again only when it draws something else. */
+function restyle(element: DomElement): boolean {
+  const parent = element.parentElement?.node
+  if (parent === undefined || element.nodeUnder === undefined || element.node === undefined) return false
+  const node = element.nodeUnder(parent)
+  // The style an element last drew tells whether a new window or theme state reached it.
+  const before = element.drawn[0] as Computed | undefined
+  if (node === element.node && before?.version === styleVersion()) return false
+  const lineage = element.node.match.lineage()
+  element.node = node
+  const next = drawing(node)
+  const same = next.every((style, at) => style === element.drawn[at] || (style !== undefined && element.drawn[at] !== undefined && sameStyle(style as Computed, element.drawn[at] as Computed)))
+    && (element.localName !== 'svg' || (next[0] as Computed).vars === before?.vars)
+  element.drawn = next
+  if (!same) {
+    element.update?.()
+    // The parent's arrangement depends on which of its children are blocks.
+    if ((next[0] as Computed).display !== before?.display) element.parentElement?.update?.()
+  }
+  // Nothing inside can tell the difference when neither the selectors nor the inherited values changed.
+  if (next[0] !== before || node.match.lineage() !== lineage) restyleInside(element)
+  return true
+}
+
+/** Restyle everything inside an element whose style node changed, visiting elements directly instead of rendering. */
+export function restyleInside(element: DomElement): void {
+  let changed = false
+  for (const child of element.childElements) if (restyle(child)) changed = true
+  if (changed) for (const child of element.childElements) child.followPlace?.()
+}
+
+/** Where an element stands among its siblings, in the values its rules and margins read. */
+function placeOf(element: DomElement, exact: boolean): Position | undefined {
+  const near = element.parentElement?.childElements
+  const at = near?.indexOf(element) ?? -1
+  if (near === undefined || at < 0) return undefined
+  const list = near.ordered()
+  let above: number | undefined
+  for (let index = at - 1; index >= 0; index--) {
+    const node = list[index]?.node
+    if (node === undefined) continue
+    const style = compute(node)
+    if (!inFlow(style)) continue
+    above = typeof style.box.marginBottom === 'number' ? style.box.marginBottom : 0
+    break
+  }
+  return { index: exact ? at : Math.min(at, 1), last: at === list.length - 1, previous: list[at - 1]?.node?.match, above }
+}
+
+DomElement.prototype.computedCss = function computedCss(this: DomElement) { return this.node === undefined ? {} : compute(this.node).css }
+DomElement.prototype.computedValue = function computedValue(this: DomElement, property) {
+  if (this.node === undefined) return undefined
+  const style = compute(this.node)
+  return property.startsWith('--') ? style.vars[property] : style.css[property]
 }
 
 export const SurroundingsContext = createContext<Surroundings | null>(null)
@@ -135,11 +216,11 @@ const CONTENT_KEYS = new Set(['paddingTop', 'paddingRight', 'paddingBottom', 'pa
 
 /** Split a scrolling box: spacing and arrangement belong to the content that moves inside it. */
 const scrollParts = new WeakMap<object, { outer: object; inner: object }>()
-function scrollStyles(box: Record<string, unknown>): { outer: object; inner: object } {
+function scrollStyles(box: Record<string, unknown>, across: boolean): { outer: object; inner: object } {
   let parts = scrollParts.get(box)
   if (parts === undefined) {
     const outer: Record<string, unknown> = {}
-    const inner: Record<string, unknown> = { flexGrow: 1 }
+    const inner: Record<string, unknown> = across ? {} : { flexGrow: 1 }
     for (const key in box) (CONTENT_KEYS.has(key) ? inner : outer)[key] = box[key]
     // React Native gives a scroll view `flexGrow: 1`; the web box only grows when its CSS says so.
     outer['flexGrow'] ??= 0
@@ -254,22 +335,27 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   const around = use(SurroundingsContext) ?? bodySurroundings()
   const [, rerender] = useReducer((count: number) => count + 1, 0)
   const [element] = useState(() => { const created = new DomElement(tag); created.update = rerender; return created })
-  const [position, setPosition] = useState<Position>()
   const [focused, setFocused] = useState(false)
   element.props = props
   element.parentElement = around.element
 
-  const { children, ref } = props
+  const { ref } = props
   const className = element.attributes['class'] ?? (typeof props['className'] === 'string' ? props['className'] : '')
   const attributes = relevantAttributes(props)
   for (const name in element.attributes) if (name !== 'class') Object.assign(attributes, relevantAttributes({ [name]: element.attributes[name] }))
-  const items = flatten(children)
-  const state = (focused ? FOCUS : 0) | (items.length === 0 ? EMPTY : 0)
-  const node = around.node.child(tag, className, attributes, state, position, inlineOf(props['style'], element.inlineStyle))
+  const given = flatten(props.children)
+  const state = (focused ? FOCUS : 0) | (given.length === 0 ? EMPTY : 0)
+  const inline = inlineOf(props['style'], element.inlineStyle)
+  const nodeUnder = (parent: StyleNode): StyleNode => parent.child(tag, className, attributes, state, element.place, inline)
+  const node = nodeUnder(around.element.node as StyleNode)
   const style = compute(node)
+  element.nodeUnder = nodeUnder
   element.node = node
-  element.computedCss = () => style.css
-  element.computedValue = property => property.startsWith('--') ? style.vars[property] : style.css[property]
+  element.drawn = drawing(node)
+  // Far rows of a long list hold their height without their content.
+  const held = useRow(element, style.css['content-visibility'] === 'auto' && given.length > 0 && style.display !== 'none')
+  const children = held === undefined ? props.children : undefined
+  const items = held === undefined ? given : []
 
   useImperativeHandle(ref, () => element, [element])
   useLayoutEffect(() => {
@@ -280,18 +366,37 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   }, [element, around.element])
 
   // Sibling rules (`:first-child`, `+`) need the element's place, which only the mounted tree knows.
-  const positioned = node.needsPosition() || position !== undefined || style.collapses
+  const positioned = node.needsPosition() || element.place !== undefined || style.collapses
+  const exact = tag === 'li' || node.needsCount()
   useLayoutEffect(() => {
     if (!positioned) return
-    const siblings = around.element.children
-    const index = siblings.indexOf(element)
-    const previous = siblings[index - 1]?.node
-    if (position?.index !== index || position.count !== siblings.length || position.previous !== previous) setPosition({ index, count: siblings.length, previous })
-  })
+    const follow = element.followPlace = (): void => {
+      const before = element.place
+      const place = placeOf(element, exact)
+      if (place === undefined || (before !== undefined && before.index === place.index && before.last === place.last && before.above === place.above && before.previous?.signature === place.previous?.signature)) return
+      element.place = place
+      restyle(element)
+      if (tag === 'li' && before?.index !== place.index) element.update?.()
+    }
+    if (around.element.childElements.settled) follow()
+    return () => { element.followPlace = undefined }
+  }, [positioned, exact, element, around.element, tag])
+  // `+` rules and collapsing margins read the sibling before; tell the one after when this one restyles.
+  const restyled = useRef(node)
+  useLayoutEffect(() => {
+    if (restyled.current === node) return
+    restyled.current = node
+    restyleInside(element)
+    element.nextElementSibling?.followPlace?.()
+  }, [node, element])
+  // Runs after every child's effects: the children are in, in order.
+  useLayoutEffect(() => { element.childElements.settle() }, [element])
 
   const [latched] = useState(style.moving)
+  const faded = useRef(false)
   const moving = latched && style.moving
-  const box = moving ? style.box : still(style)
+  const own = moving ? style.box : still(style)
+  const box = held === undefined ? own : { ...own, height: held }
   const previousBox = useRef(style)
   useLayoutEffect(() => {
     const before = previousBox.current
@@ -351,7 +456,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   const before = node.pseudo('before')
   const after = node.pseudo('after')
   const inner = (inText: boolean, content: ReactNode): ReactElement => (
-    <SurroundingsContext value={surroundings(element, node, inText)}>
+    <SurroundingsContext value={surroundings(element, inText)}>
       {before === undefined ? null : <PseudoElement node={before} element={element} inText={inText} />}
       {content}
       {after === undefined ? null : <PseudoElement node={after} element={element} inText={inText} />}
@@ -366,8 +471,12 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
 
   // Inside a line of text, inline content continues the line and anything else is an inline box.
   if (around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)) {
-    const Run = moving ? AnimatedText : Text
-    return <Run {...shared} style={[style.text, inlinePaint(style)] as never}>{inner(true, texts(content))}</Run>
+    const fade = latched ? fadeOf(style) : undefined
+    if (latched && (fade !== undefined || faded.current)) {
+      faded.current = true
+      return <FadingRun {...shared as object} fade={fade ?? NO_FADE} style={[style.text, inlinePaint(style)]}>{inner(true, texts(content))}</FadingRun>
+    }
+    return <Text {...shared} style={[style.text, inlinePaint(style)] as never}>{inner(true, texts(content))}</Text>
   }
 
   const list = arrange(node, style, html === undefined ? items : [content])
@@ -376,7 +485,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   const known = strings || style.flex ? undefined : list.map(child => childDisplay(node, child))
   const inlineRun = known !== undefined && known.length > 0 && known.every(child => child !== undefined && child.inline)
   const textRun = !style.flex && (strings || (inlineRun && known.every(child => child?.display === 'inline')))
-  const marker = tag === 'li' ? listMarker(style, element, position) : undefined
+  const marker = tag === 'li' ? listMarker(style, element) : undefined
 
   let body: ReactElement
   if (strings && !style.flex && list.some(child => isBlock(childDisplay(node, child)))) {
@@ -390,7 +499,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
       open = !block
     }
     body = inner(false, runs.map((run, index) => run.some(isText) || !isBlock(childDisplay(node, run[0]))
-      ? run.every(isBlank) ? null : <SurroundingsContext key={`run-${index}`} value={surroundings(element, node, true)}><Text selectable={style.selectable} style={style.text as never}>{keyed(run.map((child, at) => typeof child === 'string' ? collapse(at === 0 ? child.trimStart() : child, style.css) : child))}</Text></SurroundingsContext>
+      ? run.every(isBlank) ? null : <SurroundingsContext key={`run-${index}`} value={surroundings(element, true)}><Text selectable={style.selectable} style={style.text as never}>{keyed(run.map((child, at) => typeof child === 'string' ? collapse(at === 0 ? child.trimStart() : child, style.css) : child))}</Text></SurroundingsContext>
       : <Fragment key={`run-${index}`}>{run[0]}</Fragment>))
   } else if (textRun) {
     const Run = moving ? AnimatedText : Text
@@ -408,20 +517,22 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   } else body = inner(false, dropped ? keyed(list) : content)
 
   // Inline boxes in a block sit side by side and wrap, as they do on a line.
-  const arranged = inlineRun && !textRun && known.length > 1
+  const spanning = style.display === 'inline' && !around.inText && list.some(child => isBlock(childDisplay(node, child)))
+  const arranged = spanning ? [box, { alignSelf: 'stretch' }] : inlineRun && !textRun && known.length > 1
     ? [box, { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: style.css['text-align'] === 'center' ? 'center' : 'flex-start' }]
     : tag === 'button' && !style.flex && !textRun ? [box, { alignItems: 'center', justifyContent: 'center' }] : box
   const blurred = style.blur > 0 ? <BlurView intensity={Math.min(100, style.blur * 4)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} style={BLUR_FILL} pointerEvents="none" /> : null
 
   let view: ReactElement
   if (style.scrollX || style.scrollY) {
-    const { outer, inner: innerStyle } = scrollStyles(box as Record<string, unknown>)
+    const across = style.scrollX && !style.scrollY
+    const { outer, inner: innerStyle } = scrollStyles(box as Record<string, unknown>, across)
     const owner = style.css['scroll-owner'] === 'parent' ? boxParent(element) : element
     owner.scrollPart = element
     const offset = (owner.scrollOffset ??= new NativeAnimated.Value(0)) as NativeAnimated.Value
     view = (
       <NativeAnimated.ScrollView
-        {...shared} style={outer} contentContainerStyle={innerStyle} horizontal={style.scrollX && !style.scrollY} nestedScrollEnabled
+        {...shared} style={outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
         showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
         onLayout={(event) => {
           onLayout?.(event)
@@ -443,6 +554,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   return style.fixed ? <Portal container={document.body} keepSurroundings>{view}</Portal> : view
 }
 
+const NO_FADE = { duration: 0, delay: 0 }
 const BLUR_FILL = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } as const
 const ROLE_NAMES: Readonly<Record<string, string>> = { button: 'button', menuitem: 'menuitem', menuitemradio: 'radio', menuitemcheckbox: 'checkbox', tab: 'tab', switch: 'switch', checkbox: 'checkbox', radio: 'radio', link: 'link', option: 'button' }
 
@@ -458,14 +570,13 @@ function still(style: Computed): Computed['box'] {
   return box as Computed['box']
 }
 
-const held = [new WeakMap<DomElement, Surroundings>(), new WeakMap<DomElement, Surroundings>()] as const
-function surroundings(element: DomElement, node: StyleNode, inText: boolean): Surroundings {
-  const known = held[inText ? 1 : 0]
-  const before = known.get(element)
-  if (before !== undefined && before.node === node) return before
-  const next = { node, element, inText }
-  known.set(element, next)
-  return next
+const places = [new WeakMap<DomElement, Surroundings>(), new WeakMap<DomElement, Surroundings>()] as const
+/** One value per element, so its content renders again only for reasons of its own. */
+function surroundings(element: DomElement, inText: boolean): Surroundings {
+  const known = places[inText ? 1 : 0]
+  let place = known.get(element)
+  if (place === undefined) known.set(element, place = { element, inText })
+  return place
 }
 
 /** Whether an inline element draws a box a text run cannot: size, padding, radius or border. */
@@ -479,11 +590,11 @@ function plainText(html: string): string {
   return html.replaceAll(/<br\s*\/?>/giu, '\n').replaceAll(/<[^>]*>/gu, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', '\'').replaceAll('&nbsp;', '\u00a0').replaceAll('&amp;', '&')
 }
 
-function listMarker(style: Computed, element: DomElement, position: Position | undefined): ReactNode {
+function listMarker(style: Computed, element: DomElement): ReactNode {
   const kind = style.css['list-style-type']
   if (kind === undefined || kind === 'none' || style.flex) return undefined
   const start = Number(element.parentElement?.getAttribute('start') ?? 1)
-  const text = kind === 'decimal' ? `${(position?.index ?? element.parentElement?.children.indexOf(element) ?? 0) + start}.` : kind === 'circle' ? '◦' : kind === 'square' ? '▪' : '•'
+  const text = kind === 'decimal' ? `${(element.place?.index ?? element.parentElement?.children.indexOf(element) ?? 0) + start}.` : kind === 'circle' ? '◦' : kind === 'square' ? '▪' : '•'
   return <Text style={[style.text, { position: 'absolute', right: '100%', paddingRight: 8 }] as never}>{text}</Text>
 }
 
@@ -535,25 +646,54 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
   )
 }
 
+/** Box of an image from its file's size: scaled down to its caps, with its proportions kept. */
+function fitted(natural: { width: number; height: number; room: number }, width: unknown, height: unknown, box: Computed['box']): object {
+  const ratio = natural.width / Math.max(1, natural.height)
+  if (width !== undefined || height !== undefined) return { aspectRatio: ratio }
+  const cap = (value: unknown, whole: number): number => typeof value === 'number' ? value : typeof value === 'string' && value.endsWith('%') ? Number.parseFloat(value) * whole / 100 : Infinity
+  const fit = Math.min(natural.width, natural.room, cap(box.maxWidth, natural.room), cap(box.maxHeight, getEnv().height) * ratio)
+  return { width: fit, height: fit / ratio, maxWidth: undefined, maxHeight: undefined }
+}
+
 function Picture({ element, style, box, props, shared }: { element: DomElement; style: Computed; box: object; props: Props; shared: object }): ReactNode {
-  const [ratio, setRatio] = useState<number>()
-  const source = typeof props['src'] === 'string' ? props['src'] : undefined
-  if (source === undefined || source === '') return <View {...shared} style={box} />
+  const [natural, setNatural] = useState<{ readonly width: number; readonly height: number; readonly room: number }>()
+  const source = typeof props['src'] === 'string' && props['src'] !== '' ? props['src'] : undefined
+  const { width: ownWidth, height: ownHeight, aspectRatio } = style.box
+  const stated = (name: 'width' | 'height'): number | undefined => { const value = Number(props[name]); return style.box[name] === undefined && value > 0 ? value : undefined }
+  const width = ownWidth ?? stated('width')
+  const height = ownHeight ?? stated('height')
+  // An image without a stated box takes its file's own size, which has to be read before there is a view to load it.
+  const unsized = source !== undefined && natural === undefined && (width === undefined || height === undefined) && aspectRatio === undefined
+  const uri = source === undefined ? undefined : new URL(source, window.location.href).href
+  const headers = source !== undefined && typeof window.imageHeaders === 'function' ? (window.imageHeaders as (url: string) => Record<string, string>)(source) : undefined
+  useLayoutEffect(() => {
+    if (!unsized || uri === undefined) return
+    let current = true
+    const failed = (): void => { if (current) dispatch(element, new DomEvent('error')) }
+    void (headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then((size) => {
+      if (!current) return
+      // The room comes from the nearest box around it that has a width; the cap is a share of that room.
+      let holder = element.parentElement
+      while (holder !== null && holder.offsetWidth === 0) holder = holder.parentElement
+      setNatural({ ...size, room: holder?.offsetWidth ?? getEnv().width })
+    }, failed)
+    return () => { current = false }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the headers follow from the address
+  }, [unsized, uri, element])
+  if (uri === undefined) return <View {...shared} style={box} />
   const fit = style.css['object-fit']
-  const sized = style.box.width !== undefined && style.box.height !== undefined
-  const attribute = (name: string): object => typeof props[name] === 'number' && style.box[name] === undefined ? { [name]: props[name] } : {}
+  const intrinsic = natural === undefined || (width !== undefined && height !== undefined) || aspectRatio !== undefined ? null : fitted(natural, width, height, style.box)
   return (
     <Image
       {...shared}
-      source={{ uri: new URL(source, window.location.href).href, ...typeof window.imageHeaders === 'function' ? { headers: (window.imageHeaders as (url: string) => Record<string, string>)(source) } : {} }}
-      style={[box, attribute('width'), attribute('height'), !sized && ratio !== undefined && style.box.aspectRatio === undefined ? { aspectRatio: ratio } : null] as never}
+      source={{ uri, ...headers === undefined ? {} : { headers } }}
+      style={[box, { width, height }, intrinsic] as never}
       resizeMode={fit === 'contain' || fit === 'scale-down' ? 'contain' : fit === 'cover' ? 'cover' : 'stretch'}
       onLoad={(event) => {
-        const { width, height } = event.nativeEvent.source
-        element.naturalWidth = width
-        element.naturalHeight = height
+        const { width: fileWidth, height: fileHeight } = event.nativeEvent.source
+        element.naturalWidth = fileWidth
+        element.naturalHeight = fileHeight
         element.complete = true
-        if (height > 0) setRatio(width / height)
         dispatch(element, new DomEvent('load'))
       }}
       onError={() => { dispatch(element, new DomEvent('error')) }}
@@ -635,7 +775,7 @@ export class Portal extends Component<{ container: DomElement; children?: ReactN
           let content = children
           contexts.forEach((context, index) => {
             const value = context === SurroundingsContext as unknown && keepSurroundings !== true
-              ? container === document.body || container.node === undefined ? bodySurroundings() : { node: container.node, element: container, inText: false }
+              ? container === document.body || container.node === undefined ? bodySurroundings() : surroundings(container, false)
               : values[index]
             content = h(context as never, { value } as never, content)
           })

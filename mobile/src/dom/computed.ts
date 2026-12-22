@@ -1,8 +1,8 @@
 /** Turns a style node's matched CSS declarations into React Native styles, resolved against the web's own tokens. */
 
-import type { TextStyle, ViewStyle } from 'react-native'
+import { Platform, type TextStyle, type ViewStyle } from 'react-native'
 import { getEnv, styleVersion } from './env'
-import { findKeyframes, type CompiledSheet, type Declaration, type StyleNode } from './sheet'
+import { borrows, findKeyframes, type CompiledSheet, type Declaration, type Matched, type StyleNode } from './sheet'
 import { length, resolveLengths, split, substitute, type Length } from './values'
 
 type Writable<T> = { -readonly [Key in keyof T]: T[Key] }
@@ -401,7 +401,9 @@ function paint(css: Longhands, box: Style, context: { em: number }, color: strin
   }
   const shadow = css['box-shadow']
   if (shadow !== undefined && shadow !== 'none' && shadow !== 'inherit') box.boxShadow = ink(resolveLengths(shadow, context))
-  if (css['filter'] !== undefined && css['filter'] !== 'none') box.filter = ink(resolveLengths(css['filter'], context)) as never
+  // A shadow with no opacity draws nothing, but the filter around it would still flatten the box on Android.
+  const filter = css['filter']?.replaceAll(/drop-shadow\([^()]*(?:transparent|rgba\([^()]*,\s*0\))[^()]*\)/gu, '').trim()
+  if (filter !== undefined && filter !== '' && filter !== 'none') box.filter = ink(resolveLengths(filter, context)) as never
   const steps = transforms(css, context)
   if (steps.length > 0) box.transform = steps as never
   if (css['transform-origin'] !== undefined) {
@@ -453,9 +455,13 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
 const FLEX_VALUES: Readonly<Record<string, string>> = { start: 'flex-start', end: 'flex-end', left: 'flex-start', right: 'flex-end', normal: 'stretch', 'self-start': 'flex-start', 'self-end': 'flex-end' }
 const align = (value: string): string => FLEX_VALUES[value] ?? value.replace(/^(?:safe|unsafe|first|last) /u, '')
 
-/** Font family for a CSS stack and weight; the app bundles the two cuts of the web's face it uses. */
+/** The platform's own fixed-width face, which `ui-monospace` and `monospace` name. */
+const MONOSPACE = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
+
+/** Font family for a CSS stack and weight; the app bundles the two cuts of each web face it uses. */
 function fontFamily(stack: string, weight: number): string {
-  if (/monospace|code/iu.test(stack)) return 'monospace'
+  if (/^\s*["']?Google Sans Code/iu.test(stack)) return weight >= 500 ? 'GoogleSansCode-Medium' : 'GoogleSansCode-Regular'
+  if (/mono|code/iu.test(stack)) return MONOSPACE
   return weight >= 500 ? 'GoogleSansFlex-Medium' : 'GoogleSansFlex-Regular'
 }
 
@@ -469,7 +475,7 @@ function plainColors(value: string): string {
 }
 
 /** Whether a box takes part in the flow its siblings stack in. */
-function inFlow(style: Computed): boolean { return style.box.position !== 'absolute' && style.display !== 'none' && !style.inline }
+export function inFlow(style: Computed): boolean { return style.box.position !== 'absolute' && style.display !== 'none' && !style.inline }
 /** Whether a first child's margin reaches past its parent's top edge: nothing separates the two. */
 function passesMargin(style: Computed): boolean {
   const { box } = style
@@ -478,14 +484,60 @@ function passesMargin(style: Computed): boolean {
 
 const EMPTY_VARS: Record<string, string> = {}
 
-/** Compute a node's style once per window and theme state. */
+/** Number of an object, for keys. */
+const ids = new WeakMap<object, number>()
+let lastId = 0
+function idOf(value: object): number {
+  let id = ids.get(value)
+  if (id === undefined) ids.set(value, id = ++lastId)
+  return id
+}
+
+/** What a computed style hands to the boxes inside it, as a key: equal keys style equal children equally. */
+const legacies = new WeakMap<Computed, number>()
+const legacyIds = new Map<string, number>()
+function legacy(style: Computed): number {
+  let id = legacies.get(style)
+  if (id !== undefined) return id
+  const { css } = style
+  let key = `${idOf(style.vars)}|${style.fontSize}|${style.display}|${style.definite}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}`
+  for (const name of INHERITED) key += `|${css[name]}`
+  id = legacyIds.get(key)
+  if (id === undefined) legacyIds.set(key, id = legacyIds.size + 1)
+  legacies.set(style, id)
+  return id
+}
+
+/** Styles of the current version by everything they depend on. */
+const shared = new Map<string, Computed>()
+let sharedVersion = -1
+
+/** The box layout sees around a node: `display: contents` elements draw none. */
+function holderOf(node: StyleNode): Computed | undefined {
+  let holder = node.parent
+  while (holder !== undefined && compute(holder).display === 'contents') holder = holder.parent
+  return holder === undefined ? undefined : compute(holder)
+}
+
+/** Compute a node's style once per window and theme state; nodes that depend on the same facts share one style. */
 export function compute(node: StyleNode): Computed {
   const cached = node.computed as Computed | undefined
   const version = styleVersion()
   if (cached?.version === version) return cached
+  if (sharedVersion !== version) { shared.clear(); legacyIds.clear(); sharedVersion = version }
   const parent = node.parent === undefined ? undefined : compute(node.parent)
-  const matched = node.rules()
+  const outer = holderOf(node)
+  const set = node.rules()
+  const borrowed = set.borrows || (node.inline !== undefined && Object.entries(node.inline).some(([name, value]) => borrows(name, value)))
+  let key = `${node.pseudoOf === undefined ? node.tag : ':'}|${set.id}|${parent === undefined ? '' : borrowed ? `=${idOf(parent)}` : legacy(parent)}|${outer === undefined ? '' : outer === parent ? '^' : legacy(outer)}|${node.inlineKey()}`
+  if (node.position !== undefined) key += `|${node.position.index === 0}|${node.position.above}`
+  let style = shared.get(key)
+  if (style === undefined) shared.set(key, style = cascade(node, set.rules, parent, outer, version))
+  node.computed = style
+  return style
+}
 
+function cascade(node: StyleNode, matched: readonly Matched[], parent: Computed | undefined, outer: Computed | undefined, version: number): Computed {
   const normal: { d: readonly Declaration[]; important: boolean }[] = matched.map(rule => ({ d: rule.declarations, important: false }))
   const passes = [...normal, ...matched.filter(rule => rule.declarations.some(entry => entry[2] === 1)).map(rule => ({ d: rule.declarations, important: true }))]
   let vars = parent?.vars ?? EMPTY_VARS
@@ -533,10 +585,6 @@ export function compute(node: StyleNode): Computed {
   if (css['color'] === undefined || /^currentcolor$/iu.test(css['color'])) css['color'] = parent?.css['color'] ?? '#000'
   const color = css['color']
 
-  // A `display: contents` element draws no box, so layout looks past it to the box around it.
-  let holder = node.parent
-  while (holder !== undefined && compute(holder).display === 'contents') holder = holder.parent
-  const outer = holder === undefined ? undefined : compute(holder)
   const tagInline = node.pseudoOf !== undefined || INLINE_TAGS.has(node.tag)
   let display = css['display'] ?? (tagInline ? 'inline' : INLINE_BLOCK_TAGS.has(node.tag) ? 'inline-block' : 'block')
   const position = css['position'] ?? 'static'
@@ -576,7 +624,9 @@ export function compute(node: StyleNode): Computed {
 
   const clipX = css['overflow-x'] ?? 'visible'
   const clipY = css['overflow-y'] ?? 'visible'
-  if (clipX !== 'visible' || clipY !== 'visible') box.overflow = 'hidden'
+  // Native boxes clip both axes or neither; `clip visible` asks for the open axis, and the window ends the other.
+  const open = (clipX === 'clip' && clipY === 'visible') || (clipX === 'visible' && clipY === 'clip')
+  if (!open && (clipX !== 'visible' || clipY !== 'visible')) box.overflow = 'hidden'
   const text = textStyle(css, fontSize, color)
 
   if (!outOfFlow && outer !== undefined) {
@@ -596,7 +646,7 @@ export function compute(node: StyleNode): Computed {
       if (css['align-self'] !== undefined && css['align-self'] !== 'auto') box.alignSelf = align(css['align-self']) as never
     } else if (outer.flex) {
       if (css['justify-self'] !== undefined) box.alignSelf = align(css['justify-self']) as never
-    } else if (inline || /^(?:fit-content|max-content|min-content)$/u.test(css['width'] ?? '')) {
+    } else if (inline || (node.tag === 'button' && (css['width'] ?? 'auto') === 'auto') || /^(?:fit-content|max-content|min-content)$/u.test(css['width'] ?? '')) {
       const along = outer.css['text-align']
       box.alignSelf = along === 'center' ? 'center' : along === 'right' || along === 'end' ? 'flex-end' : 'flex-start'
       box.maxWidth ??= '100%'
@@ -607,9 +657,7 @@ export function compute(node: StyleNode): Computed {
   // Vertical margins of blocks that touch become the larger of the two instead of their sum.
   const collapses = outer !== undefined && !outer.flex && !outOfFlow && !inline && typeof box.marginTop === 'number' && box.marginTop > 0
   if (collapses && node.position !== undefined) {
-    let before = node.position.previous
-    while (before !== undefined && !inFlow(compute(before))) before = before.position?.previous
-    const touching = before !== undefined ? compute(before).box.marginBottom : node.position.index === 0 && passesMargin(outer) ? outer.margin : 0
+    const touching = node.position.above ?? (node.position.index === 0 && passesMargin(outer) ? outer.margin : 0)
     if (typeof touching === 'number' && touching > 0) box.marginTop = Math.max(0, (box.marginTop as number) - touching)
   }
 
@@ -619,7 +667,7 @@ export function compute(node: StyleNode): Computed {
     ? Number(css['flex-grow'] ?? 0) > 0
     : heightText === undefined && !/^(?:center|flex-start|flex-end|start|end|baseline)$/u.test(css['align-self'] ?? outer.css['align-items'] ?? 'stretch'))
   const definite = stated !== undefined ? stated.pct === 0 || outer === undefined || outer.definite || outOfFlow
-    : (outOfFlow && css['top'] !== undefined && css['top'] !== 'auto' && css['bottom'] !== undefined && css['bottom'] !== 'auto') || stretched
+    : (outOfFlow && css['top'] !== undefined && css['top'] !== 'auto' && css['bottom'] !== undefined && css['bottom'] !== 'auto') || stretched || box.aspectRatio !== undefined
   // A percentage of a height that depends on its content is `auto`.
   if (!outOfFlow && outer !== undefined && !outer.definite) for (const name of ['height', 'minHeight', 'maxHeight'] as const) if (typeof box[name] === 'string') delete box[name]
 
@@ -634,7 +682,7 @@ export function compute(node: StyleNode): Computed {
   const animated = animations(css, box, scope, vars, context, color)
   const moved = transitions(css, box)
   const blur = /blur\(([^)]*(?:\([^)]*\))?[^)]*)\)/u.exec(css['backdrop-filter'] ?? '')
-  const computed: Computed = {
+  return {
     version, vars, css, fontSize, display, flex, inline, fixed: position === 'fixed', box, text, lines,
     scrollX: clipX === 'auto' || clipX === 'scroll', scrollY: clipY === 'auto' || clipY === 'scroll',
     blur: blur === null ? 0 : length(blur[1] ?? '0', context)?.px ?? 0,
@@ -644,8 +692,19 @@ export function compute(node: StyleNode): Computed {
     sticky: position !== 'sticky' ? undefined : { top: length(css['top'] ?? 'auto', context)?.px, bottom: length(css['bottom'] ?? 'auto', context)?.px },
     definite, collapses, margin: outer?.flex === true || outOfFlow ? undefined : length(css['margin-top'] ?? '0', context)?.px,
   }
-  node.computed = computed
-  return computed
+}
+
+/** Whether two styles draw the same, custom properties aside. */
+export function sameStyle(a: Computed, b: Computed): boolean {
+  if (a === b) return true
+  for (const name of Object.keys(a) as (keyof Computed)[]) if (name !== 'version' && name !== 'vars' && !equal(a[name], b[name])) return false
+  return true
+}
+function equal(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+  const names = Object.keys(a)
+  return names.length === Object.keys(b).length && names.every(name => equal((a as Record<string, unknown>)[name], (b as Record<string, unknown>)[name]))
 }
 
 function textStyle(css: Longhands, fontSize: number, color: string): Style {

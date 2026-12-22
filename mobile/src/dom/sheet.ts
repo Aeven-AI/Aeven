@@ -1,11 +1,12 @@
 /**
- * The cascade: matches compiled web rules against a tree of style nodes and returns each node's declarations.
+ * The cascade: matches compiled web rules against a tree of nodes and returns each node's declarations.
  *
- * Nodes are interned: elements with the same tag, classes, matched attributes and state under the same parent node share
- * one node, so its style is computed once however many elements use it.
+ * Two trees are interned. A match node is what selectors can see: tag, classes, tested attributes, state and place. A
+ * style node adds inline declarations and the parent's computed values. Changing a value high up makes new style nodes
+ * below it, but every match below it stands.
  */
 
-import { getEnv, invalidateStyles, matchesMedia, styleVersion } from './env'
+import { getEnv, invalidateMatches, matchesMedia, matchVersion } from './env'
 
 type AttributeTest = readonly [name: string, operator?: string, value?: string]
 type Pseudo = readonly [name: string, argument?: string | readonly Selector[]]
@@ -27,9 +28,17 @@ export const FOCUS_WITHIN = 4
 export const EMPTY = 8
 
 /** Place among element siblings, known only for elements a structural rule can reach. */
-export interface Position { readonly index: number; readonly count: number; readonly previous?: StyleNode | undefined }
+export interface Position {
+  /** Place from the start: exact when a rule counts children, else only 0 or 1. */
+  readonly index: number
+  readonly last: boolean
+  /** The sibling before, for `+` and `~`. */
+  readonly previous: MatchNode | undefined
+  /** Bottom margin of the block before, or undefined when none is; it collapses with this box's top margin. */
+  readonly above: number | undefined
+}
 
-interface Entry { readonly selector: Selector; readonly rule: Rule; readonly order: number; readonly scope: CompiledSheet }
+interface Entry { readonly selector: Selector; readonly rule: Rule; readonly order: number; readonly scope: CompiledSheet; readonly need: number; readonly need2: number; readonly structural: boolean; readonly counted: boolean }
 
 const byClass = new Map<string, Entry[]>()
 const byTag = new Map<string, Entry[]>()
@@ -47,11 +56,62 @@ function noteSelector(selector: Selector): void {
   note(selector.m)
   selector.u?.forEach(([, compound]) => { note(compound) })
 }
-function push(map: Map<string, Entry[]>, key: string, entry: Entry): void {
+function push<T>(map: Map<string, T[]>, key: string, entry: T): void {
   const list = map.get(key)
   if (list === undefined) map.set(key, [entry])
   else list.push(entry)
 }
+
+/** Two-word filter of class names: a name absent from an ancestor filter is on no ancestor. */
+const bits = new Map<string, number>()
+function bit(name: string): number {
+  let found = bits.get(name)
+  if (found === undefined) {
+    let hash = 5381
+    for (let at = 0; at < name.length; at++) hash = (hash * 33) ^ name.charCodeAt(at)
+    bits.set(name, found = (hash >>> 0) % 64)
+  }
+  return found
+}
+function filterOf(names: readonly string[], from = 0, from2 = 0): readonly [number, number] {
+  let low = from
+  let high = from2
+  for (const name of names) { const at = bit(name); if (at < 32) low |= 1 << at; else high |= 1 << (at - 32) }
+  return [low, high]
+}
+/** Classes a selector needs somewhere above its subject. */
+function needs(selector: Selector): readonly [number, number] {
+  return filterOf((selector.u ?? []).flatMap(([combinator, compound], at) => combinator === '+' || combinator === '~' || (at > 0 && /[+~]/u.test(selector.u?.[at - 1]?.[0] ?? '')) ? [] : compound.c))
+}
+
+/** Every compound some selector tests on an ancestor: all that an element's descendants can tell about it. */
+interface Above { readonly id: number; readonly compound: Compound; readonly positional: boolean }
+const aboveKnown = new Set<string>()
+const aboveByClass = new Map<string, Above[]>()
+const aboveByTag = new Map<string, Above[]>()
+const aboveRest: Above[] = []
+let sheetEpoch = 0
+function noteAbove(selector: Selector): void {
+  for (const [, compound] of selector.u ?? []) {
+    noteInner(compound)
+    const key = JSON.stringify(compound)
+    if (aboveKnown.has(key)) continue
+    aboveKnown.add(key)
+    const entry = { id: aboveKnown.size, compound, positional: usesPosition(compound) }
+    const [name] = compound.c
+    if (name !== undefined) push(aboveByClass, name, entry)
+    else if (compound.t !== undefined) push(aboveByTag, compound.t, entry)
+    else aboveRest.push(entry)
+  }
+  noteInner(selector.m)
+}
+function noteInner(compound: Compound): void {
+  for (const [, argument] of compound.p) if (Array.isArray(argument)) for (const inner of argument as Selector[]) noteAbove(inner)
+}
+
+/** One distinct chain of ancestors as selectors see it; elements under equal chains share their match nodes. */
+interface Lineage { readonly id: number; readonly empty: boolean; readonly children: Map<string, MatchNode> }
+const lineages = new Map<string, Lineage>()
 
 let pending = false
 
@@ -65,7 +125,11 @@ export function registerSheet(sheet: CompiledSheet): Readonly<Record<string, str
     const at = order++
     for (const selector of rule.s) {
       noteSelector(selector)
-      const entry = { selector, rule, order: at, scope: sheet }
+      // Nothing hovers on a touch screen.
+      if (hovers(selector)) continue
+      noteAbove(selector)
+      const [need, need2] = needs(selector)
+      const entry = { selector, rule, order: at, scope: sheet, need, need2, structural: usesPosition(selector.m) || selector.u?.[0]?.[0] === '+' || selector.u?.[0]?.[0] === '~', counted: usesPosition(selector.m, COUNTED) }
       const [firstClass] = selector.m.c
       const [firstAttribute] = selector.m.a
       if (firstClass !== undefined) push(byClass, firstClass, entry)
@@ -74,9 +138,10 @@ export function registerSheet(sheet: CompiledSheet): Readonly<Record<string, str
       else universal.push(entry)
     }
   }
+  sheetEpoch++
   if (!pending) {
     pending = true
-    queueMicrotask(() => { pending = false; invalidateStyles() })
+    queueMicrotask(() => { pending = false; invalidateMatches() })
   }
   return sheet.classes
 }
@@ -89,90 +154,196 @@ const mediaCache = new Map<string, boolean>()
 let mediaVersion = -1
 /** Match a media query, once per window state. */
 export function media(query: string): boolean {
-  if (mediaVersion !== styleVersion()) { mediaCache.clear(); mediaVersion = styleVersion() }
+  if (mediaVersion !== matchVersion()) { mediaCache.clear(); mediaVersion = matchVersion() }
   let result = mediaCache.get(query)
   if (result === undefined) mediaCache.set(query, result = matchesMedia(query))
   return result
 }
 
-/** One interned element style: identity, ancestry, and lazily computed declarations. */
-export class StyleNode {
+/** One distinct list of matched rules in ascending priority; every node the same rules reach shares it. */
+export interface RuleSet {
+  readonly id: number
+  readonly rules: readonly Matched[]
+  /** Whether a rule takes a property from the parent that does not inherit on its own, as `border-radius: inherit` does. */
+  readonly borrows: boolean
+}
+const ruleSets = new Map<string, RuleSet>()
+function ruleSet(rules: Matched[]): RuleSet {
+  rules.sort(bySpecificity)
+  const key = rules.map(rule => rule.order).join()
+  let set = ruleSets.get(key)
+  if (set === undefined) ruleSets.set(key, set = { id: ruleSets.size, rules, borrows: rules.some(rule => rule.declarations.some(([property, value]) => borrows(property, value))) })
+  return set
+}
+const PASSED_ON = /^(?:font|color|line-height|letter-spacing|text-align|white-space|cursor|--)/u
+/** Whether a declaration reads a parent's value that inheritance would not carry. */
+export function borrows(property: string, value: string): boolean { return value === 'inherit' && !PASSED_ON.test(property) }
+const NO_RULES = ruleSet([])
+
+type Matches = { readonly version: number; readonly own: RuleSet; readonly structural: boolean; readonly counted: boolean; readonly pseudo: ReadonlyMap<string, RuleSet> }
+
+/** What selectors see of an element, and the rules that reach it. */
+export class MatchNode {
   readonly classes: readonly string[]
-  private readonly children = new Map<string, StyleNode>()
-  private matched: { readonly own: Matched[]; readonly structural: boolean; readonly pseudo: Map<string, Matched[]> } | undefined
+  /** Its tag, classes and tested attributes as text: what a sibling's rules read. */
+  readonly signature: string
+  /** Class filter of every ancestor, for ruling a selector out without climbing. */
+  readonly above: number
+  readonly above2: number
+  private line: Lineage | undefined
+  private lineEpoch = -1
+  private placed = false
+  private matched: Matches | undefined
+
+  constructor(
+    readonly parent: MatchNode | undefined, readonly tag: string, className: string,
+    readonly attributes: Readonly<Record<string, string>>, readonly state: number, readonly position: Position | undefined,
+  ) {
+    this.signature = `${tag}.${className}${JSON.stringify(attributes)}`
+    this.classes = className === '' ? [] : className.split(/\s+/u).filter(Boolean)
+    const above = parent === undefined ? [0, 0] as const : filterOf(parent.classes, parent.above, parent.above2)
+    this.above = above[0]
+    this.above2 = above[1]
+  }
+
+  child(tag: string, className: string, attributes: Readonly<Record<string, string>>, state: number, position: Position | undefined): MatchNode {
+    let key = `${tag}|${className}|${state}`
+    for (const name in attributes) key += `|${name}=${attributes[name]}`
+    if (position !== undefined) key += `#${position.index}/${position.last}/${position.previous === undefined ? '' : `${position.previous.signature}`}`
+    const { children } = this.lineage()
+    let node = children.get(key)
+    if (node === undefined) {
+      if (children.size > 4000) children.clear()
+      children.set(key, node = new MatchNode(this, tag, className, attributes, state, position))
+    }
+    return node
+  }
+
+  /** What this element and those above it look like to the selectors of its descendants. */
+  lineage(): Lineage {
+    if (this.line !== undefined && this.lineEpoch === sheetEpoch) return this.line
+    this.lineEpoch = sheetEpoch
+    this.placed = false
+    let ids = ''
+    const consider = (list: readonly Above[] | undefined): void => {
+      if (list === undefined) return
+      for (const entry of list) {
+        if (entry.positional && this.position === undefined && entry.compound.c.every(name => this.classes.includes(name)) && (entry.compound.t === undefined || entry.compound.t === this.tag)) this.placed = true
+        if (matchesCompound(this, entry.compound)) ids += `${entry.id},`
+      }
+    }
+    for (const name of this.classes) consider(aboveByClass.get(name))
+    consider(aboveByTag.get(this.tag))
+    consider(aboveRest)
+    const above = this.parent?.lineage()
+    // Elements no selector asks about are alike, however many stand between two that matter.
+    if (ids === '' && above?.empty === true) return (this.line = above)
+    const key = `${sheetEpoch}:${above?.id ?? ''}|${ids}`
+    let line = lineages.get(key)
+    if (line === undefined) lineages.set(key, line = { id: lineages.size + 1, empty: ids === '', children: new Map() })
+    return (this.line = line)
+  }
+  /** Whether a selector tests this element's place on behalf of a descendant. */
+  placedForOthers(): boolean { this.lineage(); return this.placed }
+
+  rules(): Matches {
+    const version = matchVersion()
+    if (this.matched?.version === version) return this.matched
+    const own: Matched[] = []
+    const pseudo = new Map<string, Matched[]>()
+    let structural = false
+    let counted = false
+    const consider = (list: readonly Entry[] | undefined): void => {
+      if (list === undefined) return
+      for (const entry of list) {
+        if ((this.above & entry.need) !== entry.need || (this.above2 & entry.need2) !== entry.need2) continue
+        if (entry.rule.q !== undefined && !entry.rule.q.every(media)) continue
+        const { selector } = entry
+        if (entry.structural && this.position === undefined && (selector.m.t === undefined || selector.m.t === this.tag) && selector.m.c.every(name => this.classes.includes(name))) structural = true
+        if (entry.counted && selector.m.c.every(name => this.classes.includes(name))) counted = true
+        if (!matches(this, selector)) continue
+        const found = { declarations: entry.rule.d, specificity: selector.s, order: entry.order, scope: entry.scope }
+        if (selector.e === undefined) own.push(found)
+        else {
+          const known = pseudo.get(selector.e)
+          if (known === undefined) pseudo.set(selector.e, [found])
+          else known.push(found)
+        }
+      }
+    }
+    for (const name of this.classes) consider(byClass.get(name))
+    for (const name in this.attributes) consider(byAttribute.get(name))
+    consider(byTag.get(this.tag))
+    consider(universal)
+    return (this.matched = { version, own: ruleSet(own), structural, counted, pseudo: new Map([...pseudo].map(([name, list]) => [name, ruleSet(list)])) })
+  }
+}
+
+const inlineKeys = new WeakMap<object, string>()
+let matchIds = 0
+const matchKeys = new WeakMap<MatchNode, number>()
+function matchKey(node: MatchNode): number {
+  let key = matchKeys.get(node)
+  if (key === undefined) matchKeys.set(node, key = ++matchIds)
+  return key
+}
+
+/** One interned element style: its match, inline declarations, and lazily computed values. */
+export class StyleNode {
+  private readonly children = new Map<string | number, StyleNode>()
   /** Computed style slot owned by `computed.ts`. */
   computed: unknown
 
   constructor(
     readonly parent: StyleNode | undefined,
-    readonly tag: string,
-    className: string,
-    readonly attributes: Readonly<Record<string, string>>,
-    readonly state: number,
-    readonly position: Position | undefined,
+    readonly match: MatchNode,
     readonly inline: Readonly<Record<string, string>> | undefined,
+    readonly position?: Position,
     readonly pseudoOf?: { readonly host: StyleNode; readonly name: string },
-  ) {
-    this.classes = className === '' ? [] : className.split(/\s+/u).filter(Boolean)
-  }
+  ) {}
+
+  get tag(): string { return this.match.tag }
+  get classes(): readonly string[] { return this.match.classes }
+  get attributes(): Readonly<Record<string, string>> { return this.match.attributes }
+  get state(): number { return this.match.state }
 
   /** Intern the child node for an element of this node. */
   child(tag: string, className: string, attributes: Readonly<Record<string, string>>, state: number, position: Position | undefined, inline: Readonly<Record<string, string>> | undefined): StyleNode {
-    let key = `${tag}|${className}|${state}`
-    for (const name in attributes) key += `|${name}=${attributes[name]}`
-    if (position !== undefined) key += `#${position.index}/${position.count}/${position.previous === undefined ? '' : `${position.previous.tag}.${position.previous.classes.join('.')}`}`
-    if (inline !== undefined) key += JSON.stringify(inline)
+    const match = this.match.child(tag, className, attributes, state, position)
+    let key: string | number = matchKey(match)
+    if (position?.above !== undefined) key = `${key}^${position.above}`
+    if (inline !== undefined) {
+      let text = inlineKeys.get(inline)
+      if (text === undefined) inlineKeys.set(inline, text = JSON.stringify(inline))
+      key = `${key}${text}`
+    }
     let node = this.children.get(key)
     if (node === undefined) {
       if (this.children.size > 600) this.children.clear()
-      this.children.set(key, node = new StyleNode(this, tag, className, attributes, state, position, inline))
+      this.children.set(key, node = new StyleNode(this, match, inline, position))
     }
     return node
   }
 
-  private match(): NonNullable<StyleNode['matched']> {
-    if (this.matched !== undefined) return this.matched
-    const own: Matched[] = []
-    const pseudo = new Map<string, Matched[]>()
-    let structural = false
-    const consider = (entry: Entry): void => {
-      if (entry.rule.q !== undefined && !entry.rule.q.every(media)) return
-      const { selector } = entry
-      if (this.position === undefined && usesPosition(selector.m) && (selector.m.t === undefined || selector.m.t === this.tag) && selector.m.c.every(name => this.classes.includes(name))) structural = true
-      if (selector.u?.[0] !== undefined && (selector.u[0][0] === '+' || selector.u[0][0] === '~') && this.position === undefined) structural = true
-      if (!matches(this, selector)) return
-      const found = { declarations: entry.rule.d, specificity: selector.s, order: entry.order, scope: entry.scope }
-      if (selector.e === undefined) own.push(found)
-      else {
-        const list = pseudo.get(selector.e)
-        if (list === undefined) pseudo.set(selector.e, [found])
-        else list.push(found)
-      }
-    }
-    for (const name of this.classes) byClass.get(name)?.forEach(consider)
-    for (const name in this.attributes) byAttribute.get(name)?.forEach(consider)
-    byTag.get(this.tag)?.forEach(consider)
-    universal.forEach(consider)
-    own.sort(bySpecificity)
-    for (const list of pseudo.values()) list.sort(bySpecificity)
-    return (this.matched = { own, structural, pseudo })
+  /** Matched rules in ascending priority. */
+  rules(): RuleSet {
+    return this.pseudoOf !== undefined ? this.pseudoOf.host.match.rules().pseudo.get(this.pseudoOf.name) ?? NO_RULES : this.match.rules().own
   }
 
-  /** Matched rules in ascending priority. */
-  rules(): readonly Matched[] {
-    if (this.pseudoOf !== undefined) return this.pseudoOf.host.match().pseudo.get(this.pseudoOf.name) ?? []
-    return this.match().own
-  }
+  /** Inline declarations as text, for telling two nodes apart. */
+  inlineKey(): string { return this.inline === undefined ? '' : inlineKeys.get(this.inline) ?? JSON.stringify(this.inline) }
 
   /** Whether a rule about sibling position could apply, so the element must learn its position. */
-  needsPosition(): boolean { return this.match().structural }
+  needsPosition(): boolean { return this.match.rules().structural || this.match.placedForOthers() }
+  /** Whether a rule counts children, so the exact place matters. */
+  needsCount(): boolean { return this.match.rules().counted }
 
   /** The node of a pseudo-element some rule styles, or undefined. */
   pseudo(name: string): StyleNode | undefined {
-    if (!this.match().pseudo.has(name)) return undefined
+    if (!this.match.rules().pseudo.has(name)) return undefined
     const key = `::${name}`
     let node = this.children.get(key)
-    if (node === undefined) this.children.set(key, node = new StyleNode(this, key, '', {}, 0, undefined, undefined, { host: this, name }))
+    if (node === undefined) this.children.set(key, node = new StyleNode(this, new MatchNode(this.match, key, '', {}, 0, undefined), undefined, undefined, { host: this, name }))
     return node
   }
 }
@@ -181,17 +352,22 @@ export interface Matched { readonly declarations: readonly Declaration[]; readon
 function bySpecificity(a: Matched, b: Matched): number { return a.specificity - b.specificity || a.order - b.order }
 
 const POSITION = new Set(['first-child', 'last-child', 'only-child', 'nth-child', 'nth-of-type', 'first-of-type', 'last-of-type', 'nth-last-child'])
-function usesPosition(compound: Compound): boolean {
-  return compound.p.some(([name, argument]) => POSITION.has(name) || (Array.isArray(argument) && (argument as Selector[]).some(inner => usesPosition(inner.m))))
+function hovers(selector: Selector): boolean {
+  const has = (compound: Compound): boolean => compound.p.some(([name]) => name === 'hover')
+  return has(selector.m) || (selector.u?.some(([, compound]) => has(compound)) ?? false)
+}
+const COUNTED = new Set(['nth-child', 'nth-of-type', 'nth-last-child'])
+function usesPosition(compound: Compound, names = POSITION): boolean {
+  return compound.p.some(([name, argument]) => names.has(name) || (Array.isArray(argument) && (argument as Selector[]).some(inner => usesPosition(inner.m, names))))
 }
 
 /** Test a full selector, ancestors included. */
-export function matches(node: StyleNode, selector: Selector): boolean {
+export function matches(node: MatchNode, selector: Selector): boolean {
   if (!matchesCompound(node, selector.m)) return false
   return selector.u === undefined || climb(node, selector.u, 0)
 }
 
-function climb(node: StyleNode, up: NonNullable<Selector['u']>, at: number): boolean {
+function climb(node: MatchNode, up: NonNullable<Selector['u']>, at: number): boolean {
   const step = up[at]
   if (step === undefined) return true
   const [combinator, compound] = step
@@ -206,7 +382,7 @@ function climb(node: StyleNode, up: NonNullable<Selector['u']>, at: number): boo
   return false
 }
 
-function matchesCompound(node: StyleNode, compound: Compound): boolean {
+function matchesCompound(node: MatchNode, compound: Compound): boolean {
   if (compound.t !== undefined && compound.t !== node.tag) return false
   for (const name of compound.c) if (!node.classes.includes(name)) return false
   for (const test of compound.a) if (!matchesAttribute(node, test)) return false
@@ -214,7 +390,7 @@ function matchesCompound(node: StyleNode, compound: Compound): boolean {
   return true
 }
 
-function matchesAttribute(node: StyleNode, [name, operator, value]: AttributeTest): boolean {
+function matchesAttribute(node: MatchNode, [name, operator, value]: AttributeTest): boolean {
   const actual = name === 'class' ? node.classes.join(' ') : node.attributes[name]
   if (actual === undefined) return false
   if (operator === undefined || value === undefined) return true
@@ -229,7 +405,7 @@ function matchesAttribute(node: StyleNode, [name, operator, value]: AttributeTes
   }
 }
 
-function matchesPseudo(node: StyleNode, [name, argument]: Pseudo): boolean {
+function matchesPseudo(node: MatchNode, [name, argument]: Pseudo): boolean {
   switch (name) {
     case 'root': return node.parent === undefined
     case 'not': return !(argument as readonly Selector[]).some(inner => matches(node, inner))
@@ -244,8 +420,8 @@ function matchesPseudo(node: StyleNode, [name, argument]: Pseudo): boolean {
     case 'focus-within': return (node.state & (FOCUS | FOCUS_WITHIN)) !== 0
     case 'empty': return (node.state & EMPTY) !== 0
     case 'first-child': return node.position?.index === 0
-    case 'last-child': return node.position !== undefined && node.position.index === node.position.count - 1
-    case 'only-child': return node.position?.count === 1
+    case 'last-child': return node.position?.last === true
+    case 'only-child': return node.position?.index === 0 && node.position.last
     case 'nth-child': case 'nth-of-type': return node.position !== undefined && nth(argument as string, node.position.index + 1)
     default: return false
   }

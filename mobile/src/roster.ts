@@ -2,7 +2,7 @@
  * The client plugins the native app runs, in the order the web app's Host serves them.
  *
  * Left out: the module loader and hot reload (Metro does both), the plugin runner, and the desktop's updater and
- * directory picker.
+ * folder picker: a new workspace is named here, as on every surface Æven Cloud serves.
  */
 
 import * as p0 from '@aeven/api-gateway/client'
@@ -66,6 +66,7 @@ import * as p57 from '@aeven/api-workspace-controller/client'
 import * as p58 from '@aeven/client-connection/client'
 import * as p59 from '@aeven/api-terminal-controller/client'
 import * as p60 from '@aeven/subscription-auth/client'
+import * as p61 from '@aeven/client-ui-workspace-name/client'
 
 /** Plugin modules by package name. */
 export const ROSTER: readonly (readonly [name: string, plugin: unknown])[] = [
@@ -130,4 +131,5 @@ export const ROSTER: readonly (readonly [name: string, plugin: unknown])[] = [
   ['@aeven/client-connection', p58],
   ['@aeven/api-terminal-controller', p59],
   ['@aeven/subscription-auth', p60],
+  ['@aeven/client-ui-workspace-name', p61],
 ]

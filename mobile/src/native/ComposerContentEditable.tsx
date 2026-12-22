@@ -9,12 +9,12 @@ import {
   $createPoint, $createRangeSelection, $getRoot, $isDecoratorNode, $isElementNode, $isLineBreakNode, $isTextNode, $setSelection, KEY_SPACE_COMMAND,
   type ElementNode, type LexicalEditor, type NodeKey,
 } from 'lexical'
-import { use, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { use, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
 import { Text, TextInput, type TextInput as Field } from 'react-native'
 import { compute } from '../dom/computed'
 import { DomEvent, dispatch, document, DomElement, trackMounted } from '../dom/document'
 import { bodySurroundings, owners, SurroundingsContext } from '../dom/elements'
-import { FOCUS, relevantAttributes } from '../dom/sheet'
+import { FOCUS, relevantAttributes, type StyleNode } from '../dom/sheet'
 
 interface Props { readonly editor: LexicalEditor | null; readonly editable: boolean; readonly className?: string; readonly placeholder?: string; readonly [name: string]: unknown }
 
@@ -82,7 +82,8 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
   const latest = useRef(snapshot)
   const field = useRef<Field>(null)
   const selection = useRef({ start: 0, end: 0 })
-  const [element] = useState(() => new DomElement('div'))
+  const [, rerender] = useReducer((count: number) => count + 1, 0)
+  const [element] = useState(() => { const created = new DomElement('div'); created.update = rerender; return created })
   element.props = { ...props, 'data-composer-input': true, 'contenteditable': editable, 'role': 'textbox' }
   element.parentElement = around.element
 
@@ -157,16 +158,20 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
     setCaret({ start: next.text.length, end: next.text.length })
   }
 
-  const node = around.node.child('div', typeof props.className === 'string' ? props.className : '', { ...relevantAttributes(element.props), contenteditable: String(editable) }, focused ? FOCUS : 0, undefined, undefined)
+  const attributes = { ...relevantAttributes(element.props), contenteditable: String(editable) }
+  const nodeUnder = (parent: StyleNode): StyleNode => parent.child('div', typeof props.className === 'string' ? props.className : '', attributes, focused ? FOCUS : 0, undefined, undefined)
+  const node = nodeUnder(around.element.node as StyleNode)
   const style = compute(node)
+  element.nodeUnder = nodeUnder
   element.node = node
+  element.drawn = [style]
   const { minHeight, maxHeight, ...box } = style.box
   return (
     <TextInput
       ref={(native) => { field.current = native; element.native = native as never; if (native !== null) owners.set(native, element) }}
       multiline
       editable={editable && editor !== null}
-      style={[style.text, { textAlignVertical: 'top' }, box, { minHeight, maxHeight }] as never}
+      style={[style.text, { textAlignVertical: 'top' }, box, { minHeight: minHeight ?? style.text.lineHeight, maxHeight }] as never}
       underlineColorAndroid="transparent"
       accessibilityLabel={typeof props['aria-label'] === 'string' ? props['aria-label'] : undefined}
       selection={caret}

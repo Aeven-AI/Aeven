@@ -21,6 +21,8 @@ export function App(): ReactElement {
   const [loaded] = useFonts({
     'GoogleSansFlex-Regular': require('../assets/fonts/GoogleSansFlex-Regular.ttf') as number,
     'GoogleSansFlex-Medium': require('../assets/fonts/GoogleSansFlex-Medium.ttf') as number,
+    'GoogleSansCode-Regular': require('../assets/fonts/GoogleSansCode-Regular.ttf') as number,
+    'GoogleSansCode-Medium': require('../assets/fonts/GoogleSansCode-Medium.ttf') as number,
   })
   const fonts = loaded && painted
   useEffect(() => { void boot() }, [])

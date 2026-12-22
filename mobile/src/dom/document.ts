@@ -6,7 +6,7 @@
  */
 
 import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
-import { matches, registerSheet, relevantAttributes, StyleNode } from './sheet'
+import { matches, MatchNode, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
 
 type Listener = ((event: DomEvent) => void) | { handleEvent(event: DomEvent): void }
@@ -121,6 +121,78 @@ export interface NativeHandle {
 
 const mounted = new Set<DomElement>()
 
+/**
+ * An element's children in tree order.
+ *
+ * React mounts siblings in order and before their parent, so the first arrivals need no comparison. A child arriving at
+ * a settled parent is placed by comparing native views, from the end, where most insertions land.
+ */
+class ChildList {
+  private readonly list: DomElement[] = []
+  private readonly late = new Set<DomElement>()
+  private places: Map<DomElement, number> | undefined
+  private told = false
+  /** Set once the parent itself has mounted. */
+  settled = false
+
+  constructor(private readonly parent: DomElement) {}
+
+  get size(): number { return this.list.length + this.late.size }
+  [Symbol.iterator](): Iterator<DomElement> { return [...this.ordered()][Symbol.iterator]() }
+
+  add(child: DomElement): void {
+    if (this.late.has(child) || this.list.includes(child)) return
+    if (this.settled && this.list.length > 0) this.late.add(child)
+    else this.list.push(child)
+    this.changed()
+  }
+  delete(child: DomElement): void {
+    if (!this.late.delete(child)) {
+      const at = this.list.indexOf(child)
+      if (at < 0) return
+      this.list.splice(at, 1)
+    }
+    this.changed()
+  }
+  ordered(): DomElement[] {
+    if (this.late.size > 0) {
+      for (const child of this.late) {
+        const own = child.placed()
+        let at = this.list.length
+        while (own !== undefined && at > 0) {
+          const before = this.list[at - 1]?.placed()
+          if (before !== undefined && ((before.compareDocumentPosition?.(own) ?? 4) & 4) !== 0) break
+          at--
+        }
+        this.list.splice(own === undefined ? this.list.length : at, 0, child)
+      }
+      this.late.clear()
+      this.places = undefined
+    }
+    return this.list
+  }
+  /** Index of a child in tree order. */
+  indexOf(child: DomElement): number {
+    const list = this.ordered()
+    this.places ??= new Map(list.map((entry, index) => [entry, index]))
+    return this.places.get(child) ?? -1
+  }
+  /** The parent has mounted: every child it came with is in place. */
+  settle(): void { this.settled = true; this.tell() }
+
+  private changed(): void {
+    this.places = undefined
+    if (!this.settled || this.told) return
+    this.told = true
+    queueMicrotask(() => { this.tell() })
+  }
+  private tell(): void {
+    this.told = false
+    if (this.list.length + this.late.size === 0 || (this.parent.native === null && !this.parent.isConnected)) return
+    for (const child of [...this.ordered()]) child.followPlace?.()
+  }
+}
+
 /** An element: mounted by the renderer, or created by client code. */
 export class DomElement extends DomTarget {
   readonly nodeType = 1
@@ -130,7 +202,14 @@ export class DomElement extends DomTarget {
   native: NativeHandle | null = null
   node: StyleNode | undefined
   parentElement: DomElement | null = null
-  readonly childElements = new Set<DomElement>()
+  readonly childElements = new ChildList(this)
+  /** Re-reads this element's place among its siblings; set while a rule or a margin depends on it. */
+  followPlace: (() => void) | undefined
+  place: Position | undefined
+  /** Its style node under a changed parent; set by the component that draws it. */
+  nodeUnder: ((parent: StyleNode) => StyleNode) | undefined
+  /** The styles its last render drew: its own, then its pseudo-elements'. */
+  drawn: readonly unknown[] = []
   /** Re-render the host after an imperative change. */
   update: (() => void) | undefined
   readonly inlineStyle: Record<string, string> = {}
@@ -142,6 +221,8 @@ export class DomElement extends DomTarget {
   scrollPart: DomElement | undefined
   /** Native-driven scroll offset, for boxes that stick while this one scrolls. */
   scrollOffset: unknown
+  /** Whether its content is dropped while it is far from the reader; it still counts as having some. */
+  skipped = false
   /** Told when the scrolling content changes size. */
   readonly contentListeners = new Set<() => void>()
   private text = ''
@@ -162,17 +243,18 @@ export class DomElement extends DomTarget {
   get children(): DomElement[] { return this.ordered() }
   get childNodes(): DomElement[] { return this.ordered() }
   get firstElementChild(): DomElement | null { return this.ordered()[0] ?? null }
-  get firstChild(): DomElement | null { return this.firstElementChild }
+  get firstChild(): DomElement | null { return this.firstElementChild ?? (this.skipped ? new DomElement('span') : null) }
   get lastElementChild(): DomElement | null { return this.ordered().at(-1) ?? null }
   get childElementCount(): number { return this.childElements.size }
-  get nextElementSibling(): DomElement | null { const list = this.parentElement?.ordered() ?? []; return list[list.indexOf(this) + 1] ?? null }
-  get previousElementSibling(): DomElement | null { const list = this.parentElement?.ordered() ?? []; return list[list.indexOf(this) - 1] ?? null }
+  get nextElementSibling(): DomElement | null { const near = this.parentElement?.childElements; return near?.ordered()[near.indexOf(this) + 1] ?? null }
+  get previousElementSibling(): DomElement | null { const near = this.parentElement?.childElements; return near?.ordered()[near.indexOf(this) - 1] ?? null }
 
-  /** Children in visual tree order; mount order can differ after an insertion. */
-  private ordered(): DomElement[] {
-    const list = [...this.childElements]
-    if (list.length < 2 || list.some(child => child.native?.compareDocumentPosition === undefined)) return list
-    return list.sort((a, b) => ((a.native?.compareDocumentPosition?.(b.native) ?? 0) & 4) !== 0 ? -1 : 1)
+  private ordered(): DomElement[] { return this.childElements.ordered() }
+  /** A native view inside this element's place in the tree; a `display: contents` element has none of its own. */
+  placed(): NativeHandle | undefined {
+    if (this.native !== null && this.native !== undefined) return this.native.compareDocumentPosition === undefined ? undefined : this.native
+    for (const child of this.childElements) { const found = child.placed(); if (found !== undefined) return found }
+    return undefined
   }
 
   private changed(): void {
@@ -251,18 +333,25 @@ export class DomElement extends DomTarget {
   querySelectorAll(selector: string): DomElement[] {
     const scoped = selector.replaceAll(/:scope\s*>?\s*/gu, '')
     const out: DomElement[] = []
-    const visit = (element: DomElement): void => { for (const child of element.ordered()) { if (child.matches(scoped)) out.push(child); visit(child) } }
-    visit(this)
+    const tests = selectorOf(scoped)
+    const visit = (element: DomElement, above: MatchNode): void => {
+      for (const child of element.ordered()) {
+        const node = child.styleNode(above)
+        if (tests.some(test => matches(node, test))) out.push(child)
+        if (child.childElements.size > 0) visit(child, node)
+      }
+    }
+    visit(this, this.styleNode())
     return out
   }
   querySelector(selector: string): DomElement | null { return this.querySelectorAll(selector)[0] ?? null }
 
   /** A node carrying every attribute, for selector tests outside the cascade. */
-  private styleNode(): StyleNode {
+  private styleNode(above = this.parentElement?.styleNode()): MatchNode {
     const names: Record<string, string> = {}
     for (const name of [...Object.keys(this.props), ...Object.keys(this.attributes)]) { const value = this.getAttribute(name); if (value !== null) names[kebab(name)] = value }
     if (names['id'] === undefined && this.id !== '') names['id'] = this.id
-    return new StyleNode(this.parentElement?.styleNode(), this.localName, this.className, names, this.node?.state ?? 0, this.node?.position, undefined)
+    return new MatchNode(above, this.localName, this.className, names, this.node?.state ?? 0, this.node?.match.position)
   }
 
   get textContent(): string { return this.text !== '' ? this.text : textOf(this.props['children']) + [...this.childElements].filter(child => this.props['children'] === undefined || child.props['children'] === undefined).map(child => child.textContent).join('') }
