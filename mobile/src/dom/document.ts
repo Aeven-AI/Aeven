@@ -110,6 +110,8 @@ function styleDeclaration(values: Record<string, string>, changed: () => void): 
 
 /** The native view behind a mounted element. */
 export interface NativeHandle {
+  /** Height of a scroller's content as laid out, known without waiting for its event. */
+  readonly scrollHeight?: number
   getBoundingClientRect?(): { x: number; y: number; width: number; height: number }
   focus?(): void
   blur?(): void
@@ -210,6 +212,8 @@ export class DomElement extends DomTarget {
   nodeUnder: ((parent: StyleNode) => StyleNode) | undefined
   /** The styles its last render drew: its own, then its pseudo-elements'. */
   drawn: readonly unknown[] = []
+  /** Where its items' first baselines meet, in a row that aligns by them. */
+  baseline: number | undefined
   /** Re-render the host after an imperative change. */
   update: (() => void) | undefined
   readonly inlineStyle: Record<string, string> = {}
@@ -378,7 +382,9 @@ export class DomElement extends DomTarget {
   get scrollWidth(): number { return Math.max(this.scroll.width, this.offsetWidth) }
   get scrollHeight(): number {
     const beside = this.scrollPart === undefined || this.scrollPart === this ? 0 : this.offsetHeight - this.scrollPart.offsetHeight
-    return Math.max(this.scroll.height + beside, this.offsetHeight)
+    // Asked for in the commit that mounted the content, before the scroller reported its size.
+    const content = (this.scrollPart ?? this).native?.scrollHeight ?? 0
+    return Math.max((content > 0 ? content : this.scroll.height) + beside, this.offsetHeight)
   }
   get scrollTop(): number { return this.scroll.y }
   set scrollTop(value: number) { this.scrollTo({ top: value }) }
@@ -821,6 +827,9 @@ function computedStyle(element: DomElement): object {
   })
 }
 export interface DomElement { computedCss?: () => Record<string, string>; computedValue?: (property: string) => string | undefined }
+
+/** Mounted elements whose class carries a name, for the development aid. */
+export function countMounted(name: string): number { let count = 0; for (const element of mounted) if (element.className.includes(name)) count++; return count }
 
 /** Track a mounted element for identifier lookups. */
 export function trackMounted(element: DomElement): () => void {

@@ -5,13 +5,13 @@
 
 import {
   Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
-  createElement as h, type ComponentRef, type Context, type ReactElement, type ReactNode, type Ref,
+  createElement as h, type ComponentRef, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
 import { Animated as NativeAnimated, Image, Platform, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native'
 import Animated, { cubicBezier, steps } from 'react-native-reanimated'
-import { BlurView } from 'expo-blur'
+import { BlurTargetView, BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
-import { compute, easing, inFlow, sameStyle, type Computed } from './computed'
+import { compute, easing, firstBaseline, inFlow, sameStyle, type Computed } from './computed'
 import { checkVisibility, dispatch, document, DomElement, DomEvent, trackMounted, window, type NativeHandle } from './document'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
@@ -402,7 +402,12 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
   const [latched] = useState(style.moving)
   const faded = useRef(false)
   const moving = latched && style.moving
-  const own = moving ? style.box : still(style)
+  const plainBox = moving ? style.box : still(style)
+  const line = around.element.baseline
+  const own = line === undefined || around.inText || !inFlow(style) || (style.css['align-self'] ?? 'auto') !== 'auto' ? plainBox : { ...plainBox, marginTop: line - firstBaseline(style, tag) + (typeof style.box.marginTop === 'number' ? style.box.marginTop : 0) }
+  element.baseline = style.flex && style.css['align-items'] === 'baseline' && !(style.css['flex-direction'] ?? 'row').startsWith('column')
+    ? Math.max(...items.map(child => { const known = childDisplay(node, child); return known === undefined || !inFlow(known) ? firstBaseline({ ...style, box: {} }, 'span') : firstBaseline(known, tags.get((child as ReactElement).type as never) ?? 'span') }), 0)
+    : undefined
   const box = held === undefined ? own : { ...own, height: held }
   const previousBox = useRef(style)
   useLayoutEffect(() => {
@@ -547,10 +552,11 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
     const { outer, inner: innerStyle } = scrollStyles(box as Record<string, unknown>, across)
     const owner = style.css['scroll-owner'] === 'parent' ? boxParent(element) : element
     owner.scrollPart = element
+    const behind = Platform.OS === 'android' && owner !== element
     const offset = (owner.scrollOffset ??= new NativeAnimated.Value(0)) as NativeAnimated.Value
     view = (
       <NativeAnimated.ScrollView
-        {...shared} style={outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
+        {...shared} style={behind ? BEHIND_FILL : outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
         showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
         onLayout={(event) => {
           onLayout?.(event)
@@ -565,6 +571,7 @@ function HostElement({ tag, props }: { tag: string; props: Props }): ReactNode {
         onScroll={scrollHandler(owner, offset) as never}
       >{blurred}{marker}{body}</NativeAnimated.ScrollView>
     )
+    if (behind) view = <ConversationTarget scroller={element} style={outer}>{view}</ConversationTarget>
   } else {
     const Box = sticks ? NativeAnimated.View : latched ? AnimatedView : View
     view = <Box {...shared} style={(pinned === undefined ? arranged : [arranged, pinned]) as never}>{blurred}{marker}{body}</Box>
@@ -578,22 +585,46 @@ export const behindPopups = createRef<ComponentRef<typeof View>>()
 /** `backdrop-filter: blur()`. */
 function Backdrop({ element, style }: { element: DomElement; style: Computed }): ReactNode {
   const android = Platform.OS === 'android'
-  // An Android blur cannot draw a view it lies in, so inside the app the surface's own colour stands alone.
-  if (android && container?.contains(element) !== false) return null
+  const conversation = useSyncExternalStore(subscribeConversation, readConversation)
+  // An Android blur cannot draw a view it lies in: inside the app it blurs the conversation, and within that nothing.
+  const target = container?.contains(element) === false ? behindPopups : conversation?.scroller.contains(element) === false ? conversation.view : undefined
+  if (android && target === undefined) return null
   return (
     <BlurView
       intensity={Math.min(100, style.blur * 4)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} pointerEvents="none"
-      {...android ? { blurTarget: behindPopups, blurMethod: 'dimezisBlurViewSdk31Plus' as const } : {}}
+      {...android ? { blurTarget: target as RefObject<BlurTarget | null>, blurMethod: 'dimezisBlurViewSdk31Plus' as const } : {}}
       style={[BLUR_FILL, { borderRadius: style.box.borderRadius ?? style.box.borderTopLeftRadius, overflow: 'hidden' }] as never}
-    />
+    >{style.box.backgroundColor === undefined ? null : <View style={[BLUR_FILL, { zIndex: 1, backgroundColor: style.box.backgroundColor }]} />}</BlurView>
   )
 }
+type BlurTarget = ComponentRef<typeof View>
+/** The conversation's scroller, over which the app's own bars, menus and sidebars lie. */
+let conversationBehind: { readonly scroller: DomElement; readonly view: RefObject<BlurTarget> } | undefined
+const conversationListeners = new Set<() => void>()
+const readConversation = (): typeof conversationBehind => conversationBehind
+const subscribeConversation = (listener: () => void): (() => void) => { conversationListeners.add(listener); return () => { conversationListeners.delete(listener) } }
+function ConversationTarget({ scroller, style, children }: { scroller: DomElement; style: object; children: ReactNode }): ReactNode {
+  const view = useRef<BlurTarget>(null)
+  useLayoutEffect(() => {
+    conversationBehind = { scroller, view: view as RefObject<BlurTarget> }
+    for (const listener of [...conversationListeners]) listener()
+    return () => {
+      if (conversationBehind?.scroller !== scroller) return
+      conversationBehind = undefined
+      for (const listener of [...conversationListeners]) listener()
+    }
+  }, [scroller])
+  return <BlurTargetView ref={view} style={style}>{children}</BlurTargetView>
+}
+
 /** The application's mount point, set by the root view. */
 let container: DomElement | undefined
 export function setContainer(element: DomElement): void { container = element }
 
 const NO_FADE = { duration: 0, delay: 0 }
-const BLUR_FILL = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } as const
+// Under the content: natively a positioned view otherwise covers the ones in the flow.
+const BEHIND_FILL = { flex: 1 } as const
+const BLUR_FILL = { position: 'absolute', zIndex: -1, top: 0, right: 0, bottom: 0, left: 0 } as const
 const ROLE_NAMES: Readonly<Record<string, string>> = { button: 'button', menuitem: 'menuitem', menuitemradio: 'radio', menuitemcheckbox: 'checkbox', tab: 'tab', switch: 'switch', checkbox: 'checkbox', radio: 'radio', link: 'link', option: 'button' }
 
 /** Element behind each native view, for touches that arrive with a native target. */

@@ -1,7 +1,7 @@
 /** Development aid: answers questions about the mounted elements through the debugger, without any of their text. */
 
 import { compute } from './computed'
-import { dispatch, document, DomEvent, window, type DomElement } from './document'
+import { countMounted, dispatch, document, DomEvent, window, type DomElement } from './document'
 
 function describe(element: DomElement): string {
   const rect = element.getBoundingClientRect()
@@ -19,6 +19,6 @@ function tree(element: DomElement, depth: number, indent = 0): string {
 function at(x: number, y: number, count = 12): string { return document.elementsFromPoint(x, y).slice(0, count).map(describe).join('\n') }
 
 if (__DEV__ || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') (globalThis as Record<string, unknown>)['__dom'] = {
-  document, window, tree: (selector: string, depth = 3) => { const found = document.querySelector(selector); return found === null ? 'none' : tree(found, depth) }, at, describe, compute,
+  document, window, tree: (selector: string, depth = 3) => { const found = document.querySelector(selector); return found === null ? 'none' : tree(found, depth) }, at, describe, compute, count: countMounted,
   click: (selector: string, index = 0) => { const found = document.querySelectorAll(selector)[index]; if (found === undefined) return 'none'; dispatch(found, new DomEvent('click', { bubbles: true, button: 0 })); return describe(found) },
 }

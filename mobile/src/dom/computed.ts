@@ -414,6 +414,8 @@ function paint(css: Longhands, box: Style, context: { em: number }, color: strin
 
 /** Box dimensions, offsets and spacing. */
 function size(css: Longhands, box: Style, context: { em: number }): void {
+  const absolute = css['position'] === 'absolute' || css['position'] === 'fixed'
+  const held: Record<string, number> = {}
   const set = (name: string, property: string): void => {
     const text = css[property]
     if (text === undefined) return
@@ -428,6 +430,22 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
     const value = length(text, context)
     if (value === undefined) return
     if (value.pct !== 0 && value.px !== 0) {
+      if (absolute && OFFSETS[name] !== undefined) {
+        // An offset from the box around: the percentage places it, a margin on that side adds the pixels.
+        const margin = `margin${OFFSETS[name]}`
+        box[name] = `${value.pct}%`
+        if (box[margin] !== 'auto') box[margin] = (typeof box[margin] === 'number' ? box[margin] : 0) + value.px
+        return
+      }
+      if (absolute && value.pct === 100 && (name === 'width' || name === 'height')) {
+        // As wide as the box around plus some: held by both of its edges.
+        const [start, end] = name === 'width' ? ['left', 'right'] as const : ['top', 'bottom'] as const
+        const at = (side: string): number | undefined => css[side] === undefined || css[side] === 'auto' ? undefined : length(css[side], context)?.px
+        const first = at(start) ?? (at(end) === undefined ? 0 : -value.px - (at(end) as number))
+        held[start] = first
+        held[end] = -value.px - first
+        return
+      }
       // A sum of a percentage and pixels has no native form: a full-width sum is margins around a stretched box.
       if (name === 'width' && value.pct === 100) {
         const left = length(css['margin-left'] ?? '0', context)?.px ?? 0
@@ -449,11 +467,26 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
     set(`padding${side}`, `padding-${name}`)
     if (css['position'] !== undefined && css['position'] !== 'static' && css['position'] !== 'sticky') set(name, name)
   }
+  Object.assign(box, held)
   set('rowGap', 'row-gap'); set('columnGap', 'column-gap')
 }
+const OFFSETS: Readonly<Record<string, string>> = { top: 'Top', right: 'Right', bottom: 'Bottom', left: 'Left' }
 
-const FLEX_VALUES: Readonly<Record<string, string>> = { start: 'flex-start', end: 'flex-end', left: 'flex-start', right: 'flex-end', normal: 'stretch', 'self-start': 'flex-start', 'self-end': 'flex-end' }
+// Baselines are aligned in `elements.tsx`: the native layout's own baseline alignment aborts debug builds.
+const FLEX_VALUES: Readonly<Record<string, string>> = { baseline: 'flex-start', start: 'flex-start', end: 'flex-end', left: 'flex-start', right: 'flex-end', normal: 'stretch', 'self-start': 'flex-start', 'self-end': 'flex-end' }
 const align = (value: string): string => FLEX_VALUES[value] ?? value.replace(/^(?:safe|unsafe|first|last) /u, '')
+
+/**
+ * Distance from an item's top margin edge to its first baseline. The bundled faces share their metrics (ascent 0.966 em,
+ * descent 0.286 em), centred in the line; an item without text, such as an icon, stands on its lower edge.
+ */
+export function firstBaseline(style: Computed, tag: string): number {
+  const { box, text } = style
+  const px = (value: unknown): number => typeof value === 'number' ? value : 0
+  const above = px(box.marginTop) + px(box.borderTopWidth) + px(box.paddingTop)
+  if (tag === 'svg' || tag === 'img') return above + px(box.height)
+  return above + (text.lineHeight ?? style.fontSize * 1.252) / 2 + style.fontSize * 0.34
+}
 
 /** The platform's own fixed-width face, which `ui-monospace` and `monospace` name. */
 const MONOSPACE = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
