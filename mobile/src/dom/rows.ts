@@ -9,10 +9,17 @@
 import { startTransition, useLayoutEffect, useRef, useState } from 'react'
 import { reportLayout, window, type DomElement } from './document'
 import { getEnv } from './env'
+import { beforePaint } from './priority'
 
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
 const DROP_BEYOND = 4
+/** Screens above the reader within which rows are measured soon: a little more than the 8 within which ChatView asks for
+ * older ones. Rows further away wait until nothing has moved for {@link REST} ms. */
+const MEASURE_WITHIN = 9
+const REST = 2000
+/** When rows of unknown height mount: before the reader runs out of content, in idle time, or once all is quiet. */
+type Pace = 'now' | 'idle' | 'later'
 /** Rows measured at a time. */
 const BATCH = 8
 /** How many points of a first screen one more row is counted for, to mount about a screen before the first paint. */
@@ -67,10 +74,13 @@ class Rows {
   private show(row: Row, shown: boolean): void { if (row.shown !== shown) { row.shown = shown; row.show(shown) } }
 
   private idle = 0
+  private rest: ReturnType<typeof setTimeout> | undefined
   /** Mount rows of unknown height; the commit that shows them asks for the next ones. */
-  private measure(rows: readonly Row[], waits: boolean): void {
+  private measure(rows: readonly Row[], pace: Pace): void {
     (window.cancelIdleCallback as (id: number) => void)(this.idle)
-    if (!waits) { for (const row of rows) this.show(row, true); return }
+    clearTimeout(this.rest)
+    if (pace === 'later') { this.rest = setTimeout(() => { this.measure(rows, 'idle') }, REST); return }
+    if (pace === 'now') { for (const row of rows) this.show(row, true); return }
     this.idle = (window.requestIdleCallback as (run: () => void) => number)(() => { startTransition(() => { for (const row of rows) this.show(row, true) }) })
   }
 
@@ -81,7 +91,7 @@ class Rows {
     const near: Row[] = []
     const far: Row[] = []
     const next: Row[] = []
-    let waits = true
+    let pace: Pace = 'idle'
     for (const list of new Set([...this.rows.values()].map(row => row.element.parentElement))) {
       if (list === null) continue
       const all = list.children.map(child => this.rows.get(child)).filter(row => row !== undefined)
@@ -104,11 +114,13 @@ class Rows {
         next.push(...all.map((row, at) => ({ row, away: Math.abs(at - reader) })).filter(({ row }) => !row.shown && row.height === undefined)
           .sort((a, b) => a.away - b.away).slice(0, BATCH).map(({ row }) => row))
         // Without enough measured rows around it the screen would run out of content.
-        if (rows.length === 0 || box(0).top > frame.top - screen * MOUNT_WITHIN) waits = false
+        const above = rows.length === 0 ? 0 : (frame.top - box(0).top) / screen
+        if (above < MOUNT_WITHIN) pace = 'now'
+        else if (above > MEASURE_WITHIN && pace !== 'now') pace = 'later'
       }
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
-    if (next.length > 0) this.measure(next, waits)
+    if (next.length > 0) this.measure(next, pace)
     const missing = near.filter(row => !row.shown)
     if (missing.length === 0 && far.length === 0) return
     const visible = missing.filter((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return bottom > frame.top && top < frame.bottom })
@@ -153,7 +165,7 @@ export function useRow(element: DomElement, enabled: boolean): number | undefine
     element.addEventListener('pointerdown', keep)
     const list = element.parentElement
     // Runs once the whole list is in: a microtask still precedes the paint.
-    if (list !== null) queueMicrotask(() => { rows.open(list) })
+    if (list !== null) queueMicrotask(() => { beforePaint(() => { rows.open(list) }) })
     return () => { remove(); element.layoutListeners.delete(measure); element.removeEventListener('pointerdown', keep) }
   }, [element, enabled, row])
   const counted = useRef(shown)

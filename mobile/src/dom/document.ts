@@ -9,6 +9,7 @@ import { canSettle, scrollView, type Place } from '../../modules/motion'
 import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
 import { matches, MatchNode, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
+import { beforePaint } from './priority'
 
 type Listener = ((event: DomEvent) => void) | { handleEvent(event: DomEvent): void }
 type ListenerOptions = boolean | { capture?: boolean; once?: boolean; signal?: AbortSignal; passive?: boolean } | undefined
@@ -169,6 +170,7 @@ export class DomList extends Array<DomElement> {
 class ChildList {
   private readonly list = new DomList()
   private readonly late = new Set<DomElement>()
+  private coming: DomElement[] = []
   private places: Map<DomElement, number> | undefined
   /** Set once the parent itself has mounted. */
   settled = false
@@ -178,7 +180,17 @@ class ChildList {
   get size(): number { return this.list.length + this.late.size }
   [Symbol.iterator](): Iterator<DomElement> { return [...this.ordered()][Symbol.iterator]() }
 
+  /**
+   * A child renders for the first time. Siblings render in order, so those before it are known before it is drawn.
+   * @returns the children before it.
+   */
+  expect(child: DomElement): readonly DomElement[] {
+    const before = [...this.list, ...this.coming]
+    this.coming.push(child)
+    return before
+  }
   add(child: DomElement): void {
+    this.coming = []
     if (this.late.has(child) || this.list.includes(child)) return
     if (this.settled && this.list.length > 0) this.late.add(child)
     else this.list.push(child)
@@ -198,13 +210,18 @@ class ChildList {
     if (this.late.size > 0) {
       for (const child of this.late) {
         const own = child.placed()
-        let at = this.list.length
-        while (own !== undefined && at > 0) {
-          const before = this.list[at - 1]?.placed()
-          if (before !== undefined && ((before.compareDocumentPosition?.(own) ?? 4) & 4) !== 0) break
-          at--
+        // The list is in tree order: halving finds the place, skipping children without a view.
+        let low = 0
+        let high = own === undefined ? 0 : this.list.length
+        while (low < high) {
+          const middle = (low + high) >>> 1
+          let near = middle
+          let other = this.list[near]?.placed()
+          while (other === undefined && near > low) other = this.list[--near]?.placed()
+          if (other === undefined || ((other.compareDocumentPosition?.(own as NativeHandle) ?? 4) & 4) !== 0) low = middle + 1
+          else high = near
         }
-        this.list.splice(own === undefined ? this.list.length : at, 0, child)
+        this.list.splice(own === undefined ? this.list.length : low, 0, child)
       }
       this.late.clear()
       this.places = undefined
@@ -244,7 +261,7 @@ function tell(): void {
   const lists = [...asking]
   asking.clear()
   const moved = lists.flatMap(list => list.moved()).map(element => ({ element, depth: depthOf(element) })).sort((a, b) => a.depth - b.depth)
-  for (const { element } of moved) element.replaced?.()
+  beforePaint(() => { for (const { element } of moved) element.replaced?.() })
 }
 function depthOf(element: DomElement): number {
   let depth = 0
@@ -528,12 +545,14 @@ export class DomElement extends DomTarget {
     this.scroll.x = x1
     const part = this.scrollPart ?? this
     const content = part.native?.scrollHeight ?? 0
-    // The offset belongs to a layout that is not on screen yet: it is applied with that layout, and until then a
-    // movement the reader makes adds to it.
-    if (canSettle && by !== 0 && part.native?.__nativeTag !== undefined && content > 0 && Math.abs(content - this.scroll.height) > 1) {
+    // Every offset takes this one way, so a newer one replaces one that still waits.
+    if (canSettle && by !== 0 && part.native?.__nativeTag !== undefined && content > 0) {
+      // It belongs to a layout that is not on screen yet: it is applied with that layout, and until then a movement
+      // the reader makes adds to it.
+      const waits = Math.abs(content - this.scroll.height) > 1
       const floor = y1 >= this.scrollHeight - this.clientHeight - 1
-      this.owed = { by: (this.owed?.by ?? 0) + by, content }
-      scrollView(part.native.__nativeTag, floor ? y1 : null, by, content)
+      this.owed = waits ? { by: (this.owed?.by ?? 0) + by, content } : undefined
+      scrollView(part.native.__nativeTag, floor || !waits ? y1 : null, by, content)
       return
     }
     this.owed = undefined
@@ -553,7 +572,9 @@ export class DomElement extends DomTarget {
   owed: { readonly by: number; readonly content: number } | undefined
   /** Take the offset the native scroller reports. */
   scrolled(offset: { readonly x: number; readonly y: number }, size: { readonly width: number; readonly height: number }): void {
-    if (this.owed !== undefined && Math.abs(size.height - this.owed.content) <= 1) this.owed = undefined
+    // The layout arrives before the scroll it brings: an event between the two still states the offset without it.
+    if (this.owed !== undefined && Math.abs(size.height - this.owed.content) <= 1
+      && (Math.abs(offset.y - this.scroll.y) <= 2 || Math.abs(offset.y + this.owed.by - this.scroll.y) > 2)) this.owed = undefined
     this.scroll = { x: offset.x, y: offset.y + (this.owed?.by ?? 0), width: size.width, height: size.height }
   }
   scrollBy(options: { top?: number; left?: number; behavior?: string }): void {
@@ -968,11 +989,17 @@ class TreeObserver {
   observe(target: DomElement, options: MutationOptions): void { this.watched.set(target, options); treeObservers.add(this); attributeObservers = countAttributeObservers() }
   disconnect(): void { this.watched.clear(); this.records = []; treeObservers.delete(this); attributeObservers = countAttributeObservers() }
   takeRecords(): MutationRecord[] { return this.records.splice(0) }
+  private wants(record: MutationRecord): boolean {
+    for (const [target, options] of this.watched) {
+      if (record.type === 'childList' ? options.childList !== true : options.attributes !== true && options.attributeFilter === undefined) continue
+      if (record.type === 'attributes' && options.attributeFilter?.includes(record.attributeName ?? '') === false) continue
+      if (target === record.target || (options.subtree === true && (target === document.body || target.contains(record.target)))) return true
+    }
+    return false
+  }
   /** Keep a change for the callback, which hears of all of them at the end of the task. */
   note(record: MutationRecord): void {
-    const wanted = [...this.watched].some(([target, options]) => (options.subtree === true ? target === document.body || target.contains(record.target) : target === record.target)
-      && (record.type === 'childList' ? options.childList === true : (options.attributes === true || options.attributeFilter !== undefined) && (options.attributeFilter?.includes(record.attributeName ?? '') ?? true)))
-    if (!wanted) return
+    if (!this.wants(record)) return
     if (this.records.length === 0) queueMicrotask(() => { const records = this.takeRecords(); if (records.length > 0) this.callback(records, this) })
     this.records.push(record)
   }
@@ -1092,7 +1119,7 @@ export function busyFor(ms: number): void { quietAt = Math.max(quietAt, performa
 
 const LONGEST_IDLE_WAIT_MS = 5000
 let idleIds = 0
-const idles = new Map<number, ReturnType<typeof setTimeout>>()
+const idles = new Map<number, ReturnType<typeof setTimeout> | undefined>()
 own['requestIdleCallback'] = (run: (deadline: object) => void): number => {
   const id = ++idleIds
   const since = performance.now()
@@ -1102,8 +1129,9 @@ own['requestIdleCallback'] = (run: (deadline: object) => void): number => {
     idles.delete(id)
     run({ didTimeout: false, timeRemaining: () => 8 })
   }
-  // Two frames at the least, so that what asked is on screen first.
-  idles.set(id, setTimeout(wait, 34))
+  // What asked is on screen first, and what waited for that (a loader that fades) has started.
+  requestAnimationFrame(() => { requestAnimationFrame(() => { if (idles.has(id)) idles.set(id, setTimeout(wait, 16)) }) })
+  idles.set(id, undefined)
   return id
 }
 own['cancelIdleCallback'] = (id: number): void => { clearTimeout(idles.get(id)); idles.delete(id) }

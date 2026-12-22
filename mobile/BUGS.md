@@ -51,7 +51,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [ ] Markdown: everything web renders, looking exactly the same: chips, lists, task lists, tables, quotes, footnotes, code blocks with colours, formulas (KaTeX), diagrams (Mermaid), images, spacing
 - [ ] Words and tokens fade in while a reply arrives
 - [ ] Long file paths and code chips overlap the text
-- [~] Loader with fade when a conversation opens (the native start screen never reported that it was gone)
+- [x] Loader with fade when a conversation opens (screenshots every 0.25 s: loader, fade, content at its end)
 - [ ] Long conversations load without jumping up and down
 - [ ] Thinking and reasoning rows
 - [ ] Scroll-down button and scroll behaviour
@@ -99,27 +99,31 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] Popups and dialogs open and close with main's new motion (closing was skipped natively)
 - [~] To-dos fold open and closed with main's motion
 - [ ] Flashes while content loads
-- [~] Switching conversations fades with the loader, as on web (loader seen on film; its fade-out not yet)
+- [x] Switching conversations fades with the loader, as on web
 - [~] Created and edited files fold open and closed with the to-dos' motion, on web and native
 - [ ] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer)
 - [ ] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start
 - [ ] Left sidebar closing: the options and folder icons slide over the search icon; web clips them there
 - [ ] The conversation scrolls far too fast: a short scroll moves it many times as far
-- [ ] Loading a conversation shifts its layout and does not end at the end of the conversation
+- [x] Loading a conversation shifts its layout and does not end at the end of the conversation (0 px moved after the fade; paragraphs were laid out twice, images forgot their size, an old scroll order overtook a newer one)
 - [x] Switches in Settings: the knob stood outside the track
 - [ ] The "?" beside a settings label stands too low, and on a line of its own at Recovery key
 - [x] Settings: buttons and the close button are black in dark mode (as on web, whose Settings sets #111 and #000)
 - [~] Scrolling the Settings content is janky (Account: 3 of 285 frames late now)
-- [~] Bullets and numbers of lists in the conversation are missing
+- [~] Bullets and numbers of lists in the conversation are missing (bullets seen; numbers use a CSS counter the app did not know, now added, not seen yet)
 - [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
 - [~] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now)
 - [ ] App card: long paths end in … instead of scrolling sideways; the name's pill shows while the header is not pinned
-- [ ] Starting: the JavaScript thread is the bottleneck. On the slowed emulator ready after 7.7–8.5 s (was 9.6 s); about 1,000 elements at 8 ms each, then batches of older messages. Taps are missed meanwhile
+- [ ] Starting: the JavaScript thread is the bottleneck. On the slowed emulator ready after 4.6–6.6 s (was 9.6 s). Taps right after it are still missed
 - [~] App card: its title lies over the buttons right after the conversation loads (sticky parts are placed natively before each frame now)
 - [~] Connecting a service (Settings › Connectors) opens an empty page in the phone's browser instead of the sign-in page
 - [ ] Caching: keep parsed Markdown when a message leaves the screen; keep the last conversations and lists on the phone, so the app opens on them at once
 - [ ] Conversation loader: the avatar and the right toggle disappear for a few seconds after choosing a conversation in the left sidebar
-- [ ] A conversation can jump away from its end after loading
+- [x] A conversation can jump away from its end after loading (an old scroll order overtook a newer one)
 - [ ] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes
 - [ ] Black half circle left of the refresh icon in the scrolled left sidebar
 - [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids
+- [ ] An image never shown before still grows from its placeholder to its size, as on web; keep image sizes on the phone
+- [ ] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
+- [ ] Numbered lists that start at another number than 1 restart at 1, on web as well (its CSS counter ignores `start`)
+- [ ] Scroll to end: button, smooth travel and following the end, compared with web

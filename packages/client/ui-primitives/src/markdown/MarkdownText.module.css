@@ -320,6 +320,12 @@ body[data-ds-dark-theme] .markdown.markdown {
   object-fit: contain;
 }
 
+/* An image shown before holds its room while its bytes are read again, so nothing below it moves. */
+.markdown :global(img.image:where([data-sized])) {
+  width: min(var(--markdown-image-width), 100%);
+  aspect-ratio: var(--markdown-image-ratio);
+}
+
 .markdown :global(img.image[data-openable]) {
   cursor: zoom-in;
 }

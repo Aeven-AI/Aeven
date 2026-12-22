@@ -3,13 +3,14 @@
 import { createElement, type ReactNode } from 'react'
 import type { DomElement } from './document'
 import { Portal } from './elements'
+import { beforePaint } from './priority'
 
 /** Render children into another element, or over the application when it is the body. */
 export function createPortal(children: ReactNode, container: DomElement, key?: string | null): ReactNode {
   return createElement(Portal, { container, children, ...key === undefined || key === null ? {} : { key } })
 }
-/** Run an update; native commits are already synchronous with the frame that follows. */
-export function flushSync<T>(update: () => T): T { return update() }
+/** Run an update; it renders right after the current task, before the next frame. */
+export function flushSync<T>(update: () => T): T { return beforePaint(update) }
 export function unstable_batchedUpdates<T>(update: () => T): T { return update() }
 /** Resource hints have no native counterpart. */
 export function preload(): void {}

@@ -526,6 +526,7 @@ function paint(css: Longhands, box: Style, context: { em: number }, color: strin
 function size(css: Longhands, box: Style, context: { em: number }): void {
   const absolute = css['position'] === 'absolute' || css['position'] === 'fixed'
   const held: Record<string, number> = {}
+  let capped: number | undefined
   const set = (name: string, property: string): void => {
     const text = css[property]
     if (text === undefined) return
@@ -535,7 +536,7 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
       const parts = /^min\(/u.test(text) ? split(text.slice(4, -1), ',').map(part => length(part, context)) : []
       const fluid = parts.find(part => part !== undefined && part.pct !== 0 && part.px === 0)
       const cap = parts.find(part => part !== undefined && part.pct === 0)
-      if (parts.length === 2 && fluid !== undefined && cap !== undefined) { box.width = `${fluid.pct}%`; box.maxWidth = cap.px; return }
+      if (parts.length === 2 && fluid !== undefined && cap !== undefined) { box.width = `${fluid.pct}%`; capped = cap.px; return }
     }
     const value = length(text, context)
     if (value === undefined) return
@@ -571,6 +572,11 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
   }
   set('width', 'width'); set('height', 'height'); set('minWidth', 'min-width'); set('maxWidth', 'max-width'); set('minHeight', 'min-height'); set('maxHeight', 'max-height')
   if (css['max-width'] === 'none') delete box.maxWidth
+  if (capped !== undefined) {
+    // Both caps hold: the smaller share, and the smaller length.
+    if (typeof box.maxWidth === 'string') box.width = `${Math.min(Number.parseFloat(box.width as string), Number.parseFloat(box.maxWidth))}%`
+    box.maxWidth = typeof box.maxWidth === 'number' ? Math.min(box.maxWidth, capped) : capped
+  }
   for (const side of BOX_SIDES) {
     const name = side.toLowerCase()
     if (box[`margin${side}`] === undefined) set(`margin${side}`, `margin-${name}`)
@@ -806,6 +812,11 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
   const glyphs = css['background-clip'] === 'text' && css['-webkit-text-fill-color'] === 'transparent' ? box.backgroundColor : undefined
   if (css['background-clip'] === 'text') { delete box.backgroundColor; delete box['experimental_backgroundImage'] }
   if (css['aspect-ratio'] !== undefined && css['aspect-ratio'] !== 'auto') box.aspectRatio = css['aspect-ratio'].replaceAll(/\s/gu, '') as never
+  // Yoga takes the height from the width before it caps that width.
+  if (box.aspectRatio !== undefined && typeof box.maxWidth === 'number' && (css['height'] ?? 'auto') === 'auto') {
+    const [across = 1, down = 1] = String(box.aspectRatio).split('/').map(Number)
+    box.maxHeight ??= box.maxWidth * down / across
+  }
   if (css['z-index'] !== undefined && css['z-index'] !== 'auto') box.zIndex = Number(css['z-index'])
 
   const columnsText = grid ? css['grid-template-columns'] : undefined

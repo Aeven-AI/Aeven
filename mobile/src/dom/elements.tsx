@@ -136,8 +136,9 @@ function followPlace(element: DomElement | null): void { if (element?.takePlace?
 function placeOf(element: DomElement, exact: boolean): Position | undefined {
   const near = element.parentElement?.childElements
   const at = near?.indexOf(element) ?? -1
-  if (near === undefined || at < 0) return undefined
-  const list = near.ordered()
+  return near === undefined || at < 0 ? undefined : placeIn(near.ordered(), at, exact)
+}
+function placeIn(list: ArrayLike<DomElement>, at: number, exact: boolean): Position {
   let above: number | undefined
   for (let index = at - 1; index >= 0; index--) {
     const node = list[index]?.node
@@ -247,13 +248,20 @@ function collapse(text: string, css: Computed['css']): string {
   return space === 'pre' || space === 'pre-wrap' || space === 'break-spaces' ? text : space === 'pre-line' ? text.replaceAll(/[ \t]+/gu, ' ') : text.replaceAll(/[ \t\r\n]+/gu, ' ')
 }
 
+/** A string, `attr()`, or `counter()` in `content`, and the space after it. Every counter the client keeps numbers list items. */
+const CONTENT_PART = /(["'])((?:\\.|(?!\1).)*)\1\s*|attr\(([\w-]+)\)\s*|counter\(([\w-]+)\)\s*/gsu
+/** An item's number in its list. */
+function itemNumber(element: DomElement): number {
+  return (element.place?.index ?? element.parentElement?.children.indexOf(element) ?? 0) + Number(element.parentElement?.getAttribute('start') ?? 1)
+}
+
 /** Text of a pseudo-element's `content`. */
 function contentText(node: StyleNode, element: DomElement): string | undefined {
   const content = compute(node).css['content']
   if (content === undefined || content === 'none' || content === 'normal') return undefined
-  const attribute = /^attr\(([\w-]+)\)$/u.exec(content)
-  if (attribute !== null) return element.getAttribute(attribute[1] ?? '') ?? ''
-  return content.replace(/^(["'])([\s\S]*)\1$/u, '$2').replaceAll(/\\([\da-f]{1,6})\s?/giu, (_match, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
+  return content.replaceAll(CONTENT_PART, (_part, _quote, text: string | undefined, attribute: string | undefined, counter: string | undefined) =>
+    text !== undefined ? text.replaceAll(/\\([\da-f]{1,6})\s?/giu, (_match, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
+      : attribute !== undefined ? element.getAttribute(attribute) ?? '' : counter !== undefined ? String(itemNumber(element)) : '')
 }
 
 function PseudoElement({ node, element, inText }: { node: StyleNode; element: DomElement; inText: boolean }): ReactNode {
@@ -504,8 +512,16 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const state = (focused ? FOCUS : 0) | (given.length === 0 ? EMPTY : 0)
   const inline = inlineOf(props['style'], element.inlineStyle)
   const nodeUnder = (parent: StyleNode): StyleNode => parent.child(tag, className, attributes, state | element.flags, element.place, inline)
-  const node = nodeUnder(around.element.node as StyleNode)
-  const style = compute(node)
+  let node = nodeUnder(around.element.node as StyleNode)
+  let style = compute(node)
+  if (element.nodeUnder === undefined) {
+    const before = around.element.childElements.expect(element)
+    if (node.needsPosition() || style.collapses) {
+      element.place = placeIn(before, before.length, tag === 'li' || node.needsCount())
+      node = nodeUnder(around.element.node as StyleNode)
+      style = compute(node)
+    }
+  }
   element.nodeUnder = nodeUnder
   element.node = node
   element.drawn = drawing(node)
@@ -991,8 +1007,7 @@ function Details({ props }: { props: Props }): ReactNode {
 function listMarker(style: Computed, element: DomElement): ReactNode {
   const kind = style.css['list-style-type']
   if (kind === undefined || kind === 'none' || style.flex) return undefined
-  const start = Number(element.parentElement?.getAttribute('start') ?? 1)
-  const text = kind === 'decimal' ? `${(element.place?.index ?? element.parentElement?.children.indexOf(element) ?? 0) + start}.` : kind === 'circle' ? '◦' : kind === 'square' ? '▪' : '•'
+  const text = kind === 'decimal' ? `${String(itemNumber(element))}.` : kind === 'circle' ? '◦' : kind === 'square' ? '▪' : '•'
   const own = element.node?.pseudo('marker')
   const color = own === undefined ? undefined : compute(own).css['color']
   return <Text style={[style.text, { position: 'absolute', right: '100%', paddingRight: 8 }, color === undefined ? undefined : { color }] as never}>{text}</Text>

@@ -2,6 +2,7 @@
 
 import './src/polyfills'
 import './src/errors'
+import './src/dom/priority'
 import { registerRootComponent } from 'expo'
 import { LogBox } from 'react-native'
 import { App } from './src/App'
