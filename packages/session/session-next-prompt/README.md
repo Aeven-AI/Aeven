@@ -96,8 +96,6 @@ One request per completed turn, at most `maxMessages` × `maxMessageChars` quote
 
 Independent of the conversation's prefix, which it neither reuses nor changes.
 
------
-
 <a id="known-limitations-and-deferred-work"></a>
 ## Known Limitations and Deferred Work
 
@@ -105,6 +103,6 @@ Independent of the conversation's prefix, which it neither reuses nor changes.
 - **A route that always reasons** can spend `maxOutputTokens` before it answers; that turn then has no suggestion.
 
 <a id="dev-note"></a>
-## Dev Note
+### Dev Note
 
 None.

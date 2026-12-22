@@ -331,7 +331,7 @@ interface SurfaceIntent {
 }
 ```
 
-对 `SurfaceEventType` 事件必填：每个产生消息的事件都必须声明它如何加入 surface（派生模型历史的唯一来源）。面向人类的 transcript（文本记录）是另一个投影，读取的是日志中追加来源的事件，因为 surface 会有意遮蔽替换所概括的范围（见 [avn-session](../../packages/core/session/README.zh.md) 的 `isAppendSurfaceEvent`）。非 surface 类型在编译期拒绝此参数。
+对 `SurfaceEventType` 事件必填：每个产生消息的事件都必须声明它如何加入 surface（派生模型历史的唯一来源）。面向人类的 transcript（文本记录）是另一个投影，读取的是日志中追加来源的事件，因为 surface 会有意遮蔽替换所概括的范围（见 [avn-session](../../packages/core/session/README.zh.md) 的 `isAppendSurfaceEvent`）。非 surface 类型在编译期拒绝此参数。它们改为接受 `InformationalIntent`，即 `{ ignorable: true }`：不认识该事件类型的构建会跳过该事件，而不是拒绝整个会话。
 
 只有 `assistant/message` 可以携带存在但为空的 `sourceEventSeqs`；字段不存在时，该事件没有记录这条消息由哪些早期事件产生，但提供方仍可能发出过分片。
 
@@ -526,7 +526,8 @@ declare class Session {
      *   declare how it joins the surface, the sole source of derived model
      *   history) and
      *   rejected by the compiler for non-surface types like `turn/start` or
-     *   `assistant/chunk`.
+     *   `assistant/chunk`, which accept `{ ignorable: true }` instead when the
+     *   event is informational ({@link InformationalIntent}).
      * @returns the logged event — its assigned `seq`/`time` plus the SNAPSHOT of
      *   `data` that entered the log, so reading `event.data` back sees the logged
      *   value, never the caller's still-mutable input.
@@ -547,7 +548,7 @@ declare class Session {
   append<T extends SessionEventType>(
       type: T,
       data: SessionEventMap[T],
-      ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : []
+      ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : [opts?: InformationalIntent]
     ): SessionEvent<T>;
   /**
      * The {@link EpochHeader} in force after the log's last header event — the

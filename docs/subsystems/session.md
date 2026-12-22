@@ -329,7 +329,7 @@ interface SurfaceIntent {
 }
 ```
 
-Required for `SurfaceEventType` events — every message-producing event must declare how it joins the surface, the sole source of derived model history. A human-facing transcript is the other projection and reads the log's append-origin events instead, because the surface deliberately shadows the ranges a replacement summarizes (`isAppendSurfaceEvent` in [avn-session](../../packages/core/session/README.md)). Non-surface types reject it at compile time.
+Required for `SurfaceEventType` events — every message-producing event must declare how it joins the surface, the sole source of derived model history. A human-facing transcript is the other projection and reads the log's append-origin events instead, because the surface deliberately shadows the ranges a replacement summarizes (`isAppendSurfaceEvent` in [avn-session](../../packages/core/session/README.md)). Non-surface types reject it at compile time. They accept `InformationalIntent`, `{ ignorable: true }`, instead: a build that does not know the event's type then skips the event rather than refusing the session.
 
 Only `assistant/message` may carry a present empty `sourceEventSeqs`; when the field is absent, the event does not record which earlier events produced the message, and the provider may still have emitted chunks.
 
@@ -524,7 +524,8 @@ declare class Session {
      *   declare how it joins the surface, the sole source of derived model
      *   history) and
      *   rejected by the compiler for non-surface types like `turn/start` or
-     *   `assistant/chunk`.
+     *   `assistant/chunk`, which accept `{ ignorable: true }` instead when the
+     *   event is informational ({@link InformationalIntent}).
      * @returns the logged event — its assigned `seq`/`time` plus the SNAPSHOT of
      *   `data` that entered the log, so reading `event.data` back sees the logged
      *   value, never the caller's still-mutable input.
@@ -545,7 +546,7 @@ declare class Session {
   append<T extends SessionEventType>(
       type: T,
       data: SessionEventMap[T],
-      ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : []
+      ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : [opts?: InformationalIntent]
     ): SessionEvent<T>;
   /**
      * The {@link EpochHeader} in force after the log's last header event — the

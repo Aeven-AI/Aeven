@@ -96,8 +96,6 @@ kind: "package-reference"
 
 独立于会话前缀，既不复用也不改变它。
 
------
-
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延期工作
 
@@ -105,6 +103,6 @@ kind: "package-reference"
 - **始终推理的路由**可能在回答前耗尽 `maxOutputTokens`；该轮次便没有建议。
 
 <a id="dev-note"></a>
-## 开发备注
+### 开发备注
 
 无。
