@@ -20,8 +20,11 @@ import { stashIncomingPrompt } from './incoming-prompt.ts'
 import { showUpdatePopupOverScreens } from './update-popup.ts'
 import './base.css'
 
-/** Module transport hook replaced by jsdom tests. */
-export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle'>
+/** Browser operations replaced by jsdom tests: the module transport and the document load. */
+export type BootSeams = Pick<ClientModuleCreateOptions, 'loadBundle'> & {
+  /** Load the document again at its current address. */
+  readonly reloadDocument?: () => void
+}
 
 /** A pass's session-end latch: the wait it holds, and what ends it. */
 interface SessionEnd {
@@ -46,7 +49,8 @@ export class AppWebEntry {
   private readonly seams: BootSeams | undefined
   private readonly page: BootPage
   private ctx: Context | undefined
-  private modules!: ClientModuleSystem
+  /** The document's module system, from the first application boot on. */
+  private modules: ClientModuleSystem | undefined
   private manifest!: BootManifest
   /** The pass that owns the page, while it owns it. */
   private sessionEnd: SessionEnd | undefined
@@ -73,7 +77,7 @@ export class AppWebEntry {
    * The call resolves once the pass it started has settled. The document lives
    * on: a session that ends later disposes the plugin tree and runs the gate
    * again, so the reader reaches the sign-in screen without leaving the page
-   * they are on.
+   * they are on. The session that follows starts in a new document.
    * @returns Resolves after application mount or failure rendering.
    */
   async run(): Promise<void> {
@@ -106,6 +110,11 @@ export class AppWebEntry {
 
   /**
    * Run the gate once and, if a session exists, boot the application.
+   *
+   * A document boots the application once: its module system cannot be created
+   * again, and its plugin modules may hold what they read for the account that
+   * left. A later pass that finds a session loads the document again instead,
+   * under the cover.
    *
    * A pass ends when the session it presented ends, which the caller decides by
    * awaiting {@link nextSessionEnd}; every pass after the first therefore starts
@@ -160,23 +169,31 @@ export class AppWebEntry {
         return
       }
 
+      if (this.modules !== undefined) {
+        // Without a screen before it, as when another tab signed in as another account, the pass has no cover yet.
+        await showPreloader(false)
+        this.reloadDocument()
+        return
+      }
+
       const rendering = await renderingReady
       if ('error' in rendering) throw rendering.error
       Object.assign(staticModules, rendering.modules)
       // ClientModuleSystem snapshots staticModules into its seed Map. Create it
       // only after the eager rendering request has completed so every plugin
       // bundle sees the complete platform table during evaluation.
-      this.modules = moduleLoader.create({
+      const loadBundle = this.seams?.loadBundle ?? transport?.loadBundle
+      const modules = moduleLoader.create({
         boot: win.__AVN_BOOT__,
         staticModules,
-        ...transport?.loadBundle === undefined ? {} : { loadBundle: transport.loadBundle },
-        ...this.seams,
+        ...loadBundle === undefined ? {} : { loadBundle },
       })
-      this.manifest = this.modules.manifest
-      const prefetching = this.prefetchImmediateTier()
+      this.modules = modules
+      this.manifest = modules.manifest
+      const prefetching = this.prefetchImmediateTier(modules)
       const ctx = new Context()
       this.ctx = ctx
-      await this.runPluginBoot(ctx, prefetching)
+      await this.runPluginBoot(ctx, modules, prefetching)
       await facesReady
       await this.mountApp(ctx)
       await this.awaitInitialShellData(ctx)
@@ -190,6 +207,12 @@ export class AppWebEntry {
       // A failed pass is not one to wait on: the failure stays on the page.
       this.sessionEnd = undefined
     }
+  }
+
+  /** Load the document again at the address the reader is on. */
+  private reloadDocument(): void {
+    if (this.seams?.reloadDocument === undefined) window.location.reload()
+    else this.seams.reloadDocument()
   }
 
   /**
@@ -352,19 +375,19 @@ export class AppWebEntry {
   }
 
   /** Prefetch stage-one bundles and their dynamic requests before concurrent plugin imports. */
-  private async prefetchImmediateTier(): Promise<void> {
+  private async prefetchImmediateTier(modules: ClientModuleSystem): Promise<void> {
     await Promise.all(this.manifest.plugins
       .filter(row => row.immediately)
-      .map(row => this.modules.prefetch(row.id).catch((_prefetchError: unknown) => {
+      .map(row => modules.prefetch(row.id).catch((_prefetchError: unknown) => {
         // Prefetch only starts transport early; the Loader import retries and reports this bundle failure.
       })))
   }
 
   /** Mount the Loader, create all graph entries, await quiescence, and audit activation. */
-  private async runPluginBoot(ctx: Context, prefetching: Promise<void>): Promise<void> {
+  private async runPluginBoot(ctx: Context, modules: ClientModuleSystem, prefetching: Promise<void>): Promise<void> {
     await ctx.plugin(Loader)
     const loader = ctx.loader
-    loader.internal = this.modules as never
+    loader.internal = modules as never
 
     ctx.on('internal/status', (fiber) => {
       const entry = fiber.entry

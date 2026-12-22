@@ -25,6 +25,7 @@ function preloaderOwnsLoading(): boolean {
 
 /** Kernel-owned page mounted below the application's root element. */
 export class BootPage {
+  private readonly container: HTMLElement
   private readonly root: HTMLDivElement
   private readonly card: HTMLDivElement
   private readonly wordmark: HTMLDivElement
@@ -41,6 +42,7 @@ export class BootPage {
    * @param container - Application mount point.
    */
   constructor(container: HTMLElement) {
+    this.container = container
     this.root = div(css.boot)
     this.root.dataset.avnBoot = ''
     this.card = div(css.card)
@@ -76,12 +78,14 @@ export class BootPage {
   }
 
   /**
-   * Display the boot failure report.
+   * Display the boot failure report. A page an authentication screen displaced takes the mount point back when
+   * nothing else is mounted there, because a report written into a detached page shows as an empty one.
    * @param message - Failure report text.
    */
   fail(message: string): void {
     this.failure = message
     this.render()
+    if (this.container.childElementCount === 0) this.container.append(this.root)
   }
 
   /** Detach the page before or after the UI renderer takes the mount point. */
