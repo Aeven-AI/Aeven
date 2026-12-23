@@ -56,6 +56,9 @@ async function permit(): Promise<void> {
   if (!(await requestRecordingPermissionsAsync()).granted) throw new DOMException('The microphone is not allowed', 'NotAllowedError')
 }
 
+/** Whether the phone can record what other apps play, once the reader asks for it (`other-apps-sound`). */
+export const recordsOtherApps = recorder?.recordsSystem === true
+
 /** `navigator.mediaDevices`; absent where the app has no recorder. */
 export const mediaDevices = recorder === null ? undefined : {
   getUserMedia: async (): Promise<SoundStream> => {
@@ -63,7 +66,13 @@ export const mediaDevices = recorder === null ? undefined : {
     await recorder.openMicrophone()
     return new SoundStream('me')
   },
-  // No `getDisplayMedia`, as in a phone's browser: Android asks to share the whole screen before it gives other apps' sound.
+  ...recordsOtherApps ? {
+    getDisplayMedia: async (): Promise<SoundStream> => {
+      await permit()
+      if (!await recorder.openSystem()) throw new DOMException('Sharing sound was declined', 'NotAllowedError')
+      return new SoundStream('them')
+    },
+  } : {},
 }
 
 /** `navigator.wakeLock`: keeps the screen on while the app is in front. */

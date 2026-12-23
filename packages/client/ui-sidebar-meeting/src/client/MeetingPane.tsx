@@ -13,7 +13,7 @@
  */
 import type { ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { AudioPlayer, Button, IconLucideCheck, IconLucideCopy, IconLucideMic, IconLucideX, Spinner, TextShimmer, Tooltip } from '@aeven/client-ui-primitives'
+import { AudioPlayer, Button, IconLucideCheck, IconLucideCopy, IconLucideMic, IconLucideX, Spinner, Switch, TextShimmer, Tooltip } from '@aeven/client-ui-primitives'
 import type { DiarizationState, SpeechCatalog } from '@aeven/api-speech-to-text/types'
 import type { SpeechPreparationState, SpeechProviderId } from '@aeven/speech-to-text/types'
 import type { ObservableSnapshot } from '@aeven/client-store'
@@ -21,7 +21,7 @@ import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/cl
 import { formatDate, formatDuration, groupTurns, namesSpeakers, speakerLabel, transcriptText, type MeetingTranslate, type TranscriptLine } from './format.ts'
 import { List, MessageSquarePlus, StopSquare } from './icons.tsx'
 import type { RecordingLibrary } from './library.ts'
-import type { MeetingRecorder, RecorderError, RecorderSnapshot, Speaker } from './recorder.ts'
+import { choosesOtherApps, type MeetingRecorder, type RecorderError, type RecorderSnapshot, type Speaker } from './recorder.ts'
 import { RecordingsModal } from './RecordingsModal.tsx'
 import css from './MeetingPane.module.css'
 
@@ -74,6 +74,7 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
   const { t, recorder, library, sessionId, visible, addToChat, openVoiceSettings } = props
   const { diarization, prepareDiarization, speech, prepareSpeech } = props
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [otherApps, setOtherApps] = useState(false)
   const state = useSyncExternalStore(recorder.subscribe, recorder.getSnapshot)
   const diarizer = useSyncExternalStore(listener => diarization.subscribe(listener), () => diarization.getSnapshot())
   const catalog = useSyncExternalStore(listener => speech.subscribe(listener), () => speech.getSnapshot())
@@ -102,7 +103,7 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
     // worker stopped while idle so it is ready for the first phrase.
     if (preparation?.phase === 'unprepared' || preparation?.phase === 'failed' || preparation?.phase === 'cancelled'
       || preparation?.phase === 'standby') prepareVoice()
-    void recorder.start()
+    void recorder.start(!choosesOtherApps() || otherApps)
   }
 
   const rootRef = useRef<HTMLDivElement>(null)
@@ -117,7 +118,8 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
       {idle
         ? (
           <>
-            <Idle t={t} state={state} onStart={start} openVoiceSettings={openVoiceSettings} />
+            <Idle t={t} state={state} onStart={start} openVoiceSettings={openVoiceSettings}
+              otherApps={choosesOtherApps() ? otherApps : undefined} onOtherApps={setOtherApps} />
             <footer className={css.actions}>
               <Tooltip label={t('recordings.open')} side="top">
                 <button type="button" className={css.iconButton} aria-label={t('recordings.open')} onClick={() => { setLibraryOpen(true) }}>
@@ -147,7 +149,7 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
                 </div>
               )}
               {state.system !== null && state.system !== 'on' && (
-                <p className={css.notice}>{t(state.system === 'denied' ? 'source.systemDenied' : 'source.systemUnavailable')}</p>
+                <p className={css.notice}>{t(choosesOtherApps() ? 'source.otherAppsMissing' : state.system === 'denied' ? 'source.systemDenied' : 'source.systemUnavailable')}</p>
               )}
               {state.phase === 'done' && state.audio !== null && <FinishedAudio t={t} audio={state.audio} startedAt={state.startedAt ?? Date.now()} />}
             </header>
@@ -269,11 +271,14 @@ function DiarizerProgress({ t, state, onRetry }: {
 }
 
 /** The idle hero: record control, sources, and a start failure with its remedy. */
-function Idle({ t, state, onStart, openVoiceSettings }: {
+function Idle({ t, state, onStart, openVoiceSettings, otherApps, onOtherApps }: {
   t: MeetingTranslate
   state: RecorderSnapshot
   onStart: () => void
   openVoiceSettings: () => void
+  /** Whether other apps' sound is recorded too; absent where that is no choice. */
+  otherApps: boolean | undefined
+  onOtherApps: (on: boolean) => void
 }): ReactNode {
   const starting = state.phase === 'starting'
   const settingsRemedy = state.error?.kind === 'voiceOff' || state.error?.kind === 'voiceNotReady'
@@ -289,6 +294,12 @@ function Idle({ t, state, onStart, openVoiceSettings }: {
       </div>
       <h2 className={css.title}>{t(starting ? 'status.starting' : 'start')}</h2>
       <p className={css.intro}>{t('intro')}</p>
+      {otherApps !== undefined && (
+        <div className={css.source}>
+          <span>{t('source.otherApps')}</span>
+          <Switch checked={otherApps} disabled={starting} onChange={onOtherApps} label={t('source.otherApps')} />
+        </div>
+      )}
       {state.error !== null && (
         <div className={css.startError} role="alert">
           <p>{errorText(t, state.error)}</p>

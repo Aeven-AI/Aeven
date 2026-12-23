@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-录音机标签页录制会议：麦克风作为“你”，使用 Chromium 的系统级回声消除；电脑音频作为其他人——桌面外壳会以系统回环音频响应仅含音频的 `getDisplayMedia`，支持 macOS、Windows 与 Linux；桌面 Chromium 浏览器则共享读者所选标签页或屏幕的音频；Android 上的 Chrome 无法共享音频，因此只录制麦克风，也不加载说话人标注。每个来源被切分为包含几句话的语段，并像听写转录一整段录音那样，经 speech Remote 整段转录。说话人分离就绪时——宿主的分离器，或在没有分离器的宿主上由 [speaker-diarization-web](../../speech/speaker-diarization-web/README.zh.md) 提供的浏览器分离器——Whisper 的每个带时间的句子归属于说出其大部分内容的声音，同一场会议中的声音依次编号为发言人 1、发言人 2 等；若识别器不提供带时间的句子（例如 Aeven 的托管识别器），语段中每个声音的部分会单独转录。以已转录语音结束的录音会连同音频经 speech Remote 保存；窗格在弹窗中列出、播放、复制、添加到聊天并删除已保存的录音。
+录音机标签页录制会议：麦克风作为“你”，使用 Chromium 的系统级回声消除；电脑音频作为其他人——桌面外壳会以系统回环音频响应仅含音频的 `getDisplayMedia`，支持 macOS、Windows 与 Linux；桌面 Chromium 浏览器则共享读者所选标签页或屏幕的音频；Android 上的 Chrome 无法共享音频，因此只录制麦克风，也不加载说话人标注。Android 应用可以录制其他应用的声音，但必须为此请求共享整个屏幕，因此它声明 `other-apps-sound` 能力，窗格提供一个默认关闭的开关。每个来源被切分为包含几句话的语段，并像听写转录一整段录音那样，经 speech Remote 整段转录。说话人分离就绪时——宿主的分离器，或在没有分离器的宿主上由 [speaker-diarization-web](../../speech/speaker-diarization-web/README.zh.md) 提供的浏览器分离器——Whisper 的每个带时间的句子归属于说出其大部分内容的声音，同一场会议中的声音依次编号为发言人 1、发言人 2 等；若识别器不提供带时间的句子（例如 Aeven 的托管识别器），语段中每个声音的部分会单独转录。以已转录语音结束的录音会连同音频经 speech Remote 保存；窗格在弹窗中列出、播放、复制、添加到聊天并删除已保存的录音。
 
 ## 目录
 

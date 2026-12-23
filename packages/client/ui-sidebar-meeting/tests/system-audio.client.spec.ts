@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { MeetingRecorder } from '../src/client/recorder.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { choosesOtherApps, MeetingRecorder } from '../src/client/recorder.ts'
 
 /** The recorder's computer-audio request, called without a recorder: it reads only the devices it is given. */
 const openSystemAudio = (devices: Partial<MediaDevices>): Promise<{ state: unknown }> =>
@@ -14,5 +14,13 @@ describe('computer audio', () => {
   it('is unavailable when the shared tab or screen carries no audio', async () => {
     const stream = { getVideoTracks: () => [], getAudioTracks: () => [], removeTrack: () => undefined }
     expect(await openSystemAudio({ getDisplayMedia: () => Promise.resolve(stream as unknown as MediaStream) })).toEqual({ state: 'unavailable' })
+  })
+
+  it('is a choice only in an app that asks to share the screen for it', () => {
+    vi.stubGlobal('window', {})
+    expect(choosesOtherApps()).toBe(false)
+    vi.stubGlobal('window', { avnMobile: { capabilities: ['haptics', 'other-apps-sound'] } })
+    expect(choosesOtherApps()).toBe(true)
+    vi.unstubAllGlobals()
   })
 })

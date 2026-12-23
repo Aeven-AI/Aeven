@@ -22,7 +22,7 @@ import { DiagramPage } from './mermaid'
 import { isSignInAddress, runProviderSignIn } from '../provider-sign-in'
 import { closeTop, goBack } from './back'
 import { NativeAudioContext } from './audio-context'
-import { mediaDevices, SoundRecorder, wakeLock } from './sound-streams'
+import { mediaDevices, recordsOtherApps, SoundRecorder, wakeLock } from './sound-streams'
 import { pickFiles } from './picking'
 import { answerPushRegister, tappedTarget, type PushTarget } from '../push'
 
@@ -121,7 +121,7 @@ export function installShell(): void {
   window.openLink = openLink
   window.saveFile = (url, name) => { void saveFile(url, name).catch((error: unknown) => { console.warn('[shell] save', error) }) }
   window.pickFiles = pickFiles
-  window['avnMobile'] = { protocolVersion: 1, platform: Platform.OS, capabilities: CAPABILITIES }
+  window['avnMobile'] = { protocolVersion: 1, platform: Platform.OS, capabilities: recordsOtherApps ? [...CAPABILITIES, 'other-apps-sound'] : CAPABILITIES }
   window['ReactNativeWebView'] = { postMessage: receive }
   window['devicePixelRatio'] = PixelRatio.get()
   Object.assign(window, { Blob: NativeBlob, File: NativeFile, FileReader: NativeFileReader, FormData: NativeFormData, AudioContext: NativeAudioContext, Image: PictureLoader, DOMParser: PageParser,
