@@ -10,6 +10,7 @@ import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
 import { classesOf, matches, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
 import { beforePaint } from './priority'
+import { uncaught } from './uncaught'
 
 type Listener = ((event: DomEvent) => void) | { handleEvent(event: DomEvent): void }
 type ListenerOptions = boolean | { capture?: boolean; once?: boolean; signal?: AbortSignal; passive?: boolean } | undefined
@@ -75,8 +76,10 @@ export class DomTarget {
       if (entry.capture !== capture || event.stoppedNow) continue
       if (entry.once) this.removeEventListener(event.type, entry.listener, entry.capture)
       event.currentTarget = this
-      if (typeof entry.listener === 'function') entry.listener.call(this as never, event)
-      else entry.listener.handleEvent(event)
+      try {
+        if (typeof entry.listener === 'function') entry.listener.call(this as never, event)
+        else entry.listener.handleEvent(event)
+      } catch (error) { uncaught(error) }
     }
   }
   dispatchEvent(event: DomEvent): boolean {
@@ -752,7 +755,7 @@ export function dispatch(target: DomElement, event: DomEvent): boolean {
     if (typeof callback !== 'function') return
     if (element.props['disabled'] === true && /^on(?:Click|Pointer|Mouse)/u.test(name)) return
     event.currentTarget = element
-    ;(callback as (event: DomEvent) => void)(event)
+    try { (callback as (event: DomEvent) => void)(event) } catch (error) { uncaught(error) }
   }
   window.emit(event, true)
   document.emit(event, true)
