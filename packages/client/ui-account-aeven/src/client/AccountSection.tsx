@@ -154,6 +154,15 @@ function priceOf(plan: CloudPlan): number {
 }
 
 /**
+ * What a plan lets the reader spend in one period: the monthly price rounded up to the dollar.
+ * @param plan - the plan.
+ * @returns the allowance in micros.
+ */
+function allowanceOf(plan: CloudPlan): number {
+  return Math.ceil(priceOf(plan) / MICROS_PER_USD) * MICROS_PER_USD
+}
+
+/**
  * Load one account route and keep its latest outcome. The page's own cache
  * seeds the first state, so a revisit paints that answer and re-reads behind it
  * instead of showing the spinner again.
@@ -668,7 +677,7 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
                       <li key={feature}>
                         <IconCheckOutline14 className={css.check} />
                         {t(feature, {
-                          amount: money(priceOf(plan), plan.price?.currency ?? 'USD', true),
+                          amount: money(allowanceOf(plan), plan.price?.currency ?? 'USD', true),
                           n: String(multiple ?? ''),
                           size: plan.storage === undefined ? '' : byteSize(t, plan.storage.bytes),
                         })}
