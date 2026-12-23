@@ -47,7 +47,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] iOS: preview of every app failed: BiteCount and Salmon Run "Can't open index.html. No longer exists", ZenWax an empty page (reported 2026-12-23). A web view on iOS has no service workers, which the preview site needs; it now takes a cookie there. Needs the server half live — live since 2026-12-23, 12:11; BiteCount, Salmon Run and ZenWax seen in the simulator
 - [x] Check Salmon Run and ZenWax on iOS once the server half is live — both open. The 3D part of Salmon Run asks for WebGPU, which the simulator does not offer
 - [x] The left sidebar listed BiteCount twice: the second, "(1)", was a branch of the first made 2026-12-22, 19:34, without messages of its own; it is in Deleted conversations
-- [ ] Workspace (work folder) selection
+- [~] Workspace (work folder) selection. Android, 2026-12-23: the folder button opens "New workspace", the list options open, and a tapped folder now shows its menu and New Session buttons, as on the mobile web; before, nothing on the phone could reach them. The menu opens in the right place; its entries (Rename, Send a copy, Work together, Link workspace) were not tried, since they act on real workspaces. On the desktop the button picks a folder; for the phone see "Local workspaces"
 
 ## Settings
 

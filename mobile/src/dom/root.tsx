@@ -10,13 +10,18 @@ import { behindPopups, BodyPortals, mark, owners, QUIET_MS, restyleInside, setCo
 import { getEnv, updateEnv } from './env'
 import { beforePaint } from './priority'
 import { mounted } from './react-dom'
-import { ACTIVE, type StyleNode } from './sheet'
+import { ACTIVE, HOVER, type StyleNode } from './sheet'
 
 /** Distance a finger may drift before its press stops being a click. */
 const SLOP = 10
 const LONG_PRESS_MS = 500
 /** A press shows after this long, so a scroll does not flash what it starts on; a tap shows for as long after it. */
 const PRESS_MS = 60
+
+/** The nearest element around a tap that stays hovered after it (`keeps-hover`), as a phone's browser leaves all it tapped. */
+function hoverKeeper(element: DomElement | null): DomElement | null {
+  return element === null || element.computedCss?.()['keeps-hover'] !== undefined ? element : hoverKeeper(element.parentElement)
+}
 
 function ownerOf(target: unknown): DomElement {
   for (let node = target as { parentNode?: unknown } | null | undefined; node !== null && node !== undefined; node = node.parentNode as typeof node) {
@@ -76,7 +81,7 @@ function useTouches(): object {
       if (current.moved) return
       dispatch(current.element, new DomEvent('tap', at))
       // The pressed look goes to the screen first: the click's own work, however long, then follows what the finger saw.
-      beforePaint(() => { mark(ACTIVE, current.element) })
+      beforePaint(() => { mark(ACTIVE, current.element); mark(HOVER, hoverKeeper(current.element)) })
       setImmediate(() => {
         beforePaint(() => { dispatch(current.element, new DomEvent('click', at)) })
         setTimeout(() => { if (press.current === undefined) release() }, PRESS_MS * 2)
