@@ -12,12 +12,25 @@ export interface StyleEnv {
   readonly dark: boolean
   /** Root font size in px, which every `rem` follows. */
   readonly rem: number
+  /** What a line's height is lowered by, too little to see; see {@link lowered}. */
+  readonly lowered: number
+}
+
+/**
+ * React Native keeps the measured size of a text and does not notice that a folded phone's other screen has another
+ * density, where the same text can need a fraction more. A line height of its own for each density measures it again.
+ */
+const densities: number[] = []
+function lowered(): number {
+  const { scale } = Dimensions.get('window')
+  if (!densities.includes(scale)) densities.push(scale)
+  return densities.indexOf(scale) / 100
 }
 
 const { width, height } = Dimensions.get('window')
 let env: StyleEnv = {
   width, height, insets: initialWindowMetrics?.insets ?? { top: 0, right: 0, bottom: 0, left: 0 },
-  reducedMotion: false, dark: Appearance.getColorScheme() === 'dark', rem: 16,
+  reducedMotion: false, dark: Appearance.getColorScheme() === 'dark', rem: 16, lowered: lowered(),
 }
 let version = 0
 let matchEpoch = 0
@@ -60,7 +73,7 @@ export function coverFoot(points: number): void {
 /** Replace the changed window facts; an unchanged set is ignored. */
 export function updateEnv(next: Partial<StyleEnv>): void {
   whole = { height: next.height ?? whole.height, insets: next.insets ?? whole.insets }
-  const merged = { ...env, ...next, height: whole.height - Math.max(0, keyboard - whole.insets.bottom), insets: whole.insets }
+  const merged = { ...env, ...next, height: whole.height - Math.max(0, keyboard - whole.insets.bottom), insets: whole.insets, lowered: lowered() }
   const same = (Object.keys(merged) as (keyof StyleEnv)[]).every(key => key === 'insets'
     ? (['top', 'right', 'bottom', 'left'] as const).every(side => merged.insets[side] === env.insets[side])
     : merged[key] === env[key])

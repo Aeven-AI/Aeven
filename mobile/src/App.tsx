@@ -19,6 +19,9 @@ import { Preloader } from './Preloader'
 void SplashScreen.preventAutoHideAsync()
 function hideSplash(): void { void SplashScreen.hideAsync() }
 
+/** Android makes a new window for another density or language, as folding the phone does; the client runs on and is drawn again. */
+let started = false
+
 export function App(): ReactElement {
   const dark = useColorScheme() === 'dark'
   const { width, height } = useWindowDimensions()
@@ -32,7 +35,11 @@ export function App(): ReactElement {
     'GoogleSansCode-Medium': require('../assets/fonts/GoogleSansCode-Medium.ttf') as number,
   })
   const fonts = loaded && painted
-  useEffect(() => { void boot() }, [])
+  useEffect(() => {
+    if (started) return
+    started = true
+    void boot()
+  }, [])
   const failure = bootState.failure()
   return (
     <GestureHandlerRootView style={styles.fill}>

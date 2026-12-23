@@ -1036,6 +1036,7 @@ function textStyle(css: Longhands, fontSize: number, color: string): Style {
     // The face's own line, its ascent and descent rounded as a browser rounds them; native text measures it taller.
     style.lineHeight = Math.max(Math.round(fontSize * 0.966) + Math.round(fontSize * 0.286), 1)
   }
+  if (style.lineHeight !== undefined) style.lineHeight -= getEnv().lowered
   const spacing = css['letter-spacing']
   if (spacing !== undefined && spacing !== 'normal') { const value = length(spacing, { em: fontSize }); if (value !== undefined) style.letterSpacing = value.px }
   const along = css['text-align']
