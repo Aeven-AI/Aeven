@@ -392,10 +392,77 @@ private class Spring(private val from: Float, private val to: Float, speed: Floa
   fun done(now: Long) = since >= 0 && now > since && (abs(left(now)) * span < 0.5 || now - since > 1000)
 }
 
-/** A value's last change, which a finger can take back: where it came from and went, how, and when. */
-private class Turn<T>(val from: T, val to: T, val timing: Timing, val at: Long) {
-  /** Whether it belongs to the change of [other]'s time, and the value still is where it went. */
-  fun fits(other: Long, value: T) = abs(at - other) <= TOGETHER_MS && value == to
+/** One change of a value: where it came from and went, how, and when. */
+private class Turn<T>(val from: T, val to: T, val timing: Timing, val at: Long)
+
+/** A value of a view, on its way to where it belongs or there, with the last change a finger or a tap can take back. */
+private class Value<T>(rest: T, private val fades: Boolean = false, private val blend: (T, T, Float) -> T) {
+  /** Where it belongs. */
+  var rest = rest
+    private set
+  private var passage: Passage<T>? = null
+  private var turn: Turn<T>? = null
+  private var before: Turn<T>? = null
+  /** Where JavaScript still has a value that was taken back, and since when. */
+  private var left: T? = null
+  private var leftAt = 0L
+
+  val moving get() = passage != null
+  /** When it last changed, if that can be taken back. */
+  val turnedAt get() = turn?.takeIf { it.to == rest }?.at
+  fun at(now: Long): T = passage?.at(now) ?: rest
+
+  fun tick(now: Long, since: Long) {
+    val passage = passage ?: return
+    if (passage.since < 0) passage.since = since
+    if (passage.done(now)) this.passage = null
+  }
+
+  /** JavaScript has it at [next]. @return whether that is news. */
+  fun take(next: T, timing: Timing?, now: Long): Boolean {
+    if (next == rest) {
+      // JavaScript has come after what was taken back: from here that is one change with all it changed itself.
+      if (left != null) turn = turn?.let { Turn(it.from, it.to, it.timing, now) }
+      left = null
+      return false
+    }
+    // It still says where the value was before that.
+    if (next == left) return false
+    left = null
+    go(next, timing, now)
+    return true
+  }
+
+  /** Take back the change of a time. @return its timing, or null if the value did not change then. */
+  fun back(at: Long, now: Long): Timing? {
+    val turn = turn?.takeIf { it.to == rest && abs(it.at - at) <= TOGETHER_MS } ?: return null
+    val timing = timingBack()
+    left = rest
+    leftAt = now
+    go(turn.from, timing, now)
+    return timing
+  }
+
+  /** Go where JavaScript still has it, unless it was taken back again after a time. */
+  fun comeBack(until: Long, now: Long) {
+    val to = left ?: return
+    if (leftAt > until) return
+    left = null
+    go(to, before?.timing, now)
+  }
+
+  /** How its last change is taken back. */
+  fun timingBack(): Timing? = turn?.let { turn -> before?.takeIf { it.from == turn.to && it.to == turn.from }?.timing ?: turn.timing }
+
+  /** Be where it belongs at once. */
+  fun stop() { passage = null }
+
+  private fun go(next: T, timing: Timing?, now: Long) {
+    passage = timing?.let { Passage(at(now), next, it, fades, blend) }
+    before = turn
+    turn = timing?.let { Turn(rest, next, it, now) }
+    rest = next
+  }
 
   private companion object { const val TOGETHER_MS = 60 }
 }
@@ -457,23 +524,15 @@ private class Playing(play: Play, density: Float) {
 private class Motion(private val view: View) : Moving {
   private var tag = 0
   private val density = view.resources.displayMetrics.density
-  private var place = Pose.REST
-  private var opacity = 1f
-  private var blur = 0f
-  private var placing: Passage<Pose>? = null
-  private var fading: Passage<Float>? = null
-  private var softening: Passage<Float>? = null
+  private var place = placeAt(Pose.REST)
+  private var opacity = strengthAt(1f)
+  private var blur = strengthAt(0f)
   private var plays = emptyList<Playing>()
   private var origin: List<Double>? = null
   private var flat = true
   private var layered = false
   private var clipped = false
   private var held: Held? = null
-  private var placed: Turn<Pose>? = null
-  private var faded: Turn<Float>? = null
-  private var softened: Turn<Float>? = null
-  /** What a finger has taken away from where JavaScript has it. */
-  private var away = emptyList<Turn<*>>()
 
   init {
     view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -485,53 +544,26 @@ private class Motion(private val view: View) : Moving {
     })
   }
 
-  private fun moving() = held?.spring != null || placing != null || fading != null || softening != null || plays.isNotEmpty()
+  private fun moving() = held?.spring != null || place.moving || opacity.moving || blur.moving || plays.isNotEmpty()
 
   fun take(tag: Int, move: Move) {
     if (tag != this.tag) {
       // React Native hands the view of an unmounted box to a new one.
       this.tag = tag
-      place = Pose.REST
-      opacity = 1f
-      blur = 0f
-      placing = null
-      fading = null
-      softening = null
+      place = placeAt(Pose.REST)
+      opacity = strengthAt(1f)
+      blur = strengthAt(0f)
       plays = emptyList()
       held = null
-      placed = null
-      faded = null
-      softened = null
-      away = emptyList()
     }
     val now = Ticker.now()
-    val nextPlace = Pose(move.place, density)
-    val nextOpacity = move.opacity.toFloat()
-    val nextBlur = move.blur.toFloat() * density
-    // What a finger holds stays with it while JavaScript repeats where it was.
-    val holds = away
-    if (nextPlace != place && holds.none { it === placed && it.to == nextPlace }) {
-      val from = placing?.at(now) ?: place
-      placing = move.placing?.let {
-        Scrub.current?.let { scrub -> if (scrub.view === view) scrub.lead(it) }
-        Passage(from, nextPlace, it) { a, b, share -> a.toward(b, share) }
-      }
-      placed = turn(place, nextPlace, move.placing, now)
-      place = nextPlace
+    move.placing?.let { if (Pose(move.place, density) != place.rest) lead(it) }
+    if (place.take(Pose(move.place, density), move.placing, now) && move.placing != null) turned.add(view)
+    if (opacity.take(move.opacity.toFloat(), move.fading, now)) {
+      if (move.fading != null) turned.add(view)
+      if (opacity.rest == 0f) view.findFocus()?.let(::unfocus)
     }
-    if (nextOpacity != opacity && holds.none { it === faded && it.to == nextOpacity }) {
-      val from = fading?.at(now) ?: opacity
-      fading = move.fading?.let { Passage(from, nextOpacity, it, fades = true) { a, b, share -> a + (b - a) * share } }
-      faded = turn(opacity, nextOpacity, move.fading, now)
-      opacity = nextOpacity
-      if (nextOpacity == 0f) view.findFocus()?.let(::unfocus)
-    }
-    if (nextBlur != blur && holds.none { it === softened && it.to == nextBlur }) {
-      val from = softening?.at(now) ?: blur
-      softening = move.softening?.let { Passage(from, nextBlur, it) { a, b, share -> a + (b - a) * share } }
-      softened = turn(blur, nextBlur, move.softening, now)
-      blur = nextBlur
-    }
+    if (blur.take(move.blur.toFloat() * density, move.softening, now) && move.softening != null) turned.add(view)
     if (move.replay) plays = move.plays.orEmpty().map { Playing(it, density) }
     origin = move.origin
     flat = move.flat
@@ -539,59 +571,28 @@ private class Motion(private val view: View) : Moving {
     if (moving()) Ticker.add(this)
   }
 
-  private fun <T> turn(from: T, to: T, timing: Timing?, now: Long): Turn<T>? {
-    if (timing == null) return null
-    turned.add(view)
-    return Turn(from, to, timing, now)
-  }
+  /** The view a finger pulls says by its own transition when it is where. */
+  private fun lead(timing: Timing) { Scrub.current?.let { if (it.view === view) it.lead(timing) } }
 
-  /** When the view last moved, if a finger can take that back. */
-  fun movedAt(): Long? = placed?.takeIf { it.to == place }?.at
+  /** When the view last moved, if that can be taken back. */
+  fun movedAt(): Long? = place.turnedAt
 
-  /** Go back, by the pull's clock, on what changed at a time. @return whether anything did. */
+  /** Go back on what changed at a time. @return whether anything did. */
   fun goBack(at: Long): Boolean {
     val now = Ticker.now()
-    val back = ArrayList<Turn<*>>()
-    placed?.takeIf { it.fits(at, place) }?.let {
-      Scrub.current?.let { scrub -> if (scrub.view === view) scrub.lead(it.timing) }
-      placing = Passage(placing?.at(now) ?: place, it.from, it.timing) { a, b, share -> a.toward(b, share) }
-      place = it.from
-      back.add(it)
-    }
-    faded?.takeIf { it.fits(at, opacity) }?.let {
-      fading = Passage(fading?.at(now) ?: opacity, it.from, it.timing, fades = true) { a, b, share -> a + (b - a) * share }
-      opacity = it.from
-      back.add(it)
-    }
-    softened?.takeIf { it.fits(at, blur) }?.let {
-      softening = Passage(softening?.at(now) ?: blur, it.from, it.timing) { a, b, share -> a + (b - a) * share }
-      blur = it.from
-      back.add(it)
-    }
-    away = back
-    if (back.isNotEmpty()) Ticker.add(this)
-    return back.isNotEmpty()
+    place.turnedAt?.let { if (it == at) place.timingBack()?.let(::lead) }
+    val back = listOf(place.back(at, now), opacity.back(at, now), blur.back(at, now)).any { it != null }
+    if (back) Ticker.add(this)
+    return back
   }
 
-  /** The finger let go too early: go where JavaScript still has the view. */
-  fun comeBack() {
+  /** Go where JavaScript still has the view, except for what was taken back after a time. */
+  fun comeBack(until: Long = Long.MAX_VALUE) {
     val now = Ticker.now()
-    for (turn in away) when {
-      turn === placed -> placed?.let {
-        placing = Passage(placing?.at(now) ?: place, it.to, it.timing) { a, b, share -> a.toward(b, share) }
-        place = it.to
-      }
-      turn === faded -> faded?.let {
-        fading = Passage(fading?.at(now) ?: opacity, it.to, it.timing) { a, b, share -> a + (b - a) * share }
-        opacity = it.to
-      }
-      turn === softened -> softened?.let {
-        softening = Passage(softening?.at(now) ?: blur, it.to, it.timing) { a, b, share -> a + (b - a) * share }
-        blur = it.to
-      }
-    }
-    if (away.isNotEmpty()) Ticker.add(this)
-    away = emptyList()
+    place.comeBack(until, now)
+    opacity.comeBack(until, now)
+    blur.comeBack(until, now)
+    if (moving()) Ticker.add(this)
   }
 
   /** What goes out of sight gives up the keys, and the keyboard with them. */
@@ -603,7 +604,7 @@ private class Motion(private val view: View) : Moving {
   override val drawing: ViewTreeObserver get() = view.viewTreeObserver
 
   /** @return whether all that moves the view repeats for ever. */
-  override fun endless() = held?.spring == null && placing == null && fading == null && softening == null && plays.isNotEmpty() && plays.all { it.endless }
+  override fun endless() = held?.spring == null && !place.moving && !opacity.moving && !blur.moving && plays.isNotEmpty() && plays.all { it.endless }
 
   /** @return whether any of the view can show: it and its parents are drawn, and it is not moved off the screen. */
   override fun seen(): Boolean {
@@ -626,7 +627,7 @@ private class Motion(private val view: View) : Moving {
   /** Take the view from wherever its motion has it, and stop that motion. @return how far down it is. */
   fun grab(): Float {
     val y = view.translationY
-    placing = null
+    place.stop()
     plays = emptyList()
     held = Held(y)
     return y
@@ -656,13 +657,10 @@ private class Motion(private val view: View) : Moving {
     // The clock starts a frame after the one that mounted the view, which draws all of it and takes longest. The first
     // frame's values are on screen already.
     val since = now - 8
-    placing?.let { if (it.since < 0) it.since = since }
-    fading?.let { if (it.since < 0) it.since = since }
-    softening?.let { if (it.since < 0) it.since = since }
+    place.tick(now, since)
+    opacity.tick(now, since)
+    blur.tick(now, since)
     for (play in plays) if (play.since < 0) play.since = since
-    if (placing?.done(now) == true) placing = null
-    if (fading?.done(now) == true) fading = null
-    if (softening?.done(now) == true) softening = null
     held?.let { hold ->
       val spring = hold.spring ?: return@let
       if (spring.since < 0) spring.since = since
@@ -670,13 +668,13 @@ private class Motion(private val view: View) : Moving {
       if (spring.done(now)) held = if (hold.stays) Held(hold.y) else null
     }
     apply(now)
-    return held?.spring != null || placing != null || fading != null || softening != null || plays.any { !it.done(now) }
+    return held?.spring != null || place.moving || opacity.moving || blur.moving || plays.any { !it.done(now) }
   }
 
   fun apply(now: Long) {
-    var pose = placing?.at(now) ?: place
-    var alpha = fading?.at(now) ?: opacity
-    var fades = fading != null
+    var pose = place.at(now)
+    var alpha = opacity.at(now)
+    var fades = opacity.moving
     for (play in plays) {
       play.place(now)?.let { pose = it }
       play.opacity(now)?.let { alpha = it }
@@ -699,7 +697,7 @@ private class Motion(private val view: View) : Moving {
       view.setLayerType(if (layered) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE, null)
     }
     view.alpha = alpha
-    val sigma = softening?.at(now) ?: blur
+    val sigma = blur.at(now)
     // A blur repeats the picture's edge beyond the view, which the page's own would not show.
     val clip = if (sigma > 0) Rect(0, 0, view.width, view.height) else null
     if (clip != view.clipBounds && (clip != null || clipped)) view.clipBounds = clip
@@ -712,6 +710,9 @@ private class Motion(private val view: View) : Moving {
   }
 
   companion object {
+    private fun placeAt(rest: Pose) = Value(rest) { a, b, share -> a.toward(b, share) }
+    private fun strengthAt(rest: Float) = Value(rest, fades = true) { a, b, share -> a + (b - a) * share }
+
     /** The view itself holds its motion, so both go together. */
     private const val KEY = 0x7e41564e
 
@@ -1091,7 +1092,7 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
  * thread; JavaScript hears of it when the sidebar is closed. Where that way is not known, as for a sidebar that was open
  * from the start, JavaScript orders the closing as the pull begins and the finger sets its pace.
  */
-private class Slide(val view: View, private val left: Boolean, private val x: Float, private val y: Float, private val velocity: VelocityTracker, private val open: () -> Boolean, private val told: (String) -> Unit) {
+private class Slide(val view: View, private val left: Boolean, private val x: Float, private val y: Float, private val velocity: VelocityTracker, private val told: (String) -> Unit) {
   private val density = view.resources.displayMetrics.density
   private var scrub = Scrub(view)
   private var moved: List<Motion>? = null
@@ -1128,7 +1129,8 @@ private class Slide(val view: View, private val left: Boolean, private val x: Fl
       scrub.run()
       told("gone")
       // A sidebar JavaScript did not close comes back.
-      view.postDelayed({ if (open()) for (motion in moved) motion.comeBack() }, 2000)
+      val now = Ticker.now()
+      view.postDelayed({ for (motion in moved) motion.comeBack(now) }, 2000)
     } else for (motion in moved) motion.comeBack()
   }
 
@@ -1199,9 +1201,23 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
   /** What lies beside an open sidebar, from where a finger can pull it as well. */
   private val beside = LinkedHashMap<Int, View>()
   private var slide: Slide? = null
+  /** The sidebar last closed on the left and on the right. */
+  private val shut = HashMap<Boolean, WeakReference<View>>()
+
+  /**
+   * A tap on a sidebar's button: open or close it the way it last closed or opened, in this frame. JavaScript comes after
+   * with the same change; where it does not, the sidebar goes back.
+   */
+  fun flip(left: Boolean) {
+    val view = sides.values.lastOrNull { it.second == left }?.first ?: shut[left]?.get() ?: return
+    if (!view.isAttachedToWindow || slide?.dragging == true) return
+    val moved = Motion.back(view) ?: return
+    val now = Ticker.now()
+    view.postDelayed({ for (motion in moved) motion.comeBack(now) }, 2000)
+  }
 
   fun side(tag: Int, view: View, side: String?) {
-    if (side == null) { sides.remove(tag); beside.remove(tag); return }
+    if (side == null) { sides.remove(tag)?.let { (view, left) -> shut[left] = WeakReference(view) }; beside.remove(tag); return }
     if (side == "beside") beside[tag] = view else sides[tag] = view to (side == "left")
     watch(view)
   }
@@ -1242,7 +1258,7 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
       val (view, left) = side
       // What scrolls sideways itself keeps the finger, and a page decides about its own touches.
       if (inside.drop(inside.indexOf(view) + 1).any { it is WebView || it.canScrollHorizontally(if (left) 1 else -1) }) return
-      slide = Slide(view, left, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) }, { tag in sides }) { slid(tag, it) }
+      slide = Slide(view, left, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) }) { slid(tag, it) }
       return
     }
     val at = if (sheet == null) -1 else inside.indexOf(sheet)
@@ -1393,6 +1409,11 @@ class MotionModule : Module() {
         })
       }
       orders.flush()
+    }
+
+    Function("flip") { left: Boolean ->
+      main.post { sheets.flip(left) }
+      Unit
     }
 
     Function("sheet") { tag: Int, pulls: Boolean ->

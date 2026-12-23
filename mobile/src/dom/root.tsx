@@ -73,6 +73,7 @@ function useTouches(): object {
       dispatch(current.element, new DomEvent('touchend', at))
       dispatch(current.element, new DomEvent('mouseup', at))
       if (current.moved) return
+      dispatch(current.element, new DomEvent('tap', at))
       dispatch(current.element, new DomEvent('click', at))
       mark(ACTIVE, current.element)
       setTimeout(() => { if (press.current === undefined) release() }, PRESS_MS * 2)

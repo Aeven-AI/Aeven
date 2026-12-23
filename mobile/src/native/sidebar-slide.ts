@@ -1,11 +1,11 @@
 /**
  * A finger pulls an open sidebar to its side. The motion module moves everything and tells when the sidebar is gone.
  * Where it does not know the way back, it needs the sidebar's own closing from here the moment a pull starts, and its
- * opening again when the finger lets go too early.
+ * opening again when the finger lets go too early. A tap on a sidebar's button moves it at once; the page follows.
  */
 
-import { onSlide } from '../../modules/motion'
-import { document } from '../dom/document'
+import { flipSidebar, onSlide } from '../../modules/motion'
+import { document, type DomElement } from '../dom/document'
 import { beforePaint } from '../dom/priority'
 
 let pulled = false
@@ -22,6 +22,13 @@ export function slideLeft(lag: number): number { return pulled ? lag : Math.max(
 /** The buttons that close and open the left and the right sidebar. */
 const TOGGLES = ['[class*="navFold"] button[aria-expanded="true"]', '[class*="cornerDock"] button[aria-expanded="true"]:not([aria-haspopup])']
 const press = (selector: string): void => { beforePaint(() => { document.querySelector(selector)?.click() }) }
+
+/** What a tap opens and closes the left and the right sidebar with. */
+const FLIPS = ['[class*="navFold"] button[aria-expanded],[class*="contentBlocker"]', '[class*="cornerDock"] button[aria-expanded]:not([aria-haspopup])']
+document.addEventListener('tap', (event) => {
+  const side = FLIPS.findIndex(selector => (event.target as DomElement | null)?.closest(selector) != null)
+  if (side >= 0) flipSidebar(side === 0)
+})
 
 onSlide((phase) => {
   if (phase === 'gone') {

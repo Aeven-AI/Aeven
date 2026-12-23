@@ -107,6 +107,7 @@ interface Native {
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   sheet?(tag: number, pulls: boolean): void
+  flip?(left: boolean): void
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onFolded', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onSlide', listener: (event: { readonly tag: number; readonly phase: SlidePhase }) => void): { remove(): void }
@@ -219,6 +220,13 @@ export function onFolded(tag: number, listener: () => void): () => void {
   const events = native?.addListener?.('onFolded', (event) => { if (event.tag === tag) listener() })
   return () => { events?.remove() }
 }
+
+/**
+ * Open or close a sidebar the way it last closed or opened, now, ahead of the page's own change. Without a last time, or
+ * where the module does not do so, the page's change alone moves it.
+ * @param left - whether it is the left one.
+ */
+export function flipSidebar(left: boolean): void { native?.flip?.(left) }
 
 /**
  * Hear of the pulls {@link slideView} allows.
