@@ -13,6 +13,8 @@ export interface Driven {
   readonly placing?: Timing
   readonly fading?: Timing
   readonly softening?: Timing
+  /** How the blur of what lies behind the box changes; only the system's blur on iOS follows it. */
+  readonly hazing?: Timing
   readonly plays?: readonly Play[]
   /** Tells one list of animations from another: a changed list starts anew. */
   readonly key: string

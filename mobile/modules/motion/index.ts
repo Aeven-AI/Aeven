@@ -96,6 +96,7 @@ export type SlidePhase = 'start' | 'close' | 'open'
 
 interface Native {
   readonly canBlur: boolean
+  readonly canHaze?: boolean
   readonly canFold?: boolean
   readonly canSlide?: boolean
   /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold', value]`. */
@@ -112,6 +113,9 @@ const native = requireOptionalNativeModule<Native>('AevenMotion')
 export const canMove = native?.carry !== undefined
 /** Whether a view's content can be blurred in place (Android 12 and newer). */
 export const canBlur = native?.canBlur === true
+
+/** Whether {@link HazeView} is there. */
+export const canHaze = native?.canHaze === true
 
 /**
  * Take a view from where it is now to where it belongs, replacing a movement under way. A view that has yet to mount
@@ -223,3 +227,9 @@ export const BackdropView: ComponentType<ViewProps & {
   /** The corner as a share of the shorter side, for a radius in percent. */
   readonly share?: number
 }> | undefined = Platform.OS === 'android' && native !== null ? requireNativeView('AevenMotion', 'Backdrop') : undefined
+
+/** Blurs what lies behind it with the system's blur on iOS, on its way to a new strength without JavaScript. */
+export const HazeView: ComponentType<ViewProps & {
+  /** `{ strength, dark, timing? }` as JSON; the strength is a share of the system's own blur. */
+  readonly state: string
+}> | undefined = canHaze ? requireNativeView('AevenMotion', 'Haze') : undefined

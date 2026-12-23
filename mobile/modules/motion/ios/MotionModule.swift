@@ -228,7 +228,11 @@ public final class MotionModule: Module {
     Events("onSheetClosed", "onSlide", "onFolded")
 
     // A view's own content cannot be blurred in place here; what lies behind a box is blurred by the system's blur view.
-    Constants(["canBlur": false, "canFold": true, "canSlide": true])
+    Constants(["canBlur": false, "canFold": true, "canHaze": true, "canSlide": true])
+
+    View(Haze.self) {
+      Prop("state") { (view: Haze, given: String) in view.take(given) }
+    }
 
     Function("carry") { (given: String) in
       guard let data = given.data(using: .utf8), let list = (try? JSONSerialization.jsonObject(with: data)) as? [[Any]] else { return }

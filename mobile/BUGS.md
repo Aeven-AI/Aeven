@@ -23,7 +23,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [ ] Browser menu: clear cookies (Android keeps the app's own sign-in in the same store, so it must spare that) and appearance (Android's web view follows the app and has no switch per page)
 - [~] Browser: the address field shows the end of a long address, web shows the start
 - [~] App icon: the logo a little smaller, as large as the web app's
-- [ ] Popups and dialogs move as web does now (popup grows from 80%, dialog from 85%, to-do list opens in height; web branch feat/todo-panel-motion)
+- [x] Popups and dialogs move as web does now (popup grows from 80%, dialog from 85%, to-do list opens in height; web branch feat/todo-panel-motion). Popups filmed on Android on 2026-12-23, frame by frame as web
 - [x] Browser: white background in dark mode, on web as well
 - [x] Terminal: the key row lies behind the keyboard, as everything at the foot of the page: the page now ends above the keyboard as on web
 - [x] Formulas are not drawn: KaTeX's layout is now drawn natively (seen in the app; a long one scrolls sideways)
@@ -40,7 +40,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Search button keeps its end position; only its alpha changes, with the content
 - [x] Content behind the left sidebar blurs
 - [x] Right sidebar: a strip stays visible at the edge after a quick close
-- [ ] Right sidebar lies under the left toggle button
+- [x] Right sidebar lies under the left toggle button. Seen right on 2026-12-23
 - [ ] Right sidebar: design and speed equal to web
 - [ ] Both sidebars as smooth on the phone as on web
 - [~] iOS: left and right sidebar, showing and hiding: on web the content fades, on the iPhone simulator it did not (reported 2026-12-23; that was the build of 2026-12-22, 20:23, from before the right sidebar's fade times were read. Filmed on the build of 2026-12-23: both fade, as on Android)
@@ -116,7 +116,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Flashes while content loads
 - [x] Switching conversations fades with the loader, as on web
 - [~] Created and edited files fold open and closed with the to-dos' motion, on web and native
-- [ ] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer)
+- [x] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer). Gone in the films of 2026-12-23 (account menu, + menu)
 - [x] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start (filmed)
 - [x] Left sidebar closing: the options and folder icons stayed in place over the right toggle instead of leaving with the edge
 - [x] A movement jumped ahead one frame at its start and stepped back (two clocks: a view placed late was placed by the time on the wall)
@@ -140,7 +140,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Conversation loader: the avatar and the right toggle disappear for a few seconds after choosing a conversation in the left sidebar
 - [x] A conversation can jump away from its end after loading (an old scroll order overtook a newer one)
 - [ ] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes
-- [ ] Black half circle left of the refresh icon in the scrolled left sidebar
+- [~] Black half circle left of the refresh icon in the scrolled left sidebar. Not seen any more on 2026-12-23
 - [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids
 - [ ] An image never shown before still grows from its placeholder to its size, as on web; keep image sizes on the phone
 - [~] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
@@ -193,7 +193,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Right sidebar: a tab whose name gets longer was cut off at the edge (web too)
 - [x] App preview: the globe did nothing; it opens the page in a browser over the app
 - [x] App preview checked: spinner, light and dark, turning, code, menu, Back
-- [~] App preview: a finger dragged the whole app up inside its phone and left white below it. Android's web view counted the part of the shrunk phone below the screen as hidden; it is now as large as it is drawn (189 px of drag before, 0 after, in a test app with the frame's own document; still to see in the app)
 - [x] Install: the dialog opened unseen, under its own blur; also its phone had oval corners and iPhone was chosen on Android
 - [x] Text sat up to 3 px low in small discs and buttons whose line is taller than they are
 - [x] Start took 2.7 to 7 s before the conversation showed: the Files tab in the closed sidebar had the server walk every project folder at each start (4 s of its time; web too with a Files tab open), and Android sent only 5 requests at a time. Now 1.8 to 2.8 s, the server works 0.4 to 1.6 s instead of 4.7 s
@@ -218,7 +217,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] Dragging the left or the right sidebar to its side closes it, following the finger (asked 2026-12-23, 10:35). Seen on Android: slow, flicked, let go early, held, and scrolling the list still scrolls; the same on iOS. A web page or preview in the right sidebar keeps the finger for itself
 - [~] Left sidebar: opening and closing a workspace was not smooth natively (reported 2026-12-23, 10:45); every frame laid out the whole list. The GPU now moves the rows (Android, filmed: also at the end of the list and with a quick second tap; iOS, seen in pictures, slowed down)
 - [x] iOS: a drag on a sidebar stuck halfway and left the app half covered (reported 2026-12-23, 10:55, simulator). The gesture belongs to the window now; slow pull, early release, flick and scrolling checked with real touches on both sidebars
-- [ ] iOS: the blur behind the left sidebar goes at once when a pull starts, instead of with the finger
+- [x] iOS: the blur behind the left sidebar goes at once when a pull starts, instead of with the finger. It fades with the finger, and with a tap
 - [x] Left sidebar: its content does not fade (reported 2026-12-23, 11:06). While pulled, the text stayed bright almost to the end: the fade followed the slide's time instead of the finger. Seen on Android and iOS. Tapped, it fades as web does: 77 % left after 0.1 s on both, when the panel's edge has nearly passed it
 - [x] Left sidebar: Show all and Show fewer do not fade (reported 2026-12-23, 11:14). Filmed both ways on Android, Show fewer slowed down on iOS
 - [x] Left sidebar: the Show fewer button "dances" while scrolling (reported 2026-12-23, 11:15). Same place during slow scrolling and a fling, on Android and iOS

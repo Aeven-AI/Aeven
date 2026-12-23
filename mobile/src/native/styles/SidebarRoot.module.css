@@ -62,3 +62,17 @@
     backdrop-filter: none;
   }
 }
+
+/* The system's blur loses its effect in a box that is not fully opaque, so only its strength fades. The web's column has
+   no width once it closes, and the blur is gone at once; here it covers the window until it has faded. */
+@media screen and (max-width: 1024px) and (content-blur: system) {
+  .root .contentBlocker {
+    width: 100vw;
+    opacity: 1;
+    pointer-events: none;
+    transition: backdrop-filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root.visible .contentBlocker {
+    pointer-events: auto;
+  }
+}

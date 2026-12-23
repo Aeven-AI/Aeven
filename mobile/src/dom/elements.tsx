@@ -15,7 +15,7 @@ import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
-import { BackdropSource, BackdropView, canMove, foldView, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
+import { BackdropSource, BackdropView, canMove, foldView, HazeView, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -98,7 +98,7 @@ function restyle(element: DomElement): boolean {
   element.node = node
   const next = drawing(node)
   const same = next.every((style, at) => style === element.drawn[at] || (style !== undefined && element.drawn[at] !== undefined && sameStyle(style as Computed, element.drawn[at] as Computed)))
-    && ((element.localName !== 'svg' && element.localName !== 'iframe') || (next[0] as Computed).vars === before?.vars)
+    && (element.localName !== 'svg' || (next[0] as Computed).vars === before?.vars)
   element.drawn = next
   if (!same) {
     element.update?.()
@@ -803,7 +803,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const lines = style.lines === undefined ? {} : { numberOfLines: style.lines, ellipsizeMode: 'tail' as const }
     // A button centres its text in the height it is given; a text view of that height starts at its top.
     const seated = tag === 'button' && (box.height !== undefined || box.minHeight !== undefined)
-    const plain = !seated && !around.inText && style.blur === 0 && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
+    const plain = !seated && !around.inText && style.blur === 0 && !hazes(style) && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
     if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, box] as never}>{inner(true, texts(content))}</Run>
     const line = <Text {...lines} selectable={style.selectable} style={[style.text, seated ? oneLine : undefined] as never}>{inner(true, texts(content))}</Text>
     body = !hung(before, true) && !hung(after, true) ? line : (
@@ -828,7 +828,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     ? [box, { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: style.css['text-align'] === 'center' ? 'center' : 'flex-start' }]
     // A button centres its content down its height, and across it what is in a line; a block in it starts at its edge.
     : tag === 'button' && !style.flex ? [box, textRun || known?.some(isBlock) === true ? { justifyContent: 'center' } : { alignItems: 'center', justifyContent: 'center' }] : box
-  const blurred = style.blur > 0 ? <Backdrop element={element} style={style} /> : null
+  const blurred = style.blur > 0 || hazes(style) ? <Backdrop element={element} style={style} /> : null
   // What is hung in the box here is placed by it, which a `static` box natively leaves to one around it.
   const holding = marker !== undefined && style.box.position === 'static' ? [arranged, HOLDS] : arranged
 
@@ -958,6 +958,9 @@ function ancestorOf(element: DomElement, name: string): DomElement | undefined {
 /** The app's own view, which popups over it blur on Android; iOS blurs whatever lies behind. */
 export const behindPopups = createRef<ComponentRef<typeof View>>()
 
+/** Whether a box's blur of what lies behind it fades in and out, and so stays there without strength. */
+const hazes = (style: Computed): boolean => HazeView !== undefined && style.driven?.hazing !== undefined
+
 /** `backdrop-filter: blur()`. */
 function Backdrop({ element, style }: { element: DomElement; style: Computed }): ReactNode {
   const android = Platform.OS === 'android'
@@ -985,8 +988,11 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
     </>
   )
   if (android) return null
+  const dark = document.body.hasAttribute('data-ds-dark-theme')
+  const strength = Math.min(1, style.blur / 25)
+  if (HazeView !== undefined && hazes(style)) return <HazeView state={JSON.stringify({ strength, dark, timing: style.driven?.hazing })} style={BLUR_FILL} pointerEvents="none" />
   return (
-    <BlurView intensity={Math.min(100, style.blur * 4)} tint={document.body.hasAttribute('data-ds-dark-theme') ? 'dark' : 'light'} pointerEvents="none"
+    <BlurView intensity={strength * 100} tint={dark ? 'dark' : 'light'} pointerEvents="none"
       style={[BLUR_FILL, { borderRadius: radius, overflow: 'hidden' }] as never}
     >{tint}</BlurView>
   )

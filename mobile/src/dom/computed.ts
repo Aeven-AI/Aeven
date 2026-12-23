@@ -304,9 +304,10 @@ function drive(css: Longhands, plays: readonly Play[]): Driven | undefined {
   const hiding = css['visibility'] === 'hidden' ? timed('visibility') : undefined
   const fading = faded ?? (hiding === undefined ? undefined : { ms: 0, delayMs: hiding.ms + hiding.delayMs })
   const softening = timed('filter')
-  if (placing === undefined && fading === undefined && softening === undefined && plays.length === 0) return undefined
+  const hazing = timed('backdrop-filter')
+  if (placing === undefined && fading === undefined && softening === undefined && hazing === undefined && plays.length === 0) return undefined
   return {
-    ...placing === undefined ? {} : { placing }, ...fading === undefined ? {} : { fading }, ...softening === undefined ? {} : { softening },
+    ...placing === undefined ? {} : { placing }, ...fading === undefined ? {} : { fading }, ...softening === undefined ? {} : { softening }, ...hazing === undefined ? {} : { hazing },
     ...plays.length === 0 ? {} : { plays }, key: plays.length === 0 ? '' : JSON.stringify(plays),
   }
 }
