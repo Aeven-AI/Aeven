@@ -474,9 +474,12 @@
     margin-bottom: 1em;
   }
 
+  /* `--max-digits`: the characters an item's marker has room for. A numbered list with longer numbers states its own,
+     which the lists inside it do not take over. */
   ol,
   ul,
   dl {
+    --max-digits: 2;
     list-style: none;
     padding-left: 0;
   }
@@ -485,7 +488,7 @@
   ol li,
   dl li {
     position: relative;
-    padding-left: calc(var(--max-digits, 2) * 1ch);
+    padding-left: calc(var(--max-digits) * 1ch);
     margin-bottom: 0px;
 
     p {

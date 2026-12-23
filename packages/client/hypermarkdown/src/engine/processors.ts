@@ -17,6 +17,7 @@ import { remarkFootnotes } from './remark/footnotes.ts'
 import { rehypeCodeContext } from './rehype/code-context.ts'
 import { rehypeData } from './rehype/element-data.ts'
 import { rehypeImageGroup } from './rehype/image-group.ts'
+import { rehypeListRoom } from './rehype/list-room.ts'
 import { rehypeVideoEmbed } from './rehype/video-embed.ts'
 import { rehypeMathPending } from './rehype/math-pending.ts'
 import { rehypeMermaid } from './rehype/mermaid.ts'
@@ -286,7 +287,7 @@ export function createProcessor(
   // A video linked on its own line becomes a player first, so a thumbnail
   // linked to a video is not taken for a photograph by the image row.
   if (shape.react) {
-    afterRehype.push(rehypeVideoEmbed, rehypeImageGroup)
+    afterRehype.push(rehypeVideoEmbed, rehypeImageGroup, rehypeListRoom)
   }
 
   // After sanitization, which would drop unknown properties, and only when the

@@ -38,6 +38,7 @@ import { collectReferences } from './stream/references.ts'
 import { CodeCache, type LineHighlighter } from './cache/code.tsx'
 import { ListCache } from './cache/list.tsx'
 import { TableCache } from './cache/table.tsx'
+import { listRoom } from './rehype/list-room.ts'
 import { createInlineCaches } from './repair/inline-tokens.ts'
 import { processInlineSyntax } from './repair/process-inline-syntax.ts'
 import { repairTableSyntax } from './repair/tables.ts'
@@ -1321,9 +1322,10 @@ class Renderer {
     }
 
     start = parseInt(marker?.[1] ?? '1', 10)
+    const room = listRoom(start, items.length)
 
     return (
-      <ol className={className} start={start === 1 ? undefined : start}>
+      <ol className={className} start={start === 1 ? undefined : start} style={room === undefined ? undefined : { '--max-digits': room } as React.CSSProperties}>
         {vm.listCache.data}
       </ol>
     )
