@@ -979,7 +979,8 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
   // What a hidden box holds goes with it, at the end of the box's own transition.
   if (css['visibility'] === 'hidden' && parent?.css['visibility'] !== 'hidden') { box.opacity = 0; box.pointerEvents = 'none' }
   const pointer = css['pointer-events']
-  if (pointer === 'none') box.pointerEvents = 'box-none'
+  // A window on its way out shuts all it holds by itself: passed on, the value would draw every element in it again.
+  if (pointer === 'none' && node.match.attributes['data-leaving'] !== undefined) { box.pointerEvents = 'none'; delete css['pointer-events'] } else if (pointer === 'none') box.pointerEvents = 'box-none'
 
   const scope = set.animates
   const plays: Play[] = []

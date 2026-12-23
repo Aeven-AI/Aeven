@@ -502,7 +502,12 @@ export class DomElement extends DomTarget {
   get offsetHeight(): number { return this.getBoundingClientRect().height }
   get clientWidth(): number { return this.offsetWidth }
   get clientHeight(): number { return this.offsetHeight }
-  get offsetParent(): DomElement | null { return this.parentElement }
+  /** The nearest box a placed element is measured from; the slots' `display: contents` wrappers are none. */
+  get offsetParent(): DomElement | null {
+    let holder = this.parentElement
+    while (holder?.parentElement != null && (holder.computedCss?.()['position'] ?? 'static') === 'static') holder = holder.parentElement
+    return holder
+  }
   get offsetTop(): number { return this.getBoundingClientRect().y - (this.parentElement?.getBoundingClientRect().y ?? 0) }
   get offsetLeft(): number { return this.getBoundingClientRect().x - (this.parentElement?.getBoundingClientRect().x ?? 0) }
   get scrollWidth(): number {
