@@ -77,7 +77,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Browser in the sidebar does not work; nu.nl loads very slowly
 - [x] Files: the tabs and the search field scrolled away with the list
 - [x] Right sidebar's tabs stayed scrolled out of view after closing one
-- [ ] Web preview
+- [x] Web preview. Android, 2026-12-23: a website project opens from its files with its picture, fonts and scrolling; the list of pages, code and back, the menu (Share, Download source, Earlier versions) and the globe (the live site) work. "Published" was not pressed
 - [x] App preview (does nothing, crashed before)
 - [x] File details alignment (2026-12-23, 16:42). The path bar scrolled 24 px past its end, so the file's name stood away from the buttons and folders were hidden for nothing: a sideways scroller narrower than the page took the page's width for its content. All sideways scrollers fixed. The app card's file icons stand 2 px in, as on web
 
@@ -153,7 +153,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Plugin settings and permission presets were loaded too, though Æven Cloud switches them off
 - [x] Recorder: square behind the round glass buttons, the conversation's picture seen through them, buttons cut off at the bottom
 - [~] Recorder records on Android: live transcript, on with the screen off, one AAC file (tested on the emulator). Still to test: saving, other apps' sound after the system's prompt, a real phone. iOS has a recorder since 2026-12-23, 16:20, which goes on with the screen locked and after a phone call; it is built and opens, but nobody has recorded with it yet: Apple's microphone question has to be answered by the user first
-- [ ] Check every pane of the right sidebar on the emulator, not only that it draws: open it, use it, close it
+- [x] Every pane of the right sidebar opened, used and closed on the emulator, 2026-12-23: Files, website and app previews, Browser, Recorder, Terminal, Device Emulator
 - [ ] Meeting recorder like the desktop: local Whisper, local speaker labels (asked again 2026-12-22, 18:35, and 2026-12-23, 16:45). No sound of other apps: it needs the screen share question
 - [x] The conversation jumped 120 px while the file details unfolded and stopped short of its end; the native scroller now keeps it there in the same frame (filmed)
 - [ ] Recorder like Granola: in-person meetings through the microphone, on with the screen locked, transcript and notes afterwards. Calls inside the app (Granola's dialer, iPhone only) need a telephony service: to be decided by the user
@@ -264,3 +264,4 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] After a restart on Created, Inspiration or Bots the app opened a new chat; a web reload keeps the page. The app now keeps its address when it leaves the screen and starts there once. Seen right on Android for Created and Inspiration.
 - [x] The name is spelled "Æven" wherever a user reads it (confirmed by the user 2026-12-23, 18:26): 214 lines in 13 of the client's dictionaries said "Aeven", such as "Available in Aeven Desktop". Web and desktop get it with the merge to main.
 - [ ] The server's own texts still say "Aeven": the credit message, the pages after connecting Slack, the names of the image and video models, the question before setting up computer use.
+- [ ] Website preview: after choosing a page the address field keeps its cursor and shows "/" instead of "Homepage" until something else is typed in (found 2026-12-23)
