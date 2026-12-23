@@ -346,6 +346,11 @@ export function AppFrame({
         collapsed: sidebarCollapsed,
         width: sidebarWidth,
       })}
+      {/* The Session cover's box, laid out against the frame so it spans every
+          column right of the sidebar. ui-conversation owns when it is covered
+          and renders into this node; the frame owns only where it sits.
+          Before the columns, so CSS can tell them a cover is up. */}
+      <div className={css.coverLayer} data-shell-cover />
       <>
         {/* Both column occupants stay at fixed tree positions from first
             paint — no loading gate: a bare status line reads worse than
@@ -364,10 +369,6 @@ export function AppFrame({
           </SessionProvider>
         </RightbarColumn>
       </>
-      {/* The Session cover's box, laid out against the frame so it spans every
-          column right of the sidebar. ui-conversation owns when it is covered
-          and renders into this node; the frame owns only where it sits. */}
-      <div className={css.coverLayer} data-shell-cover />
       {/* The corner is laid out against the frame, so the columns move under
           it and its occupants hold one place on screen. It reserves the right
           sidebar's own toggle width when that column is closed, which is the

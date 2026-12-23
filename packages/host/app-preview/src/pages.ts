@@ -31,6 +31,9 @@ export const GRANT_PATH = `${OWN_PREFIX}grant`
 /** Request header the service worker states the credential in. */
 export const CREDENTIAL_HEADER = 'x-aeven-preview'
 
+/** Cookie that holds the credential in a browser without service workers, such as an iPhone app's web view. */
+export const CREDENTIAL_COOKIE = 'aeven-preview'
+
 /**
  * Request header the service worker adds to a request that loads a document. A request the worker forwards no
  * longer says what it loads, and the server answers its entry document only to one that loads a document.
@@ -69,10 +72,11 @@ const NOT_SHARED = {
  * The document a navigation without a valid credential receives, under a `404` status. Framed by the app, it asks
  * the app for a grant; opened by the app in a tab of its own, it takes the grant from the address fragment. It
  * exchanges the grant for a credential, hands the credential to the service worker and loads the address again,
- * without the fragment. A reader who opened the address directly, and a frame whose app gives no grant, is told the
- * address is not shared. A framed document asks again every `GRANT_ASK_MS` until the app answers, and waiting is no
- * attempt. After two grants that did not reach the page, or in a browser that refuses the service worker, it tells
- * the app the preview cannot run here.
+ * without the fragment; in a browser without service workers the credential comes as a cookie instead. A reader who
+ * opened the address directly, and a frame whose app gives no grant, is told the address is not shared. A framed
+ * document asks again every `GRANT_ASK_MS` until the app answers, and waiting is no attempt. After two grants that did
+ * not reach the page, or in a browser that refuses the service worker or the cookie, it tells the app the preview
+ * cannot run here.
  * @param signIn - for a site its owner shared, the app address that lets an invited reader in, to which the page's
  * path is appended; a reader who opened the site directly is sent there once.
  * @returns the document's text.
@@ -125,7 +129,7 @@ export function entryDocument(signIn?: string): string {
     location.replace(SIGN_IN + encodeURIComponent(location.pathname));
     return;
   }
-  if (!('serviceWorker' in navigator)) { fail(); return; }
+  const cookie = !('serviceWorker' in navigator);
   // Attempts with a grant in this frame since a page last loaded; a page that loads clears the count. An entry
   // document still waiting for its grant is no attempt, so an app slow to answer never uses one up.
   let tries = 0, stored = true;
@@ -144,9 +148,10 @@ export function entryDocument(signIn?: string): string {
       const answer = await fetch(${JSON.stringify(GRANT_PATH)}, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grant }),
+        body: JSON.stringify(cookie ? { grant, cookie } : { grant }),
       });
       if (!answer.ok) throw new Error('grant refused');
+      if (cookie) { location.replace(target); return; }
       const { credential } = await answer.json();
       await navigator.serviceWorker.register(${JSON.stringify(WORKER_PATH)}, { scope: '/' });
       const worker = (await navigator.serviceWorker.ready).active;
