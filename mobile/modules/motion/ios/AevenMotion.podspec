@@ -9,5 +9,8 @@ Pod::Spec.new do |s|
   s.source = { :git => '' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
-  s.source_files = '**/*.swift'
+  s.source_files = '**/*.{swift,h,mm}'
+  s.public_header_files = 'TextFrames.h'
+  # React Native's C++ headers and language settings, for the feature flags TextFrames.mm sets.
+  install_modules_dependencies(s)
 end

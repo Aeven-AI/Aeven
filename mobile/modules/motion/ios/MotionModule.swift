@@ -1,60 +1,288 @@
 import ExpoModulesCore
+import ObjectiveC
 import UIKit
 
-struct Move: Record {
-  @Field var x: Double?
-  @Field var y: Double?
-  @Field var placeMs: Double = 0
-  @Field var placeDelayMs: Double = 0
-  @Field var placeCurve: [Double]?
-  @Field var opacity: Double?
-  @Field var opacityMs: Double = 0
-  @Field var opacityDelayMs: Double = 0
-  @Field var opacityCurve: [Double]?
+/// Runs just before Core Animation hands a frame to the render server, after everything the main queue did in this
+/// turn of the run loop, React Native's mount included: what is set here is in the frame that shows the mount.
+private final class BeforeFrame {
+  private var observer: CFRunLoopObserver?
+  private var work: [() -> Void] = []
+
+  func add(_ run: @escaping () -> Void) {
+    work.append(run)
+    if observer != nil { return }
+    // Core Animation commits at order 2,000,000.
+    let made = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_000) { [weak self] _, _ in
+      for run in self?.work ?? [] { run() }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), made, .commonModes)
+    observer = made
+  }
 }
 
-/// Animates transform and opacity with Core Animation, whose render server draws every frame outside this process.
+/// Commands to views, kept until React Native has mounted the view they name: a movement then starts in the frame that
+/// shows what else changed, and a new view has its place before it is first drawn.
+private final class Orders {
+  private struct Order { let tag: Int; let since: Double; let run: (UIView) -> Void }
+  private var waiting: [Order] = []
+  private let find: (Int) -> UIView?
+
+  init(find: @escaping (Int) -> UIView?) { self.find = find }
+
+  func give(_ tag: Int, _ run: @escaping (UIView) -> Void) { waiting.append(Order(tag: tag, since: nowMs(), run: run)) }
+
+  func carryOut() {
+    if waiting.isEmpty { return }
+    let now = nowMs()
+    waiting = waiting.filter { order in
+      if let view = find(order.tag) { order.run(view); return false }
+      // A view whose commit was replaced before it mounted never comes.
+      return now - order.since < 30_000
+    }
+  }
+}
+
+/// Scrolls that belong to a layout the main thread has not mounted yet, and scrollers that stay at their end.
+private final class Scrolls {
+  private struct Wanted { let view: UIScrollView; let y: Double?; let by: Double; let content: Double; let since: Double }
+  private var waiting: Wanted?
+  /// Scrollers last sent to their end, where each stays as its content or it itself changes height.
+  private let ends = NSHashTable<UIScrollView>.weakObjects()
+  private static var watchKey: UInt8 = 0
+
+  private func end(_ view: UIScrollView, content: Double? = nil) -> Double {
+    max(0, (content ?? Double(view.contentSize.height)) + Double(view.adjustedContentInset.bottom) - Double(view.bounds.height))
+  }
+
+  private func follow(_ view: UIScrollView) {
+    if objc_getAssociatedObject(view, &Scrolls.watchKey) != nil { return }
+    // The scroller holds its own observers, so both go together.
+    let observers = [
+      view.observe(\.contentSize, options: [.old, .new]) { [weak self] view, change in
+        guard let before = change.oldValue, let after = change.newValue, before.height != after.height else { return }
+        self?.stay(view, contentBefore: Double(before.height), heightBefore: Double(view.bounds.height))
+      },
+      view.layer.observe(\.bounds, options: [.old, .new]) { [weak self, weak view] _, change in
+        guard let view = view, let before = change.oldValue, let after = change.newValue, before.height != after.height else { return }
+        self?.stay(view, contentBefore: Double(view.contentSize.height), heightBefore: Double(before.height), offsetBefore: Double(before.origin.y))
+      },
+    ]
+    objc_setAssociatedObject(view, &Scrolls.watchKey, observers, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+
+  /// Keep a reader who was at the end there, in the frame that draws the new height.
+  private func stay(_ view: UIScrollView, contentBefore: Double, heightBefore: Double, offsetBefore: Double? = nil) {
+    // A finger holds the content where it is.
+    if !ends.contains(view) || contentBefore == 0 || heightBefore == 0 || view.isTracking { return }
+    let was = offsetBefore ?? Double(view.contentOffset.y)
+    if was < contentBefore + Double(view.adjustedContentInset.bottom) - heightBefore - 2 { return }
+    let to = end(view)
+    if to != Double(view.contentOffset.y) { view.contentOffset = CGPoint(x: view.contentOffset.x, y: CGFloat(to)) }
+  }
+
+  /// - Parameters:
+  ///   - y: the wanted offset, or nil to move by `by` from wherever the reader is.
+  ///   - content: the content's height the offset was computed for.
+  func scroll(_ view: UIScrollView, y: Double?, by: Double, content: Double) {
+    let before = waiting.flatMap { $0.view === view ? $0 : nil }
+    // Two shifts of one layout add up; a stated place replaces what came before it.
+    let sum = y == nil && before != nil && before?.y == nil ? by + (before?.by ?? 0) : by
+    let place = y == nil ? before?.y.map { $0 + by } : y
+    if let y = y {
+      if y >= content - Double(view.bounds.height) - 2 { ends.add(view) } else { ends.remove(view) }
+      follow(view)
+    }
+    waiting = Wanted(view: view, y: place, by: sum, content: content, since: nowMs())
+    settle()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in self?.settle() }
+  }
+
+  func settle() {
+    guard let wanted = waiting else { return }
+    let laidOut = Double(wanted.view.contentSize.height)
+    // A layout replaced by a newer one never mounts.
+    if abs(laidOut - wanted.content) > 1 && nowMs() - wanted.since < 250 { return }
+    waiting = nil
+    let last = end(wanted.view)
+    // The end is that of the layout on screen, also when the one it was computed for has not come in time.
+    let y = wanted.y != nil && ends.contains(wanted.view) ? last : min(max(wanted.y ?? Double(wanted.view.contentOffset.y) + wanted.by, 0), last)
+    if CGFloat(y) != wanted.view.contentOffset.y { wanted.view.contentOffset = CGPoint(x: wanted.view.contentOffset.x, y: CGFloat(y)) }
+  }
+}
+
+/// Lets a finger pull a sheet down, wholly on the main thread: the sheet follows it in the frame the touch arrives in,
+/// and its content gets a cancel, so nothing inside scrolls or is pressed meanwhile. A finger that starts on something
+/// that can still scroll up scrolls that instead.
+private final class Sheets: NSObject, UIGestureRecognizerDelegate {
+  private let released: (Int) -> Void
+  private weak var sheet: UIView?
+  private var tag = 0
+  private var pan: UIPanGestureRecognizer?
+  private var base = 0.0
+  private var offset = 0.0
+
+  private static let rubberBand = 64.0
+  /// UIScrollView's normal deceleration rate per millisecond.
+  private static let deceleration = 0.998
+  private static let closeResponse = 0.38
+  private static let settleResponse = 0.4
+
+  init(released: @escaping (Int) -> Void) { self.released = released }
+
+  func set(_ tag: Int, _ view: UIView) {
+    clear(self.tag)
+    self.tag = tag
+    sheet = view
+    Worn.of(view).motionOf().drop()
+    let made = UIPanGestureRecognizer(target: self, action: #selector(pulled(_:)))
+    made.delegate = self
+    view.addGestureRecognizer(made)
+    pan = made
+  }
+
+  func clear(_ tag: Int) {
+    if tag != self.tag { return }
+    if let pan = pan { pan.view?.removeGestureRecognizer(pan) }
+    pan = nil
+    sheet = nil
+  }
+
+  func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+    guard let pan = recognizer as? UIPanGestureRecognizer, let sheet = sheet else { return false }
+    let speed = pan.velocity(in: sheet)
+    if speed.y <= abs(speed.x) { return false }
+    var at = sheet.hitTest(pan.location(in: sheet), with: nil)
+    while let view = at, view !== sheet {
+      if let scroller = view as? UIScrollView, scroller.contentOffset.y > -scroller.adjustedContentInset.top { return false }
+      at = view.superview
+    }
+    return true
+  }
+
+  func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+  @objc private func pulled(_ pan: UIPanGestureRecognizer) {
+    guard let sheet = sheet else { return }
+    let motion = Worn.of(sheet).motionOf()
+    switch pan.state {
+    case .began:
+      base = motion.grab()
+      cancelOthers(sheet, pan)
+      fallthrough
+    case .changed:
+      let travel = base + Double(pan.translation(in: sheet.superview).y)
+      let band = Sheets.rubberBand
+      offset = travel < 0 ? -(1 - 1 / ((-travel * 0.55) / band + 1)) * band : travel
+      motion.drag(offset)
+    case .ended, .cancelled, .failed:
+      let speed = Double(pan.velocity(in: sheet.superview).y) / 1000
+      let height = Double(sheet.bounds.height)
+      let rests = offset + speed * Sheets.deceleration / (1 - Sheets.deceleration)
+      let closes = pan.state == .ended && offset > 0 && rests > height / 2
+      if closes { motion.release(to: height, speed: speed, response: Sheets.closeResponse, stays: true) }
+      else { motion.release(to: 0, speed: offset > 0 ? -speed : speed, response: Sheets.settleResponse, stays: false) }
+      if closes { released(tag) }
+    default: break
+    }
+  }
+}
+
+/// Moves, fades and masks mounted views on their layers, with the screen's frames; JavaScript only starts a movement.
 public final class MotionModule: Module {
-  public func definition() -> ModuleDefinition {
-    Name("AevenMotion")
+  private let beforeFrame = BeforeFrame()
+  private lazy var orders = Orders { [weak self] tag in self?.appContext?.findView(withTag: tag, ofType: UIView.self) }
+  private let scrolls = Scrolls()
+  private lazy var sheets = Sheets { [weak self] tag in self?.sendEvent("onSheetClosed", ["tag": tag]) }
+  private lazy var slides = Slides { [weak self] tag, phase in self?.sendEvent("onSlide", ["tag": tag, "phase": phase]) }
+  private var listening = false
 
-    Constants(["canBlur": false])
-
-    Function("move") { (tag: Int, move: Move) in
-      DispatchQueue.main.async { [weak self] in
-        guard let layer = self?.appContext?.findView(withTag: tag, ofType: UIView.self)?.layer else { return }
-        if move.x != nil || move.y != nil {
-          let place = CATransform3DMakeTranslation(move.x ?? 0, move.y ?? 0, 0)
-          Self.run(layer, "transform", from: layer.presentation()?.transform ?? layer.transform, to: place, move.placeMs, move.placeDelayMs, move.placeCurve)
-          Self.still { layer.transform = place }
-        }
-        if let opacity = move.opacity {
-          Self.run(layer, "opacity", from: layer.presentation()?.opacity ?? layer.opacity, to: Float(opacity), move.opacityMs, move.opacityDelayMs, move.opacityCurve)
-          Self.still { layer.opacity = Float(opacity) }
-        }
-      }
+  /// Main thread only.
+  private func listen() {
+    if listening { return }
+    listening = true
+    Fold.ended = { [weak self] tag in self?.sendEvent("onFolded", ["tag": tag]) }
+    beforeFrame.add { [weak self] in
+      self?.orders.carryOut()
+      self?.scrolls.settle()
+      Fold.placeAll()
+      Worn.keepAll()
+      Ticker.shared.wake(nowMs())
     }
   }
 
-  private static func run(_ layer: CALayer, _ key: String, from: Any, to: Any, _ ms: Double, _ delayMs: Double, _ curve: [Double]?) {
-    let name = "aeven.\(key)"
-    layer.removeAnimation(forKey: name)
-    guard ms > 0 else { return }
-    let animation = CABasicAnimation(keyPath: key)
-    animation.fromValue = from
-    animation.toValue = to
-    animation.duration = ms / 1000
-    animation.beginTime = delayMs > 0 ? layer.convertTime(CACurrentMediaTime(), from: nil) + delayMs / 1000 : 0
-    animation.fillMode = .backwards
-    if let c = curve, c.count == 4 { animation.timingFunction = CAMediaTimingFunction(controlPoints: Float(c[0]), Float(c[1]), Float(c[2]), Float(c[3])) }
-    layer.add(animation, forKey: name)
+  private func scroller(_ tag: Int) -> UIScrollView? {
+    guard let view = appContext?.findView(withTag: tag, ofType: UIView.self) else { return nil }
+    if let own = view as? UIScrollView { return own }
+    var open = view.subviews
+    while !open.isEmpty {
+      let next = open.removeFirst()
+      if let found = next as? UIScrollView { return found }
+      open.append(contentsOf: next.subviews)
+    }
+    return nil
   }
 
-  /// Set a layer's own value without Core Animation's implicit movement.
-  private static func still(_ change: () -> Void) {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    change()
-    CATransaction.commit()
+  public func definition() -> ModuleDefinition {
+    Name("AevenMotion")
+
+    Events("onSheetClosed", "onSlide", "onFolded")
+
+    // A view's own content cannot be blurred in place here; what lies behind a box is blurred by the system's blur view.
+    Constants(["canBlur": false, "canFold": true, "canSlide": true])
+
+    Function("carry") { (given: String) in
+      guard let data = given.data(using: .utf8), let list = (try? JSONSerialization.jsonObject(with: data)) as? [[Any]] else { return }
+      var runs: [(Int, (UIView) -> Void)] = []
+      for entry in list {
+        guard entry.count >= 2, let tag = (entry[0] as? NSNumber)?.intValue, let kind = entry[1] as? String else { continue }
+        let value = entry.count > 2 ? entry[2] as? Json : nil
+        switch kind {
+        case "move":
+          guard let value = value else { continue }
+          let move = Move(value)
+          runs.append((tag, { view in Worn.of(view).motionOf().take(move) }))
+        case "stick":
+          runs.append((tag, { view in
+            let worn = Worn.of(view)
+            worn.sticky?.strip()
+            worn.sticky = value.map { Sticky(view, $0) }
+            worn.sticky?.place()
+          }))
+        case "fold":
+          guard let value = value, let timing = Timing(value["timing"] as? Json) else { continue }
+          let open = (value["open"] as? NSNumber)?.boolValue ?? true
+          runs.append((tag, { view in Fold.of(view).take(open: open, timing: timing) }))
+        case "slide":
+          let side = value?["side"] as? String
+          runs.append((tag, { [weak self] view in self?.slides.side(tag, view, side) }))
+        default:
+          let mask = value.map { Mask($0) }
+          runs.append((tag, { view in Worn.of(view).maskingOf().take(mask) }))
+        }
+      }
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else { return }
+        self.listen()
+        for (tag, run) in runs { self.orders.give(tag, run) }
+        self.orders.carryOut()
+      }
+    }
+
+    Function("sheet") { (tag: Int, pulls: Bool) in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else { return }
+        self.listen()
+        if pulls { self.orders.give(tag) { [weak self] view in self?.sheets.set(tag, view) }; self.orders.carryOut() }
+        else { self.sheets.clear(tag) }
+      }
+    }
+
+    Function("scroll") { (tag: Int, y: Double?, by: Double, content: Double) in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self, let view = self.scroller(tag) else { return }
+        self.listen()
+        self.scrolls.scroll(view, y: y, by: by, content: content)
+      }
+    }
   }
 }
