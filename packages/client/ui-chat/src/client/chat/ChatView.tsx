@@ -592,7 +592,7 @@ export const ChatView = memo(function ChatView({
     const shift = rect.top - viewportTop + el.scrollTop - anchor.offset
     if (Math.abs(shift) > 0.5) {
       // The mobile app's scroller moves with its rows natively, in the frame that draws them; only the ledger follows.
-      if (row.parentElement !== null && getComputedStyle(row.parentElement).getPropertyValue('keeps-rows') !== '') {
+      if (columnRef.current !== null && getComputedStyle(columnRef.current).getPropertyValue('keeps-rows') !== '') {
         observedTopRef.current += shift
       } else {
         const before = el.scrollTop

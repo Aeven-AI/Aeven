@@ -251,9 +251,8 @@
   padding: 2px 0;
 }
 
-/* Compaction marker: one dim 24px row with a context icon at rest and a
-   hover/focus disclosure for the summary body. Dimmed title (not
-   label-primary) — the row is a boundary notice, not conversation content. */
+/* Compaction marker: one 24px row with a context icon at rest and a
+   hover/focus disclosure for the summary body. */
 .compactionRow {
   padding: 2px 0;
 }
@@ -322,7 +321,7 @@
   flex: none;
   font-size: 1rem;
   line-height: 1.75rem;
-  color: #000;
+  color: var(--dsw-alias-label-primary);
 }
 
 .compactionSep {

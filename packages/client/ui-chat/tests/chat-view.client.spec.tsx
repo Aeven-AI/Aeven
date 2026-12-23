@@ -1249,15 +1249,21 @@ describe('ChatView', () => {
     expect(scroller.scrollTop).toBe(590) // latest 90 + the anchored row's 500px prepend shift
   })
 
-  it('leaves the scroll position alone where the scroller moves with its rows itself', () => {
-    const h = makeHarness({ nodes: [user(9, 'first visible')] }, { hasMore: true })
+  it.each([
+    ['a row of the list', user(9, 'first visible'), 'fixture:user:9'],
+    ['a row inside one', toolResult(9, 'nested'), 'call:nested'],
+  ] as const)('leaves the scroll position alone where the scroller moves with its rows itself, held by %s', (_name, node, key) => {
+    const h = makeHarness({ nodes: [node] }, { hasMore: true })
     const view = render(<h.ChatView {...h.props} />)
     const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
-    const first = view.container.querySelector('[data-chat-flow-key="fixture:user:9"]') as HTMLDivElement
+    const first = view.container.querySelector(`[data-chat-anchor-key="${key}"]:not(:has([data-chat-anchor-key]))`) as HTMLDivElement
+    const list = view.container.querySelector('[data-chat-flow]')
+    const hitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [first] })
     const computed = window.getComputedStyle.bind(window)
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+    const styles = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
       const style = computed(element, pseudo)
-      if (element === first.parentElement) {
+      if (element === list) {
         const read = style.getPropertyValue.bind(style)
         style.getPropertyValue = name => name === 'keeps-rows' ? 'yes' : read(name)
       }
@@ -1274,7 +1280,10 @@ describe('ChatView', () => {
     readerScroll(scroller, 90)
     Object.defineProperty(scroller, 'scrollHeight', { value: 1300, writable: true })
     firstOffset += 500
-    act(() => { h.setChat({ nodes: [assistant(2, 'older'), user(9, 'first visible')] }) })
+    act(() => { h.setChat({ nodes: [assistant(2, 'older'), node] }) })
+    styles.mockRestore()
+    if (hitTest === undefined) Reflect.deleteProperty(document, 'elementsFromPoint')
+    else Object.defineProperty(document, 'elementsFromPoint', hitTest)
     expect(scroller.scrollTop).toBe(90)
   })
 

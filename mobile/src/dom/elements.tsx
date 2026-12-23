@@ -454,8 +454,8 @@ function scrollStyles(box: Record<string, unknown>, across: boolean): { outer: o
     for (const key in box) (CONTENT_KEYS.has(key) ? inner : outer)[key] = box[key]
     // React Native gives a scroll view `flexGrow: 1`; the web box only grows when its CSS says so.
     outer['flexGrow'] ??= 0
-    // Only a scrolling box lets its content be wider than itself; one that clips has it wrap.
-    if (across) outer['overflow'] = 'scroll'
+    // Only a scrolling box lets its content be longer than itself; one that clips measures it as at most its own size.
+    outer['overflow'] = 'scroll'
     parts = { outer, inner }
     scrollParts.set(box, parts)
   }
