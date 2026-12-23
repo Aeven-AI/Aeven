@@ -1,14 +1,28 @@
 /**
  * The explorer's Host-filesystem helpers: entry names every platform refuses are refused, and one shared recursive
  * watcher per root, native or folder by folder, delivers a burst of changes as one batch, leaves ignored folders out,
- * and closes with its last subscriber. The folder-by-folder watch never opens an ignored folder.
+ * and closes with its last subscriber. The folder-by-folder watch opens one watch per folder, none on a file or an
+ * ignored folder, and follows folders that appear later or are made again.
  */
-import { chmod, mkdir, mkdtemp, realpath, rm, symlink, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { invalidName, nativeRecursiveWatch, watchRoot } from '../src/host.ts'
 import type { WorkspaceFileChange } from '../src/types.ts'
+
+/** Every path the platform's watch was opened on. */
+const watched = vi.hoisted((): string[] => [])
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...fs,
+    watch: (path: string, ...rest: never[]) => {
+      watched.push(path)
+      return (fs.watch as (path: string, ...rest: never[]) => ReturnType<typeof fs.watch>)(path, ...rest)
+    },
+  }
+})
 
 let root: string | undefined
 const releases: Array<() => void> = []
@@ -129,21 +143,83 @@ describe.each(kinds)('watchRoot ($kind)', ({ native }) => {
 })
 
 describe('watchRoot (folder by folder)', () => {
-  it('never opens an ignored folder and reports nothing about files that were there before it started', async () => {
-    const dir = await workspace()
-    await mkdir(join(dir, 'node_modules'))
-    await writeFile(join(dir, 'node_modules', 'dep.js'), 'x')
-    await writeFile(join(dir, 'before.txt'), 'x')
-    // A folder the watcher may not read fails a watch that opens it.
-    await chmod(join(dir, 'node_modules'), 0o000)
+  /** Watch a workspace folder by folder, gathering what it reports. */
+  const follow = async (dir: string, ignore: readonly string[] = []) => {
     const batches: Array<readonly WorkspaceFileChange[]> = []
     const failures: Error[] = []
-    releases.push(watchRoot(dir, { ignore: new Set(['node_modules']), delayMs: 30, native: false },
+    const paths = (): string[] => batches.flat().map(change => change.path)
+    releases.push(watchRoot(dir, { ignore: new Set(ignore), delayMs: 30, native: false },
       (changes) => { batches.push(changes) }, (error) => { failures.push(error) }))
-    await settled(dir, () => batches.flat().map(change => change.path))
+    await settled(dir, paths)
+    return { batches, failures, paths }
+  }
 
+  it('watches every folder but the ignored ones, no file, and reports nothing that was there before', async () => {
+    const dir = await workspace()
+    await mkdir(join(dir, 'node_modules', 'dep'), { recursive: true })
+    await mkdir(join(dir, 'src', 'deep', 'node_modules'), { recursive: true })
+    await writeFile(join(dir, 'before.txt'), 'x')
+    await writeFile(join(dir, 'src', 'deep', 'before.ts'), 'x')
+    // The platform may report entries made just before a watch opens.
+    await new Promise((resolve) => { setTimeout(resolve, 100) })
+    watched.length = 0
+    const { failures, paths } = await follow(dir, ['node_modules'])
+
+    await vi.waitFor(() => {
+      expect(watched).toEqual([dir, join(dir, 'src'), join(dir, 'src', 'deep')])
+    }, { timeout: 2_000, interval: 20 })
     expect(failures).toEqual([])
-    expect(batches.flat().map(change => change.path)).not.toContain('before.txt')
+    expect(paths().filter(path => path.endsWith('before.txt') || path.endsWith('before.ts'))).toEqual([])
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('leaves out a folder it may not read and follows the rest', async () => {
+    const dir = await workspace()
+    await mkdir(join(dir, 'node_modules'))
+    await mkdir(join(dir, 'src'))
+    await chmod(join(dir, 'node_modules'), 0o000)
+    const { failures, paths } = await follow(dir)
+
+    await vi.waitFor(async () => {
+      await writeFile(join(dir, 'src', 'a.ts'), String(Math.random()))
+      expect(paths()).toContain('src/a.ts')
+    }, { timeout: 2_000, interval: 50 })
+    expect(failures).toEqual([])
+  })
+
+  it('follows a folder that appears later, reporting what was in it before its watch', async () => {
+    const dir = await workspace()
+    const aside = await realpath(await mkdtemp(join(tmpdir(), 'avn-workspace-aside-')))
+    try {
+      await mkdir(join(aside, 'app', 'src'), { recursive: true })
+      await writeFile(join(aside, 'app', 'src', 'main.ts'), 'x')
+      const { paths } = await follow(dir)
+
+      await rename(join(aside, 'app'), join(dir, 'app'))
+      await vi.waitFor(() => { expect(paths()).toContain('app/src/main.ts') }, { timeout: 2_000, interval: 20 })
+      await vi.waitFor(async () => {
+        await writeFile(join(dir, 'app', 'src', 'later.ts'), String(Math.random()))
+        expect(paths()).toContain('app/src/later.ts')
+      }, { timeout: 2_000, interval: 50 })
+    } finally {
+      await rm(aside, { recursive: true, force: true })
+    }
+  })
+
+  it('follows the folder that takes a deleted one\'s place, as a build output does', async () => {
+    const dir = await workspace()
+    await mkdir(join(dir, 'dist', 'assets'), { recursive: true })
+    const { batches, failures, paths } = await follow(dir)
+
+    await rm(join(dir, 'dist'), { recursive: true })
+    await vi.waitFor(() => {
+      expect(batches.flat()).toContainEqual({ path: 'dist', kind: 'deleted' })
+    }, { timeout: 2_000, interval: 20 })
+    await mkdir(join(dir, 'dist', 'assets'), { recursive: true })
+    await vi.waitFor(async () => {
+      await writeFile(join(dir, 'dist', 'assets', 'index.js'), String(Math.random()))
+      expect(paths()).toContain('dist/assets/index.js')
+    }, { timeout: 2_000, interval: 50 })
+    expect(failures).toEqual([])
   })
 
   it('never follows a symbolic link to a folder outside the root', async () => {

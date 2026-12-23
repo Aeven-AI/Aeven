@@ -9,8 +9,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync, watch } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { delimiter, join, relative, sep } from 'node:path'
-import { watch as watchTree } from 'chokidar'
+import { delimiter, join, sep } from 'node:path'
+import { watchFolders } from './folder-watch.ts'
 import type { WorkspaceFileChange } from './types.ts'
 
 /** Names Windows refuses for a file or folder, with or without an extension. */
@@ -190,21 +190,7 @@ export function watchRoot(
       native.on('error', fail)
       watcher = native
     } else {
-      const relativeOf = (path: string): string => relative(root, path).split(sep).join('/')
-      const tree = watchTree(root, {
-        ignoreInitial: true,
-        persistent: false,
-        // A link may lead anywhere on the Host, even to `/`; its target is not the workspace's.
-        followSymlinks: false,
-        ignored: (path: string) => ignoredPath(relativeOf(path), options.ignore),
-      })
-      tree.on('add', (path: string) => { gather(relativeOf(path), 'created') })
-      tree.on('addDir', (path: string) => { gather(relativeOf(path), 'created') })
-      tree.on('change', (path: string) => { gather(relativeOf(path), 'changed') })
-      tree.on('unlink', (path: string) => { gather(relativeOf(path), 'deleted') })
-      tree.on('unlinkDir', (path: string) => { gather(relativeOf(path), 'deleted') })
-      tree.on('error', (error: unknown) => { fail(error instanceof Error ? error : new Error(String(error))) })
-      watcher = tree
+      watcher = watchFolders(root, options.ignore, { changed: gather, failed: fail })
     }
     const created: WatchedRoot = { watcher, listeners: new Map(), pending: new Map(), timer: undefined }
     opened.entry = created

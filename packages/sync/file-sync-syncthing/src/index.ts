@@ -7,7 +7,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
-import { isAbsolute, join, relative as relativePath, resolve as resolvePath, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative as relativePath, resolve as resolvePath, sep } from 'node:path'
 import { createServer } from 'node:net'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -143,6 +143,14 @@ interface WrittenDevice {
   [field: string]: unknown
 }
 
+/** What the shared folders around one say about its files. */
+interface Surroundings {
+  /** The outermost folder that reports the changes inside this one; undefined where none does, as for an `exact` one. */
+  readonly reportedBy: FileSyncFolder | undefined
+  /** Whether this one lies in a folder that watches its files, including where that one ignores them. */
+  readonly inside: boolean
+}
+
 /** How a folder notices changes of its files, in Syncthing's own configuration fields. */
 interface FolderWatch {
   fsWatcherEnabled: boolean
@@ -258,6 +266,11 @@ export default class SyncthingFileSync extends FileSync {
   private readonly pausedOwners = new Set<string>()
   /** The user's ignore patterns, absent while the composition mounts no `settings` service. */
   private ignoreSettings: SettingsScope<{ ignores: string[] }> | undefined
+  /**
+   * What surrounds each shared folder ({@link surroundings}), kept because every batch of changes reads it. Undefined
+   * after the shared folders, the paused accounts or the ignore patterns changed.
+   */
+  private layout: ReadonlyMap<FileSyncFolderId, Surroundings> | undefined
   /** This device's peer id, read from the key without running the process. */
   private identity: Promise<FileSyncPeerId> | undefined
   private failures = 0
@@ -347,10 +360,12 @@ export default class SyncthingFileSync extends FileSync {
     this.ctx.inject(['settings'], (settingsCtx) => {
       const scope = settingsCtx.settings.register('file-sync', IGNORE_SETTINGS, { base: { ignores: this.config.ignores }, reach: 'account' })
       this.ignoreSettings = scope
+      this.layout = undefined
       const stop = scope.watch(() => { this.ignoresChanged() })
       settingsCtx.effect(() => () => {
         stop()
         this.ignoreSettings = undefined
+        this.layout = undefined
       }, 'file-sync-syncthing: ignore settings')
     })
     this.ctx.on('sync/status', (owner) => { this.followNetwork(owner) })
@@ -403,18 +418,19 @@ export default class SyncthingFileSync extends FileSync {
     if (!this.unapplied && this.pausedOwners.has(owner) === paused) return
     if (paused) this.pausedOwners.add(owner)
     else this.pausedOwners.delete(owner)
+    this.layout = undefined
     await this.write(async (running) => {
       await this.applyFolders(running, this.foldersOf(owner))
       await this.turnWatches(running, true)
     })
   }
 
-  /** Apply every folder again, such as after the user changed the ignore patterns. */
   /**
    * Apply changed ignore patterns to every folder. A Syncthing that refuses them is reported, and the next change or
    * restart applies them again.
    */
   private ignoresChanged(): void {
+    this.layout = undefined
     void this.reapplyFolders().catch((error: unknown) => {
       this.ctx.logger('file-sync').warn(`file-sync: applying the changed ignore patterns failed: ${String(error)}`)
     })
@@ -511,6 +527,7 @@ export default class SyncthingFileSync extends FileSync {
     const place = await realpath(folder.path)
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
     this.places.set(folder.id, place)
+    this.layout = undefined
     this.ended.delete(folder.id)
     this.left.delete(folder.id)
     this.demand()
@@ -539,6 +556,7 @@ export default class SyncthingFileSync extends FileSync {
     if (!known && !this.unapplied && this.applied) return
     this.statuses.delete(id)
     this.places.delete(id)
+    this.layout = undefined
     this.watches.delete(id)
     if (known || !this.applied) this.ended.add(id)
     await this.write(async (running) => {
@@ -895,7 +913,7 @@ export default class SyncthingFileSync extends FileSync {
     if (this.platform !== 'darwin') return
     const watching = (await running.rest.folders())
       .filter(folder => folder.label.startsWith(LABEL_PREFIX) && folder.fsWatcherEnabled && !folder.paused)
-    const inner = watching.filter(folder => watching.some(outer => reports(outer.path, folder.path, [])))
+    const inner = watching.filter(folder => watching.some(outer => reports(outer.path, folder.path)))
     if (inner.length === 0) return
     for (const folder of inner) {
       await running.rest.request('PATCH', `/rest/config/folders/${encodeURIComponent(folder.id)}`, { fsWatcherEnabled: false })
@@ -1062,7 +1080,11 @@ export default class SyncthingFileSync extends FileSync {
 
   /** The ignore patterns of one folder: none for a folder that carries exactly its files. */
   private ignoresOf(folder: FileSyncFolder): string[] {
-    if (folder.exact === true) return []
+    return folder.exact === true ? [] : this.sharedIgnores()
+  }
+
+  /** The ignore patterns of every folder that is not `exact`. */
+  private sharedIgnores(): string[] {
     return [...HOST_DIRECTORIES, ...this.ignoreSettings?.get().ignores ?? this.config.ignores]
   }
 
@@ -1070,16 +1092,37 @@ export default class SyncthingFileSync extends FileSync {
     return this.places.get(folder.id) ?? folder.path
   }
 
-  /** The outermost shared folder that reports the changes inside another one ({@link passOn}). */
-  private around(folder: FileSyncFolder): FileSyncFolder | undefined {
-    if (folder.exact === true) return undefined
-    let found: FileSyncFolder | undefined
-    for (const outer of this.folders.values()) {
-      if (outer.exact === true || this.pausedOwners.has(outer.owner)) continue
-      if (!reports(this.placeOf(outer), this.placeOf(folder), this.ignoresOf(outer))) continue
-      if (found === undefined || this.placeOf(outer).length < this.placeOf(found).length) found = outer
+  /** What surrounds each shared folder. */
+  private surroundings(): ReadonlyMap<FileSyncFolderId, Surroundings> {
+    return this.layout ??= this.layOut()
+  }
+
+  /**
+   * Look up the directories above every shared folder among the shared ones. An `exact` folder, or one whose account
+   * is paused, reports nothing; of several folders with one directory the first shared reports.
+   */
+  private layOut(): ReadonlyMap<FileSyncFolderId, Surroundings> {
+    const { pausedOwners } = this
+    const folders = [...this.folders.values()].map(folder => ({ folder, place: resolvePath(this.placeOf(folder)) }))
+    const reporting = new Map<string, FileSyncFolder>()
+    const ignored = new Set(ignoredNames(this.sharedIgnores()))
+    for (const { folder, place } of folders) {
+      const at = comparable(place)
+      if (folder.exact !== true && !pausedOwners.has(folder.owner) && !reporting.has(at)) reporting.set(at, folder)
     }
-    return found
+    return new Map(folders.map(({ folder, place }) => {
+      let reportedBy: FileSyncFolder | undefined
+      let inside = false
+      let skipped = false
+      for (let path = place; path !== dirname(path) && !SYNCTHING_DIRECTORIES.includes(basename(path)); path = dirname(path)) {
+        skipped ||= ignored.has(basename(path))
+        const outer = reporting.get(comparable(dirname(path)))
+        if (outer === undefined) continue
+        inside = true
+        if (!skipped) reportedBy = outer
+      }
+      return [folder.id, { reportedBy: folder.exact === true ? undefined : reportedBy, inside }]
+    }))
   }
 
   /**
@@ -1090,10 +1133,9 @@ export default class SyncthingFileSync extends FileSync {
    */
   private watchOf(folder: FileSyncFolder): FolderWatch {
     const { rescanIntervalS, unwatchedRescanIntervalS } = this.config
-    if (folder.exact === true || this.around(folder) !== undefined) return { fsWatcherEnabled: false, rescanIntervalS }
-    const inside = this.platform === 'darwin' && [...this.folders.values()]
-      .some(outer => !this.pausedOwners.has(outer.owner) && outer.exact !== true && reports(this.placeOf(outer), this.placeOf(folder), []))
-    return inside ? { fsWatcherEnabled: false, rescanIntervalS: unwatchedRescanIntervalS } : { fsWatcherEnabled: true, rescanIntervalS }
+    const around = this.surroundings().get(folder.id)
+    if (folder.exact === true || around?.reportedBy !== undefined) return { fsWatcherEnabled: false, rescanIntervalS }
+    return this.platform === 'darwin' && around?.inside === true ? { fsWatcherEnabled: false, rescanIntervalS: unwatchedRescanIntervalS } : { fsWatcherEnabled: true, rescanIntervalS }
   }
 
   /**
@@ -1124,7 +1166,7 @@ export default class SyncthingFileSync extends FileSync {
     const outer = this.folders.get(id)
     if (outer === undefined) return
     for (const folder of this.folders.values()) {
-      if (this.around(folder) !== outer) continue
+      if (this.surroundings().get(folder.id)?.reportedBy !== outer) continue
       const prefix = `${relativePath(this.placeOf(outer), this.placeOf(folder)).split(sep).join('/')}/`
       const paths = changed.map(name => name.replaceAll('\\', '/')).filter(name => name.startsWith(prefix)).map(name => name.slice(prefix.length))
       for (let start = 0; start < paths.length; start += SCAN_BATCH) {
@@ -1348,11 +1390,10 @@ async function directoryExists(path: string): Promise<boolean> {
  * Whether a watched folder reports the changes inside another directory: the directory lies in it, and not in one that
  * never syncs.
  */
-function reports(outer: string, inner: string, ignores: readonly string[]): boolean {
+function reports(outer: string, inner: string): boolean {
   const inside = relativePath(outer, inner)
   if (inside === '' || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return false
-  const skipped = new Set([...SYNCTHING_DIRECTORIES, ...ignoredNames(ignores)])
-  return !inside.split(sep).some(name => skipped.has(name))
+  return !inside.split(sep).some(name => SYNCTHING_DIRECTORIES.includes(name))
 }
 
 /** A version's change counter per device, from Syncthing's `<device>:<value>` entries. */

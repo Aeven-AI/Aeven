@@ -551,9 +551,11 @@ export function FilesPane({
         const base = rootRef.current ?? undefined
         const changed = resolveWorkspacePath(base, change.path)
         const shown = buildsRef.current.has(changed) || loadedBySite(changed, siteFolderRef.current)
-        if (open !== null && (shown || changed === resolveWorkspacePath(base, open))) {
-          fileChanged = true
-        }
+        if (open === null) continue
+        const file = resolveWorkspacePath(base, open)
+        // A folder that was moved, or took another one's place, is reported without the files in it.
+        const moved = change.kind !== 'changed' && isBelow(file, changed)
+        if (shown || moved || changed === file) fileChanged = true
       }
       if (changes.length > 0) timer ??= setTimeout(flush, CHANGE_DEBOUNCE_MS)
     }

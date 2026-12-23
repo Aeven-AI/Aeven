@@ -10,7 +10,7 @@ After a reply the composer shows a fixed placeholder, although the next message 
 
 ## Decision
 
-[`session-next-prompt`](../../../../packages/session/session-next-prompt/README.md) makes one short model call when the agent goes idle after a completed turn the user started, and logs the suggested message. [`ui-conversation`](../../../../packages/client/ui-conversation/README.md) shows it in place of the placeholder. Tab or the right arrow fills it in, a tap does on a touch screen, and nothing is sent until the user sends it. Settings › General holds one switch per account under Advanced, on by default.
+[`session-next-prompt`](../../../../packages/session/session-next-prompt/README.md) makes one short model call when the agent goes idle after a completed turn the user started, and logs the suggested message. [`ui-conversation`](../../../../packages/client/ui-conversation/README.md) shows it in place of the placeholder. Tab, the right arrow, or a press on it while the draft has focus fills it in; without focus a press only focuses the draft. Nothing is sent until the user sends it. Settings › General holds one switch per account under Advanced, on by default.
 
 The call uses the conversation's own provider and model. The suggestion is a session event, so the account's devices show the same one. `Session.append()` accepts `{ ignorable: true }` for log-only events, and both events carry it: a synced conversation still opens on a build that does not know them.
 

@@ -646,9 +646,16 @@ export const InputBar = memo(function InputBar({
     return translated !== hintKey ? translated : rawHint
   })()
 
-  // A finger has no Tab, so a tap on the grey text takes it. A mouse press there starts typing, as anywhere in the draft.
+  // A press on the grey text focuses the draft, as anywhere in it; one that begins while the draft has focus takes the
+  // suggestion. The press itself moves the focus, so where it was is read first.
+  const pressedFocused = useRef(false)
+  const beginSuggestionPress = (e: MouseEvent<HTMLElement>): void => {
+    const root = editor?.getRootElement() ?? null
+    pressedFocused.current = root !== null && root === document.activeElement
+    keepFocus(e)
+  }
   const pressSuggestion = (): void => {
-    if (lastPressWasTouch()) acceptSuggestion()
+    if (pressedFocused.current) acceptSuggestion()
     editor?.getRootElement()?.focus({ preventScroll: true })
     editor?.focus()
   }
@@ -757,7 +764,7 @@ export const InputBar = memo(function InputBar({
                 aria-hidden
                 className={clsx(css.placeholder, suggestion !== null && css.suggestion)}
                 data-composer-placeholder
-                onMouseDown={suggestion === null ? undefined : keepFocus}
+                onMouseDown={suggestion === null ? undefined : beginSuggestionPress}
                 onClick={suggestion === null ? undefined : pressSuggestion}
               >
                 {suggestion ?? placeholderText}
