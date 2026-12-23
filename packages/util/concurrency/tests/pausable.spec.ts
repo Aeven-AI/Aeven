@@ -37,7 +37,6 @@ describe('a computation that can pause', () => {
 
   it('rejects with the computation\'s failure', async () => {
     const failure = new Error('bad event')
-    // eslint-disable-next-line require-yield
     const work = function* (): Pausable<never> { throw failure }
     await expect(runInSlices(work())).rejects.toBe(failure)
   })

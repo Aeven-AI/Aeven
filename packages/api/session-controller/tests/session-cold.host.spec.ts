@@ -143,7 +143,7 @@ describe('sessions.list cold merge', () => {
     try {
       await ctx.plugin(SessionStore)
       const mine = ['running', 'waiting', 'idle'].map((id, index) => header(id, 100 - index, { owner: 'account' }))
-      const theirs = header('member-chat', 50, { owner: 'member', project: 'project' } as never)
+      const theirs = header('member-chat', 50, { owner: 'member', project: 'project' })
       providePersistence(ctx, { list: () => Promise.resolve([...mine, theirs]) })
       ctx.provide('identityUsers', { actingUser: () => ({ id: 'account' }), mayAccess: () => true, mayReach: () => true } as never)
       const elsewhere: Record<string, string[]> = { account: ['running', 'waiting', 'not-stored'], member: ['member-chat'] }

@@ -463,6 +463,22 @@ declare class Session {
       inheritedEventCount: SessionLogOffset,
     ): Session;
   /**
+   * {@link fromRestore} as a computation that can pause: it yields between groups of events, so the caller can let
+   * other work run while a long log is validated and frozen. The caller hands `seed` over at the first step and reads
+   * neither it nor the Session before the computation returns.
+   * @param id - restored session identity.
+   * @param seed - fresh detached events whose ownership is transferred.
+   * @param header - fresh detached metadata whose ownership is transferred.
+   * @param inheritedEventCount - exact fork-inherited prefix length decoded from storage.
+   * @returns the computation, which returns the restored detached session.
+   */
+  static *restoring(
+    id: SessionId,
+    seed: readonly SessionEvent[],
+    header: SessionHeader,
+    inheritedEventCount: SessionLogOffset,
+  ): Generator<undefined, Session, undefined>;
+  /**
      * Return the immutable event stored at one exact sequence number.
      * @param seq - event sequence number.
      * @returns the accepted event, or undefined when the log does not contain it.
