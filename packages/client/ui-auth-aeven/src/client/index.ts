@@ -20,9 +20,10 @@ export {
   cachedProfile, forgetCachedProfile, session, storage,
   type AevenProfile, type UserConfig,
 } from './auth/services/session.ts'
+export { appSignInRunning } from './auth/services/app-session.ts'
 export { currentBearer } from './auth/services/tokens.ts'
 export { authLocale } from './locales.ts'
-export { onAccountLocale, onAccountNotifications, onSessionEnded } from './auth/services/watch.ts'
+export { holdSession, onAccountLocale, onAccountNotifications, onSessionEnded } from './auth/services/watch.ts'
 export { signOut, getProfile, AevenApiError } from './auth/services/api.ts'
 export { loadSignInInvitation, settleInvitationReturn, type Invitation, type InvitationProjectKind, type OpenInvitation, type SettledInvitation } from './auth/services/invitation.ts'
 export { publishReader, publishedReader, type AevenReader } from './auth/services/reader.ts'
@@ -32,6 +33,7 @@ export { installApp, installOffer, type InstallOffer, type InstallOutcome } from
 export { aevenConfig, mediaUrl, socketUrl, webUrl, type AevenClientConfig } from './auth/services/config.ts'
 
 import { getProfile } from './auth/services/api.ts'
+import { followAppSignIn } from './auth/services/app-session.ts'
 import { aevenConfig } from './auth/services/config.ts'
 import { isSessionRefusal } from './auth/services/errors.ts'
 import { AUTH_ROUTES, isAuthRoute, navigateRoute } from './auth/services/routes.ts'
@@ -105,12 +107,15 @@ function heldProfile(): AevenProfile | undefined {
  * the year-long refresh cookie against its own copy of the secret, so it still
  * identifies the reader with Aeven down and the application runs on local
  * providers; the kept profile names them until Aeven answers again.
+ *
+ * On the app sign-in page the session is the one the reader signs in to the app with, never the browser's.
  * @returns how the gate resolved.
  */
 export async function restoreSession(): Promise<AuthGateResult> {
   // Without an Aeven API configured there is no authority to ask, and the
   // harness behaves as it always has.
   if (aevenConfig().apiUrl === undefined) return { state: 'disabled' }
+  if (followAppSignIn(window.location)) session.reset()
   const held = heldProfile()
   if (held !== undefined) {
     session.adoptProfile(held)

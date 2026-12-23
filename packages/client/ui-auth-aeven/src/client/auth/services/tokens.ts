@@ -8,6 +8,7 @@
  * @module
  */
 
+import { appSignInRunning } from './app-session.ts'
 import { apiUrl } from './config.ts'
 import { AevenApiError, IDENTITY_CHANGED_CODE } from './errors.ts'
 import { session, storage } from './session.ts'
@@ -152,11 +153,13 @@ function heldBearer(rejected: string | undefined): string | undefined {
  * replaced, clearing the cookie as it does. Two exchanges presenting the same
  * cookie therefore end the session, so this must only run under
  * {@link renewBearer}'s serialization.
+ * A sign-in to an app has no such cookie: the browser's belongs to its own Aeven session.
  * @returns the new grant.
  * @throws {AevenApiError} when the cookie is missing or the API refuses it, and
  * with {@link IDENTITY_CHANGED_CODE} when it answers as another account.
  */
 async function exchangeRefreshCookie(): Promise<SessionGrant> {
+  if (appSignInRunning()) throw new AevenApiError('no-token', 400)
   const response = await fetch(`${apiUrl()}/refresh-token`, {
     method: 'POST',
     credentials: 'include',
