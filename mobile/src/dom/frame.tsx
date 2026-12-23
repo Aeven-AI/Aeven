@@ -38,6 +38,7 @@ window.pass = (data, origin, blobs) => {
   for (const [name, blob] of Object.entries(blobs)) data[name] = new Blob([Uint8Array.from(atob(blob.data), (letter) => letter.charCodeAt(0))], { type: blob.type });
   frame.contentWindow.postMessage(data, origin);
 };
+window.fit = (scale) => { document.documentElement.style.setProperty('--scale', scale); };
 window.look = (style) => { frame.style.cssText = style; };
 addEventListener('message', (event) => { if (event.source === frame.contentWindow) say({ kind: 'message', data: event.data, origin: event.origin }); });
 frame.addEventListener('load', () => { say({ kind: 'load' }); });
@@ -48,6 +49,17 @@ function lookOf(css: Readonly<Record<string, string>>): string {
   return ['color-scheme', 'background-color'].flatMap(name => css[name] === undefined ? [] : [`${name}:${css[name]}`]).join(';')
 }
 
+/**
+ * How much smaller than its layout the frame is drawn. Android's web view takes its place on the screen from where it is
+ * drawn and its height from its layout, so in a phone drawn smaller it counts its foot as below the screen and lets a
+ * finger drag the whole page up by that much. There the web view is as large as it is drawn, and the page is made
+ * smaller inside it.
+ */
+function drawnScale(vars: Readonly<Record<string, string>>): number {
+  const scale = Platform.OS === 'android' ? Number(vars['--phone-scale'] ?? 1) : 1
+  return scale > 0 ? scale : 1
+}
+
 /** A page inside the page. */
 export function Frame({ element, style, box, props, shared }: MediaProps): ReactNode {
   const html = typeof props['srcDoc'] === 'string' ? props['srcDoc'] : undefined
@@ -56,6 +68,7 @@ export function Frame({ element, style, box, props, shared }: MediaProps): React
   const ready = useRef(false)
   const waiting = useRef<string[]>([])
   const look = lookOf(style.css)
+  const scale = drawnScale(style.vars)
   const run = useMemo(() => (script: string): void => {
     if (ready.current && view.current !== null) view.current.injectJavaScript(`${script};true;`)
     else waiting.current.push(script)
@@ -82,7 +95,7 @@ export function Frame({ element, style, box, props, shared }: MediaProps): React
   const first = useMemo(() => {
     const at: Page = html !== undefined ? { srcdoc: html } : source !== undefined ? pageAt(source) : { srcdoc: '' }
     const named = ['sandbox', 'allow', 'referrerPolicy', 'title'].flatMap(name => typeof props[name] === 'string' ? [` ${name.toLowerCase()}="${attribute(props[name])}"`] : []).join('')
-    return `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{display:block;width:100%;height:100%;border:0}</style><iframe${named}${props['allowFullScreen'] === true ? ' allowfullscreen' : ''} style="${attribute(look)}"></iframe><script>${HOLDER}show(${literal(at)})</script>`
+    return `<!doctype html><html style="--scale:${scale}"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{display:block;width:calc(100%/var(--scale));height:calc(100%/var(--scale));border:0;transform:scale(var(--scale));transform-origin:0 0}</style><iframe${named}${props['allowFullScreen'] === true ? ' allowfullscreen' : ''} style="${attribute(look)}"></iframe><script>${HOLDER}show(${literal(at)})</script>`
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the document is written once; what changes later is sent to it
   }, [])
   const given = html ?? source
@@ -99,6 +112,12 @@ export function Frame({ element, style, box, props, shared }: MediaProps): React
     worn.current = look
     run(`look(${literal(look)})`)
   }, [look, run])
+  const fitted = useRef(scale)
+  useLayoutEffect(() => {
+    if (fitted.current === scale) return
+    fitted.current = scale
+    run(`fit(${scale})`)
+  }, [scale, run])
   shown.current ??= source
   // eslint-disable-next-line react-hooks/exhaustive-deps -- as the document, which it belongs to
   const holder = useMemo(() => ({ html: first, baseUrl: holderOf(source) }), [first])
@@ -112,7 +131,7 @@ export function Frame({ element, style, box, props, shared }: MediaProps): React
         ref={view}
         source={holder}
         originWhitelist={['*']}
-        style={{ flex: 1, backgroundColor: 'transparent' }}
+        style={[{ backgroundColor: 'transparent' }, scale === 1 ? { flex: 1 } : { flex: 0, width: `${100 * scale}%`, height: `${100 * scale}%`, transformOrigin: '0 0', transform: [{ scale: 1 / scale }] }]}
         allowsInlineMediaPlayback mediaPlaybackRequiresUserAction={false} allowsFullscreenVideo sharedCookiesEnabled thirdPartyCookiesEnabled setSupportMultipleWindows={false} nestedScrollEnabled
         onShouldStartLoadWithRequest={(request) => {
           // Only the frame inside goes places; a page that opens a window asks for the system's browser.
@@ -122,7 +141,8 @@ export function Frame({ element, style, box, props, shared }: MediaProps): React
         }}
         onLoadEnd={() => {
           ready.current = true
-          for (const script of waiting.current.splice(0)) view.current?.injectJavaScript(`${script};true;`)
+          // A document loaded again states the first scale.
+          for (const script of [`fit(${fitted.current})`, ...waiting.current.splice(0)]) view.current?.injectJavaScript(`${script};true;`)
         }}
         // The system ends a web view's process when it needs the memory; the page is loaded again.
         onRenderProcessGone={() => { ready.current = false; view.current?.reload() }}

@@ -193,6 +193,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Right sidebar: a tab whose name gets longer was cut off at the edge (web too)
 - [x] App preview: the globe did nothing; it opens the page in a browser over the app
 - [x] App preview checked: spinner, light and dark, turning, code, menu, Back
+- [~] App preview: a finger dragged the whole app up inside its phone and left white below it. Android's web view counted the part of the shrunk phone below the screen as hidden; it is now as large as it is drawn (189 px of drag before, 0 after, in a test app with the frame's own document; still to see in the app)
 - [x] Install: the dialog opened unseen, under its own blur; also its phone had oval corners and iPhone was chosen on Android
 - [x] Text sat up to 3 px low in small discs and buttons whose line is taller than they are
 - [x] Start took 2.7 to 7 s before the conversation showed: the Files tab in the closed sidebar had the server walk every project folder at each start (4 s of its time; web too with a Files tab open), and Android sent only 5 requests at a time. Now 1.8 to 2.8 s, the server works 0.4 to 1.6 s instead of 4.7 s
