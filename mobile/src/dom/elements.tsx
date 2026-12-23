@@ -741,10 +741,10 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const textRun = !style.flex && (strings || (inlineRun && known.every(child => child?.display === 'inline')))
   const marker = tag === 'li' ? listMarker(style, element) : undefined
 
-  // A line taller than its box sticks out on both sides of it, as in CSS; natively it would be cut to the box and start at its top.
+  // Letters taller than their line stick out of the box on both sides, as in CSS; natively they are cut at it, so it is drawn larger than it counts.
   const height = style.text.lineHeight as number | undefined
-  const tall = Math.ceil(style.fontSize * 1.3)
-  const oneLine = height !== undefined && height < style.fontSize * 1.18 ? { lineHeight: tall, marginVertical: (height - tall) / 2 } : { minHeight: height }
+  const out = height !== undefined && height < style.fontSize * 1.18 ? Math.ceil((style.fontSize * 1.3 - height) / 2) : 0
+  const oneLine = out > 0 ? { paddingVertical: out, marginVertical: -out } : { minHeight: height }
   let body: ReactElement
   if (strings && !style.flex && (wide !== '' || list.some(child => isBlock(childDisplay(node, child))))) {
     // Text beside blocks: each stretch of inline content is a line box of its own between them.

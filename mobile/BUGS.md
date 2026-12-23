@@ -144,7 +144,9 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids
 - [ ] An image never shown before still grows from its placeholder to its size, as on web; keep image sizes on the phone
 - [~] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
-- [ ] Numbered lists that start at another number than 1 restart at 1, on web as well (its CSS counter ignores `start`)
+- [x] Numbered lists that start at another number than 1 restarted at 1 on web (its CSS counter ignored `start`); seen right in Chrome's and Safari's engine
+- [x] Sign-in with email: the two lines of the heading stood too far apart (from the fix for code cut off in headings, 2026-12-23; the phone build of 10:11 still has it)
+- [ ] Web and native: from 10 on, the number of a list item touches its text (room for two characters, `10.` needs three)
 - [ ] Scroll to end: button, smooth travel and following the end, compared with web
 - [x] App card: the file details fold open and closed in 360 ms, the conversation stays at its end in every frame (filmed)
 - [x] Device Emulator in the right sidebar threw an error; it now opens web's "Continue in Æven Desktop" dialog
