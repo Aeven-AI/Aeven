@@ -242,12 +242,11 @@ function useLongest(source: CodeSource, wrapped: boolean): number {
   const known = useRef<{ readonly doc: unknown; readonly longest: number }>(undefined)
   if (wrapped) return 0
   const { doc } = source.state
-  if (known.current?.doc !== doc) {
-    let longest = 0
-    for (const line of doc.iterLines()) if (line.length > longest || line.includes('\t')) longest = Math.max(longest, untabbed(line).length)
-    known.current = { doc, longest }
-  }
-  return known.current.longest
+  if (known.current !== undefined && known.current.doc === doc) return known.current.longest
+  let longest = 0
+  for (const line of doc.iterLines()) if (line.length > longest || line.includes('\t')) longest = Math.max(longest, untabbed(line).length)
+  known.current = { doc, longest }
+  return longest
 }
 
 natives.set('avn-code', Lines)

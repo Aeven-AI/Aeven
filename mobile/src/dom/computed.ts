@@ -517,12 +517,13 @@ function paint(css: Longhands, box: Style, context: { em: number }, color: strin
     box[`border${side}Color`] = ink(css[`border-${name}-color`] ?? color)
     if (line === 'dashed' || line === 'dotted') box.borderStyle = line
   }
+  const { height } = box
   for (const [corner, property] of CORNERS) {
     const value = css[property]
     const radius = value === undefined ? undefined : length(value, context)
     // `17.4% / 8.24%` is one round corner on a box of known height; natively one share counts for both directions.
-    const down = typeof box.height === 'number' && css['radius-down'] !== undefined && css['radius-down'] !== '' ? length(css['radius-down'], context) : undefined
-    if (down !== undefined) box[`border${corner}Radius`] = down.px + down.pct * box.height / 100
+    const down = css['radius-down'] === undefined || css['radius-down'] === '' ? undefined : length(css['radius-down'], context)
+    if (typeof height === 'number' && down !== undefined) box[`border${corner}Radius`] = down.px + down.pct * height / 100
     else if (radius !== undefined && (radius.px !== 0 || radius.pct !== 0)) box[`border${corner}Radius`] = native(radius)
   }
   const shadow = css['box-shadow']

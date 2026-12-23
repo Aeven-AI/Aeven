@@ -14,7 +14,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Account menu: content behind it blurs
 - [x] Composer popups: the conversation behind them blurs but the composer and its to-dos do not; popups now lie in a layer of their own over the whole app
 - [x] Composer input and buttons stay blurred after a popup was open (blur drew past its edges)
-- [ ] Settings popup in the composer: compare with web
+- [x] Settings popup in the composer: compared with web, equal to the pixel
 - [x] Browser: nothing shows between entering an address and the page; show the app's spinner in the page area
 - [x] Browser menu: zoom and clear cache (seen; clear cache not pressed)
 - [x] Opening a menu over a web page turned the page white; Back left the page instead of closing the menu
@@ -51,7 +51,9 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Dragging down to close: sheet follows the finger, content does not bounce (filmed)
 - [x] Pulling the sheet by its header did nothing once the content was scrolled
 - [x] Opening, closing and switching tabs fast (60 frames a second, filmed)
-- [ ] Every tab: labels, switches, spacing
+- [x] Every tab: labels, switches, spacing. Positions and sizes of all parts of all seven tabs compared with web at 360 × 840: equal up to rounding of lines to whole screen pixels
+- [x] Memory: the category names broke inside words, on web the last ones ran out of the screen; the strip scrolls sideways now, on both
+- [x] Personalization: text fields are as tall as their `rows` says (the master prompt was one line)
 
 ## Conversation
 
@@ -103,7 +105,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Glass of the composer's "+" and send buttons gone, the placeholder gone (the "+" button's blur filled the whole composer)
 - [~] Bottom corners of the composer 20 px instead of web's 30 px (same cause)
 - [x] Avatar popup and composer settings popup do not open; the "+" popup does (popup layer lost its place while the button redrew)
-- [~] Composer settings popup 32 px too far left (a parent without an overflow rule counted as clipping)
+- [x] Composer settings popup 32 px too far left (a parent without an overflow rule counted as clipping)
 - [~] "Create link" label outside its button in Share (boxes stacked in one grid cell were laid below each other; 8 places)
 - [~] Popups and dialogs open and close with main's new motion (closing was skipped natively)
 - [~] To-dos fold open and closed with main's motion

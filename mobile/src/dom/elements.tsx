@@ -1099,10 +1099,13 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
   // The field's own word for it: the page can hold another element as active while the keyboard writes here.
   const writing = useRef(false)
   useLayoutEffect(() => { if (!writing.current) rewind() }, [controlled]) // eslint-disable-line react-hooks/exhaustive-deps -- for each new text
-  // One line tall where nothing states a height; natively a text it holds makes no height at all.
+  // As tall as its `rows` where nothing states a height, a one-line field as tall as a line; natively the text would make it.
   const { height, minHeight, paddingTop, paddingBottom, borderTopWidth, borderBottomWidth, borderWidth } = style.box
-  const tall = multiline || height !== undefined || minHeight !== undefined ? undefined
-    : { minHeight: [style.text.lineHeight, paddingTop, paddingBottom, borderTopWidth ?? borderWidth, borderBottomWidth ?? borderWidth].reduce<number>((sum, part) => sum + (typeof part === 'number' ? part : 0), 0) }
+  const lines = multiline ? Number(props['rows'] ?? 2) : 1
+  const natural = [paddingTop, paddingBottom, borderTopWidth ?? borderWidth, borderBottomWidth ?? borderWidth]
+    .reduce<number>((sum, part) => sum + (typeof part === 'number' ? part : 0), lines * (style.text.lineHeight ?? 0))
+  const tall = height !== undefined || style.css['field-sizing'] === 'content' ? undefined
+    : multiline ? { height: natural } : minHeight === undefined ? { minHeight: natural } : undefined
   const send = (name: string, fields: Record<string, unknown> = {}): DomEvent => { const event = new DomEvent(name, { bubbles: true, ...fields }); dispatch(element, event); return event }
   return (
     <TextInput
