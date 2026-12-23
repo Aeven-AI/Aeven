@@ -27,7 +27,12 @@ const plain = (name: string): string => name.replaceAll(/[^\w-]+/gu, '_')
 /** Values waiting to be stored, and where: the folder of the reader who is signed in. */
 const pending = new Map<string, { readonly make: () => unknown; readonly timer: ReturnType<typeof setTimeout> }>()
 let folder: Directory | undefined
-AppState.addEventListener('change', (state) => { if (state === 'background') for (const name of [...pending.keys()]) store(name) })
+AppState.addEventListener('change', (state) => {
+  if (state !== 'background') return
+  for (const name of [...pending.keys()]) store(name)
+  // Who leaves the app has seen it work, however short that was.
+  if (starting.exists) starting.delete()
+})
 
 function store(name: string): void {
   const entry = pending.get(name)
