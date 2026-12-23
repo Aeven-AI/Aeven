@@ -18,7 +18,9 @@
  *    serves the workspace's files to requests that carry it, resolved as the owner under the read rules of
  *    `/api/workspace-file`.
  *
- * The site sets no cookie, since a browser may refuse one to a frame of another site, and its address alone opens
+ * The site sets no cookie where there are service workers, since a browser may refuse one to a frame of another site.
+ * A browser without them, such as an iPhone app's web view, gets the credential as a cookie no script can read, which
+ * counts only on requests the site's own pages or the reader make. The site's address alone opens
  * nothing: any request without a valid credential gets the same `404` as a name that was never assigned. Grants and
  * credentials are held in memory, so a Host restart ends every credential and the entry document obtains a new one.
  *
@@ -84,7 +86,8 @@ import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } fr
 import { credentialIn, holdsText, PublishCredentialError } from './credentials.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
-  CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER,
+  CREDENTIAL_COOKIE, CREDENTIAL_HEADER,
+  ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER,
   PHONE_APP_PREFIX, WORKER_PATH,
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
@@ -750,6 +753,24 @@ const HASHED_ASSET = /^assets\/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/
 
 /** How long a browser keeps a file whose address names its content, without asking for it again. */
 const IMMUTABLE = 'max-age=31536000, immutable'
+
+/**
+ * Read the credential a browser without service workers states in a cookie as if a service worker had stated it, and
+ * take the cookie off the request, so no dev server sees it. A browser sends a cookie with requests of other sites'
+ * pages too; only one it marks as made by the site itself, or by the reader, counts.
+ * @param req - the request, whose headers change.
+ */
+function takeCookie(req: IncomingMessage): void {
+  const cookies = (req.headers.cookie ?? '').split(';').map(cookie => cookie.trim())
+  const own = cookies.find(cookie => cookie.startsWith(`${CREDENTIAL_COOKIE}=`))
+  if (own === undefined) return
+  const rest = cookies.filter(cookie => cookie !== own).join('; ')
+  if (rest === '') delete req.headers.cookie
+  else req.headers.cookie = rest
+  for (let at = 0; at < req.rawHeaders.length; at += 2) if (req.rawHeaders[at]?.toLowerCase() === 'cookie') req.rawHeaders[at + 1] = rest
+  const from = req.headers['sec-fetch-site']
+  if (from === 'same-origin' || from === 'none') req.headers[CREDENTIAL_HEADER] ??= own.slice(CREDENTIAL_COOKIE.length + 1)
+}
 
 /** Whether a request loads a document, as opposed to something a document loads. */
 function isNavigation(req: IncomingMessage): boolean {
@@ -2028,21 +2049,32 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /** Exchange a grant for a credential of the same site. */
   const exchange = async (req: IncomingMessage, res: ServerResponse, site: string): Promise<void> => {
     const text = await bodyText(req, MAX_GRANT_BODY)
-    let grant: unknown
+    let asked: { readonly grant?: unknown; readonly cookie?: unknown } | null | undefined
     try {
-      grant = text === undefined ? undefined : (JSON.parse(text) as { grant?: unknown } | null)?.grant
+      asked = text === undefined ? undefined : JSON.parse(text) as { grant?: unknown; cookie?: unknown } | null
     } catch {
-      grant = undefined
+      // Not JSON: it names no grant, which is refused below.
     }
+    const grant = asked?.grant
     const pass = typeof grant === 'string' ? grants.get(grant) : undefined
     if (typeof grant === 'string') grants.delete(grant)
     if (pass === undefined || pass.site !== site || pass.expires <= Date.now()) {
       plain(res, 403, 'grant refused')
       return
     }
-    const credential = issue(credentials, pass.visitor === undefined
-      ? { site, user: pass.user, expires: Date.now() + config.credentialTtlMs }
-      : { site, user: pass.user, visitor: true, expires: Date.now() + config.visitorCredentialTtlMs })
+    const ttlMs = pass.visitor === undefined ? config.credentialTtlMs : config.visitorCredentialTtlMs
+    const credential = issue(credentials, {
+      site, user: pass.user, ...pass.visitor === undefined ? {} : { visitor: true }, expires: Date.now() + ttlMs,
+    })
+    if (asked?.cookie === true) {
+      // No script needs the credential then, so none can read it.
+      const secure = address.scheme === 'https:' ? '; Secure' : ''
+      send(res, 200, {
+        'Content-Type': 'application/json', 'Cache-Control': 'no-store',
+        'Set-Cookie': `${CREDENTIAL_COOKIE}=${credential}; Path=/; Max-Age=${String(Math.floor(ttlMs / 1000))}; HttpOnly; SameSite=Lax${secure}`,
+      }, '{}')
+      return
+    }
     send(res, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, JSON.stringify({ credential }))
   }
 
@@ -2216,6 +2248,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const site = siteOf(address, hostname) ?? ''
       /* v8 ignore next -- node:http always sets url on server requests. */
       const url = new URL(req.url ?? '/', 'http://x')
+      takeCookie(req)
       if (url.pathname === GRANT_PATH) {
         if (req.method !== 'POST') plain(res, 405, 'method not allowed')
         else await exchange(req, res, site)
@@ -2317,6 +2350,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       await serveFile(req, res, url, record, pass.user)
     },
     upgrade: async (req, socket, head) => {
+      takeCookie(req)
       const hostname = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase()
       const site = siteOf(address, hostname)
       const record = site === undefined ? undefined : names.find(site)

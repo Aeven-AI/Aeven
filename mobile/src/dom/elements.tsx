@@ -372,6 +372,37 @@ function isFirm(element: DomElement): boolean {
   return some
 }
 
+/** Characters below which a chip of code fits in a line of any screen. */
+const SHORT_CHIP = 14
+/**
+ * The chips of code wider than the line they are written in: CSS gives such a box lines of its own.
+ * @param element - The mounted block that holds the line.
+ * @param style - Its style.
+ * @param items - Its children; one that draws nothing leaves the line alone.
+ * @returns their places among the children that are not text, or '' for none.
+ */
+function wideChips(element: DomElement, style: Computed, items: readonly ReactNode[]): string {
+  let found = ''
+  let room: number | undefined
+  let index = -1
+  for (const child of element.childElements) {
+    index++
+    const chip = child.localName === 'code' ? child : child.childElements.size === 1 ? [...child.childElements][0] : undefined
+    if (chip?.localName !== 'code' || chip.node === undefined) continue
+    const text = chip.textContent
+    if (text.length < SHORT_CHIP) continue
+    const own = compute(chip.node)
+    if (own.display !== 'inline-flex') continue
+    const px = (value: unknown): number => typeof value === 'number' ? value : 0
+    room ??= element.getBoundingClientRect().width - px(style.box.paddingLeft) - px(style.box.paddingRight)
+    let width = px(own.box.paddingLeft) + px(own.box.paddingRight)
+    // A fixed-width face: 0.6 em a character, 1 em for a wide one.
+    for (const sign of text) width += (sign >= '\u1100' ? 1 : 0.6) * own.fontSize + px(own.text.letterSpacing)
+    if (room > 0 && width > room) found += `,${index}`
+  }
+  return found === '' || items.filter(item => !isText(item)).length !== index + 1 ? '' : `${found},`
+}
+
 const CONTENT_KEYS = new Set(['paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'rowGap', 'columnGap', 'flexDirection', 'alignItems', 'justifyContent', 'flexWrap', 'alignContent'])
 
 /** Split a scrolling box: spacing and arrangement belong to the content that moves inside it. */
@@ -582,6 +613,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   useMask(own, mask)
   const [firm, setFirm] = useState(false)
   useLayoutEffect(() => { const next = style.yields && isFirm(element); if (next !== firm) setFirm(next) })
+  const [wide, setWide] = useState('')
+  useLayoutEffect(() => { const next = around.inText || style.flex || element.childElements.size === 0 || !items.some(isText) ? '' : wideChips(element, style, items); if (next !== wide) setWide(next) })
   const colored = moving ? style.box : still(style)
   const layer = useLagging(style.box.zIndex, style.lag)
   const posed = drives ? withoutPose(style, colored, hidden) : colored
@@ -709,19 +742,26 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const marker = tag === 'li' ? listMarker(style, element) : undefined
 
   // A line taller than its box sticks out on both sides of it, as in CSS; natively it would be cut to the box and start at its top.
-  const oneLine = { minHeight: style.text.lineHeight }
+  const height = style.text.lineHeight as number | undefined
+  const tall = Math.ceil(style.fontSize * 1.3)
+  const oneLine = height !== undefined && height < style.fontSize * 1.18 ? { lineHeight: tall, marginVertical: (height - tall) / 2 } : { minHeight: height }
   let body: ReactElement
-  if (strings && !style.flex && list.some(child => isBlock(childDisplay(node, child)))) {
+  if (strings && !style.flex && (wide !== '' || list.some(child => isBlock(childDisplay(node, child))))) {
     // Text beside blocks: each stretch of inline content is a line box of its own between them.
     const runs: ReactNode[][] = []
+    const chips = new Set<ReactNode[]>()
     let open = false
+    let index = -1
     for (const child of list) {
-      const block = isBlock(childDisplay(node, child))
+      if (!isText(child)) index++
+      const chip = !isText(child) && wide.includes(`,${index},`)
+      const block = chip || isBlock(childDisplay(node, child))
       if (block || !open) runs.push([child])
       else runs.at(-1)?.push(child)
+      if (chip) chips.add(runs.at(-1) as ReactNode[])
       open = !block
     }
-    body = inner(false, runs.map((run, index) => run.some(isText) || !isBlock(childDisplay(node, run[0]))
+    body = inner(false, runs.map((run, index) => chips.has(run) ? <View key={`run-${index}`}>{run[0]}</View> : run.some(isText) || !isBlock(childDisplay(node, run[0]))
       ? run.every(isBlank) ? null : <SurroundingsContext key={`run-${index}`} value={surroundings(element, true)}><Text selectable={style.selectable} style={style.text as never}>{keyed(run.map((child, at) => typeof child === 'string' ? collapse(at === 0 ? child.trimStart() : child, style.css) : child))}</Text></SurroundingsContext>
       : <Fragment key={`run-${index}`}>{run[0]}</Fragment>))
   } else if (textRun) {

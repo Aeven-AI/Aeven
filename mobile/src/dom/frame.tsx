@@ -5,12 +5,20 @@
  */
 
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react'
-import { View } from 'react-native'
+import { Platform, View } from 'react-native'
 import { File as DiskFile } from 'expo-file-system'
 import { WebView } from 'react-native-webview'
 import { base64, NativeBlob } from './blob'
 import { DomEvent, window } from './document'
 import { absolute, drive, tell, type MediaProps } from './media'
+
+/** The preview site of an app: `packages/host/app-preview`. */
+const PREVIEW_SITE = /^https:\/\/[\w-]+\.aeven\.app(?=\/|$)/u
+/**
+ * The address the document around a frame counts as being at. A preview site has no service worker on iOS and keeps its
+ * reader's credential in a cookie, which WebKit gives a frame only in a document of the same site.
+ */
+const holderOf = (source: string | undefined): string => `${(Platform.OS === 'ios' ? PREVIEW_SITE.exec(source ?? '')?.[0] : undefined) ?? window.location.origin}/`
 
 /** What the frame shows: an address, or a document's own text. */
 type Page = { readonly src: string } | { readonly srcdoc: string }
@@ -92,7 +100,8 @@ export function Frame({ element, style, box, props, shared }: MediaProps): React
     run(`look(${literal(look)})`)
   }, [look, run])
   shown.current ??= source
-  const holder = useMemo(() => ({ html: first, baseUrl: `${window.location.origin}/` }), [first])
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- as the document, which it belongs to
+  const holder = useMemo(() => ({ html: first, baseUrl: holderOf(source) }), [first])
 
   if (given === undefined) return <View {...shared} style={box} />
   return (

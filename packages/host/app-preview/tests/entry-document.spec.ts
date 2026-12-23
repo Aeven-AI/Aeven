@@ -7,8 +7,9 @@ const ORIGIN = 'https://calm-otter-sings.aeven.test'
 /**
  * One framed load of the entry document, with the app that frames it and the frame's storage stood in for.
  * @param address - the address it is loaded at, below its origin.
+ * @param workers - whether the browser has service workers.
  */
-function load(storage: Map<string, string>, address = '/') {
+function load(storage: Map<string, string>, address = '/', workers = true) {
   const script = /<script>([\s\S]*)<\/script>/.exec(entryDocument())?.[1]
   if (script === undefined) throw new Error('the entry document holds no script')
   const posted: unknown[] = []
@@ -17,6 +18,7 @@ function load(storage: Map<string, string>, address = '/') {
   const frame = { name: '' }
   const at = new URL(address, ORIGIN)
   const loaded: string[] = []
+  const sent: unknown[] = []
   runInNewContext(script, {
     window: frame,
     parent,
@@ -26,10 +28,12 @@ function load(storage: Map<string, string>, address = '/') {
     },
     navigator: {
       language: 'en',
-      serviceWorker: {
-        register: () => Promise.resolve(),
-        ready: Promise.resolve({ active: { postMessage: (_message: unknown, [port]: MessagePort[]) => { port?.postMessage('kept') } } }),
-      },
+      ...workers ? {
+        serviceWorker: {
+          register: () => Promise.resolve(),
+          ready: Promise.resolve({ active: { postMessage: (_message: unknown, [port]: MessagePort[]) => { port?.postMessage('kept') } } }),
+        },
+      } : {},
     },
     sessionStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
@@ -37,7 +41,7 @@ function load(storage: Map<string, string>, address = '/') {
     },
     document: { getElementById: () => ({ textContent: '', hidden: true }) },
     addEventListener: (_type: string, listener: typeof heard) => { heard = listener },
-    fetch: () => online ? Promise.resolve({ ok: true, json: () => Promise.resolve({ credential: 'c' }) }) : Promise.reject(new Error('offline')),
+    fetch: (_path: string, { body }: { body: string }) => { sent.push(JSON.parse(body)); return online ? Promise.resolve({ ok: true, json: () => Promise.resolve({ credential: 'c' }) }) : Promise.reject(new Error('offline')) },
     setInterval,
     clearInterval,
     setTimeout,
@@ -46,7 +50,7 @@ function load(storage: Map<string, string>, address = '/') {
     MessageChannel: PageChannel,
   })
   const asks = (kind: string): number => posted.filter(message => (message as Record<string, unknown>)[CHANNEL] === kind).length
-  return { asks, loaded, answer: (grant: string) => { heard({ data: { [CHANNEL]: 'grant', grant }, source: parent }) } }
+  return { asks, loaded, sent, answer: (grant: string) => { heard({ data: { [CHANNEL]: 'grant', grant }, source: parent }) } }
 }
 
 /** A message channel whose second port hands what it is given to the first at once. */
@@ -63,6 +67,20 @@ describe('a framed entry document', () => {
   afterEach(() => {
     vi.useRealTimers()
     online = false
+  })
+
+  it('asks for a cookie in a browser without service workers, and gives up once two did not reach the page', async () => {
+    online = true
+    const storage = new Map<string, string>()
+    for (let time = 0; time < 2; time += 1) {
+      const frame = load(storage, '/', false)
+      frame.answer('g')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(frame.sent).toEqual([{ grant: 'g', cookie: true }])
+      expect(frame.loaded).toEqual([`${ORIGIN}/`])
+      expect(frame.asks('unsupported')).toBe(0)
+    }
+    expect(load(storage, '/', false).asks('unsupported')).toBe(1)
   })
 
   it.each([

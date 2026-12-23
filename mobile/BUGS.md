@@ -43,6 +43,10 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [ ] Right sidebar lies under the left toggle button
 - [ ] Right sidebar: design and speed equal to web
 - [ ] Both sidebars as smooth on the phone as on web
+- [~] iOS: left and right sidebar, showing and hiding: on web the content fades, on the iPhone simulator it did not (reported 2026-12-23; that was the build of 2026-12-22, 20:23, from before the right sidebar's fade times were read. Filmed on the build of 2026-12-23: both fade, as on Android)
+- [~] iOS: preview of every app failed: BiteCount and Salmon Run "Can't open index.html. No longer exists", ZenWax an empty page (reported 2026-12-23). A web view on iOS has no service workers, which the preview site needs; it now takes a cookie there. Needs the server half live
+- [ ] Check Salmon Run and ZenWax on iOS once the server half is live
+- [x] The left sidebar listed BiteCount twice: the second, "(1)", was a branch of the first made 2026-12-22, 19:34, without messages of its own; it is in Deleted conversations
 - [ ] Workspace (work folder) selection
 
 ## Settings
@@ -59,7 +63,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 
 - [ ] Markdown: everything web renders, looking exactly the same: chips, lists, task lists, tables, quotes, footnotes, code blocks with colours, formulas (KaTeX), diagrams (Mermaid), images, spacing
 - [ ] Words and tokens fade in while a reply arrives
-- [ ] Long file paths and code chips overlap the text
+- [x] Long file paths and code chips overlap the text (a chip wider than the line now has lines of its own, as on web); code in a heading was cut at its edges
 - [x] Loader with fade when a conversation opens (screenshots every 0.25 s: loader, fade, content at its end)
 - [ ] Long conversations load without jumping up and down
 - [ ] Thinking and reasoning rows
