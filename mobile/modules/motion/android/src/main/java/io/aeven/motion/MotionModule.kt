@@ -1504,6 +1504,13 @@ class MotionModule : Module() {
       orders.flush()
     }
 
+    // An activity that a notification or a link opened is ended by the system's own Back.
+    Function("putAway") {
+      val activity = appContext.currentActivity
+      main.post { activity?.moveTaskToBack(true) }
+      activity != null
+    }
+
     Function("flip") { left: Boolean ->
       main.post { sheets.flip(left) }
       Unit

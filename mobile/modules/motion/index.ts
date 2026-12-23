@@ -110,6 +110,7 @@ interface Native {
   glide?(tag: number, y: number, floor: boolean, ms: number): void
   sheet?(tag: number, pulls: boolean): void
   flip?(left: boolean): void
+  putAway?(): boolean
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onSeen', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onFolded', listener: (event: { readonly tag: number }) => void): { remove(): void }
@@ -261,6 +262,12 @@ export function onSeen(tag: number | undefined, listener: () => void): void {
  * @param left - whether it is the left one.
  */
 export function flipSidebar(left: boolean): void { native?.flip?.(left) }
+
+/**
+ * Put the app in the background, where it goes on as it is.
+ * @returns false where the system has to do that.
+ */
+export function putAway(): boolean { return native?.putAway?.() === true }
 
 /**
  * Hear of the pulls {@link slideView} allows.

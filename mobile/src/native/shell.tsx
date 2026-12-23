@@ -19,6 +19,7 @@ import { createObjectURL, NativeBlob, NativeFile, NativeFileReader, NativeFormDa
 import { DomEvent, window } from '../dom/document'
 import { natives } from '../dom/elements'
 import { DiagramPage } from './mermaid'
+import { putAway } from '../../modules/motion'
 import { isSignInAddress, runProviderSignIn } from '../provider-sign-in'
 import { closeTop, goBack } from './back'
 import { NativeAudioContext } from './audio-context'
@@ -141,7 +142,7 @@ export function ShellLayer({ ready }: { ready: boolean }): ReactNode {
     return () => { browser = undefined }
   }, [layer.handle])
   useEffect(() => {
-    const presses = BackHandler.addEventListener('hardwareBackPress', () => closeTop() || layer.back() || goBack())
+    const presses = BackHandler.addEventListener('hardwareBackPress', () => closeTop() || layer.back() || goBack() || putAway())
     return () => { presses.remove() }
   }, [layer.back])
   useEffect(() => {
