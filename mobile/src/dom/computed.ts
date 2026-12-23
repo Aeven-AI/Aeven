@@ -663,6 +663,21 @@ export function depth(style: Computed, tag: string, size: number, height: number
   return own + px(box.marginBottom) - (raised === undefined ? 0 : raised.px + raised.pct / 100 * (text.lineHeight ?? style.fontSize * 1.252))
 }
 
+/** How far below the baseline the font reaches that iOS assumes for a box in a line of text: the system's, at 14 points. */
+const ASSUMED_DESCENT = 3.38
+/**
+ * How much too low iOS stands a box in a line of text: React Native raises the letters to the middle of the line's
+ * height there and leaves the boxes behind, and it takes the letters to reach below the line as far as the font iOS
+ * assumes, not as far as their own.
+ * @param paragraph - the text the line is in.
+ * @returns the distance in points.
+ */
+export function sag(paragraph: Computed): number {
+  if (Platform.OS !== 'ios') return 0
+  const { fontSize, text } = paragraph
+  return (text.lineHeight === undefined ? 0 : (text.lineHeight - fontSize * 1.252) / 2) + fontSize * 0.286 - ASSUMED_DESCENT
+}
+
 /** The platform's own fixed-width face, which `ui-monospace` and `monospace` name. */
 const MONOSPACE = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 

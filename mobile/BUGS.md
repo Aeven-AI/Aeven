@@ -221,5 +221,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Left sidebar: its content does not fade (reported 2026-12-23, 11:06). While pulled, the text stayed bright almost to the end: the fade followed the slide's time instead of the finger. Seen on Android and iOS. Tapped, it fades as web does: 77 % left after 0.1 s on both, when the panel's edge has nearly passed it
 - [x] Left sidebar: Show all and Show fewer do not fade (reported 2026-12-23, 11:14). Filmed both ways on Android, Show fewer slowed down on iOS
 - [x] Left sidebar: the Show fewer button "dances" while scrolling (reported 2026-12-23, 11:15). Same place during slow scrolling and a fling, on Android and iOS
-- [ ] Android: a tap on the composer's + within a second or so of closing Settings is lost (found in the screen comparison)
-- [ ] iOS: inline code in a sentence sits a few points lower than the words around it (seen 2026-12-23, 11:24)
+- [~] Android: a tap on the composer's + within a second or so of closing Settings is lost (found in the screen comparison) — only seen while the computer was very busy; works on a quiet one
+- [x] iOS: inline code in a sentence sits a few points lower than the words around it, also math and footnote marks (seen 2026-12-23, 11:24). Compared with Android in text, lists, quotes, headings and tables
+- [ ] iOS: a footnote mark stands against the word before it; its 4 points of space are missing (seen 2026-12-23, 11:33)

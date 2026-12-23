@@ -12,7 +12,7 @@ import { findNodeHandle, Image, Platform, processColor, ScrollView, Text, TextIn
 import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
-import { compute, depth, easing, firstBaseline, inFlow, sameStyle, transitionRows, type Computed } from './computed'
+import { compute, depth, easing, firstBaseline, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
 import { BackdropSource, BackdropView, canMove, foldView, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
@@ -654,7 +654,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     : undefined
   // A box in a line of text stands on the baseline natively; CSS seats its own text there, or what `vertical-align` says.
   const inLine = around.inText && !written && !drives && style.box.position !== 'absolute' && style.display !== 'none' && style.display !== 'contents'
-  const deep = inLine ? depth(style, tag, around.element.node === undefined ? style.fontSize : compute(around.element.node).fontSize, typeof style.box.height === 'number' ? style.box.height : undefined, typeof props['aria-label'] === 'string' && !items.some(isText)) : 0
+  const deep = inLine ? depth(style, tag, around.element.node === undefined ? style.fontSize : compute(around.element.node).fontSize, typeof style.box.height === 'number' ? style.box.height : undefined, typeof props['aria-label'] === 'string' && !items.some(isText)) - sag(paragraph(around.element) ?? style) : 0
   const lined = inLine ? spaced(seated) : seated
   const sunk = deep === 0 ? lined : { ...lined, transform: [{ translateY: deep }, ...(lined.transform as object[] | undefined) ?? []] }
   const sized = firm ? { ...sunk, flexShrink: 0 } : sunk
@@ -1069,6 +1069,15 @@ function still(style: Computed): Computed['box'] {
   let box = stillBoxes.get(style)
   if (box === undefined) stillBoxes.set(style, box = Object.fromEntries(Object.entries(style.box).filter(([name]) => !/^(?:transition|animation)/u.test(name))))
   return box as Computed['box']
+}
+
+/** The styles of the block whose text an element's text runs in. */
+function paragraph(element: DomElement): Computed | undefined {
+  for (let at: DomElement | null = element; at !== null; at = at.parentElement) {
+    const style = at.node === undefined ? undefined : compute(at.node)
+    if (style !== undefined && (style.display !== 'inline' || hasBox(style))) return style
+  }
+  return undefined
 }
 
 const places = [new WeakMap<DomElement, Surroundings>(), new WeakMap<DomElement, Surroundings>()] as const
