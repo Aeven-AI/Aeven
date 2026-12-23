@@ -62,7 +62,7 @@ export function signIn(path: string | undefined): void {
   if (path === undefined) { bodyPortals.delete(ID); return }
   const authType = path.split('/')[2]
   bodyPortals.set(ID, (
-    <div style={{ position: 'absolute', inset: 0, zIndex: 9999 }}>
+    <div data-sign-in="" style={{ position: 'absolute', inset: 0, zIndex: 9999, paddingLeft: 'env(safe-area-inset-left, 0px)', paddingRight: 'env(safe-area-inset-right, 0px)' }}>
       <div id="app-root" style={{ height: '100%', width: '100%' }}>
         <div className="view-container"><Authenticate match={{ path, params: authType === undefined ? {} : { authType } }} /></div>
       </div>
