@@ -8,6 +8,18 @@
     inset 1px 1px 0 0 var(--dsw-specific-popup-highlight),
     inset 0 0 1px 1px var(--dsw-specific-popup-highlight),
     var(--dsw-elevation-stroke);
+  /* The bars' pills and discs wear the macOS Liquid Glass of the composer's attach and send circles
+     (ui-conversation InputBar.module.css `.add, .primary`). */
+  --files-pill-fill:
+    radial-gradient(ellipse 70% 70% at 50% 58%, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.028) 0%, rgba(0, 0, 0, 0.012) 100%),
+    rgba(255, 255, 255, 0.55);
+  --files-pill-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 0.5px 0.5px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.04);
   /* How far each scroll area fades at its ends. Every scroll padding below is
      at least its own end's band, so nothing fades at rest. */
   --files-fade-top: 20px;
@@ -20,6 +32,32 @@
   color: var(--dsw-alias-label-primary);
   font-size: 0.875rem;
   line-height: 1.25rem;
+}
+
+:global(body[data-ds-dark-theme]) .root {
+  --files-pill-fill:
+    radial-gradient(70% 70% at 50% 58%, rgb(255 255 255 / 2%) 0%, #fff0 100%),
+    linear-gradient(#ffffff1a 0%, #ffffff0d 100%),
+    rgb(0 0 0 / 5%);
+  --files-pill-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 18%),
+    inset 0 -1px 0 0 rgb(255 255 255 / 18%),
+    0 0 0 0 #ffffff1a,
+    0 2px 6px #0000004d;
+}
+
+.search,
+.sitePath,
+.openWith,
+.fileBar > .publish,
+.fileBar > .publish:hover:not(:disabled),
+.fileBar > .iconButton.lightButton:not(.shareButton, [aria-haspopup]),
+.fileBar > .iconButton.lightButton:not(.shareButton, [aria-haspopup]):hover:not(:disabled) {
+  background: var(--files-pill-fill);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  backdrop-filter: blur(12px) saturate(180%);
+  box-shadow: var(--files-pill-shadow);
+  color: var(--dsw-alias-label-primary);
 }
 
 .tree {
@@ -56,9 +94,6 @@
   padding: 0 3px 0 12px;
   box-sizing: border-box;
   border-radius: 15px;
-  /* Black with white text, glyph and buttons, in either theme, as Open with is. */
-  background: var(--dsw-static-neutral-1000);
-  color: var(--dsw-static-neutral-00);
 }
 
 .searchGlyph {
@@ -399,9 +434,6 @@
   min-width: 0;
   height: 30px;
   border-radius: 15px;
-  /* Black with white text and glyph in either theme, as the tree's search and Open with pills. */
-  background: var(--dsw-static-neutral-1000);
-  color: var(--dsw-static-neutral-00);
 }
 
 .sitePathInput {
@@ -597,14 +629,7 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* The file bar's preview and code switches are black discs with a white 16px glyph in either theme, as Open with is,
-   including on hover; Share and the options menu stay light. */
-.fileBar > .iconButton.lightButton:not(.shareButton, [aria-haspopup]),
-.fileBar > .iconButton.lightButton:not(.shareButton, [aria-haspopup]):hover:not(:disabled) {
-  background: var(--dsw-static-neutral-1000);
-  color: var(--dsw-static-neutral-00);
-}
-
+/* The file bar's preview and code switches are glass discs with a 16px glyph; Share and the options menu stay flat. */
 .fileBar > .iconButton.lightButton:not(.shareButton, [aria-haspopup]) svg {
   width: 16px;
   height: 16px;
@@ -701,16 +726,14 @@
   margin: 12px auto;
 }
 
-/* The open file's "Open with" split button: a black pill with a white glyph in either theme, as the tree's search is,
-   including on hover. It is 50px wide in the source and the page view alike; the glyph and the chevron sit 8px in. */
+/* The open file's "Open with" split button: a glass pill as the tree's search is. It is 50px wide in the source and the
+   page view alike; the glyph and the chevron sit 8px in. */
 .openWith {
   display: flex;
   flex: none;
   align-items: center;
   height: 30px;
   border-radius: 15px;
-  background: var(--dsw-static-neutral-1000);
-  color: var(--dsw-static-neutral-00);
 }
 
 .openWithMain,
@@ -937,18 +960,12 @@
   visibility: hidden;
 }
 
-/* Publish ends the file bar: a black capsule at the bar's 30px control height. */
+/* Publish ends the file bar: a glass capsule at the bar's 30px control height. */
 .fileBar > .publish {
   flex: none;
   height: 30px;
   border-radius: 15px;
-  background: #000;
-  color: #fff;
   white-space: nowrap;
-}
-
-.fileBar > .publish:hover:not(:disabled) {
-  background: #262626;
 }
 
 /* The share glyph fills its 24px canvas top to bottom, where the code glyph beside it fills half; drawn smaller, the
