@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/hypermarkdown/README.md
-README.md: 3ca750ab90acbec3cabc55cb211ba8bcc2addc91
-README.zh.md: 3ca5a1a940e3c6264f5b92f582f7f17ad37c3984
+README.md: fc4567119f050da88451d73565ea1c9d0d736251
+README.zh.md: 3bc7c0281a974776c9433d83d47222de6b1e0f94

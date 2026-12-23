@@ -142,7 +142,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes — same size and place now, and the splash goes only when the start screen stands under it (it faded to an empty screen first); filmed on Android
 - [~] Black half circle left of the refresh icon in the scrolled left sidebar. Not seen any more on 2026-12-23
 - [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids — only wider than 768 points, so a phone on its side or a tablet; at phone width both are one column in the right order
-- [ ] An image never shown before still grows from its placeholder to its size, as on web; keep image sizes on the phone
+- [x] An image shown before takes its size from its first frame, also after a restart (sizes of the last 1000 images are kept; on web too). Its loading frame has that size as well, it was 320 points at 4:3. iPhone 2026-12-23, 15:50. An image never shown before still grows from its placeholder, as on web: nothing knows its size yet
 - [~] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
 - [x] Numbered lists that start at another number than 1 restarted at 1 on web (its CSS counter ignored `start`); seen right in Chrome's and Safari's engine
 - [x] Sign-in with email: the two lines of the heading stood too far apart (from the fix for code cut off in headings, 2026-12-23; the phone build of 10:11 still has it)

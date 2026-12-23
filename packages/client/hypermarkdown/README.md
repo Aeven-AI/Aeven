@@ -88,7 +88,7 @@ The engine draws its own chrome from `--hm-*` custom properties declared on `.hy
 
 Table cells wrap at a maximum width of 32ch; tables wider than their container scroll horizontally. Inline code uses `--hm-size-small`, 1px by 6px padding, a 16px radius, and a `#f2f2f2` background.
 
-A run of two or more images written on consecutive blocks becomes one `div.markdown-image-grid` carrying `data-count`, and a lone image keeps the block it was written as. Grouping is structure only: the shape, radius and fit of a tile, and the row's own geometry, stay with the host, which already owns every rule for a rendered image. A loaded image carries `data-orientation` (`portrait` or `landscape`) so a host can shape each tile to its image.
+A run of two or more images written on consecutive blocks becomes one `div.markdown-image-grid` carrying `data-count`, and a lone image keeps the block it was written as. Grouping is structure only: the shape, radius and fit of a tile, and the row's own geometry, stay with the host, which already owns every rule for a rendered image. A loaded image carries `data-orientation` (`portrait` or `landscape`) so a host can shape each tile to its image. The sizes of the last 1000 images loaded are kept in browser storage under a hash of their URLs; the frame of an image loaded before carries `data-sized`, `--markdown-image-width` and `--markdown-image-ratio` from its first frame, so a host can hold its room.
 
 A numbered list whose last number has two digits or more carries `--max-digits` on its `ol`, the characters its markers have room for; the stylesheet's own is 2, one digit and its point.
 

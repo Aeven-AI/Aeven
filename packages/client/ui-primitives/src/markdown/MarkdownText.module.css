@@ -322,7 +322,7 @@ body[data-ds-dark-theme] .markdown.markdown {
 }
 
 /* An image shown before holds its room while its bytes are read again, so nothing below it moves. */
-.markdown :global(img.image:where([data-sized])) {
+.markdown :global(:where(.markdown-image-container[data-sized]) img.image) {
   width: min(var(--markdown-image-width), 100%);
   aspect-ratio: var(--markdown-image-ratio);
 }
@@ -373,10 +373,18 @@ body[data-ds-dark-theme] .markdown.markdown {
 }
 
 .markdown :global(.markdown-image-container[data-syncing]:not([data-loaded]) .markdown-image) {
-  width: min(100%, 320px);
-  aspect-ratio: 4 / 3;
   overflow: hidden;
   border-radius: 30px;
+}
+
+.markdown :global(.markdown-image-container[data-syncing]:not([data-loaded]):not([data-sized]) .markdown-image) {
+  width: min(100%, 320px);
+  aspect-ratio: 4 / 3;
+}
+
+/* Over an image whose size is known, the loading surface is as wide as the image will be. */
+.markdown :global(p > .markdown-image-container[data-syncing][data-sized] .image-loader) {
+  width: min(var(--markdown-image-width), 100%);
 }
 
 .markdown :global(.markdown-image-grid .markdown-image-container[data-syncing] .markdown-image) {
@@ -517,6 +525,7 @@ body[data-ds-dark-theme] .markdown.markdown {
    image is matched, bare or wrapped in the link to its source: a row's images
    have left their paragraph for the grid. */
 .markdown :global(p > .markdown-image-container[data-orientation='portrait'] img.image),
+.markdown :global(p > .markdown-image-container[data-orientation='portrait'] .image-loader),
 .markdown :global(p > a > .markdown-image-container[data-orientation='portrait'] img.image) {
   max-width: 66.666%;
   margin-right: auto;

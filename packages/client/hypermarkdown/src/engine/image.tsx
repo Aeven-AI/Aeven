@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useState, useSyncExternalStore, type CSSProperties, type ImgHTMLAttributes } from 'react'
 
 import type { RendererHost } from './components.tsx'
+import { imageSize, keepImageSize, type ImageSize } from './image-sizes.ts'
 
 interface ImageProps extends ImgHTMLAttributes<HTMLImageElement> {
   renderer?: RendererHost | undefined
@@ -14,9 +15,9 @@ const SYNC_RETRY_MS = 1000
 /** The longest wait between loads of a syncing image. */
 const SYNC_RETRY_MAX_MS = 30_000
 
-/** Sizes of the files loaded so far, by URL: an image that comes back takes its room before its bytes are read again. */
-const sizes = new Map<string, { readonly width: number; readonly height: number }>()
-const orientationOf = (size: { readonly width: number; readonly height: number }): 'portrait' | 'landscape' => size.height > size.width ? 'portrait' : 'landscape'
+/** URLs loaded in this visit, whose bytes the browser still has: such an image comes back without its loader. */
+const loadedUrls = new Set<string>()
+const orientationOf = (size: ImageSize): 'portrait' | 'landscape' => size.height > size.width ? 'portrait' : 'landscape'
 
 /** lucide `circle-question-mark`: the mark of an image that is not there. */
 function MissingMark() {
@@ -56,7 +57,7 @@ function SyncingMark() {
  * A loaded image also reports its own orientation, which is what lets a host
  * lay a row of images out in the shape each one actually has. Until the bytes
  * arrive nothing is stamped, so the host's own default holds. The size it
- * reports is kept for the page's lifetime: the same URL rendered again carries
+ * reports is kept in browser storage: the frame of the same URL rendered again carries
  * `data-sized` and its size in `--markdown-image-width` and
  * `--markdown-image-ratio`, so a host can hold its room from the first frame.
  */
@@ -72,9 +73,9 @@ function MarkdownImage(props: ImageProps) {
   const resolved = src === undefined || options?.resolveImage === undefined
     ? src
     : options.resolveImage(src)
-  const size = resolved === undefined ? undefined : sizes.get(resolved)
+  const size = resolved === undefined ? undefined : imageSize(resolved)
   const [orientation, setOrientation] = useState(() => size === undefined ? undefined : orientationOf(size))
-  const [loaded, setLoaded] = useState(size !== undefined)
+  const [loaded, setLoaded] = useState(resolved !== undefined && loadedUrls.has(resolved))
   // The URL whose load failed; a later resolver naming another URL tries again.
   const [failed, setFailed] = useState<string | undefined>(undefined)
   // Loads of a syncing image so far; a new count mounts a fresh element, which loads the URL again.
@@ -137,6 +138,8 @@ function MarkdownImage(props: ImageProps) {
       data-orientation={orientation}
       data-loaded={loaded ? true : undefined}
       data-syncing={syncing ? true : undefined}
+      data-sized={size === undefined ? undefined : true}
+      style={size === undefined ? undefined : { '--markdown-image-width': `${String(size.width)}px`, '--markdown-image-ratio': `${String(size.width)} / ${String(size.height)}` } as CSSProperties}
       aria-busy={syncing && !loaded ? true : undefined}
     >
       <span className="markdown-image">
@@ -160,15 +163,14 @@ function MarkdownImage(props: ImageProps) {
             referrerPolicy="no-referrer"
             data-openable={onOpen === undefined ? undefined : true}
             data-orientation={orientation}
-            data-sized={size === undefined ? undefined : true}
-            style={size === undefined ? undefined : { '--markdown-image-width': `${String(size.width)}px`, '--markdown-image-ratio': `${String(size.width)} / ${String(size.height)}` } as CSSProperties}
             role={onOpen === undefined ? undefined : 'button'}
             tabIndex={onOpen === undefined ? undefined : 0}
             onClick={onOpen}
             onLoad={(event) => {
               const image = event.currentTarget
               const natural = { width: image.naturalWidth, height: image.naturalHeight }
-              if (natural.width > 0 && natural.height > 0) sizes.set(resolved, natural)
+              loadedUrls.add(resolved)
+              if (natural.width > 0 && natural.height > 0) keepImageSize(resolved, natural)
               setOrientation(orientationOf(natural))
               setLoaded(true)
             }}
