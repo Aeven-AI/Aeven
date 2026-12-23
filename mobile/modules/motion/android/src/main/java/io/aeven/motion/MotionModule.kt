@@ -124,6 +124,11 @@ internal class Move(json: JSONObject) {
   val placing = json.child("placing")?.let(::Timing)
   val fading = json.child("fading")?.let(::Timing)
   val softening = json.child("softening")?.let(::Timing)
+  /** How each gets back to where it was. */
+  private val back = json.child("back")
+  val placingBack = back?.child("placing")?.let(::Timing)
+  val fadingBack = back?.child("fading")?.let(::Timing)
+  val softeningBack = back?.child("softening")?.let(::Timing)
   /** Whether [plays] replace the animations under way, which otherwise go on. */
   val replay = json.optBoolean("replay")
   val plays = json.list("plays", ::Play)
@@ -400,8 +405,8 @@ private class Spring(private val from: Float, private val to: Float, speed: Floa
   fun done(now: Long) = since >= 0 && now > since && (abs(left(now)) * span < 0.5 || now - since > 1000)
 }
 
-/** One change of a value: where it came from and went, how, and when. */
-private class Turn<T>(val from: T, val to: T, val timing: Timing, val at: Long)
+/** One change of a value: where it came from and went, how, when, and how it goes back. */
+private class Turn<T>(val from: T, val to: T, val timing: Timing, val at: Long, val back: Timing)
 
 /** A value of a view, on its way to where it belongs or there, with the last change a finger or a tap can take back. */
 private class Value<T>(rest: T, private val fades: Boolean = false, private val blend: (T, T, Float) -> T) {
@@ -410,7 +415,6 @@ private class Value<T>(rest: T, private val fades: Boolean = false, private val 
     private set
   private var passage: Passage<T>? = null
   private var turn: Turn<T>? = null
-  private var before: Turn<T>? = null
   /** Where JavaScript still has a value that was taken back, and since when. */
   private var left: T? = null
   private var leftAt = 0L
@@ -427,27 +431,27 @@ private class Value<T>(rest: T, private val fades: Boolean = false, private val 
   }
 
   /** JavaScript has it at [next]. @return whether that is news. */
-  fun take(next: T, timing: Timing?, now: Long): Boolean {
+  fun take(next: T, timing: Timing?, back: Timing?, now: Long): Boolean {
     if (next == rest) {
       // JavaScript has come after what was taken back: from here that is one change with all it changed itself.
-      if (left != null) turn = turn?.let { Turn(it.from, it.to, it.timing, now) }
+      if (left != null) turn = turn?.let { Turn(it.from, it.to, timing ?: it.timing, now, back ?: it.back) }
       left = null
       return false
     }
     // It still says where the value was before that.
     if (next == left) return false
     left = null
-    go(next, timing, now)
+    go(next, timing, back, now)
     return true
   }
 
   /** Take back the change of a time. @return its timing, or null if the value did not change then. */
   fun back(at: Long, now: Long): Timing? {
     val turn = turn?.takeIf { it.to == rest && abs(it.at - at) <= TOGETHER_MS } ?: return null
-    val timing = timingBack()
+    val timing = turn.back
     left = rest
     leftAt = now
-    go(turn.from, timing, now)
+    go(turn.from, timing, turn.timing, now)
     return timing
   }
 
@@ -456,19 +460,18 @@ private class Value<T>(rest: T, private val fades: Boolean = false, private val 
     val to = left ?: return
     if (leftAt > until) return
     left = null
-    go(to, before?.timing, now)
+    go(to, turn?.back, turn?.timing, now)
   }
 
   /** How its last change is taken back. */
-  fun timingBack(): Timing? = turn?.let { turn -> before?.takeIf { it.from == turn.to && it.to == turn.from }?.timing ?: turn.timing }
+  fun timingBack(): Timing? = turn?.back
 
   /** Be where it belongs at once. */
   fun stop() { passage = null }
 
-  private fun go(next: T, timing: Timing?, now: Long) {
+  private fun go(next: T, timing: Timing?, back: Timing?, now: Long) {
     passage = timing?.let { Passage(at(now), next, it, fades, blend) }
-    before = turn
-    turn = timing?.let { Turn(rest, next, it, now) }
+    turn = timing?.let { Turn(rest, next, it, now, back ?: it) }
     rest = next
   }
 
@@ -566,12 +569,12 @@ private class Motion(private val view: View) : Moving {
     }
     val now = Ticker.now()
     move.placing?.let { if (Pose(move.place, density) != place.rest) lead(it) }
-    if (place.take(Pose(move.place, density), move.placing, now) && move.placing != null) turned.add(view)
-    if (opacity.take(move.opacity.toFloat(), move.fading, now)) {
+    if (place.take(Pose(move.place, density), move.placing, move.placingBack, now) && move.placing != null) turned.add(view)
+    if (opacity.take(move.opacity.toFloat(), move.fading, move.fadingBack, now)) {
       if (move.fading != null) turned.add(view)
       if (opacity.rest == 0f) view.findFocus()?.let(::unfocus)
     }
-    if (blur.take(move.blur.toFloat() * density, move.softening, now) && move.softening != null) turned.add(view)
+    if (blur.take(move.blur.toFloat() * density, move.softening, move.softeningBack, now) && move.softening != null) turned.add(view)
     if (move.replay) plays = move.plays.orEmpty().map { Playing(it, density) }
     origin = move.origin
     flat = move.flat

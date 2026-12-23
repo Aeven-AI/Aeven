@@ -333,6 +333,7 @@ function useMotion(tag: () => number | undefined, style: Computed, able: boolean
       const { placing, fading, softening } = (known?.shown === true || joins) && shown ? style.driven ?? {} : {}
       moveView(own, {
         ...pose, ...placing === undefined ? {} : { placing }, ...fading === undefined ? {} : { fading }, ...softening === undefined ? {} : { softening },
+        ...before.driven === undefined ? {} : { back: { placing: before.driven.placing, fading: before.driven.fading, softening: before.driven.softening } },
         ...plays === (known?.plays ?? '') ? {} : { replay: true, plays: plays === '' ? [] : style.driven?.plays ?? [] }, flat: style.box.boxShadow === undefined,
       })
     }

@@ -60,6 +60,8 @@ export interface Move {
   readonly placing?: Timing
   readonly fading?: Timing
   readonly softening?: Timing
+  /** How each gets back to where it was: a tap or a finger can take the change back before the page does. */
+  readonly back?: { readonly placing?: Timing; readonly fading?: Timing; readonly softening?: Timing }
   /** Whether `plays` replace the animations under way, which otherwise go on. */
   readonly replay?: boolean
   readonly plays?: readonly Play[]

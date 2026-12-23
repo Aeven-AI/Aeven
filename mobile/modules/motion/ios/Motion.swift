@@ -108,6 +108,9 @@ struct Move {
   let origin: [Double]?
   let placing: Timing?
   let fading: Timing?
+  /// How each gets back to where it was: a tap or a finger can take the change back before the page does.
+  let placingBack: Timing?
+  let fadingBack: Timing?
   /// Whether `plays` replace the animations under way, which otherwise go on.
   let replay: Bool
   let plays: [Play]
@@ -117,6 +120,9 @@ struct Move {
     origin = numbers(json["origin"])
     placing = Timing(json["placing"] as? Json)
     fading = Timing(json["fading"] as? Json)
+    let back = json["back"] as? Json
+    placingBack = Timing(back?["placing"] as? Json)
+    fadingBack = Timing(back?["fading"] as? Json)
     replay = flag(json["replay"], false)
     plays = ((json["plays"] as? [Json]) ?? []).compactMap { Play($0) }
   }
@@ -169,7 +175,7 @@ final class Passage<T> {
 }
 
 /// One change of a value: where it came from and went, how, and when.
-private struct Turn<T> { let from: T; let to: T; let timing: Timing; let at: Double }
+private struct Turn<T> { let from: T; let to: T; let timing: Timing; let at: Double; let back: Timing }
 
 /// A value of a view, on its way to where it belongs or there, with the last change a finger or a tap can take back.
 final class Value<T: Equatable> {
@@ -179,7 +185,6 @@ final class Value<T: Equatable> {
   private let fades: Bool
   private var passage: Passage<T>?
   private var turn: Turn<T>?
-  private var before: Turn<T>?
   /// Where JavaScript still has a value that was taken back, and since when.
   private var left: T?
   private var leftAt = 0.0
@@ -201,30 +206,29 @@ final class Value<T: Equatable> {
   }
 
   /// JavaScript has it at `next`.
-  func take(_ next: T, _ timing: Timing?, _ now: Double) {
+  func take(_ next: T, _ timing: Timing?, back: Timing? = nil, _ now: Double) {
     if next == rest {
       // JavaScript has come after what was taken back: from here that is one change with all it changed itself.
-      if left != nil { turn = turn.map { Turn(from: $0.from, to: $0.to, timing: $0.timing, at: now) } }
+      if left != nil { turn = turn.map { Turn(from: $0.from, to: $0.to, timing: timing ?? $0.timing, at: now, back: back ?? $0.back) } }
       left = nil
       return
     }
     // It still says where the value was before that.
     if next == left { return }
     left = nil
-    go(next, timing, now)
+    go(next, timing, back, now)
   }
 
   /// How its last change is taken back.
-  var timingBack: Timing? { turn.map { turn in before.flatMap { $0.from == turn.to && $0.to == turn.from ? $0.timing : nil } ?? turn.timing } }
+  var timingBack: Timing? { turn?.back }
 
   /// Take back the change of a time.
   /// - Returns: whether the value changed then.
   func back(_ at: Double, _ now: Double) -> Bool {
     guard let turn = turn, turn.to == rest, abs(turn.at - at) <= together else { return false }
-    let timing = timingBack
     left = rest
     leftAt = now
-    go(turn.from, timing, now)
+    go(turn.from, turn.back, turn.timing, now)
     return true
   }
 
@@ -232,16 +236,15 @@ final class Value<T: Equatable> {
   func comeBack(_ until: Double, _ now: Double) {
     guard let to = left, leftAt <= until else { return }
     left = nil
-    go(to, before?.timing, now)
+    go(to, turn?.back, turn?.timing, now)
   }
 
   /// Be where it belongs at once.
   func stop() { passage = nil }
 
-  private func go(_ next: T, _ timing: Timing?, _ now: Double) {
+  private func go(_ next: T, _ timing: Timing?, _ back: Timing?, _ now: Double) {
     passage = timing.map { Passage(at(now), next, $0, fades: fades, blend) }
-    before = turn
-    turn = timing.map { Turn(from: rest, to: next, timing: $0, at: now) }
+    turn = timing.map { Turn(from: rest, to: next, timing: $0, at: now, back: back ?? $0) }
     rest = next
   }
 }
@@ -409,8 +412,8 @@ final class Motion: Ticking, Returning {
   func take(_ move: Move) {
     let now = Ticker.shared.now
     if move.place != place.rest { lead(move.placing) }
-    place.take(move.place, move.placing, now)
-    opacity.take(move.opacity, move.fading, now)
+    place.take(move.place, move.placing, back: move.placingBack, now)
+    opacity.take(move.opacity, move.fading, back: move.fadingBack, now)
     if move.placing != nil || move.fading != nil { Turned.add(self) }
     if move.replay { plays = move.plays.map(Playing.init) }
     origin = move.origin
