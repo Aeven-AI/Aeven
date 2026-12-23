@@ -1,17 +1,20 @@
 /**
  * Fades runs of text in, word by word, as a reply streams.
  *
- * A word inside a paragraph is a span of one native text, not a view, so no view animation reaches it. One clock steps
- * every fading word together: a tick changes only the words that reached their next step, in one commit, and their
- * colour leaves the paragraph's measured layout alone. An `opacity` of the span would do nothing on Android, where the
- * span's own colour resets it.
+ * A word inside a paragraph is a span of one native text, not a view, so no view animation reaches it. Android draws the
+ * word's strength itself, frame by frame. Elsewhere one clock steps every fading word together: a tick changes only the
+ * words that reached their next step, in one commit, and their colour leaves the paragraph's measured layout alone.
  */
 
-import { useEffect, useState, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
 import { Text } from 'react-native'
+// @ts-expect-error -- React Native ships no types for this module
+import TextEffect from 'react-native/Libraries/Text/TextEffectNativeComponent'
+import { canInk, inkView } from '../../modules/motion'
 import type { Computed } from './computed'
 import { faint } from './values'
 
+const NativeTextEffect = TextEffect as ComponentType<{ effectName: string; effectProps: object; children: ReactNode }>
 const STEPS = 20
 const running = new Map<object, (now: number) => boolean>()
 let frame: number | undefined
@@ -34,8 +37,39 @@ export function fadeOf(style: Computed): { readonly duration: number; readonly d
   return { duration: play.timing.ms, delay: play.timing.delayMs }
 }
 
+interface Fading { readonly fade: { readonly duration: number; readonly delay: number }; readonly style: { readonly color?: unknown }; readonly children?: ReactNode; readonly ref?: Ref<Text> }
+
 /** A run of text that arrives transparent and becomes opaque. */
-export function FadingRun({ fade, style, children, ref, ...rest }: { fade: { readonly duration: number; readonly delay: number }; style: { readonly color?: unknown }; children?: ReactNode; ref?: Ref<Text> }): ReactNode {
+export const FadingRun: (props: Fading) => ReactNode = canInk ? InkedRun : SteppedRun
+
+let words = 0
+/** The native side fades the run as it draws the paragraph; it only has to know the run is new, and which paragraph to draw. */
+function InkedRun({ fade, style, children, ref, ...rest }: Fading): ReactNode {
+  const [effect] = useState(() => ({ id: ++words, ms: Math.max(fade.duration, 1), delay: fade.delay }))
+  const text = useRef<Text | null>(null)
+  useLayoutEffect(() => {
+    if (fade.duration <= 0) return
+    let node = text.current as unknown as { nodeName: string; parentNode: unknown; __nativeTag: number } | null
+    while (node !== null && node.nodeName !== 'RN:Paragraph') node = node.parentNode as typeof node
+    if (node !== null) inkView(node.__nativeTag, effect)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a fade runs once, from the word's arrival
+  }, [])
+  const merged = useMergedRefs(text, ref)
+  return <NativeTextEffect effectName="aevenInk" effectProps={effect}><Text ref={merged as never} {...rest} style={style as never}>{children}</Text></NativeTextEffect>
+}
+
+function useMergedRefs(own: { current: Text | null }, given: Ref<Text> | undefined): (value: Text | null) => void {
+  const latest = useRef(given)
+  latest.current = given
+  return useCallback((value) => {
+    own.current = value
+    if (typeof latest.current === 'function') latest.current(value)
+    else if (latest.current) latest.current.current = value
+  }, [own])
+}
+
+/** Where the native side has no such effect, the run's colour goes up in steps. */
+function SteppedRun({ fade, style, children, ref, ...rest }: Fading): ReactNode {
   const [step, setStep] = useState(() => fade.duration <= 0 || -fade.delay >= fade.duration ? STEPS : 0)
   useEffect(() => {
     if (fade.duration <= 0) return

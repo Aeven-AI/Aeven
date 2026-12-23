@@ -102,7 +102,8 @@ interface Native {
   readonly canHaze?: boolean
   readonly canFold?: boolean
   readonly canSlide?: boolean
-  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold', value]`. */
+  readonly canInk?: boolean
+  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink', value]`. */
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   sheet?(tag: number, pulls: boolean): void
@@ -180,6 +181,16 @@ export function pullSheet(tag: number, onClose: () => void): () => void {
  * @param side - the side it leaves to, or null to stop.
  */
 export function slideView(tag: number, side: string | null): void { if (native?.canSlide === true) order([tag, 'slide', side === null ? null : { side }]) }
+
+/** Whether the native side fades words inside a paragraph: React Native's text effect `aevenInk` with `id`, `ms` and `delay`. */
+export const canInk = native?.canInk === true
+
+/**
+ * Fade a word of a paragraph in, from now. The word is a run with the text effect `aevenInk` and the same number.
+ * @param tag - the paragraph's native tag.
+ * @param fade - the word's number, how long its fade takes and how long it stays unseen before, in milliseconds.
+ */
+export function inkView(tag: number, fade: { readonly id: number; readonly ms: number; readonly delay: number }): void { order([tag, 'ink', fade]) }
 
 /** A box that folds open or shut, and how its height gets there. */
 export interface Fold {

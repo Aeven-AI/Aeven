@@ -31,6 +31,7 @@ import android.widget.ScrollView
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UIManager
 import com.facebook.react.bridge.UIManagerListener
+import com.facebook.react.fabric.FabricUIManager
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.uimanager.PointerEvents
 import com.facebook.react.uimanager.ReactOverflowView
@@ -1368,7 +1369,7 @@ class MotionModule : Module() {
       Prop("share") { view: Backdrop, part: Float -> view.setShare(part) }
     }
 
-    Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S), "canFold" to true, "canSlide" to true)
+    Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S), "canFold" to true, "canSlide" to true, "canInk" to true)
 
     Function("carry") { given: String ->
       listen()
@@ -1381,6 +1382,7 @@ class MotionModule : Module() {
           "move" -> Move(value!!).let { move -> { view -> Motion.of(view).take(tag, move) } }
           "stick" -> { view -> Sticky.set(view, value) }
           "fold" -> { val open = value!!.getBoolean("open"); val timing = Timing(value.getJSONObject("timing")); { view -> Fold.of(view).take(open, timing) } }
+          "ink" -> { view -> value?.let { Ink.fade(view, it.getInt("id"), it.getDouble("ms"), it.getDouble("delay")) } }
           "slide" -> { view -> sheets.side(tag, view, value?.getString("side")) }
           else -> value?.let(::Mask).let { mask -> { view ->
             val effects = Effects.of(view)
@@ -1423,6 +1425,7 @@ class MotionModule : Module() {
     val manager = UIManagerHelper.getUIManager(context, UIManagerType.FABRIC) ?: return
     manager.addUIManagerEventListener(orders)
     manager.addUIManagerEventListener(scrolls)
+    (manager as? FabricUIManager)?.let(Ink::register)
     listening = true
   }
 }

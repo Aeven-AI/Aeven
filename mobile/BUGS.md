@@ -235,4 +235,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Phone: buttons react late, as if presses are queued (reported 2026-12-23, 13:05)
 - [x] A command's terminal block: the first line stood empty and the mark hung low, because the command wrapped letter by letter; long output lines wrapped instead of scrolling sideways (found 2026-12-23, 12:59). Both seen right on Android
 - [ ] Phone: two rows of a conversation lie on top of each other: "Took 2m 22s" under the next message (reported 2026-12-23, 13:06, with picture)
-- [ ] Phone: words do not fade in while a real reply arrives (reported 2026-12-23, 13:09); the test text does fade
+- [~] The word fade is hardly there and not smooth at all (reported 2026-12-23, 13:09 and 13:12): JavaScript stepped it 20 times on a timer. Android fades each word itself now, on every frame (`Ink.kt`; seen right on the emulator, phone build to come). iPhone still steps it in JavaScript: needs its own version. The first paragraph of a reply fades in as a whole, not by word, on the web as well: ask whether it should go by word everywhere
+
+- [ ] Every animation runs natively, none stepped by JavaScript (user 2026-12-23): go through all of them, Android and iOS, and list here which ones JavaScript still drives.
