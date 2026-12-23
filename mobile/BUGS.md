@@ -209,10 +209,10 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Back closes the list of agents ("1 agent") instead of doing nothing or leaving the app
 - [x] Menus (options, account, +, composer settings), conversation, app card, action row, to-dos and composer compared with web at 360 × 840: same places and sizes
 - [x] Switching between chats: the left sidebar's toggle and the options button disappeared for a moment (reported 2026-12-23, 10:20); the loading cover lay over them. Filmed on Android
-- [ ] The same on web, where the cover hides both by design: to be decided by the user
+- [~] The same on web and desktop ("fix everywhere", 2026-12-23): the cover now lies under the bar and still over a docked right sidebar. Checked on the live page with the changed rules, phone and desktop width; not live yet
 - [x] A line with a code chip stood 2 to 3 px lower than web's, and lower than the number or the cell beside it
 - [x] Footnote markers: the number was not to be seen; in dark mode on web either (white on white)
 - [ ] Footnote markers natively about 2 px lower than on web (`top` of the raised text around them)
 - [x] With a popup open, a tap on the avatar first closed that popup and only then opened the account menu, as if queued (reported 2026-12-23, 10:30): its opening waited for the server's answer about notifications. Filmed: both move at once, and the menu opens 0.3 s sooner on its own as well
 - [~] Dragging the left or the right sidebar to its side closes it, following the finger (asked 2026-12-23, 10:35). Seen on Android: slow, flicked, let go early, held, and scrolling the list still scrolls. iOS still to do. A web page or preview in the right sidebar keeps the finger for itself
-- [ ] Left sidebar: opening and closing a workspace is not smooth natively (reported 2026-12-23, 10:45)
+- [~] Left sidebar: opening and closing a workspace was not smooth natively (reported 2026-12-23, 10:45); every frame laid out the whole list. The GPU now moves the rows (Android, filmed: also at the end of the list and with a quick second tap). iOS to do

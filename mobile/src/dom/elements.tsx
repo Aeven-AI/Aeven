@@ -15,7 +15,7 @@ import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, inFlow, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
-import { BackdropSource, BackdropView, canMove, maskView, moveView, slideView, stickView, type Mask } from '../../modules/motion'
+import { BackdropSource, BackdropView, canMove, foldView, maskView, moveView, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -631,6 +631,14 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   useInsertionEffect(() => () => { shifted.delete(element) }, [element])
   const mask = style.mask
   useMask(own, mask)
+  const { fold } = style
+  useLayoutEffect(() => {
+    const tag = own()
+    if (fold === undefined || tag === undefined) return
+    busyFor(QUIET_MS + fold.timing.delayMs + fold.timing.ms)
+    foldView(tag, fold)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- one movement per change of direction, whatever else restyles
+  }, [fold?.open])
   const [firm, setFirm] = useState(false)
   useLayoutEffect(() => { const next = style.yields && isFirm(element); if (next !== firm) setFirm(next) })
   const [wide, setWide] = useState('')
@@ -670,7 +678,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const animation = style.css['animation'] ?? style.css['animation-name']
   useLayoutEffect(() => {
     if (animation === undefined || animation === 'none' || animation.includes('infinite')) return
-    const timer = setTimeout(() => { dispatch(element, new DomEvent('animationend', { bubbles: true, animationName: split(animation)[0] })) }, Math.max(motionEnd(style.box['animationDuration'], style.box['animationDelay']), ...(style.driven?.plays ?? []).map(({ timing, count }) => timing.delayMs + timing.ms * Math.max(count, 0) + MOUNTING_MS)))
+    const timer = setTimeout(() => { dispatch(element, new DomEvent('animationend', { bubbles: true, animationName: split(animation)[0] })) }, Math.max(motionEnd(style.box['animationDuration'], style.box['animationDelay']), fold === undefined ? 0 : fold.timing.delayMs + fold.timing.ms + MOUNTING_MS, ...(style.driven?.plays ?? []).map(({ timing, count }) => timing.delayMs + timing.ms * Math.max(count, 0) + MOUNTING_MS)))
     return () => { clearTimeout(timer) }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one end event per animation, whatever else restyles
   }, [animation, element])
@@ -691,7 +699,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const shared = {
     ref: attach,
     ...onLayout === undefined ? {} : { onLayout },
-    ...listens || drives || sticks || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
+    ...listens || drives || sticks || style.css['folds'] !== undefined || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
     ...clickable ? {
       accessible: true, accessibilityRole: (typeof props['role'] === 'string' ? ROLE_NAMES[props['role']] : undefined) ?? ROLES[tag] ?? 'button',
       accessibilityState: { disabled: props['disabled'] === true, ...typeof props['aria-expanded'] === 'boolean' ? { expanded: props['aria-expanded'] } : {}, ...typeof props['aria-checked'] === 'boolean' ? { checked: props['aria-checked'] } : {} },
