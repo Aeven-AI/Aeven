@@ -286,5 +286,14 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] A tap on the avatar shortly after a start can be lost (found 2026-12-23, 20:26, on the emulator: 1 s after the app was ready, and once after 5 s).
 - [~] "check what happens when clicking another session in the left sidebar. there is jank, selected icon abruptly changes etc. make it smooth" (reported 2026-12-23, 20:32). The ring and the ring with the arrow were two icons that replaced each other. One ring now stays and brightens or dims, and the arrow fades over it (web and desktop too). Filmed frame by frame on Android and iPhone: no gap in the slide. To be seen on the phone.
 - [ ] Phone: a motion that starts after a pause often begins with 2 or 3 late frames of 45 to 55 ms (frame statistics of real use, 2026-12-23, 20:48: half of all frames take 8 ms, 5.6 % are late). One part waits on layout and drawing (30 ms), another on the GPU (40 ms).
+- [x] "the settings are loading ugly when loaded the first time" (reported 2026-12-23, 20:50). Done: the avatar menu reads the page as it opens, and a page whose answers are there draws at once. Filmed on the emulator: the sheet slides in complete, no spinner
+- [ ] Landscape ("did you check the phone in landscape??", "there is a lot to be fixed in landscape", 2026-12-23, 20:50). Seen on the emulator, 840 x 360:
+  - [ ] Settings is taller than the window: it runs off the top under the clock, and its × is out of reach
+  - [ ] Conversation: the composer and To-dos fill the page, nothing of the conversation shows
+  - [ ] Keyboard: Android replaces the app by its own white-line editor with DONE
+  - [ ] Left sidebar covers all but 72 px, its closing button is cut off, and a strip beside the camera stays dark
+  - [ ] Right sidebar covers the whole window, its rows lie under the camera
+  - [ ] "+" and composer settings popups reach over the clock to the window's edge
+  - [ ] Every other popup, dialog, pane and page ("the popups should be checked and much more", 20:53): avatar, options, model, workspace and share menus, Created, Inspiration, browser, terminal, recorder, sign-in
 - [ ] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44)
 - [ ] Left sidebar: hiding is too slow, for example when a session is tapped (reported 2026-12-23, 19:49). Follows the change of 18:57 above, which made hiding last 0.47 s instead of 0.12 s. Not measured yet: whether the wait is the slide itself or the time between the tap and its start

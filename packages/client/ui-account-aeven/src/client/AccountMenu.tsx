@@ -193,6 +193,8 @@ export interface AccountMenuInjected {
   openSettings: (section?: string) => void
   /** The plan the account is on, or undefined when it could not be read. */
   accountType: () => Promise<AccountType | undefined>
+  /** Read what the settings panel's Account page draws, as the menu that leads there opens. */
+  warmSettings: () => void
   /** End the Aeven session and return the reader to the sign-in screen. */
   signOut: () => void
   hooks: {
@@ -251,7 +253,7 @@ const ACCOUNT_SECTION = 'account'
  * @returns the menu, or null when nobody is signed in.
  */
 export function AccountMenu({
-  reader, openSettings, accountType, signOut, useLocale, setLocale, installOffer, installApp, notifications, t,
+  reader, openSettings, accountType, warmSettings, signOut, useLocale, setLocale, installOffer, installApp, notifications, t,
 }: AccountMenuProps) {
   const person = reader()
   const signedIn = person !== undefined
@@ -308,6 +310,8 @@ export function AccountMenu({
     if (!open || type !== undefined) return
     return read()
   }, [open, type, read])
+
+  useEffect(() => { if (open && signedIn) warmSettings() }, [open, signedIn, warmSettings])
 
   /**
    * Read the notifications and keep them.

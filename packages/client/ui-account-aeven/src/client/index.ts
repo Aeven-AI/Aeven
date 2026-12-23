@@ -27,7 +27,7 @@ import {
   type AccountReader,
   type AccountType,
 } from './AccountMenu.tsx'
-import { AccountSection, type AccountSectionInjected } from './AccountSection.tsx'
+import { AccountSection, warmAccountSection, type AccountSectionInjected } from './AccountSection.tsx'
 import type { CloudSubscription } from './cloud.ts'
 import { InvitationJoin, type InvitationHost } from './invitation.ts'
 import { InvitationDialog, type InvitationDialogInjected } from './InvitationDialog.tsx'
@@ -337,10 +337,13 @@ export function apply(ctx: ClientContext): void {
     return notices.operations
   }
 
+  const warmSettings = (): void => { warmAccountSection(section) }
+
   const injected = (): AccountMenuInjected => ({
     reader: currentReader,
     openSettings: (section) => { ctx.emit('settings/open', section) },
     accountType,
+    warmSettings,
     // A full load, not a route change: signing out invalidates the credential
     // every plugin was booted with, so the page starts again at the gate.
     signOut: () => {

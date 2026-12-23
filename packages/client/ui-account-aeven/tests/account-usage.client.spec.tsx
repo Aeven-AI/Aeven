@@ -40,9 +40,10 @@ const plan = (micros: number, createdAt: string): CloudPayment =>
  * Render the account page with one payment answer. The other account routes answer
  * with an empty account, so only the usage group carries content.
  * @param payments - what `/payments` answers with, or a refusal.
+ * @param warm - whether the page finds every answer already read.
  * @returns the render handle, and the route double.
  */
-function show(payments: readonly CloudPayment[] | Error) {
+function show(payments: readonly CloudPayment[] | Error, warm = false) {
   const cloud = vi.fn(async (path: string) => {
     if (path === '/usage') return usage
     if (path === '/subscription') return subscription
@@ -57,6 +58,11 @@ function show(payments: readonly CloudPayment[] | Error) {
     }
     throw new Error(`unexpected route ${path}`)
   })
+  const known: Record<string, unknown> = {
+    '/usage': usage, '/subscription': subscription, '/topup/options': { enabled: false, currency: null, presets: [] },
+    '/wallet': { currency: 'USD', balance: { purchasedUsdMicros: 0, currency: 'USD' }, transactions: [] },
+    '/plans': { subscriptionsEnabled: false, plans: [] }, '/payments': { currency: 'USD', payments },
+  }
   const props = {
     reader: () => ({ userId: 'reader-1', displayName: 'Ollie', email: 'ollie@example.test' }),
     signOut: vi.fn(),
@@ -69,16 +75,26 @@ function show(payments: readonly CloudPayment[] | Error) {
       record: () => {},
     },
     cloud,
-    cached: () => undefined,
-    t: (key: keyof typeof en) => en[key],
+    cached: (path: string) => (warm ? known[path] : undefined),
+    t: vi.fn((key: keyof typeof en) => en[key]),
     renderSlot: () => null,
   }
   const page = (shown: boolean) => <AccountSection {...{ ...props, shown } as unknown as AccountSectionProps} />
   const rendered = render(page(true))
-  return { ...rendered, cloud, show: (shown: boolean) => { rendered.rerender(page(shown)) } }
+  return { ...rendered, cloud, t: props.t, show: (shown: boolean) => { rendered.rerender(page(shown)) } }
 }
 
 afterEach(cleanup)
+
+describe('the first drawing of the page', () => {
+  it('waits for the answers, and shows them at once when they were read before', () => {
+    expect(show([]).t).toHaveBeenCalledWith('section.loading')
+    cleanup()
+    const { t } = show([], true)
+    expect(screen.getByText(en['usage.payments'])).toBeDefined()
+    expect(t).not.toHaveBeenCalledWith('section.loading')
+  })
+})
 
 describe('the usage payment history', () => {
   it('lists plan and credit payments as soon as the page has answered, with no control to open them', async () => {

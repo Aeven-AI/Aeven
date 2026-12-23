@@ -177,6 +177,23 @@ interface StoreOffer {
   readonly legalUrl: string | undefined
 }
 
+/** What the page reads below `/api/cloud` before it draws. */
+const ROUTES = {
+  usage: '/usage', subscription: '/subscription', options: '/topup/options', wallet: '/wallet', plans: '/plans', payments: '/payments',
+} as const
+
+/**
+ * Read what the page draws before it opens, so its first visit finds the answers as a later one does.
+ * @param face - the account face.
+ */
+export function warmAccountSection({ cloud, security, store }: Pick<AccountSectionInjected, 'cloud' | 'security' | 'store'>): void {
+  const reads: Promise<unknown>[] = Object.values(ROUTES).map(path => cloud(path))
+  if (security.cached() === undefined) reads.push(security.read())
+  if (store !== undefined && store.cached() === undefined) reads.push(store.items())
+  // The page reads a failed one again and shows its error there.
+  void Promise.allSettled(reads)
+}
+
 /**
  * Load one account route and keep its latest outcome. The page's own cache
  * seeds the first state, so a revisit paints that answer and re-reads behind it
@@ -261,12 +278,12 @@ function useTwoFactor(security: AccountSectionInjected['security']): {
  */
 export function AccountSection(props: AccountSectionProps) {
   const { t, cloud, cached } = props
-  const usage = useLoad<CloudUsage>(cloud, cached, '/usage')
-  const subscription = useLoad<CloudSubscription>(cloud, cached, '/subscription')
-  const options = useLoad<TopUpOptions>(cloud, cached, '/topup/options')
-  const wallet = useLoad<CloudWallet>(cloud, cached, '/wallet')
-  const plans = useLoad<CloudPlans>(cloud, cached, '/plans')
-  const payments = useLoad<CloudPayments>(cloud, cached, '/payments')
+  const usage = useLoad<CloudUsage>(cloud, cached, ROUTES.usage)
+  const subscription = useLoad<CloudSubscription>(cloud, cached, ROUTES.subscription)
+  const options = useLoad<TopUpOptions>(cloud, cached, ROUTES.options)
+  const wallet = useLoad<CloudWallet>(cloud, cached, ROUTES.wallet)
+  const plans = useLoad<CloudPlans>(cloud, cached, ROUTES.plans)
+  const payments = useLoad<CloudPayments>(cloud, cached, ROUTES.payments)
   const twoFactor = useTwoFactor(props.security)
   const { store: access } = props
   const readStore = useCallback(<T,>() => (access === undefined ? Promise.resolve([]) : access.items()) as Promise<T>, [access])
@@ -308,7 +325,7 @@ export function AccountSection(props: AccountSectionProps) {
   // the page collapsing back to the spinner.
   const settled = [subscription, usage, options, wallet, plans, payments, storeItems].every(load => load.state.status !== 'loading')
     && twoFactor.state.status !== 'loading'
-  const [painted, setPainted] = useState(false)
+  const [painted, setPainted] = useState(settled)
   useEffect(() => {
     if (settled) setPainted(true)
   }, [settled])
