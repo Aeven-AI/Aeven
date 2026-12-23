@@ -21,11 +21,14 @@
   }
 }
 
-/* Hiding the left sidebar takes as long as what is on it needs to fade in. It starts at once and spreads over that time;
-   the curve it opens on is all but done after a third. Everything that moves with it reads the same two values. */
+/* Both sidebars slide in a quarter of a second, as Android's own drawers do. What is on them, the blur and the header
+   read the same values. Hiding takes as long as showing: the curve it opens on would be all but done after a third. */
 @media screen and (max-width: 1024px) {
+  .frame {
+    --dsw-aeven-sidebar-transition-duration: 250ms;
+    --dsw-aeven-rightbar-transition-duration: 250ms;
+  }
   .frame[data-sidebar-collapsed] {
-    --dsw-aeven-sidebar-transition-duration: 600ms;
     --dsw-aeven-sidebar-transition-timing: cubic-bezier(0.33, 0.6, 0.4, 1);
   }
 }
