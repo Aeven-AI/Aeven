@@ -28,6 +28,7 @@ function props(overrides: Partial<AccountMenuProps> = {}): AccountMenuProps {
     reader: () => ({ userId: 'u-1', displayName: 'Ollie' }),
     openSettings: () => {},
     accountType: () => Promise.resolve(undefined),
+    warmSettings: () => {},
     signOut: () => {},
     useLocale: localeHook(LOCALE),
     setLocale: () => {},
@@ -49,6 +50,14 @@ describe('Aeven account menu', () => {
   it('renders nothing when nobody is signed in', () => {
     const { container } = render(<AccountMenu {...props({ reader: () => undefined })} />)
     expect(container.firstChild).toBeNull()
+  })
+
+  it('reads what Settings draws when the menu opens, not before', () => {
+    const warmSettings = vi.fn()
+    render(<AccountMenu {...props({ warmSettings })} />)
+    expect(warmSettings).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByLabelText('trigger.aria'))
+    expect(warmSettings).toHaveBeenCalledOnce()
   })
 
   it('opens and closes the menu from the avatar', () => {
