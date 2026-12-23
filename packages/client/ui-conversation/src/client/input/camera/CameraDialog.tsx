@@ -272,7 +272,6 @@ export function CameraDialog({ open, onClose, onCapture, onCaptureClip, canRecor
               )}
               {recording && (
                 <div className={css.rec} role="status">
-                  <span className={css.recDot} aria-hidden />
                   <span>{elapsedLabel(elapsed)}</span>
                 </div>
               )}

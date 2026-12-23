@@ -890,7 +890,7 @@ describe('timeline projection', () => {
     fireEvent.focus(boundary)
     fireEvent.click(boundary)
     expect(onLoadEarlier).toHaveBeenCalledOnce()
-    expect(screen.getByLabelText('Loading earlier history…')).toBeTruthy()
+    expect(screen.getByLabelText('Loading earlier history')).toBeTruthy()
 
     view.rerender(
       <TrajectoryTimeline

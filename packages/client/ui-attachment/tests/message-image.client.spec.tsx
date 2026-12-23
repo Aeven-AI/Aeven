@@ -18,7 +18,7 @@ const labels: MessageImageLabels = {
   image: '图片',
   open: '查看原图',
   openNamed: label => `${label}，点击查看原图`,
-  loading: '图片加载中…',
+  loading: '图片加载中',
   loadFailed: '图片加载失败，点击重试',
   lightbox: {
     dialog: '原图预览',
@@ -388,7 +388,7 @@ const slotT = ((key: string, params?: Readonly<Record<string, unknown>>) => {
   const translated: Record<string, string> = {
     'image.label': '图片',
     'image.openOriginal': '查看原图',
-    'image.loading': '图片加载中…',
+    'image.loading': '图片加载中',
     'image.loadFailed': '图片加载失败，点击重试',
     'image.preview': '原图预览',
     'image.closePreview': '关闭原图预览',

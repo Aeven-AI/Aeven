@@ -3481,13 +3481,13 @@ describe('ChatView', () => {
     // to `hasMore` alone would be on screen for the whole session.
     const boundary = view.container.querySelector('[data-earlier-history]')
     expect(boundary?.getAttribute('data-earlier-history')).toBe('idle')
-    expect(view.queryByText('正在加载更早的消息…')).toBeNull()
+    expect(view.queryByText('正在加载更早的消息')).toBeNull()
     expect(view.queryByText('加载更早')).toBeNull()
 
     act(() => { h.setSession({ loadingOlder: true }) })
     expect(view.container.querySelector('[data-earlier-history]')?.getAttribute('data-earlier-history'))
       .toBe('loading')
-    expect(view.getByText('正在加载更早的消息…')).toBeTruthy()
+    expect(view.getByText('正在加载更早的消息')).toBeTruthy()
   })
 
   it('pulls once the reader reaches the prefetch margin and not before', () => {
@@ -3526,7 +3526,7 @@ describe('ChatView', () => {
     expect(view.container.querySelector('[data-earlier-history]')?.getAttribute('data-earlier-history'))
       .toBe('idle')
     expect(view.queryByText('加载更早')).toBeNull()
-    expect(view.queryByText('正在加载更早的消息…')).toBeNull()
+    expect(view.queryByText('正在加载更早的消息')).toBeNull()
 
     // The settlement re-tests the head, and the reader is still inside the
     // margin — a window with nothing to scroll is always inside it — so the next
@@ -3603,7 +3603,7 @@ describe('ChatView', () => {
     })
     const xv = render(<executing.ChatView {...executing.props} />)
     expect(xv.container.querySelector('[data-state="running"]')).not.toBeNull()
-    expect(xv.getByText('执行中…')).toBeTruthy()
+    expect(xv.getByText('执行中')).toBeTruthy()
     expect(xv.getByText('运行中')).toBeTruthy()
 
     // Cross-window soft-fall (run page truncated): generic title, outcome preserved.
@@ -3623,7 +3623,7 @@ describe('ChatView', () => {
     })
     const h = makeHarness({ nodes: [running] })
     const view = render(<h.ChatView {...h.props} />)
-    expect(view.getByText('正在压缩…')).toBeTruthy()
+    expect(view.getByText('正在压缩')).toBeTruthy()
     expect(view.container.querySelector('[data-state="running"]')).not.toBeNull()
 
     act(() => {
@@ -3639,7 +3639,7 @@ describe('ChatView', () => {
       })
     })
 
-    expect(view.queryByText('正在压缩…')).toBeNull()
+    expect(view.queryByText('正在压缩')).toBeNull()
     expect(view.queryByText('上下文已压缩')).toBeNull()
     expect(view.getByText('已压缩 16 条历史记录（约 11309 tokens）')).toBeTruthy()
     const row = view.getByRole('button', { name: /compact/ })

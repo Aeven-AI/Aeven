@@ -198,9 +198,7 @@
 /* The level's own track: the pill's full width is its hit area, and it takes
    every touch itself, so a vertical finger drag sets the level instead of
    scrolling the page. On the pill's white face the level wears the glyph's
-   black: a faint rail, a solid fill, and a black handle ringed in the face's
-   white so it reads as lifted off the rail. The handle grows a little while
-   the level is pointed at or dragged. */
+   black: a faint rail and a solid fill, without a handle. */
 .levelTrack {
   position: absolute;
   left: 0;
@@ -234,26 +232,7 @@
   height: var(--track-progress, 0%);
 }
 
-.levelThumb {
-  position: absolute;
-  left: 50%;
-  bottom: var(--track-progress, 0%);
-  width: 12px;
-  height: 12px;
-  margin: 0 0 -6px -6px;
-  border-radius: 50%;
-  background-color: currentColor;
-  box-shadow: 0 0 0 2px var(--dsw-static-neutral-00), 0 1px 4px 2px rgb(0 0 0 / 0.18);
-  pointer-events: none;
-  transition: transform 160ms var(--volume-ease);
-}
-
-.levelTrack:hover .levelThumb,
-.volume[data-dragging] .levelThumb {
-  transform: scale(1.17);
-}
-
-.levelInput:focus-visible ~ .levelThumb {
+.volume[data-keyboard] .levelFill {
   box-shadow: 0 0 0 2px var(--dsw-static-neutral-00), 0 0 0 4px var(--dsw-alias-label-primary);
 }
 
@@ -273,7 +252,6 @@
   .volume,
   .volumePanel,
   .levelTrack,
-  .levelThumb,
   .volume:hover .levelTrack,
   .volume[data-open] .levelTrack,
   .volume[data-dragging] .levelTrack,
@@ -282,7 +260,7 @@
   }
 }
 
-/* The scrubber's rail, played length, and handle. */
+/* The scrubber's rail and played length, without a handle. */
 .trackRail,
 .trackFill {
   position: absolute;
@@ -327,12 +305,8 @@
 .slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -4px;
-  border: none;
-  border-radius: 50%;
-  background-color: var(--dsw-static-neutral-00);
+  width: 0;
+  height: 0;
 }
 
 .slider::-moz-range-track {
@@ -341,11 +315,9 @@
 }
 
 .slider::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 0;
+  height: 0;
   border: none;
-  border-radius: 50%;
-  background-color: var(--dsw-static-neutral-00);
 }
 
 /* The save card, recipe for recipe the composer's own popup: the model

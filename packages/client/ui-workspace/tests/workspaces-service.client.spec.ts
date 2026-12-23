@@ -908,9 +908,9 @@ describe('UiWorkspaceService start pages', () => {
     const browser = browserAt('/')
     const { uiWorkspace } = bench({ browserUrl: new BrowserSessionUrlNavigation(() => browser) })
     uiWorkspace.registerStartAddress('/bots/runs', { composer: false })
-    uiWorkspace.registerStartAddress('/bots/:id', { composerPlaceholder: () => 'Change this bot…' })
+    uiWorkspace.registerStartAddress('/bots/:id', { composerPlaceholder: () => 'Change this bot' })
     expect(uiWorkspace.startPage('/bots/runs')).toEqual({ key: '/bots/runs', composer: false, composerPlaceholder: undefined })
-    expect(uiWorkspace.startPage(BOT)).toEqual({ key: '/bots/:id', composer: true, composerPlaceholder: 'Change this bot…' })
+    expect(uiWorkspace.startPage(BOT)).toEqual({ key: '/bots/:id', composer: true, composerPlaceholder: 'Change this bot' })
     expect(uiWorkspace.startPage('/bots/new')).toBeUndefined()
   })
 

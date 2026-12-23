@@ -296,7 +296,6 @@ export function VideoControls({
               aria-label={labels.volume}
               onChange={(event) => { setLevel(Number(event.currentTarget.value)) }}
             />
-            <span className={css.levelThumb} />
           </span>
         </span>}
       </span>

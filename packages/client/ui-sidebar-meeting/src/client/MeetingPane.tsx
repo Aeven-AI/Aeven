@@ -133,7 +133,6 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
               <div className={css.headerRow}>
                 <span className={css.status} data-live={recording || undefined}>
                   {t(recording ? 'status.recording' : state.phase === 'finishing' ? 'status.finishing' : 'status.done')}
-                  {state.phase !== 'done' && <span className={css.statusDot} aria-hidden />}
                 </span>
                 <span className={css.headerEnd}>
                   {state.saved !== null && <span className={css.saved} data-saved={state.saved}>{t(`saved.${state.saved}`)}</span>}

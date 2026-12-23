@@ -48,7 +48,7 @@ export function Range({ element, box, props, shared }: ControlProps): ReactNode 
       onStartShouldSetResponder={() => props['disabled'] !== true} onMoveShouldSetResponder={() => props['disabled'] !== true}
       onResponderTerminationRequest={() => false} onResponderGrant={move} onResponderMove={move}
     >
-      <View pointerEvents="none" style={[{ height: 4, borderRadius: 2 }, track?.box, { width: '100%' }] as never}>
+      <View pointerEvents="none" style={[{ height: 4, borderRadius: 2 }, track?.box, { width: '100%', position: 'relative' }] as never}>
         <View style={[thumb?.box ?? { width: 16, height: 16, marginTop: -6, borderRadius: 8, backgroundColor: '#0075ff' }, { position: 'absolute', top: 0, left: `${share * 100}%`, marginLeft: -share * handle }] as never} />
       </View>
     </View>

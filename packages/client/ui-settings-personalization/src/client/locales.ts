@@ -29,7 +29,7 @@ export const en = {
   masterReset: 'Reset to default',
   masterTooLong: 'That prompt is too long. Shorten it and save again.',
   reset: 'Reset to the built-in prompt.',
-  loading: 'Loading…',
+  loading: 'Loading',
   failed: 'Something went wrong. Try again.',
   retry: 'Try again',
 }
@@ -66,7 +66,7 @@ export const zh: Record<PersonalizationLocaleKey, string> = {
   masterReset: '恢复默认',
   masterTooLong: '这段提示词太长，请缩短后再保存。',
   reset: '已恢复为内置提示词。',
-  loading: '加载中…',
+  loading: '加载中',
   failed: '出了点问题，请重试。',
   retry: '重试',
 }
@@ -100,7 +100,7 @@ export const es = {
   masterReset: 'Restaurar el original',
   masterTooLong: 'Ese prompt es demasiado largo. Acórtalo y vuelve a guardar.',
   reset: 'Restaurado al prompt integrado.',
-  loading: 'Cargando…',
+  loading: 'Cargando',
   failed: 'Algo salió mal. Inténtalo de nuevo.',
   retry: 'Reintentar',
 } satisfies Record<PersonalizationLocaleKey, string>

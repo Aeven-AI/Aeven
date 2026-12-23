@@ -1228,7 +1228,7 @@ describe('WorkspaceBrowser', () => {
     expect(deleteWorkspace).toHaveBeenCalledWith(wid('alpha'))
     expect(confirm.getAttribute('aria-busy')).toBe('true')
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
-    expect(screen.getByRole('status').textContent).toBe('正在删除工作区…')
+    expect(screen.getByRole('status').textContent).toBe('正在删除工作区')
     fireEvent.keyDown(document, { key: 'Escape' })
     fireEvent.click(screen.getByRole('button', { name: '关闭' }))
     expect(screen.getByRole('dialog', { name: '删除工作区' })).toBeTruthy()

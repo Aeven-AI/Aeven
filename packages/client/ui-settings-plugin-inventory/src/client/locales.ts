@@ -3,7 +3,7 @@
 /** Simplified Chinese dictionary and key source of truth. */
 export const zh = {
   tab: '插件列表',
-  loading: '正在读取插件…',
+  loading: '正在读取插件',
   error: '暂时无法读取插件。',
   retry: '重试',
   search: '搜索插件',
@@ -46,7 +46,7 @@ export type PluginInventoryLocaleKey = keyof typeof zh
 /** English dictionary checked against the Chinese key set. */
 export const en = {
   tab: 'Plugin list',
-  loading: 'Reading plugins…',
+  loading: 'Reading plugins',
   error: 'Plugins are temporarily unavailable.',
   retry: 'Retry',
   search: 'Search plugins',
@@ -86,7 +86,7 @@ export const en = {
 /** Spanish dictionary, checked complete against the zh key set. */
 export const es = {
   tab: 'Lista de complementos',
-  loading: 'Leyendo complementos…',
+  loading: 'Leyendo complementos',
   error: 'Los complementos no están disponibles por ahora.',
   retry: 'Reintentar',
   search: 'Buscar complementos',

@@ -39,7 +39,7 @@ export const zh = {
   'mfa.saved': '我已保存恢复码',
   'mfa.copy': '复制恢复码',
   'mfa.copied': '已复制',
-  'mfa.loading': '正在准备身份验证器…',
+  'mfa.loading': '正在准备身份验证器',
   'mfa.useRecovery': '使用恢复码',
   'mfa.useApp': '使用身份验证器验证码',
 
@@ -177,7 +177,7 @@ export const en: Record<AuthAevenKey, string> = {
   'mfa.saved': 'I have saved my recovery codes',
   'mfa.copy': 'Copy recovery codes',
   'mfa.copied': 'Copied',
-  'mfa.loading': 'Preparing your authenticator…',
+  'mfa.loading': 'Preparing your authenticator',
   'mfa.useRecovery': 'Use a recovery code',
   'mfa.useApp': 'Use an authenticator code',
 
@@ -315,7 +315,7 @@ export const es: Record<AuthAevenKey, string> = {
   'mfa.saved': 'He guardado mis códigos de recuperación',
   'mfa.copy': 'Copiar los códigos de recuperación',
   'mfa.copied': 'Copiado',
-  'mfa.loading': 'Preparando tu aplicación de autenticación…',
+  'mfa.loading': 'Preparando tu aplicación de autenticación',
   'mfa.useRecovery': 'Usar un código de recuperación',
   'mfa.useApp': 'Usar un código de autenticación',
 

@@ -368,9 +368,9 @@ describe('DetailsPanel Output section (read)', () => {
     expect(view.getByText('~/notes.md')).toBeTruthy()
   })
 
-  it('a running read keeps the 运行中… placeholder (no result metadata)', () => {
+  it('a running read keeps the 运行中 placeholder (no result metadata)', () => {
     const view = mount(snapshot({ runningCalls: [running()] }), target)
-    expect(view.getByText('运行中…')).toBeTruthy()
+    expect(view.getByText('运行中')).toBeTruthy()
     expect(view.container.querySelector('[data-read]')).toBeNull()
   })
 })

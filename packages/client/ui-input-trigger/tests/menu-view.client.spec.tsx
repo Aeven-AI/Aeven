@@ -110,7 +110,7 @@ describe('MenuView', () => {
     // The icon token renders as an SVG glyph, not text.
     expect(options[0]?.querySelector('svg')).not.toBeNull()
     expect(options[1]?.querySelector('svg')).toBeNull()
-    const status = screen.getByRole('status', { name: '正在加载…' })
+    const status = screen.getByRole('status', { name: '正在加载' })
     expect(status.querySelector('svg')).not.toBeNull()
   })
 
@@ -120,7 +120,7 @@ describe('MenuView', () => {
       highlight: null,
     }))
     expect(screen.queryByText('reference')).toBeNull()
-    expect(screen.getByRole('status', { name: '正在加载…' })).toBeTruthy()
+    expect(screen.getByRole('status', { name: '正在加载' })).toBeTruthy()
   })
 
   it('renders retained items instead of skeletons while a refinement is pending', () => {
