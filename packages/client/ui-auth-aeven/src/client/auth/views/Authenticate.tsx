@@ -15,6 +15,7 @@ import * as config from '../services/config.ts'
 import * as utility from '../services/utility.ts'
 import * as oauth from '../services/oauth.ts'
 import { takeAppProvider } from '../services/app-provider.ts'
+import { appSignInRunning, noteProviderStart } from '../services/app-session.ts'
 import { preparePasskeyUnlock } from '../services/passkey-unlock.ts'
 import { storage } from '../services/session.ts'
 import { signInInvitation } from '../services/invitation.ts'
@@ -624,6 +625,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
    */
   const beginProviderSignIn = (url: string | undefined, button: RefObject<ButtonHandle | null>, handoff = false): void => {
     if (url === undefined) return
+    noteProviderStart(referrer)
     for (const provider of [loginX, loginApple, loginGoogle, loginPasskey, passkeyContinueButton]) {
       provider.current?.loadingStatus(provider === button)
     }
@@ -666,6 +668,17 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
     })
   }
 
+  /**
+   * Google's start for this sign-in. Google returns a reader with one Google account at once, so a sign-in to an app
+   * asks for its account chooser: a reader who signed out of the app can take another account.
+   */
+  const googleStart = (url: string | undefined): string | undefined => {
+    if (url === undefined || !appSignInRunning()) return url
+    const start = new URL(url)
+    start.searchParams.set('prompt', 'select_account')
+    return start.href
+  }
+
   const signInOauth = (provider: string) => {
     switch (provider) {
       default:
@@ -685,7 +698,7 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
 
       case 'google':
         {
-          beginProviderSignIn(configService.oauth.googleOAuth, loginGoogle)
+          beginProviderSignIn(googleStart(configService.oauth.googleOAuth), loginGoogle)
         }
         break
 

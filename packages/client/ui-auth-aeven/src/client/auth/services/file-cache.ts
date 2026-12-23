@@ -5,14 +5,18 @@
  * @module
  */
 
+import { appSignInRunning } from './app-session.ts'
+
 /**
  * Tell the page's service worker, where one is registered, which account is signed in, or, with null, that the
  * reader signed out. A page that only finds nobody signed in, such as one loaded while the Host restarts, tells it
  * nothing, so the files of the account that last signed in on this browser stay kept until a sign-out or another
- * account's sign-in. Aeven Web registers a worker; a page without one has nobody to tell.
+ * account's sign-in. Aeven Web registers a worker; a page without one has nobody to tell. The account that signs in to
+ * an app is not the browser's, so its sign-in tells the worker nothing.
  * @param account - the signed-in account's id, or null after a sign-out.
  */
 export function tellFileCache(account: string | null): void {
+  if (appSignInRunning()) return
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
   void navigator.serviceWorker.getRegistration().then((registration) => {
     const worker = registration?.active ?? registration?.waiting ?? registration?.installing
