@@ -131,6 +131,8 @@
 
   .dialog {
     max-height: 100%;
+    --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+    --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   }
 
   .headless {

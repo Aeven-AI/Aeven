@@ -1102,6 +1102,38 @@ describe('inject: execution point, parameter derivation, cache granularity', () 
   })
 })
 
+describe('slots no Session scopes', () => {
+  it('leaves an entry as it is while the Session switches, and renders it for new owner props', () => {
+    const h = makeHost()
+    h.addSession('s1')
+    h.addSession('s2')
+    h.declare('k.root', SINGLE_ROOT)
+    const drawn = vi.fn((props: { label: string }) => <i>{props.label}</i>)
+    h.add('k.root', { component: drawn })
+    let label = 'one'
+    const { view } = mountRoot(h, { 'k.root': SINGLE_ROOT }, renderSlot => renderSlot('k.root', { label }))
+    const before = drawn.mock.calls.length
+    act(() => { h.current.set('s1') })
+    act(() => { h.current.set('s2') })
+    expect(drawn).toHaveBeenCalledTimes(before)
+    label = 'two'
+    act(() => { h.add('root', { component: () => null }) })
+    expect(view.container.textContent).toBe('two')
+  })
+
+  it('renders an entry again for another language', () => {
+    const h = makeHost()
+    const locale = observable({ revision: 0 })
+    h.host.locale = { subscribe: locale.subscribe, getSnapshot: locale.getSnapshot, bind: () => key => key }
+    h.declare('k.root', SINGLE_ROOT)
+    h.add('k.root', { component: () => <i>{locale.getSnapshot().revision}</i> })
+    const unchanged = {}
+    const { view } = mountRoot(h, { 'k.root': SINGLE_ROOT }, renderSlot => renderSlot('k.root', unchanged))
+    act(() => { locale.set({ revision: 1 }) })
+    expect(view.container.textContent).toBe('1')
+  })
+})
+
 describe('session-maybe adoption identity', () => {
   const SINGLE_MAYBE: DeclaredSpec = { kind: 'single', scope: 'session-maybe' }
 
