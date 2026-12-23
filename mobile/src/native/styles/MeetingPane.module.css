@@ -1,0 +1,7 @@
+/* Added to the web's MeetingPane.module.css. On a phone turned sideways the rings are as wide as the pane is high. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .stage {
+    width: 144px;
+    height: 144px;
+  }
+}
