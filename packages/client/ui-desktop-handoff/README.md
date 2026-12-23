@@ -1,5 +1,5 @@
 ---
-description: "Browser half of the desktop hand-off: the Available in Aeven Desktop dialog that a hosted web client opens instead of the Files, Terminal, Recorder and Devices panes."
+description: "Browser half of the desktop hand-off: the Available in Æven Desktop dialog that a hosted web client opens instead of the Files, Terminal, Recorder and Devices panes."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-On a Host that has no access to the reader's computer, the right sidebar's Files, Terminal, Recorder and Devices entries stay where they are and open one dialog: "Available in Aeven Desktop", with a download link and an "Open in Aeven Desktop" action. The Browser entry opens the reader's own browser through the Aeven extension; without the extension, ui-sidebar-browser's install prompt offers the desktop app itself. A prompt the Host refuses because the conversation works in a folder of a device that is not running it raises the same dialog, and so do the Claude and GitHub Copilot cards on the Providers settings page, which subscription-auth shows as launchers where the Host has no Claude Code route or does not offer Copilot. The desktop app never mounts this package, because there those entries are real panes.
+On a Host that has no access to the reader's computer, the right sidebar's Files, Terminal, Recorder and Devices entries stay where they are and open one dialog: "Available in Æven Desktop", with a download link and an "Open in Æven Desktop" action. The Browser entry opens the reader's own browser through the Aeven extension; without the extension, ui-sidebar-browser's install prompt offers the desktop app itself. A prompt the Host refuses because the conversation works in a folder of a device that is not running it raises the same dialog, and so do the Claude and GitHub Copilot cards on the Providers settings page, which subscription-auth shows as launchers where the Host has no Claude Code route or does not offer Copilot. The desktop app never mounts this package, because there those entries are real panes.
 
 ## Table of Contents
 
@@ -47,7 +47,7 @@ None; this package neither assembles nor sends a provider request.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **It cannot see whether Aeven Desktop is installed** — the browser has no way to ask, so "Open in Aeven Desktop" always shows the "not opened?" hint rather than adapting.
+- **It cannot see whether Aeven Desktop is installed** — the browser has no way to ask, so "Open in Æven Desktop" always shows the "not opened?" hint rather than adapting.
 - **One reason per dialog** — a session with several local-only panes explains the first one it opened.
 - **The download link is deployment copy** — a Host that serves no site URL shows no download action and no version.
 
