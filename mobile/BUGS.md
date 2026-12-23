@@ -133,10 +133,10 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now) — filmed on Android 2026-12-23: a new frame every 16 ms
 - [x] App card: long paths scroll sideways instead of ending in …
 - [ ] App card: the name's pill shows while the header is not pinned (not seen on 2026-12-23; check with a list long enough to pin it)
-- [~] Starting: ready after 2.5 s on the emulator at full speed, of which 0.3 s until the app is mounted; the rest is loading the lists and the conversation
+- [x] Starting: opens on the last chat after 1.3 s on the emulator, was 3 s (2026-12-23). The chat and workspace lists and the opened chats are kept on the phone and checked with the server afterwards; signing out deletes them
 - [~] App card: its title lies over the buttons right after the conversation loads (sticky parts are placed natively before each frame now)
 - [~] Connecting a service (Settings › Connectors) opens an empty page in the phone's browser instead of the sign-in page
-- [ ] Caching: keep parsed Markdown when a message leaves the screen; keep the last conversations and lists on the phone, so the app opens on them at once
+- [ ] Caching: keep parsed Markdown when a message leaves the screen (the last conversations and lists are kept since 2026-12-23)
 - [x] Conversation loader: the avatar and the right toggle disappear for a few seconds after choosing a conversation in the left sidebar
 - [x] A conversation can jump away from its end after loading (an old scroll order overtook a newer one)
 - [x] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes — same size and place now, and the splash goes only when the start screen stands under it (it faded to an empty screen first); filmed on Android
@@ -198,7 +198,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Start took 2.7 to 7 s before the conversation showed: the Files tab in the closed sidebar had the server walk every project folder at each start (4 s of its time; web too with a Files tab open), and Android sent only 5 requests at a time. Now 1.8 to 2.8 s, the server works 0.4 to 1.6 s instead of 4.7 s
 - [x] Æven Cloud: a closed terminal was never ended on the server and closing was tried again at every start. #1243, live since 2026-12-23, 00:54 UTC; checked from the emulator, all five processes gone within 3 s
 - [ ] Æven Cloud: opening the Files tab still has the server walk all folders (about 4 s of its time); keep the watch for a while, or watch only the folders shown
-- [ ] Start from what the phone still knows (list and last conversation) and refresh it then: the rest of the start is waiting for the server
+- [x] Start from what the phone still knows (list and last conversation) and refresh it then: the rest of the start is waiting for the server
 - [ ] A page that has no site of its own (never on Æven Cloud) cannot be opened with the globe
 - [ ] Opened from a notification or a link, Back closes the app instead of putting it away, so it starts from nothing next time
 - [~] The keyboard sometimes comes up by itself on return to the app (one cause was the tap through a popup)
@@ -246,7 +246,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] iPhone, long conversation: older messages that load while it scrolls up move the rows about 220 px in one frame (seen in a film, 2026-12-23 15:16). The page corrected the scroll a second time when the row at the top edge was inside a folded group. Seen right in the same chat, 15:28
 - [x] iPhone: the scroll-down button stops 68 px before the end after older messages were loaded (7499 of 7567). A message taller than the screen was measured as tall as the screen, so every vertical scroller with one was too short. Now 11047 of 11047; the sidebars also open, close and follow the finger there (19 steps, 15:12)
 - [x] iPhone, dark: "Context compacted" is black on the dark background; the summary beside it has the right colour. The web's own CSS says `#000`, so web and Android had it too; the same in the queued message preview (that one not seen on screen)
-- [~] iPhone, start: one or two black frames between the system's start screen and the app's own; the start screen was taken away before the app's was on the screen
+- [x] iPhone, start: a black flash between the system's start screen and the app's own, in about four of ten starts. The start screen was taken away before the app's was attached; now it waits until that is on the screen (8 of 8 filmed starts clean, 2026-12-23, 16:20)
 - [x] Recorder, most important: neither the recording nor the app may go to sleep while it records (2026-12-23, 16:05). As on the web the screen now stays on while recording and while a reply runs. With the screen off or another app in front, the microphone, the app's timers and the network go on (emulator, forced into deep sleep: every second counted, every request answered). Before, all timers stopped, and with them reconnecting. Still to test: a real phone, an hour long
 - [ ] Recorder: when the system ends the app during a recording, the sound file is unusable, because its index is only written at the end
 - [x] Recorder: the screen share popup when a recording starts is weird (2026-12-23, 16:00). It is gone: Android asks to share the whole screen before it gives other apps' sound, and the web on a phone records the microphone alone. Other apps' sound comes back only as an own choice, if wanted

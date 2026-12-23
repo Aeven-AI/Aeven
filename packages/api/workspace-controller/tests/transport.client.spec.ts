@@ -330,6 +330,28 @@ describe('Workspace Controller Client apply', () => {
     expect(ctx.get('workspaces')).toBeUndefined()
   })
 
+  it('shows the Workspaces of the last visit until the Host answers, and keeps every later state', async () => {
+    const ctx = new Context()
+    const remote = new ScriptedWorkspaceRemote([{ frames: [], hold: true }])
+    const kept = new Map<string, () => unknown>([['workspaces', () => baseline('kept').value]])
+    provideClientServices(ctx, remote)
+    Object.assign(ctx.remote, {
+      $kept: {
+        read: (name: string) => Promise.resolve(kept.get(name)?.()),
+        write: (name: string, make: () => unknown) => { kept.set(name, make) },
+      },
+    })
+    const fiber = ctx.plugin(WorkspaceClientPlugin)
+    await fiber
+    await waitFor(() => {
+      expect(ctx.workspaces.list.getSnapshot()).toMatchObject({ phase: 'ready', items: [{ workspaceId: 'kept' }] })
+    })
+    remote.create = () => Promise.resolve({ ok: true, value: { created: true, workspace: workspace('created') } })
+    await ctx.workspaces.create({ path: '/work/created' })
+    await waitFor(() => { expect((kept.get('workspaces')?.() as { items: unknown[] }).items).toHaveLength(2) })
+    await fiber.dispose()
+  })
+
   it('publishes exhausted carrier retries as a gateway/internal error state', async () => {
     const ctx = new Context()
     // Neither generation reaches an accepted baseline, so the retry budget runs

@@ -1,8 +1,10 @@
 /** @jsxImportSource @aeven-native/dom */
 /** The boot cover: the markup of `apps/web/index.html`, styled by the same `preloader.css`. */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+import { onSeen } from '../modules/motion'
 import { window } from './dom/document'
+import { useEffect } from './dom/effects'
 
 const { ResizeObserver } = window as unknown as typeof globalThis
 
@@ -17,9 +19,10 @@ export function Preloader({ shown, onDrawn }: { shown: boolean; onDrawn: () => v
   const logo = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (logo.current === null) { onDrawn(); return }
+    const mark = logo.current as unknown as { readonly native?: { readonly __nativeTag?: number } }
     const watch = new ResizeObserver(() => {
       watch.disconnect()
-      requestAnimationFrame(() => { requestAnimationFrame(onDrawn) })
+      onSeen(mark.native?.__nativeTag, onDrawn)
     })
     watch.observe(logo.current)
     return () => { watch.disconnect() }

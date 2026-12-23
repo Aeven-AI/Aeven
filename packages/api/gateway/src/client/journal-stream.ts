@@ -54,7 +54,25 @@ export type RemoteJournalChange<Page, Entry> =
     readonly entries: readonly Entry[]
     readonly hasNewer: boolean
   }
+  | {
+    /** The window drawn from an earlier visit is still complete; the page brings its opening metadata up to date. */
+    readonly type: 'confirm'
+    readonly page: Page
+  }
   | { readonly type: 'append'; readonly entry: Entry }
+
+/** The window a journal had in an earlier visit. */
+export interface KeptJournal<Page, Cursor> { readonly cursor: Cursor; readonly page: Page }
+
+/** Where a journal's window is kept between visits. */
+export interface KeptJournalStore<Page, Entry, Cursor> {
+  /** Read the kept window; undefined when there is none. */
+  readonly read: () => Promise<KeptJournal<Page, Cursor> | undefined>
+  /** Keep the window `make` builds when the page has time for it; undefined forgets the kept one. */
+  readonly write: (make: () => KeptJournal<Page, Cursor> | undefined) => void
+  /** Build the page that ends with entries which arrived after it. */
+  readonly extended: (page: Page, entries: readonly Entry[]) => Page
+}
 
 type JournalStreamItem<Page, Entry, Cursor> = RemoteStreamItem<RemoteJournalFrame<Entry, Cursor, Page>>
 
@@ -93,6 +111,8 @@ export interface RemoteJournalStreamOptions<Page, Entry, Cursor> {
   readonly follows: (left: Cursor, right: Cursor) => boolean
   /** Apply one complete journal-window change. */
   readonly publish: (change: RemoteJournalChange<Page, Entry>) => void
+  /** Publish the window of an earlier visit until the source answers. */
+  readonly kept?: KeptJournalStore<Page, Entry, Cursor>
   /** Observe a retryable carrier loss before reconnection. */
   readonly carrierFailed?: (error: RemoteStreamCarrierError) => void
   /** Publish a terminal stream, page, or protocol failure after opening. */
@@ -119,6 +139,8 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
    * needed exactly when this is set.
    */
   private windowEnd: Cursor | undefined
+  /** The published window is one of an earlier visit, which the first generation confirms or replaces. */
+  private provisional = false
   private started = false
   private opened = false
   private disposed = false
@@ -181,7 +203,8 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
   }
 
   /**
-   * Establish follow and publish the opening snapshot carried by its first frame.
+   * Establish follow and publish the opening snapshot carried by its first frame, or the kept window when that is
+   * read first.
    * @param request - initial tail-page request.
    * @returns after the first complete window is published.
    */
@@ -190,6 +213,11 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     this.started = true
     this.initialRequest = request
     const iterator = this.stream[Symbol.asyncIterator]()
+    if (this.options.kept !== undefined && await this.openKept(this.options.kept, iterator)) {
+      this.opened = true
+      this.done = this.consume(iterator)
+      return
+    }
     try {
       const first = await this.takeNext(iterator)
       if (first.done) throw protocolViolation(`${this.options.name} ended before its opening cursor`)
@@ -200,6 +228,27 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
       await this.stream.dispose()
       throw error
     }
+  }
+
+  /** Publish the kept window unless the source answers before it is read. */
+  private async openKept(
+    store: KeptJournalStore<Page, Entry, Cursor>,
+    iterator: AsyncIterator<JournalStreamItem<Page, Entry, Cursor>>,
+  ): Promise<boolean> {
+    const source = { answered: false }
+    const settled = (): undefined => { source.answered = true }
+    const kept = await Promise.race([store.read(), this.nextResult(iterator).then(settled, settled)])
+    if (kept === undefined || source.answered || this.stream.signal.aborted) return false
+    try {
+      this.assertPageThrough(kept.page, kept.cursor)
+      this.assertPage(this.options.entries(kept.page))
+    } catch {
+      // Not a journal window, whatever stored it: the source's own opening follows.
+      return false
+    }
+    this.provisional = true
+    this.replaceFromOpening(kept.page, kept.cursor)
+    return true
   }
 
   /**
@@ -353,7 +402,9 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
         await this.acceptEntry(item.value.entry, item, iterator)
       }
     } catch (error) {
-      if (!this.disposed) this.options.failed(error)
+      if (this.disposed) return
+      this.options.kept?.write(() => undefined)
+      this.options.failed(error)
     }
   }
 
@@ -361,8 +412,44 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     initial: JournalStreamItem<Page, Entry, Cursor>,
     resumed: boolean,
   ): void {
-    const opening = this.opening(initial, resumed)
-    this.replaceFromOpening(opening.page, opening.cursor)
+    const { provisional } = this
+    this.provisional = false
+    // A kept window may end after the source's journal, as when that was restored from a backup: the source is right.
+    const opening = this.opening(initial, resumed && !provisional)
+    if (provisional && this.windowHolds(opening.page, opening.cursor)) this.options.publish({ type: 'confirm', page: opening.page })
+    else this.replaceFromOpening(opening.page, opening.cursor)
+    this.keep(opening.page, opening.cursor)
+  }
+
+  /** Whether the published window reaches the cursor, starts no later than the page, and hides the same prefix. */
+  private windowHolds(page: Page, cursor: Cursor): boolean {
+    const { compare, entries, first, hiddenThrough } = this.options
+    const start = entries(page)[0]
+    return this.windowEnd === undefined && this.firstCursor !== undefined && start !== undefined
+      && compare(this.lastCursor as Cursor, cursor) === 0 && compare(this.firstCursor, first(start)) <= 0
+      && hiddenThrough?.(page) === this.hidden
+  }
+
+  private keptPage: Page | undefined
+  /** Entries that arrived after {@link keptPage}. */
+  private keptTail: Entry[] = []
+  private hidden: Cursor | undefined
+
+  /** Keep the window ending at a cursor for the next visit. */
+  private keep(page: Page, cursor: Cursor): void {
+    if (this.options.kept === undefined) return
+    this.keptPage = page
+    this.keptTail = []
+    this.options.kept.write(() => ({ cursor, page }))
+  }
+
+  private keepAppended(entry: Entry): void {
+    const { kept } = this.options
+    const page = this.keptPage
+    if (kept === undefined || page === undefined) return
+    this.keptTail.push(entry)
+    const tail = this.keptTail
+    kept.write(() => ({ cursor: this.options.last(tail.at(-1) as Entry), page: kept.extended(page, tail) }))
   }
 
   private opening(
@@ -392,6 +479,7 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     const first = entries[0]
     this.firstCursor = first === undefined ? undefined : this.options.first(first)
     this.lastCursor = cursor
+    this.hidden = this.options.hiddenThrough?.(page)
     this.setResumeCursor(cursor)
     this.options.publish({
       type: 'replace',
@@ -431,6 +519,7 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     this.lastCursor = cursor
     this.setResumeCursor(cursor)
     this.options.publish({ type: 'append', entry })
+    this.keepAppended(entry)
   }
 
   private async replaceThrough(
@@ -475,7 +564,9 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     const first = entries[0]
     this.firstCursor = first === undefined ? undefined : this.options.first(first)
     this.lastCursor = this.tailCursor(entries, page)
+    this.hidden = this.options.hiddenThrough?.(page)
     this.setResumeCursor(this.lastCursor)
+    this.keep(this.options.kept?.extended(page, entries.slice(this.options.entries(page).length)) ?? page, this.lastCursor)
     this.options.publish({
       type: 'replace',
       page,

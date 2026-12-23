@@ -103,13 +103,15 @@ interface Native {
   readonly canFold?: boolean
   readonly canSlide?: boolean
   readonly canInk?: boolean
-  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink' | 'keep', value]`. */
+  readonly canSee?: boolean
+  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink' | 'keep' | 'seen', value]`. */
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   glide?(tag: number, y: number, floor: boolean, ms: number): void
   sheet?(tag: number, pulls: boolean): void
   flip?(left: boolean): void
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
+  addListener?(event: 'onSeen', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onFolded', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onSlide', listener: (event: { readonly tag: number; readonly phase: SlidePhase }) => void): { remove(): void }
 }
@@ -239,6 +241,18 @@ export function foldView(tag: number, fold: Fold): void { order([tag, 'fold', fo
 export function onFolded(tag: number, listener: () => void): () => void {
   const events = native?.addListener?.('onFolded', (event) => { if (event.tag === tag) listener() })
   return () => { events?.remove() }
+}
+
+/**
+ * Hear when a view is on the screen, which is later than its layout: React Native puts views in place on the UI thread.
+ * Two frames are waited for where the module cannot tell.
+ * @param tag - the view's native tag, if it has one.
+ * @param listener - told once.
+ */
+export function onSeen(tag: number | undefined, listener: () => void): void {
+  if (native?.canSee !== true || tag === undefined) { requestAnimationFrame(() => { requestAnimationFrame(listener) }); return }
+  const events = native.addListener?.('onSeen', (event) => { if (event.tag === tag) { events?.remove(); listener() } })
+  order([tag, 'seen'])
 }
 
 /**

@@ -108,6 +108,27 @@ export interface ClientTransportHooks {
    * refresh cookie the browser last stored for this host.
    */
   socketCredential?(): Promise<string>
+  /** Values of the page's last visit, for drawing before the Host answers; absent when the page keeps none. */
+  kept?: KeptValues
+}
+
+/**
+ * Values a page keeps on its device for one reader and one build of the client, so a value read back has the type it
+ * was written with.
+ */
+export interface KeptValues {
+  /**
+   * Read a value of an earlier visit.
+   * @param name - its name.
+   * @returns the value, or undefined when none is kept or it cannot be read.
+   */
+  read(name: string): Promise<unknown>
+  /**
+   * Keep a value, in place of the one of the same name.
+   * @param name - its name.
+   * @param make - builds the JSON value when the page has time to store it; undefined forgets the kept one.
+   */
+  write(name: string, make: () => unknown): void
 }
 
 /** Page global carrying {@link ClientTransportHooks}; absent in the served web app. */
@@ -133,6 +154,8 @@ export interface ConnectionHandle {
    * transport installs none.
    */
   readonly socketCredential?: () => Promise<string>
+  /** Values of the page's last visit ({@link ClientTransportHooks.kept}); absent when the page keeps none. */
+  readonly kept?: KeptValues
   /** Current Remote event generation and the Host facts carried by its opening frame. */
   readonly generation: ConnectionGenerationState
   /** Current recovery lifecycle for connection-specific consumers. */
@@ -274,6 +297,7 @@ export function apply(ctx: Context): void {
   const handle: ConnectionHandle = {
     isLoopback: transport?.ownsHost === true || pageLocation === undefined || isLoopbackHostname(pageLocation.hostname),
     ...socketCredential === undefined ? {} : { socketCredential },
+    ...transport?.kept === undefined ? {} : { kept: transport.kept },
     generation: {
       getSnapshot: () => generation,
       subscribe: (listener) => {

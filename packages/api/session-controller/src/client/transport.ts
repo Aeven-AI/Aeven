@@ -7,6 +7,7 @@ import {
   RemoteSnapshotStream,
   RemoteStreamCarrierError,
   type ClientRemote,
+  type KeptJournal,
   type RemoteJournalChange,
   type RemoteJournalFrame,
 } from '@aeven/api-gateway/client'
@@ -63,6 +64,7 @@ export type SessionJournalChange =
     readonly entries: readonly SessionEventLikeEntry[]
     readonly hasNewer: boolean
   }
+  | { readonly type: 'confirm'; readonly page: SessionJournalPage }
   | { readonly type: 'append'; readonly entry: SessionLiveEventEntry }
 
 function toSessionJournalChange(
@@ -74,6 +76,8 @@ function toSessionJournalChange(
     case 'anchor':
     case 'extend':
       return { ...change, entries: historyEntries(change.entries) }
+    case 'confirm':
+      return change
     case 'append': {
       if (change.entry.type !== 'event') {
         throw new RemoteError(
@@ -163,6 +167,8 @@ export class SessionEventStream extends RemoteJournalStream<
     private readonly address: SessionAddress,
     options: SessionEventStreamOptions,
   ) {
+    const kept = remote.$kept
+    const name = `session ${JSON.stringify(address)}`
     super(remote, {
       name: 'session event stream',
       emptyCursor: -1,
@@ -174,6 +180,13 @@ export class SessionEventStream extends RemoteJournalStream<
       compare: (left, right) => left - right,
       follows: (left, right) => right === left + 1,
       publish: (change) => { options.publish(toSessionJournalChange(change)) },
+      ...(kept === undefined ? {} : {
+        kept: {
+          read: () => kept.read(name) as Promise<KeptJournal<SessionJournalPage, number> | undefined>,
+          write: (make) => { kept.write(name, make) },
+          extended: (page, entries) => ({ ...page, records: [...page.records, ...entries] }),
+        },
+      }),
       ...(options.carrierFailed === undefined
         ? {}
         : { carrierFailed: options.carrierFailed }),

@@ -31,6 +31,8 @@ import type { SessionRemotes } from './remotes.ts'
  * Projection keys a list row is drawn from: the row's title and its active-Schedule indicator. The first list
  * request asks for these alone, so the rows arrive without every value of every Session; the complete hints follow.
  */
+/** Name the rows are kept under for the next visit. */
+const KEPT_LIST = 'sessions'
 const LIST_ROW_PROJECTIONS: readonly string[] = ['title', 'schedule', 'subagentTiming', 'tokenUsage']
 
 function sessionSeqCursor(value: number): SessionSeqCursor {
@@ -541,6 +543,7 @@ export class SessionManager {
   /** Full refresh via session.list (single-flight: an in-flight call is reused). */
   refreshList(): Promise<void> {
     if (this.listInflight !== null) return this.listInflight
+    if (this.listPhase === 'pending') void this.recallList()
     this.listState = 'loading'
     this.listError = null
     const established = this.summaries
@@ -613,6 +616,30 @@ export class SessionManager {
       }
     })()
     return this.listInflight
+  }
+
+  /** Show the rows of the last visit until the Host's arrive. Which of them run is known only then. */
+  private async recallList(): Promise<void> {
+    const kept = await this.remote.$kept?.read(KEPT_LIST) as readonly SessionSummary[] | undefined
+    if (kept === undefined || this.listPhase !== 'pending') return
+    let summaries = kept.map(summary => ({ ...summary, running: false }))
+    for (const mutation of this.listMutations ?? []) summaries = applyMutation(summaries, mutation)
+    this.summaries = summaries
+    this.listPhase = 'ready'
+    for (const summary of summaries) this.sessions.get(summary.sessionId)?.handleBlank(summary.blank)
+    this.seedListHints(kept)
+    this.listChanged('microtask')
+  }
+
+  /** Keep the rows, with the values they draw now, for the next visit. */
+  private keepList(): void {
+    if (this.listPhase !== 'ready') return
+    this.remote.$kept?.write(KEPT_LIST, () => this.summaries.map((summary) => {
+      const values = this.projectionStores.get(summary.sessionId)?.values() as Record<string, unknown> | undefined
+      if (summary.projections === undefined || values === undefined) return summary
+      const drawn = Object.fromEntries(LIST_ROW_PROJECTIONS.filter(key => values[key] !== undefined).map(key => [key, values[key]]))
+      return { ...summary, projections: { ...summary.projections, values: { ...summary.projections.values, ...drawn } } }
+    }))
   }
 
   /**
@@ -1203,6 +1230,7 @@ export class SessionManager {
    */
   private listChanged(when: 'now' | 'frame' | 'microtask'): void {
     this.listInputsChanged = true
+    this.keepList()
     if (when === 'now') this.notifier.notifyNow()
     else if (when === 'frame') this.notifier.markFrameDirty()
     else this.notifier.markDirty()

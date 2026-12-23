@@ -324,13 +324,22 @@ public final class MotionModule: Module {
     return nil
   }
 
+  /// Wait until a view is on the screen. React Native makes views ahead of putting them in the window, and the screen
+  /// shows one with the frame after that.
+  private func awaitScreen(_ view: UIView, _ done: @escaping () -> Void) {
+    let there = view.window != nil
+    DispatchQueue.main.asyncAfter(deadline: .now() + (there ? 0.034 : 0.008)) { [weak self, weak view] in
+      if there { done() } else if let view = view { self?.awaitScreen(view, done) }
+    }
+  }
+
   public func definition() -> ModuleDefinition {
     Name("AevenMotion")
 
-    Events("onSheetClosed", "onSlide", "onFolded")
+    Events("onSheetClosed", "onSlide", "onFolded", "onSeen")
 
     // A view's own content cannot be blurred in place here; what lies behind a box is blurred by the system's blur view.
-    Constants(["canBlur": false, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true])
+    Constants(["canBlur": false, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true, "canSee": true])
 
     View(Haze.self) {
       Prop("state") { (view: Haze, given: String) in view.take(given) }
@@ -364,6 +373,8 @@ public final class MotionModule: Module {
           runs.append((tag, { view in Ink.fade(view, id: id, ms: ms, delay: delay) }))
         case "keep":
           runs.append((tag, { [weak self] view in self?.scrolls.keep(view) }))
+        case "seen":
+          runs.append((tag, { [weak self] view in self?.awaitScreen(view) { self?.sendEvent("onSeen", ["tag": tag]) } }))
         case "slide":
           let side = value?["side"] as? String
           runs.append((tag, { [weak self] view in self?.slides.side(tag, view, side) }))

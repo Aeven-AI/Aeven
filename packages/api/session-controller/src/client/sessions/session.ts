@@ -888,6 +888,9 @@ export class Session implements SessionFace {
           change.page.projections === undefined ? undefined : projectionsBaseline(change.page.projections),
         )
         return
+      case 'confirm':
+        if (change.page.projections !== undefined) this.projections.seed(projectionsBaseline(change.page.projections))
+        return
       case 'prepend':
         this.prependWindow(change.entries, change.hasMore)
         return

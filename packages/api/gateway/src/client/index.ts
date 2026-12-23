@@ -10,6 +10,7 @@ export type { TypertGatewayFaultDetails } from '../remote-error-codes.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
   ConnectionHandle,
+  KeptValues,
   RpcTransportError,
 } from '@aeven/client-connection/client'
 import type {
@@ -37,7 +38,10 @@ import {
 
 export { RemoteStreamCarrierError } from './stream-client.ts'
 export { RemoteJournalStream } from './journal-stream.ts'
+export type { KeptValues } from '@aeven/client-connection/client'
 export type {
+  KeptJournal,
+  KeptJournalStore,
   RemoteJournalChange,
   RemoteJournalFrame,
   RemoteJournalStreamOptions,
@@ -115,6 +119,8 @@ export interface ClientRemote extends TypertClientRemote {
    * the latest one afterwards.
    */
   readonly $host: RemoteHostFacts
+  /** Values of the page's last visit, for drawing before the Host answers; absent when the page keeps none. */
+  readonly $kept?: KeptValues | undefined
 }
 
 /** The fixed Host facts exposed on `ctx.remote.$host`. */
@@ -191,6 +197,10 @@ class ClientRemoteService extends Service implements ClientRemote {
 
   $stream<Item>(options: RemoteStreamOptions<Item>): RemoteStream<Item> {
     return new RemoteStream(this.connection, options)
+  }
+
+  get $kept(): KeptValues | undefined {
+    return this.connection.kept
   }
 
   get $host(): RemoteHostFacts {
