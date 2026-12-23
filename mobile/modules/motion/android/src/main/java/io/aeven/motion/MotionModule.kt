@@ -51,6 +51,7 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
 import java.util.Collections
+import java.util.Locale
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.json.JSONArray
@@ -1566,6 +1567,11 @@ class MotionModule : Module() {
         })
       }
       orders.flush()
+    }
+
+    // The engine has no `Intl.DisplayNames`; the system knows the names.
+    Function("languageName") { code: String, reader: String ->
+      Locale.forLanguageTag(code).getDisplayName(Locale.forLanguageTag(reader))
     }
 
     // An activity that a notification or a link opened is ended by the system's own Back.

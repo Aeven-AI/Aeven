@@ -1,5 +1,6 @@
 /** JavaScript and platform features the web client uses that React Native's engine leaves out. Imported before anything else. */
 
+import { requireOptionalNativeModule } from 'expo'
 import * as Crypto from 'expo-crypto'
 
 const scope = globalThis as unknown as Record<string, unknown>
@@ -52,5 +53,16 @@ intl['ListFormat'] ??= class ListFormat {
     const word = language === 'es' ? either ? 'o' : 'y' : either ? 'or' : 'and'
     if (list.length < 3) return list.join(` ${word} `)
     return `${list.slice(0, -1).join(', ')}${language === 'es' ? '' : ','} ${word} ${list.at(-1) ?? ''}`
+  }
+}
+const names = requireOptionalNativeModule<{ languageName?: (code: string, reader: string) => string }>('AevenMotion')
+if (names?.languageName !== undefined) {
+  intl['DisplayNames'] ??= class DisplayNames {
+    private readonly reader: string
+    constructor(locales: string | readonly string[], { type }: { type: string }) {
+      if (type !== 'language') throw new RangeError(`Only the names of languages are known, not of a ${type}`)
+      this.reader = (typeof locales === 'string' ? locales : locales[0]) ?? 'en'
+    }
+    of(code: string): string { return names.languageName?.(code, this.reader) || code }
   }
 }

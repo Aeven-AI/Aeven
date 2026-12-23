@@ -401,6 +401,11 @@ public final class MotionModule: Module {
       }
     }
 
+    // The engine has no `Intl.DisplayNames`; the system knows the names.
+    Function("languageName") { (code: String, reader: String) in
+      Locale(identifier: reader).localizedString(forIdentifier: code) ?? ""
+    }
+
     Function("flip") { (left: Bool) in
       DispatchQueue.main.async { [weak self] in self?.slides.flip(left) }
     }
