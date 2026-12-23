@@ -39,12 +39,12 @@
 
 /* The cover of a conversation that loads lies right over the conversation. The web has it over the sidebars and moves its
    edge with the left one; under them it needs no movement, and the corner's controls are never behind it, wherever they
-   stand while the left sidebar leaves. */
+   stand while the left sidebar leaves. The bar's own buttons (30) stay in sight above it, which the web covers. */
 @media screen and (max-width: 1024px) {
   .frame .coverLayer,
   .frame[data-sidebar-collapsed] .coverLayer {
     left: 0;
-    z-index: 48;
+    z-index: 29;
     transition: none;
   }
 }

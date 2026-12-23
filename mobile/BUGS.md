@@ -208,7 +208,8 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Every blur (top bar, popups, behind the left sidebar) was gone after the app had been in the background: Android drops the picture and it was not drawn again
 - [x] Back closes the list of agents ("1 agent") instead of doing nothing or leaving the app
 - [x] Menus (options, account, +, composer settings), conversation, app card, action row, to-dos and composer compared with web at 360 × 840: same places and sizes
-- [ ] Switching between chats: the left sidebar's toggle and the options button disappear for a moment (reported 2026-12-23, 10:20)
+- [x] Switching between chats: the left sidebar's toggle and the options button disappeared for a moment (reported 2026-12-23, 10:20); the loading cover lay over them. Filmed on Android
+- [ ] The same on web, where the cover hides both by design: to be decided by the user
 - [x] A line with a code chip stood 2 to 3 px lower than web's, and lower than the number or the cell beside it
 - [x] Footnote markers: the number was not to be seen; in dark mode on web either (white on white)
 - [ ] Footnote markers natively about 2 px lower than on web (`top` of the raised text around them)

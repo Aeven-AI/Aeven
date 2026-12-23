@@ -39,6 +39,11 @@
     transform: translateX(var(--dsw-aeven-sidebar-width));
     transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
   }
+  /* The options button and the other session controls stay in sight too while a conversation loads. */
+  .header .titleRow {
+    lift: frame;
+    z-index: 30;
+  }
   /* The web raises the whole bar with the toggle, so it has to hide the rest, the transcript's top fade included. Here the
      bar stays under the sidebar and keeps its fade. */
   .header[data-sidebar-open] {
