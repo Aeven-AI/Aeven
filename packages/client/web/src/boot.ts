@@ -285,7 +285,9 @@ export class AppWebEntry {
       if (result.state === 'authenticated') {
         // Before the graph boots: the connection builds its caller once, from
         // whatever the transport hook holds at that moment.
-        auth.installAuthenticatedTransport()
+        // A sign-in to an app reaches no Host, which would otherwise take its account for the browser's.
+        if (auth.appSignInRunning()) auth.holdSession()
+        else auth.installAuthenticatedTransport()
         // The reader is where the sign-in returns them, so an invitation is not kept for the next sign-in.
         auth.settleInvitationReturn()
         return true

@@ -8,10 +8,11 @@
  * @module
  */
 
+import { appSignInRunning, clearAppSignIn } from './app-session.ts'
 import { apiUrl } from './config.ts'
 import { AevenApiError } from './errors.ts'
 import { forgetCachedProfile, session, storage, type AevenProfile, type AevenProfileMedia } from './session.ts'
-import { currentBearer, deleteBearerToken, setBearerToken, type SessionGrant } from './tokens.ts'
+import { bearerToken, currentBearer, deleteBearerToken, setBearerToken, type SessionGrant } from './tokens.ts'
 import { tellFileCache } from './file-cache.ts'
 import { beginSignOut } from './watch.ts'
 
@@ -21,8 +22,12 @@ let pendingMfaChallenge: string | undefined
 
 export { AevenApiError } from './errors.ts'
 
+/** Routes whose cookie is the proof that this browser registered the address, and no session. */
+const SIGN_UP_ROUTES: ReadonlySet<string> = new Set(['/register', '/verify-email'])
+
 /**
- * One JSON request against the Aeven API.
+ * One JSON request against the Aeven API. During a sign-in to an app it neither sends the browser's Aeven session nor
+ * stores the one the API answers with.
  * @param path - the route.
  * @param init - fetch options; credentials and content type are supplied.
  * @returns the decoded response body.
@@ -32,6 +37,7 @@ async function request<T>(path: string, init: RequestInit): Promise<T> {
   const response = await fetch(`${apiUrl()}${path}`, {
     headers: { 'Content-Type': 'application/json' },
     ...init,
+    ...appSignInRunning() && !SIGN_UP_ROUTES.has(path) ? { credentials: 'omit' as const } : {},
   })
   let body: unknown
   try {
@@ -223,6 +229,26 @@ export async function signOut(): Promise<void> {
     // The files this browser kept for the reader go with the sign-out.
     tellFileCache(null)
   }
+}
+
+/**
+ * End this tab's sign-in to an app, whose own tokens the app holds from here on. The API drops the session behind it;
+ * the browser's Aeven session is another one and stays. Outside a sign-in to an app it does nothing.
+ */
+export function endAppSignIn(): void {
+  if (!appSignInRunning()) return
+  const bearer = bearerToken(session.userId)
+  clearAppSignIn()
+  session.reset()
+  if (bearer === undefined) return
+  // The page leaves for the app at once, so the request outlives it.
+  void fetch(`${apiUrl()}/logout`, {
+    method: 'POST',
+    credentials: 'omit',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
+    body: '{}',
+  }).catch(() => { /* an unreachable API keeps a session whose token nothing holds any more */ })
 }
 
 /** What `/set-display-name` answers with. */

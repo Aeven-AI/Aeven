@@ -115,6 +115,15 @@ export function noteHostRefusal(): void {
 }
 
 /**
+ * Hold a session without watching it, as the app sign-in page does: its session is renewed by nothing and ends with
+ * the page, while a refusal must still reach the page's owner.
+ */
+export function holdSession(): void {
+  leaving = false
+  refused = false
+}
+
+/**
  * Take this document out of its session because the reader is signing out here.
  *
  * From this call until the next pass watches a session, no request carries a bearer, no renewal starts, and the
@@ -219,8 +228,7 @@ export function watchSession(handOver: (token: string) => void): () => void {
   // signs in again after an ended session is renewed, not left standing. The
   // refusal latch belongs to the pass that recorded it, so the gate this watch
   // follows reads it exactly once.
-  leaving = false
-  refused = false
+  holdSession()
 
   const schedule = (delay: number): void => {
     clearTimeout(timer)

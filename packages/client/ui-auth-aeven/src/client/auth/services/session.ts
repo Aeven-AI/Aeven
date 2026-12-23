@@ -8,6 +8,8 @@
  * @module
  */
 
+import { appSessionKey, appSignInRunning } from './app-session.ts'
+
 /** The uploaded profile image, absent until a reader sets one. */
 export interface AevenProfileMedia {
   readonly avatar?: { readonly url?: string }
@@ -50,7 +52,7 @@ export interface UserConfig {
   readonly userSignedIn: boolean
 }
 
-/** Browser storage, tolerating a browser that refuses it. */
+/** Browser storage, tolerating a browser that refuses it; a sign-in to an app keeps its values in this tab alone. */
 export const storage = {
   /**
    * Read one key.
@@ -59,7 +61,7 @@ export const storage = {
    */
   getItem(key: string): string | null {
     try {
-      return window.localStorage.getItem(key)
+      return appSignInRunning() ? window.sessionStorage.getItem(appSessionKey(key)) : window.localStorage.getItem(key)
     } catch {
       // Private modes and blocked site data throw on access; an unreadable
       // store is an absent session, which the caller already handles.
@@ -73,7 +75,8 @@ export const storage = {
    */
   setItem(key: string, value: string): void {
     try {
-      window.localStorage.setItem(key, value)
+      if (appSignInRunning()) window.sessionStorage.setItem(appSessionKey(key), value)
+      else window.localStorage.setItem(key, value)
     } catch {
       // As above: a session that cannot be persisted still works for this page.
     }
@@ -84,7 +87,8 @@ export const storage = {
    */
   removeItem(key: string): void {
     try {
-      window.localStorage.removeItem(key)
+      if (appSignInRunning()) window.sessionStorage.removeItem(appSessionKey(key))
+      else window.localStorage.removeItem(key)
     } catch {
       // As above: a store that refuses removal held nothing readable anyway.
     }

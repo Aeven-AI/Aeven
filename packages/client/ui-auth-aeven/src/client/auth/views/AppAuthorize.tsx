@@ -2,8 +2,9 @@
  * The page an app site sends a reader to for signing in with their Aeven account.
  *
  * An app made in Aeven opens `/apps/authorize` with OAuth 2.0 authorization-code parameters: its database reference as
- * `client_id`, the address to return to as `redirect_uri`, a PKCE S256 `code_challenge`, and its `state`. The gate
- * shows this page once the reader has a session, signing them in or up first. The API checks that the return address
+ * `client_id`, the address to return to as `redirect_uri`, a PKCE S256 `code_challenge`, and its `state`. The reader
+ * signs in or up for the app first, whichever account the browser is signed in to Aeven with (`app-session.ts`), and
+ * the gate then shows this page. The API checks that the return address
  * belongs to the app before the page shows anything; the first time a reader signs in to an app the page asks once,
  * naming the app and what it receives, and afterwards it returns to the app at once. The code it returns with buys the
  * app a token that only the app's own database accepts. `provider` is for the sign-in screen (`app-provider.ts`).
@@ -124,7 +125,10 @@ export function AppAuthorize({ search, onShow, leave = replaceLocation }: AppAut
         code_challenge_method: request.codeChallengeMethod,
       }),
     })
-      .then((answer) => { leave(returnAddress(request, { code: answer.code })) })
+      .then((answer) => {
+        api.endAppSignIn()
+        leave(returnAddress(request, { code: answer.code }))
+      })
       .catch((error: unknown) => {
         allowButton.current?.loadingStatus(false)
         if (isSessionRefusal(error)) {
@@ -202,7 +206,9 @@ export function AppAuthorize({ search, onShow, leave = replaceLocation }: AppAut
               label={t('action.cancel')}
               loading={false}
               onClick={() => {
-                if (request !== undefined) leave(returnAddress(request, { error: 'access_denied' }))
+                if (request === undefined) return
+                api.endAppSignIn()
+                leave(returnAddress(request, { error: 'access_denied' }))
               }}
             />
           </div>
