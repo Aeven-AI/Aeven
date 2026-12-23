@@ -170,8 +170,11 @@ type PanelProps = {
  * the listener lifetime is the panel's), and on a narrow viewport, where the
  * panel is a full-screen sheet under a grabber pill, a swipe down
  * ({@link useSheetMotion}); a click on the mask leaves it open.
+ * It renders for its own changes only: the sidebar around the root opens and closes without it.
  */
-function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t, motion, panelRef }: PanelProps) {
+const SettingsPanel = memo(function SettingsPanel({
+  shown, rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t, motion, panelRef,
+}: PanelProps) {
   // Entries can unmount underneath the requested id, so the render-time
   // projection falls back to the first row when the id is gone.
   const active = rows.find(r => r.id === activeId)?.id ?? rows[0]?.id
@@ -317,7 +320,7 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
       </div>
     </div>
   ), document.body)
-}
+})
 
 /**
  * Render the connection toast, the sidebar-foot spacing row, and the settings panel.

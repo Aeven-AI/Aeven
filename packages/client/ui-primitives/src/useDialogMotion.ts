@@ -5,7 +5,7 @@
  * @module @aeven/client-ui-primitives/useDialogMotion
  */
 
-import type { RefObject } from 'react'
+import { useMemo, type RefObject } from 'react'
 import { useLeaveAnimation } from './usePopupMotion.ts'
 import css from './DialogMotion.module.css'
 
@@ -31,13 +31,13 @@ export interface DialogMotion {
  * owner merges each `className` with its own.
  */
 export function useDialogMotion(open: boolean, ref: RefObject<HTMLElement | null>): DialogMotion {
-  const { present, leaving, props } = useLeaveAnimation(open, ref)
-  const marker = props['data-leaving']
-  return {
+  const { present, leaving, props: { 'data-leaving': marker, onAnimationEnd } } = useLeaveAnimation(open, ref)
+  // The same object until the motion changes, so a memoized dialog rests while its owner renders.
+  return useMemo(() => ({
     present,
     leaving,
     root: { className: css.root ?? '', 'data-leaving': marker },
     mask: { className: css.mask ?? '', 'data-leaving': marker },
-    dialog: { className: css.dialog ?? '', ...props },
-  }
+    dialog: { className: css.dialog ?? '', 'data-leaving': marker, onAnimationEnd },
+  }), [present, leaving, marker, onAnimationEnd])
 }
