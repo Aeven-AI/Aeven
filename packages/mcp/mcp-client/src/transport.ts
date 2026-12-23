@@ -1,7 +1,8 @@
 /**
  * Transport factory: creates the appropriate MCP transport based on the
- * plugin's resolved config. Stdio spawns a child process (with credential
- * scrubbing); Streamable HTTP connects to a URL.
+ * plugin's resolved config. Stdio starts a child process (with credential
+ * scrubbing), through the subprocess capability when the config asks for a
+ * managed process; Streamable HTTP connects to a URL.
  *
  * @module
  */
@@ -11,13 +12,14 @@ import type { Readable } from 'node:stream'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { scrubbedParentEnv } from '@aeven/subprocess'
+import type { SubprocessRuntime } from '@aeven/subprocess'
 import type { Config } from './index.ts'
+import { ManagedStdioTransport } from './managed-transport.ts'
 
 /**
  * The subprocess seam's scrubbed parent env (credential-shaped and stale
- * `AVN_*` names dropped), plus the spec's explicit env. The MCP SDK owns the
- * actual spawn, so this transport shares the scrub definition rather than the
- * spawn path.
+ * `AVN_*` names dropped), plus the spec's explicit env. The MCP SDK owns this
+ * spawn, so it shares the scrub definition rather than the spawn path.
  */
 function buildChildEnv(extra: Record<string, string>): Record<string, string> {
   return { ...scrubbedParentEnv(), ...extra }
@@ -28,11 +30,25 @@ function buildChildEnv(extra: Record<string, string>): Record<string, string> {
  *
  * @param config - Resolved plugin config discriminated on `transport`.
  * @param onDiagnostic - Optional receiver for complete non-empty stdio diagnostic lines.
+ * @param subprocess - The capability that starts a `managedProcess` server; unused by every other config.
  * @returns A connected-ready MCP Transport (stdio or Streamable HTTP).
+ * @throws Error when the config asks for a managed process and no capability is given.
  */
-export function createTransport(config: Config, onDiagnostic?: (line: string) => void): Transport {
+export function createTransport(
+  config: Config,
+  onDiagnostic?: (line: string) => void,
+  subprocess?: Pick<SubprocessRuntime, 'spawn'>,
+): Transport {
   switch (config.transport) {
     case 'stdio': {
+      if (config.managedProcess === true) {
+        if (subprocess === undefined) throw new Error(`mcp-client(${config.serverName}): managedProcess needs a subprocess provider`)
+        return new ManagedStdioTransport(subprocess, {
+          argv: [config.command, ...config.args],
+          cwd: config.cwd === '' ? process.cwd() : config.cwd,
+          env: config.env,
+        }, (stderr) => { forwardDiagnostics(stderr, onDiagnostic ?? (() => {})) })
+      }
       // Piped, not inherited: a server that greets on stderr — or the `npx`
       // that warns before it execs one — otherwise writes those lines straight
       // over the Host's own startup output, which the Host did not author and
@@ -44,7 +60,9 @@ export function createTransport(config: Config, onDiagnostic?: (line: string) =>
         cwd: config.cwd,
         stderr: 'pipe',
       })
-      if (onDiagnostic !== undefined) forwardDiagnostics(transport, onDiagnostic)
+      // The SDK declares the base `Stream`; under `stderr: 'pipe'` it constructs a
+      // PassThrough, so the readable face the cast records is the object's own.
+      if (onDiagnostic !== undefined) forwardDiagnostics(transport.stderr as Readable, onDiagnostic)
       return transport
     }
     case 'streamable-http':
@@ -63,6 +81,10 @@ export function createTransport(config: Config, onDiagnostic?: (line: string) =>
  * @param transport - the generation's transport, when it has one.
  */
 export function terminateStartingServer(transport: Transport | undefined): void {
+  if (transport instanceof ManagedStdioTransport) {
+    transport.terminate()
+    return
+  }
   if (!(transport instanceof StdioClientTransport)) return
   const pid = transport.pid
   if (pid === null) return
@@ -76,15 +98,10 @@ export function terminateStartingServer(transport: Transport | undefined): void 
 /**
  * Forward a stdio server's stderr to `onDiagnostic`, one complete line at a
  * time, including a last line the server wrote without a trailing newline.
- * @param transport - stdio transport constructed with `stderr: 'pipe'`.
+ * @param stderr - the server's stderr stream.
  * @param onDiagnostic - receives each non-empty line.
  */
-function forwardDiagnostics(transport: StdioClientTransport, onDiagnostic: (line: string) => void): void {
-  // The SDK declares the base `Stream`; under `stderr: 'pipe'` it constructs a
-  // PassThrough, so the readable face the cast records is the object's own.
-  const stderr = transport.stderr as Readable | null
-  /* v8 ignore next -- `stderr: 'pipe'` above makes the SDK expose the stream immediately. */
-  if (stderr === null) return
+function forwardDiagnostics(stderr: Readable, onDiagnostic: (line: string) => void): void {
   let pending = ''
   const emit = (line: string): void => {
     if (line.trim() !== '') onDiagnostic(line)

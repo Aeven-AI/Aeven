@@ -47,6 +47,13 @@ function quote(value: string): string {
 }
 
 /**
+ * Names whose values must not appear in an argument list, which other local users can read in the process table for
+ * the moment `env` runs. They reach the command as exported shell variables instead. No variable bash itself sets or
+ * keeps read-only matches.
+ */
+const CREDENTIAL_NAME = /^(?=.*(?:KEY|PASSWORD|SECRET|TOKEN|AUTH|CREDENTIAL))[A-Z_][A-Z0-9_]*$/i
+
+/**
  * Resolve a program the way `execvp` would with the given environment.
  * @param program - the program as the caller named it.
  * @param cwd - the directory a relative path resolves against.
@@ -215,12 +222,14 @@ export class Executor {
     if (launcher === undefined || file === undefined) return this.host.fallback(program, args, options)
     // With a callback, a send on a closing channel reports here instead of emitting 'error'.
     this.helper.send({ t: 'taken', id: launcher.id }, (error) => { if (error !== null) this.host.warn(`subprocess executor: helper notice failed: ${error.message}`) })
-    const assignments = Object.entries(env)
+    const variables = Object.entries(env)
       .filter((entry): entry is [string, string] => entry[1] !== undefined && !entry[0].includes('='))
-      .map(([key, value]) => quote(`${key}=${value}`))
+    const exported = variables.filter(([key]) => CREDENTIAL_NAME.test(key)).map(([key, value]) => `export ${key}=${quote(value)} && `)
+    const assignments = variables.filter(([key]) => !CREDENTIAL_NAME.test(key)).map(([key, value]) => quote(`${key}=${value}`))
+    // A launcher starts with an empty environment, so the names bash adds are all there is to remove.
     // No `--` before the program: BSD env treats it as the program. The program is an
     // absolute path without `=`, so env cannot mistake it for an option or an assignment.
-    const script = `cd -- ${quote(cwd)} && exec /usr/bin/env -i ${assignments.join(' ')} ${[file, ...args].map(quote).join(' ')}`
+    const script = `cd -- ${quote(cwd)} && ${exported.join('')}exec /usr/bin/env -u PWD -u OLDPWD -u SHLVL -u _ ${assignments.join(' ')} ${[file, ...args].map(quote).join(' ')}`
     if (stdinMode === 'ignore') launcher.stdin.end()
     const started = new LaunchedProcess(launcher.pid, stdinMode === 'pipe' ? launcher.stdin : null, launcher.stdout, launcher.stderr)
     this.running.set(launcher.id, started)

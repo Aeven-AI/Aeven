@@ -39,6 +39,9 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../subprocess/subprocess"
+    },
+    {
       "path": "../../sync/sync"
     },
     {

@@ -58,6 +58,7 @@ Add one entry per server; nothing else is required. After the harness starts, th
 | `serverName` | required | Namespace for the server's tool names; `[A-Za-z0-9_-]{1,32}`, unique inside one registration scope |
 | `title` | the server name | What the server's tools act on, shown as the namespace title in the model's deferred tool index (`Chrome the user can see`) |
 | `command` / `args` / `env` / `cwd` | — | stdio: executable, arguments, extra env merged over scrubbed ambient env, working directory |
+| `managedProcess` | `false` | stdio: start the server through `ctx.subprocess` instead of the MCP SDK's own spawn, and end its whole process tree; a missing subprocess provider fails the connection |
 | `allowedTools` | all discovered tools | stdio: raw tool names admitted on every discovery; excluded tools have no harness executor |
 | `url` / `headers` | — | streamable-http: endpoint URL and extra request headers |
 | `toolCallTimeoutMs` | `60,000` | Timeout per `tools/call` invocation |
@@ -124,6 +125,7 @@ This section explains the design decisions behind the bridge and points at the c
 | [`src/connection.ts`](src/connection.ts) | Connection supervisor: client generations, reconnect policy, attempt budget, disposal |
 | [`src/tools.ts`](src/tools.ts) | Tool bridge: discovery, naming, registration swap, execution, image projection |
 | [`src/transport.ts`](src/transport.ts) | Transport factory: stdio spawn with scrubbed env, Streamable HTTP |
+| [`src/managed-transport.ts`](src/managed-transport.ts) | Stdio transport over a process that `ctx.subprocess` starts, for `managedProcess` |
 | — | No runtime invariant companion is published; MCP generations contribute through the tool registry, but the bridge exposes no independent server-to-tool snapshot after an asynchronous resync. |
 
 ### Lifecycle and sync
@@ -138,7 +140,7 @@ A tool call sends an uncached `tools/call` request carrying the raw MCP name, th
 
 ### Environment scrubbing (stdio)
 
-The child environment starts from the subprocess seam's `scrubbedParentEnv()` — ambient names matching `/KEY|PASSWORD|SECRET|TOKEN/i` and ambient `AVN_*` names are dropped — and the configured `env` merges on top, so explicit overrides survive. The MCP SDK owns the actual spawn; this package shares the scrub definition, not the spawn path.
+The child environment starts from the subprocess seam's `scrubbedParentEnv()` — ambient names matching `/KEY|PASSWORD|SECRET|TOKEN/i` and ambient `AVN_*` names are dropped — and the configured `env` merges on top, so explicit overrides survive. The MCP SDK owns that spawn, which forks the Host. With `managedProcess` the subprocess provider starts the server and applies the same scrub, so a large Host that mounts [`avn-subprocess-executor`](../../subprocess/subprocess-executor/README.md) connects without holding its event loop.
 
 The child's stderr is piped rather than inherited, and each complete line is logged at debug level under the server's label. A server that greets on stderr — or the `npx` that warns before it execs one — would otherwise write those lines straight over the Host's own startup output.
 

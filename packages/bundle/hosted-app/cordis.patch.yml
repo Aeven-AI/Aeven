@@ -734,7 +734,9 @@
       name: '@aeven/subprocess-executor'
       disabled: !!js process.platform === 'win32'
       config:
-        poolSize: 8
+        # A conversation starts one program per local connector in the same moment, and several conversations open
+        # together; a start that finds no launcher ready forks the Host.
+        poolSize: 16
 
 # ── commands in a per-account jail ──────────────────────────────────────────
 

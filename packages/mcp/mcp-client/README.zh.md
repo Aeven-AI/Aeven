@@ -58,6 +58,7 @@ kind: "package-reference"
 | `serverName` | 必填 | 服务器工具名称的 namespace；`[A-Za-z0-9_-]{1,32}`，在一个注册作用域内唯一 |
 | `title` | 服务器名称 | 服务器工具所操作的对象，在模型的延迟工具索引中作为 namespace 标题显示（`Chrome the user can see`） |
 | `command` / `args` / `env` / `cwd` | — | stdio：可执行文件、参数、合并到清洗过的环境之上的额外环境变量、工作目录 |
+| `managedProcess` | `false` | stdio：通过 `ctx.subprocess` 而非 MCP SDK 自己的 spawn 启动服务器，并结束其整个进程树；缺少子进程提供方时连接失败 |
 | `allowedTools` | 所有发现的工具 | stdio：每次发现时允许注册的原始工具名称；排除的工具没有 harness 执行器 |
 | `url` / `headers` | — | streamable-http：端点 URL 与额外请求标头 |
 | `toolCallTimeoutMs` | `60,000` | 每次 `tools/call` 调用的超时 |
@@ -124,6 +125,7 @@ kind: "package-reference"
 | [`src/connection.ts`](src/connection.ts) | 连接监督器：客户端世代、重连策略、尝试预算、dispose |
 | [`src/tools.ts`](src/tools.ts) | 工具桥接：发现、命名、注册交换、执行、图片投影 |
 | [`src/transport.ts`](src/transport.ts) | 传输工厂：带清洗环境的 stdio spawn、Streamable HTTP |
+| [`src/managed-transport.ts`](src/managed-transport.ts) | 用于 `managedProcess`：基于 `ctx.subprocess` 所启动进程的 stdio 传输 |
 | — | 不发布运行时不变式伴生入口；世代只能通过工具注册表观察。 |
 
 ### 生命周期与同步
@@ -138,7 +140,7 @@ kind: "package-reference"
 
 ### 环境清洗（stdio）
 
-子进程环境以子进程 seam 的 `scrubbedParentEnv()` 为基座——删除匹配 `/KEY|PASSWORD|SECRET|TOKEN/i` 的环境名称与所有 `AVN_*` 名称——再在其上合并配置的 `env`，因此显式覆盖得以保留。实际 spawn 由 MCP SDK 负责；本包共享清洗定义，而非 spawn 路径。
+子进程环境以子进程 seam 的 `scrubbedParentEnv()` 为基座——删除匹配 `/KEY|PASSWORD|SECRET|TOKEN/i` 的环境名称与所有 `AVN_*` 名称——再在其上合并配置的 `env`，因此显式覆盖得以保留。该 spawn 由 MCP SDK 负责，会 fork Host。启用 `managedProcess` 时，由子进程提供方启动服务器并应用同样的清洗，因此挂载了 [`avn-subprocess-executor`](../../subprocess/subprocess-executor/README.zh.md) 的大型 Host 在连接时不会占住事件循环。
 
 子进程的 stderr 采用管道而非继承，每一条完整行都以该服务器的标签在 debug 级别记录。否则，一个在 stderr 上打招呼的服务器——或在 exec 它之前发出警告的 `npx`——会把这些行直接写到 Host 自己的启动输出之上。
 

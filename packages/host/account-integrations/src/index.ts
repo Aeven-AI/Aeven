@@ -3464,7 +3464,7 @@ export default class AccountIntegrations extends TypertRemoteService {
       const serverName = connectorServerName(id, connector.provider)
       const title = `${providerTitles[connector.provider]} (${connector.name})`
       const fiber = owned.scope.ctx.plugin(mcp, stdio !== undefined ? {
-        transport: 'stdio', serverName, title, command: stdio.command, args: stdio.args, env: stdio.env,
+        transport: 'stdio', managedProcess: true, serverName, title, command: stdio.command, args: stdio.args, env: stdio.env,
         toolCallTimeoutMs: this.config.timeoutMs, failOnStartupError: true, reconnect: { enabled: false },
       } : microsoft !== undefined ? { ...await microsoftConnection(connector.provider, token,
         avnHomePath('accounts', accountDirectory(owner), 'connectors', id), this.config.timeoutMs), serverName, title } : google === undefined ? {

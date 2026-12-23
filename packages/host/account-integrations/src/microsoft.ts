@@ -293,7 +293,7 @@ export async function microsoftConnection(provider: ConnectorProvider, token: st
   await mkdir(directory, { recursive: true, mode: 0o700 })
   const allowedTools = [...service.read, ...service.write]
   return {
-    transport: 'stdio', command: process.execPath,
+    transport: 'stdio', managedProcess: true, command: process.execPath,
     args: [fileURLToPath(import.meta.resolve('@softeria/ms-365-mcp-server')),
       ...service.org ? ['--org-mode'] : [], '--enabled-tools', `^(?:${allowedTools.join('|')})$`,
       '--allowed-scopes', service.scopes.join(' ')],

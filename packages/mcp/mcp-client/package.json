@@ -42,17 +42,18 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@aeven/agent": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/attachment-local": "workspace:^",
+    "@aeven/http-proxy": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/scope": "workspace:^",
     "@aeven/subprocess": "workspace:^",
+    "@aeven/subprocess-local": "workspace:^",
     "@aeven/timeout": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@modelcontextprotocol/server-everything": "^2026.7.4",
     "@modelcontextprotocol/server-filesystem": "^2026.7.4",
-    "@deepseek-ai/cordis": "workspace:^",
-    "@aeven/http-proxy": "workspace:^",
-    "@aeven/agent": "workspace:^"
+    "@deepseek-ai/cordis": "workspace:^"
   }
 }

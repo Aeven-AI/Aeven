@@ -69,6 +69,12 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
+  /**
+   * Start the server through the mounted subprocess provider (`ctx.subprocess`), which owns how it starts and ends its
+   * whole process tree. Absent or false, the MCP SDK forks the Host for it, which holds the event loop of a large Host
+   * for tens of milliseconds per server. On, a missing provider fails the connection.
+   */
+  managedProcess?: boolean
   /** Raw MCP tool names admitted to the registry; omission admits every discovered tool. */
   allowedTools?: string[]
   /** Per-tool-call timeout in milliseconds. */
@@ -180,6 +186,7 @@ export const Config = z.union([
     args: z.array(String).default([]),
     env: z.dict(String).default({}),
     cwd: z.string().default(''),
+    managedProcess: z.boolean().default(false),
     // Omitted must stay absent: a schemastery array otherwise defaults to [], which admits no tool.
     allowedTools: z.array(String).default(undefined as unknown as string[]),
     ...serverFields,

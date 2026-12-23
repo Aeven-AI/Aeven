@@ -13,7 +13,7 @@
  * @module @aeven/sandbox-jail
  */
 
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { LAUNCHER_BIN, LAUNCHER_FAILURE_EXIT, launcherPath, probe } from '@deepseek-ai/node-addon-landlock-run'
@@ -26,6 +26,7 @@ import { referencedAttachmentPaths } from '@aeven/attachment'
 import { loadedSkillDirectories, type LoadedSkillDirectories } from '@aeven/skill'
 import type { Session, SessionId } from '@aeven/session'
 import { SessionId as toSessionId, SessionLogOffset } from '@aeven/session'
+import type { SubprocessHandle } from '@aeven/subprocess'
 import { AccountCgroups, type CgroupLimits } from './cgroup.ts'
 import type {} from '@aeven/agent'
 import type {} from '@aeven/sync'
@@ -272,6 +273,8 @@ const limits: z<CgroupLimits> = z.object({
 
 /** Characters of a failed repair's stderr kept for its warning. */
 const STDERR_TAIL = 500
+/** How long a repair stopped with the provider may take to end before it is killed. */
+const REPAIR_STOP_GRACE_MS = 1_000
 
 /** The session part of a jail's identity when a call names no conversation. */
 const NO_SESSION = '-'
@@ -291,7 +294,7 @@ const SHARED_PROJECTS_FOLDER = '.projects'
 
 /** A running repair of the Host's access to a workspace root, and the roots and session of one more queued behind it. */
 interface RunningRepair {
-  child: ChildProcess
+  child: SubprocessHandle
   again: { roots: readonly string[]; sessionId: SessionId } | undefined
 }
 
@@ -328,6 +331,8 @@ const DENIAL_SIGNATURES = ['read-only file system', 'permission denied'] as cons
  * confine on this host.
  */
 export class JailSandboxProvider extends SandboxProvider {
+  static inject = ['subprocess']
+
   // Inline schema call: the config catalog walks `static Config` statically.
   static Config: z<Config> = z.object({
     accountsRoot: z.string().required(),
@@ -469,7 +474,7 @@ export class JailSandboxProvider extends SandboxProvider {
       ctx.on('agent/turn-stopping', ({ agent }) => { this.openWrittenFiles(agent.session.id) })
       ctx.on('agent/disposed', ({ agent }) => { this.written.delete(agent.session.id) })
       ctx.effect(() => () => {
-        for (const repair of this.repairs.values()) repair.child.kill('SIGTERM')
+        for (const repair of this.repairs.values()) repair.child.terminate()
         this.repairs.clear()
       }, 'sandbox-jail host access repairs')
     }
@@ -891,20 +896,22 @@ export class JailSandboxProvider extends SandboxProvider {
       warn(error instanceof Error ? error.message : String(error))
       return
     }
-    const child = spawn(argv[0] as string, argv.slice(1), { stdio: ['ignore', 'ignore', 'pipe'] })
+    // Through the subprocess provider: a fork of the Host itself after every turn would hold its event loop.
+    const child = this.ctx.subprocess.spawn({
+      argv, cwd: '/', graceMs: REPAIR_STOP_GRACE_MS,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: STDERR_TAIL }, stderr: { maxBytes: STDERR_TAIL } },
+    })
     const entry: RunningRepair = { child, again: undefined }
     this.repairs.set(workspaceRoot, entry)
-    let stderr = ''
-    child.stderr.setEncoding('utf8')
-    child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-STDERR_TAIL) })
     const ended = (failure: string | undefined): void => {
       if (this.repairs.get(workspaceRoot) !== entry) return
       this.repairs.delete(workspaceRoot)
       if (failure !== undefined) warn(failure)
       if (entry.again !== undefined) this.repair(workspaceRoot, entry.again.roots, entry.again.sessionId)
     }
-    child.on('error', (error) => { ended(error.message) })
-    child.on('exit', (code, signal) => { ended(code === 0 ? undefined : `exit ${String(code ?? signal)}: ${stderr.trim()}`) })
+    child.done.then(({ exitCode, signal }) => {
+      ended(exitCode === 0 ? undefined : `exit ${String(exitCode ?? signal)}: ${child.collected.stderr?.readFrom(0).text.trim() ?? ''}`)
+    }, (error: unknown) => { ended(error instanceof Error ? error.message : String(error)) })
   }
 
   /**
