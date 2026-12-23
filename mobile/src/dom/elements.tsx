@@ -4,7 +4,7 @@
  */
 
 import {
-  cloneElement, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
+  cloneElement, Component, createContext, createRef, Fragment, isValidElement, use, useEffect, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
   createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
 import { Image as Drawing } from 'expo-image'
@@ -743,7 +743,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     checkVisibility()
   }
 
-  if (style.display === 'none' && items.every(isText)) return null
+  // A picture loads while it is hidden: a page may show it only once it has.
+  if (style.display === 'none' && tag !== 'img' && items.every(isText)) return null
   const listens = LISTENED.some(name => props[name] !== undefined)
   const clickable = props['onClick'] !== undefined || tag === 'button' || (tag === 'a' && props['href'] !== undefined)
   const label = props['aria-label']
@@ -1328,6 +1329,44 @@ function vector(uri: string): string {
   return known
 }
 
+/** A vector file of the server as an address that holds it, with its size. */
+interface Served { readonly uri: string; readonly width: number; readonly height: number }
+/** Those read so far. */
+const served = new Map<string, Served>()
+
+/** A drawing's own size as a browser gives it: the one it states, else its proportions within 300 by 150. */
+function drawnSize(text: string): { width: number; height: number } {
+  const root = /<svg\b[^>]*>/u.exec(text)?.[0] ?? ''
+  const stated = (name: string): number => Number(new RegExp(`\\s${name}=["']([\\d.]+)(?:px)?["']`, 'u').exec(root)?.[1] ?? 0)
+  const [, , across = 0, down = 0] = (/\sviewBox=["']([^"']+)["']/u.exec(root)?.[1] ?? '').trim().split(/[\s,]+/u).map(Number)
+  const ratio = across > 0 && down > 0 ? across / down : 2
+  const width = stated('width')
+  const height = stated('height')
+  if (width > 0 || height > 0) return { width: width || height * ratio, height: height || width / ratio }
+  return { width: Math.min(300, 150 * ratio), height: Math.min(150, 300 / ratio) }
+}
+
+/** Read a vector file of the server with the reader's sign-in, which the view that draws vectors does not send. */
+function useServed(uri: string | undefined, headers: Record<string, string> | undefined, failed: () => void): Served | undefined {
+  const [file, setFile] = useState(uri === undefined ? undefined : served.get(uri))
+  useLayoutEffect(() => {
+    const known = uri === undefined ? undefined : served.get(uri)
+    setFile(known)
+    if (uri === undefined || known !== undefined) return
+    let current = true
+    void fetch(uri, headers === undefined ? {} : { headers }).then(async (response) => {
+      if (!response.ok) throw new Error(`The server answered ${String(response.status)}`)
+      const text = await response.text()
+      const read = { uri: `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(text)))}`, ...drawnSize(text) }
+      served.set(uri, read)
+      if (current) setFile(read)
+    }).catch(() => { if (current) failed() })
+    return () => { current = false }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the headers follow from the address
+  }, [uri])
+  return file
+}
+
 const PLACES: Readonly<Record<string, number>> = { left: 0, top: 0, center: 0.5, right: 1, bottom: 1 }
 /** Which part of a cropped picture stays in sight, as shares of what is cut off; undefined for the middle. */
 function placed(position: string | undefined): { readonly x: number; readonly y: number } | undefined {
@@ -1365,35 +1404,55 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
   const unsized = source !== undefined && natural === undefined && (width === undefined || height === undefined) && aspectRatio === undefined
   const uri = source === undefined ? undefined : new URL(source, window.location.href).href
   const headers = source !== undefined && typeof window.imageHeaders === 'function' ? (window.imageHeaders as (url: string) => Record<string, string>)(source) : undefined
+  const drawing = uri !== undefined && /^data:image\/svg\+xml|\.svg(?:[?#&]|$)/u.test(uri)
+  const fromServer = drawing && uri.startsWith(`${window.location.origin}/`)
+  const file = useServed(fromServer ? uri : undefined, headers, () => { dispatch(element, new DomEvent('error')) })
   useLayoutEffect(() => {
-    if (!unsized || uri === undefined) return
+    if (!unsized || uri === undefined || style.display === 'none' || (fromServer && file === undefined)) return
     let current = true
     const failed = (): void => { if (current) dispatch(element, new DomEvent('error')) }
-    void (headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then((size) => {
+    void (file !== undefined ? Promise.resolve(file) : headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then((size) => {
       if (!current) return
       // The room comes from the nearest box around it that has a width; the cap is a share of that room.
       let holder = element.parentElement
       while (holder !== null && holder.offsetWidth === 0) holder = holder.parentElement
-      setNatural({ ...size, room: holder?.offsetWidth ?? getEnv().width })
+      setNatural({ width: size.width, height: size.height, room: holder?.offsetWidth ?? getEnv().width })
     }, failed)
     return () => { current = false }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the headers follow from the address
-  }, [unsized, uri, element])
-  if (uri === undefined) return <View {...shared} style={box} />
+  }, [unsized, uri, file, element, style.display])
+  const arrive = (size: { readonly width: number; readonly height: number }): void => {
+    element.naturalWidth = size.width
+    element.naturalHeight = size.height
+    element.complete = true
+    dispatch(element, new DomEvent('load'))
+  }
+  useLayoutEffect(() => {
+    if (file !== undefined) arrive(file)
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `arrive` only reads the element
+  }, [file, element])
+  // A page may hide a picture until it has loaded, and a hidden view loads nothing: it is loaded by its address.
+  const hidden = style.display === 'none' && !drawing
+  useEffect(() => {
+    if (!hidden || uri === undefined) return
+    let current = true
+    void (headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then(
+      (size) => { if (current) arrive(size) }, () => { if (current) dispatch(element, new DomEvent('error')) })
+    return () => { current = false }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the headers follow from the address
+  }, [hidden, uri, element])
+  if (uri === undefined || hidden) return <View {...shared} style={box} />
   const fit = style.css['object-fit']
-  const drawing = /^data:image\/svg\+xml|\.svg(?:[?#]|$)/u.test(uri)
   const intrinsic = natural === undefined || (width !== undefined && height !== undefined) || aspectRatio !== undefined ? null : fitted(natural, width, height, style.box)
   // React Native's image has no vectors.
   if (drawing) {
+    if (fromServer && file === undefined) return <View {...shared} style={[box, { width, height }] as never} />
     return (
       <Drawing
-        {...shared} source={{ uri: vector(uri), ...headers === undefined ? {} : { headers } }} style={[box, { width, height }] as never}
+        {...shared} source={file !== undefined ? { uri: file.uri } : { uri: vector(uri), ...headers === undefined ? {} : { headers } }} style={[box, { width, height }, intrinsic] as never}
         contentFit={fit === 'cover' || fit === 'scale-down' ? fit : fit === 'fill' ? 'fill' : 'contain'}
-        onLoad={({ source: file }) => {
-          element.naturalWidth = file.width
-          element.naturalHeight = file.height
-          element.complete = true
-          dispatch(element, new DomEvent('load'))
+        onLoad={({ source: loaded }) => {
+          if (file === undefined) arrive(loaded)
         }} onError={() => { dispatch(element, new DomEvent('error')) }}
       />
     )
@@ -1406,11 +1465,8 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
       resizeMode={fit === 'contain' || fit === 'scale-down' ? 'contain' : fit === 'cover' ? 'cover' : 'stretch'}
       onLoad={(event) => {
         const { width: fileWidth, height: fileHeight } = event.nativeEvent.source
-        element.naturalWidth = fileWidth
-        element.naturalHeight = fileHeight
-        element.complete = true
         loaded?.(fileWidth, fileHeight)
-        dispatch(element, new DomEvent('load'))
+        arrive({ width: fileWidth, height: fileHeight })
       }}
       onError={() => { dispatch(element, new DomEvent('error')) }}
     />
