@@ -412,6 +412,11 @@ public final class MotionModule: Module {
       Locale(identifier: reader).localizedString(forIdentifier: code) ?? ""
     }
 
+    // The keyboard goes, whichever view has the keys: React Native knows its own fields only, not a terminal or a page.
+    Function("dropKeys") {
+      DispatchQueue.main.async { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+    }
+
     Function("flip") { (left: Bool) in
       DispatchQueue.main.async { [weak self] in self?.slides.flip(left) }
     }

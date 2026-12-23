@@ -1581,6 +1581,18 @@ class MotionModule : Module() {
       activity != null
     }
 
+    // The keyboard goes, whichever view has the keys: React Native knows its own fields only, not a terminal or a page.
+    Function("dropKeys") {
+      main.post {
+        // The window is asked, because a view can have lost its focus and left the keyboard up.
+        appContext.currentActivity?.let { activity ->
+          (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+          activity.currentFocus?.clearFocus()
+        }
+      }
+      Unit
+    }
+
     Function("flip") { left: Boolean ->
       main.post { sheets.flip(left) }
       Unit

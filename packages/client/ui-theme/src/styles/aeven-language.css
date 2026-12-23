@@ -246,6 +246,13 @@ body:not([data-ds-dark-theme]) [data-chat-flow] {
   }
 }
 
+/* A phone turned sideways is wider than a list needs, so the conversation stays in sight beside the sidebar. */
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 500px) {
+  body {
+    --dsw-aeven-sidebar-width: 320px;
+  }
+}
+
 body[data-ds-dark-theme] {
   --dsw-alias-bg-base: #111111;
   --dsw-alias-bg-layer-1: #222222;

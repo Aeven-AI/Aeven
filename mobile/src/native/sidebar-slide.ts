@@ -5,9 +5,10 @@
  * it at once; the page follows.
  */
 
-import { Keyboard } from 'react-native'
-import { flipSidebar, onSlide } from '../../modules/motion'
+import { Dimensions } from 'react-native'
+import { dropKeys, flipSidebar, onSlide } from '../../modules/motion'
 import { document, type DomElement } from '../dom/document'
+import { coverFoot, isSideways } from '../dom/env'
 import { beforePaint } from '../dom/priority'
 
 let pulled = false
@@ -37,10 +38,13 @@ function opens(target: DomElement): boolean {
 document.addEventListener('tap', (event) => {
   const target = event.target as DomElement | null
   if (target === null) return
+  // Sideways a menu has no room above a keyboard. It is placed in the whole window at once, while the keyboard leaves.
+  const { width, height } = Dimensions.get('window')
+  if (isSideways(width, height) && target.closest('[aria-haspopup]') !== null) { dropKeys(); coverFoot(0) }
   const side = opens(target) ? 0 : FLIPS.findIndex(selector => target.closest(selector) !== null)
   if (side < 0) return
   flipSidebar(side === 0)
-  Keyboard.dismiss()
+  dropKeys()
   const row = target.closest('[role="treeitem"][aria-selected="false"]')
   if (side === 0 && row !== null) leaveFor(row)
 })
@@ -66,6 +70,7 @@ function leaveFor(row: DomElement): void {
 }
 
 onSlide((phase) => {
+  if (phase !== 'open') dropKeys()
   if (phase === 'gone') {
     // The sidebar is on its way out already; the page follows.
     letGo = performance.now()

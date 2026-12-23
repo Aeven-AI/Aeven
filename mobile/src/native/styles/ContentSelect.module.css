@@ -1,0 +1,10 @@
+/* Added to the web's ContentSelect.module.css. Sideways a keyboard leaves two lines below the tabs: they go until it has
+   gone, and the pane stops short of the corner's controls as they did. */
+@media (orientation: landscape) and (max-height: 240px) {
+  .tabbar {
+    display: none;
+  }
+  .body {
+    padding-right: 124px;
+  }
+}

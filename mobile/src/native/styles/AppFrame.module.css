@@ -65,10 +65,9 @@
   }
 }
 
-/* On a phone turned sideways the left sidebar is as wide as a list needs, and both sidebars go on beside the camera. */
+/* On a phone turned sideways both sidebars go on beside the camera. */
 @media (orientation: landscape) and (max-height: 500px) {
   .frame {
-    --dsw-aeven-sidebar-width: 320px;
     overflow: visible;
   }
 }

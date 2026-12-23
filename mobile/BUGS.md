@@ -300,5 +300,11 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   - [x] iPhone 16 Pro simulator: conversation, left sidebar, avatar popup, Settings
   - [ ] Still to look at: a running terminal, device pane, list of recordings, iPhone's right sidebar and dialogs
   - [ ] Mobile web sideways has the same faults (sidebar width, composer, Settings)
+- [x] Sideways: "fix the alignment!": the right sidebar's "+" menu lay over the tabs, because the keyboard had squeezed the window. A menu now puts the keyboard away first.
+- [x] Sideways: "the left sidebar should have a max width. now it just covers everything". At most 320 px on a phone turned sideways, now in the shared style, so the mobile web gets it too.
+- [x] The keyboard stayed up after closing the right sidebar while its terminal was in use.
+- [ ] Folding the phone (inner to cover screen, another density) while the app runs cuts a label that was measured before: "1 age…" with room beside it. Right after a restart.
+- [ ] Right sidebar, portrait, tabs Files and bash: the strip stands scrolled a little, so "Files" is cut although there is room.
+- [ ] Mobile web sideways: composer in one row, Settings and popups as in the app. The left sidebar's width is done.
 - [ ] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44)
 - [ ] Left sidebar: hiding is too slow, for example when a session is tapped (reported 2026-12-23, 19:49). Follows the change of 18:57 above, which made hiding last 0.47 s instead of 0.12 s. Not measured yet: whether the wait is the slide itself or the time between the tap and its start

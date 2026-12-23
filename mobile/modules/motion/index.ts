@@ -115,6 +115,7 @@ interface Native {
   flip?(left: boolean): void
   lowerColour?(tag: number): Promise<number[] | null>
   putAway?(): boolean
+  dropKeys?(): void
   levelSignIn?(host: string): Promise<void>
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onSeen', listener: (event: { readonly tag: number }) => void): { remove(): void }
@@ -294,6 +295,9 @@ export function lowerColour(tag: number, found: (colour: string) => void): void 
  * @param host - the host the sign-in belongs to.
  */
 export async function levelSignIn(host: string): Promise<void> { await native?.levelSignIn?.(host) }
+
+/** Put the keyboard away, whichever view has the keys. */
+export function dropKeys(): void { native?.dropKeys?.() }
 
 /**
  * Put the app in the background, where it goes on as it is.
