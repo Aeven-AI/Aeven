@@ -191,7 +191,39 @@ private final class Scrolls {
     }
   }
 
+  /// A sideways offset that waits for the content that makes room for it. `from`: where the strip stood meanwhile.
+  private struct Across { let x: Double; let content: Double; let since: Double; var from: Double? }
+  private var across: [Int: Across] = [:]
+  private let find: (Int) -> UIScrollView?
+
+  init(_ find: @escaping (Int) -> UIScrollView?) { self.find = find }
+
+  /// - Parameter content: the content's width the offset was computed for.
+  func scrollAcross(_ tag: Int, x: Double, content: Double) {
+    across[tag] = Across(x: x, content: content, since: nowMs())
+    settle()
+  }
+
+  /// A strip in a closed pane gets its layout when the pane opens, so a mounted one waits for as long as it takes.
+  private func settleAcross() {
+    for (tag, wanted) in across {
+      guard let view = find(tag) else {
+        if wanted.from != nil || nowMs() - wanted.since > 10_000 { across[tag] = nil }
+        continue
+      }
+      let at = Double(view.contentOffset.x), laidOut = Double(view.contentSize.width), width = Double(view.bounds.width)
+      // The reader moved it meanwhile.
+      if let from = wanted.from, abs(from - at) > 0.5 { across[tag] = nil; continue }
+      across[tag]?.from = at
+      let room = max(0, laidOut - width)
+      if width == 0 || (room < wanted.x && abs(laidOut - wanted.content) > 1) { continue }
+      view.contentOffset.x = CGFloat(min(wanted.x, room))
+      across[tag] = nil
+    }
+  }
+
   func settle() {
+    if !across.isEmpty { settleAcross() }
     guard let wanted = waiting else { return }
     let laidOut = Double(wanted.view.contentSize.height)
     // A layout replaced by a newer one never mounts.
@@ -285,7 +317,7 @@ private final class Sheets: NSObject, UIGestureRecognizerDelegate {
 public final class MotionModule: Module {
   private let beforeFrame = BeforeFrame()
   private lazy var orders = Orders { [weak self] tag in self?.appContext?.findView(withTag: tag, ofType: UIView.self) }
-  private let scrolls = Scrolls()
+  private lazy var scrolls = Scrolls { [weak self] tag in self?.scroller(tag) }
   private lazy var sheets = Sheets { [weak self] tag in self?.sendEvent("onSheetClosed", ["tag": tag]) }
   private var signIn: SignIn?
   private lazy var slides = Slides { [weak self] tag, phase in self?.sendEvent("onSlide", ["tag": tag, "phase": phase]) }
@@ -450,6 +482,14 @@ public final class MotionModule: Module {
         guard let self = self, let view = self.scroller(tag) else { return }
         self.listen()
         self.scrolls.glide(view, y: y, floor: floor, ms: ms)
+      }
+    }
+
+    Function("scrollAcross") { (tag: Int, x: Double, content: Double) in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else { return }
+        self.listen()
+        self.scrolls.scrollAcross(tag, x: x, content: content)
       }
     }
 
