@@ -118,7 +118,10 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
     invalidate()
   }
 
-  /** Before each frame: record the picture anew if this view lies elsewhere over its source than it did. */
+  /**
+   * Before each frame: record the picture anew if this view lies elsewhere over its source than it did, or if the system
+   * dropped the recording, as it does for an app in the background.
+   */
   private fun follow() {
     val node = node ?: return
     if (width == 0 || height == 0) return
@@ -139,7 +142,7 @@ class Backdrop(context: Context, appContext: AppContext) : ExpoView(context, app
       top -= at.top + at.translationY - at.scrollY
       at = at.parent as? View
     }
-    if (left == x && top == y) return
+    if (left == x && top == y && node.hasDisplayList()) return
     x = left
     y = top
     node.setPosition(0, 0, ceil((width + 2 * margin) / coarse).toInt(), ceil((height + 2 * margin) / coarse).toInt())

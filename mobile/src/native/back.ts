@@ -2,11 +2,12 @@
 
 import frame from '../../../packages/client/ui-layout/src/client/AppFrame.module.css'
 import left from '../../../packages/client/ui-sidebar/src/client/SidebarRoot.module.css'
+import activity from '../../../packages/client/ui-primitives/src/ActivityMenu.module.css'
 import right from '../../../packages/client/ui-sidebar-right/src/client/ToggleButton.module.css'
 import { dispatch, document, DomEvent, window } from '../dom/document'
 import { getEnv } from '../dom/env'
 
-const OPEN = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[aria-modal="true"]'
+const OPEN = `[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[aria-modal="true"],.${activity['menu']}`
 /** Below this width the sidebars lie over the conversation (`AppFrame.module.css`). */
 const OVERLAID = 1024
 
@@ -16,7 +17,9 @@ export function closeTop(): boolean {
   if (top === undefined) return false
   // A tap leaves the focus where it was, so the key starts in what lies on top unless the focus is in there.
   const focused = document.activeElement
-  dispatch(focused !== null && top.contains(focused) ? focused : top, new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' }))
+  // A header list hangs in the body; its keys are heard around the pill that opened it.
+  const pill = top.classList.contains(activity['menu'] ?? '') ? document.querySelector(`.${activity['trigger']}[aria-expanded="true"]`) : null
+  dispatch(pill ?? (focused !== null && top.contains(focused) ? focused : top), new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' }))
   return true
 }
 

@@ -65,7 +65,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [ ] Thinking and reasoning rows
 - [ ] Scroll-down button and scroll behaviour
 - [ ] Goals and to-dos in the composer
-- [ ] Text alignment and font size on buttons
+- [x] Text alignment and font size on buttons (sizes and places equal to web in the conversation, composer, menus and Settings)
 
 ## Browser, previews, terminal
 
@@ -199,3 +199,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] A newly opened tab in the right sidebar is wholly in sight, its × clear of the fade (web too); closing it takes the left fade away.
 - [ ] The first terminal after a long pause showed its loader for more than 17 s once, while the Mac under the emulator was dozing; the next one started in about 1 s. Measure again with the Mac awake.
 - [x] Swiping a long file path of the app card sideways past its end closed the app (Android's stretch effect crashed its renderer). No scroller stretches now, as on web
+- [x] Every blur (top bar, popups, behind the left sidebar) was gone after the app had been in the background: Android drops the picture and it was not drawn again
+- [x] Back closes the list of agents ("1 agent") instead of doing nothing or leaving the app
+- [x] Menus (options, account, +, composer settings), conversation, app card, action row, to-dos and composer compared with web at 360 × 840: same places and sizes
