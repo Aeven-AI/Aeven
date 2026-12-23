@@ -1,0 +1,4 @@
+/* `folds`: the native side folds a group's rows open and shut, without laying the list out on every frame. */
+.fold {
+  folds: rows;
+}

@@ -431,7 +431,7 @@ private class Playing(play: Play, density: Float) {
  * them. All are render properties, so no frame measures, lays out or draws a view again. A fading view is kept in a GPU
  * texture for as long as it fades, since its children would otherwise be blended anew every frame.
  */
-private class Motion(private val view: View) {
+private class Motion(private val view: View) : Moving {
   private var tag = 0
   private val density = view.resources.displayMetrics.density
   private var place = Pose.REST
@@ -508,13 +508,13 @@ private class Motion(private val view: View) {
     focused.clearFocus()
   }
 
-  val drawing: ViewTreeObserver get() = view.viewTreeObserver
+  override val drawing: ViewTreeObserver get() = view.viewTreeObserver
 
   /** @return whether all that moves the view repeats for ever. */
-  fun endless() = held?.spring == null && placing == null && fading == null && softening == null && plays.isNotEmpty() && plays.all { it.endless }
+  override fun endless() = held?.spring == null && placing == null && fading == null && softening == null && plays.isNotEmpty() && plays.all { it.endless }
 
   /** @return whether any of the view can show: it and its parents are drawn, and it is not moved off the screen. */
-  fun seen(): Boolean {
+  override fun seen(): Boolean {
     var x = 0f
     var y = 0f
     var at: View = view
@@ -560,7 +560,7 @@ private class Motion(private val view: View) {
   }
 
   /** @return whether the view still moves. */
-  fun tick(now: Long): Boolean {
+  override fun tick(now: Long): Boolean {
     // The clock starts a frame after the one that mounted the view, which draws all of it and takes longest. The first
     // frame's values are on screen already.
     val since = now - 8
@@ -592,7 +592,7 @@ private class Motion(private val view: View) {
     }
     val (xPart, x, yPart, y) = pose.values
     view.translationX = view.width * xPart + x
-    view.translationY = held?.y ?: (view.height * yPart + y)
+    view.translationY = (held?.y ?: (view.height * yPart + y)) + Shift.of(view)
     view.scaleX = pose.values[4]
     view.scaleY = pose.values[5]
     view.rotation = pose.values[6]
@@ -626,10 +626,117 @@ private class Motion(private val view: View) {
   }
 }
 
+/** What [Ticker] calls every frame. */
+private interface Moving {
+  /** @return whether it still moves. */
+  fun tick(now: Long): Boolean
+  fun endless() = false
+  fun seen() = true
+  val drawing: ViewTreeObserver
+}
+
+/** How far a [Fold] holds a view from its place, on top of the view's own motion. */
+private object Shift {
+  private class Entry(val tag: Int, val y: Int)
+  private val all = WeakHashMap<View, Entry>()
+
+  /** React Native hands the view of an unmounted box to a new one, which has no shift. */
+  fun of(view: View): Int = all[view]?.takeIf { it.tag == view.id }?.y ?: 0
+
+  fun set(view: View, y: Int) {
+    val before = of(view)
+    if (y == 0) all.remove(view) else all[view] = Entry(view.id, y)
+    if (y != before) view.translationY += y - before
+  }
+}
+
+/**
+ * Folds a box in a scrolling list open or shut. The list is laid out once, with the box at its full height; the box is
+ * then clipped to the part that is open, and everything below it stands higher by the rest. A shut box stays so until
+ * React Native takes it out.
+ */
+private class Fold(private val view: View) : Moving, ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
+  private var passage: Passage<Float>? = null
+  private var open = true
+  /** The height the window has for the box: what lies below that opens and shuts unseen. */
+  private var room = 0
+  private var moved = emptySet<View>()
+  private var watched: ViewTreeObserver? = null
+  override val drawing: ViewTreeObserver get() = view.viewTreeObserver
+
+  fun take(open: Boolean, timing: Timing) {
+    val now = Ticker.now()
+    val from = passage?.at(now) ?: if (open) 0f else 1f
+    if (passage == null) {
+      room = view.rootView.height - IntArray(2).also(view::getLocationInWindow)[1]
+      view.addOnAttachStateChangeListener(this)
+      watched = view.viewTreeObserver.also { it.addOnPreDrawListener(this) }
+    }
+    this.open = open
+    passage = Passage(from, if (open) 1f else 0f, timing) { a, b, share -> a + (b - a) * share }
+    place(now)
+    Ticker.add(this)
+  }
+
+  override fun tick(now: Long): Boolean {
+    val passage = passage ?: return false
+    if (passage.since < 0) passage.since = now - 8
+    place(now)
+    if (!passage.done(now)) return true
+    if (open) stop()
+    return false
+  }
+
+  /** A mount during the movement can bring in rows that have yet to move along. */
+  override fun onPreDraw(): Boolean { place(Ticker.now()); return true }
+  override fun onViewAttachedToWindow(view: View) {}
+  override fun onViewDetachedFromWindow(view: View) = stop()
+
+  private fun place(now: Long) {
+    val share = passage?.at(now) ?: return
+    val shown = if (share >= 1) view.height else (max(0, min(view.height, room)) * share).roundToInt()
+    val missing = view.height - shown
+    val below = LinkedHashSet<View>()
+    var node = view
+    var parent = node.parent as? ViewGroup
+    while (parent != null && parent !is ReactScrollView) {
+      for (at in 0 until parent.childCount) parent.getChildAt(at).let { if (it !== node && it.top >= node.bottom) below.add(it) }
+      node = parent
+      parent = node.parent as? ViewGroup
+    }
+    for (row in moved) if (row !in below) Shift.set(row, 0)
+    for (row in below) Shift.set(row, -missing)
+    moved = below
+    val clip = if (missing == 0) null else Rect(0, 0, view.width, shown)
+    if (clip != view.clipBounds) view.clipBounds = clip
+    // A list that gets shorter takes a reader near its end along.
+    val scroller = parent as? ReactScrollView ?: return
+    val end = max(0, node.height - missing - scroller.height)
+    if (!open && scroller.scrollY > end) scroller.scrollTo(scroller.scrollX, end)
+  }
+
+  private fun stop() {
+    Ticker.remove(this)
+    passage = null
+    for (row in moved) Shift.set(row, 0)
+    moved = emptySet()
+    view.clipBounds = null
+    view.removeOnAttachStateChangeListener(this)
+    watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
+    watched = null
+    all.remove(view)
+  }
+
+  companion object {
+    private val all = HashMap<View, Fold>()
+    fun of(view: View) = all.getOrPut(view) { Fold(view) }
+  }
+}
+
 /** One frame callback for every view that moves. An endless animation nobody can see rests until the screen changes. */
 private object Ticker : Choreographer.FrameCallback {
-  private val moving = LinkedHashSet<Motion>()
-  private val resting = LinkedHashSet<Motion>()
+  private val moving = LinkedHashSet<Moving>()
+  private val resting = LinkedHashSet<Moving>()
   private val watched = WeakHashMap<ViewTreeObserver, Unit>()
   private var posted = false
   private var frame = 0L
@@ -640,19 +747,19 @@ private object Ticker : Choreographer.FrameCallback {
    */
   fun now(): Long = if (moving.isEmpty()) SystemClock.uptimeMillis() else frame
 
-  fun add(motion: Motion) {
+  fun add(motion: Moving) {
     if (moving.isEmpty()) frame = SystemClock.uptimeMillis()
     moving.add(motion)
     post()
   }
 
-  fun remove(motion: Motion) {
+  fun remove(motion: Moving) {
     moving.remove(motion)
     resting.remove(motion)
   }
 
   /** Nothing becomes visible without the window being drawn. */
-  private fun rest(motion: Motion) {
+  private fun rest(motion: Moving) {
     moving.remove(motion)
     resting.add(motion)
     val drawing = motion.drawing
@@ -832,7 +939,8 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
   }
 
   private fun place(view: View) {
-    var y = view.top.toFloat()
+    val moved = Shift.of(view)
+    var y = view.top.toFloat() + moved
     var box = view.parent as? View
     while (box != null && box !is ReactScrollView) {
       y += box.top + box.translationY
@@ -842,7 +950,7 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
     val parent = view.parent as View
     val shift = if (top != null) (scroller.scrollY + top - y).coerceIn(0f, max(0, parent.height - view.bottom).toFloat())
     else (scroller.scrollY + scroller.height - bottom - y - view.height).coerceIn(-max(0, view.top).toFloat(), 0f)
-    if (view.translationY != shift) view.translationY = shift
+    if (view.translationY != shift + moved) view.translationY = shift + moved
   }
 
   companion object {
@@ -1118,6 +1226,7 @@ class MotionModule : Module() {
         orders.give(tag, when (entry.getString(1)) {
           "move" -> Move(value!!).let { move -> { view -> Motion.of(view).take(tag, move) } }
           "stick" -> { view -> Sticky.set(view, value) }
+          "fold" -> { val open = value!!.getBoolean("open"); val timing = Timing(value.getJSONObject("timing")); { view -> Fold.of(view).take(open, timing) } }
           "slide" -> { view -> sheets.side(tag, view, value?.getString("side")) }
           else -> value?.let(::Mask).let { mask -> { view ->
             val effects = Effects.of(view)

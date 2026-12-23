@@ -1,6 +1,6 @@
 /** Turns a style node's matched CSS declarations into React Native styles, resolved against the web's own tokens. */
 
-import { canMove, type Frame, type Mask, type Play, type Timing } from '../../modules/motion'
+import { canFold, canMove, type Fold, type Frame, type Mask, type Play, type Timing } from '../../modules/motion'
 import { curveOf, milliseconds, placeOf as placeAt, type Driven } from './motion'
 import { Platform, type TextStyle, type ViewStyle } from 'react-native'
 import { getEnv, styleVersion } from './env'
@@ -37,6 +37,8 @@ export interface Computed {
   readonly moving: boolean
   /** How the native side moves, fades and blurs the box; undefined when nothing of it does. */
   readonly driven: Driven | undefined
+  /** Which way the box folds, where CSS animates its height and the native side can fold it. */
+  readonly fold: Fold | undefined
   /** Milliseconds a changed `z-index` waits before it counts. */
   readonly lag: number
   /** A row item that may shrink natively past the width CSS keeps for its content. */
@@ -328,7 +330,7 @@ function transitions(css: Longhands, box: Style): boolean {
   return true
 }
 
-function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined, vars: Record<string, string>, context: { em: number }, color: string, plays: Play[]): boolean {
+function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined, vars: Record<string, string>, context: { em: number }, color: string, plays: Play[], folds: Fold[]): boolean {
   const frames: unknown[] = []
   const parts: Record<'duration' | 'delay' | 'iteration' | 'direction' | 'fill' | 'curve', unknown[]> = { duration: [], delay: [], iteration: [], direction: [], fill: [], curve: [] }
   const text = css['animation'] ?? css['animation-name']
@@ -357,6 +359,12 @@ function animations(css: Longhands, box: Style, scope: CompiledSheet | undefined
     curve = css['animation-timing-function'] ?? curve
     const duration = css['animation-duration'] ?? times[0] ?? '0s'
     const delay = css['animation-delay'] ?? times[1] ?? '0s'
+    if (canFold && css['folds'] !== undefined && Object.values(found.frames).every(declarations => declarations.every(([property]) => property === 'height' || property === 'overflow'))) {
+      const shape = curveOf(curve)
+      const start = (found.frames['from'] ?? found.frames['0%'])?.find(([property]) => property === 'height')?.[1]
+      folds.push({ open: start === '0', timing: { ms: milliseconds(duration), delayMs: milliseconds(delay), ...shape === undefined ? {} : { curve: shape } } })
+      continue
+    }
     const native: Record<string, Style> = {}
     const moved: Frame[] = []
     for (const [key, declarations] of Object.entries(found.frames)) {
@@ -956,7 +964,8 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
 
   const scope = set.animates
   const plays: Play[] = []
-  const animated = animations(css, box, scope, vars, context, color, plays)
+  const folds: Fold[] = []
+  const animated = animations(css, box, scope, vars, context, color, plays, folds)
   const driven = canMove ? drive(css, plays) : undefined
   const moved = transitions(css, box)
   const layer = transitionRows(css).find(row => row.property === 'z-index')
@@ -967,7 +976,7 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
     blur: blur === null ? 0 : length(blur[1] ?? '0', context)?.px ?? 0,
     mask: maskOf(css, scope, vars, context),
     columns: columnsText === undefined || columnsText === 'none' ? undefined : columnsText,
-    moving: animated || moved, driven, lag: layer === undefined ? 0 : milliseconds(layer.duration) + milliseconds(layer.delay),
+    moving: animated || moved, driven, fold: folds[0], lag: layer === undefined ? 0 : milliseconds(layer.duration) + milliseconds(layer.delay),
     yields, selectable: css['user-select'] === 'text' || css['user-select'] === 'all',
     sticky: position !== 'sticky' ? undefined : { top: length(css['top'] ?? 'auto', context)?.px, bottom: length(css['bottom'] ?? 'auto', context)?.px },
     fits, definite, collapses, margin: outer?.flex === true || outOfFlow ? undefined : length(css['margin-top'] ?? '0', context)?.px,

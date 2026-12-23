@@ -96,7 +96,7 @@ export type SlidePhase = 'start' | 'close' | 'open'
 
 interface Native {
   readonly canBlur: boolean
-  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide', value]`. */
+  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold', value]`. */
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   sheet?(tag: number, pulls: boolean): void
@@ -170,6 +170,23 @@ export function pullSheet(tag: number, onClose: () => void): () => void {
  * @param side - the side it leaves to, or null to stop.
  */
 export function slideView(tag: number, side: string | null): void { if (Platform.OS === 'android') order([tag, 'slide', side === null ? null : { side }]) }
+
+/** A box that folds open or shut, and how its height gets there. */
+export interface Fold {
+  readonly open: boolean
+  readonly timing: Timing
+}
+
+/** Whether {@link foldView} works here. */
+export const canFold = canMove && Platform.OS === 'android'
+
+/**
+ * Fold a box in a scrolling list open or shut without laying the list out again: the box keeps its full height, and is
+ * clipped while what is below it moves. One that is shut is to be taken out.
+ * @param tag - the box's native tag.
+ * @param fold - which way, and how.
+ */
+export function foldView(tag: number, fold: Fold): void { order([tag, 'fold', fold]) }
 
 /**
  * Hear of the pulls {@link slideView} allows.
