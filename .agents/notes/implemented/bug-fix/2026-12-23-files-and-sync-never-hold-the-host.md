@@ -27,4 +27,4 @@ A moved folder is reported by its own path, as on macOS, so the Files pane reads
 
 ## Consequences
 
-On the same server and folder the new watch held the event loop for at most 1.7 ms. Changes made in a folder before the first walk reaches it are not reported, as before. `host.spec.ts`, `nested.spec.ts` and `files-pane.client.spec.tsx` cover the changes; the Linux watch was also run there against moves, replaced folders, links and 2,000 new files. Loading whole chats and building the chat list still take up to about 180 ms each.
+On the same server and folder the new watch held the event loop for at most 1.7 ms. Changes made in a folder before the first walk reaches it are not reported, as before. `host.spec.ts`, `nested.spec.ts` and `files-pane.client.spec.tsx` cover the changes; the Linux watch was also run there against moves, replaced folders, links and 2,000 new files. Loading whole chats and building the chat list are [a separate decision](2026-12-23-long-chats-and-the-chat-list-let-other-work-run.md).

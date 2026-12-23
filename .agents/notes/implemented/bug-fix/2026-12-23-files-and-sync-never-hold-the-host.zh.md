@@ -27,4 +27,4 @@ Syncthing 每报告一批文件，`passOn` 都把每个共享文件夹与其他�
 
 ## Consequences
 
-在同一台服务器的同一个文件夹上，新的监听最多占用事件循环 1.7 毫秒。与之前一样，首次遍历到达某个文件夹之前在其中发生的变更不会报告。`host.spec.ts`、`nested.spec.ts` 与 `files-pane.client.spec.tsx` 覆盖这些变更；Linux 上的监听还在服务器上针对移动、被取代的文件夹、链接以及 2,000 个新文件运行过。加载整个对话和构建对话列表仍各需最多约 180 毫秒。
+在同一台服务器的同一个文件夹上，新的监听最多占用事件循环 1.7 毫秒。与之前一样，首次遍历到达某个文件夹之前在其中发生的变更不会报告。`host.spec.ts`、`nested.spec.ts` 与 `files-pane.client.spec.tsx` 覆盖这些变更；Linux 上的监听还在服务器上针对移动、被取代的文件夹、链接以及 2,000 个新文件运行过。加载整个对话和构建对话列表见[另一项决定](2026-12-23-long-chats-and-the-chat-list-let-other-work-run.zh.md)。
