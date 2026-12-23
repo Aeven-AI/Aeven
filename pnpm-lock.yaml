@@ -10778,6 +10778,9 @@ importers:
       '@aeven/subprocess':
         specifier: workspace:^
         version: link:../../subprocess/subprocess
+      '@aeven/subprocess-local':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess-local
       '@aeven/timeout':
         specifier: workspace:^
         version: link:../../util/timeout
@@ -11511,6 +11514,12 @@ importers:
       '@aeven/skill':
         specifier: workspace:^
         version: link:../../skill/skill
+      '@aeven/subprocess':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess
+      '@aeven/subprocess-local':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess-local
       '@aeven/sync':
         specifier: workspace:^
         version: link:../../sync/sync

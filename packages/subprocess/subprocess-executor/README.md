@@ -63,7 +63,7 @@ A command started through a launcher has the same pid, process group, stdio, exi
 
 ### One command
 
-The helper starts each launcher as a detached `bash` that blocks reading a script from descriptor 3, and passes its stdin, stdout, stderr, and control pipe to the Host over IPC as open descriptors, then reports its pid. To start a command, the Host takes a ready launcher, writes `cd -- <cwd> && exec /usr/bin/env -i <environment> <program> <args>` to the control pipe, and closes it; the launcher becomes the command. Output streams straight into the Host's collectors through the handed-over pipes. The helper, as the launcher's parent, reports its exit status; signals and tree termination go from the Host to the process group as before.
+The helper starts each launcher as a detached `bash` that blocks reading a script from descriptor 3, and passes its stdin, stdout, stderr, and control pipe to the Host over IPC as open descriptors, then reports its pid. To start a command, the Host takes a ready launcher, writes `cd -- <cwd> && export <credentials> && exec /usr/bin/env <environment> <program> <args>` to the control pipe, and closes it; the launcher becomes the command. Variables whose names look like credentials (`KEY`, `PASSWORD`, `SECRET`, `TOKEN`, `AUTH`, `CREDENTIAL`) are exported by the shell and never appear in an argument list, which other local users can read; the names bash adds itself are removed, so the command's environment is exactly the one it was given. Output streams straight into the Host's collectors through the handed-over pipes. The helper, as the launcher's parent, reports its exit status; signals and tree termination go from the Host to the process group as before.
 
 ### Ending
 

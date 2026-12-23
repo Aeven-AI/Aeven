@@ -3785,6 +3785,12 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
+  /**
+   * Start the server through the mounted subprocess provider (`ctx.subprocess`), which owns how it starts and ends its
+   * whole process tree. Absent or false, the MCP SDK forks the Host for it, which holds the event loop of a large Host
+   * for tens of milliseconds per server. On, a missing provider fails the connection.
+   */
+  managedProcess?: boolean
   /** Raw MCP tool names admitted to the registry; omission admits every discovered tool. */
   allowedTools?: string[]
   /** Per-tool-call timeout in milliseconds. */
@@ -4753,6 +4759,8 @@ Source: [`packages/context/reply-language/src/index.ts`](../packages/context/rep
 <a id="aevensandbox-jail"></a>
 
 ## `@aeven/sandbox-jail`
+
+Requires: `subprocess`
 
 ```ts config-catalog
 /** Plugin config. */

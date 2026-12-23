@@ -63,7 +63,7 @@ kind: "package-reference"
 
 ### 一条命令
 
-辅助进程把每个启动器作为 detached 的 `bash` 启动，它阻塞在从描述符 3 读取脚本上；辅助进程通过 IPC 把它的 stdin、stdout、stderr 和控制管道作为打开的描述符交给 Host，然后报告其 pid。启动命令时，Host 取一个就绪的启动器，把 `cd -- <cwd> && exec /usr/bin/env -i <environment> <program> <args>` 写入控制管道并关闭它；启动器随即成为该命令。输出通过交接来的管道直接流入 Host 的收集器。辅助进程作为启动器的父进程报告其退出状态；信号和进程树终止仍像以前一样由 Host 发往进程组。
+辅助进程把每个启动器作为 detached 的 `bash` 启动，它阻塞在从描述符 3 读取脚本上；辅助进程通过 IPC 把它的 stdin、stdout、stderr 和控制管道作为打开的描述符交给 Host，然后报告其 pid。启动命令时，Host 取一个就绪的启动器，把 `cd -- <cwd> && export <credentials> && exec /usr/bin/env <environment> <program> <args>` 写入控制管道并关闭它；启动器随即成为该命令。名称像凭据的变量（`KEY`、`PASSWORD`、`SECRET`、`TOKEN`、`AUTH`、`CREDENTIAL`）由 shell 导出，绝不会出现在其他本地用户可读取的参数列表中；bash 自己添加的名称会被移除，因此命令的环境与给定的完全一致。输出通过交接来的管道直接流入 Host 的收集器。辅助进程作为启动器的父进程报告其退出状态；信号和进程树终止仍像以前一样由 Host 发往进程组。
 
 ### 结束
 
