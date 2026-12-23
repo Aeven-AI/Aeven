@@ -1214,7 +1214,7 @@ class MotionModule : Module() {
       Prop("share") { view: Backdrop, part: Float -> view.setShare(part) }
     }
 
-    Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S))
+    Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S), "canFold" to true, "canSlide" to true)
 
     Function("carry") { given: String ->
       listen()
