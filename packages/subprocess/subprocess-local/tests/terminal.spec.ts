@@ -252,24 +252,6 @@ describe('LocalTerminalHandle', () => {
     expect(pty.kills).toEqual(['SIGTERM'])
   })
 
-  it('leaves processes of another user to the shell that launched them', async () => {
-    const pty = new FakePty()
-    const inspector = new FakeInspector()
-    const jailed = { pid: 124, started: 'jailed' }
-    inspector.members = [jailed]
-    inspector.alive.add(124)
-    vi.spyOn(inspector, 'signalProcess').mockImplementation(({ pid }) => {
-      if (pid === 124) throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' })
-    })
-    // The launcher ends its command as it ends, a moment later.
-    pty.onKill = () => { setTimeout(() => { inspector.alive.delete(124) }, 5) }
-    const handle = new LocalTerminalHandle(pty.asPty(), inspector, 1000)
-    const started = Date.now()
-    await handle.terminate()
-    expect(pty.kills).toEqual(['SIGTERM'])
-    expect(Date.now() - started).toBeLessThan(500)
-  })
-
   it('keeps an early exit wait pending through descendant cleanup', async () => {
     vi.useFakeTimers()
     const pty = new FakePty()
@@ -411,6 +393,38 @@ describe('LocalTerminalHandle', () => {
     expect(retry).not.toBe(first)
     await retry
     expect(inspector.processes).toEqual([[late.pid, 'SIGTERM'], [late.pid, 'SIGKILL']])
+  })
+
+  it('stops the launcher of descendants that run as another user, which then leave', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    const inspector = new FakeInspector()
+    inspector.members = [{ pid: 124, started: 'waiter' }, { pid: 125, started: 'jailed-shell' }]
+    inspector.alive.add(124).add(125)
+    inspector.signalProcess = () => { throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' }) }
+    // The launcher ends what it started once it is gone itself.
+    pty.onKill = () => { setTimeout(() => { inspector.alive.clear() }, 5) }
+    const handle = makeHandle(pty, inspector, 20)
+
+    const closed = handle.terminate()
+    await vi.advanceTimersByTimeAsync(200)
+    await closed
+    expect(pty.kills).toEqual(['SIGTERM'])
+    expect(await handle.done).toEqual({ exitCode: null, signal: 'SIGTERM' })
+  })
+
+  it('reports descendants of another user that outlive their launcher', async () => {
+    vi.useFakeTimers()
+    const pty = new FakePty()
+    const inspector = new FakeInspector()
+    inspector.members = [{ pid: 124, started: 'jailed-shell' }]
+    inspector.alive.add(124)
+    inspector.signalProcess = () => { throw Object.assign(new Error('kill EPERM'), { code: 'EPERM' }) }
+    const handle = makeHandle(pty, inspector, 10)
+    const failed = expect(handle.terminate()).rejects.toThrow('surviving pids: 124')
+    await vi.advanceTimersByTimeAsync(200)
+    await failed
+    expect(pty.kills).toEqual(['SIGTERM'])
   })
 
   it('retains captured descendants after reparenting', async () => {
