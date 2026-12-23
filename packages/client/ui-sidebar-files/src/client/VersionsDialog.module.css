@@ -278,8 +278,8 @@
 }
 
 /* On a narrow window the versions are a strip that scrolls sideways under the heading, each day over its own, and the
-   changes take the rest. */
-@media (max-width: 768px) {
+   changes take the rest. A phone turned sideways has no height for that and keeps the columns. */
+@media (max-width: 768px) and (orientation: portrait), (max-width: 768px) and (min-height: 501px) {
   .sheet {
     --versions-inset: 20px;
 
@@ -362,6 +362,17 @@
   }
 
   /* The heading's close disc closes the modal; Restore takes the row. */
+  .footer > :first-child:not(:only-child) {
+    display: none;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .sheet {
+    --versions-margins: 24px;
+  }
+
+  /* As on a narrow window, the heading's close disc closes the modal and Restore takes the row. */
   .footer > :first-child:not(:only-child) {
     display: none;
   }

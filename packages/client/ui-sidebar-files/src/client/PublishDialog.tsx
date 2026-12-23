@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   Button, IconCloseOutline16, IconEditOutline16, IconLucideCheck, IconLucideCopy, IconLucideGlobe, IconLucideGlobeX, IconLucideLink,
-  IconLucideRefreshCw, Modal, Tooltip, writeClipboard,
+  IconLucideRefreshCw, Modal, ScrollFade, Tooltip, writeClipboard,
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import {
@@ -195,101 +195,103 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
             <IconCloseOutline16 size={14} />
           </button>
         </header>
-        {/* Both states' texts take the same place and the taller one sets the height, so publishing or unpublishing
-            never resizes the dialog; the other state's text stays hidden. */}
-        <div className={css.publishIntroStack}>
-          <div data-shown={published === null || undefined} aria-hidden={published !== null || undefined}>
-            <p className={css.publishIntroTitle}>{t('publish.introTitle')}</p>
-            <p className={css.publishIntro}>{t('publish.description')}</p>
-          </div>
-          <div data-shown={published !== null || undefined} aria-hidden={published === null || undefined}>
-            <p className={css.publishIntro}>
-              {t('publish.liveDescription', {
-                time: new Date(published?.at ?? Date.now()).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
-              })}
-            </p>
-          </div>
-        </div>
-        <section className={css.publishSection}>
-          <h3 className={css.publishLabel}>{t('publish.address')}</h3>
-          <div
-            className={css.publishAddressCard}
-            data-filling={filling || undefined}
-          >
-            <span
-              className={css.publishProgress}
-              data-filling={filling || undefined}
-              style={{ '--avn-publish-progress': String(progress) } as CSSProperties}
-              aria-hidden="true"
-            />
-            <div className={css.publishAddress}>
-              {editing
-                ? (
-                  <>
-                    <IconLucideGlobe className={css.publishGlobe} />
-                    <span className={css.publishField}>
-                      <input
-                        ref={input}
-                        className={css.publishName}
-                        value={name}
-                        size={Math.max(name.length, 3)}
-                        aria-label={t('publish.address')}
-                        spellCheck={false}
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        readOnly={busy}
-                        onChange={(event) => { setName(event.target.value); setStatus('idle') }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape') event.stopPropagation()
-                          // The name being saved is the one in the field until the Host answered.
-                          if (busy) return
-                          if (event.key === 'Enter') void rename()
-                          else if (event.key === 'Escape') cancel()
-                        }}
-                      />
-                      <span className={css.publishSuffix}>{site.hostSuffix}</span>
-                    </span>
-                  </>
-                )
-                : published !== null
-                  ? (
-                    // Published, the address is a link: it opens the page everyone can read.
-                    <a
-                      className={css.publishLink}
-                      href={published.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      {shownAddress}
-                    </a>
-                  )
-                  : (
-                    <span className={css.publishLink}>
-                      {shownAddress}
-                    </span>
-                  )}
-              {!editing && (
-                <>
-                  <Tooltip label={t('publish.editName')} side="top" boundary={addressCard}>
-                    <button type="button" className={css.publishIcon} aria-label={t('publish.editName')} onClick={() => { if (!busy) setEditing(true) }}>
-                      <IconEditOutline16 />
-                    </button>
-                  </Tooltip>
-                  <Tooltip label={copied ? t('publish.copied') : t('publish.copyLink')} side="top" boundary={addressCard}>
-                    <button
-                      type="button"
-                      className={css.publishIcon}
-                      aria-label={t('publish.copyLink')}
-                      onClick={() => { void writeClipboard(published?.url ?? site.address).then(setCopied) }}
-                    >
-                      {copied ? <IconLucideCheck /> : <IconLucideCopy />}
-                    </button>
-                  </Tooltip>
-                </>
-              )}
+        <ScrollFade className={css.publishBody}>
+          {/* Both states' texts take the same place and the taller one sets the height, so publishing or unpublishing
+              never resizes the dialog; the other state's text stays hidden. */}
+          <div className={css.publishIntroStack}>
+            <div data-shown={published === null || undefined} aria-hidden={published !== null || undefined}>
+              <p className={css.publishIntroTitle}>{t('publish.introTitle')}</p>
+              <p className={css.publishIntro}>{t('publish.description')}</p>
+            </div>
+            <div data-shown={published !== null || undefined} aria-hidden={published === null || undefined}>
+              <p className={css.publishIntro}>
+                {t('publish.liveDescription', {
+                  time: new Date(published?.at ?? Date.now()).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
+                })}
+              </p>
             </div>
           </div>
-        </section>
+          <section className={css.publishSection}>
+            <h3 className={css.publishLabel}>{t('publish.address')}</h3>
+            <div
+              className={css.publishAddressCard}
+              data-filling={filling || undefined}
+            >
+              <span
+                className={css.publishProgress}
+                data-filling={filling || undefined}
+                style={{ '--avn-publish-progress': String(progress) } as CSSProperties}
+                aria-hidden="true"
+              />
+              <div className={css.publishAddress}>
+                {editing
+                  ? (
+                    <>
+                      <IconLucideGlobe className={css.publishGlobe} />
+                      <span className={css.publishField}>
+                        <input
+                          ref={input}
+                          className={css.publishName}
+                          value={name}
+                          size={Math.max(name.length, 3)}
+                          aria-label={t('publish.address')}
+                          spellCheck={false}
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          readOnly={busy}
+                          onChange={(event) => { setName(event.target.value); setStatus('idle') }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Escape') event.stopPropagation()
+                            // The name being saved is the one in the field until the Host answered.
+                            if (busy) return
+                            if (event.key === 'Enter') void rename()
+                            else if (event.key === 'Escape') cancel()
+                          }}
+                        />
+                        <span className={css.publishSuffix}>{site.hostSuffix}</span>
+                      </span>
+                    </>
+                  )
+                  : published !== null
+                    ? (
+                      // Published, the address is a link: it opens the page everyone can read.
+                      <a
+                        className={css.publishLink}
+                        href={published.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        {shownAddress}
+                      </a>
+                    )
+                    : (
+                      <span className={css.publishLink}>
+                        {shownAddress}
+                      </span>
+                    )}
+                {!editing && (
+                  <>
+                    <Tooltip label={t('publish.editName')} side="top" boundary={addressCard}>
+                      <button type="button" className={css.publishIcon} aria-label={t('publish.editName')} onClick={() => { if (!busy) setEditing(true) }}>
+                        <IconEditOutline16 />
+                      </button>
+                    </Tooltip>
+                    <Tooltip label={copied ? t('publish.copied') : t('publish.copyLink')} side="top" boundary={addressCard}>
+                      <button
+                        type="button"
+                        className={css.publishIcon}
+                        aria-label={t('publish.copyLink')}
+                        onClick={() => { void writeClipboard(published?.url ?? site.address).then(setCopied) }}
+                      >
+                        {copied ? <IconLucideCheck /> : <IconLucideCopy />}
+                      </button>
+                    </Tooltip>
+                  </>
+                )}
+              </div>
+            </div>
+          </section>
+        </ScrollFade>
         <footer className={css.publishFooter}>
           {editing
             ? (

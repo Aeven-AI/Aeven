@@ -5,7 +5,7 @@
  * @module
  */
 import type { ReactNode } from 'react'
-import { Button, IconCloseOutline16, IconLucideCheck, Modal, Spinner } from '@aeven/client-ui-primitives'
+import { Button, IconCloseOutline16, IconLucideCheck, Modal, ScrollFade, Spinner } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import css from './PhoneSheet.module.css'
 
@@ -53,7 +53,7 @@ export function PhoneSheet<Id extends string>({ title, stage, ways, way, onWay, 
               <IconCloseOutline16 size={14} />
             </button>
           </header>
-          <div className={css.room}>
+          <ScrollFade className={css.room}>
             <div className={css.stage}>{stage}</div>
             <div className={css.side}>
               <div className={css.ways} role="group">
@@ -66,7 +66,7 @@ export function PhoneSheet<Id extends string>({ title, stage, ways, way, onWay, 
               </div>
               <div className={css.body}>{children}</div>
             </div>
-          </div>
+          </ScrollFade>
         </div>
       </Modal>
       {problem !== null && <SheetProblem problem={problem} onRead={onProblemRead} t={t} />}

@@ -760,7 +760,7 @@
     flex-direction: column;
     box-sizing: border-box;
     height: 100%;
-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+    padding: env(safe-area-inset-top, 0px) 0 0;
   }
 
   /* The sheet starts below the window controls of the macOS desktop shell. */
@@ -772,7 +772,7 @@
     align-items: center;
     box-sizing: border-box;
     height: 56px;
-    padding: 0 16px;
+    padding: 0 calc(16px + env(safe-area-inset-right, 0px)) 0 calc(16px + env(safe-area-inset-left, 0px));
   }
 
   .title {
@@ -797,6 +797,7 @@
 
   .side {
     display: block;
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
   }
 
   /* The upper part of the app; the stage cuts the rest. */
@@ -814,7 +815,7 @@
   .screens {
     position: static;
     gap: 0;
-    padding: 0;
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
   }
 
   .view {
@@ -922,6 +923,30 @@
     width: 100%;
     height: var(--dsw-aeven-control-size);
     border-radius: 999px;
+  }
+}
+
+/* On a phone turned sideways the heading stays, and what lies under it scrolls under a fade. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .card[role='dialog'] {
+    max-height: none;
+    overflow: hidden;
+  }
+
+  .header {
+    flex: none;
+  }
+
+  .room[data-fade-top] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px);
+  }
+
+  .room[data-fade-bottom] {
+    mask-image: linear-gradient(to top, transparent, black 24px);
+  }
+
+  .room[data-fade-top][data-fade-bottom] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent);
   }
 }
 
