@@ -261,5 +261,5 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Pictures drawn as vectors (`.svg`) from the server go without the sign-in and are refused (found 2026-12-23)
 - [ ] Launch dialog: choosing an app icon needs a canvas and `createImageBitmap`, which the phone does not have (found 2026-12-23, not tried)
 - [x] Browser: after a page that could not open, the loading line and the reload button never stopped, and a raw white "Error loading page" view covered the pane. Android announces its own error page as one more load that never ends; that signal is left out, and the system's reason stands on the pane's own background. Seen right on Android for a failed page, a reload, a working page after it and back; the iPhone still has to be seen.
-- [ ] After a restart on Created, Inspiration or Bots the app opens a new chat; a web reload keeps the page.
-- [ ] The dialog "Available in Aeven Desktop" and its button spell the name "Aeven" instead of "Æven" (web too).
+- [x] After a restart on Created, Inspiration or Bots the app opened a new chat; a web reload keeps the page. The app now keeps its address when it leaves the screen and starts there once. Seen right on Android for Created and Inspiration.
+- [ ] The dialog "Available in Aeven Desktop" and its button spell the name "Aeven" instead of "Æven". So do 14 of the web client's dictionaries: a task of its own, in the shared code on main.

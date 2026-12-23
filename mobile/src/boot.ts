@@ -4,7 +4,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { Appearance } from 'react-native'
+import { Appearance, AppState } from 'react-native'
 import { Context } from '@deepseek-ai/cordis'
 import * as auth from '@aeven/client-ui-auth-aeven'
 import { DEFAULT_MOBILE_FONT_SIZE, secondaryFontSize, THEME_PREFERENCE_ATTRIBUTE } from '../../packages/client/ui-theme/src/theme-settings'
@@ -22,6 +22,7 @@ import { ROSTER } from './roster'
 import { setAppearance, type Preference } from '../modules/app-appearance'
 
 const PAGE_KEY = 'aeven.page'
+const PLACE_KEY = 'aeven.place'
 const THEME_KEY = 'aeven.theme'
 const STORAGE_PREFIX = 'web:'
 
@@ -99,6 +100,20 @@ async function loadPage(): Promise<Record<string, unknown>> {
   if (kept === null) return await fresh
   fresh.catch(() => { /* Offline: the kept values stand until a start that reaches the server. */ })
   return JSON.parse(kept) as Record<string, unknown>
+}
+
+/**
+ * The address the app was left at, as a reload of the web page keeps it. It is good for one start: a page that ends the
+ * app leaves none, so the next start opens a chat.
+ */
+async function takePlace(): Promise<string> {
+  AppState.addEventListener('change', (state) => {
+    const { pathname, search, hash } = window.location
+    if (state === 'background') void AsyncStorage.setItem(PLACE_KEY, pathname + search + hash)
+  })
+  const place = await AsyncStorage.getItem(PLACE_KEY)
+  await AsyncStorage.removeItem(PLACE_KEY)
+  return place ?? '/'
 }
 
 /** Fill the synchronous storage and keep it written through. */
@@ -211,8 +226,9 @@ export async function boot(): Promise<void> {
     container.parentElement = document.body
     trace('[boot] start')
     await paintTheme()
-    window.location.move(new URL(`${APP_ORIGIN}/`))
-    window.history.replaceState(null, '', `${APP_ORIGIN}/`)
+    const place = `${APP_ORIGIN}${await takePlace()}`
+    window.location.move(new URL(place))
+    window.history.replaceState(null, '', place)
     // A path is relative to the page in the web client; native fetch needs the whole address.
     window['fetch'] = (input: unknown, init?: RequestInit) => fetch((typeof input === 'string' || input instanceof URL ? new URL(input, `${APP_ORIGIN}/`).href : input) as never, init)
     installShell()
