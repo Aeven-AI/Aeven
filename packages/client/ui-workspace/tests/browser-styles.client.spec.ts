@@ -95,6 +95,8 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(rowDeclarations('.sessionRow')?.get('height')).toBe('var(--dsw-aeven-control-size)')
     expect(rowDeclarations('.sessionRow .title')?.get('padding')).toBe('0 8px')
     expect(rowDeclarations('.sessionLink')?.get('padding-right')).toBe('36px')
+    // On a phone, whose sidebar is narrower.
+    expect(rowDeclarations('.sessionRow .sessionLink')?.get('padding-right')).toBe('8px')
     expect(rowDeclarations('.searchResultRow')?.get('min-height')).toBe('48px')
     expect(rowDeclarations('.sessionRow.selected')?.get('background'))
       .toBe('transparent')
