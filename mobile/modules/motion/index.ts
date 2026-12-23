@@ -107,6 +107,7 @@ interface Native {
   /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink' | 'keep' | 'seen', value]`. */
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
+  scrollAcross?(tag: number, x: number, content: number): void
   glide?(tag: number, y: number, floor: boolean, ms: number): void
   sheet?(tag: number, pulls: boolean): void
   flip?(left: boolean): void
@@ -172,6 +173,17 @@ export const canSettle = native?.scroll !== undefined
  * @param content - the content's height in points in that layout.
  */
 export function scrollView(tag: number, y: number | null, by: number, content: number): void { native?.scroll?.(tag, y, by, content) }
+
+/** Whether {@link scrollAcross} works here. */
+export const canSettleAcross = native?.scrollAcross !== undefined
+
+/**
+ * Scroll a view sideways, as {@link scrollView} does down.
+ * @param tag - the scroll view's native tag.
+ * @param x - the offset in points.
+ * @param content - the content's width in points in the layout the offset was computed for.
+ */
+export function scrollAcross(tag: number, x: number, content: number): void { native?.scrollAcross?.(tag, x, content) }
 
 /** Whether {@link glideView} works here. */
 export const canGlide = native?.glide !== undefined

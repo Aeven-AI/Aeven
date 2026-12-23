@@ -5,7 +5,7 @@
  * records whose attributes and variables feed the cascade, which is how the theme plugin restyles the app.
  */
 
-import { canGlide, canSettle, glideView, scrollView, type Place } from '../../modules/motion'
+import { canGlide, canSettle, canSettleAcross, glideView, scrollAcross, scrollView, type Place } from '../../modules/motion'
 import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
 import { classesOf, matches, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
@@ -545,7 +545,9 @@ export class DomElement extends DomTarget {
       return
     }
     this.owed = undefined
-    part.native?.scrollTo?.({ x: this.scroll.x, y: this.scroll.y, animated: false })
+    // The content that makes room for this offset may not be on screen yet.
+    if (canSettleAcross && x1 > 0 && by === 0 && part.native?.__nativeTag !== undefined) scrollAcross(part.native.__nativeTag, x1, this.scrollWidth)
+    else part.native?.scrollTo?.({ x: this.scroll.x, y: this.scroll.y, animated: false })
   }
   /** Travel to an offset on the UI thread; the position here follows from its events. */
   private glide(top: number, left: number, by: number): void {

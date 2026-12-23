@@ -449,8 +449,8 @@ function scrollStyles(box: Record<string, unknown>, across: boolean): { outer: o
   let parts = scrollParts.get(box)
   if (parts === undefined) {
     const outer: Record<string, unknown> = {}
-    // What scrolls sideways is at least as wide as the box, as a block in it is.
-    const inner: Record<string, unknown> = across ? { minWidth: '100%', ...box['flexDirection'] === undefined ? { flexDirection: 'column' } : {} } : { flexGrow: 1 }
+    // The content fills the box. Not with a `minWidth` of 100%: natively that is measured against what is around the box, which lets a narrow box scroll past its content.
+    const inner: Record<string, unknown> = { flexGrow: 1, ...across && box['flexDirection'] === undefined ? { flexDirection: 'column' } : {} }
     for (const key in box) (CONTENT_KEYS.has(key) ? inner : outer)[key] = box[key]
     // React Native gives a scroll view `flexGrow: 1`; the web box only grows when its CSS says so.
     outer['flexGrow'] ??= 0

@@ -79,7 +79,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Right sidebar's tabs stayed scrolled out of view after closing one
 - [ ] Web preview
 - [x] App preview (does nothing, crashed before)
-- [ ] File details alignment
+- [x] File details alignment (2026-12-23, 16:42). The path bar scrolled 24 px past its end, so the file's name stood away from the buttons and folders were hidden for nothing: a sideways scroller narrower than the page took the page's width for its content. All sideways scrollers fixed. The app card's file icons stand 2 px in, as on web
 
 ## Whole app
 
@@ -154,7 +154,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Recorder: square behind the round glass buttons, the conversation's picture seen through them, buttons cut off at the bottom
 - [~] Recorder records on Android: live transcript, on with the screen off, one AAC file (tested on the emulator). Still to test: saving, other apps' sound after the system's prompt, a real phone. iOS has a recorder since 2026-12-23, 16:20, which goes on with the screen locked and after a phone call; it is built and opens, but nobody has recorded with it yet: Apple's microphone question has to be answered by the user first
 - [ ] Check every pane of the right sidebar on the emulator, not only that it draws: open it, use it, close it
-- [ ] Meeting recorder like the desktop: local Whisper, local speaker labels, and on Android the sound of other apps (asked again 2026-12-22, 18:35)
+- [ ] Meeting recorder like the desktop: local Whisper, local speaker labels (asked again 2026-12-22, 18:35, and 2026-12-23, 16:45). No sound of other apps: it needs the screen share question
 - [x] The conversation jumped 120 px while the file details unfolded and stopped short of its end; the native scroller now keeps it there in the same frame (filmed)
 - [ ] Recorder like Granola: in-person meetings through the microphone, on with the screen locked, transcript and notes afterwards. Calls inside the app (Granola's dialer, iPhone only) need a telephony service: to be decided by the user
 - [~] A conversation stood in the wrong place for one frame while older messages loaded (an order for a layout that came late was applied to the old one)
@@ -178,7 +178,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Code view: Enter, Backspace at the start of a line and a tap on another line keep the keyboard, the colours and the caret
 - [x] Keyboard stays over the conversation after the sidebar with its field closed
 - [x] Terminal: keys typed fast went out one request at a time (about 150 ms each); they leave together now, 21 characters in about 0.35 s instead of 3 s
-- [~] A new tab in the right sidebar opened out of sight
+- [x] A new tab in the right sidebar opened out of sight (again on 2026-12-23, 16:42: the Recorder tab without its ×). Android got the order to scroll before it had the tab, or before the strip itself existed; the order waits for both now. Seen right 3 of 3 times after a start and 3 of 3 for a tab just opened
 - [x] The chosen tab of the right sidebar was out of sight after a start
 - [x] File search: letters typed fast came out scrambled ("app.json" as ".jsonapp") and found the wrong files
 - [x] File search: the typed text was invisible (a one-line field without a stated height was 0 high)
@@ -250,4 +250,5 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Recorder, most important: neither the recording nor the app may go to sleep while it records (2026-12-23, 16:05). As on the web the screen now stays on while recording and while a reply runs. With the screen off or another app in front, the microphone, the app's timers and the network go on (emulator, forced into deep sleep: every second counted, every request answered). Before, all timers stopped, and with them reconnecting. Still to test: a real phone, an hour long
 - [ ] Recorder: when the system ends the app during a recording, the sound file is unusable, because its index is only written at the end
 - [x] Recorder: the screen share popup when a recording starts is weird (2026-12-23, 16:00). It is gone: Android asks to share the whole screen before it gives other apps' sound, and the web on a phone records the microphone alone. Other apps' sound comes back only as an own choice, if wanted
-- [~] Recorder, Android: a switch "Sound of other apps", off at first; Android's screen share question comes only with it on (user 2026-12-23, 16:25). Declining it records the microphone alone and says so. Not tested: accepting it, on a real phone
+- [~] Recorder: never asks to share the screen (user 2026-12-23, 16:45: "I do not want the question asked", "Follow mobile web"). It records the microphone, as the mobile web does; the switch "Sound of other apps" of 16:25 and the screen share behind it are gone on both systems
+- [ ] Recorder and dictation: transcribe with local Whisper, as the desktop does (asked again 2026-12-23, 16:45: "with local whisper like desktop")

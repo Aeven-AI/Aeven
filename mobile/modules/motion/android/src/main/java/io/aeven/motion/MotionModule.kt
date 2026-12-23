@@ -27,6 +27,7 @@ import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UIManager
@@ -979,7 +980,7 @@ private class Orders(private val find: (Int) -> View?, private val settle: (View
  * rows it was computed for, where the old content ends it; here it follows the mount, before the frame is drawn.
  */
 @OptIn(UnstableReactNativeAPI::class)
-private class Scrolls : UIManagerListener {
+private class Scrolls(private val find: (Int) -> View?) : UIManagerListener {
   private class Wanted(val view: ReactScrollView, val y: Int, val by: Int, val content: Int, val since: Long)
 
   private var waiting: Wanted? = null
@@ -1032,6 +1033,31 @@ private class Scrolls : UIManagerListener {
     // The end is that of the layout on screen, also when the one it was computed for has not come in time.
     val y = if (wanted.y >= 0 && ends[wanted.view] == true) end else (if (wanted.y < 0) wanted.view.scrollY + wanted.by else wanted.y).coerceIn(0, end)
     wanted.view.scrollToPreservingMomentum(wanted.view.scrollX, y)
+  }
+
+  private class Across(val x: Int, val content: Int, val since: Long) { var from: Int? = null }
+  /** By the scroller's tag: the first scroll of a scroller can come before the scroller itself is mounted. */
+  private val across = HashMap<Int, Across>()
+
+  /** @param content the content's width the offset was computed for. */
+  fun scrollAcross(tag: Int, x: Int, content: Int) {
+    across[tag] = Across(x, content, SystemClock.uptimeMillis())
+    settleAcross()
+  }
+
+  /** A strip in a closed pane gets its layout when the pane opens, so a mounted one waits for as long as it takes. */
+  private fun settleAcross() {
+    if (across.isEmpty()) return
+    across.entries.removeAll { (tag, wanted) ->
+      val view = find(tag) as? HorizontalScrollView ?: return@removeAll wanted.from != null || SystemClock.uptimeMillis() - wanted.since > 10_000
+      // The reader moved it meanwhile.
+      if (view.scrollX != (wanted.from ?: view.scrollX.also { wanted.from = it })) return@removeAll true
+      val laidOut = view.getChildAt(0)?.width ?: 0
+      val room = max(0, laidOut - view.width)
+      val ready = view.width > 0 && (room >= wanted.x || abs(laidOut - wanted.content) <= 1)
+      if (ready) view.scrollTo(min(wanted.x, room), 0)
+      ready
+    }
   }
 
   /** The rows in sight of a scroller's list, topmost first, and how far down its content each stood before a mount. */
@@ -1092,9 +1118,10 @@ private class Scrolls : UIManagerListener {
     }
     kept.clear()
     settle()
+    settleAcross()
   }
 
-  override fun didDispatchMountItems(uiManager: UIManager) = settle()
+  override fun didDispatchMountItems(uiManager: UIManager) { settle(); settleAcross() }
   override fun willDispatchViewUpdates(uiManager: UIManager) {}
   override fun didScheduleMountItems(uiManager: UIManager) {}
 
@@ -1457,7 +1484,7 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
 /** Moves, fades, blurs and masks mounted views on the UI thread and the GPU; JavaScript only starts a movement. */
 class MotionModule : Module() {
   private val main = Handler(Looper.getMainLooper())
-  private val scrolls = Scrolls()
+  private val scrolls = Scrolls { appContext.findView<View>(it) }
   private val orders = Orders({ appContext.findView<View>(it) }, { Motion.known(it)?.apply(Ticker.now()) })
   private val sheets = Sheets({ sendEvent("onSheetClosed", mapOf("tag" to it)) }) { tag, phase -> sendEvent("onSlide", mapOf("tag" to tag, "phase" to phase)) }
   private var listening = false
@@ -1533,6 +1560,15 @@ class MotionModule : Module() {
         val view = appContext.findView<View>(tag) as? ReactScrollView ?: return@post
         sheets.watch(view)
         scrolls.glide(view, (y * view.resources.displayMetrics.density).roundToInt(), floor, ms)
+      }
+      Unit
+    }
+
+    Function("scrollAcross") { tag: Int, x: Double, content: Double ->
+      listen()
+      main.post {
+        val density = appContext.reactContext?.resources?.displayMetrics?.density ?: return@post
+        scrolls.scrollAcross(tag, (x * density).roundToInt(), (content * density).roundToInt())
       }
       Unit
     }
