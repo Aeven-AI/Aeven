@@ -4,6 +4,7 @@
  * opening again when the finger lets go too early. A tap on a sidebar's button moves it at once; the page follows.
  */
 
+import { Keyboard } from 'react-native'
 import { flipSidebar, onSlide } from '../../modules/motion'
 import { document, type DomElement } from '../dom/document'
 import { beforePaint } from '../dom/priority'
@@ -27,7 +28,9 @@ const press = (selector: string): void => { beforePaint(() => { document.querySe
 const FLIPS = ['[class*="navFold"] button[aria-expanded],[class*="contentBlocker"]', '[class*="cornerDock"] button[aria-expanded]:not([aria-haspopup])']
 document.addEventListener('tap', (event) => {
   const side = FLIPS.findIndex(selector => (event.target as DomElement | null)?.closest(selector) != null)
-  if (side >= 0) flipSidebar(side === 0)
+  if (side < 0) return
+  flipSidebar(side === 0)
+  Keyboard.dismiss()
 })
 
 onSlide((phase) => {

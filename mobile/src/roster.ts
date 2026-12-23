@@ -67,12 +67,9 @@ import * as p58 from '@aeven/client-connection/client'
 import * as p59 from '@aeven/api-terminal-controller/client'
 import * as p60 from '@aeven/subscription-auth/client'
 import * as p61 from '@aeven/client-ui-workspace-name/client'
-import * as phoneWhisper from './native/whisper'
 
 /** Plugin modules by package name. */
 export const ROSTER: readonly (readonly [name: string, plugin: unknown])[] = [
-  // Before the plugins that use the speech calls, so they find the phone's recognizer in them.
-  ['phone-whisper', phoneWhisper],
   ['@aeven/api-gateway', p0],
   ['@aeven/api-job-controller', p1],
   ['@aeven/client-ui-theme', p2],

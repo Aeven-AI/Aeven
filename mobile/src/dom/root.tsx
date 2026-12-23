@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type
 import { AccessibilityInfo, AppState, Dimensions, useColorScheme, View, type GestureResponderEvent } from 'react-native'
 import { BackdropSource } from '../../modules/motion'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { setBackgroundColorAsync } from 'expo-system-ui'
 import { compute } from './computed'
 import { busyFor, dispatch, document, DomEvent, window, type DomElement } from './document'
 import { behindPopups, BodyPortals, mark, owners, QUIET_MS, restyleInside, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
@@ -138,10 +139,13 @@ export function DomRoot({ container, children }: { container: DomElement; childr
   document.body.childElements.add(container)
   setContainer(container)
   const style = compute(container.node)
+  const ground = compute(body).box.backgroundColor
+  // The window shows wherever the page is not, such as behind a leaving keyboard.
+  useEffect(() => { if (typeof ground === 'string') void setBackgroundColorAsync(ground) }, [ground])
   // The window, the theme or the sheets changed: what is mounted follows without rendering the application again.
   useLayoutEffect(() => { restyleInside(document.body) }, [version])
   return (
-    <View style={{ flex: 1, backgroundColor: compute(body).box.backgroundColor }} {...touches}>
+    <View style={{ flex: 1, backgroundColor: ground }} {...touches}>
       <BackdropSource ref={behindPopups} style={FILL}>
         <View ref={(native) => { container.native = native as never }} collapsable={false} style={[style.box, FILL] as never}>
           <SurroundingsContext value={contents}>{content}</SurroundingsContext>
