@@ -240,15 +240,14 @@ body:not([data-ds-dark-theme]) [data-chat-flow] {
     /* Aeven rail button: 16px inset + 20px glyph + 16px inset at ≤640. */
     --dsw-aeven-sidebar-toggle-width: 52px;
     /* The overlaid sidebar follows the screen width up to its close toggle,
-       which rides 16px beyond its edge and so lands on the right sidebar's
-       toggle: 16px gap + 40px toggle + 8px gap + 40px avatar + 16px page
-       inset. A third of the conversation stays in sight. */
-    --dsw-aeven-sidebar-width: calc(100vw - 120px);
+       which rides 16px beyond its edge and so lands in the account avatar's
+       seat: 16px gap + 40px toggle + 16px page inset. */
+    --dsw-aeven-sidebar-width: calc(100vw - 72px);
   }
 }
 
-/* A wide phone, or one turned sideways, is wider than a list needs, so the conversation stays in sight beside the sidebar. */
-@media (min-width: 440px) and (max-width: 640px), (orientation: landscape) and (pointer: coarse) and (max-height: 500px) {
+/* A phone turned sideways is wider than a list needs, so the conversation stays in sight beside the sidebar. */
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 500px) {
   body {
     --dsw-aeven-sidebar-width: 320px;
   }

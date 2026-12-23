@@ -139,13 +139,6 @@
   text-decoration: none;
 }
 
-/* A phone's narrower sidebar gives that inset to the title, which ends at the page inset with its own 8px. */
-@media (max-width: 640px), (pointer: coarse) and (max-height: 500px) {
-  .sessionRow .sessionLink {
-    padding-right: 8px;
-  }
-}
-
 /* The row's ink, under the pointer too. The boot gate's auth stylesheet states
    `body a:hover { color: #000 }` for its own screens, and because it loads with
    every document it outranks this link's inherited ink — a Session title turned
