@@ -215,18 +215,19 @@
   border-color: var(--dsw-alias-border-l3);
 }
 
-/* The frame-wide cover a Session switch paints over everything it is about to
-   replace. It clears the left sidebar, whose column keeps its own geometry
-   through the switch, and spans every column right of it — conversation,
-   details, right sidebar — plus the chrome laid out over them, so the reader
-   sees one surface settle rather than a transcript blanking inside a frame
-   that stayed put.
+/* The cover a Session switch paints over what it is about to replace. It
+   clears the left sidebar, whose column keeps its own geometry through the
+   switch, and spans every column right of it — conversation, details, docked
+   right sidebar — so the reader sees one surface settle rather than a
+   transcript blanking inside a frame that stayed put.
+
+   The controls stay in sight throughout: the conversation header (30), with
+   the sidebar's fold control and the Session's menu, the corner dock with the
+   avatar and the panel toggles, and a sidebar that overlays the conversation
+   (50) all outrank this layer.
 
    Collapsed, the column has no width, so the cover spans from the frame's own
-   left edge. The conversation's fold control travels with that column, so it
-   is covered with everything else the Session switch replaces; the corner dock
-   outranks this layer, keeping the avatar and the panel toggles visible
-   throughout.
+   left edge.
 
    Occupants come from ui-conversation, which owns when a Session is covered;
    this states only where the cover sits. */
@@ -239,7 +240,7 @@
      store's width preference, which the panel does not paint at. Reading the
      preference here left the cover overlapping the panel by the difference. */
   left: var(--dsw-aeven-sidebar-width);
-  z-index: 51;
+  z-index: 29;
   pointer-events: none;
   transition: left var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
 }
@@ -252,6 +253,13 @@
 
 .coverLayer > * {
   pointer-events: auto;
+}
+
+/* The panel of a docked right sidebar has a level above the cover (50). While
+   the cover is up its column keeps that level to itself, so the panel's old
+   content goes under the cover with the conversation. */
+.frame:not([data-rightbar-overlay]) > .coverLayer:not(:empty) ~ .rightbarCol {
+  isolation: isolate;
 }
 
 @media (prefers-reduced-motion: reduce) {
