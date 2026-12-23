@@ -1525,6 +1525,10 @@ class MotionModule : Module() {
 
     Events("onSheetClosed", "onSlide", "onFolded")
 
+    // Android keeps the state of every view of an app that leaves the screen, and ends the app when that grows past its
+    // limit, which a long conversation does. The app always starts without it.
+    OnActivityEntersBackground { appContext.currentActivity?.findViewById<View>(android.R.id.content)?.isSaveFromParentEnabled = false }
+
     View(BackdropSource::class) {}
     View(Backdrop::class) {
       Prop("target") { view: Backdrop, tag: Int -> view.setTarget(tag) }

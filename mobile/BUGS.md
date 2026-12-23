@@ -257,5 +257,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] iPhone: the same two pages, with the picture's colour read by its own native code (built for, not seen)
 - [x] Popups: an app's popup on Created was as tall as the screen; pictures were cropped to their middle instead of the web's place; a tall popup ran under the status bar
 - [x] The first tap within half a second after a start was lost: the start screen took it while fading out
+- [x] Android: the app crashed on leaving the screen (home, another app, a site opened in the browser) with a long conversation or a full Created page open, and so started again from nothing. Android stored the state of every view, 644 KB, past its limit; it stores none of them now. Three times out and back on a full Created page without a crash (2026-12-23, 18:07); before, the first time crashed
 - [ ] Pictures drawn as vectors (`.svg`) from the server go without the sign-in and are refused (found 2026-12-23)
 - [ ] Launch dialog: choosing an app icon needs a canvas and `createImageBitmap`, which the phone does not have (found 2026-12-23, not tried)
