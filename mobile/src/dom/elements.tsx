@@ -693,7 +693,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const sunk = deep === 0 ? lined : { ...lined, transform: [{ translateY: deep }, ...(lined.transform as object[] | undefined) ?? []] }
   const sized = firm ? { ...sunk, flexShrink: 0 } : sunk
   const cell = element.columnWidth === undefined ? sized : inColumn(sized, element.columnWidth)
-  const box = held === undefined ? cell : held === UNMEASURED ? { ...sized, display: 'none' as const } : { ...sized, height: held }
+  const box = held === undefined || held === UNMEASURED ? cell : { ...sized, height: held }
   useColumns(element, tag)
   const rendered = useRef(props)
   useLayoutEffect(() => { const before = rendered.current; rendered.current = props; noteProps(element, before, props) })
@@ -748,6 +748,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     ...typeof props['data-testid'] === 'string' ? { testID: props['data-testid'] } : {},
   }
 
+  // The row keeps its order in the list without room. Its key makes the row that is shown a view of its own: one that was
+  // hidden could be left at the start of the list, over the first message.
+  if (held === UNMEASURED) return <View key="unmeasured" ref={attach} collapsable={false} style={UNSEEN} />
   if (tag === 'br') return around.inText ? '\n' : <Text style={style.text as never}>{'\n'}</Text>
   if (tag === 'svg') return <SvgElement element={element} style={style} props={props} attach={attach} box={plainBox} moving={moving} />
   if (tag === 'input') {
@@ -926,6 +929,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
 }
 
 const HOLDS = { position: 'relative' } as const
+const UNSEEN = { display: 'none' } as const
 /** `pans: both`: a native scroller moves one way, so a box that scrolls both ways has one for its lines inside. */
 const SIDEWAYS = { flexGrow: 0 } as const
 const AS_WIDE = { minWidth: '100%', flexDirection: 'column' } as const
