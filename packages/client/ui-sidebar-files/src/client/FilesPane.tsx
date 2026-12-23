@@ -526,7 +526,11 @@ export function FilesPane({
 
   // Changes elsewhere in the workspace (a shell command, an agent turn, another device) reach the tree through the
   // Host's change stream, gathered into one reload per visible folder per burst. A Host may have to walk the whole
-  // workspace to watch it, so a pane nobody has seen yet follows nothing.
+  // workspace to watch it, so a pane nobody has seen yet follows nothing. A pane that is hidden again gathers on, and
+  // its tree reloads as it shows; the open file follows its changes at all times.
+  const onScreen = useRef(visible)
+  onScreen.current = visible
+  const catchUp = useRef<(() => void) | undefined>(undefined)
   useEffect(() => {
     if (seen === undefined) return undefined
     const lifetime = new AbortController()
@@ -535,6 +539,9 @@ export function FilesPane({
     let timer: ReturnType<typeof setTimeout> | undefined
     const flush = (): void => {
       timer = undefined
+      if (fileChanged) setFileVersion(version => version + 1)
+      fileChanged = false
+      if (!onScreen.current) return
       const shown = new Set(shownFolders(memoryRef.current.expanded))
       const visible: string[] = []
       for (const folder of folderChanges) {
@@ -542,10 +549,9 @@ export function FilesPane({
         else if (foldersRef.current.has(folder)) dirty.current.add(folder)
       }
       folderChanges.clear()
-      if (fileChanged) setFileVersion(version => version + 1)
-      fileChanged = false
       void reload(visible)
     }
+    catchUp.current = flush
     const take = (changes: readonly WorkspaceFileChange[]): void => {
       const open = memoryRef.current.openFile
       for (const change of changes) {
@@ -595,9 +601,11 @@ export function FilesPane({
     })()
     return () => {
       lifetime.abort()
+      catchUp.current = undefined
       if (timer !== undefined) clearTimeout(timer)
     }
   }, [remote, session, reload, revalidate, seen, shownFolders])
+  useEffect(() => { if (visible) catchUp.current?.() }, [visible])
 
   // Without a change stream, the tree and the open file revalidate whenever the window comes back.
   useEffect(() => {

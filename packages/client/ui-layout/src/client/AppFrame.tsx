@@ -10,7 +10,7 @@
  * through the three framework shares — zero cordis or framework imports,
  * zero self-made hooks.
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
@@ -317,6 +317,24 @@ export function AppFrame({
   }, [actions])
   const productTitle = process.env.AVN_CLIENT_TITLE ?? t('brand.localBuild')
 
+  // Every occupant keeps its element while its own props stand, so opening one column does not render the others.
+  const rightbarCollapsed = rightbarWidth === 0
+  const sidebarSlot = useMemo(
+    () => renderSlot('sidebar', { collapsed: sidebarCollapsed, width: sidebarWidth }),
+    [renderSlot, sidebarCollapsed, sidebarWidth],
+  )
+  const centerSlot = useMemo(
+    () => surface === undefined ? renderSlot('conversation', { sidebarCollapsed }) : renderSlot('surface', {}, { entryKey: surface }),
+    [renderSlot, sidebarCollapsed, surface],
+  )
+  const detailsSlot = useMemo(() => <SessionProvider>{renderSlot('details', {})}</SessionProvider>, [SessionProvider, renderSlot])
+  const rightbarSlot = useMemo(
+    () => <SessionProvider>{renderSlot('rightbar', { collapsed: rightbarCollapsed, width: rightbarWidth })}</SessionProvider>,
+    [SessionProvider, renderSlot, rightbarCollapsed, rightbarWidth],
+  )
+  const cornerSlot = useMemo(() => renderSlot('shell.corner', { rightbarCollapsed }), [renderSlot, rightbarCollapsed])
+  const overlaySlot = useMemo(() => renderSlot('shell.overlay', {}), [renderSlot])
+
   return (
     <div
       ref={frameRef}
@@ -328,7 +346,7 @@ export function AppFrame({
       } as CSSProperties}
       data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-details-collapsed={detailsWidth === 0 || undefined}
-      data-rightbar-collapsed={rightbarWidth === 0 || undefined}
+      data-rightbar-collapsed={rightbarCollapsed || undefined}
       data-rightbar-overlay={rightbarOverlay || undefined}
       data-dragging={dragging || undefined}
       data-switching={switching || undefined}
@@ -342,10 +360,7 @@ export function AppFrame({
       />
       {/* The sidebar root is the flex item. Its width change lays out the
           center once; the sidebar owns its visual transition. */}
-      {renderSlot('sidebar', {
-        collapsed: sidebarCollapsed,
-        width: sidebarWidth,
-      })}
+      {sidebarSlot}
       {/* The Session cover's box, laid out against the frame so it spans every
           column right of the sidebar. ui-conversation owns when it is covered
           and renders into this node; the frame owns only where it sits.
@@ -357,27 +372,19 @@ export function AppFrame({
             the shell's own pending rendering. The conversation
             is session-maybe; SessionProvider withholds the strict details
             entry while no session is current. */}
-        <CenterColumn>
-          {surface === undefined ? renderSlot('conversation', { sidebarCollapsed }) : renderSlot('surface', {}, { entryKey: surface })}
-        </CenterColumn>
-        <DetailsColumn>
-          <SessionProvider>{renderSlot('details', {})}</SessionProvider>
-        </DetailsColumn>
-        <RightbarColumn>
-          <SessionProvider>
-            {renderSlot('rightbar', { collapsed: rightbarWidth === 0, width: rightbarWidth })}
-          </SessionProvider>
-        </RightbarColumn>
+        <CenterColumn>{centerSlot}</CenterColumn>
+        <DetailsColumn>{detailsSlot}</DetailsColumn>
+        <RightbarColumn>{rightbarSlot}</RightbarColumn>
       </>
       {/* The corner is laid out against the frame, so the columns move under
           it and its occupants hold one place on screen. It reserves the right
           sidebar's own toggle width when that column is closed, which is the
           gutter the panel's chrome occupies once it is open. */}
       <div className={css.cornerDock} data-shell-corner>
-        {renderSlot('shell.corner', { rightbarCollapsed: rightbarWidth === 0 })}
+        {cornerSlot}
       </div>
       <div className={css.overlayLayer} data-shell-overlay>
-        {renderSlot('shell.overlay', {})}
+        {overlaySlot}
       </div>
       {/* The two right-hand columns carry handles; the sidebar width is a
           stored preference with no gesture. */}

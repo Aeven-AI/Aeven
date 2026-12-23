@@ -898,6 +898,31 @@ describe('a site another device of the account changed', () => {
     expect(list).toHaveBeenCalledTimes(2)
   })
 
+  it('leaves its tree alone while it is hidden, and reads the changed folder once as it shows again', async () => {
+    const { remote } = remoteDouble()
+    const files = (remote as unknown as { workspaceFiles: Record<string, (...args: never[]) => unknown> }).workspaceFiles
+    const list = vi.spyOn(files, 'list')
+    let change = (): void => {}
+    files.changes = async function* (_session: string, signal: AbortSignal) {
+      while (!signal.aborted) {
+        await new Promise<void>((resolve) => { change = resolve; signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+        yield { changes: [{ path: 'notes.md' }] }
+      }
+    }
+    const { show } = mount({ remote, requestedFile: undefined })
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(1) })
+    change()
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(2) })
+    show(false)
+    for (let round = 0; round < 3; round += 1) {
+      change()
+      await new Promise((resolve) => { setTimeout(resolve, 250) })
+    }
+    expect(list).toHaveBeenCalledTimes(2)
+    show(true)
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(3) })
+  })
+
   it('says that a page is gone, with only its menu beside the path, and opens it on Try again once it is there', async () => {
     let there = false
     Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => Promise.resolve(new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } })) } })
