@@ -32,6 +32,8 @@ if (__DEV__ || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') (globalThis as Rec
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- only an inspect build that asks for it loads it
   specimen: (text: string | undefined, top?: number, streaming?: boolean) => { (require('./specimen') as typeof import('./specimen')).specimen(text, top, streaming); return 'ok' },
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- only an inspect build that asks for it loads it
+  sample: (name?: string) => { (require('./specimen') as typeof import('./specimen')).sample(name); return 'ok' },
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- only an inspect build that asks for it loads it
   thinking: (text?: string, running?: boolean) => { (require('./specimen') as typeof import('./specimen')).thinking(text, running); return 'ok' },
   // eslint-disable-next-line @typescript-eslint/no-require-imports -- only an inspect build that asks for it loads it
   code: (text?: string, name?: string, look?: { wrap?: boolean; numbers?: boolean }) => { (require('./specimen') as typeof import('./specimen')).code(text, name, look); return 'ok' },

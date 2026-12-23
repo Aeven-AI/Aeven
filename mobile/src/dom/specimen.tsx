@@ -8,6 +8,7 @@ import { en } from '../../../packages/client/ui-sidebar-files/src/client/locales
 import { ReasoningRow } from '../../../packages/client/ui-chat/src/client/chat/ReasoningRow'
 import { CodeView } from '../native/CodeView'
 import { bodyPortals } from './elements'
+import { SAMPLES } from './samples'
 
 const ID = -1
 const LABELS = { code: { copyLabel: 'Copy', copiedLabel: 'Copied' }, footnotes: 'Footnotes', imageUnavailable: 'Image unavailable' }
@@ -41,6 +42,16 @@ export function thinking(text: string | undefined, running = false): void {
       <ReasoningRow text={text} running={running} t={((key: string) => key === 'message.think' ? 'Think' : key) as never} />
     </div>
   ))
+}
+
+/**
+ * Show a sample over the whole app, or take it away.
+ * @param name - its name in {@link SAMPLES}, or undefined for none.
+ */
+export function sample(name: string | undefined): void {
+  const draw = name === undefined ? undefined : SAMPLES[name]
+  if (draw === undefined) { bodyPortals.delete(ID); return }
+  bodyPortals.set(ID, <div data-specimen="" data-chat-flow="" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-alias-bg-base)', padding: '102px 16px 0' }}>{draw()}</div>)
 }
 
 /**
