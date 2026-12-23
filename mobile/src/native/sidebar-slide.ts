@@ -41,7 +41,29 @@ document.addEventListener('tap', (event) => {
   if (side < 0) return
   flipSidebar(side === 0)
   Keyboard.dismiss()
+  const row = target.closest('[role="treeitem"][aria-selected="false"]')
+  if (side === 0 && row !== null) leaveFor(row)
 })
+
+/** How long the open conversation stays away for one that does not come. */
+const LEAVE_MS = 1000
+/**
+ * Fade the open conversation out for the one a tap chose, until that one's cover is up or it is there without one.
+ * @param row - the tapped conversation's row.
+ */
+function leaveFor(row: DomElement): void {
+  const layer = document.querySelector('[data-shell-cover]')
+  if (layer === null) return
+  beforePaint(() => { layer.setAttribute('data-leaving', '') })
+  const from = performance.now()
+  let chosen = 0
+  const look = (): void => {
+    if (row.getAttribute('aria-selected') === 'true') chosen++
+    if (layer.querySelector('[data-content-loader]') === null && chosen < 3 && performance.now() - from < LEAVE_MS) requestAnimationFrame(look)
+    else layer.removeAttribute('data-leaving')
+  }
+  requestAnimationFrame(look)
+}
 
 onSlide((phase) => {
   if (phase === 'gone') {

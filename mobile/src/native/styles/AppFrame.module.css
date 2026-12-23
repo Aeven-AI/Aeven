@@ -57,6 +57,10 @@
   .frame[data-sidebar-collapsed] .coverLayer {
     left: 0;
     z-index: 29;
-    transition: none;
+    transition: background-color 160ms linear;
+  }
+  /* The open conversation fades out from the tap on another one (sidebar-slide.ts), until the cover is up. */
+  .frame .coverLayer[data-leaving] {
+    background-color: var(--dsw-alias-bg-base);
   }
 }
