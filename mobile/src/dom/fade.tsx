@@ -2,13 +2,15 @@
  * Fades runs of text in, word by word, as a reply streams.
  *
  * A word inside a paragraph is a span of one native text, not a view, so no view animation reaches it. One clock steps
- * every fading word together: a tick changes only the words that reached their next step, in one commit, and opacity
- * leaves the paragraph's measured layout alone.
+ * every fading word together: a tick changes only the words that reached their next step, in one commit, and their
+ * colour leaves the paragraph's measured layout alone. An `opacity` of the span would do nothing on Android, where the
+ * span's own colour resets it.
  */
 
 import { useEffect, useState, type ReactNode, type Ref } from 'react'
 import { Text } from 'react-native'
 import type { Computed } from './computed'
+import { faint } from './values'
 
 const STEPS = 20
 const running = new Map<object, (now: number) => boolean>()
@@ -33,7 +35,7 @@ export function fadeOf(style: Computed): { readonly duration: number; readonly d
 }
 
 /** A run of text that arrives transparent and becomes opaque. */
-export function FadingRun({ fade, style, children, ref, ...rest }: { fade: { readonly duration: number; readonly delay: number }; style: object; children?: ReactNode; ref?: Ref<Text> }): ReactNode {
+export function FadingRun({ fade, style, children, ref, ...rest }: { fade: { readonly duration: number; readonly delay: number }; style: { readonly color?: unknown }; children?: ReactNode; ref?: Ref<Text> }): ReactNode {
   const [step, setStep] = useState(() => fade.duration <= 0 || -fade.delay >= fade.duration ? STEPS : 0)
   useEffect(() => {
     if (fade.duration <= 0) return
@@ -50,5 +52,5 @@ export function FadingRun({ fade, style, children, ref, ...rest }: { fade: { rea
     return () => { running.delete(key) }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a fade runs once, from the word's arrival
   }, [])
-  return <Text ref={ref as never} {...rest} style={[style, step === STEPS ? null : { opacity: step / STEPS }]}>{children}</Text>
+  return <Text ref={ref as never} {...rest} style={[style, step === STEPS || typeof style.color !== 'string' ? null : { color: faint(style.color, step / STEPS) }] as never}>{children}</Text>
 }

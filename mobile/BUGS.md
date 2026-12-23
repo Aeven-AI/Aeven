@@ -62,7 +62,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 ## Conversation
 
 - [ ] Markdown: everything web renders, looking exactly the same: chips, lists, task lists, tables, quotes, footnotes, code blocks with colours, formulas (KaTeX), diagrams (Mermaid), images, spacing
-- [ ] Words and tokens fade in while a reply arrives
+- [x] Words and tokens fade in while a reply arrives (Android, filmed 2026-12-23; iOS follows with its next build)
 - [x] Long file paths and code chips overlap the text (a chip wider than the line now has lines of its own, as on web); code in a heading was cut at its edges
 - [x] Loader with fade when a conversation opens (screenshots every 0.25 s: loader, fade, content at its end)
 - [ ] Long conversations load without jumping up and down
@@ -226,3 +226,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] iOS: a footnote mark stands against the word before it; its 4 points of space are missing (seen 2026-12-23, 11:33)
 - [x] A conversation's rows touch where hidden rows stand between them: a picture and the reply below it, no space (web 12 and 16 px). The native CSS read `A ~ B` as `A + B` (found 2026-12-23, 12:08) — 12 and 16 px measured on Android
 - [x] The "Published" label of an app's bar lies above its button, which stands empty (labels stacked over each other were not held by their own box; found on iOS 2026-12-23, 12:15); seen right on Android, iOS follows with its next build
+- [x] While a reply arrives it jumped 24 points down for a moment at each new block (found 2026-12-23, 12:40)
+- [x] While a reply arrives, the words of a list faded in up to three times, and bullets vanished for a moment when a numbered list followed them (found 2026-12-23, 12:45). Android seen right; web has the same fault and gets the fix with the next merge to main
+- [x] A list did not grow natively while its reply arrived; its items came all at once at the end (found 2026-12-23, 12:55)

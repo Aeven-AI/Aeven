@@ -216,6 +216,11 @@ export function inkOf(text: string): Ink | undefined {
   return ink
 }
 const inkText = ([red, green, blue, alpha]: Ink): string => `rgba(${Math.round(red)}, ${Math.round(green)}, ${Math.round(blue)}, ${Number(alpha.toFixed(4))})`
+/** @returns a colour with only a share of its strength, or the colour itself when it cannot be read. */
+export function faint(color: string, part: number): string {
+  const ink = inkOf(color)
+  return ink === undefined ? color : inkText([ink[0], ink[1], ink[2], ink[3] * part])
+}
 const share = (text: string): number => text.endsWith('%') ? Number.parseFloat(text) / 100 : Number.parseFloat(text)
 
 /** Rewrite the colour functions React Native does not know, innermost first: space-separated `rgb()`, `rgb(from …)`, `color-mix()`. */

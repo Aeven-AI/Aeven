@@ -4,7 +4,7 @@
  */
 
 import {
-  Children, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
+  cloneElement, Component, createContext, createRef, Fragment, isValidElement, use, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
   createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
 import { Image as Drawing } from 'expo-image'
@@ -178,9 +178,11 @@ export function TextFragment({ children }: { children?: ReactNode }): ReactNode 
   const around = use(SurroundingsContext)
   if (around === null || around.inText || around.element.node === undefined) return children
   const style = compute(around.element.node)
+  const items = flatten(children)
+  if (arrange(around.element.node, style, items).length !== items.length) return unspaced(children)
   const runs: ReactNode[][] = []
   let open = false
-  for (const child of flatten(children)) {
+  for (const child of items) {
     const inline = isText(child) || childDisplay(around.element.node, child)?.inline === true
     if (inline && open && !style.flex) runs.at(-1)?.push(child)
     else runs.push([child])
@@ -189,6 +191,19 @@ export function TextFragment({ children }: { children?: ReactNode }): ReactNode 
   return runs.map((run, index) => !run.some(isText) ? <Fragment key={`run-${index}`}>{run}</Fragment> : run.every(isBlank) ? null
     : <SurroundingsContext key={`run-${index}`} value={surroundings(around.element, true)}><Text style={style.text as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{keyed(run.map(child => typeof child === 'string' ? collapse(child, style.css) : child))}</Text></SurroundingsContext>)
 }
+
+const BLOCK_TAGS = new Set(['p', 'div', 'ul', 'ol', 'li', 'dl', 'pre', 'blockquote', 'table', 'hr', 'section', 'figure', 'details', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+/**
+ * A fragment's props without the line breaks beside its blocks, which draw nothing. With one, the fragment would be of
+ * another type, and all it holds would mount again as a block is finished.
+ */
+export function unbroken<P extends { children?: unknown }>(type: unknown, props: P): P {
+  const { children } = props
+  if (type !== Fragment || !Array.isArray(children) || !children.some(isBreak)
+    || !children.some(child => isValidElement(child) && BLOCK_TAGS.has(tags.get(child.type) ?? ''))) return props
+  return { ...props, children: children.map((child: unknown) => isBreak(child) ? null : child) }
+}
+const isBreak = (child: unknown): boolean => typeof child === 'string' && /^\s*\n\s*$/u.test(child)
 
 /** The component for a JSX type: HTML tags are native elements, and a fragment with text in it brings that text along. */
 export function nativeType(type: unknown, children: unknown): unknown {
@@ -218,6 +233,17 @@ function arrange(node: StyleNode, style: Computed, items: ReactNode[]): ReactNod
   if (style.flex) return solid
   if (solid.some(isText)) return items
   return solid.every(child => childDisplay(node, child)?.inline === true) ? items : solid
+}
+
+/**
+ * Children without the whitespace {@link arrange} left out, each where it was: React knows them by their place, so a
+ * line break that arrives between two blocks leaves both mounted.
+ */
+function unspaced(children: ReactNode): ReactNode {
+  if (isBlank(children)) return null
+  if (Array.isArray(children)) return (children as ReactNode[]).map(unspaced)
+  if (isValidElement<{ children?: ReactNode }>(children) && (children.type === Fragment || children.type === TextFragment)) return cloneElement(children, { children: unspaced(children.props.children) })
+  return children
 }
 
 /** Children of a list with a stable key each. */
@@ -761,14 +787,15 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   if (style.display === 'contents') return inner(around.inText, children)
 
   const content: ReactNode = children
-  const texts = (value: ReactNode): ReactNode => typeof value === 'string' ? collapse(value, style.css) : Array.isArray(value) ? Children.map(value as ReactNode[], entry => typeof entry === 'string' ? collapse(entry, style.css) : entry) : value
+  // Each child keeps its place, so a word stays mounted as others join it.
+  const texts = (value: ReactNode): ReactNode => typeof value === 'string' ? collapse(value, style.css) : Array.isArray(value) ? (value as ReactNode[]).map(texts) : value
 
   // Inside a line of text, inline content continues the line and anything else is an inline box.
   if (written) {
     const fade = fadeOf(style)
     if ((fade !== undefined || faded.current)) {
       faded.current = true
-      return <FadingRun {...shared as object} fade={fade ?? NO_FADE} style={[style.text, inlinePaint(style)]}>{inner(true, texts(content))}</FadingRun>
+      return <FadingRun {...shared as object} fade={fade ?? NO_FADE} style={{ ...style.text, ...inlinePaint(style) } as object}>{inner(true, texts(content))}</FadingRun>
     }
     return <Text {...shared} style={[style.text, inlinePaint(style)] as never}>{inner(true, texts(content))}</Text>
   }
@@ -827,9 +854,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
       ? list.map((child, index) => isText(child)
         ? <Text key={`text-${index}`} style={[style.text, oneLine, { flexShrink: 1 }] as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{collapse(String(child), style.css)}</Text>
         : isValidElement(child) && child.key === null ? <Fragment key={`item-${index}`}>{child}</Fragment> : child)
-      : dropped ? keyed(list) : children
+      : dropped ? unspaced(children) : children
     body = inner(false, style.columns !== undefined ? gridRows(wrapped, style) : piled ? pile(list, style) : wrapped)
-  } else body = inner(false, dropped ? keyed(list) : content)
+  } else body = inner(false, dropped ? unspaced(content) : content)
 
   // Inline boxes in a block sit side by side and wrap, as they do on a line.
   const spanning = style.display === 'inline' && !around.inText && list.some(child => isBlock(childDisplay(node, child)))
