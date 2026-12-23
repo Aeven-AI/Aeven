@@ -436,6 +436,9 @@ function SessionTree({
       console.warn('session reorder rejected:', reason)
     })
   }
+  // The rows' drag functions may be those of an earlier draw (SessionNodeItem).
+  const latestDrag = useRef({ drag, commitSessionDrag })
+  latestDrag.current = { drag, commitSessionDrag }
   const commitWorkspaceDrag = (
     activeDrag: WorkspaceDragState,
     over: NonNullable<WorkspaceDragState['over']>,
@@ -620,12 +623,14 @@ function SessionTree({
                       setDrag(d => (d === null ? d : { ...d, over: { id: node.id, half } }))
                     },
                     drop: (half: 'before' | 'after') => {
-                    /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
-                      if (drag === null) return
-                      commitSessionDrag(drag, { id: node.id, half })
+                      const latest = latestDrag.current
+                      /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
+                      if (latest.drag === null) return
+                      latest.commitSessionDrag(latest.drag, { id: node.id, half })
                     },
                     end: () => {
-                      if (drag?.over !== null && drag?.over !== undefined) commitSessionDrag(drag, drag.over)
+                      const latest = latestDrag.current
+                      if (latest.drag?.over != null) latest.commitSessionDrag(latest.drag, latest.drag.over)
                       else setDrag(null)
                       sessionDropCommitted.current = false
                     },

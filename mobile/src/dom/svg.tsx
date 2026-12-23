@@ -33,17 +33,22 @@ function attributes(props: Record<string, unknown>, style: Computed | undefined,
   return out
 }
 
+/** Whether a part drawn since this was last cleared reads a custom property. */
+let readsVars = false
+const VARS = /var\(/u
+
 function draw(children: ReactNode, node: StyleNode, inherited: Computed, key = ''): ReactNode {
   if (Array.isArray(children)) return children.map((child, index) => <Fragment key={isValidElement(child) && child.key !== null ? child.key : `${key}${index}`}>{draw(child as ReactNode, node, inherited)}</Fragment>)
   if (!isValidElement<Record<string, unknown>>(children)) return null
   if (children.type === Fragment) return draw(children.props['children'] as ReactNode, node, inherited)
   const tag = tags.get(children.type)
-  if (tag === undefined) return children
+  if (tag === undefined) { readsVars = true; return children }
   const Drawing = DRAWINGS[tag]
   if (Drawing === undefined) return null
   const { props } = children
   const child = node.child(tag, typeof props['className'] === 'string' ? props['className'] : '', relevantAttributes(props), 0, undefined, inlineOf(props['style'], {}))
   const style = compute(child)
+  readsVars ||= child.rules().properties.some(([, value]) => VARS.test(value)) || VARS.test(child.inlineKey())
   return h(Drawing, attributes(props, style, inherited), typeof props['children'] === 'string' ? props['children'] : draw(props['children'] as ReactNode, child, style))
 }
 
@@ -68,9 +73,12 @@ export function SvgElement({ element, style, box, moving, props, attach }: { ele
     const value = style.css[name]
     if (value !== undefined) paint[camel(name)] = /^[\d.]+px$/u.test(value) ? Number.parseFloat(value) : value
   }
+  readsVars = false
+  const parts = draw(props['children'] as ReactNode, node, style)
+  element.readsVars = readsVars
   return (
     <Box ref={attach as never} style={frame as never} pointerEvents={style.css['pointer-events'] === 'none' ? 'none' : props['onClick'] === undefined ? 'box-only' : 'auto'} collapsable={false}>
-      <Svg.Svg width="100%" height="100%" color={style.css['color'] as never} {...rest} {...paint}>{draw(props['children'] as ReactNode, node, style)}</Svg.Svg>
+      <Svg.Svg width="100%" height="100%" color={style.css['color'] as never} {...rest} {...paint}>{parts}</Svg.Svg>
     </Box>
   )
 }

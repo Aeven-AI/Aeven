@@ -285,6 +285,8 @@ export class DomElement extends DomTarget {
   nodeUnder: ((parent: StyleNode) => StyleNode) | undefined
   /** The styles its last render drew: its own, then its pseudo-elements'. */
   drawn: readonly unknown[] = []
+  /** False on a drawing none of whose parts reads a custom property, so that a change of one leaves it as it is. */
+  readsVars = true
   /** Where its items' first baselines meet, in a row that aligns by them. */
   baseline: number | undefined
   /** Re-render the host after an imperative change. */

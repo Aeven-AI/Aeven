@@ -10,7 +10,7 @@
  * while the group is expanded, the closed folder while it is folded — and the
  * row's own click owns the toggle.
  */
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import clsx from 'clsx'
 import {
   IconAlarmClockOutline16, IconBranchOutline16,
@@ -23,6 +23,7 @@ import {
   Spinner, StateDot, Tooltip,
 } from '@aeven/client-ui-primitives'
 import type { MenuEntry, StateDotState } from '@aeven/client-ui-primitives'
+import { shallowEqual } from '@aeven/client-store'
 import type { ReactNode } from 'react'
 import type { WorkspaceFilesView } from '@aeven/api-workspace-controller/client'
 import type { SessionId } from '@aeven/session/types'
@@ -133,6 +134,8 @@ function displayTitle(node: SessionNode, t: RowTranslate): string {
 /**
  * Row drag wiring supplied by the tree owner. `drop` reports the half of the
  * row where the pointer released so the owner can resolve an insert anchor.
+ * A row keeps the functions of its last draw, so they read the owner's current
+ * drag state when called.
  */
 export interface RowDragProps {
   /** Start dragging this row. */
@@ -603,7 +606,7 @@ export function SearchResultItem({ result, currentId, onOpen, t }: {
  * @param props.t - the browser root's locale seat.
  * @returns the session row.
  */
-export function SessionNodeItem({
+export const SessionNodeItem = memo(function SessionNodeItem({
   node, currentId, onOpen, onReveal, drag, t,
 }: {
   node: SessionNode
@@ -692,4 +695,14 @@ export function SessionNodeItem({
     </div>
   )
   return ownRow
-}
+}, (before, after) =>
+  // Every list change derives new nodes for all rows, of which there can be
+  // hundreds; only the ones that show something else draw again.
+  shallowEqual(before.node, after.node)
+  && (before.node.id === before.currentId) === (after.node.id === after.currentId)
+  && before.onOpen === after.onOpen
+  && before.onReveal === after.onReveal
+  && (before.drag === undefined) === (after.drag === undefined)
+  && before.drag?.active === after.drag?.active
+  && before.drag?.marker === after.drag?.marker
+  && before.t === after.t)

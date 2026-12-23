@@ -98,7 +98,7 @@ function restyle(element: DomElement): boolean {
   element.node = node
   const next = drawing(node)
   const same = next.every((style, at) => style === element.drawn[at] || (style !== undefined && element.drawn[at] !== undefined && sameStyle(style as Computed, element.drawn[at] as Computed)))
-    && (element.localName !== 'svg' || (next[0] as Computed).vars === before?.vars)
+    && (element.localName !== 'svg' || !element.readsVars || (next[0] as Computed).vars === before?.vars)
   element.drawn = next
   if (!same) {
     element.update?.()

@@ -656,6 +656,28 @@ describe('workspace browser rows', () => {
     }
   })
 
+  it('draws a row again only when something it shows has changed', () => {
+    const node: SessionNode = {
+      id: sid('still'), title: 'Still', blank: false, untitled: false, running: false,
+      runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
+    }
+    const onOpen = vi.fn()
+    // Each draw of a row reads its status label.
+    const label = vi.fn(makeTranslate(zh, commonZh))
+    const row = (next: SessionNode, currentId: string | undefined) => (
+      <SessionNodeItem node={next} currentId={currentId} onOpen={onOpen} drag={dragProps()} t={label} />
+    )
+    const view = render(row(node, 'one'))
+    expect(label).toHaveBeenCalled()
+    label.mockClear()
+    view.rerender(row({ ...node }, 'two'))
+    expect(label).not.toHaveBeenCalled()
+    view.rerender(row({ ...node }, 'still'))
+    expect(screen.getByRole('treeitem').getAttribute('aria-selected')).toBe('true')
+    view.rerender(row({ ...node, title: 'Renamed' }, 'still'))
+    expect(screen.getByText('Renamed')).toBeTruthy()
+  })
+
   it('draggable row wires start/end and gates hover/drop on an active same-group drag', () => {
     const node: SessionNode = {
       id: sid('s1'), title: 'Drag me', blank: false, untitled: false, running: false,
