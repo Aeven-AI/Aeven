@@ -16,6 +16,7 @@ struct Options {
     std::string model;
     std::string vad_model;
     int threads = 4;
+    bool gpu = true;
     uint32_t max_samples = 16000 * 120;
     whisper_vad_params vad = whisper_vad_default_params();
 };
@@ -75,7 +76,7 @@ inline whisper_full_params decoding_params(const Options & options) {
 // Load the model, check the VAD model, and warm up; nullptr, with the cause on stderr, when any of it fails.
 inline whisper_context * load(const Options & options) {
     whisper_context_params context_params = whisper_context_default_params();
-    context_params.use_gpu = true;
+    context_params.use_gpu = options.gpu;
     whisper_context * context = whisper_init_from_file_with_params(options.model.c_str(), context_params);
     if (context == nullptr) {
         std::fprintf(stderr, "avn-whisper-worker: failed to load model %s\n", options.model.c_str());

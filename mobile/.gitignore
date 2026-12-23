@@ -7,3 +7,6 @@
 
 # What Gradle makes of the modules
 modules/*/android/build/
+modules/*/android/.cxx/
+# whisper.cpp built for iOS (`modules/whisper/ios/build-engine.sh`)
+modules/whisper/ios/.engine/
