@@ -359,19 +359,23 @@ describe('suggested next message', () => {
     expect(b.shell.snapshot.draft).toBe('')
   })
 
-  it.each([
-    { pointerType: 'touch', draft: nextPrompt },
-    { pointerType: 'mouse', draft: '' },
-  ])('a $pointerType press leaves the draft at "$draft"', ({ pointerType, draft }) => {
+  it.each(['touch', 'mouse'])('a first %s press only focuses the draft, and the next one fills it in', (pointerType) => {
     const b = bench({ nextPrompt })
-    const target = placeholder(b)!
-    act(() => {
-      // jsdom has no PointerEvent, so the pointer type rides on a plain event.
-      target.dispatchEvent(Object.assign(new Event('pointerdown', { bubbles: true }), { pointerType }))
-      fireEvent.mouseDown(target)
-      fireEvent.click(target)
-    })
-    expect(b.shell.snapshot.draft).toBe(draft)
+    const press = (): void => {
+      const target = placeholder(b)!
+      act(() => {
+        // jsdom has no PointerEvent, so the pointer type rides on a plain event.
+        target.dispatchEvent(Object.assign(new Event('pointerdown', { bubbles: true }), { pointerType }))
+        fireEvent.mouseDown(target)
+        fireEvent.click(target)
+      })
+    }
+    act(() => { (document.activeElement as HTMLElement | null)?.blur() })
+    press()
+    expect(b.shell.snapshot.draft).toBe('')
+    expect(document.activeElement).toBe(b.textarea)
+    press()
+    expect(b.shell.snapshot.draft).toBe(nextPrompt)
   })
 })
 

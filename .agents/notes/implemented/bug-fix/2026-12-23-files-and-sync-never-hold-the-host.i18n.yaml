@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-23-files-and-sync-never-hold-the-host.md
+2026-12-23-files-and-sync-never-hold-the-host.md: 6167ea7b5592f9bc5cfb5e489f8ed4a958a9fcde
+2026-12-23-files-and-sync-never-hold-the-host.zh.md: dbdfa4e506403b3ba0e9182733f0e85166f59631

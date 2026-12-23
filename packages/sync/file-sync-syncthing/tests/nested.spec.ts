@@ -97,6 +97,16 @@ it('scans in the inner folder what changed there, and nothing else', async () =>
   expect(scans).toHaveLength(1)
 })
 
+it('passes changes on without comparing the shared folders with each other', async () => {
+  const { sync, share, scans, changed } = await provider()
+  await share(OUTER, 'aeven')
+  for (const name of ['a', 'b', 'c', 'd']) await share(name as FileSyncFolderId, `aeven/chats/${name}`)
+  const listed = vi.spyOn((sync as unknown as { folders: Map<string, unknown> }).folders, 'values')
+  for (const name of ['1', '2', '3']) await changed(OUTER, [`chats/c/${name}.ts`])
+  await vi.waitFor(() => { expect(scans).toEqual(['c&sub=1.ts', 'c&sub=2.ts', 'c&sub=3.ts']) })
+  expect(listed).toHaveBeenCalledTimes(3)
+})
+
 it('has the inner folder watch while the outer one is paused or no longer shared', async () => {
   const { sync, share, watches, overlaps } = await provider()
   await share(OUTER, 'aeven', 'o1')
