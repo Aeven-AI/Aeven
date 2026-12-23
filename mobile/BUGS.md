@@ -152,7 +152,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Device Emulator in the right sidebar threw an error; it now opens web's "Continue in Æven Desktop" dialog
 - [x] Plugin settings and permission presets were loaded too, though Æven Cloud switches them off
 - [x] Recorder: square behind the round glass buttons, the conversation's picture seen through them, buttons cut off at the bottom
-- [~] Recorder records on Android: live transcript, on with the screen off, one AAC file (tested on the emulator). Still to test: saving, other apps' sound after the system's prompt, a real phone. iOS has no recorder yet
+- [~] Recorder records on Android: live transcript, on with the screen off, one AAC file (tested on the emulator). Still to test: saving, other apps' sound after the system's prompt, a real phone. iOS has a recorder since 2026-12-23, 16:20, which goes on with the screen locked and after a phone call; it is built and opens, but nobody has recorded with it yet: Apple's microphone question has to be answered by the user first
 - [ ] Check every pane of the right sidebar on the emulator, not only that it draws: open it, use it, close it
 - [ ] Meeting recorder like the desktop: local Whisper, local speaker labels, and on Android the sound of other apps (asked again 2026-12-22, 18:35)
 - [x] The conversation jumped 120 px while the file details unfolded and stopped short of its end; the native scroller now keeps it there in the same frame (filmed)

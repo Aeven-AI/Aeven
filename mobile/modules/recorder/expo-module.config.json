@@ -1,4 +1,5 @@
 {
-  "platforms": ["android"],
-  "android": { "modules": ["io.aeven.recorder.RecorderModule"] }
+  "platforms": ["android", "apple"],
+  "android": { "modules": ["io.aeven.recorder.RecorderModule"] },
+  "apple": { "modules": ["MeetingRecorderModule"] }
 }
