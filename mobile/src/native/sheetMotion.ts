@@ -1,14 +1,18 @@
 /**
- * The settings sheet's motion: the web's springs, with the finger followed on the UI thread. It stands in for
+ * The settings sheet's motion, with the finger followed on the UI thread. It rises and sinks in the time of an Android
+ * sheet: the web's springs spend half of theirs on the last few pixels. It stands in for
  * `ui-settings-general`'s sheetMotion.ts, whose touch listeners would move the sheet through JavaScript.
  */
 
 import { useRef, type RefObject } from 'react'
-import { applyCurve, CLOSE_RESPONSE, OPEN_RESPONSE, springCurve } from '../../../packages/client/ui-settings-general/src/client/sheetSpring'
-import { window, type DomElement } from '../dom/document'
+import { applyCurve } from '../../../packages/client/ui-settings-general/src/client/sheetSpring'
+import type { DomElement } from '../dom/document'
 // The panel is portaled: these wait until it is there.
 import { useEffect, useLayoutEffect } from '../dom/effects'
 import { pullSheet } from '../../modules/motion'
+
+const RISE = { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' }
+const SINK = { duration: 200, easing: 'cubic-bezier(0.33, 0.3, 0.6, 1)' }
 
 /**
  * Give the settings sheet its motion and let a finger pull it down to close it.
@@ -22,7 +26,7 @@ export function useSheetMotion(sheetRef: RefObject<DomElement | null>, shown: bo
   useEffect(() => { close.current = onClose })
   useLayoutEffect(() => {
     if (!shown || sheetRef.current === null) return
-    applyCurve(sheetRef.current as never, springCurve(window.innerHeight, 0, leaving ? CLOSE_RESPONSE : OPEN_RESPONSE))
+    applyCurve(sheetRef.current as never, leaving ? SINK : RISE)
   }, [shown, leaving, sheetRef])
   useLayoutEffect(() => {
     const tag = sheetRef.current?.native?.__nativeTag

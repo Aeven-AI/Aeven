@@ -46,3 +46,8 @@
     padding-left: var(--dsw-aeven-page-inset);
   }
 }
+
+/* A section is there while the sheet still rises, instead of filling an empty one that has arrived. */
+.paneActive {
+  animation-duration: 100ms;
+}
