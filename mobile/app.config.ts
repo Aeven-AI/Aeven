@@ -16,7 +16,8 @@ import type { ExpoConfig } from 'expo/config'
 const origin = process.env['EXPO_PUBLIC_AEVEN_ORIGIN'] ?? 'https://chat.aeven.io'
 const host = new URL(origin).host
 const appId = process.env['AEVEN_MOBILE_APP_ID'] ?? 'io.aeven.app'
-const en = require('./locales/en.json') as Record<string, string>
+// The iPhone's permission texts. The locale files keep them under `ios`, or Expo writes them into the Android app too.
+const { ios: permissions } = require('./locales/en.json') as { readonly ios: Record<string, string> }
 const googleServicesFile = process.env['AEVEN_ANDROID_GOOGLE_SERVICES_FILE']
 
 const config: ExpoConfig = {
@@ -42,7 +43,7 @@ const config: ExpoConfig = {
     // Both take effect once the site serves an apple-app-site-association file naming this app.
     ...(process.env['AEVEN_IOS_ASSOCIATED_DOMAINS'] === '0' ? {} : { associatedDomains: [`webcredentials:${host}`, `applinks:${host}`] }),
     infoPlist: {
-      ...en,
+      ...permissions,
       CFBundleAllowMixedLocalizations: true,
     },
   },
@@ -58,6 +59,8 @@ const config: ExpoConfig = {
     'expo-sharing',
     'expo-image',
     'expo-video',
+    // Plans and credit sold through the App Store and Google Play (`src/native/store.ts`).
+    'expo-iap',
     // Dictation and calls' recordings listen; the camera dialog looks and records clips with sound.
     ['expo-audio', { microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.' }],
     ['expo-camera', { cameraPermission: 'Æven uses the camera for the photos and clips you attach.', microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.', recordAudioAndroid: true }],

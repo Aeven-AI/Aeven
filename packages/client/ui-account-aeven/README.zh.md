@@ -15,6 +15,8 @@ kind: "package-reference"
 
 账号 → 安全提供双重验证开关。启用时会打开二维码设置流程，并要求输入身份验证器验证码后才生效；恢复码仅显示一次。关闭时需要输入身份验证器验证码或未使用的恢复码。开关显示已确认的保护状态；取消操作或验证码被拒绝时保持不变。无法获取状态时，开关不可用并提供重试选项。这些控件位于账号设置内。页面通过已发布用户的认证 `mfa` 方法调用这些操作。
 
+手机应用以 `window.avnStore` 宣告其应用商店，在那里方案和额度只通过该商店销售：方案按周计费，价格以商店为准。商店付款界面出现之前的对话框会说明价格中由商店收取的部分。方案在购买的地方更改：用银行卡付款的读者在网页上管理，通过商店付款的读者在商店中管理。“恢复购买”会再次提交读者以前购买的内容。如果 API 不通过该商店销售任何东西，页面就不提供购买。
+
 页面以“你的数据”结尾：“导出数据”下载一个 zip，包含账户在页面所连接的 Host 和 Aeven API 上的全部数据，由 [host-account-data](../../host/account-data/README.zh.md) 流式输出；“删除账户”是页面最后一行，打开的对话框说明删除会移除和损失什么，要求输入账户邮箱，开启双重验证时还需要验证码，然后让用户退出登录。账户在 30 天后被彻底删除，在此之前登录会显示恢复界面。每行的问号图标打开详细说明。
 
 ## 目录
@@ -80,6 +82,8 @@ kind: "package-reference"
 | [`src/client/index.ts`](src/client/index.ts) | 读取已声明的读者、注册 locale 并占据导航条座位 |
 | [`src/client/AccountMenu.tsx`](src/client/AccountMenu.tsx) | 菜单：读者与方案、其账户页、设置、登出 |
 | [`src/client/AccountSection.tsx`](src/client/AccountSection.tsx) | 账号页：读者的图片、方案、额度、用量与安全 |
+| [`src/client/store.ts`](src/client/store.ts) | 手机应用宣告的应用商店，与 API 的商店路由相连 |
+| [`src/client/StoreDialog.tsx`](src/client/StoreDialog.tsx) | 商店付款界面之前的价格、商店收取的部分和续订条款 |
 | [`src/client/Avatar.tsx`](src/client/Avatar.tsx) | 上传的图片，或生成的渐变与首字母 |
 | [`src/client/locales.ts`](src/client/locales.ts) | `account.aeven` locale 命名空间及其键 |
 

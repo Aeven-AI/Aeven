@@ -32,11 +32,15 @@ import type { CloudSubscription } from './cloud.ts'
 import { InvitationJoin, type InvitationHost } from './invitation.ts'
 import { InvitationDialog, type InvitationDialogInjected } from './InvitationDialog.tsx'
 import { en, es, NS, zh, type AccountAevenKey } from './locales.ts'
+import { storeAccess, storeShell } from './store.ts'
 
 export type { AccountMenuInjected, AccountMenuProps, AccountReader } from './AccountMenu.tsx'
 export type { AccountSectionInjected, AccountSectionProps } from './AccountSection.tsx'
 export type { InvitationDialogInjected, InvitationDialogProps } from './InvitationDialog.tsx'
 export type { InvitationFailure, InvitationState } from './invitation.ts'
+export type {
+  PlanSeller, StoreAccess, StoreId, StoreItem, StoreOutcome, StorePermit, StorePrice, StoreProduct, StorePurchase, StoreShell,
+} from './store.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -420,6 +424,10 @@ export function apply(ctx: ClientContext): void {
   // on this page, so the answer outlives the visit: a return to Account paints the
   // switch from here instead of spending a round trip before it can draw.
   let knownSecurity: boolean | undefined
+  const shell = storeShell()
+  const store = shell === undefined ? undefined : storeAccess(shell, cloud)
+  // From the start, not from the Account page: a purchase interrupted earlier, or approved later, is granted here.
+  if (store !== undefined) ctx.effect(() => store.connect(), 'ui-account-aeven: purchases of the phone\'s app store')
   const section: AccountSectionInjected = {
     reader: currentReader,
     signOut: injected().signOut,
@@ -444,6 +452,7 @@ export function apply(ctx: ClientContext): void {
       const { fraction } = await response.json() as { fraction?: unknown }
       return typeof fraction === 'number' ? fraction : undefined
     },
+    ...store === undefined ? {} : { store },
     requestDeletion: (email, code) => reader.account<{ purgeAt: string }>('/delete', {
       method: 'POST',
       body: JSON.stringify({ email, ...code === undefined ? {} : { code } }),

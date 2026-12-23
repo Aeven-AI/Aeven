@@ -421,6 +421,10 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.price .pricePer {
+  white-space: nowrap;
+}
+
 .plan[data-recommended="true"] .pricePer,
 .plan[data-recommended="true"] .features {
   color: var(--dsw-alias-label-primary-foreground);
@@ -751,6 +755,18 @@
   padding-top: 10px;
   border-top: 1px solid var(--dsw-alias-border-l2);
   font-weight: 500;
+}
+
+.legal {
+  display: flex;
+  gap: 16px;
+  margin: 12px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+}
+
+.legal a {
+  color: var(--dsw-alias-label-tertiary);
 }
 
 /* The dialog's Close is the black capsule in every theme, so it reads as the way out
