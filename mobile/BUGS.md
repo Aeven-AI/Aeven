@@ -62,7 +62,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 ## Conversation
 
 - [ ] Markdown: everything web renders, looking exactly the same: chips, lists, task lists, tables, quotes, footnotes, code blocks with colours, formulas (KaTeX), diagrams (Mermaid), images, spacing
-- [x] Words and tokens fade in while a reply arrives (Android, filmed 2026-12-23; iOS follows with its next build)
+- [~] Words and tokens fade in while a reply arrives (seen on Android and iOS, 2026-12-23)
 - [x] Long file paths and code chips overlap the text (a chip wider than the line now has lines of its own, as on web); code in a heading was cut at its edges
 - [x] Loader with fade when a conversation opens (screenshots every 0.25 s: loader, fade, content at its end)
 - [ ] Long conversations load without jumping up and down
@@ -112,10 +112,10 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Composer settings popup 32 px too far left (a parent without an overflow rule counted as clipping)
 - [~] "Create link" label outside its button in Share (boxes stacked in one grid cell were laid below each other; 8 places)
 - [~] Popups and dialogs open and close with main's new motion (closing was skipped natively)
-- [~] To-dos fold open and closed with main's motion
+- [x] To-dos fold open and closed with main's motion — filmed on Android 2026-12-23: a new frame every 16 ms
 - [ ] Flashes while content loads
 - [x] Switching conversations fades with the loader, as on web
-- [~] Created and edited files fold open and closed with the to-dos' motion, on web and native
+- [x] Created and edited files fold open and closed with the to-dos' motion, on web and native — filmed on Android 2026-12-23: a new frame every 16 ms
 - [x] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer). Gone in the films of 2026-12-23 (account menu, + menu)
 - [x] Left sidebar: the content fades in as one; the options and folder icons at the top show at full strength from the start (filmed)
 - [x] Left sidebar closing: the options and folder icons stayed in place over the right toggle instead of leaving with the edge
@@ -130,7 +130,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] Scrolling the Settings content is janky (Account: 3 of 285 frames late now)
 - [x] Bullets and numbers of lists in the conversation are missing (bullets seen; numbers use a CSS counter the app did not know, now added, not seen yet)
 - [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
-- [~] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now)
+- [x] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now) — filmed on Android 2026-12-23: a new frame every 16 ms
 - [x] App card: long paths scroll sideways instead of ending in …
 - [ ] App card: the name's pill shows while the header is not pinned (not seen on 2026-12-23; check with a list long enough to pin it)
 - [~] Starting: ready after 2.5 s on the emulator at full speed, of which 0.3 s until the app is mounted; the rest is loading the lists and the conversation
@@ -225,7 +225,14 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] iOS: inline code in a sentence sits a few points lower than the words around it, also math and footnote marks (seen 2026-12-23, 11:24). Compared with Android in text, lists, quotes, headings and tables
 - [x] iOS: a footnote mark stands against the word before it; its 4 points of space are missing (seen 2026-12-23, 11:33)
 - [x] A conversation's rows touch where hidden rows stand between them: a picture and the reply below it, no space (web 12 and 16 px). The native CSS read `A ~ B` as `A + B` (found 2026-12-23, 12:08) — 12 and 16 px measured on Android
-- [x] The "Published" label of an app's bar lies above its button, which stands empty (labels stacked over each other were not held by their own box; found on iOS 2026-12-23, 12:15); seen right on Android, iOS follows with its next build
+- [x] The "Published" label of an app's bar lies above its button, which stands empty (labels stacked over each other were not held by their own box; found on iOS 2026-12-23, 12:15); seen right on Android and iOS
 - [x] While a reply arrives it jumped 24 points down for a moment at each new block (found 2026-12-23, 12:40)
 - [x] While a reply arrives, the words of a list faded in up to three times, and bullets vanished for a moment when a numbered list followed them (found 2026-12-23, 12:45). Android seen right; web has the same fault and gets the fix with the next merge to main
-- [x] A list did not grow natively while its reply arrived; its items came all at once at the end (found 2026-12-23, 12:55)
+- [x] A list did not grow natively while its reply arrived; its items came all at once at the end (found 2026-12-23, 12:40)
+- [ ] A website's bar at 360 px has 45 points for the word "Homepage", which needs 67: natively "Hom…", on web cut on both sides (found 2026-12-23, 12:50). Same CSS, so a change is for both
+- [~] Phone: dragging a sidebar to its side does not close it (reported 2026-12-23, 13:03, Galaxy Z Flip7). A finger that starts on the blurred part beside the sidebar was not counted; it is now, seen from eight starting places on the emulator, to be tried on the phone
+- [~] Phone: the drag starts unreliably and lags behind the finger (reported 2026-12-23, 13:06): nothing moves until JavaScript has closed the sidebar, and one steep first movement refuses the drag. On Android the native side pulls it alone now; iOS still to do
+- [ ] Phone: buttons react late, as if presses are queued (reported 2026-12-23, 13:05)
+- [x] A command's terminal block: the first line stood empty and the mark hung low, because the command wrapped letter by letter; long output lines wrapped instead of scrolling sideways (found 2026-12-23, 12:59). Both seen right on Android
+- [ ] Phone: two rows of a conversation lie on top of each other: "Took 2m 22s" under the next message (reported 2026-12-23, 13:06, with picture)
+- [ ] Phone: words do not fade in while a real reply arrives (reported 2026-12-23, 13:09); the test text does fade

@@ -404,7 +404,7 @@ function isFirm(element: DomElement): boolean {
     const style = child.node === undefined ? undefined : compute(child.node)
     if (style === undefined || style.box.position === 'absolute' || style.display === 'none') continue
     some = true
-    if (typeof style.box.width === 'number' || child.localName === 'svg' || child.localName === 'img' || style.css['white-space'] === 'nowrap') continue
+    if (typeof style.box.width === 'number' || child.localName === 'svg' || child.localName === 'img' || /^(?:nowrap|pre)$/u.test(style.css['white-space'] ?? '')) continue
     if (style.scrollX || style.box.overflow === 'hidden' || (style.text !== undefined && child.childElements.size === 0) || !isFirm(child)) return false
   }
   return some
@@ -901,7 +901,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
           checkVisibility()
         }}
         onScroll={({ nativeEvent: { contentOffset, contentSize } }) => { owner.scrolled(contentOffset, contentSize); dispatch(owner, new DomEvent('scroll')); checkVisibility() }}
-      >{blurred}{marker}{body}</ScrollView>
+      >{blurred}{marker}{style.css['pans'] === 'both' ? <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" overScrollMode="never" style={SIDEWAYS} contentContainerStyle={AS_WIDE}>{body}</ScrollView> : body}</ScrollView>
     )
     // Its own motion belongs to a box around it.
     if (wrapped && !behind) view = <View ref={mover} collapsable={false} style={outer as never}>{view}</View>
@@ -924,6 +924,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
 }
 
 const HOLDS = { position: 'relative' } as const
+/** `pans: both`: a native scroller moves one way, so a box that scrolls both ways has one for its lines inside. */
+const SIDEWAYS = { flexGrow: 0 } as const
+const AS_WIDE = { minWidth: '100%', flexDirection: 'column' } as const
 
 /** The animations every popup opens and closes with (ui-primitives PopupMotion.module.css). */
 const POPUP = /\bavn-popup-/u

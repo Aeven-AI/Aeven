@@ -1,0 +1,4 @@
+/* `pans`: the lines scroll sideways inside the output, which scrolls down. */
+.output {
+  pans: both;
+}

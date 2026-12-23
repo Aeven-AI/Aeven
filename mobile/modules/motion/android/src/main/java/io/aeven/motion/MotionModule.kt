@@ -41,6 +41,7 @@ import com.facebook.react.views.scroll.ReactScrollView
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
+import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import org.json.JSONArray
@@ -296,7 +297,7 @@ private class Pose(val values: FloatArray) {
  * The time of a movement whose pace a finger sets. All transitions ordered while it pulls run by this clock, which stands
  * where the pulled view is under the finger, so whatever moves and fades along does so in step.
  */
-private class Scrub(val view: View) {
+private class Scrub(val view: View, private val direct: Boolean = false) {
   /** How far the finger has taken the view, as a share of its way. */
   var share = 0f
   private var timing: Timing? = null
@@ -322,7 +323,7 @@ private class Scrub(val view: View) {
       return let + (now - since)
     }
     // The transitions arrive a moment after the pull began: they catch up with the finger instead of jumping to it.
-    return under(timing, share * min(1f, (now - begun) / CATCH_UP_MS))
+    return under(timing, share * caught(now))
   }
 
   /**
@@ -331,9 +332,11 @@ private class Scrub(val view: View) {
    */
   fun faded(now: Long, end: Double): Float {
     val time = elapsed(now)
-    if (!runs) return share * min(1f, (now - begun) / CATCH_UP_MS)
+    if (!runs) return share * caught(now)
     return if (time >= end) 1f else share + (1 - share) * ((time - let) / (end - let)).toFloat()
   }
+
+  private fun caught(now: Long) = if (direct) 1f else min(1f, (now - begun) / CATCH_UP_MS)
 
   /** The time at which the view has covered a share of its way; never quite the end, as the finger can go back. */
   private fun under(timing: Timing, share: Float): Double {
@@ -386,6 +389,14 @@ private class Spring(private val from: Float, private val to: Float, speed: Floa
 
   fun at(now: Long): Float = if (done(now)) to else (from + (to - from) * (1 + left(now))).toFloat()
   fun done(now: Long) = since >= 0 && now > since && (abs(left(now)) * span < 0.5 || now - since > 1000)
+}
+
+/** A value's last change, which a finger can take back: where it came from and went, how, and when. */
+private class Turn<T>(val from: T, val to: T, val timing: Timing, val at: Long) {
+  /** Whether it belongs to the change of [other]'s time, and the value still is where it went. */
+  fun fits(other: Long, value: T) = abs(at - other) <= TOGETHER_MS && value == to
+
+  private companion object { const val TOGETHER_MS = 60 }
 }
 
 /** A view a finger holds, or one on its way from where the finger let go. */
@@ -457,6 +468,11 @@ private class Motion(private val view: View) : Moving {
   private var layered = false
   private var clipped = false
   private var held: Held? = null
+  private var placed: Turn<Pose>? = null
+  private var faded: Turn<Float>? = null
+  private var softened: Turn<Float>? = null
+  /** What a finger has taken away from where JavaScript has it. */
+  private var away = emptyList<Turn<*>>()
 
   init {
     view.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -482,28 +498,37 @@ private class Motion(private val view: View) : Moving {
       softening = null
       plays = emptyList()
       held = null
+      placed = null
+      faded = null
+      softened = null
+      away = emptyList()
     }
     val now = Ticker.now()
     val nextPlace = Pose(move.place, density)
     val nextOpacity = move.opacity.toFloat()
     val nextBlur = move.blur.toFloat() * density
-    if (nextPlace != place) {
+    // What a finger holds stays with it while JavaScript repeats where it was.
+    val holds = away
+    if (nextPlace != place && holds.none { it === placed && it.to == nextPlace }) {
       val from = placing?.at(now) ?: place
       placing = move.placing?.let {
         Scrub.current?.let { scrub -> if (scrub.view === view) scrub.lead(it) }
         Passage(from, nextPlace, it) { a, b, share -> a.toward(b, share) }
       }
+      placed = turn(place, nextPlace, move.placing, now)
       place = nextPlace
     }
-    if (nextOpacity != opacity) {
+    if (nextOpacity != opacity && holds.none { it === faded && it.to == nextOpacity }) {
       val from = fading?.at(now) ?: opacity
       fading = move.fading?.let { Passage(from, nextOpacity, it, fades = true) { a, b, share -> a + (b - a) * share } }
+      faded = turn(opacity, nextOpacity, move.fading, now)
       opacity = nextOpacity
       if (nextOpacity == 0f) view.findFocus()?.let(::unfocus)
     }
-    if (nextBlur != blur) {
+    if (nextBlur != blur && holds.none { it === softened && it.to == nextBlur }) {
       val from = softening?.at(now) ?: blur
       softening = move.softening?.let { Passage(from, nextBlur, it) { a, b, share -> a + (b - a) * share } }
+      softened = turn(blur, nextBlur, move.softening, now)
       blur = nextBlur
     }
     if (move.replay) plays = move.plays.orEmpty().map { Playing(it, density) }
@@ -511,6 +536,61 @@ private class Motion(private val view: View) : Moving {
     flat = move.flat
     apply(now)
     if (moving()) Ticker.add(this)
+  }
+
+  private fun <T> turn(from: T, to: T, timing: Timing?, now: Long): Turn<T>? {
+    if (timing == null) return null
+    turned.add(view)
+    return Turn(from, to, timing, now)
+  }
+
+  /** When the view last moved, if a finger can take that back. */
+  fun movedAt(): Long? = placed?.takeIf { it.to == place }?.at
+
+  /** Go back, by the pull's clock, on what changed at a time. @return whether anything did. */
+  fun goBack(at: Long): Boolean {
+    val now = Ticker.now()
+    val back = ArrayList<Turn<*>>()
+    placed?.takeIf { it.fits(at, place) }?.let {
+      Scrub.current?.let { scrub -> if (scrub.view === view) scrub.lead(it.timing) }
+      placing = Passage(placing?.at(now) ?: place, it.from, it.timing) { a, b, share -> a.toward(b, share) }
+      place = it.from
+      back.add(it)
+    }
+    faded?.takeIf { it.fits(at, opacity) }?.let {
+      fading = Passage(fading?.at(now) ?: opacity, it.from, it.timing, fades = true) { a, b, share -> a + (b - a) * share }
+      opacity = it.from
+      back.add(it)
+    }
+    softened?.takeIf { it.fits(at, blur) }?.let {
+      softening = Passage(softening?.at(now) ?: blur, it.from, it.timing) { a, b, share -> a + (b - a) * share }
+      blur = it.from
+      back.add(it)
+    }
+    away = back
+    if (back.isNotEmpty()) Ticker.add(this)
+    return back.isNotEmpty()
+  }
+
+  /** The finger let go too early: go where JavaScript still has the view. */
+  fun comeBack() {
+    val now = Ticker.now()
+    for (turn in away) when {
+      turn === placed -> placed?.let {
+        placing = Passage(placing?.at(now) ?: place, it.to, it.timing) { a, b, share -> a.toward(b, share) }
+        place = it.to
+      }
+      turn === faded -> faded?.let {
+        fading = Passage(fading?.at(now) ?: opacity, it.to, it.timing) { a, b, share -> a + (b - a) * share }
+        opacity = it.to
+      }
+      turn === softened -> softened?.let {
+        softening = Passage(softening?.at(now) ?: blur, it.to, it.timing) { a, b, share -> a + (b - a) * share }
+        blur = it.to
+      }
+    }
+    if (away.isNotEmpty()) Ticker.add(this)
+    away = emptyList()
   }
 
   /** What goes out of sight gives up the keys, and the keyboard with them. */
@@ -633,6 +713,15 @@ private class Motion(private val view: View) : Moving {
   companion object {
     /** The view itself holds its motion, so both go together. */
     private const val KEY = 0x7e41564e
+
+    /** The views whose last change has a way back. */
+    private val turned = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+
+    /** Take back all that changed together with a view's last movement. @return what did, or null where that is not known. */
+    fun back(view: View): List<Motion>? {
+      val at = known(view)?.movedAt() ?: return null
+      return turned.filter { it.isAttachedToWindow }.mapNotNull(::known).filter { it.goBack(at) }
+    }
 
     fun known(view: View): Motion? = view.getTag(KEY) as? Motion
     fun of(view: View): Motion = known(view) ?: Motion(view).also { view.setTag(KEY, it) }
@@ -996,16 +1085,51 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
   }
 }
 
-/** Lets a finger pull a sidebar to its side. JavaScript orders the sidebar's closing as the pull starts; the finger sets its pace. */
-private class Slide(val view: View, private val left: Boolean, private val x: Float, private val y: Float, private val velocity: VelocityTracker, private val told: (String) -> Unit) {
+/**
+ * Lets a finger pull a sidebar to its side. The sidebar and all that came with it go back the way they came, on the UI
+ * thread; JavaScript hears of it when the sidebar is closed. Where that way is not known, as for a sidebar that was open
+ * from the start, JavaScript orders the closing as the pull begins and the finger sets its pace.
+ */
+private class Slide(val view: View, private val left: Boolean, private val x: Float, private val y: Float, private val velocity: VelocityTracker, private val open: () -> Boolean, private val told: (String) -> Unit) {
   private val density = view.resources.displayMetrics.density
-  private val scrub = Scrub(view)
+  private var scrub = Scrub(view)
+  private var moved: List<Motion>? = null
   private var origin = 0f
   private var last = 0L
   var dragging = false
     private set
 
   private fun travel(event: MotionEvent) = (event.x - origin) * if (left) -1 else 1
+
+  private fun begin() {
+    val direct = Scrub(view, direct = true)
+    Scrub.current = direct
+    moved = Motion.back(view)
+    if (moved != null) {
+      scrub = direct
+      // What JavaScript orders meanwhile keeps its own time.
+      Scrub.current = null
+      return
+    }
+    Scrub.current = scrub
+    told("start")
+  }
+
+  private fun end(closes: Boolean) {
+    Scrub.current = null
+    val moved = moved
+    if (moved == null) {
+      if (closes) scrub.run()
+      // What JavaScript does not send back goes on to its end.
+      else view.postDelayed({ scrub.run() }, 1000)
+      told(if (closes) "close" else "open")
+    } else if (closes) {
+      scrub.run()
+      told("gone")
+      // A sidebar JavaScript did not close comes back.
+      view.postDelayed({ if (open()) for (motion in moved) motion.comeBack() }, 2000)
+    } else for (motion in moved) motion.comeBack()
+  }
 
   /** @return whether the pull goes on, or may still become one. */
   fun touch(event: MotionEvent, cancel: () -> Unit): Boolean {
@@ -1016,13 +1140,12 @@ private class Slide(val view: View, private val left: Boolean, private val x: Fl
         if (!dragging) {
           val dx = (event.x - x) * if (left) -1 else 1
           val dy = abs(event.y - y)
-          if (abs(dx) < SLOP * density && dy < SLOP * density) return true
-          if (dx <= dy) return false
+          // A thumb moves in an arc: a pull may begin steep, and is refused only once it clearly goes another way.
+          if (dx < SLOP * density || dx < dy * SLANT) return dx > -2 * SLOP * density && dy < 2 * SLOP * density
           dragging = true
           origin = event.x
-          Scrub.current = scrub
           cancel()
-          told("start")
+          begin()
         }
         scrub.share = (travel(event) / view.width).coerceIn(0f, 1f)
         last = event.eventTime
@@ -1031,12 +1154,8 @@ private class Slide(val view: View, private val left: Boolean, private val x: Fl
         if (!dragging) return false
         velocity.computeCurrentVelocity(1)
         val speed = if (event.eventTime - last < STALE_MS) velocity.xVelocity * if (left) -1 else 1 else 0f
-        val closes = event.actionMasked == MotionEvent.ACTION_UP && travel(event) + speed * COAST_MS > view.width / 2
-        Scrub.current = null
-        if (closes) scrub.run()
-        // What JavaScript does not send back goes on to its end.
-        else view.postDelayed({ scrub.run() }, 1000)
-        told(if (closes) "close" else "open")
+        end(event.actionMasked == MotionEvent.ACTION_UP && travel(event) + speed * COAST_MS > view.width / 2)
+        dragging = false
         return false
       }
     }
@@ -1045,13 +1164,12 @@ private class Slide(val view: View, private val left: Boolean, private val x: Fl
 
   fun drop() {
     velocity.recycle()
-    if (Scrub.current !== scrub) return
-    Scrub.current = null
-    scrub.run()
+    if (dragging) end(closes = false)
   }
 
   companion object {
     private const val SLOP = 8f
+    private const val SLANT = 0.85f
     /** How long a finger's speed counts on after it lets go. */
     private const val COAST_MS = 200f
     private const val STALE_MS = 60
@@ -1077,11 +1195,13 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
   private var pull: Pull? = null
   /** The open sidebars, and whether each stands on the left. */
   private val sides = LinkedHashMap<Int, Pair<View, Boolean>>()
+  /** What lies beside an open sidebar, from where a finger can pull it as well. */
+  private val beside = LinkedHashMap<Int, View>()
   private var slide: Slide? = null
 
   fun side(tag: Int, view: View, side: String?) {
-    if (side == null) { sides.remove(tag); return }
-    sides[tag] = view to (side == "left")
+    if (side == null) { sides.remove(tag); beside.remove(tag); return }
+    if (side == "beside") beside[tag] = view else sides[tag] = view to (side == "left")
     watch(view)
   }
 
@@ -1117,11 +1237,11 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
     val root = (sheet ?: sides.values.lastOrNull()?.first)?.rootView as? ViewGroup ?: return
     val inside = ArrayList<View>()
     if (!pathTo(root, event.x, event.y, inside)) return
-    sides.entries.find { it.value.first in inside }?.let { (tag, side) ->
+    (sides.entries.find { it.value.first in inside } ?: sides.entries.lastOrNull().takeIf { beside.values.any(inside::contains) })?.let { (tag, side) ->
       val (view, left) = side
       // What scrolls sideways itself keeps the finger, and a page decides about its own touches.
       if (inside.drop(inside.indexOf(view) + 1).any { it is WebView || it.canScrollHorizontally(if (left) 1 else -1) }) return
-      slide = Slide(view, left, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) }) { slid(tag, it) }
+      slide = Slide(view, left, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) }, { tag in sides }) { slid(tag, it) }
       return
     }
     val at = if (sheet == null) -1 else inside.indexOf(sheet)

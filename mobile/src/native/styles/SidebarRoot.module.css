@@ -53,6 +53,10 @@
   .root.visible .content {
     slides-off: left;
   }
+  /* A finger can start beside the sidebar as well. */
+  .root.visible .contentBlocker {
+    slides-off: beside;
+  }
 }
 
 /* What the scrim covers blurs itself (AppFrame.module.css). */

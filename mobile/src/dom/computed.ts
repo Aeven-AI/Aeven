@@ -915,7 +915,7 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
       }
       // CSS keeps a flex item at its content's size unless it states a minimum or clips; Yoga has no such floor.
       const free: boolean = css[column ? 'min-height' : 'min-width'] !== undefined || (column ? clipY : clipX) !== 'visible'
-      const rigid = column || length(css['width'] ?? 'auto', context)?.pct === 0 || (css['white-space'] === 'nowrap')
+      const rigid = column || length(css['width'] ?? 'auto', context)?.pct === 0 || /^(?:nowrap|pre)$/u.test(css['white-space'] ?? '')
       yields = !column && !free && !rigid && flex && css['flex-direction']?.startsWith('column') !== true
       box.flexShrink = free || !rigid ? Number(css['flex-shrink'] ?? 1) : 0
       if (free && box.minWidth === undefined && !column) box.minWidth = 0
@@ -971,7 +971,8 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
             : inline || node.tag === 'button' ? true : outer.fits)
 
   const clampLines = Number(css['-webkit-line-clamp'] ?? css['line-clamp'])
-  const single = css['white-space'] === 'nowrap'
+  // `pre` keeps the breaks of its text; cut off with an ellipsis it holds one line in this product.
+  const single = css['white-space'] === 'nowrap' || (css['white-space'] === 'pre' && css['text-overflow'] === 'ellipsis')
   const lines = clampLines > 0 ? clampLines : single ? 1 : undefined
   // What a hidden box holds goes with it, at the end of the box's own transition.
   if (css['visibility'] === 'hidden' && parent?.css['visibility'] !== 'hidden') { box.opacity = 0; box.pointerEvents = 'none' }

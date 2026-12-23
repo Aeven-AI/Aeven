@@ -91,8 +91,11 @@ export interface Mask {
   readonly curve?: Curve
 }
 
-/** A finger starts to pull a sidebar, or lets go of one that closes or that stays open. */
-export type SlidePhase = 'start' | 'close' | 'open'
+/**
+ * What a finger did to a sidebar. `gone`: pulled it shut, which the native side has done or finishes. The others come
+ * where the native side does not know the sidebar's way back: a pull starts, and it closes or stays open.
+ */
+export type SlidePhase = 'gone' | 'start' | 'close' | 'open'
 
 interface Native {
   readonly canBlur: boolean

@@ -1,6 +1,7 @@
 /**
- * A finger pulls an open sidebar to its side. The motion module moves everything; what it needs from here is the
- * sidebar's own closing the moment a pull starts, and its opening again when the finger lets go too early.
+ * A finger pulls an open sidebar to its side. The motion module moves everything and tells when the sidebar is gone.
+ * Where it does not know the way back, it needs the sidebar's own closing from here the moment a pull starts, and its
+ * opening again when the finger lets go too early.
  */
 
 import { onSlide } from '../../modules/motion'
@@ -23,6 +24,13 @@ const TOGGLES = ['[class*="navFold"] button[aria-expanded="true"]', '[class*="co
 const press = (selector: string): void => { beforePaint(() => { document.querySelector(selector)?.click() }) }
 
 onSlide((phase) => {
+  if (phase === 'gone') {
+    // The sidebar is on its way out already; the page follows.
+    letGo = performance.now()
+    const open = TOGGLES.find(selector => document.querySelector(selector) !== null)
+    if (open !== undefined) press(open)
+    return
+  }
   pulled = phase === 'start'
   if (!pulled) letGo = performance.now()
   if (phase === 'start') {
