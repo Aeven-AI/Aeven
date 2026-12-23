@@ -919,6 +919,8 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
       yields = !column && !free && !rigid && flex && css['flex-direction']?.startsWith('column') !== true
       box.flexShrink = free || !rigid ? Number(css['flex-shrink'] ?? 1) : 0
       if (free && box.minWidth === undefined && !column) box.minWidth = 0
+      // Stretching goes along the height here: across a row, growing into its own negative margins makes a box wider than the row.
+      if (!column && box.alignSelf === 'stretch' && (css['margin-right'] ?? 'auto') !== 'auto') { delete box.alignSelf; Object.assign(box, { flexGrow: 1, flexShrink: 1, minWidth: 0 }) }
       if (css['align-self'] !== undefined && css['align-self'] !== 'auto') box.alignSelf = align(css['align-self']) as never
     } else if (outer.flex) {
       if (css['justify-self'] !== undefined) box.alignSelf = align(css['justify-self']) as never

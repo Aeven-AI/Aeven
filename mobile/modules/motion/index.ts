@@ -111,6 +111,7 @@ interface Native {
   glide?(tag: number, y: number, floor: boolean, ms: number): void
   sheet?(tag: number, pulls: boolean): void
   flip?(left: boolean): void
+  lowerColour?(tag: number): Promise<number[] | null>
   putAway?(): boolean
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onSeen', listener: (event: { readonly tag: number }) => void): { remove(): void }
@@ -274,6 +275,15 @@ export function onSeen(tag: number | undefined, listener: () => void): void {
  * @param left - whether it is the left one.
  */
 export function flipSidebar(left: boolean): void { native?.flip?.(left) }
+
+/**
+ * The average colour of the lower half of the picture a view shows.
+ * @param tag - the image's view.
+ * @param found - called with a CSS colour; never called when the view shows no picture.
+ */
+export function lowerColour(tag: number, found: (colour: string) => void): void {
+  void native?.lowerColour?.(tag).then((colour) => { if (colour !== null) found(`rgb(${colour.join(', ')})`) })
+}
 
 /**
  * Put the app in the background, where it goes on as it is.

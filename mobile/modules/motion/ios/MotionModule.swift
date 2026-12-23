@@ -312,6 +312,16 @@ public final class MotionModule: Module {
     }
   }
 
+  private func picture(_ tag: Int) -> UIImage? {
+    var open: [UIView] = appContext?.findView(withTag: tag, ofType: UIView.self).map { [$0] } ?? []
+    while !open.isEmpty {
+      let next = open.removeFirst()
+      if let image = (next as? UIImageView)?.image { return image }
+      open.append(contentsOf: next.subviews)
+    }
+    return nil
+  }
+
   private func scroller(_ tag: Int) -> UIScrollView? {
     guard let view = appContext?.findView(withTag: tag, ofType: UIView.self) else { return nil }
     if let own = view as? UIScrollView { return own }
@@ -403,6 +413,21 @@ public final class MotionModule: Module {
         else { self.sheets.clear(tag) }
       }
     }
+
+    // The average colour of the lower half of the picture a view shows.
+    AsyncFunction("lowerColour") { (tag: Int) -> [Int]? in
+      guard let picture = self.picture(tag)?.cgImage else { return nil }
+      let side = 16
+      var data = [UInt8](repeating: 0, count: side * side * 4)
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+        let context = CGContext(data: &data, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      else { return nil }
+      context.draw(picture, in: CGRect(x: 0, y: 0, width: side, height: side))
+      return (0..<3).map { part in
+        let values = stride(from: side * side * 2 + part, to: data.count, by: 4).map { Int(data[$0]) }
+        return values.reduce(0, +) / values.count
+      }
+    }.runOnQueue(.main)
 
     Function("glide") { (tag: Int, y: Double, floor: Bool, ms: Double) in
       DispatchQueue.main.async { [weak self] in

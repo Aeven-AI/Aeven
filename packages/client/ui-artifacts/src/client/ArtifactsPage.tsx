@@ -18,6 +18,7 @@ import type { Artifact, ArtifactCursor, ArtifactListValue, ArtifactSearchValue }
 import type { MessageShareFileRequest, ShareLinks } from '@aeven/client-ui-message-share/client'
 import { ArtifactDialog, type MarkdownSource } from './ArtifactDialog.tsx'
 import { bySession, groupByDate, withSession, type ArtifactGroup } from './groups.ts'
+import { sampleGround } from './ground.ts'
 import type { PictureOutcome } from './kept.ts'
 import { usePictureTurn } from './slots.ts'
 import type {} from './locales.ts'
@@ -799,41 +800,6 @@ function isPicture(url: string | undefined): boolean {
 /** The ground colour each picture's card fades into, by picture URL, sampled once while the app stays open. */
 const grounds = new Map<string, string>()
 
-/** Side of the square a picture is shrunk to before its colours are averaged. */
-const SAMPLE_SIDE = 16
-
-/**
- * The average colour of a loaded picture's lower half, where the card's fade ends, so a dark picture fades to dark
- * and a light one to light.
- * @param source - a loaded image or a video showing its first frame.
- * @returns a CSS colour, or undefined when the picture cannot be read.
- */
-function groundOf(source: HTMLImageElement | HTMLVideoElement): string | undefined {
-  const canvas = document.createElement('canvas')
-  canvas.width = SAMPLE_SIDE
-  canvas.height = SAMPLE_SIDE
-  const context = canvas.getContext('2d', { willReadFrequently: true })
-  if (context === null) return undefined
-  let data: Uint8ClampedArray
-  try {
-    context.drawImage(source, 0, 0, SAMPLE_SIDE, SAMPLE_SIDE)
-    data = context.getImageData(0, SAMPLE_SIDE / 2, SAMPLE_SIDE, SAMPLE_SIDE / 2).data
-  } catch {
-    // A picture the page may not read, such as one from another origin, keeps the default ground.
-    return undefined
-  }
-  let red = 0
-  let green = 0
-  let blue = 0
-  const pixels = data.length / 4
-  for (let index = 0; index < data.length; index += 4) {
-    red += data[index] ?? 0
-    green += data[index + 1] ?? 0
-    blue += data[index + 2] ?? 0
-  }
-  return `rgb(${String(Math.round(red / pixels))}, ${String(Math.round(green / pixels))}, ${String(Math.round(blue / pixels))})`
-}
-
 /**
  * One artifact card. An image or video draws itself, trying each candidate URL in turn, and a video plays
  * silently while hovered. Any other kind, and a
@@ -901,11 +867,14 @@ function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, sharedUrl, 
   // The card takes its picture's own colour under the fade, read once per picture.
   const sample = useCallback((element: HTMLImageElement | HTMLVideoElement) => {
     if (url === undefined) return
-    const colour = grounds.get(url) ?? groundOf(element)
-    if (colour === undefined) return
-    grounds.set(url, colour)
-    setGround(colour)
-  }, [url])
+    const known = grounds.get(url)
+    if (known !== undefined) { setGround(known); return }
+    sampleGround(element, (colour) => {
+      grounds.set(url, colour)
+      setGround(colour)
+      if (settleKey !== undefined && isPicture(url)) pictures.keep(settleKey, [attempt, colour])
+    })
+  }, [url, settleKey, attempt, pictures])
   // A cached image can finish before React attaches its listener, so the element's own state is read on mount.
   const imageRef = useCallback((element: HTMLImageElement | null) => {
     if (element === null || !element.complete || element.naturalWidth === 0) return

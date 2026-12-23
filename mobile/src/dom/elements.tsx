@@ -1328,6 +1328,32 @@ function vector(uri: string): string {
   return known
 }
 
+const PLACES: Readonly<Record<string, number>> = { left: 0, top: 0, center: 0.5, right: 1, bottom: 1 }
+/** Which part of a cropped picture stays in sight, as shares of what is cut off; undefined for the middle. */
+function placed(position: string | undefined): { readonly x: number; readonly y: number } | undefined {
+  if (position === undefined) return undefined
+  const [x = 0.5, y = 0.5] = split(position).map(part => PLACES[part] ?? Number.parseFloat(part) / 100)
+  return x === 0.5 && y === 0.5 ? undefined : { x, y }
+}
+
+/** A picture that fills its box from another place than the middle, which React Native's image cannot do. */
+function Placed({ shared, box, place, children }: { shared: object; box: object; place: { readonly x: number; readonly y: number }; children: (style: object, loaded: (width: number, height: number) => void) => ReactNode }): ReactNode {
+  const [room, setRoom] = useState<{ readonly width: number; readonly height: number }>()
+  const [file, setFile] = useState<{ readonly width: number; readonly height: number }>()
+  const { onLayout } = shared as { onLayout?: (event: LayoutChangeEvent) => void }
+  let style: object = { width: '100%', height: '100%', opacity: 0 }
+  if (room !== undefined && file !== undefined && file.width > 0 && file.height > 0) {
+    const scale = Math.max(room.width / file.width, room.height / file.height)
+    const [width, height] = [file.width * scale, file.height * scale]
+    style = { position: 'absolute', width, height, left: (room.width - width) * place.x, top: (room.height - height) * place.y }
+  }
+  return (
+    <View {...shared} style={[box, { overflow: 'hidden' }]} onLayout={(event) => { onLayout?.(event); const { width, height } = event.nativeEvent.layout; setRoom({ width, height }) }}>
+      {children(style, (width, height) => { setFile({ width, height }) })}
+    </View>
+  )
+}
+
 function Picture({ element, style, box, props, shared }: { element: DomElement; style: Computed; box: object; props: Props; shared: object }): ReactNode {
   const [natural, setNatural] = useState<{ readonly width: number; readonly height: number; readonly room: number }>()
   const source = typeof props['src'] === 'string' && props['src'] !== '' ? props['src'] : undefined
@@ -1363,26 +1389,35 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
       <Drawing
         {...shared} source={{ uri: vector(uri), ...headers === undefined ? {} : { headers } }} style={[box, { width, height }] as never}
         contentFit={fit === 'cover' || fit === 'scale-down' ? fit : fit === 'fill' ? 'fill' : 'contain'}
-        onLoad={() => { element.complete = true; dispatch(element, new DomEvent('load')) }} onError={() => { dispatch(element, new DomEvent('error')) }}
+        onLoad={({ source: file }) => {
+          element.naturalWidth = file.width
+          element.naturalHeight = file.height
+          element.complete = true
+          dispatch(element, new DomEvent('load'))
+        }} onError={() => { dispatch(element, new DomEvent('error')) }}
       />
     )
   }
-  return (
+  const place = fit === 'cover' ? placed(style.css['object-position']) : undefined
+  const image = (own: object, loaded?: (width: number, height: number) => void): ReactNode => (
     <Image
-      {...shared}
+      {...own}
       source={{ uri, ...headers === undefined ? {} : { headers } }}
-      style={[box, { width, height }, intrinsic] as never}
       resizeMode={fit === 'contain' || fit === 'scale-down' ? 'contain' : fit === 'cover' ? 'cover' : 'stretch'}
       onLoad={(event) => {
         const { width: fileWidth, height: fileHeight } = event.nativeEvent.source
         element.naturalWidth = fileWidth
         element.naturalHeight = fileHeight
         element.complete = true
+        loaded?.(fileWidth, fileHeight)
         dispatch(element, new DomEvent('load'))
       }}
       onError={() => { dispatch(element, new DomEvent('error')) }}
     />
   )
+  const sized = [box, { width, height }, intrinsic]
+  if (place !== undefined) return <Placed shared={shared} box={sized} place={place}>{(own, loaded) => image({ style: own }, loaded)}</Placed>
+  return image({ ...shared, style: sized })
 }
 
 // ---- Portals ----

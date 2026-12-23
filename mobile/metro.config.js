@@ -74,6 +74,7 @@ const REPLACED = new Map([
   ['packages/client/ui-deliverables/src/client/FileRows.tsx', 'FileRows.tsx'],
   ['packages/client/ui-auth-aeven/src/client/auth/com/MarkBackdrop.tsx', 'MarkBackdrop.tsx'],
   ['packages/client/ui-sidebar-files/src/client/CodeView.tsx', 'CodeView.tsx'],
+  ['packages/client/ui-artifacts/src/client/ground.ts', 'ground.ts'],
   ['packages/client/ui-sidebar-files/src/client/VersionDiff.tsx', 'VersionDiff.tsx'],
 ].map(([web, native]) => [path.join(repository, web), path.join(__dirname, 'src/native', native)]))
 

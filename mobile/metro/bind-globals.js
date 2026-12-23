@@ -5,7 +5,7 @@
 
 const NAMES = new Set(['document', 'window', 'globalThis', 'self', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage', 'matchMedia',
   'getComputedStyle', 'getSelection', 'requestIdleCallback', 'cancelIdleCallback', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'DOMRect', 'Element', 'HTMLElement', 'customElements', 'Node', 'HTMLInputElement',
-  'HTMLTextAreaElement', 'HTMLButtonElement', 'HTMLSelectElement', 'HTMLMetaElement', 'HTMLImageElement', 'HTMLIFrameElement', 'HTMLFrameElement', 'HTMLAnchorElement',
+  'HTMLTextAreaElement', 'HTMLButtonElement', 'HTMLSelectElement', 'HTMLMetaElement', 'HTMLImageElement', 'HTMLMediaElement', 'HTMLIFrameElement', 'HTMLFrameElement', 'HTMLAnchorElement',
   'HTMLVideoElement', 'HTMLAudioElement', 'HTMLCanvasElement', 'HTMLFormElement', 'HTMLDialogElement', 'SVGElement', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'PointerEvent', 'InputEvent',
   'PopStateEvent', 'WheelEvent', 'FocusEvent', 'DragEvent', 'ClipboardEvent', 'TouchEvent', 'screen', 'innerWidth', 'innerHeight', 'Image', 'Audio', 'Notification', 'addEventListener', 'removeEventListener', 'DOMParser',
   'fetch', 'open', 'Blob', 'File', 'FileReader', 'FormData', 'MediaRecorder', 'AudioContext', 'AudioWorkletNode', 'MediaStream', 'devicePixelRatio'])

@@ -1,0 +1,6 @@
+/* Added to the web's Modal.module.css. A browser's window ends at the system's bars; the app's goes on under them, so
+   the card keeps clear of them here. In a column a card taller than the room left gives way instead of sticking out. */
+.root {
+  flex-direction: column;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 24px calc(24px + env(safe-area-inset-bottom, 0px));
+}

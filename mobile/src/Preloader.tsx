@@ -36,7 +36,7 @@ export function Preloader({ shown, onDrawn }: { shown: boolean; onDrawn: () => v
   // The page watches for this class to know that the cover is gone.
   if (!present && !shown) return <div id="avn-preloader" className="hide screen-hidden" aria-hidden="true" />
   return (
-    <div id="avn-preloader" className={shown ? 'animate entering' : 'animate hide'} style={{ backgroundColor: 'var(--avn-preloader-bg)' }} aria-hidden="true">
+    <div id="avn-preloader" className={shown ? 'animate entering' : 'animate hide'} style={{ backgroundColor: 'var(--avn-preloader-bg)', ...shown ? {} : { pointerEvents: 'none' } }} aria-hidden="true">
       <div className="container">
         <div ref={logo} className="logo">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 671 581">

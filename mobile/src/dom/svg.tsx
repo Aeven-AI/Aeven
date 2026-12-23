@@ -57,8 +57,9 @@ export function SvgElement({ element, style, box, moving, props, attach }: { ele
     return typeof value === 'number' ? value : typeof value === 'string' ? value === '1em' ? style.fontSize : value.endsWith('%') ? value : Number.parseFloat(value) : undefined
   }
   const [, , boxWidth = 24, boxHeight = 24] = String(props['viewBox'] ?? '0 0 24 24').split(/[\s,]+/u).map(Number)
-  const width = size('width')
   const height = size('height')
+  // A drawing without any size of its own is as wide as the box around it.
+  const width = size('width') ?? (height === undefined && style.box.position !== 'absolute' ? '100%' : undefined)
   const Box = moving ? Animated.View : View
   const frame = { ...box, ...width === undefined ? {} : { width }, ...height === undefined ? {} : { height }, ...width === undefined || height === undefined ? { aspectRatio: boxWidth / boxHeight } : {} }
   const { width: _width, height: _height, ...rest } = attributes(props, undefined, undefined)

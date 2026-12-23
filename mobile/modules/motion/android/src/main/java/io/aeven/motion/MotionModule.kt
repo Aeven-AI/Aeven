@@ -3,13 +3,16 @@ package io.aeven.motion
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BlendMode
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -28,7 +31,10 @@ import android.view.animation.PathInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.ScrollView
+import com.facebook.drawee.drawable.ArrayDrawable
+import com.facebook.drawee.drawable.DrawableParent
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UIManager
 import com.facebook.react.bridge.UIManagerListener
@@ -40,6 +46,7 @@ import com.facebook.react.uimanager.ReactPointerEventsView
 import com.facebook.react.uimanager.UIManagerHelper
 import com.facebook.react.uimanager.common.UIManagerType
 import com.facebook.react.views.scroll.ReactScrollView
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.lang.ref.WeakReference
@@ -1481,6 +1488,29 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
   }
 }
 
+/** The picture inside the layers an image view keeps around it. */
+private fun pictureIn(drawable: Drawable?): Drawable? = when (drawable) {
+  is ArrayDrawable -> (0 until drawable.numberOfLayers).firstNotNullOfOrNull { pictureIn(drawable.getDrawable(it)) }
+  is DrawableParent -> pictureIn(drawable.drawable)
+  else -> drawable?.takeIf { it.intrinsicWidth > 0 && it.intrinsicHeight > 0 && !it.bounds.isEmpty }
+}
+
+/** The average red, green and blue of a picture's lower half, from a drawing of it 16 pixels square. */
+private fun lowerColour(picture: Drawable): List<Int> {
+  val side = 16
+  val small = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+  val bounds = picture.bounds
+  val canvas = Canvas(small)
+  canvas.scale(side.toFloat() / bounds.width(), side.toFloat() / bounds.height())
+  canvas.translate(-bounds.left.toFloat(), -bounds.top.toFloat())
+  // The view's own fade sets this again with its next frame.
+  picture.alpha = 255
+  picture.draw(canvas)
+  val pixels = IntArray(side * side / 2)
+  small.getPixels(pixels, 0, side, 0, side / 2, side, side / 2)
+  return listOf(pixels.sumOf { Color.red(it) }, pixels.sumOf { Color.green(it) }, pixels.sumOf { Color.blue(it) }).map { it / pixels.size }
+}
+
 /** Moves, fades, blurs and masks mounted views on the UI thread and the GPU; JavaScript only starts a movement. */
 class MotionModule : Module() {
   private val main = Handler(Looper.getMainLooper())
@@ -1553,6 +1583,10 @@ class MotionModule : Module() {
       }
       Unit
     }
+
+    AsyncFunction("lowerColour") { tag: Int ->
+      pictureIn(appContext.findView<ImageView>(tag)?.drawable)?.let { lowerColour(it) }
+    }.runOnQueue(Queues.MAIN)
 
     Function("glide") { tag: Int, y: Double, floor: Boolean, ms: Double ->
       listen()

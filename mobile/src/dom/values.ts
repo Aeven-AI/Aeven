@@ -181,7 +181,9 @@ function unit(value: number, name: string, context: LengthContext): Length | und
     case 'lh': return { px: value * (context.lineHeight ?? context.em * 1.2), pct: 0 }
     case 'ch': case 'ex': return { px: value * context.em * (context.digit ?? DIGIT), pct: 0 }
     case 'vw': case 'dvw': case 'svw': case 'lvw': case 'cqw': case 'cqi': return { px: value * env.width / 100, pct: 0 }
-    case 'vh': case 'dvh': case 'svh': case 'lvh': case 'cqh': case 'cqb': return { px: value * env.height / 100, pct: 0 }
+    // A browser's window lies between the system's bars, which the app's own reaches under.
+    case 'dvh': case 'svh': return { px: value * (env.height - env.insets.top - env.insets.bottom) / 100, pct: 0 }
+    case 'vh': case 'lvh': case 'cqh': case 'cqb': return { px: value * env.height / 100, pct: 0 }
     case 'vmin': return { px: value * Math.min(env.width, env.height) / 100, pct: 0 }
     case 'pt': return { px: value * 4 / 3, pct: 0 }
     case 'deg': case 'ms': case 's': case 'fr': return undefined

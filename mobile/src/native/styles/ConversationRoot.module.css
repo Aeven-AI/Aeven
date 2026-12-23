@@ -3,7 +3,8 @@
 .scrollBody {
   overflow: hidden !important;
 }
-.scrollBody .viewArea {
+.scrollBody .viewArea,
+.scrollBody .startPage {
   flex: 1 1 0 !important;
   min-height: 0;
   overflow-y: auto !important;
