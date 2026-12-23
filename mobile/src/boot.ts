@@ -20,6 +20,7 @@ import { forgetKept, keptValues, started } from './native/kept'
 import { installShell } from './native/shell'
 import { ROSTER } from './roster'
 import { setAppearance, type Preference } from '../modules/app-appearance'
+import { levelSignIn } from '../modules/motion'
 
 const PAGE_KEY = 'aeven.page'
 const PLACE_KEY = 'aeven.place'
@@ -230,7 +231,17 @@ export async function boot(): Promise<void> {
     window.location.move(new URL(place))
     window.history.replaceState(null, '', place)
     // A path is relative to the page in the web client; native fetch needs the whole address.
-    window['fetch'] = (input: unknown, init?: RequestInit) => fetch((typeof input === 'string' || input instanceof URL ? new URL(input, `${APP_ORIGIN}/`).href : input) as never, init)
+    window['fetch'] = async (input: unknown, init?: RequestInit) => {
+      const address = typeof input === 'string' || input instanceof URL ? new URL(input, `${APP_ORIGIN}/`).href : input
+      const send = (): Promise<Response> => fetch(address as never, init)
+      if (typeof address !== 'string' || !address.endsWith('/refresh-token')) return await send()
+      // A renewal spends its token, and a web page in the app may have made the last one.
+      const host = new URL(address).hostname
+      await levelSignIn(host)
+      const response = await send()
+      await levelSignIn(host)
+      return response
+    }
     installShell()
     trace('[boot] painted')
     const [page] = await Promise.all([loadPage(), loadStorage()])

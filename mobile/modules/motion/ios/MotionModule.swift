@@ -287,6 +287,7 @@ public final class MotionModule: Module {
   private lazy var orders = Orders { [weak self] tag in self?.appContext?.findView(withTag: tag, ofType: UIView.self) }
   private let scrolls = Scrolls()
   private lazy var sheets = Sheets { [weak self] tag in self?.sendEvent("onSheetClosed", ["tag": tag]) }
+  private var signIn: SignIn?
   private lazy var slides = Slides { [weak self] tag, phase in self?.sendEvent("onSlide", ["tag": tag, "phase": phase]) }
   private lazy var mounts = Mounts { [weak self] in
     self?.orders.carryOut()
@@ -399,6 +400,11 @@ public final class MotionModule: Module {
         for (tag, run) in runs { self.orders.give(tag, run) }
         self.orders.carryOut()
       }
+    }
+
+    AsyncFunction("levelSignIn") { (host: String, promise: Promise) in
+      if self.signIn == nil { self.signIn = SignIn(host: host) }
+      self.signIn?.level { promise.resolve() }
     }
 
     // The engine has no `Intl.DisplayNames`; the system knows the names.

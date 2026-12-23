@@ -115,6 +115,7 @@ interface Native {
   flip?(left: boolean): void
   lowerColour?(tag: number): Promise<number[] | null>
   putAway?(): boolean
+  levelSignIn?(host: string): Promise<void>
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onSeen', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onFolded', listener: (event: { readonly tag: number }) => void): { remove(): void }
@@ -286,6 +287,13 @@ export function flipSidebar(left: boolean): void { native?.flip?.(left) }
 export function lowerColour(tag: number, found: (colour: string) => void): void {
   void native?.lowerColour?.(tag).then((colour) => { if (colour !== null) found(`rgb(${colour.join(', ')})`) })
 }
+
+/**
+ * Give the app and the web pages in it the same sign-in, the one renewed last, and keep it so from the first call on.
+ * iOS holds their cookies apart; elsewhere they share one store and this does nothing.
+ * @param host - the host the sign-in belongs to.
+ */
+export async function levelSignIn(host: string): Promise<void> { await native?.levelSignIn?.(host) }
 
 /**
  * Put the app in the background, where it goes on as it is.
