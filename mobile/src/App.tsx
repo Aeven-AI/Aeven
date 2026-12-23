@@ -1,13 +1,14 @@
 /** Root of the native Æven app: fonts, safe areas and keyboard around the client the plugins draw. */
 
 import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
-import { experimental_LayoutConformance as LayoutConformance, StatusBar, StyleSheet, Text, useColorScheme, View } from 'react-native'
+import { experimental_LayoutConformance as LayoutConformance, StatusBar, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context'
 import { useFonts } from 'expo-font'
 import * as SplashScreen from 'expo-splash-screen'
 import { boot, bootState, container } from './boot'
+import { isSideways } from './dom/env'
 import { DomRoot } from './dom/root'
 import { Recover } from './errors'
 import { Page } from './native/Page'
@@ -20,6 +21,7 @@ function hideSplash(): void { void SplashScreen.hideAsync() }
 
 export function App(): ReactElement {
   const dark = useColorScheme() === 'dark'
+  const { width, height } = useWindowDimensions()
   const cover = useSyncExternalStore(bootState.subscribe, bootState.read)
   const painted = useSyncExternalStore(bootState.subscribe, bootState.painted)
   const signingIn = useSyncExternalStore(bootState.subscribe, bootState.signingIn)
@@ -36,7 +38,8 @@ export function App(): ReactElement {
     <GestureHandlerRootView style={styles.fill}>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <KeyboardProvider>
-          <StatusBar barStyle={dark && !signingIn ? 'light-content' : 'dark-content'} />
+          {/* A phone turned sideways has no height to spare for it. */}
+          <StatusBar hidden={isSideways(width, height)} barStyle={dark && !signingIn ? 'light-content' : 'dark-content'} />
           {/* Percentages count from the padding box, as in CSS; React Native's own default leaves the padding out. */}
           {fonts && <Recover><Page><LayoutConformance mode="strict"><DomRoot container={container}><Preloader shown={cover === 'shown'} onDrawn={hideSplash} /></DomRoot></LayoutConformance></Page></Recover>}
           <ShellLayer ready={cover === 'hidden'} />

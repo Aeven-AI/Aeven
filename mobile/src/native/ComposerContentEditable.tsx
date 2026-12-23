@@ -170,6 +170,7 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
     <TextInput
       ref={(native) => { field.current = native; element.native = native as never; if (native !== null) owners.set(native, element) }}
       multiline
+      disableFullscreenUI
       editable={editable && editor !== null}
       style={[style.text, { textAlignVertical: 'top' }, box, { minHeight: minHeight ?? style.text.lineHeight, maxHeight }] as never}
       underlineColorAndroid="transparent"

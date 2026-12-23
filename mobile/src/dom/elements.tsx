@@ -1278,6 +1278,7 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
     <TextInput
       ref={attach as never}
       {...onLayout === undefined ? {} : { onLayout }}
+      disableFullscreenUI
       style={[style.text, multiline ? undefined : ONE_LINE, { textAlignVertical: multiline ? 'top' : 'center', paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0 }, tall, box] as never}
       multiline={multiline}
       {...controlled === undefined ? { defaultValue: typeof props['defaultValue'] === 'string' ? props['defaultValue'] : undefined } : { value: controlled }}

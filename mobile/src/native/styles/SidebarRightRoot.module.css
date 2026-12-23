@@ -28,3 +28,12 @@
   overflow-x: hidden;
   overflow-y: hidden;
 }
+
+/* The strip beside the camera, which the page itself keeps clear of. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .root.visible .panel {
+    box-shadow:
+      calc(-1 * env(safe-area-inset-left, 0px)) 0 0 0 var(--dsw-specific-sidebar-fill),
+      env(safe-area-inset-right, 0px) 0 0 0 var(--dsw-specific-sidebar-fill);
+  }
+}

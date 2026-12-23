@@ -38,7 +38,7 @@
   .panel .headerEnd {
     position: absolute;
     top: 0;
-    right: 0;
+    right: env(safe-area-inset-right, 0px);
     height: 56px;
   }
   .panel .headerEnd[data-page-open] {

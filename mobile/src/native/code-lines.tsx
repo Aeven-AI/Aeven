@@ -138,7 +138,7 @@ function Field({ source, id, look, style, onFocused }: Pick<LineProps, 'source' 
   }, [source.moves]) // eslint-disable-line react-hooks/exhaustive-deps -- each time the caret is put somewhere
   return (
     <TextInput
-      ref={input} multiline scrollEnabled={false} autoCorrect={false} autoCapitalize="none" spellCheck={false} underlineColorAndroid="transparent"
+      ref={input} multiline scrollEnabled={false} autoCorrect={false} autoCapitalize="none" spellCheck={false} disableFullscreenUI underlineColorAndroid="transparent"
       style={[{ padding: 0, margin: 0, textAlignVertical: 'top', includeFontPadding: false }, style] as never}
       cursorColor={look.line.text.color}
       onChangeText={(next) => { source.typed(id, next) }}

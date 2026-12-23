@@ -1,0 +1,47 @@
+/* Added to the web's InputBar.module.css. On a phone turned sideways the text and the controls share one row, or the
+   composer would take what the conversation has. What needs the width (attachments, dictation) wraps to a row of its own. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .card {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 0;
+    min-height: 0;
+    padding-top: 0;
+  }
+  .card > * {
+    flex: 0 0 100%;
+  }
+  .card .scroll {
+    flex: 1 1 0;
+    min-width: 240px;
+    max-height: 96px;
+    margin: 14px 0;
+  }
+  .card .row {
+    flex: none;
+    flex-wrap: nowrap;
+    padding: 10px 16px 10px 0;
+  }
+  .card .row[data-activity] {
+    flex: 1 1 100%;
+    padding-left: 16px;
+  }
+  .hero .input {
+    min-height: 0;
+  }
+}
+
+/* Above a keyboard the composer just fits under the bar. */
+@media (orientation: landscape) and (max-height: 240px) {
+  .root {
+    padding-bottom: 6px;
+  }
+  .card .scroll {
+    margin: 10px 0;
+  }
+  .card .row {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+}

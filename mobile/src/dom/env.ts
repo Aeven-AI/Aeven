@@ -110,15 +110,21 @@ function evaluate(condition: string): boolean {
   return text === 'screen' || text === 'all' || text === 'only screen' || text === ''
 }
 
+/** @returns whether the window is a phone's, turned sideways. */
+export function isSideways(width: number, height: number): boolean { return width > height && height <= 500 }
+
+/** The width a layout is chosen by. A phone turned sideways keeps the phone's: the web names such a window (`max-height: 500px`) in part of its rules only. */
+function layoutWidth(): number { return isSideways(env.width, whole.height) ? whole.height : env.width }
+
 function feature(text: string): boolean {
   const [name = '', raw = ''] = text.split(':').map(part => part.trim())
   const px = Number.parseFloat(raw) * (raw.endsWith('em') ? 16 : 1)
   switch (name) {
-    case 'max-width': return env.width <= px
-    case 'min-width': return env.width >= px
+    case 'max-width': return layoutWidth() <= px
+    case 'min-width': return layoutWidth() >= px
     case 'max-height': return env.height <= px
     case 'min-height': return env.height >= px
-    case 'orientation': return raw === (env.width > env.height ? 'landscape' : 'portrait')
+    case 'orientation': return raw === (env.width > whole.height ? 'landscape' : 'portrait')
     case 'pointer': case 'any-pointer': return raw === 'coarse'
     case 'hover': case 'any-hover': return raw === 'none'
     case 'prefers-color-scheme': return raw === (env.dark ? 'dark' : 'light')

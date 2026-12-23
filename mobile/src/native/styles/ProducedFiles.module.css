@@ -22,3 +22,11 @@
   flex: 1;
   min-width: 0;
 }
+
+/* Sideways a card can be as high as the room for it, where a name that stays in sight would lie on the card's buttons. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .header {
+    position: relative;
+    top: 0;
+  }
+}
