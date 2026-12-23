@@ -50,6 +50,9 @@
   .root.visible .sideContentInner {
     transform: translateX(0px);
   }
+  .root.visible .content {
+    slides-off: left;
+  }
 }
 
 /* What the scrim covers blurs itself (AppFrame.module.css). */

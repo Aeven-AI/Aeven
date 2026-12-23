@@ -214,4 +214,5 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Footnote markers: the number was not to be seen; in dark mode on web either (white on white)
 - [ ] Footnote markers natively about 2 px lower than on web (`top` of the raised text around them)
 - [x] With a popup open, a tap on the avatar first closed that popup and only then opened the account menu, as if queued (reported 2026-12-23, 10:30): its opening waited for the server's answer about notifications. Filmed: both move at once, and the menu opens 0.3 s sooner on its own as well
-- [ ] Dragging the left sidebar to the side closes it, following the finger; the right sidebar likewise if it fits (asked 2026-12-23, 10:35)
+- [~] Dragging the left or the right sidebar to its side closes it, following the finger (asked 2026-12-23, 10:35). Seen on Android: slow, flicked, let go early, held, and scrolling the list still scrolls. iOS still to do. A web page or preview in the right sidebar keeps the finger for itself
+- [ ] Left sidebar: opening and closing a workspace is not smooth natively (reported 2026-12-23, 10:45)

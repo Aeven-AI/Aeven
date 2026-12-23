@@ -26,6 +26,7 @@ import android.view.Window
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.InputMethodManager
+import android.webkit.WebView
 import android.widget.ScrollView
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.bridge.UIManager
@@ -291,17 +292,71 @@ private class Pose(val values: FloatArray) {
   }
 }
 
+/**
+ * The time of a movement whose pace a finger sets. All transitions ordered while it pulls run by this clock, which stands
+ * where the pulled view is under the finger, so whatever moves and fades along does so in step.
+ */
+private class Scrub(val view: View) {
+  /** How far the finger has taken the view, as a share of its way. */
+  var share = 0f
+  private var timing: Timing? = null
+  private var curve: TimeInterpolator = LinearInterpolator()
+  private var begun = 0L
+  private var let = -1.0
+  private var since = 0L
+  private var runs = false
+  val held get() = !runs
+
+  /** The pulled view's own transition, which says when it is where. */
+  fun lead(timing: Timing) {
+    if (this.timing != null) return
+    this.timing = timing
+    curve = curveOf(timing.curve)
+    begun = Ticker.now()
+  }
+
+  fun elapsed(now: Long): Double {
+    val timing = timing ?: return 0.0
+    if (runs) {
+      if (let < 0) { let = under(timing, share); since = now }
+      return let + (now - since)
+    }
+    // The transitions arrive a moment after the pull began: they catch up with the finger instead of jumping to it.
+    return under(timing, share * min(1f, (now - begun) / CATCH_UP_MS))
+  }
+
+  /** The time at which the view has covered a share of its way; never quite the end, as the finger can go back. */
+  private fun under(timing: Timing, share: Float): Double {
+    var low = 0f
+    var high = 0.999f
+    repeat(14) { val middle = (low + high) / 2; if (curve.getInterpolation(middle) < share) low = middle else high = middle }
+    return timing.delayMs + timing.ms * low
+  }
+
+  /** The finger has let go: the time goes on by itself from here. */
+  fun run() { runs = true }
+
+  companion object {
+    private const val CATCH_UP_MS = 80f
+    /** The pull under way. */
+    var current: Scrub? = null
+  }
+}
+
 /** A value on its way to where it belongs. */
 private class Passage<T>(private val from: T, private val to: T, timing: Timing, private val blend: (T, T, Float) -> T) {
   private val ms = timing.ms
   private val delay = timing.delayMs
   private val curve = curveOf(timing.curve)
+  private val scrub = Scrub.current
   var since = -1L
 
-  fun done(now: Long) = since >= 0 && now - since >= delay + ms
+  private fun elapsed(now: Long): Double = scrub?.elapsed(now) ?: if (since < 0) -1.0 else (now - since).toDouble()
+
+  fun done(now: Long) = scrub?.held != true && elapsed(now) >= delay + ms
 
   fun at(now: Long): T {
-    val time = if (since < 0) 0.0 else now - since - delay
+    val time = elapsed(now) - delay
     return if (time <= 0) from else if (time >= ms) to else blend(from, to, curve.getInterpolation((time / ms).toFloat()))
   }
 }
@@ -423,7 +478,10 @@ private class Motion(private val view: View) {
     val nextBlur = move.blur.toFloat() * density
     if (nextPlace != place) {
       val from = placing?.at(now) ?: place
-      placing = move.placing?.let { Passage(from, nextPlace, it) { a, b, share -> a.toward(b, share) } }
+      placing = move.placing?.let {
+        Scrub.current?.let { scrub -> if (scrub.view === view) scrub.lead(it) }
+        Passage(from, nextPlace, it) { a, b, share -> a.toward(b, share) }
+      }
       place = nextPlace
     }
     if (nextOpacity != opacity) {
@@ -796,12 +854,74 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
   }
 }
 
+/** Lets a finger pull a sidebar to its side. JavaScript orders the sidebar's closing as the pull starts; the finger sets its pace. */
+private class Slide(val view: View, private val left: Boolean, private val x: Float, private val y: Float, private val velocity: VelocityTracker, private val told: (String) -> Unit) {
+  private val density = view.resources.displayMetrics.density
+  private val scrub = Scrub(view)
+  private var origin = 0f
+  private var last = 0L
+  var dragging = false
+    private set
+
+  private fun travel(event: MotionEvent) = (event.x - origin) * if (left) -1 else 1
+
+  /** @return whether the pull goes on, or may still become one. */
+  fun touch(event: MotionEvent, cancel: () -> Unit): Boolean {
+    velocity.addMovement(event)
+    when (event.actionMasked) {
+      MotionEvent.ACTION_POINTER_DOWN -> return dragging
+      MotionEvent.ACTION_MOVE -> {
+        if (!dragging) {
+          val dx = (event.x - x) * if (left) -1 else 1
+          val dy = abs(event.y - y)
+          if (abs(dx) < SLOP * density && dy < SLOP * density) return true
+          if (dx <= dy) return false
+          dragging = true
+          origin = event.x
+          Scrub.current = scrub
+          cancel()
+          told("start")
+        }
+        scrub.share = (travel(event) / view.width).coerceIn(0f, 1f)
+        last = event.eventTime
+      }
+      MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        if (!dragging) return false
+        velocity.computeCurrentVelocity(1)
+        val speed = if (event.eventTime - last < STALE_MS) velocity.xVelocity * if (left) -1 else 1 else 0f
+        val closes = event.actionMasked == MotionEvent.ACTION_UP && travel(event) + speed * COAST_MS > view.width / 2
+        Scrub.current = null
+        if (closes) scrub.run()
+        // What JavaScript does not send back goes on to its end.
+        else view.postDelayed({ scrub.run() }, 1000)
+        told(if (closes) "close" else "open")
+        return false
+      }
+    }
+    return true
+  }
+
+  fun drop() {
+    velocity.recycle()
+    if (Scrub.current !== scrub) return
+    Scrub.current = null
+    scrub.run()
+  }
+
+  companion object {
+    private const val SLOP = 8f
+    /** How long a finger's speed counts on after it lets go. */
+    private const val COAST_MS = 200f
+    private const val STALE_MS = 60
+  }
+}
+
 /**
  * Lets a finger pull a sheet down, wholly on the UI thread: the sheet follows it in the frame the touch arrives in, and
  * its content gets a cancel, so nothing inside scrolls or is pressed meanwhile. A finger that starts on something that
  * can still scroll up scrolls that instead.
  */
-private class Sheets(private val released: (Int) -> Unit) {
+private class Sheets(private val released: (Int) -> Unit, private val slid: (Int, String) -> Unit) {
   private class Pull(val sheet: View, val x: Float, val y: Float, val velocity: VelocityTracker) {
     var dragging = false
     var origin = 0f
@@ -813,11 +933,24 @@ private class Sheets(private val released: (Int) -> Unit) {
   private var sheet: View? = null
   private var tag = 0
   private var pull: Pull? = null
+  /** The open sidebars, and whether each stands on the left. */
+  private val sides = LinkedHashMap<Int, Pair<View, Boolean>>()
+  private var slide: Slide? = null
+
+  fun side(tag: Int, view: View, side: String?) {
+    if (side == null) { sides.remove(tag); return }
+    sides[tag] = view to (side == "left")
+    watch(view)
+  }
 
   fun set(tag: Int, view: View) {
     this.tag = tag
     sheet = view
     Motion.of(view).drop()
+    watch(view)
+  }
+
+  private fun watch(view: View) {
     val window = (view.context as? ReactContext)?.currentActivity?.window ?: return
     if (window.callback !is Taps) window.callback = Taps(window.callback)
   }
@@ -831,16 +964,26 @@ private class Sheets(private val released: (Int) -> Unit) {
   private fun drop() {
     pull?.velocity?.recycle()
     pull = null
+    slide?.drop()
+    slide = null
   }
 
   private fun start(event: MotionEvent) {
     drop()
-    val sheet = sheet?.takeIf { it.isAttachedToWindow && it.isShown } ?: return
-    val root = sheet.rootView as? ViewGroup ?: return
+    sides.values.removeAll { !it.first.isAttachedToWindow }
+    val sheet = sheet?.takeIf { it.isAttachedToWindow && it.isShown }
+    val root = (sheet ?: sides.values.lastOrNull()?.first)?.rootView as? ViewGroup ?: return
     val inside = ArrayList<View>()
     if (!pathTo(root, event.x, event.y, inside)) return
-    val at = inside.indexOf(sheet)
-    if (at < 0 || inside.drop(at + 1).any { it is ScrollView && it.canScrollVertically(-1) }) return
+    sides.entries.find { it.value.first in inside }?.let { (tag, side) ->
+      val (view, left) = side
+      // What scrolls sideways itself keeps the finger, and a page decides about its own touches.
+      if (inside.drop(inside.indexOf(view) + 1).any { it is WebView || it.canScrollHorizontally(if (left) 1 else -1) }) return
+      slide = Slide(view, left, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) }) { slid(tag, it) }
+      return
+    }
+    val at = if (sheet == null) -1 else inside.indexOf(sheet)
+    if (sheet == null || at < 0 || inside.drop(at + 1).any { it is ScrollView && it.canScrollVertically(-1) }) return
     pull = Pull(sheet, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) })
   }
 
@@ -869,6 +1012,12 @@ private class Sheets(private val released: (Int) -> Unit) {
   /** @return whether the touch belongs to the sheet rather than to its content. */
   fun touch(event: MotionEvent, cancel: () -> Unit): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_DOWN) { start(event); return false }
+    slide?.let { slide ->
+      val going = slide.touch(event, cancel)
+      val mine = slide.dragging
+      if (!going) drop()
+      return mine
+    }
     val pull = pull ?: return false
     pull.velocity.addMovement(event)
     val density = pull.sheet.resources.displayMetrics.density
@@ -939,14 +1088,14 @@ class MotionModule : Module() {
   private val main = Handler(Looper.getMainLooper())
   private val scrolls = Scrolls()
   private val orders = Orders({ appContext.findView<View>(it) }, { Motion.known(it)?.apply(SystemClock.uptimeMillis()) })
-  private val sheets = Sheets { sendEvent("onSheetClosed", mapOf("tag" to it)) }
+  private val sheets = Sheets({ sendEvent("onSheetClosed", mapOf("tag" to it)) }) { tag, phase -> sendEvent("onSlide", mapOf("tag" to tag, "phase" to phase)) }
   private var listening = false
 
   override fun definition() = ModuleDefinition {
     Name("AevenMotion")
     allowManyRequests { appContext.reactContext }
 
-    Events("onSheetClosed")
+    Events("onSheetClosed", "onSlide")
 
     View(BackdropSource::class) {}
     View(Backdrop::class) {
@@ -969,6 +1118,7 @@ class MotionModule : Module() {
         orders.give(tag, when (entry.getString(1)) {
           "move" -> Move(value!!).let { move -> { view -> Motion.of(view).take(tag, move) } }
           "stick" -> { view -> Sticky.set(view, value) }
+          "slide" -> { view -> sheets.side(tag, view, value?.getString("side")) }
           else -> value?.let(::Mask).let { mask -> { view ->
             val effects = Effects.of(view)
             effects.mask = mask

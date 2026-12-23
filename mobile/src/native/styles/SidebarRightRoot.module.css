@@ -8,6 +8,7 @@
 }
 :global([data-rightbar-overlay]) .root.visible .content {
   transform: translateX(0px);
+  slides-off: right;
 }
 :global([data-rightbar-overlay]) .root .panel {
   width: 100%;

@@ -13,8 +13,9 @@ import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, inFlow, sameStyle, transitionRows, type Computed } from './computed'
+import { slideLeft } from '../native/sidebar-slide'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
-import { BackdropSource, BackdropView, canMove, maskView, moveView, stickView, type Mask } from '../../modules/motion'
+import { BackdropSource, BackdropView, canMove, maskView, moveView, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -345,7 +346,13 @@ function useLagging<Value>(value: Value, lag: number): Value {
   const late = lag > 0 && value !== shown.current
   useLayoutEffect(() => {
     if (!late) { shown.current = value; return }
-    const timer = setTimeout(() => { shown.current = value; refresh() }, lag)
+    const change = (): void => {
+      const left = slideLeft(lag)
+      if (left > 0) { timer = setTimeout(change, left); return }
+      shown.current = value
+      refresh()
+    }
+    let timer = setTimeout(change, lag)
     return () => { clearTimeout(timer) }
   }, [late, value, lag])
   return late ? shown.current : value
@@ -476,7 +483,7 @@ function boxParent(element: DomElement): DomElement {
 }
 
 /** Hold a `position: sticky` box at its scroller's edge; the native side places it before each frame. */
-function useSticky(element: DomElement, sticky: Computed['sticky']): void {
+function useSticky(element: DomElement, sticky: Computed['sticky'], side: string | undefined): void {
   const top = sticky?.top
   const bottom = sticky?.bottom
   useLayoutEffect(() => {
@@ -488,6 +495,13 @@ function useSticky(element: DomElement, sticky: Computed['sticky']): void {
     stickView(tag, { ...top === undefined ? {} : { top }, ...bottom === undefined ? {} : { bottom } })
     return () => { stickView(tag, null) }
   }, [element, top, bottom])
+  // `slides-off` names the side a finger can pull an open sidebar to.
+  useLayoutEffect(() => {
+    const tag = side === undefined ? undefined : tagOf(element.native)
+    if (tag === undefined || side === undefined) return
+    slideView(tag, side)
+    return () => { slideView(tag, null) }
+  }, [element, side])
 }
 
 const LISTENED = ['onClick', 'onPointerDown', 'onPointerUp', 'onPointerMove', 'onMouseDown', 'onContextMenu', 'onTouchStart', 'onTouchMove', 'onTouchEnd', 'onDoubleClick', 'href'] as const
@@ -599,7 +613,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const faded = useRef(false)
   const moving = latched && style.moving
   const sticks = style.sticky !== undefined
-  useSticky(element, style.sticky)
+  useSticky(element, style.sticky, style.css['slides-off'])
   const mover = useRef<ComponentRef<typeof View>>(null)
   // A box in a line of text is part of that text's view.
   const written = around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)

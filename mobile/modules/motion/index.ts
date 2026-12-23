@@ -91,13 +91,17 @@ export interface Mask {
   readonly curve?: Curve
 }
 
+/** A finger starts to pull a sidebar, or lets go of one that closes or that stays open. */
+export type SlidePhase = 'start' | 'close' | 'open'
+
 interface Native {
   readonly canBlur: boolean
-  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick', value]`. */
+  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide', value]`. */
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   sheet?(tag: number, pulls: boolean): void
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
+  addListener?(event: 'onSlide', listener: (event: { readonly tag: number; readonly phase: SlidePhase }) => void): { remove(): void }
 }
 const native = requireOptionalNativeModule<Native>('AevenMotion')
 
@@ -158,6 +162,20 @@ export function pullSheet(tag: number, onClose: () => void): () => void {
   native.sheet(tag, true)
   return () => { events?.remove(); native.sheet?.(tag, false) }
 }
+
+/**
+ * Let a finger pull a sidebar to its side to close it. The closing is ordered as the pull starts, and runs at the
+ * finger's pace until that lets go.
+ * @param tag - the native tag of the view that moves.
+ * @param side - the side it leaves to, or null to stop.
+ */
+export function slideView(tag: number, side: string | null): void { if (Platform.OS === 'android') order([tag, 'slide', side === null ? null : { side }]) }
+
+/**
+ * Hear of the pulls {@link slideView} allows.
+ * @param listener - told of each phase.
+ */
+export function onSlide(listener: (phase: SlidePhase, tag: number) => void): void { native?.addListener?.('onSlide', ({ phase, tag }) => { listener(phase, tag) }) }
 
 /** A layer of the app a {@link BackdropView} can show; an ordinary view where the system blurs by itself. */
 export const BackdropSource: ComponentType<ViewProps & { readonly ref?: Ref<ComponentRef<typeof View>> }> = Platform.OS === 'android' && native !== null ? requireNativeView('AevenMotion', 'BackdropSource') : View
