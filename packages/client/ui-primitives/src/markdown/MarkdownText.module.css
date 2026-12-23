@@ -216,6 +216,7 @@
   --hm-color: var(--dsw-alias-label-primary);
   --hm-link-color: var(--dsw-alias-label-tertiary);
   --hm-button-color: var(--dsw-alias-label-primary);
+  --hm-link-color-inverted: var(--dsw-alias-label-primary-inverted);
   --hm-toolbar-color: var(--dsw-alias-label-secondary);
   --hm-code-color: var(--dsw-alias-label-secondary);
   /* Inline code keeps its own, quieter ink under prose; the engine's rule owns

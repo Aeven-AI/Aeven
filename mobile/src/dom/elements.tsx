@@ -744,7 +744,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   // Letters taller than their line stick out of the box on both sides, as in CSS; natively they are cut at it, so it is drawn larger than it counts.
   const height = style.text.lineHeight as number | undefined
   const out = height !== undefined && height < style.fontSize * 1.18 ? Math.ceil((style.fontSize * 1.3 - height) / 2) : 0
-  const oneLine = out > 0 ? { paddingVertical: out, marginVertical: -out } : { minHeight: height }
+  // A line of next to no height draws nothing natively; it gets one, and gives it back around itself.
+  const oneLine = height !== undefined && height < style.fontSize / 2 ? { lineHeight: height + 2 * out, marginVertical: -out }
+    : out > 0 ? { paddingVertical: out, marginVertical: -out } : { minHeight: height }
   let body: ReactElement
   if (strings && !style.flex && (wide !== '' || list.some(child => isBlock(childDisplay(node, child))))) {
     // Text beside blocks: each stretch of inline content is a line box of its own between them.
@@ -840,7 +842,10 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   } else {
     const Box = latched ? AnimatedView : View
     const drawn = veil === undefined ? holding : [holding, UNVEILED]
-    view = <Box {...shared} style={drawn as never}>{blurred}{marker}{body}</Box>
+    // Only what stands above the baseline may make the line taller: the rest hangs out of a box as tall as that.
+    const hangs = deep > 0
+    view = <Box {...shared} style={(hangs ? [drawn, { transform: lined.transform, marginBottom: (typeof lined.marginBottom === 'number' ? lined.marginBottom : 0) - deep }] : drawn) as never}>{blurred}{marker}{body}</Box>
+    if (hangs) view = <View>{view}</View>
   }
   if (style.fixed && !coversWindow(around.element)) return <Portal container={document.body} keepSurroundings>{view}</Portal>
   if (style.css['position'] === 'absolute' && POPUP.test(`${style.css['animation'] ?? ''} ${style.css['animation-name'] ?? ''}`)) return <TopLayer element={element} inside={around.element}>{view}</TopLayer>
