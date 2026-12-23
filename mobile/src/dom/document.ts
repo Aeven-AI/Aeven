@@ -5,7 +5,7 @@
  * records whose attributes and variables feed the cascade, which is how the theme plugin restyles the app.
  */
 
-import { canSettle, scrollView, type Place } from '../../modules/motion'
+import { canGlide, canSettle, glideView, scrollView, type Place } from '../../modules/motion'
 import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
 import { classesOf, matches, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
@@ -551,6 +551,13 @@ export class DomElement extends DomTarget {
   private glide(top: number, left: number, by: number): void {
     const room = this.clientHeight
     const floor = top >= this.scrollHeight - room - 1
+    const tag = (this.scrollPart ?? this).native?.__nativeTag
+    if (canGlide && tag !== undefined && left === this.scroll.x) {
+      this.owed = undefined
+      this.staysAtEnd = floor
+      glideView(tag, top, floor, by)
+      return
+    }
     const go = (): void => { (this.scrollPart ?? this).native?.scrollTo?.({ x: left, y: floor ? this.scrollHeight - this.clientHeight : top, animated: true }) }
     if (Math.abs(by) <= 2 * room) { go(); return }
     // Rows on a long way are not mounted, and their heights would move the end while it travels: it starts close to it.

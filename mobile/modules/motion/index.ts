@@ -106,6 +106,7 @@ interface Native {
   /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink' | 'keep', value]`. */
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
+  glide?(tag: number, y: number, floor: boolean, ms: number): void
   sheet?(tag: number, pulls: boolean): void
   flip?(left: boolean): void
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
@@ -168,6 +169,18 @@ export const canSettle = native?.scroll !== undefined
  * @param content - the content's height in points in that layout.
  */
 export function scrollView(tag: number, y: number | null, by: number, content: number): void { native?.scroll?.(tag, y, by, content) }
+
+/** Whether {@link glideView} works here. */
+export const canGlide = native?.glide !== undefined
+
+/**
+ * Travel to an offset as browsers do for `behavior: 'smooth'`: 25 ms times the square root of the distance, 1.5 s at most.
+ * @param tag - the scroll view's native tag.
+ * @param y - the offset in points.
+ * @param floor - whether that is the content's end, which the scroller then follows and stays at.
+ * @param by - the distance in points.
+ */
+export function glideView(tag: number, y: number, floor: boolean, by: number): void { native?.glide?.(tag, y, floor, Math.min(Math.sqrt(Math.abs(by)) * 25, 1500)) }
 
 /**
  * Let a finger pull a sheet down to close it. The sheet follows the finger and leaves by itself on the UI thread.

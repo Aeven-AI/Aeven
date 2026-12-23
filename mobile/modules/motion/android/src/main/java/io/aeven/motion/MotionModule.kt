@@ -896,6 +896,36 @@ private object Ticker : Choreographer.FrameCallback {
   }
 }
 
+/** A scroll in the time and on the curve browsers give `behavior: 'smooth'`. A finger, or any other scroll, ends it. */
+private class Glide(private val view: ReactScrollView, private var to: Int, private val floor: Boolean, private val ms: Double) : Moving {
+  private var from = view.scrollY
+  private var at = from
+  private var since = -1L
+
+  override fun tick(now: Long): Boolean {
+    if (all[view] !== this || view.scrollY != at) return false
+    if (since < 0) since = now - 8
+    val end = max(0, (view.getChildAt(0)?.height ?: 0) - view.height)
+    val share = ((now - since) / ms).coerceIn(0.0, 1.0).toFloat()
+    at = (from + ((if (floor) end else min(to, end)) - from) * CURVE.getInterpolation(share)).roundToInt()
+    view.scrollTo(view.scrollX, at)
+    return share < 1
+  }
+
+  override val drawing: ViewTreeObserver get() = view.viewTreeObserver
+
+  companion object {
+    private val CURVE = PathInterpolator(0.4f, 0f, 0f, 1f)
+    private val all = WeakHashMap<ReactScrollView, Glide>()
+
+    fun start(view: ReactScrollView, to: Int, floor: Boolean, ms: Double) = Glide(view, to, floor, ms).let { all[view] = it; Ticker.add(it) }
+    fun stop() = all.clear()
+
+    /** The scroller has moved along with its rows. */
+    fun shift(view: ReactScrollView, by: Int) { all[view]?.run { from += by; to += by; at = view.scrollY } }
+  }
+}
+
 /**
  * Commands to views, carried out with the mount of the tree JavaScript sent them for: a movement then starts in the frame
  * that shows what else changed, and a new view has its place before it is first drawn. A mount also resets what React Native itself had set, so views given a command before it are
@@ -1010,6 +1040,13 @@ private class Scrolls : UIManagerListener {
   private val lists = WeakHashMap<ViewGroup, Boolean>()
   private val kept = ArrayList<Kept>()
 
+  /** Travel to an offset, or to the end and stay there. */
+  fun glide(view: ReactScrollView, y: Int, floor: Boolean, ms: Double) {
+    ends[view] = floor
+    follow(view)
+    Glide.start(view, y, floor, ms)
+  }
+
   /** Hold the topmost visible row of a list where the reader has it, whatever a mount changes above it. */
   fun keep(list: View) { if (list is ViewGroup) lists[list] = true }
 
@@ -1049,7 +1086,9 @@ private class Scrolls : UIManagerListener {
       // The topmost that is still there.
       val (row, before) = rows.find { (row) -> row.parent === list && row.height > 0 && row.visibility == View.VISIBLE } ?: continue
       val by = down(row) - before
-      if (by != 0) view.scrollToPreservingMomentum(view.scrollX, (view.scrollY + by).coerceIn(0, max(0, (view.getChildAt(0)?.height ?: 0) - view.height)))
+      if (by == 0) continue
+      view.scrollToPreservingMomentum(view.scrollX, (view.scrollY + by).coerceIn(0, max(0, (view.getChildAt(0)?.height ?: 0) - view.height)))
+      Glide.shift(view, by)
     }
     kept.clear()
     settle()
@@ -1280,7 +1319,8 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
     watch(view)
   }
 
-  private fun watch(view: View) {
+  /** Hear of touches in a view's window before the view does. */
+  fun watch(view: View) {
     val window = (view.context as? ReactContext)?.currentActivity?.window ?: return
     if (window.callback !is Taps) window.callback = Taps(window.callback)
   }
@@ -1300,6 +1340,7 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
 
   private fun start(event: MotionEvent) {
     drop()
+    Glide.stop()
     sides.values.removeAll { !it.first.isAttachedToWindow }
     val sheet = sheet?.takeIf { it.isAttachedToWindow && it.isShown }
     val root = (sheet ?: sides.values.lastOrNull()?.first)?.rootView as? ViewGroup ?: return
@@ -1475,6 +1516,16 @@ class MotionModule : Module() {
         orders.flush()
       } else {
         main.post { sheets.clear(tag) }
+      }
+      Unit
+    }
+
+    Function("glide") { tag: Int, y: Double, floor: Boolean, ms: Double ->
+      listen()
+      main.post {
+        val view = appContext.findView<View>(tag) as? ReactScrollView ?: return@post
+        sheets.watch(view)
+        scrolls.glide(view, (y * view.resources.displayMetrics.density).roundToInt(), floor, ms)
       }
       Unit
     }

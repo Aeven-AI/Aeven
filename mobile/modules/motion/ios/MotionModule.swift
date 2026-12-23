@@ -42,6 +42,48 @@ private final class Orders {
   }
 }
 
+/// A scroll in the time and on the curve browsers give `behavior: 'smooth'`. A finger, or any other scroll, ends it.
+private final class Glide: Ticking {
+  private weak var view: UIScrollView?
+  private var from: Double
+  private var to: Double
+  private var at: Double
+  private let floor: Bool
+  private let ms: Double
+  private var since = -1.0
+  private static let curve = curveOf(["bezier": [0.4, 0, 0, 1]])
+
+  init(_ view: UIScrollView, to: Double, floor: Bool, ms: Double) {
+    self.view = view
+    self.to = to
+    self.floor = floor
+    self.ms = ms
+    from = Double(view.contentOffset.y)
+    at = from
+  }
+
+  func tick(_ now: Double) -> Bool {
+    guard let view = view, !view.isTracking, abs(Double(view.contentOffset.y) - at) < 1 else { return false }
+    if since < 0 { since = now - 8 }
+    let end = max(0, Double(view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height))
+    let share = min(max((now - since) / ms, 0), 1)
+    view.contentOffset.y = CGFloat(from + ((floor ? end : min(to, end)) - from) * Glide.curve(share))
+    at = Double(view.contentOffset.y)
+    return share < 1
+  }
+
+  /// The scroller has moved along with its rows.
+  func shift(_ view: UIScrollView, _ by: Double) {
+    if view !== self.view { return }
+    from += by
+    to += by
+    at = Double(view.contentOffset.y)
+  }
+
+  var endless: Bool { false }
+  var seen: Bool { true }
+}
+
 /// Scrolls that belong to a layout the main thread has not mounted yet, and scrollers that stay at their end.
 private final class Scrolls {
   private struct Wanted { let view: UIScrollView; let y: Double?; let by: Double; let content: Double; let since: Double }
@@ -97,6 +139,17 @@ private final class Scrolls {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in self?.settle() }
   }
 
+  private var gliding: Glide?
+  /// Travel to an offset, or to the end and stay there.
+  func glide(_ view: UIScrollView, y: Double, floor: Bool, ms: Double) {
+    if floor { ends.add(view) } else { ends.remove(view) }
+    follow(view)
+    if let before = gliding { Ticker.shared.remove(before) }
+    let made = Glide(view, to: y, floor: floor, ms: ms)
+    gliding = made
+    Ticker.shared.add(made)
+  }
+
   /// The rows in sight of a list, topmost first, and how far down the scroller's content each stood in the last frame.
   private struct Row { weak var view: UIView?; let tag: Int; let y: Double }
   private final class Kept { var rows: [Row] = [] }
@@ -128,7 +181,10 @@ private final class Scrolls {
       if ends.contains(scroller) && offset >= end(scroller) - 2 { kept.rows = []; continue }
       if let row = kept.rows.first(where: { $0.view?.superview === list && $0.view?.tag == $0.tag && $0.view.map(shows) == true }), let view = row.view {
         let by = y(view) - row.y
-        if abs(by) > 0.1 { scroller.contentOffset.y = CGFloat(min(max(offset + by, 0), end(scroller))) }
+        if abs(by) > 0.1 {
+          scroller.contentOffset.y = CGFloat(min(max(offset + by, 0), end(scroller)))
+          gliding?.shift(scroller, by)
+        }
       }
       let from = Double(scroller.contentOffset.y)
       kept.rows = list.subviews.lazy.filter { shows($0) && y($0) + Double($0.bounds.height) > from }.prefix(4).map { Row(view: $0, tag: $0.tag, y: y($0)) }
@@ -334,6 +390,14 @@ public final class MotionModule: Module {
         self.listen()
         if pulls { self.orders.give(tag) { [weak self] view in self?.sheets.set(tag, view) }; self.orders.carryOut() }
         else { self.sheets.clear(tag) }
+      }
+    }
+
+    Function("glide") { (tag: Int, y: Double, floor: Bool, ms: Double) in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self, let view = self.scroller(tag) else { return }
+        self.listen()
+        self.scrolls.glide(view, y: y, floor: floor, ms: ms)
       }
     }
 
