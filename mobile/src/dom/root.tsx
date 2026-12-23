@@ -8,6 +8,7 @@ import { compute } from './computed'
 import { busyFor, dispatch, document, DomEvent, window, type DomElement } from './document'
 import { behindPopups, BodyPortals, mark, owners, QUIET_MS, restyleInside, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
 import { getEnv, updateEnv } from './env'
+import { beforePaint } from './priority'
 import { mounted } from './react-dom'
 import { ACTIVE, type StyleNode } from './sheet'
 
@@ -74,9 +75,12 @@ function useTouches(): object {
       dispatch(current.element, new DomEvent('mouseup', at))
       if (current.moved) return
       dispatch(current.element, new DomEvent('tap', at))
-      dispatch(current.element, new DomEvent('click', at))
-      mark(ACTIVE, current.element)
-      setTimeout(() => { if (press.current === undefined) release() }, PRESS_MS * 2)
+      // The pressed look goes to the screen first: the click's own work, however long, then follows what the finger saw.
+      beforePaint(() => { mark(ACTIVE, current.element) })
+      setImmediate(() => {
+        beforePaint(() => { dispatch(current.element, new DomEvent('click', at)) })
+        setTimeout(() => { if (press.current === undefined) release() }, PRESS_MS * 2)
+      })
     },
     onTouchCancel: (event: GestureResponderEvent) => {
       const current = press.current
