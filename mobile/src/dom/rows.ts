@@ -13,7 +13,12 @@ import { beforePaint } from './priority'
 
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
-const DROP_BEYOND = 4
+const DROP_BEYOND = 12
+/** How far ahead of a scroll rows mount, in milliseconds of its speed, and the most that adds in scrollport heights. */
+const AHEAD_MS = 500
+const AHEAD_MOST = 5
+/** Rows mounted at a time around the reader, nearest first: the ones after them follow with the commit that shows these. */
+const NEAREST = 8
 /** Screens around the reader within which rows are measured in idle time. Those further away wait until the reader comes
  * closer: measuring one costs as much as showing it. */
 const MEASURE_WITHIN = 3
@@ -87,10 +92,20 @@ class Rows {
     return count * LIKELY
   }
 
+  private seen = { top: 0, at: 0 }
+  /** How many points further the scroll gets at its present speed; negative on the way up. */
+  private lead(): number {
+    const { top, at } = this.seen
+    this.seen = { top: this.scroller.scrollTop, at: performance.now() }
+    const passed = this.seen.at - at
+    return passed > 200 || passed <= 0 ? 0 : (this.seen.top - top) / passed * AHEAD_MS
+  }
+
   private update(): void {
     const frame = this.scroller.getBoundingClientRect()
     const screen = Math.max(frame.height, 1)
     if (frame.height === 0) return
+    const lead = Math.max(-AHEAD_MOST * screen, Math.min(AHEAD_MOST * screen, this.lead()))
     const near: Row[] = []
     const far: Row[] = []
     const next: Row[] = []
@@ -107,8 +122,8 @@ class Rows {
         while (low < high) { const middle = (low + high) >>> 1; if (box(middle).bottom < limit) low = middle + 1; else high = middle }
         return low
       }
-      const from = first(frame.top - screen * MOUNT_WITHIN)
-      const to = first(frame.bottom + screen * MOUNT_WITHIN)
+      const from = first(frame.top - screen * MOUNT_WITHIN + Math.min(0, lead))
+      const to = first(frame.bottom + screen * MOUNT_WITHIN + Math.max(0, lead))
       for (let at = from; at <= Math.min(to, rows.length - 1); at++) near.push(rows[at] as Row)
       const keepFrom = first(frame.top - screen * DROP_BEYOND)
       const keepTo = first(frame.bottom + screen * DROP_BEYOND)
@@ -126,12 +141,9 @@ class Rows {
     if (next.length > 0) this.measure(next.slice(0, BATCH[pace]), pace)
     const missing = near.filter(row => !row.shown)
     if (missing.length === 0 && far.length === 0) return
-    const visible = missing.filter((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return bottom > frame.top && top < frame.bottom })
-    for (const row of visible) this.show(row, true)
-    startTransition(() => {
-      for (const row of missing) this.show(row, true)
-      for (const row of far) this.show(row, false)
-    })
+    const away = missing.map((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return { row, away: Math.max(frame.top - bottom, top - frame.bottom, 0) } }).sort((a, b) => a.away - b.away)
+    away.forEach(({ row, away: distance }, at) => { if (distance === 0 || at < NEAREST) this.show(row, true) })
+    if (far.length > 0) startTransition(() => { for (const row of far) this.show(row, false) })
   }
 }
 

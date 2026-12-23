@@ -2,3 +2,7 @@
 .flowItem {
   content-visibility: auto;
 }
+/* `keeps-rows`: the native scroller holds the row at its top edge where the reader has it, whatever changes height above. */
+.column {
+  keeps-rows: yes;
+}

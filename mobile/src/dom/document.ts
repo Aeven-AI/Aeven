@@ -541,7 +541,7 @@ export class DomElement extends DomTarget {
       this.owed = waits ? { by: (this.owed?.by ?? 0) + by, content } : undefined
       this.atEnd = floor
       if (floor || !waits) this.staysAtEnd = floor
-      scrollView(part.native.__nativeTag, floor || !waits ? y1 : null, by, content)
+      scrollView(part.native.__nativeTag, floor || !waits || this.keepsRows ? y1 : null, by, content)
       return
     }
     this.owed = undefined
@@ -567,6 +567,8 @@ export class DomElement extends DomTarget {
     this.scroll = { x: offset.x, y: offset.y + (this.owed?.by ?? 0), width: size.width, height: size.height }
     this.atEnd = this.scroll.y >= size.height - (this.scrollPart ?? this).offsetHeight - 2
   }
+  /** Whether the native side moves this scroller along with its rows: a place then holds whatever changed above it. */
+  keepsRows = false
   /** Whether this scroller was last sent to its end, where the native side keeps it, and is still there. */
   private staysAtEnd = false
   private atEnd = false

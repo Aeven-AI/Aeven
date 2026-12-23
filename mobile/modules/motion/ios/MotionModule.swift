@@ -97,6 +97,44 @@ private final class Scrolls {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in self?.settle() }
   }
 
+  /// The rows in sight of a list, topmost first, and how far down the scroller's content each stood in the last frame.
+  private struct Row { weak var view: UIView?; let tag: Int; let y: Double }
+  private final class Kept { var rows: [Row] = [] }
+  private let lists = NSMapTable<UIView, Kept>.weakToStrongObjects()
+
+  /// Hold the topmost visible row of a list where the reader has it, whatever a mount changes above it.
+  func keep(_ list: UIView) { lists.setObject(Kept(), forKey: list) }
+
+  /// How far down its scroller's content a view stands, without what only moves it on the screen.
+  private func down(_ view: UIView) -> (y: Double, scroller: UIScrollView)? {
+    var y = 0.0
+    var box = view
+    while let parent = box.superview {
+      if let scroller = parent as? UIScrollView { return (y, scroller) }
+      y += Double(box.center.y - box.bounds.height * box.layer.anchorPoint.y)
+      box = parent
+    }
+    return nil
+  }
+
+  /// Runs before each frame: moves the scroller along with the row it held in the last one.
+  func hold() {
+    for case let list as UIView in lists.keyEnumerator() {
+      guard let kept = lists.object(forKey: list), let (top, scroller) = down(list) else { continue }
+      let y = { (row: UIView) in top + Double(row.center.y - row.bounds.height * row.layer.anchorPoint.y) }
+      let shows = { (row: UIView) in !row.isHidden && row.bounds.height > 0 }
+      let offset = Double(scroller.contentOffset.y)
+      // At its end it stays there.
+      if ends.contains(scroller) && offset >= end(scroller) - 2 { kept.rows = []; continue }
+      if let row = kept.rows.first(where: { $0.view?.superview === list && $0.view?.tag == $0.tag && $0.view.map(shows) == true }), let view = row.view {
+        let by = y(view) - row.y
+        if abs(by) > 0.1 { scroller.contentOffset.y = CGFloat(min(max(offset + by, 0), end(scroller))) }
+      }
+      let from = Double(scroller.contentOffset.y)
+      kept.rows = list.subviews.lazy.filter { shows($0) && y($0) + Double($0.bounds.height) > from }.prefix(4).map { Row(view: $0, tag: $0.tag, y: y($0)) }
+    }
+  }
+
   func settle() {
     guard let wanted = waiting else { return }
     let laidOut = Double(wanted.view.contentSize.height)
@@ -194,15 +232,22 @@ public final class MotionModule: Module {
   private let scrolls = Scrolls()
   private lazy var sheets = Sheets { [weak self] tag in self?.sendEvent("onSheetClosed", ["tag": tag]) }
   private lazy var slides = Slides { [weak self] tag, phase in self?.sendEvent("onSlide", ["tag": tag, "phase": phase]) }
+  private lazy var mounts = Mounts { [weak self] in
+    self?.orders.carryOut()
+    self?.scrolls.hold()
+    self?.scrolls.settle()
+  }
   private var listening = false
 
   /// Main thread only.
   private func listen() {
+    mounts.start()
     if listening { return }
     listening = true
     Fold.ended = { [weak self] tag in self?.sendEvent("onFolded", ["tag": tag]) }
     beforeFrame.add { [weak self] in
       self?.orders.carryOut()
+      self?.scrolls.hold()
       self?.scrolls.settle()
       Fold.placeAll()
       Worn.keepAll()
@@ -261,6 +306,8 @@ public final class MotionModule: Module {
           guard let value = value, let id = (value["id"] as? NSNumber)?.intValue, let ms = (value["ms"] as? NSNumber)?.doubleValue else { continue }
           let delay = (value["delay"] as? NSNumber)?.doubleValue ?? 0
           runs.append((tag, { view in Ink.fade(view, id: id, ms: ms, delay: delay) }))
+        case "keep":
+          runs.append((tag, { [weak self] view in self?.scrolls.keep(view) }))
         case "slide":
           let side = value?["side"] as? String
           runs.append((tag, { [weak self] view in self?.slides.side(tag, view, side) }))

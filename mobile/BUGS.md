@@ -65,7 +65,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [~] Words and tokens fade in while a reply arrives (seen on Android and iOS, 2026-12-23)
 - [x] Long file paths and code chips overlap the text (a chip wider than the line now has lines of its own, as on web); code in a heading was cut at its edges
 - [x] Loader with fade when a conversation opens (screenshots every 0.25 s: loader, fade, content at its end)
-- [ ] Long conversations load without jumping up and down
+- [~] Long conversations load without jumping up and down. The native scroller now holds the row at its top edge inside every layout change, with the flick going on (before, JavaScript corrected it a frame or more later). Android, chat of 255 rows filmed frame by frame, 2026-12-23: hard flicks right after opening and back, no step back, no stop at the top, no empty stretch (55 empty frames before); one frame in five runs looked like a step back and did not come again. iPhone: a list that grows above the reader stands still to the pixel; a real chat there still to be tried, signed in
 - [x] Thinking and reasoning rows: icons and dots stood 2 px above their text (a line is as high as its CSS line now, also in a lower row; the tabs in Settings sit right by it too), and while thinking the row showed the first words with "…" where the web follows the newest. Compared with web's boxes and filmed on Android and the iPhone simulator, 2026-12-23, 14:45
 - [ ] Scroll-down button and scroll behaviour
 - [x] Goals and to-dos in the composer: the goal bar drawn from the same sample on web and Android, every box within 0.2 points (active, paused, blocked, editing; 2026-12-23). To-dos were compared before

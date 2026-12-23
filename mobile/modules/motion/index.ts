@@ -103,7 +103,7 @@ interface Native {
   readonly canFold?: boolean
   readonly canSlide?: boolean
   readonly canInk?: boolean
-  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink', value]`. */
+  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink' | 'keep', value]`. */
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   sheet?(tag: number, pulls: boolean): void
@@ -143,6 +143,13 @@ export function maskView(tag: number, mask: Mask | null): void { order([tag, 'ma
  * @param edge - the distance in points from the scroller's top or bottom, or null to let go.
  */
 export function stickView(tag: number, edge: { readonly top?: number; readonly bottom?: number } | null): void { order([tag, 'stick', edge]) }
+
+/**
+ * Hold the topmost visible row of a list where the reader has it, in the frame that draws any change of height above it.
+ * A scroller at its end stays there instead.
+ * @param tag - the native tag of the view whose children are the rows.
+ */
+export function keepRows(tag: number): void { order([tag, 'keep']) }
 
 const orders: unknown[] = []
 /** Orders leave together as this task ends, just before React Native sends the tree they belong to. */

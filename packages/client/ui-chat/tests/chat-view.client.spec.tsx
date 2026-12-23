@@ -1249,6 +1249,35 @@ describe('ChatView', () => {
     expect(scroller.scrollTop).toBe(590) // latest 90 + the anchored row's 500px prepend shift
   })
 
+  it('leaves the scroll position alone where the scroller moves with its rows itself', () => {
+    const h = makeHarness({ nodes: [user(9, 'first visible')] }, { hasMore: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    const first = view.container.querySelector('[data-chat-flow-key="fixture:user:9"]') as HTMLDivElement
+    const computed = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo)
+      if (element === first.parentElement) {
+        const read = style.getPropertyValue.bind(style)
+        style.getPropertyValue = name => name === 'keeps-rows' ? 'yes' : read(name)
+      }
+      return style
+    })
+    let firstOffset = 100
+    vi.spyOn(scroller, 'getBoundingClientRect').mockImplementation(() => ({ top: 0, bottom: 200 } as DOMRect))
+    vi.spyOn(first, 'getBoundingClientRect').mockImplementation(() => {
+      const top = firstOffset - scroller.scrollTop
+      return { top, bottom: top + 40 } as DOMRect
+    })
+    Object.defineProperty(scroller, 'scrollHeight', { value: 800, writable: true })
+    Object.defineProperty(scroller, 'clientHeight', { value: 200, writable: true })
+    readerScroll(scroller, 90)
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1300, writable: true })
+    firstOffset += 500
+    act(() => { h.setChat({ nodes: [assistant(2, 'older'), user(9, 'first visible')] }) })
+    expect(scroller.scrollTop).toBe(90)
+  })
+
   it('bounds no-anchor hit testing before using the mounted-row fallback', () => {
     const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
     const hitTest = vi.fn((): Element[] => [])

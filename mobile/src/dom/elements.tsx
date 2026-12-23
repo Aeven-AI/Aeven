@@ -15,7 +15,7 @@ import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
-import { BackdropSource, BackdropView, canMove, foldView, HazeView, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
+import { BackdropSource, BackdropView, canMove, foldView, HazeView, keepRows, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -538,6 +538,18 @@ function useSticky(element: DomElement, sticky: Computed['sticky'], side: string
   }, [element, side])
 }
 
+/** `keeps-rows`: hold the row at the top edge of the scroller around a list natively, whatever changes height above it. */
+function useKeptRows(element: DomElement, keeps: boolean): void {
+  useLayoutEffect(() => {
+    const tag = keeps ? tagOf(element.native) : undefined
+    if (tag === undefined) return
+    keepRows(tag)
+    let scroller = element.parentElement
+    while (scroller !== null && scroller.scrollPart === undefined) scroller = scroller.parentElement
+    if (scroller !== null) scroller.keepsRows = true
+  }, [element, keeps])
+}
+
 const LISTENED = ['onClick', 'onPointerDown', 'onPointerUp', 'onPointerMove', 'onMouseDown', 'onContextMenu', 'onTouchStart', 'onTouchMove', 'onTouchEnd', 'onDoubleClick', 'href'] as const
 const ROLES: Readonly<Record<string, string>> = { button: 'button', a: 'link', h1: 'header', h2: 'header', h3: 'header', img: 'image' }
 
@@ -648,6 +660,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const moving = latched && style.moving
   const sticks = style.sticky !== undefined
   useSticky(element, style.sticky, style.css['slides-off'])
+  useKeptRows(element, style.css['keeps-rows'] !== undefined)
   const mover = useRef<ComponentRef<typeof View>>(null)
   // A box in a line of text is part of that text's view.
   const written = around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)
@@ -737,7 +750,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const shared = {
     ref: attach,
     ...onLayout === undefined ? {} : { onLayout },
-    ...listens || drives || sticks || style.css['folds'] !== undefined || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
+    ...listens || drives || sticks || style.css['folds'] !== undefined || style.css['keeps-rows'] !== undefined || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
     ...clickable ? {
       accessible: true, accessibilityRole: (typeof props['role'] === 'string' ? ROLE_NAMES[props['role']] : undefined) ?? ROLES[tag] ?? 'button',
       accessibilityState: { disabled: props['disabled'] === true, ...typeof props['aria-expanded'] === 'boolean' ? { expanded: props['aria-expanded'] } : {}, ...typeof props['aria-checked'] === 'boolean' ? { checked: props['aria-checked'] } : {} },

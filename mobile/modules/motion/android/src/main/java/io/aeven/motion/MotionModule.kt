@@ -1004,11 +1004,62 @@ private class Scrolls : UIManagerListener {
     wanted.view.scrollToPreservingMomentum(wanted.view.scrollX, y)
   }
 
-  override fun didMountItems(uiManager: UIManager) = settle()
+  /** The rows in sight of a scroller's list, topmost first, and how far down its content each stood before a mount. */
+  private data class Kept(val view: ReactScrollView, val list: ViewGroup, val rows: List<Pair<View, Int>>)
+
+  private val lists = WeakHashMap<ViewGroup, Boolean>()
+  private val kept = ArrayList<Kept>()
+
+  /** Hold the topmost visible row of a list where the reader has it, whatever a mount changes above it. */
+  fun keep(list: View) { if (list is ViewGroup) lists[list] = true }
+
+  private fun scrollerOf(view: View): ReactScrollView? {
+    var box = view.parent
+    while (box is View && box !is ReactScrollView) box = box.parent
+    return box as? ReactScrollView
+  }
+
+  /** How far down its scroller's content a view stands. */
+  private fun down(view: View): Int {
+    var y = 0
+    var box: View? = view
+    while (box != null && box.parent !is ReactScrollView) {
+      y += box.top
+      box = box.parent as? View
+    }
+    return y
+  }
+
+  override fun willMountItems(uiManager: UIManager) {
+    kept.clear()
+    for (list in lists.keys) {
+      val view = scrollerOf(list)?.takeIf { it.isAttachedToWindow } ?: continue
+      // At its end it stays there.
+      if (ends[view] == true && view.scrollY >= (view.getChildAt(0)?.height ?: 0) - view.height - 2) continue
+      val top = down(list)
+      val rows = (0 until list.childCount).asSequence().map(list::getChildAt)
+        .filter { it.height > 0 && it.visibility == View.VISIBLE && top + it.bottom > view.scrollY }
+        .take(ROWS).map { it to top + it.top }.toList()
+      kept.add(Kept(view, list, rows))
+    }
+  }
+
+  override fun didMountItems(uiManager: UIManager) {
+    for ((view, list, rows) in kept) {
+      // The topmost that is still there.
+      val (row, before) = rows.find { (row) -> row.parent === list && row.height > 0 && row.visibility == View.VISIBLE } ?: continue
+      val by = down(row) - before
+      if (by != 0) view.scrollToPreservingMomentum(view.scrollX, (view.scrollY + by).coerceIn(0, max(0, (view.getChildAt(0)?.height ?: 0) - view.height)))
+    }
+    kept.clear()
+    settle()
+  }
+
   override fun didDispatchMountItems(uiManager: UIManager) = settle()
   override fun willDispatchViewUpdates(uiManager: UIManager) {}
-  override fun willMountItems(uiManager: UIManager) {}
   override fun didScheduleMountItems(uiManager: UIManager) {}
+
+  private companion object { const val ROWS = 4 }
 }
 
 /**
@@ -1399,6 +1450,7 @@ class MotionModule : Module() {
           "stick" -> { view -> Sticky.set(view, value) }
           "fold" -> { val open = value!!.getBoolean("open"); val timing = Timing(value.getJSONObject("timing")); { view -> Fold.of(view).take(open, timing) } }
           "ink" -> { view -> value?.let { Ink.fade(view, it.getInt("id"), it.getDouble("ms"), it.getDouble("delay")) } }
+          "keep" -> scrolls::keep
           "slide" -> { view -> sheets.side(tag, view, value?.getString("side")) }
           else -> value?.let(::Mask).let { mask -> { view ->
             val effects = Effects.of(view)

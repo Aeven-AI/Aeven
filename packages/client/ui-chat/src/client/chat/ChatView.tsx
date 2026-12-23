@@ -591,9 +591,14 @@ export const ChatView = memo(function ChatView({
     let rect = row.getBoundingClientRect()
     const shift = rect.top - viewportTop + el.scrollTop - anchor.offset
     if (Math.abs(shift) > 0.5) {
-      const before = el.scrollTop
-      el.scrollTop = before + shift
-      observedTopRef.current += el.scrollTop - before
+      // The mobile app's scroller moves with its rows natively, in the frame that draws them; only the ledger follows.
+      if (row.parentElement !== null && getComputedStyle(row.parentElement).getPropertyValue('keeps-rows') !== '') {
+        observedTopRef.current += shift
+      } else {
+        const before = el.scrollTop
+        el.scrollTop = before + shift
+        observedTopRef.current += el.scrollTop - before
+      }
       rect = row.getBoundingClientRect()
     }
     // Re-select only once the row no longer covers the top edge: most frames
