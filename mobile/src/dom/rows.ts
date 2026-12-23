@@ -3,7 +3,8 @@
  *
  * A row's content is dropped while it is far away, and its box holds the height the content last had. A row that never
  * rendered has no known height, and many render nothing at all: it takes no room until it is mounted, from the reader
- * outward, so nothing in the list ever has a height that turns out to be another.
+ * outward, so nothing in the list ever has a height that turns out to be another. The same holds for a row that is
+ * hidden, as the steps of a folded turn are: it mounts nothing until it shows.
  */
 
 import { startTransition, useLayoutEffect, useRef, useState } from 'react'
@@ -28,6 +29,16 @@ type Pace = 'now' | 'idle'
 const BATCH = { now: 8, idle: 2 }
 /** How many points of a first screen one more row is counted for, to mount about a screen before the first paint. */
 const LIKELY = 140
+/** The same for the rows of an opened fold, which are mostly single lines. */
+const LIKELY_LINE = 40
+/** Rows of an opened fold that mounted in the render under way. */
+let unfolding = 0
+/** @returns whether a row that shows after it was hidden mounts at once: the first ones do, as many as fill a screen. */
+function unfolds(): boolean {
+  if (unfolding >= getEnv().height / LIKELY_LINE) return false
+  if (unfolding++ === 0) queueMicrotask(() => { unfolding = 0 })
+  return true
+}
 /** What {@link useRow} returns for a row whose height nobody knows yet. */
 export const UNMEASURED = -1
 
@@ -168,15 +179,21 @@ function rowsOf(element: DomElement): Rows | undefined {
  * Follow whether a row's content is mounted.
  * @param element - the row.
  * @param enabled - whether its style asks for `content-visibility: auto`.
+ * @param hidden - whether the row is not displayed.
  * @returns the height to hold while the content is dropped, {@link UNMEASURED} before it is known, or undefined while
  *   the content is mounted.
  */
-export function useRow(element: DomElement, enabled: boolean): number | undefined {
+export function useRow(element: DomElement, enabled: boolean, hidden: boolean): number | undefined {
   const [row] = useState<Row>(() => ({ element, shown: !enabled, height: undefined, kept: false, show: () => {} }))
   const [shown, setShown] = useState(!enabled)
   row.show = setShown
+  const [folded, setFolded] = useState(hidden)
+  if (folded !== hidden) {
+    setFolded(hidden)
+    if (enabled && !hidden && !shown && unfolds()) { row.shown = true; setShown(true) }
+  }
   useLayoutEffect(() => {
-    if (!enabled) return
+    if (!enabled || hidden) return
     const rows = rowsOf(element)
     if (rows === undefined) { setShown(true); return }
     const remove = rows.add(row)
@@ -189,7 +206,7 @@ export function useRow(element: DomElement, enabled: boolean): number | undefine
     // Runs once the whole list is in: a microtask still precedes the paint.
     if (list !== null) queueMicrotask(() => { beforePaint(() => { rows.open(list) }) })
     return () => { remove(); element.layoutListeners.delete(measure); element.removeEventListener('pointerdown', keep) }
-  }, [element, enabled, row])
+  }, [element, enabled, hidden, row])
   const counted = useRef(shown)
   useLayoutEffect(() => {
     if (counted.current === shown) return
