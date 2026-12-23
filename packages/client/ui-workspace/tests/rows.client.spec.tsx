@@ -678,6 +678,25 @@ describe('workspace browser rows', () => {
     expect(screen.getByText('Renamed')).toBeTruthy()
   })
 
+  it('keeps a row\'s ring when it becomes the selected Session, and lays the arrow over it', () => {
+    const node: SessionNode = {
+      id: sid('ring'), title: 'Ring', blank: false, untitled: false, running: false,
+      runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
+    }
+    const onOpen = vi.fn()
+    const row = (currentId: string) => <SessionNodeItem node={node} currentId={currentId} onOpen={onOpen} t={t} />
+    const view = render(row('other'))
+    const slot = screen.getByText('Ring').previousElementSibling as HTMLElement
+    const ring = slot.firstElementChild
+    expect(slot.querySelectorAll('svg')).toHaveLength(1)
+    view.rerender(row('ring'))
+    expect(slot.firstElementChild).toBe(ring)
+    expect(slot.querySelectorAll('svg')).toHaveLength(2)
+    view.rerender(row('other'))
+    expect(slot.firstElementChild).toBe(ring)
+    expect(slot.querySelectorAll('svg')).toHaveLength(1)
+  })
+
   it('draggable row wires start/end and gates hover/drop on an active same-group drag', () => {
     const node: SessionNode = {
       id: sid('s1'), title: 'Drag me', blank: false, untitled: false, running: false,

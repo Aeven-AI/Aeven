@@ -2,3 +2,12 @@
 .projectRow {
   keeps-hover: yes;
 }
+
+/* The sidebar leaves in a quarter of a second, so the marks of the chosen and the left session change within it. */
+.idleMark {
+  transition-duration: 160ms;
+}
+.selectedArrow,
+.selectedArrow[data-leaving] {
+  animation-duration: 160ms;
+}

@@ -16,11 +16,11 @@ import {
   IconAlarmClockOutline16, IconBranchOutline16,
   IconChatPlusAnimated,
   IconEditOutline16, IconLucideCircleAlert, IconLucideClock, IconLucideDownload, IconLucidePause,
-  IconLucideCircle, IconLucideCircleArrowRight, IconLucideUsers, IconLucideCircleEllipsis,
+  IconLucideCircle, IconLucideCircleArrow, IconLucideCircleArrowRight, IconLucideUsers, IconLucideCircleEllipsis,
   IconLucideMessageCircleQuestionMark,
   IconLucideCopy, IconLucideFolder, IconLucideFolderOpen,
   IconTrashOutline16, Menu,
-  Spinner, StateDot, Tooltip,
+  Spinner, StateDot, Tooltip, useLeaveAnimation,
 } from '@aeven/client-ui-primitives'
 import type { MenuEntry, StateDotState } from '@aeven/client-ui-primitives'
 import { shallowEqual } from '@aeven/client-store'
@@ -475,6 +475,14 @@ function withLiveWork(
   return [primary, ...extras.filter((extra): extra is SessionStatus => extra !== undefined)]
 }
 
+/** The arrow in the ring of the selected Session. The ring stays and brightens; the arrow fades in and out over it. */
+function SelectedArrow({ selected }: { selected: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const { present, props } = useLeaveAnimation(selected, ref)
+  if (!present) return null
+  return <span ref={ref} className={css.selectedArrow} {...props}><IconLucideCircleArrow /></span>
+}
+
 /**
  * The status mark itself: work in flight is the shared Aeven loading glyph —
  * one 18px #000000 mark rotating — rather than a state dot, so a running
@@ -493,8 +501,14 @@ function StatusMark({ state, unread, selected, hoverArrow }: {
 }) {
   if (state === 'ongoing') return <Spinner className={css.runningMark} />
   if (state === 'done') {
-    if (selected) return <IconLucideCircleArrowRight className={css.idleMark} />
-    if (!hoverArrow) return <IconLucideCircle className={clsx(css.idleMark, unread && css.unread)} />
+    if (!hoverArrow) {
+      return (
+        <>
+          <IconLucideCircle className={clsx(css.idleMark, unread && css.unread)} />
+          <SelectedArrow selected={selected} />
+        </>
+      )
+    }
     return (
       <>
         <IconLucideCircle className={clsx(css.idleMark, unread && css.unread, css.restRing)} />
