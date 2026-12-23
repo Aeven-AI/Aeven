@@ -8,11 +8,11 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from 'react'
-import { Dimensions, Linking, PixelRatio, StyleSheet, View, type HostInstance } from 'react-native'
+import { Dimensions, Linking, PixelRatio, Platform, StyleSheet, Text, View, type HostInstance } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
 import { captureRef } from 'react-native-view-shot'
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
-import { window, type DomElement } from './dom/document'
+import { document, window, type DomElement } from './dom/document'
 
 /** A rectangle of the Æven page's viewport, in CSS pixels, which are the screen's points. */
 interface Frame {
@@ -236,6 +236,8 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
   const history = useRef(new Map<number, { canGoBack: boolean }>())
   /** Function bodies the page waits on, by request id, with the guest they run in and the document they went to. */
   const pending = useRef(new Map<string, { readonly guest: number; readonly document: number }>())
+  /** The address that failed in a browser, until Android announced its own error page as one more load of it, which never ends. */
+  const failures = useRef(new Map<number, string>())
   /**
    * Each browser's document count and its load in progress. A body that arrives during a load waits for it to end,
    * since a script sent into a document being replaced never answers.
@@ -474,6 +476,9 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
             injectedJavaScriptBeforeContentLoaded={PAGE_HOOKS}
             onMessage={(event) => { receive(guest, event) }}
             onLoadStart={(event) => {
+              const failed = failures.current.get(guest.id)
+              failures.current.delete(guest.id)
+              if (failed === event.nativeEvent.url) return
               loadStarted(guest.id)
               answer({ guest: guest.id, event: 'load-start', ...pageState(event.nativeEvent) })
             }}
@@ -481,7 +486,11 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
               loadEnded(guest.id)
               answer({ guest: guest.id, event: 'load-end', ...pageState(event.nativeEvent) })
             }}
-            onError={(event) => { answer({ guest: guest.id, event: 'load-error', url: event.nativeEvent.url, description: event.nativeEvent.description }) }}
+            renderError={(_domain, _code, description) => <Failure description={description} />}
+            onError={(event) => {
+              if (Platform.OS === 'android') failures.current.set(guest.id, event.nativeEvent.url)
+              answer({ guest: guest.id, event: 'load-error', url: event.nativeEvent.url, description: event.nativeEvent.description })
+            }}
             onNavigationStateChange={(state) => {
               history.current.set(guest.id, { canGoBack: state.canGoBack })
               answer({ guest: guest.id, event: 'state', ...pageState(state) })
@@ -513,8 +522,20 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
   return { handle, back }
 }
 
+/** The system's own words for a page that did not open, in the theme's colours. */
+function Failure({ description }: { readonly description: string }): ReactElement {
+  const theme = (window.getComputedStyle as (element: DomElement) => CSSStyleDeclaration)(document.body)
+  return (
+    <View style={[styles.failure, { backgroundColor: theme.getPropertyValue('--dsw-specific-sidebar-fill') }]}>
+      <Text style={{ color: theme.getPropertyValue('--dsw-alias-label-secondary'), textAlign: 'center' }}>{description}</Text>
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  // Covers the white page Android draws for the same failure.
+  failure: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', padding: 24 },
   // The placeholder behind it holds the background the client's CSS states.
   page: { flex: 1, backgroundColor: 'transparent' },
 })
