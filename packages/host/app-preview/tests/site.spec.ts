@@ -1221,6 +1221,30 @@ describe('served builds', () => {
     return { port, hostname, credential: (JSON.parse(exchanged.body) as { credential: string }).credential }
   }
 
+  it('admits a browser without service workers by a cookie, on requests of its own pages alone', async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, PROJECT)
+    const opened = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    const port = await listen(host.host())
+    const hostname = `${opened.name}${opened.hostSuffix}`
+    const exchanged = await call(port, hostname, GRANT_PATH, { method: 'POST', body: JSON.stringify({ grant: opened.grant, cookie: true }) })
+    expect(exchanged.status).toBe(200)
+    // The credential is in the cookie alone, where no script reads it.
+    expect(exchanged.body).toBe('{}')
+    const [set = ''] = exchanged.headers['set-cookie'] ?? []
+    expect(set).toMatch(/^aeven-preview=[\w-]+; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Lax/)
+    const cookie = `theme=dark; ${set.split(';')[0] ?? ''}`
+    const ask = (from: string | undefined, path = '/assets/app.js') =>
+      call(port, hostname, path, { headers: { cookie, ...from === undefined ? {} : { 'sec-fetch-site': from } } })
+
+    expect((await ask('same-origin', '/')).body).toContain('<body>built page</body>')
+    expect((await ask('same-origin')).status).toBe(200)
+    expect((await ask('none')).status).toBe(200)
+    expect((await ask('same-site')).status).toBe(404)
+    expect((await ask('cross-site')).status).toBe(404)
+    expect((await ask(undefined)).status).toBe(404)
+  })
+
   it("lets the browser keep the build's content-named files, and asks again for every other answer", async () => {
     const { port, hostname, credential } = await enter({ ...PROJECT, 'app/dist/assets/index-D8qoXu0F.js': 'console.log("named")\n' })
     const script = { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'script' }

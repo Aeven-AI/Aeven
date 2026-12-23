@@ -1,5 +1,5 @@
 ---
-description: "把对话的工作区作为私有站点在其专属 Web 源上提供，用于 Files 窗格的页面预览：每个对话一个站点名，由已登录应用发放的授权打开，并通过一个声明凭据、不使用 cookie 的 service worker 读取。"
+description: "把对话的工作区作为私有站点在其专属 Web 源上提供，用于 Files 窗格的页面预览：每个对话一个站点名，由已登录应用发放的授权打开，并通过声明凭据的 service worker 读取；没有 service worker 时使用 cookie。"
 kind: "package-reference"
 ---
 
@@ -93,7 +93,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 1. 应用把 `{ sessionId, path }` 发送到 `POST /api/app-preview`。Host 通过工作区文件服务以调用者身份查找该文件（因此另一账户的对话应答 `404`），并应答 `{ origin, url, grant, published? }`。从文件系统根写起、且位于对话工作区内的 `path` 按其相对于工作区的路径读取，因此无论调用者如何指明页面，一个文件夹只有一个站点。授权只能使用一次，有效期为 `grantTtlMs`。
 2. 应用在框架中加载 `url`，即页面自身的地址。浏览器的 service worker 若持有该站点的有效凭据，就立即加载页面，第 2、3 步不再执行。没有有效凭据时，导航会以 `404` 状态收到入口文档，除非已发布副本应答该地址。在自行提供已发布副本的 Host 上，已发布站点的 `url` 是入口地址 `/__aeven/enter?to=<page path>`，它总是应答入口文档，因此所有者读到的是工作区而不是副本。在框架中时，入口文档通过 `postMessage` 向应用请求授权；由应用在单独的标签页中打开时，它从 `#__aeven_grant=` 地址片段中取得授权。
 3. 入口文档把授权发送到站点上的 `/__aeven/grant`，收到凭据，在 `/__aeven/sw.js` 注册 service worker，把凭据交给它，然后重新加载该地址。
-4. service worker 在站点源的每个请求中以 `X-Aeven-Preview` 请求头声明凭据。Host 提供路径所指的工作区文件，按 `/api/workspace-file` 的读取规则以所有者身份解析。
+4. service worker 在站点源的每个请求中以 `X-Aeven-Preview` 请求头声明凭据。Host 提供路径所指的工作区文件，按 `/api/workspace-file` 的读取规则以所有者身份解析。没有 service worker 的浏览器（例如 iPhone 应用的网页视图）在提交授权时请求一个 cookie：`HttpOnly`、`SameSite=Lax`，且只属于该站点的主机。Host 只在请求的 `Sec-Fetch-Site` 为 `same-origin` 或 `none` 时把它当作该请求头读取，并在请求到达开发服务器之前将其移除。框架必须位于该站点自身源的文档中，因为这类网页视图不会为另一个站点的框架保留 cookie。
 
 没有有效凭据的请求，无论站点名已分配还是从未分配，都得到相同的 `404`。授权和凭据保存在内存中；Host 重启会使其失效，入口文档在下一次导航时获取新凭据。没有有效凭据（Host 已不再持有的凭据，或没有凭据）的读取请求，只要其地址指向页面（根目录、文件夹、HTML 文件，或最后一段没有文件扩展名），无论 service worker 是否把它标记为导航，都会收到入口文档；其他地址收到普通的 `404`。
 
@@ -255,7 +255,7 @@ app: The app's folder: the folder holding its package.json or index.html.
 
 - 页面的脚本可以读取其源持有的凭据。在 `credentialTtlMs` 内，该凭据只能打开该脚本本来就能请求的文件。
 - 退出登录不会使凭据失效；凭据自行过期，或随 Host 重启失效。
-- 浏览器若拒绝为另一个源的框架内站点注册 service worker，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
+- 浏览器若拒绝为另一个源的框架内站点注册 service worker，或既没有 service worker 又拒绝该 cookie，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
 - 保存的副本从不清理：更改后的文件会在 `copiesDir` 下加入新的字节，旧字节保留。从副本发布的页面是持有该文件夹的设备最后一次保存时的样子；此处不存在的项目文件夹不会从其副本运行、作为构建提供或发布。
 - 一个站点只持有一个已发布副本，对应一个文件夹。从另一个文件夹中的页面发布会替换它。
 - 发布只检查凭据；没有任何机制扫描文件夹中的有害内容，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
