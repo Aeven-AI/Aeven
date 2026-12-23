@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-22-cloud-terminals-close-and-transfer-cleanup-never-blocks-sync.md
+2026-12-22-cloud-terminals-close-and-transfer-cleanup-never-blocks-sync.md: 5ba7e447e4fc8ecb04ecb71051d577a9b4f69e97
+2026-12-22-cloud-terminals-close-and-transfer-cleanup-never-blocks-sync.zh.md: 5357fa6d5b3fb4140f4320750033ddff8102db62

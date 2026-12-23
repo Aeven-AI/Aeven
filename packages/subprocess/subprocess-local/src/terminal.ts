@@ -16,6 +16,11 @@ function delay(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/** One process's identity as a set key: a recycled pid has another start time. */
+function memberKey(member: ProcessIdentity): string {
+  return `${member.pid}:${member.started}`
+}
+
 function signalName(number: number | undefined): NodeJS.Signals | null {
   if (number === undefined || number === 0) return null
   for (const [name, value] of Object.entries(constants.signals)) {
@@ -43,6 +48,8 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
   private cleanup: Promise<void> | undefined
   private exited = false
   private trackedDescendants: ProcessIdentity[] = []
+  /** Members, as `pid:started`, whose last signal the kernel refused because they run as another user. */
+  private readonly refused = new Set<string>()
   /** The spawned shell's start identity; scans stop adopting members once the root pid no longer carries it. */
   private readonly rootIdentity: ProcessIdentity | undefined
 
@@ -198,8 +205,10 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
         // Each signal reads its own identity fence, inside this try: a failed
         // read must cost one target, never the rest of a teardown round.
         this.inspector.signalProcess(member, signal)
-      } catch (_alreadyExitedDuringSignal) {
-        // The exact process identity is rechecked; a same-tick exit is success.
+      } catch (error) {
+        // The exact process identity is rechecked; a same-tick exit is success. A refusal leaves the member to
+        // whatever started it as another user (closeOnce).
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') this.refused.add(memberKey(member))
       }
     }
   }
@@ -219,7 +228,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
     const seen = new Set<string>()
     for (const group of groups) {
       for (const member of group) {
-        const key = `${member.pid}:${member.started}`
+        const key = memberKey(member)
         if (seen.has(key)) continue
         seen.add(key)
         members.push(member)
@@ -315,7 +324,9 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
 
   private async closeOnce(): Promise<void> {
     let survivors = await this.stopDescendants()
-    if (survivors.length > 0) {
+    // Members running as another user, as a jailed shell's do, refuse this process's signals. Their launcher is the
+    // terminal's own process and ends them when it ends, so the shell stops first and the sweep below waits for them.
+    if (survivors.some(member => !this.refused.has(memberKey(member)))) {
       throw new Error(`terminal cleanup failed; surviving pids: ${survivors.map(member => member.pid).join(', ')}`)
     }
     await this.stopShell()
