@@ -47,7 +47,10 @@ export function setRem(rem: number): void { if (rem !== env.rem) env = { ...env,
 let whole = { height: env.height, insets: env.insets }
 let keyboard = 0
 
-/** End the page above the keyboard, as `interactive-widget=resizes-content` does on the web. */
+/**
+ * End the page above the keyboard, as `interactive-widget=resizes-content` does on the web. The inset at its foot lies
+ * behind the keyboard, so nothing that adds the inset to its own room moves once more when the keyboard is at rest.
+ */
 export function coverFoot(points: number): void {
   if (points === keyboard) return
   keyboard = points
@@ -57,7 +60,7 @@ export function coverFoot(points: number): void {
 /** Replace the changed window facts; an unchanged set is ignored. */
 export function updateEnv(next: Partial<StyleEnv>): void {
   whole = { height: next.height ?? whole.height, insets: next.insets ?? whole.insets }
-  const merged = { ...env, ...next, height: whole.height - keyboard, insets: keyboard > 0 ? { ...whole.insets, bottom: 0 } : whole.insets }
+  const merged = { ...env, ...next, height: whole.height - Math.max(0, keyboard - whole.insets.bottom), insets: whole.insets }
   const same = (Object.keys(merged) as (keyof StyleEnv)[]).every(key => key === 'insets'
     ? (['top', 'right', 'bottom', 'left'] as const).every(side => merged.insets[side] === env.insets[side])
     : merged[key] === env[key])
