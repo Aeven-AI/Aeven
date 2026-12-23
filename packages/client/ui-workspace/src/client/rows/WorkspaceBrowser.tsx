@@ -2180,7 +2180,41 @@ function OverflowRows({ sessions, expanded, render }: {
     <>
       {sessions.slice(0, cut).map(render)}
       {!expanded && tail.filter(session => session.blank).map(render)}
-      <GroupFold open={expanded && tail.length > 0}>{tail.map(render)}</GroupFold>
+      <GroupFold open={expanded && tail.length > 0}><PagedRows sessions={tail} render={render} /></GroupFold>
+    </>
+  )
+}
+
+/** One Session row's height in pixels, `--dsw-aeven-control-size`. */
+const ROW_HEIGHT = 40
+/** When the rows out of sight begin to render: after the fold has opened. */
+const FIRST_PAGE_MS = 300
+const NEXT_PAGE_MS = 50
+
+/**
+ * Session rows, of which there can be hundreds. The ones a window can show
+ * render at once, so the fold opens without waiting for the rest, which follow
+ * a few windows at a time. Until then a box of their height holds their place.
+ * @param props.sessions - the rows, in display order.
+ * @param props.render - one session's row, keyed by its id.
+ * @returns the rendered rows, and the box below them while some are missing.
+ */
+function PagedRows({ sessions, render }: {
+  readonly sessions: readonly SessionNode[]
+  readonly render: (node: SessionNode) => ReactNode
+}): ReactNode {
+  const [page] = useState(() => Math.ceil(window.innerHeight / ROW_HEIGHT))
+  const [shown, setShown] = useState(page)
+  const missing = Math.max(0, sessions.length - shown)
+  useEffect(() => {
+    if (missing === 0) return
+    const timer = setTimeout(() => { setShown(shown + 2 * page) }, shown === page ? FIRST_PAGE_MS : NEXT_PAGE_MS)
+    return () => { clearTimeout(timer) }
+  }, [missing, shown, page])
+  return (
+    <>
+      {sessions.slice(0, shown).map(render)}
+      {missing > 0 && <div aria-hidden style={{ height: missing * ROW_HEIGHT }} />}
     </>
   )
 }

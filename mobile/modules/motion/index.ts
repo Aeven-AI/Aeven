@@ -103,6 +103,7 @@ interface Native {
   scroll?(tag: number, y: number | null, by: number, content: number): void
   sheet?(tag: number, pulls: boolean): void
   addListener?(event: 'onSheetClosed', listener: (event: { readonly tag: number }) => void): { remove(): void }
+  addListener?(event: 'onFolded', listener: (event: { readonly tag: number }) => void): { remove(): void }
   addListener?(event: 'onSlide', listener: (event: { readonly tag: number; readonly phase: SlidePhase }) => void): { remove(): void }
 }
 const native = requireOptionalNativeModule<Native>('AevenMotion')
@@ -189,6 +190,17 @@ export const canFold = native?.canFold === true
  * @param fold - which way, and how.
  */
 export function foldView(tag: number, fold: Fold): void { order([tag, 'fold', fold]) }
+
+/**
+ * Hear when a box has come to the end of its folding, which can begin well after it was asked for.
+ * @param tag - the box's native tag.
+ * @param listener - told once it stands still.
+ * @returns stops it.
+ */
+export function onFolded(tag: number, listener: () => void): () => void {
+  const events = native?.addListener?.('onFolded', (event) => { if (event.tag === tag) listener() })
+  return () => { events?.remove() }
+}
 
 /**
  * Hear of the pulls {@link slideView} allows.

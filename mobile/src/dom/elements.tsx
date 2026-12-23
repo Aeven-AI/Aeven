@@ -15,7 +15,7 @@ import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, inFlow, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
-import { BackdropSource, BackdropView, canMove, foldView, maskView, moveView, slideView, stickView, type Mask } from '../../modules/motion'
+import { BackdropSource, BackdropView, canMove, foldView, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -678,8 +678,12 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const animation = style.css['animation'] ?? style.css['animation-name']
   useLayoutEffect(() => {
     if (animation === undefined || animation === 'none' || animation.includes('infinite')) return
-    const timer = setTimeout(() => { dispatch(element, new DomEvent('animationend', { bubbles: true, animationName: split(animation)[0] })) }, Math.max(motionEnd(style.box['animationDuration'], style.box['animationDelay']), fold === undefined ? 0 : fold.timing.delayMs + fold.timing.ms + MOUNTING_MS, ...(style.driven?.plays ?? []).map(({ timing, count }) => timing.delayMs + timing.ms * Math.max(count, 0) + MOUNTING_MS)))
-    return () => { clearTimeout(timer) }
+    let ended = false
+    const end = (): void => { if (ended) return; ended = true; dispatch(element, new DomEvent('animationend', { bubbles: true, animationName: split(animation)[0] })) }
+    const tag = fold === undefined ? undefined : own()
+    const deaf = tag === undefined ? undefined : onFolded(tag, end)
+    const timer = setTimeout(end, Math.max(motionEnd(style.box['animationDuration'], style.box['animationDelay']), fold === undefined ? 0 : fold.timing.delayMs + fold.timing.ms + (deaf === undefined ? MOUNTING_MS : UNHEARD_MS), ...(style.driven?.plays ?? []).map(({ timing, count }) => timing.delayMs + timing.ms * Math.max(count, 0) + MOUNTING_MS)))
+    return () => { clearTimeout(timer); deaf?.() }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one end event per animation, whatever else restyles
   }, [animation, element])
 
@@ -1044,6 +1048,8 @@ export function setContainer(element: DomElement): void { container = element }
 
 /** A movement starts with the frame after the one that mounts its first values. */
 const MOUNTING_MS = 34
+/** How long to wait for a fold that should have told of its end. */
+const UNHEARD_MS = 1000
 const UNVEILED = { experimental_backgroundImage: undefined }
 const VEIL = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 } as const
 const NO_FADE = { duration: 0, delay: 0 }

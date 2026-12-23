@@ -611,8 +611,10 @@ private class Motion(private val view: View) : Moving {
       view.pivotX = (view.width * it[0] + it[1] * density).toFloat()
       view.pivotY = (view.height * it[2] + it[3] * density).toFloat()
     }
-    if (layered != (fades && flat)) {
-      layered = fades && flat
+    // The GPU has no texture for a box many screens high; its children then fade one by one.
+    val layer = fades && flat && view.height <= 2 * view.resources.displayMetrics.heightPixels
+    if (layered != layer) {
+      layered = layer
       view.setLayerType(if (layered) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE, null)
     }
     view.alpha = alpha
@@ -694,6 +696,7 @@ private class Fold(private val view: View) : Moving, ViewTreeObserver.OnPreDrawL
     if (passage.since < 0) passage.since = now - 8
     place(now)
     if (!passage.done(now)) return true
+    ended(view.id)
     if (open) stop()
     return false
   }
@@ -740,6 +743,8 @@ private class Fold(private val view: View) : Moving, ViewTreeObserver.OnPreDrawL
 
   companion object {
     private val all = HashMap<View, Fold>()
+    /** Told the tag of a box that has come to the end of its folding. */
+    var ended: (Int) -> Unit = {}
     fun of(view: View) = all.getOrPut(view) { Fold(view) }
   }
 }
@@ -915,7 +920,10 @@ private class Scrolls : UIManagerListener {
   override fun didScheduleMountItems(uiManager: UIManager) {}
 }
 
-/** `position: sticky`: before each frame, holds a view at an edge of its scroller for as long as its parent lasts. */
+/**
+ * `position: sticky`: holds a view at an edge of its scroller for as long as its parent lasts. It takes its place before
+ * each frame, and with each step of the scroller: a fling takes its step while the frame is being drawn.
+ */
 private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener {
   private val held = WeakReference(view)
   private val tag = view.id
@@ -923,6 +931,7 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
   private val top = if (edge.has("top")) edge.getDouble("top").toFloat() * density else null
   private val bottom = edge.optDouble("bottom", 0.0).toFloat() * density
   private var watched: ViewTreeObserver? = null
+  private var scroller: ReactScrollView? = null
 
   init {
     view.addOnAttachStateChangeListener(this)
@@ -933,6 +942,18 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
   override fun onViewDetachedFromWindow(view: View) {
     watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
     watched = null
+    follow(null)
+  }
+
+  private fun follow(next: ReactScrollView?) {
+    if (next === scroller) return
+    scroller?.let { followers[it]?.remove(this) }
+    scroller = next
+    if (next == null) return
+    followers.getOrPut(next) {
+      next.setOnScrollChangeListener { of, _, _, _, _ -> followers[of]?.toList()?.forEach { it.onPreDraw() } }
+      LinkedHashSet()
+    }.add(this)
   }
 
   fun stop(view: View) {
@@ -957,7 +978,8 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
       y += box.top + box.translationY
       box = box.parent as? View
     }
-    val scroller = box ?: return
+    val scroller = box as? ReactScrollView ?: return
+    follow(scroller)
     val parent = view.parent as View
     val shift = if (top != null) (scroller.scrollY + top - y).coerceIn(0f, max(0, parent.height - view.bottom).toFloat())
     else (scroller.scrollY + scroller.height - bottom - y - view.height).coerceIn(-max(0, view.top).toFloat(), 0f)
@@ -966,6 +988,7 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
 
   companion object {
     private val all = WeakHashMap<View, Sticky>()
+    private val followers = WeakHashMap<View, LinkedHashSet<Sticky>>()
     fun set(view: View, edge: JSONObject?) {
       all[view]?.stop(view)
       if (edge != null) all[view] = Sticky(view, edge)
@@ -1214,7 +1237,7 @@ class MotionModule : Module() {
     Name("AevenMotion")
     allowManyRequests { appContext.reactContext }
 
-    Events("onSheetClosed", "onSlide")
+    Events("onSheetClosed", "onSlide", "onFolded")
 
     View(BackdropSource::class) {}
     View(Backdrop::class) {
@@ -1275,6 +1298,7 @@ class MotionModule : Module() {
   @OptIn(UnstableReactNativeAPI::class)
   private fun listen() {
     if (listening) return
+    Fold.ended = { sendEvent("onFolded", mapOf("tag" to it)) }
     val context = appContext.reactContext as? ReactContext ?: return
     val manager = UIManagerHelper.getUIManager(context, UIManagerType.FABRIC) ?: return
     manager.addUIManagerEventListener(orders)

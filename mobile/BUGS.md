@@ -219,3 +219,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] iOS: a drag on a sidebar stuck halfway and left the app half covered (reported 2026-12-23, 10:55, simulator). The gesture belongs to the window now; slow pull, early release, flick and scrolling checked with real touches on both sidebars
 - [ ] iOS: the blur behind the left sidebar goes at once when a pull starts, instead of with the finger
 - [x] Left sidebar: its content does not fade (reported 2026-12-23, 11:06). While pulled, the text stayed bright almost to the end: the fade followed the slide's time instead of the finger. Seen on Android and iOS. Tapped, it fades as web does: 77 % left after 0.1 s on both, when the panel's edge has nearly passed it
+- [~] Left sidebar: Show all and Show fewer do not fade (reported 2026-12-23, 11:14) — right on Android (filmed both ways, a new picture every frame); iOS to be checked
+- [~] Left sidebar: the Show fewer button "dances" while scrolling (reported 2026-12-23, 11:15) — right on Android (same place during slow scrolling and a fling); iOS to be checked
+- [ ] Android: a tap on the composer's + within a second or so of closing Settings is lost (found in the screen comparison)
