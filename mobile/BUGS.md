@@ -30,7 +30,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Diagrams (Mermaid) are not drawn natively: a hidden page only lays them out, the app draws them (seen in the app; its box was 10 px too wide, so the right edge was cut off)
 - [x] Taps right after starting are missed or late (a page in the closed sidebar loaded at the start; it now waits until its pane is seen. Most of the lateness measured on 2026-12-22 was macOS slowing down the hidden emulator)
 - [~] The app stands still for seconds when a page of older messages comes in (searches of the page about 3 times faster; pages of 50 messages instead of 150 were measured and are worse, 2 to 3 times the total)
-- [ ] App card: icons drawn over the file names; folded-out files at the wrong x position
+- [x] App card: icons drawn over the file names; folded-out files at the wrong x position
 - [ ] Fades: conversation top and bottom, left sidebar top and bottom, top pill (agent) cut off hard
 - [x] Settings: odd animation on opening and closing (filmed)
 
@@ -125,7 +125,8 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Bullets and numbers of lists in the conversation are missing (bullets seen; numbers use a CSS counter the app did not know, now added, not seen yet)
 - [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
 - [~] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now)
-- [ ] App card: long paths end in … instead of scrolling sideways; the name's pill shows while the header is not pinned
+- [x] App card: long paths scroll sideways instead of ending in …
+- [ ] App card: the name's pill shows while the header is not pinned (not seen on 2026-12-23; check with a list long enough to pin it)
 - [~] Starting: ready after 2.5 s on the emulator at full speed, of which 0.3 s until the app is mounted; the rest is loading the lists and the conversation
 - [~] App card: its title lies over the buttons right after the conversation loads (sticky parts are placed natively before each frame now)
 - [~] Connecting a service (Settings › Connectors) opens an empty page in the phone's browser instead of the sign-in page
@@ -187,12 +188,12 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Install: the dialog opened unseen, under its own blur; also its phone had oval corners and iPhone was chosen on Android
 - [x] Text sat up to 3 px low in small discs and buttons whose line is taller than they are
 - [x] Start took 2.7 to 7 s before the conversation showed: the Files tab in the closed sidebar had the server walk every project folder at each start (4 s of its time; web too with a Files tab open), and Android sent only 5 requests at a time. Now 1.8 to 2.8 s, the server works 0.4 to 1.6 s instead of 4.7 s
-- [~] Æven Cloud: a closed terminal was never ended on the server and closing was tried again at every start. Fixed with a test, works once the server has it
+- [x] Æven Cloud: a closed terminal was never ended on the server and closing was tried again at every start. #1243, live since 2026-12-23, 00:54 UTC; checked from the emulator, all five processes gone within 3 s
 - [ ] Æven Cloud: opening the Files tab still has the server walk all folders (about 4 s of its time); keep the watch for a while, or watch only the folders shown
 - [ ] Start from what the phone still knows (list and last conversation) and refresh it then: the rest of the start is waiting for the server
 - [ ] A page that has no site of its own (never on Æven Cloud) cannot be opened with the globe
 - [ ] Opened from a notification or a link, Back closes the app instead of putting it away, so it starts from nothing next time
 - [~] The keyboard sometimes comes up by itself on return to the app (one cause was the tap through a popup)
 - [x] A newly opened tab in the right sidebar is wholly in sight, its × clear of the fade (web too); closing it takes the left fade away.
-- [x] Closing a terminal ends its processes on the server (#1243 on main, live on pink since 2026-12-23, 00:54 UTC): checked from the emulator, all five gone within 3 s.
 - [ ] The first terminal after a long pause showed its loader for more than 17 s once, while the Mac under the emulator was dozing; the next one started in about 1 s. Measure again with the Mac awake.
+- [x] Swiping a long file path of the app card sideways past its end closed the app (Android's stretch effect crashed its renderer). No scroller stretches now, as on web

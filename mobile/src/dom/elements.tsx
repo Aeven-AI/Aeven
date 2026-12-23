@@ -776,6 +776,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
       <ScrollView
         {...shared} style={behind ? BEHIND_FILL : latched || wrapped ? MOVED_FILL : outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
         showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
+        // As a browser's inner scrollers. Android's stretch past the end crashes its renderer around a masked layer.
+        overScrollMode="never"
         onLayout={(event) => {
           onLayout?.(event)
           element.layout = { width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height }
