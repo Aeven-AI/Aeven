@@ -32,7 +32,7 @@ function ownerOf(target: unknown): DomElement {
   return document.body
 }
 
-interface Press { readonly element: DomElement; readonly x: number; readonly y: number; moved: boolean; held: ReturnType<typeof setTimeout>; shown: ReturnType<typeof setTimeout> }
+interface Press { readonly element: DomElement; readonly x: number; readonly y: number; moved: boolean; takesFocus?: boolean; held: ReturnType<typeof setTimeout>; shown: ReturnType<typeof setTimeout> }
 
 function useTouches(): object {
   const press = useRef<Press | undefined>(undefined)
@@ -58,9 +58,7 @@ function useTouches(): object {
       }, LONG_PRESS_MS), shown: setTimeout(() => { mark(ACTIVE, element) }, PRESS_MS) }
       dispatch(element, new DomEvent('pointerdown', at))
       dispatch(element, new DomEvent('touchstart', at))
-      dispatch(element, new DomEvent('mousedown', at))
-      const active = document.activeElement
-      if (active !== null && (active.localName === 'input' || active.localName === 'textarea') && element.closest('input,textarea,button,label,[role]') === null) active.blur()
+      press.current.takesFocus = dispatch(element, new DomEvent('mousedown', at))
     },
     onTouchMove: (event: GestureResponderEvent) => {
       const current = press.current
@@ -80,6 +78,9 @@ function useTouches(): object {
       dispatch(current.element, new DomEvent('touchend', at))
       dispatch(current.element, new DomEvent('mouseup', at))
       if (current.moved) return
+      // As in a browser a tap takes the focus from a field, unless the page refused `mousedown`; a scroll leaves it.
+      const active = document.activeElement
+      if (current.takesFocus === true && (active?.localName === 'input' || active?.localName === 'textarea') && current.element.closest('input,textarea,label') === null) active.blur()
       dispatch(current.element, new DomEvent('tap', at))
       // The pressed look goes to the screen first: the click's own work, however long, then follows what the finger saw.
       beforePaint(() => { mark(ACTIVE, current.element); mark(HOVER, hoverKeeper(current.element)) })
