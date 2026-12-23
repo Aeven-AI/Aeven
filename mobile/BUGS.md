@@ -299,7 +299,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   - [x] Share dialog, earlier versions, an open file beside its folder tree, pages of Settings, sign-in
   - [x] iPhone 16 Pro simulator: conversation, left sidebar, avatar popup, Settings
   - [x] Device pane, recorder and list of recordings on Android, right sidebar and its menu on the iPhone: seen right 2026-12-23, 21:38
-  - [ ] Mobile web sideways has the same faults (composer, Settings, popups; the sidebar's width is done)
+  - [ ] Mobile web sideways has the same faults (Settings, popups; the sidebar's width and the shared dialogs are done; the composer stays as it is)
 - [x] Sideways: "fix the alignment!": the right sidebar's "+" menu lay over the tabs, because the keyboard had squeezed the window. A menu now puts the keyboard away first.
 - [x] Sideways: "the left sidebar should have a max width. now it just covers everything". At most 320 px on a phone turned sideways, now in the shared style, so the mobile web gets it too.
 - [x] The keyboard stayed up after closing the right sidebar while its terminal was in use.
@@ -307,4 +307,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Folding or unfolding started the whole app again beside the one that ran: 1 to 3 s blank, and every fold left one more client at work (found 2026-12-23, 22:01). The client starts once now, and a new window draws it again; keyboard, both sidebars, terminal and Settings work afterwards. The page is still blank for up to a second while it is drawn again.
 - [x] The launch logo stood for about 3 s after a visit shorter than 4 s: what the phone keeps for a quick start was deleted, as after a crash. Leaving the app counts as a good start now (found 2026-12-23, 21:37; four short visits in a row: 2.9 to 3.5 s before, 1.1 to 1.2 s after, on the emulator).
 - [x] The left sidebar upright has no maximum width: 72 px less than the screen, as before (user 2026-12-23, 22:00: "in portrait mode the left sidebar should not have a max width", "it should behave like it did before"). A narrower one was tried and taken back; the maximum of 320 px is for sideways only.
+- [~] Dialogs: "the title stays of the modal. the content scrolls. top and bottom fade" (user 2026-12-23, 22:20, on the phone, sideways). A card taller than the window scrolled as a whole, its title with it.
+- [~] Sideways in light mode: a thin grey line left of the conversation (user and phone 2026-12-23, 22:19). It was the rule of the web's handle for dragging the conversation's width: a touch there left it hovered. Phones have no such handles now, web and native; look on the phone.
+- [x] Sideways the composer is the web's own again (user 2026-12-23: "do not change the composer! never asked for that!"). The one-row composer is gone.
 - [ ] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44)

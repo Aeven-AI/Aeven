@@ -5,18 +5,15 @@
   padding: calc(24px + env(safe-area-inset-top, 0px)) 24px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
-/* On a phone turned sideways a card taller than the window scrolls. */
+/* No system bar lies above or below a card there, so it takes the web's own room. */
 @media (orientation: landscape) and (max-height: 500px) {
   .root {
     padding: 12px 24px;
   }
-  .dialog {
-    max-height: 100%;
-    overflow-y: auto;
-  }
 }
 
-/* What a keyboard leaves there holds the field and the buttons; the title and the text are read before typing. */
+/* What a keyboard leaves there holds the title and the field. The keyboard has a key that confirms, and the text and
+   the buttons are back once it closes. */
 @media (orientation: landscape) and (max-height: 240px) {
   .root {
     padding: 4px 24px;
@@ -25,8 +22,11 @@
     gap: 8px;
     padding: 10px 0;
   }
-  .header,
-  .description {
+  .header {
+    padding: 0 24px;
+  }
+  .description,
+  .footer {
     display: none;
   }
   .body {
