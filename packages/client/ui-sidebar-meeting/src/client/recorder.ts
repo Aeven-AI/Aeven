@@ -156,15 +156,6 @@ const AUDIO_BITS_PER_SECOND = 32_000
 const USABLE_PREPARATION = new Set(['ready', 'standby', 'waking'])
 
 /**
- * Whether the reader chooses to record other apps' sound: the Android app asks to share the whole screen for it, so it
- * asks only then.
- * @returns true in an app that states the `other-apps-sound` capability.
- */
-export function choosesOtherApps(): boolean {
-  return (window as { avnMobile?: { readonly capabilities: readonly string[] } }).avnMobile?.capabilities.includes('other-apps-sound') === true
-}
-
-/**
  * Whether the page runs inside the Desktop shell, whose display-media handler answers an audio-only
  * request with system loopback.
  * @returns true in the Desktop shell.
@@ -258,10 +249,9 @@ export class MeetingRecorder {
    *
    * Computer audio is asked for before the microphone: a browser grants `getDisplayMedia` only
    * within the click's user activation, which a microphone prompt would outlast.
-   * @param others - whether to record the computer's audio too, where the browser can share it.
    * @returns after capture runs or the start failed (the failure is in the state).
    */
-  async start(others = true): Promise<void> {
+  async start(): Promise<void> {
     if (this.state.phase === 'starting' || this.state.phase === 'recording' || this.state.phase === 'finishing') return
     const run = ++this.generation
     this.set({ ...IDLE, phase: 'starting' })
@@ -291,7 +281,7 @@ export class MeetingRecorder {
       this.voices = []
       this.embeddings = new Map()
 
-      const system: Awaited<ReturnType<typeof this.openSystemAudio>> = others ? await this.openSystemAudio(devices) : { state: null }
+      const system = await this.openSystemAudio(devices)
       if (run !== this.generation) { system.stream?.getTracks().forEach((track) => { track.stop() }); return }
       let mic: MediaStream
       try {

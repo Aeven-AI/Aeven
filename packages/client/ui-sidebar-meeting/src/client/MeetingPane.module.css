@@ -170,13 +170,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.source {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-top: 4px;
-}
-
 .startError {
   display: flex;
   flex-direction: column;

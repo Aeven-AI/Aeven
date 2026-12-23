@@ -2,9 +2,8 @@
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
   <uses-permission android:name="android.permission.WAKE_LOCK" />
   <application>
-    <service android:name=".RecorderService" android:exported="false" android:foregroundServiceType="microphone|mediaProjection" />
+    <service android:name=".RecorderService" android:exported="false" android:foregroundServiceType="microphone" />
   </application>
 </manifest>

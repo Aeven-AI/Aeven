@@ -2,7 +2,6 @@ import AVFoundation
 import ExpoModulesCore
 
 private let rate = 16_000.0
-private let microphone = "me"
 
 /**
  * Records the microphone, also with the screen locked or another app in front: 16 kHz mono 16-bit parts of a tenth of a
@@ -17,10 +16,7 @@ public final class MeetingRecorderModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("AevenRecorder")
-    Events("sound", "ended")
-
-    // Other apps' sound comes only through Apple's screen recording.
-    Constant("recordsSystem") { false }
+    Events("sound")
 
     /// Record the microphone, whose permission must be granted.
     AsyncFunction("openMicrophone") {
@@ -29,7 +25,7 @@ public final class MeetingRecorderModule: Module {
       self.watch()
     }.runOnQueue(queue)
 
-    Function("close") { (_: String) in
+    Function("close") {
       self.queue.async { self.release() }
     }
 
@@ -79,7 +75,7 @@ public final class MeetingRecorderModule: Module {
   private func take(_ part: AVAudioPCMBuffer) {
     guard engine != nil, let samples = part.int16ChannelData?[0] else { return }
     try? file?.write(from: part)
-    sendEvent("sound", ["source": microphone, "data": ArrayBuffer.copy(of: samples, count: Int(part.frameLength) * 2)])
+    sendEvent("sound", ["data": ArrayBuffer.copy(of: samples, count: Int(part.frameLength) * 2)])
   }
 
   /// A phone call, Siri, or headphones that come or go stop the engine; it goes on as soon as the system allows.
