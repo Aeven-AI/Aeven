@@ -827,11 +827,11 @@ describe('earlier versions', () => {
 })
 
 describe('an app on its dev server', () => {
-  const mountWith = async (contents: Record<string, string>, services: Record<string, unknown> = {}) => {
+  const mountWith = async (contents: Record<string, string>, services: Record<string, unknown> = {}, config: Partial<ConfigValue> = {}) => {
     const ran: string[][] = []
     const ended = Promise.resolve({ exitCode: 1, signal: null })
     const host = await mount({
-      config: { devServers: true },
+      config: { devServers: true, ...config },
       services: {
         identityUsers: identity({ id: 'owner-a' }),
         subprocess: {
@@ -848,9 +848,51 @@ describe('an app on its dev server', () => {
     return { host, ran }
   }
   const packages = { 'app/node_modules/vite/package.json': '{}' }
+  /** Write files into a mounted workspace as an hour older than now, so whatever is written next is newer. */
+  const earlier = async (workspace: string, contents: Record<string, string>): Promise<void> => {
+    await files(workspace, contents)
+    const at = new Date(Date.now() - 3_600_000)
+    for (const path of Object.keys(contents)) await utimes(join(workspace, path), at, at)
+  }
+  /** An app whose build is newer than its source, read as its owner. */
+  const built = async (config: Partial<ConfigValue> = {}) => {
+    const { 'app/dist/index.html': page, 'app/dist/assets/app.js': asset, ...source } = PROJECT
+    const mounted = await mountWith({}, {}, config)
+    await earlier(mounted.host.workspace, { ...source, ...packages })
+    await files(mounted.host.workspace, { 'app/dist/index.html': page, 'app/dist/assets/app.js': asset })
+    return mounted
+  }
+
+  it('shows a build newer than the source without starting the dev server', async () => {
+    const { host, ran } = await built()
+    const opened = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    // The pane treats the page as the dev server's: the page itself loads again once its source changes.
+    expect([opened.app, opened.builds]).toEqual([true, undefined])
+    const port = await listen(host.host())
+    const hostname = new URL(opened.origin).hostname
+    const exchanged = await call(port, hostname, GRANT_PATH, { method: 'POST', body: JSON.stringify({ grant: opened.grant }) })
+    const { credential } = JSON.parse(exchanged.body) as { credential: string }
+    const headers = (dest: string): Record<string, string> => ({ [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': dest })
+    const page = await call(port, hostname, '/prices', { headers: headers('iframe') })
+    expect([page.status, page.body.includes('built page'), page.body.includes('/__aeven/follow?build=')]).toEqual([200, true, true])
+    expect((await call(port, hostname, '/', { headers: { ...headers('iframe'), 'if-none-match': page.headers.etag as string } })).status).toBe(304)
+    expect((await call(port, hostname, '/assets/app.js', { headers: headers('script') })).body).toBe('console.log("built")\n')
+    expect((await call(port, hostname, '/assets/none.js', { headers: headers('script') })).status).toBe(404)
+    expect(ran).toEqual([])
+  })
+
+  it('starts the dev server for a build older than an edit, and where builds are not compared', async () => {
+    const edited = await built()
+    await files(edited.host.workspace, { 'app/index.html': 'edited after the build' })
+    await utimes(join(edited.host.workspace, 'app/index.html'), new Date(Date.now() + 5_000), new Date(Date.now() + 5_000))
+    await open(edited.host, 'app/index.html')
+    const off = await built({ currentBuildFiles: 0 })
+    await open(off.host, 'app/index.html')
+    await vi.waitFor(() => { expect([edited.ran.length, off.ran.length]).toEqual([1, 1]) })
+  })
 
   it('starts the dev server as the app opens, before its page is asked for', async () => {
-    const { host, ran } = await mountWith({ ...PROJECT, ...packages })
+    const { host, ran } = await mountWith({ 'app/package.json': PROJECT['app/package.json'], 'app/pnpm-lock.yaml': '', 'app/index.html': 'page', ...packages })
     expect((await open(host, 'app/index.html')).status).toBe(200)
     await vi.waitFor(() => { expect(ran).toEqual([['pnpm', 'run', 'dev']]) })
   })
