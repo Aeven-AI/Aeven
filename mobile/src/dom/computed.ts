@@ -715,13 +715,37 @@ const legacyIds = new Map<string, number>()
 function legacy(style: Computed): number {
   let id = legacies.get(style)
   if (id !== undefined) return id
-  const { css } = style
-  let key = `${idOf(style.vars)}|${style.fontSize}|${style.display}|${style.definite}|${style.fits}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}`
-  for (const name of INHERITED) key += `|${css[name]}`
+  const key = `${idOf(style.vars)}|${handsOn(style)}`
   id = legacyIds.get(key)
   if (id === undefined) legacyIds.set(key, id = legacyIds.size + 1)
   legacies.set(style, id)
   return id
+}
+/** The same without the custom properties. */
+const handed = new WeakMap<Computed, string>()
+function handsOn(style: Computed): string {
+  let key = handed.get(style)
+  if (key !== undefined) return key
+  const { css } = style
+  key = `${style.fontSize}|${style.display}|${style.definite}|${style.fits}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}`
+  for (const name of INHERITED) key += `|${css[name]}`
+  handed.set(style, key)
+  return key
+}
+
+const varsApart = new WeakMap<object, WeakMap<object, ReadonlySet<string>>>()
+/** @returns the custom properties two styles state differently, or undefined when boxes inside inherit anything else that differs. */
+export function handedApart(a: Computed, b: Computed): ReadonlySet<string> | undefined {
+  if (a.version !== b.version || handsOn(a) !== handsOn(b)) return undefined
+  let known = varsApart.get(a.vars)
+  if (known === undefined) varsApart.set(a.vars, known = new WeakMap())
+  let apart = known.get(b.vars)
+  if (apart !== undefined) return apart
+  const names = new Set<string>()
+  // eslint-disable-next-line guard-for-in -- a style's variables stand on its parent's
+  if (a.vars !== b.vars) { for (const name in a.vars) if (a.vars[name] !== b.vars[name]) names.add(name); for (const name in b.vars) if (!(name in a.vars)) names.add(name) }
+  known.set(b.vars, apart = names)
+  return apart
 }
 
 /** Styles of the current version by everything they depend on. */

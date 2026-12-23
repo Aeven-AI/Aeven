@@ -12,7 +12,7 @@ import { findNodeHandle, Image, Platform, processColor, ScrollView, Text, TextIn
 import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
-import { compute, depth, easing, firstBaseline, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
+import { compute, depth, easing, firstBaseline, handedApart, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
 import { BackdropSource, BackdropView, canMove, foldView, HazeView, keepRows, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
@@ -24,7 +24,7 @@ import { Sound, Video } from './media'
 import { Frame } from './frame'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
 import { UNMEASURED, useRow } from './rows'
-import { earlier, EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
+import { earlier, EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, Reach, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
 import { inlineOf } from './inline'
 import { tags } from './tags'
@@ -86,28 +86,83 @@ function drawing(node: StyleNode): readonly unknown[] {
   return [compute(node), ...['before', 'after', 'placeholder'].map((name) => { const pseudo = node.pseudo(name); return pseudo === undefined ? undefined : compute(pseudo) })]
 }
 
+/** Whether an element draws the same in both of two lists of its and its pseudo-elements' styles. */
+function drawsSame(element: DomElement, next: readonly unknown[]): boolean {
+  const { drawn } = element
+  return next.every((style, at) => style === drawn[at] || (style !== undefined && drawn[at] !== undefined && sameStyle(style as Computed, drawn[at] as Computed)))
+    && (element.localName !== 'svg' || !element.readsVars || (next[0] as Computed).vars === (drawn[0] as Computed | undefined)?.vars)
+}
+
 /** Give an element the style its place and parent now call for; it renders again only when it draws something else. */
-function restyle(element: DomElement): boolean {
+function restyle(element: DomElement, around?: Reach): boolean {
   const parent = element.parentElement?.node
-  if (parent === undefined || element.nodeUnder === undefined || element.node === undefined) return false
+  const { held } = element
+  if (parent === undefined || element.nodeUnder === undefined || held === undefined) return false
   const node = element.nodeUnder(parent)
   // The style an element last drew tells whether a new window or theme state reached it.
   const before = element.drawn[0] as Computed | undefined
-  if (node === element.node && before?.version === styleVersion()) return false
-  const lineage = element.node.match.lineage()
   element.node = node
+  if (node === held && before?.version === styleVersion()) return false
   const next = drawing(node)
-  const same = next.every((style, at) => style === element.drawn[at] || (style !== undefined && element.drawn[at] !== undefined && sameStyle(style as Computed, element.drawn[at] as Computed)))
-    && (element.localName !== 'svg' || !element.readsVars || (next[0] as Computed).vars === before?.vars)
+  const same = drawsSame(element, next)
   element.drawn = next
+  const now = next[0] as Computed
   if (!same) {
     element.update?.()
     // The parent's arrangement depends on which of its children are blocks.
-    if ((next[0] as Computed).display !== before?.display) element.parentElement?.update?.()
+    if (now.display !== before?.display) element.parentElement?.update?.()
   }
-  // Nothing inside can tell the difference when neither the selectors nor the inherited values changed.
-  if (next[0] !== before || node.match.lineage() !== lineage) restyleInside(element)
+  element.passed = node
+  const reach = reachOf(held, before, node, now)
+  if (reach !== null) passOn(element, reach, around)
   return true
+}
+
+/** @returns what a change of an element can reach inside it: nothing (null), or perhaps everything (undefined). */
+function reachOf(held: StyleNode, before: Computed | undefined, node: StyleNode, now: Computed): Reach | null | undefined {
+  // Nothing inside can tell the difference when neither the selectors nor the inherited values changed.
+  if (now === before && node.match.lineage() === held.match.lineage()) return null
+  const vars = before === undefined ? undefined : handedApart(before, now)
+  const reach = vars === undefined ? undefined : Reach.of(held.match.toldApart(node.match), vars)
+  return reach?.everything === true ? undefined : reach
+}
+
+/**
+ * Bring a change of an element to the elements inside it. What cannot reach them leaves them as they are.
+ * @param around - a change further out that the elements inside are being told of already.
+ */
+function passOn(element: DomElement, reach: Reach | undefined, around?: Reach | null): void {
+  if (reach === undefined) { restyleInside(element); return }
+  element.leaveBehind()
+  if (around !== undefined && around !== null && reach.within(around)) return
+  const met: DomElement[] = []
+  const visit = (parent: DomElement): void => {
+    const list = parent.childElements.ordered()
+    for (let at = 0; at < list.length; at++) {
+      const child = list[at] as DomElement
+      if (child.held !== undefined && reach.meets(child.held, child.readsVars && (child.localName === 'svg' || child.localName === 'iframe'))) met.push(child)
+      if (child.childElements.size > 0) visit(child)
+    }
+  }
+  visit(element)
+  const moved = new Set<DomElement>()
+  for (const child of met) if (restyle(child, reach) && child.parentElement !== null) moved.add(child.parentElement)
+  for (const parent of moved) for (const child of parent.childElements) followPlace(child)
+}
+
+/** Take over the changes around an element that passed it by. */
+DomElement.prototype.catchUp = function catchUp(this: DomElement): void {
+  const parent = this.parentElement?.held
+  this.behind = false
+  if (parent === undefined || this.nodeUnder === undefined) return
+  const node = this.nodeUnder(parent)
+  if (node === this.held) return
+  const next = drawing(node)
+  if (!drawsSame(this, next)) this.update?.()
+  this.held = node
+  this.passed = node
+  this.drawn = next
+  for (const child of this.childElements) child.behind = true
 }
 
 /** Restyle everything inside an element whose style node changed, visiting elements directly instead of rendering. */
@@ -139,19 +194,19 @@ function followPlace(element: DomElement | null): void { if (element?.takePlace?
 function placeOf(element: DomElement, exact: boolean): Position | undefined {
   const near = element.parentElement?.childElements
   const at = near?.indexOf(element) ?? -1
-  return near === undefined || at < 0 ? undefined : placeIn(near.ordered(), at, exact, element.node?.behind() ?? 0)
+  return near === undefined || at < 0 ? undefined : placeIn(near.ordered(), at, exact, element.held?.behind() ?? 0)
 }
 function placeIn(list: ArrayLike<DomElement>, at: number, exact: boolean, wanted: number): Position {
   let above: number | undefined
   for (let index = at - 1; index >= 0; index--) {
-    const node = list[index]?.node
+    const node = list[index]?.held
     if (node === undefined) continue
     const style = compute(node)
     if (!inFlow(style)) continue
     above = typeof style.box.marginBottom === 'number' ? style.box.marginBottom : 0
     break
   }
-  return { index: exact ? at : Math.min(at, 1), last: at === list.length - 1, previous: list[at - 1]?.node?.match, behind: wanted === 0 ? 0 : earlier(wanted, at, index => list[index]?.node?.match), above }
+  return { index: exact ? at : Math.min(at, 1), last: at === list.length - 1, previous: list[at - 1]?.held?.match, behind: wanted === 0 ? 0 : earlier(wanted, at, index => list[index]?.held?.match), above }
 }
 
 DomElement.prototype.computedCss = function computedCss(this: DomElement) { return this.node === undefined ? {} : compute(this.node).css }
@@ -646,13 +701,17 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     return () => { element.takePlace = undefined; element.replaced = undefined }
   }, [positioned, exact, element, around.element, tag])
   // `+` rules and collapsing margins read the sibling before; tell the one after when this one restyles.
-  const restyled = useRef(node)
   useLayoutEffect(() => {
-    if (restyled.current === node) return
-    restyled.current = node
-    restyleInside(element)
+    const before = element.passed
+    element.passed = node
+    if (before === undefined || before === node) return
+    const reach = reachOf(before, compute(before), node, style)
+    // The effects of the element around run after this one's: a change that came from there is told once, from there.
+    const outer = element.parentElement
+    const around = outer?.passed === undefined || outer.held === undefined || outer.passed === outer.held ? undefined : reachOf(outer.passed, compute(outer.passed), outer.held, compute(outer.held))
+    if (reach !== null) passOn(element, reach, around)
     followPlace(element.nextElementSibling)
-  }, [node, element])
+  }, [node, style, element])
   // Runs after every child's effects: the children are in, in order.
   useLayoutEffect(() => { element.childElements.settle() }, [element])
 

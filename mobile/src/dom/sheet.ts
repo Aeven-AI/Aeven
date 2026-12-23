@@ -123,14 +123,24 @@ function namesOf(className: string): Names {
 export function classesOf(className: string): readonly string[] { return namesOf(className).list }
 
 /** Every compound some selector tests on an ancestor: all that an element's descendants can tell about it. */
-interface Above { readonly id: number; readonly compound: Compound; readonly positional: boolean; readonly beside: boolean; readonly need: number; readonly need2: number }
-const aboveKnown = new Set<string>()
+interface Above { readonly id: number; readonly compound: Compound; readonly positional: boolean; readonly beside: boolean; readonly need: number; readonly need2: number; readonly subjects: Subjects }
+const aboveKnown = new Map<string, Above>()
+/** What the elements a selector styles have: one of its names is on each of them, unless it names nothing. */
+interface Subjects { readonly classes: Set<string>; readonly tags: Set<string>; readonly attributes: Set<string>; any: boolean }
+function noteSubject(subjects: Subjects, { c: [name], a: [attribute], t, p }: Compound): void {
+  const either = p.find(([kind, argument]) => (kind === 'is' || kind === 'where') && Array.isArray(argument))?.[1] as readonly Selector[] | undefined
+  if (name !== undefined) subjects.classes.add(name)
+  else if (attribute !== undefined) subjects.attributes.add(attribute[0])
+  else if (t !== undefined) subjects.tags.add(t)
+  else if (either !== undefined) for (const { m } of either) noteSubject(subjects, m)
+  else subjects.any = true
+}
 const aboveByClass = new Map<string, Above[]>()
 const aboveByTag = new Map<string, Above[]>()
 const aboveRest: Above[] = []
 let sheetEpoch = 0
 /** @returns the filter of the classes the selector needs somewhere above its subject; siblings share theirs. */
-function noteAbove(selector: Selector): readonly [number, number] {
+function noteAbove(selector: Selector, subject = selector.m): readonly [number, number] {
   let need = 0
   let need2 = 0
   let beside = false
@@ -139,23 +149,24 @@ function noteAbove(selector: Selector): readonly [number, number] {
   for (let at = steps.length - 1; at >= 0; at--) {
     const [combinator, compound] = steps[at] as (typeof steps)[number]
     const key = `${compound.t ?? ''}.${compound.c.join('.')}${compound.a.length + compound.p.length === 0 ? '' : JSON.stringify([compound.a, compound.p])} ${need}/${need2}/${beside}`
-    if (!aboveKnown.has(key)) {
-      aboveKnown.add(key)
-      noteInner(compound)
-      const entry = { id: aboveKnown.size, compound, positional: beside || usesPosition(compound), beside, need, need2 }
+    noteInner(compound, subject)
+    let entry = aboveKnown.get(key)
+    if (entry === undefined) {
+      aboveKnown.set(key, entry = { id: aboveKnown.size + 1, compound, positional: beside || usesPosition(compound), beside, need, need2, subjects: { classes: new Set(), tags: new Set(), attributes: new Set(), any: false } })
       const [name] = compound.c
       if (name !== undefined) push(aboveByClass, name, entry)
       else if (compound.t !== undefined) push(aboveByTag, compound.t, entry)
       else aboveRest.push(entry)
     }
+    noteSubject(entry.subjects, subject)
     beside = combinator === '+' || combinator === '~'
     if (!beside && compound.c.length > 0) [need, need2] = filterOf(compound.c, need, need2)
   }
-  noteInner(selector.m)
+  noteInner(selector.m, subject)
   return [need, need2]
 }
-function noteInner(compound: Compound): void {
-  for (const [, argument] of compound.p) if (Array.isArray(argument)) for (const inner of argument as Selector[]) noteAbove(inner)
+function noteInner(compound: Compound, subject: Compound): void {
+  for (const [, argument] of compound.p) if (Array.isArray(argument)) for (const inner of argument as Selector[]) noteAbove(inner, subject)
 }
 
 /** One distinct chain of ancestors as selectors see it; elements under equal chains share their match nodes. */
@@ -167,6 +178,7 @@ let pending = false
 /** Add one compiled sheet to the cascade; sheets registered later win ties, as in the document. */
 export function registerSheet(sheet: CompiledSheet): Readonly<Record<string, string>> {
   for (const [name, frames] of Object.entries(sheet.keyframes)) {
+    for (const list of Object.values(frames.frames)) noteReads(frameReads, list)
     keyframes.set(frames.name, frames)
     if (!keyframes.has(name)) keyframes.set(name, frames)
   }
@@ -206,6 +218,11 @@ export function media(query: string): boolean {
   return result
 }
 
+const READ = /var\(\s*(--[\w-]+)/gu
+function noteReads(reads: Set<string>, list: readonly Declaration[]): void { for (const [, value] of list) if (value.includes('var(')) for (const [, name] of value.matchAll(READ)) reads.add(name as string) }
+/** Custom properties some keyframe reads. */
+const frameReads = new Set<string>()
+
 /** One distinct list of matched rules in ascending priority; every node the same rules reach shares it. */
 export interface RuleSet {
   readonly id: number
@@ -216,6 +233,8 @@ export interface RuleSet {
   readonly properties: readonly Declaration[]
   /** The sheet whose keyframes an animation here names. */
   readonly animates: CompiledSheet | undefined
+  /** The custom properties the declarations read. */
+  readonly reads: ReadonlySet<string>
 }
 const ruleSets = new Map<string, RuleSet>()
 function ruleSet(rules: Matched[]): RuleSet {
@@ -225,7 +244,10 @@ function ruleSet(rules: Matched[]): RuleSet {
   if (set === undefined) {
     const stated = rules.flatMap(rule => rule.declarations)
     const ordered = stated.some(entry => entry[2] === 1) ? [...stated.filter(entry => entry[2] !== 1), ...stated.filter(entry => entry[2] === 1)] : stated
+    const reads = new Set<string>()
+    noteReads(reads, stated)
     ruleSets.set(key, set = {
+      reads,
       id: ruleSets.size, borrows: stated.some(([property, value]) => borrows(property, value)),
       variables: ordered.filter(([property]) => property.startsWith('--')), properties: ordered.filter(([property]) => !property.startsWith('--')),
       animates: rules.findLast(rule => rule.declarations.some(([property]) => property === 'animation' || property === 'animation-name'))?.scope,
@@ -250,15 +272,18 @@ export interface Matchable {
   attribute(name: string): string | undefined
 }
 
+const NOTHING_TOLD: ReadonlyMap<string, Above> = new Map()
 /** What selectors see of an element, and the rules that reach it. */
 export class MatchNode implements Matchable {
   readonly classes: readonly string[]
   /** Class filter of every ancestor, for ruling a selector out without climbing. */
   readonly above: number
   readonly above2: number
-  private readonly names: Names
+  readonly names: Names
   private text: string | undefined
   private line: Lineage | undefined
+  /** The compounds of {@link Above} it fits, each as text that also tells the sibling before it where that counts. */
+  private told: ReadonlyMap<string, Above> = NOTHING_TOLD
   private lineEpoch = -1
   private placed = false
   private matched: Matches | undefined
@@ -297,17 +322,22 @@ export class MatchNode implements Matchable {
     this.lineEpoch = sheetEpoch
     this.placed = false
     let ids = ''
+    const told = new Map<string, Above>()
     const consider = (list: readonly Above[] | undefined): void => {
       if (list === undefined) return
       for (const entry of list) {
         if ((this.above & entry.need) !== entry.need || (this.above2 & entry.need2) !== entry.need2) continue
         if (entry.positional && this.position === undefined && entry.compound.c.every(name => this.classes.includes(name)) && (entry.compound.t === undefined || entry.compound.t === this.tag)) this.placed = true
-        if (matchesCompound(this, entry.compound)) ids += entry.beside ? `${entry.id}^${this.position?.previous?.signature ?? ''},` : `${entry.id},`
+        if (!matchesCompound(this, entry.compound)) continue
+        const id = entry.beside ? `${entry.id}^${this.position?.previous?.signature ?? ''}` : String(entry.id)
+        ids += `${id},`
+        told.set(id, entry)
       }
     }
     for (const name of this.classes) consider(aboveByClass.get(name))
     consider(aboveByTag.get(this.tag))
     consider(aboveRest)
+    this.told = told.size === 0 ? NOTHING_TOLD : told
     const above = this.parent?.lineage()
     // One element no selector asks about keeps `>` from reaching past it; more of them in a row change nothing.
     if (ids === '' && above?.empty === true) return (this.line = above)
@@ -315,6 +345,16 @@ export class MatchNode implements Matchable {
     let line = lineages.get(key)
     if (line === undefined) lineages.set(key, line = { id: lineages.size + 1, empty: ids === '', children: new Map() })
     return (this.line = line)
+  }
+  /** The compounds only one of the two fits: what a change from the one to the other tells descendants. */
+  toldApart(other: MatchNode): ReadonlyMap<string, Above> {
+    this.lineage()
+    other.lineage()
+    if (this.told === other.told) return NOTHING_TOLD
+    const apart = new Map<string, Above>()
+    for (const [id, entry] of this.told) if (!other.told.has(id)) apart.set(id, entry)
+    for (const [id, entry] of other.told) if (!this.told.has(id)) apart.set(id, entry)
+    return apart
   }
   /** Whether a selector tests this element's place on behalf of a descendant. */
   placedForOthers(): boolean { this.lineage(); return this.placed }
@@ -420,6 +460,64 @@ export class StyleNode {
     return node
   }
 }
+
+/**
+ * Which elements inside a changed one can look different: those with a class, tag or attribute of a selector that asks
+ * about the change, and those whose rules read a custom property that changed. All others keep their style.
+ */
+export class Reach {
+  private readonly named = new Map<Names, boolean>()
+  private readonly reading = new WeakMap<Matches, boolean>()
+  private readonly subjects: readonly Subjects[]
+  private readonly attributes = new Set<string>()
+  /** Whether a selector that names nothing asks about the change, so that every element may differ. */
+  readonly everything: boolean
+  private readonly movesFrames: boolean
+
+  /** One for each distinct change: what is opened and closed again asks the same twice, and most answers are known. */
+  static of(told: ReadonlyMap<string, Above>, vars: ReadonlySet<string>): Reach {
+    const key = `${matchVersion()}|${[...told.keys()].join()}|${[...vars].join()}`
+    let reach = reaches.get(key)
+    if (reach === undefined) {
+      if (reaches.size > 200) reaches.clear()
+      reaches.set(key, reach = new Reach(told, vars))
+    }
+    return reach
+  }
+
+  private constructor(private readonly told: ReadonlyMap<string, Above>, private readonly vars: ReadonlySet<string>) {
+    this.subjects = [...told.values()].map(entry => entry.subjects)
+    this.everything = this.subjects.some(({ any }) => any)
+    for (const { attributes } of this.subjects) for (const name of attributes) this.attributes.add(name)
+    this.movesFrames = this.reads(frameReads)
+  }
+
+  /** Whether this change says nothing the other does not. */
+  within(other: Reach): boolean { return this === other || [...this.told.keys()].every(id => other.told.has(id)) && [...this.vars].every(name => other.vars.has(name)) }
+
+  /** Whether the change may give an element another style. */
+  meets(node: StyleNode, readsVars: boolean): boolean {
+    const { match } = node
+    let named = this.named.get(match.names)
+    if (named === undefined) this.named.set(match.names, named = this.subjects.some(({ classes }) => match.classes.some(name => classes.has(name))))
+    if (named || this.subjects.some(({ tags }) => tags.has(match.tag))) return true
+    if (this.attributes.size > 0) for (const name in match.attributes) if (this.attributes.has(name)) return true
+    if (this.vars.size === 0) return false
+    if (readsVars) return true
+    const rules = match.rules()
+    let reading = this.reading.get(rules)
+    if (reading === undefined) this.reading.set(rules, reading = [rules.own, ...rules.pseudo.values()].some(set => (this.movesFrames && set.animates !== undefined) || this.reads(set.reads)))
+    if (reading || node.inline === undefined) return reading
+    const reads = new Set<string>()
+    noteReads(reads, Object.entries(node.inline))
+    return this.reads(reads)
+  }
+  private reads(names: ReadonlySet<string>): boolean {
+    if (this.vars.size < names.size) { for (const name of this.vars) if (names.has(name)) return true } else for (const name of names) if (this.vars.has(name)) return true
+    return false
+  }
+}
+const reaches = new Map<string, Reach>()
 
 export interface Matched { readonly declarations: readonly Declaration[]; readonly specificity: number; readonly order: number; readonly scope: CompiledSheet }
 function bySpecificity(a: Matched, b: Matched): number { return a.specificity - b.specificity || a.order - b.order }

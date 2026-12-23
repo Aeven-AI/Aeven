@@ -264,6 +264,9 @@ function depthOf(element: DomElement): number {
   return depth
 }
 
+/** Counts the changes that left elements behind, so that an element whose surroundings are known to be current is not asked again. */
+const lateness = { current: 0 }
+
 /** An element: mounted by the renderer, or created by client code. */
 export class DomElement extends DomTarget {
   readonly nodeType = 1
@@ -271,7 +274,13 @@ export class DomElement extends DomTarget {
   /** Current React props of a mounted element, read when an event reaches it. */
   props: Record<string, unknown> = {}
   native: NativeHandle | null = null
-  node: StyleNode | undefined
+  /** Its style node as last set, which may lie under a style its parent had before; {@link node} is the current one. */
+  held: StyleNode | undefined
+  /** The style node the elements inside were last told of; another than {@link held} from its render until its effects ran. */
+  passed: StyleNode | undefined
+  /** Whether a change around it that cannot reach it is still to be taken over into {@link held}. */
+  behind = false
+  private follows = 0
   parentElement: DomElement | null = null
   readonly childElements = new ChildList(this)
   /** Re-reads this element's place among its siblings and tells whether it changed; set while a rule or a margin depends on it. */
@@ -321,6 +330,23 @@ export class DomElement extends DomTarget {
   private plugged = false
 
   constructor(readonly localName: string = making) { super() }
+
+  get node(): StyleNode | undefined {
+    if (this.follows !== lateness.current) {
+      const path: DomElement[] = []
+      let last = -1
+      // eslint-disable-next-line @typescript-eslint/no-this-alias -- walks up from this element
+      for (let at: DomElement | null = this; at !== null && at.follows !== lateness.current; at = at.parentElement) if (path.push(at) > 0 && at.behind) last = path.length - 1
+      for (let at = path.length - 1; at >= 0; at--) { const element = path[at] as DomElement; if (at <= last) element.catchUp(); element.follows = lateness.current }
+    }
+    return this.held
+  }
+  set node(node: StyleNode | undefined) { this.held = node; this.behind = false; this.follows = lateness.current }
+  /** Leave the elements inside with the style they have: a change here does not reach them, or not yet. */
+  leaveBehind(): void {
+    lateness.current++
+    for (const child of this.childElements) child.behind = true
+  }
 
   /** Tell a custom element and everything made inside it that it joined or left the page. */
   plug(on: boolean): void {
@@ -465,8 +491,8 @@ export class DomElement extends DomTarget {
   // What selectors ask of an element (`Matchable`), read from it as it is now.
   get tag(): string { return this.localName }
   get classes(): readonly string[] { return classesOf(this.className) }
-  get state(): number { return this.node?.state ?? 0 }
-  get position(): Position | undefined { return this.node?.match.position }
+  get state(): number { return this.held?.state ?? 0 }
+  get position(): Position | undefined { return this.held?.match.position }
   get parent(): DomElement | undefined { return this.parentElement ?? undefined }
   attribute(name: string): string | undefined { return this.getAttribute(name) ?? undefined }
 
@@ -1198,7 +1224,7 @@ function computedStyle(element: DomElement): object {
     },
   })
 }
-export interface DomElement { computedCss?: () => Record<string, string>; computedValue?: (property: string) => string | undefined }
+export interface DomElement { catchUp: () => void; computedCss?: () => Record<string, string>; computedValue?: (property: string) => string | undefined }
 
 /** Mounted elements whose class carries a name, for the development aid. */
 export function countMounted(name: string): number { let count = 0; for (const element of mounted) if (element.className.includes(name)) count++; return count }
