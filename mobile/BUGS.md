@@ -99,7 +99,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] A shell on the phone itself. Android: works in the app's own files, with the commands the app ships. iOS: only commands built into the app, since Apple lets no app start other programs
 - [~] Dictation with a local model: Whisper, the desktop's own model file (190 MB, downloaded once). Android has it since 2026-12-23, 17:10; it takes the same way as the Recorder, tested there. iOS has the engine too (17:15). Still to do: a real phone, and one dictation in the app itself
 - [ ] Meeting recorder and transcription with the same local model; goes on with the screen locked. A phone lets no app record calls. Sound of other apps: on Android after the system's prompt, unless that app forbids it; on iOS only through Apple's screen recording
-- [ ] Speaker labels in meetings with a local model (32 MB)
+- [ ] Speaker labels in meetings with a local model (32 MB). The desktop labels only the sound of the computer, never the microphone, and the phone records the microphone alone, as the mobile web does: everybody in a meeting reads as "You". Labels on the phone would be new, to be decided by the user
 - [ ] Memory on the device
 - [ ] File browser for the phone's own files. iOS: only folders the user picks
 - [ ] Local workspaces: a folder on the phone as a workspace, where the system gives access to it
