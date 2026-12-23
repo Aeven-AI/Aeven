@@ -154,6 +154,28 @@ describe('the account socket', () => {
     expect(FakeSocket.opened[1]?.protocols).toEqual(['aeven.account', 'aeven.bearer.token-2'])
   })
 
+  it('renews the token once while no socket opens, and again after one has', async () => {
+    let held = 1
+    const bearer = vi.fn(async (rejected?: string) => `token-${rejected === undefined ? held : ++held}`)
+    openAccountSocket(bearer, events())
+    await settle()
+
+    // No renewal helps against a network that lets no socket through.
+    for (let at = 0; at < 4; at++) {
+      FakeSocket.opened[at]!.drop(1006)
+      await vi.advanceTimersByTimeAsync(5_000)
+    }
+    expect(FakeSocket.opened).toHaveLength(5)
+    expect(held).toBe(2)
+
+    FakeSocket.opened[4]!.accept()
+    FakeSocket.opened[4]!.drop(1006)
+    await vi.advanceTimersByTimeAsync(5_000)
+    FakeSocket.opened[5]!.drop(1006)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(held).toBe(3)
+  })
+
   it('does not reopen a socket the API ended with the session', async () => {
     openAccountSocket(async () => 'token-1', events())
     await settle()
