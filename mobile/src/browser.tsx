@@ -236,7 +236,12 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
   const history = useRef(new Map<number, { canGoBack: boolean }>())
   /** Function bodies the page waits on, by request id, with the guest they run in and the document they went to. */
   const pending = useRef(new Map<string, { readonly guest: number; readonly document: number }>())
-  /** The address that failed in a browser, until Android announced its own error page as one more load of it, which never ends. */
+  /** The address each browser last began to load. */
+  const begun = useRef(new Map<number, string>())
+  /**
+   * The address that failed in a browser, until its next load. On Android that is its own error page, announced as one
+   * more load of the same address, which never ends. iOS goes back to the address before, or to none.
+   */
   const failures = useRef(new Map<number, string>())
   /**
    * Each browser's document count and its load in progress. A body that arrives during a load waits for it to end,
@@ -348,9 +353,13 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
       case 'forward':
         views.current.get(message.guest)?.goForward()
         return
-      case 'reload':
-        views.current.get(message.guest)?.reload()
+      case 'reload': {
+        // The web view would reload the page before the one that failed.
+        const failed = failures.current.get(message.guest)
+        if (failed === undefined) views.current.get(message.guest)?.reload()
+        else setGuests(current => current.map(guest => guest.id !== message.guest ? guest : { ...guest, source: failed, again: !guest.again }))
         return
+      }
       case 'stop':
         views.current.get(message.guest)?.stopLoading()
         return
@@ -456,6 +465,12 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     }
   }, [answer, fail])
 
+  /** The address a failed load leaves in the pane: the one that did not open. */
+  const unopened = (guest: number): { readonly url?: string } => {
+    const url = failures.current.get(guest)
+    return url === undefined ? {} : { url }
+  }
+
   const draw = (guest: Guest): ReactElement | null => !guest.live ? null : (
         <View
           collapsable={false}
@@ -478,22 +493,23 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
             onLoadStart={(event) => {
               const failed = failures.current.get(guest.id)
               failures.current.delete(guest.id)
-              if (failed === event.nativeEvent.url) return
+              if (Platform.OS === 'android' && failed === event.nativeEvent.url) return
+              begun.current.set(guest.id, event.nativeEvent.url)
               loadStarted(guest.id)
               answer({ guest: guest.id, event: 'load-start', ...pageState(event.nativeEvent) })
             }}
             onLoadEnd={(event) => {
               loadEnded(guest.id)
-              answer({ guest: guest.id, event: 'load-end', ...pageState(event.nativeEvent) })
+              answer({ guest: guest.id, event: 'load-end', ...pageState(event.nativeEvent), ...unopened(guest.id) })
             }}
             renderError={(_domain, _code, description) => <Failure description={description} />}
             onError={(event) => {
-              if (Platform.OS === 'android') failures.current.set(guest.id, event.nativeEvent.url)
+              failures.current.set(guest.id, Platform.OS === 'android' ? event.nativeEvent.url : begun.current.get(guest.id) ?? guest.source)
               answer({ guest: guest.id, event: 'load-error', url: event.nativeEvent.url, description: event.nativeEvent.description })
             }}
             onNavigationStateChange={(state) => {
               history.current.set(guest.id, { canGoBack: state.canGoBack })
-              answer({ guest: guest.id, event: 'state', ...pageState(state) })
+              answer({ guest: guest.id, event: 'state', ...pageState(state), ...unopened(guest.id) })
             }}
             onShouldStartLoadWithRequest={(request) => {
               if (INLINE.test(request.url)) return true
