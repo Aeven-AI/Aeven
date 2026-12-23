@@ -11,6 +11,7 @@ import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage,
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { trimCache } from './dev-cache.ts'
 import type { Duplex, Readable } from 'node:stream'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 
@@ -168,6 +169,8 @@ export interface DevServersOptions {
   readonly graceMs: number
   /** Most bytes of a script's output kept for the report of a failure. */
   readonly outputBytes: number
+  /** Where Expo keeps the files it compiled, and the most bytes kept there; absent, Expo keeps them in its own place. */
+  readonly cache?: { readonly folder: string; readonly maxBytes: number } | undefined
   /** Report a dev server that failed to start, or an install or a build that failed, with the end of its output. */
   readonly report: (message: string) => void
 }
@@ -471,7 +474,7 @@ export class DevServers {
    */
   async build(project: DevProject, signal: AbortSignal): Promise<boolean> {
     return await this.complete(project, scriptArgv(project.manager, 'build', []), 'build', {
-      NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production', EXPO_NO_TELEMETRY: '1',
+      NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production', EXPO_NO_TELEMETRY: '1', ...this.cacheEnv(project),
     }, signal)
   }
 
@@ -541,6 +544,20 @@ export class DevServers {
     }
   }
 
+  /**
+   * Whether a project's dev server runs or is starting.
+   * @param root - the project folder.
+   * @returns true until it stops.
+   */
+  runs(root: string): boolean {
+    return this.running.has(root)
+  }
+
+  /** What tells a project's tool where to keep the files it compiled. */
+  private cacheEnv(project: DevProject): Readonly<Record<string, string>> {
+    return project.kind === 'expo' && this.options.cache !== undefined ? { EXPO_METRO_CACHE_OUTPUT_DIR: this.options.cache.folder } : {}
+  }
+
   /** Stop every dev server and install, and wait until their process trees are gone. */
   async stopAll(): Promise<void> {
     this.closing.abort()
@@ -608,7 +625,7 @@ export class DevServers {
       stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
       graceMs: this.options.graceMs,
       // A dev server that would open a browser tab of its own opens none, and Expo reports no use of it.
-      env: { NO_COLOR: '1', FORCE_COLOR: '0', BROWSER: 'none', EXPO_NO_TELEMETRY: '1' },
+      env: { NO_COLOR: '1', FORCE_COLOR: '0', BROWSER: 'none', EXPO_NO_TELEMETRY: '1', ...this.cacheEnv(project) },
     })
     slot.handle = started
     return await new Promise<{ host: string; port: number }>((resolve, reject) => {
@@ -686,6 +703,11 @@ export class DevServers {
       if (handle === undefined) return
       handle.terminate()
       await handle.waitForExit()
+      // While no server uses the cache, and not while the Host waits to end.
+      const { cache } = this.options
+      if (cache !== undefined && server.kind === 'expo' && this.running.size === 0 && !this.closing.signal.aborted) {
+        await trimCache(cache.folder, cache.maxBytes)
+      }
     })().finally(() => { this.stopping.delete(gone) })
     this.stopping.add(gone)
   }

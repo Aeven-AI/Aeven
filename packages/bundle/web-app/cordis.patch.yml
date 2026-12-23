@@ -247,6 +247,8 @@
         # An app opened again within ten minutes shows at once; each kept Expo server holds some 700 MB.
         devServerIdleMs: 600000
         maxIdleDevServers: 2
+        # What Expo compiled, which macOS removes from its folder for temporary files after three days.
+        devCacheDir: !!js avnHomePath('app-preview', 'dev-cache')
         # Each phone app's native Android project, built to try the app on the user's own phone.
         phoneBuildsDir: !!js avnHomePath('app-preview', 'phone-builds')
         # Open with a browser opens the page's preview address, on this user's own desktop.

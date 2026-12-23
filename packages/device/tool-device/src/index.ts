@@ -210,7 +210,13 @@ export function apply(ctx: Context): void {
         const target = pick(state.devices, args)
         // Consent and the agent daemon resolve before anything boots or a session is recorded.
         await service.agentTarget(sessionId, target)
+        const compiling = new AbortController()
+        if (args.app !== undefined && exec.agent !== undefined) {
+          // The app's code is ready by the time the device is.
+          void ctx.get('appProjects')?.compileForDevice(exec.agent.session, args.app, target.platform, AbortSignal.any([exec.signal, compiling.signal]))
+        }
         const session = await service.open(sessionId, { hostId: target.hostId, deviceId: target.id, platform: target.platform })
+          .catch((error: unknown) => { compiling.abort(); throw error })
         const device = service.snapshot().devices
           .find(candidate => candidate.hostId === session.hostId && candidate.id === session.deviceId) ?? target
         // A booted AVD has a new id (its emulator serial), so the flags are resolved for the opened device.
