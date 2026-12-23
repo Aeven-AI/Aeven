@@ -87,7 +87,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [ ] Speed: every tap answers at once, all animations on the GPU
 - [ ] Meeting recorder
 - [ ] Spinners
-- [ ] Splash and light, dark and system mode
+- [x] Splash and light, dark and system mode (2026-12-23, 16:35, filmed in light and dark on both). In light mode the start screen was white and the app's own light grey, so the colour jumped; both are the same grey now. On Android the start screen follows the mode chosen in the app; iOS shows it before the app runs, in the system's mode
 - [ ] iOS build
 - [ ] Workspace buttons, popups and menus: labels and positions equal to web
 

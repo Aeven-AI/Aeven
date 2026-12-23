@@ -72,7 +72,8 @@ const config: ExpoConfig = {
       image: './assets/splash.png',
       // The start screen's logo (50 wide) and spinner together (apps/web/src/preloader.css), so the mark does not move.
       imageWidth: 72,
-      backgroundColor: '#ffffff',
+      // The start screen's own ground, light and dark.
+      backgroundColor: '#f2f2f2',
       dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
     }],
   ],
