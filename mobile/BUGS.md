@@ -193,6 +193,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] A page that has no site of its own (never on Æven Cloud) cannot be opened with the globe
 - [ ] Opened from a notification or a link, Back closes the app instead of putting it away, so it starts from nothing next time
 - [~] The keyboard sometimes comes up by itself on return to the app (one cause was the tap through a popup)
-- [ ] A newly opened tab in the right sidebar is not wholly in sight: its × is cut off by the fade.
+- [x] A newly opened tab in the right sidebar is wholly in sight, its × clear of the fade (web too); closing it takes the left fade away.
 - [x] Closing a terminal ends its processes on the server (#1243 on main, live on pink since 2026-12-23, 00:54 UTC): checked from the emulator, all five gone within 3 s.
-- [ ] The first terminal of a conversation that was asleep shows its loader for more than 17 s; the next one starts in about 1 s.
+- [ ] The first terminal after a long pause showed its loader for more than 17 s once, while the Mac under the emulator was dozing; the next one started in about 1 s. Measure again with the Mac awake.

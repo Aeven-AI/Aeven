@@ -765,10 +765,12 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const owner = style.css['scroll-owner'] === 'parent' ? boxParent(element) : element
     owner.scrollPart = element
     const behind = Platform.OS === 'android' && owner !== element
-    // Android leaves a sideways scroller where it was when its content gets narrower.
+    // Android leaves a sideways scroller where it was when its content gets narrower, and reports no scroll for the way back.
     const clamp = (): void => {
       const end = Math.max(0, owner.scroll.width - element.layout.width)
-      if (across && element.layout.width > 0 && owner.scrollLeft > end + 0.5) owner.scrollLeft = end
+      if (!across || element.layout.width === 0 || owner.scrollLeft <= end + 0.5) return
+      owner.scrollLeft = end
+      dispatch(owner, new DomEvent('scroll'))
     }
     view = (
       <ScrollView

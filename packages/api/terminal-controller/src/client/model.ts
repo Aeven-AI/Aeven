@@ -239,7 +239,9 @@ export class TerminalView {
       if (this.unsent === input) this.unsent = undefined
       if (this.attachmentId !== attachmentId || !this.state.getSnapshot().writable) return
       valueOf(await this.remote.write(this.sessionId, id, attachmentId, input.data))
-    }).catch((error: unknown) => { if (this.attachmentId === attachmentId) this.fail(error) }).finally(() => { this.queuedInput -= input.bytes })
+    }).catch((error: unknown) => {
+      if (this.attachmentId === attachmentId) this.fail(error)
+    }).finally(() => { this.queuedInput -= input.bytes })
   }
 
   /**
