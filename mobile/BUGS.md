@@ -296,7 +296,9 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   - [x] Popups: "+", composer settings and side lists, avatar, options, agents, sidebar options, browser menu
   - [x] Dialogs: rename (above the keyboard), options, members, workspace choice, camera (shutter was cut off), search
   - [x] Created, Inspiration, Bots, Files, browser with a page, recorder
-  - [ ] Still to look at: terminal, device pane, an open file, share dialog, pages of Settings, recordings, sign-in, iPhone
+  - [x] Share dialog, earlier versions, an open file beside its folder tree, pages of Settings, sign-in
+  - [x] iPhone 16 Pro simulator: conversation, left sidebar, avatar popup, Settings
+  - [ ] Still to look at: a running terminal, device pane, list of recordings, iPhone's right sidebar and dialogs
   - [ ] Mobile web sideways has the same faults (sidebar width, composer, Settings)
 - [ ] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44)
 - [ ] Left sidebar: hiding is too slow, for example when a session is tapped (reported 2026-12-23, 19:49). Follows the change of 18:57 above, which made hiding last 0.47 s instead of 0.12 s. Not measured yet: whether the wait is the slide itself or the time between the tap and its start
