@@ -3004,7 +3004,7 @@ export default class AccountIntegrations extends TypertRemoteService {
       await this.verifyMcp(SLACK_MCP_ENDPOINT, token.accessToken)
     } catch {
       await revokeSlackToken({ accessToken: token.accessToken, timeoutMs: this.config.timeoutMs }).catch(() => undefined)
-      throw new Error('Slack did not accept this workspace; ask an administrator to approve the Aeven app, then connect it again')
+      throw new Error('Slack did not accept this workspace; ask an administrator to approve the Æven app, then connect it again')
     }
     await this.ctx.credentials.modifyRecord(connectorCredential(owner, id), () => Promise.resolve({ kind: 'grant', payload: token }))
     await this.domain.table('connectors').put(id, {

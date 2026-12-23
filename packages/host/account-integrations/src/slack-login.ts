@@ -253,20 +253,20 @@ export type SlackCallbackResult =
 export function slackCallbackResult(query: URLSearchParams, state: string): SlackCallbackResult {
   const page = (status: number, copy: ResultPageCopy) => ({ status, html: resultPage(copy) })
   if (query.get('state') !== state) {
-    return { ...page(400, { title: 'Connection not completed', note: 'This sign-in did not come from the window Aeven opened.', hint: 'Close it and start again from Aeven.' }),
+    return { ...page(400, { title: 'Connection not completed', note: 'This sign-in did not come from the window Æven opened.', hint: 'Close it and start again from Æven.' }),
       error: new SlackLoginError('state', 'the Slack callback carried a mismatched state') }
   }
   const error = query.get('error')
   if (error !== null) {
-    return { ...page(200, { title: 'Connection not completed', note: 'Sign-in was not completed.', hint: 'You can close this window and return to Aeven.' }),
+    return { ...page(200, { title: 'Connection not completed', note: 'Sign-in was not completed.', hint: 'You can close this window and return to Æven.' }),
       error: new SlackLoginError(error === 'access_denied' ? 'denied' : 'exchange', error) }
   }
   const code = query.get('code')
   if (code === null || code === '') {
-    return { ...page(400, { title: 'Connection not completed', note: 'Slack returned no authorization code.', hint: 'Close this window and start again from Aeven.' }),
+    return { ...page(400, { title: 'Connection not completed', note: 'Slack returned no authorization code.', hint: 'Close this window and start again from Æven.' }),
       error: new SlackLoginError('response', 'the Slack callback carried no code') }
   }
-  return { ...page(200, { title: 'Slack connected', note: 'Slack is connected.', hint: 'You can close this window and return to Aeven.' }), code }
+  return { ...page(200, { title: 'Slack connected', note: 'Slack is connected.', hint: 'You can close this window and return to Æven.' }), code }
 }
 
 /**
@@ -275,7 +275,7 @@ export function slackCallbackResult(query: URLSearchParams, state: string): Slac
  * @returns the status and page to answer the browser.
  */
 export function slackUnknownCallback(): { status: number; html: string } {
-  return { status: 400, html: resultPage({ title: 'Connection not completed', note: 'This sign-in did not come from the window Aeven opened.', hint: 'Close it and start again from Aeven.' }) }
+  return { status: 400, html: resultPage({ title: 'Connection not completed', note: 'This sign-in did not come from the window Æven opened.', hint: 'Close it and start again from Æven.' }) }
 }
 
 /**
@@ -324,7 +324,7 @@ async function listenForSlackCallback(port: number, state: string, signal: Abort
       return
     }
     if (url.pathname !== SLACK_CALLBACK_PATH) {
-      answer(response, 404, { title: 'Slack', note: 'This is not the address Aeven is waiting for.' })
+      answer(response, 404, { title: 'Slack', note: 'This is not the address Æven is waiting for.' })
       return
     }
     const result = slackCallbackResult(url.searchParams, state)
