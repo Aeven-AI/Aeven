@@ -1,13 +1,29 @@
 /** @jsxImportSource @aeven-native/dom */
 /** The boot cover: the markup of `apps/web/index.html`, styled by the same `preloader.css`. */
 
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { window } from './dom/document'
+
+const { ResizeObserver } = window as unknown as typeof globalThis
 
 /** Matches the fade length in `apps/web/src/preloader.css`. */
 const FADE_MS = 400
 
-/** Draw the cover while it is shown, and fade it out once it is not. */
-export function Preloader({ shown }: { shown: boolean }): ReactNode {
+/**
+ * Draw the cover while it is shown, and fade it out once it is not.
+ * @param props - `onDrawn` runs once, when the logo is on the screen or there is none to wait for.
+ */
+export function Preloader({ shown, onDrawn }: { shown: boolean; onDrawn: () => void }): ReactNode {
+  const logo = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (logo.current === null) { onDrawn(); return }
+    const watch = new ResizeObserver(() => {
+      watch.disconnect()
+      requestAnimationFrame(() => { requestAnimationFrame(onDrawn) })
+    })
+    watch.observe(logo.current)
+    return () => { watch.disconnect() }
+  }, [onDrawn])
   const [present, setPresent] = useState(shown)
   useEffect(() => {
     if (shown) { setPresent(true); return }
@@ -19,7 +35,7 @@ export function Preloader({ shown }: { shown: boolean }): ReactNode {
   return (
     <div id="avn-preloader" className={shown ? 'animate entering' : 'animate hide'} style={{ backgroundColor: 'var(--avn-preloader-bg)' }} aria-hidden="true">
       <div className="container">
-        <div className="logo">
+        <div ref={logo} className="logo">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 671 581">
             <g fill="currentColor" fillRule="evenodd">
               <path d="m225.301 0 305.5 529.142-43.301 25L182 25z" />

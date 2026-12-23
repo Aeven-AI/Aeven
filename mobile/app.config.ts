@@ -70,7 +70,8 @@ const config: ExpoConfig = {
     // The mark on white in light mode and on the web client's preloader background (apps/web/src/preloader.css) in dark mode.
     ['expo-splash-screen', {
       image: './assets/splash.png',
-      imageWidth: 96,
+      // The start screen's logo (50 wide) and spinner together (apps/web/src/preloader.css), so the mark does not move.
+      imageWidth: 72,
       backgroundColor: '#ffffff',
       dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
     }],

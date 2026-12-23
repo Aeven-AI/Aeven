@@ -4,7 +4,7 @@ import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
 import { experimental_LayoutConformance as LayoutConformance, StatusBar, StyleSheet, Text, useColorScheme, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
-import { SafeAreaProvider } from 'react-native-safe-area-context'
+import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context'
 import { useFonts } from 'expo-font'
 import * as SplashScreen from 'expo-splash-screen'
 import { boot, bootState, container } from './boot'
@@ -14,8 +14,9 @@ import { Page } from './native/Page'
 import { ShellLayer } from './native/shell'
 import { Preloader } from './Preloader'
 
-// The system splash holds the screen until the first frame can draw in the web's fonts and the chosen mode.
+// The system splash holds the screen until the start screen stands under it, in the web's fonts and the chosen mode.
 void SplashScreen.preventAutoHideAsync()
+function hideSplash(): void { void SplashScreen.hideAsync() }
 
 export function App(): ReactElement {
   const dark = useColorScheme() === 'dark'
@@ -30,15 +31,14 @@ export function App(): ReactElement {
   })
   const fonts = loaded && painted
   useEffect(() => { void boot() }, [])
-  useEffect(() => { if (fonts) void SplashScreen.hideAsync() }, [fonts])
   const failure = bootState.failure()
   return (
     <GestureHandlerRootView style={styles.fill}>
-      <SafeAreaProvider>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <KeyboardProvider>
           <StatusBar barStyle={dark && !signingIn ? 'light-content' : 'dark-content'} />
           {/* Percentages count from the padding box, as in CSS; React Native's own default leaves the padding out. */}
-          {fonts && <Recover><Page><LayoutConformance mode="strict"><DomRoot container={container}><Preloader shown={cover === 'shown'} /></DomRoot></LayoutConformance></Page></Recover>}
+          {fonts && <Recover><Page><LayoutConformance mode="strict"><DomRoot container={container}><Preloader shown={cover === 'shown'} onDrawn={hideSplash} /></DomRoot></LayoutConformance></Page></Recover>}
           <ShellLayer ready={cover === 'hidden'} />
           {failure === undefined ? null : <View style={styles.failure}><Text style={{ color: dark ? '#fff' : '#000' }}>{failure}</Text></View>}
         </KeyboardProvider>
