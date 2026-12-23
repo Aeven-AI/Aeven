@@ -66,7 +66,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Long file paths and code chips overlap the text (a chip wider than the line now has lines of its own, as on web); code in a heading was cut at its edges
 - [x] Loader with fade when a conversation opens (screenshots every 0.25 s: loader, fade, content at its end)
 - [ ] Long conversations load without jumping up and down
-- [x] Thinking and reasoning rows: icons and dots stood 2 px above their text (a line is as high as its CSS line now, also in a lower row; the tabs in Settings sit right by it too), and while thinking the row showed the first words with "…" where the web follows the newest. Compared with web's boxes and filmed on Android, 2026-12-23, 14:45; iPhone still to look at
+- [x] Thinking and reasoning rows: icons and dots stood 2 px above their text (a line is as high as its CSS line now, also in a lower row; the tabs in Settings sit right by it too), and while thinking the row showed the first words with "…" where the web follows the newest. Compared with web's boxes and filmed on Android and the iPhone simulator, 2026-12-23, 14:45
 - [ ] Scroll-down button and scroll behaviour
 - [x] Goals and to-dos in the composer: the goal bar drawn from the same sample on web and Android, every box within 0.2 points (active, paused, blocked, editing; 2026-12-23). To-dos were compared before
 - [x] Text alignment and font size on buttons (sizes and places equal to web in the conversation, composer, menus and Settings)
@@ -113,7 +113,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] "Create link" label outside its button in Share (boxes stacked in one grid cell were laid below each other; 8 places)
 - [~] Popups and dialogs open and close with main's new motion (closing was skipped natively)
 - [x] To-dos fold open and closed with main's motion — filmed on Android 2026-12-23: a new frame every 16 ms
-- [ ] Flashes while content loads
+- [~] Flashes while content loads: opening a chat from the sidebar made the closing sidebar jump ahead for one frame and back (views were placed by the clock on the wall after a mount, which is ahead of the frame when mounting takes long). Android filmed frame by frame, 2026-12-23, 15:00: two chats open without a jump; the iPhone got the same change. Other flashes still to look for
 - [x] Switching conversations fades with the loader, as on web
 - [x] Created and edited files fold open and closed with the to-dos' motion, on web and native — filmed on Android 2026-12-23: a new frame every 16 ms
 - [x] A popup shows fully for one frame before its opening motion starts (seen on film: account menu, image viewer). Gone in the films of 2026-12-23 (account menu, + menu)

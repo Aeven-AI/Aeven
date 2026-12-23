@@ -1366,7 +1366,7 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
 class MotionModule : Module() {
   private val main = Handler(Looper.getMainLooper())
   private val scrolls = Scrolls()
-  private val orders = Orders({ appContext.findView<View>(it) }, { Motion.known(it)?.apply(SystemClock.uptimeMillis()) })
+  private val orders = Orders({ appContext.findView<View>(it) }, { Motion.known(it)?.apply(Ticker.now()) })
   private val sheets = Sheets({ sendEvent("onSheetClosed", mapOf("tag" to it)) }) { tag, phase -> sendEvent("onSlide", mapOf("tag" to tag, "phase" to phase)) }
   private var listening = false
 
