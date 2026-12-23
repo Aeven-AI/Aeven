@@ -193,6 +193,20 @@ export class SessionProjectionCache extends Service {
     return snapshot
   }
 
+  /**
+   * Fold what {@link hydratePrepared} needs ahead of it, letting other work of the process run in between.
+   * @param session - exact unpublished Session retained by persistence.
+   * @param events - exact logical event prefix represented by the observation.
+   * @throws when a projection cannot fold the log, which {@link hydratePrepared} then reports as well.
+   */
+  async prepareHydration(session: Session, events: readonly SessionEvent[]): Promise<void> {
+    const rows = this.recordFor(session.id, identityOf(session.header, session.inheritedEventCount))?.rows
+    const registry = this.ctx.sessionProjections
+    if (rows === undefined) return registry.prepareHydration(session, {}, events)
+    // As in `hydrateFrom`: rows the units refuse are dropped for the exact log.
+    return registry.prepareHydration(session, rows, events).catch(() => registry.prepareHydration(session, {}, events))
+  }
+
   private hydrateFrom(
     session: Session,
     record: CheckpointRecord | undefined,

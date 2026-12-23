@@ -2332,6 +2332,7 @@ describe('session-sync plugin', () => {
     const inputs: unknown[] = []
     ctx.on('session-handoff/input', (owner, sessionId, input) => { inputs.push([owner, sessionId, input.operation]); return Promise.resolve() })
     expect(ctx.sessionHandoff.runnerOf(OWNER, 's' as never)).toBeUndefined()
+    expect([...ctx.sessionHandoff.runElsewhere(OWNER)]).toEqual([])
     const lives: string[] = []
     ctx.on('session-handoff/live', (_owner, sessionId) => { lives.push(sessionId) })
     ctx.sessionHandoff.publishLive(OWNER, 's' as never, { running: true })
@@ -2339,6 +2340,9 @@ describe('session-sync plugin', () => {
     expect(ctx.sessionHandoff.liveOf(OWNER, 's' as never)).toBeUndefined()
     expect(ctx.sessionHandoff.liveOf('nobody', 's' as never)).toBeUndefined()
     expect(ctx.sessionHandoff.runnerOf('nobody', 's' as never)).toBeUndefined()
+    // This Host publishes the session's live state itself, so no other device runs it.
+    expect([...ctx.sessionHandoff.runElsewhere(OWNER)]).toEqual([])
+    expect([...ctx.sessionHandoff.runElsewhere('nobody')]).toEqual([])
     await expect(ctx.sessionHandoff.forward('nobody', 's' as never, { operation: 'cancel', request: {} })).rejects.toThrow(/does not serve/)
     const other = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, tuning, vi.fn())
     mirrors.push(other)
@@ -2354,6 +2358,7 @@ describe('session-sync plugin', () => {
     await vi.waitFor(() => { expect(lives).toContain('s') })
     // Another device runs the session now, so this Host reads it as written elsewhere and sends nothing back to itself.
     expect(ctx.sessionHandoff.runnerOf(OWNER, 's' as never)).toEqual({ device: 'elsewhere', name: '' })
+    expect([...ctx.sessionHandoff.runElsewhere(OWNER)]).toEqual(['s'])
     device.setState('offline')
     ctx.emit('sync/status', OWNER)
     home.failSnapshots = true

@@ -27,23 +27,18 @@ export const TOOL_OUTCOME_UNKNOWN = 'TOOL_OUTCOME_UNKNOWN'
  * @returns the synthetic closer events to append after `events`, in order; empty when the log is already balanced.
  */
 export function interruptedTurnClosers(events: readonly SessionEvent[]): SessionEvent[] {
-  let openTurn: number | null = null
+  // Only the tail turn can be open, and nothing before its start bears on its repair.
+  const boundary = events.findLastIndex(event => event.type === 'turn/start' || event.type === 'turn/end')
+  const start = events[boundary]
+  if (start?.type !== 'turn/start') return []
+  const openTurn = start.data.turn
   let openStep: number | null = null
-  // Reset at each turn boundary so earlier calls cannot leak into tail repair.
   // Assistant blocks register calls; later `tool/call` events add their seqs to `sourceEventSeqs`.
   const pendingCalls = new Map<ToolCallId, { step: number; callSeq?: SessionSeqType }>()
-  for (const event of events) {
+  let last: SessionEvent = start
+  for (const event of events.slice(boundary + 1)) {
+    last = event
     switch (event.type) {
-      case 'turn/start':
-        openTurn = event.data.turn
-        openStep = null
-        pendingCalls.clear()
-        break
-      case 'turn/end':
-        openTurn = null
-        openStep = null
-        pendingCalls.clear()
-        break
       case 'step/start':
         openStep = event.data.step
         break
@@ -75,11 +70,6 @@ export function interruptedTurnClosers(events: readonly SessionEvent[]): Session
         break
     }
   }
-
-  // Balanced log (no crash mid-turn): nothing to close. An open turn implies
-  // `events` is non-empty (its turn/start was logged), so `last` exists.
-  const last = events.at(-1)
-  if (openTurn === null || last === undefined) return []
 
   // The last real event supplies the seq base and the timestamp for the
   // synthetic closers (reusing the last timestamp keeps them deterministic and

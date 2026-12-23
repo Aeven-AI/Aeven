@@ -4,13 +4,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@aeven/agent-presets'
 import type {} from '@aeven/document-extract'
 import type { ImageAttachmentLimits } from '@aeven/attachment'
+import { runInSlices, type Pausable } from '@aeven/concurrency'
 import { SessionLogOffset, readableFrom } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId, SessionSeq } from '@aeven/session'
 import type { ProjectionSnapshot } from '@aeven/session-projection'
 import type {} from '@aeven/session-projection-cache'
 import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import type { SharedSession } from '@aeven/session-handoff'
-import { SessionQueryError, type SessionSearchCursor } from '@aeven/session-query'
+import { SessionQueryError, type SessionRecord, type SessionSearchCursor } from '@aeven/session-query'
 import { RemoteError } from '@aeven/typert-protocol'
 import type { User } from '@aeven/identity-user'
 import { callerMayAccessSession } from './agent.ts'
@@ -54,8 +55,11 @@ interface ColdListEntry {
 /** The optional services one listing pass reads for every cold Session, resolved once for the pass. */
 interface ColdListServices {
   readonly cache: Context['sessionProjectionCache'] | undefined
-  readonly handoff: Context['sessionHandoff'] | undefined
+  readonly runsElsewhere: RunsElsewhere
 }
+
+/** Whether another device of an account runs a turn of a Session this device does not run. */
+type RunsElsewhere = (owner: string | undefined, id: SessionId) => boolean
 
 /**
  * Cold sessions whose title one listing will refold from its log. The cap
@@ -64,6 +68,9 @@ interface ColdListServices {
  * per listing and writes each row back, instead of reading every log at once.
  */
 const COLD_TITLE_REFOLD_LIMIT = 20
+
+/** Rows summarized between two points where a listing may pause: few enough that they take about a millisecond. */
+const ROWS_PER_STEP = 16
 
 /**
  * Projection keys whose view reads Host configuration and never Session state,
@@ -235,7 +242,7 @@ export class ApiSessionList {
     return withCatalogTitle({
       sessionId: id,
       updatedAt: updatedAt(source.header, metadata),
-      running: this.remoteSessionRunning(owner, id),
+      running: this.runsElsewhere()(owner, id),
       blank: metadata?.blank ?? false,
       ...listFields(source.header),
       ...snapshot === undefined ? {} : { projections: listHints(snapshot) },
@@ -248,12 +255,8 @@ export class ApiSessionList {
    * @returns summaries including conversations not downloaded here.
    */
   sharedFor(owner: string): SessionSummary[] {
-    const handoff = this.ctx.get('sessionHandoff')
-    return (handoff?.catalog(owner) ?? []).map(entry => ({
-      sessionId: entry.header.id, ...listFields(entry.header),
-      updatedAt: entry.updatedAt, running: this.remoteSessionRunning(owner, entry.header.id, handoff), blank: false,
-      ...entry.title === undefined ? {} : { projections: { asOfSeq: entry.next - 1, values: { title: entry.title } } },
-    }))
+    const runsElsewhere = this.runsElsewhere()
+    return (this.ctx.get('sessionHandoff')?.catalog(owner) ?? []).map(entry => sharedSummary(entry, owner, runsElsewhere))
   }
 
   /**
@@ -270,54 +273,77 @@ export class ApiSessionList {
     const caller = this.ctx.get('identityUsers')?.actingUser()
     const records = await this.ctx.sessionQuery.listSessions(signal)
     signal?.throwIfAborted()
-    const items: SessionSummary[] = []
-    const cold: ColdListEntry[] = []
-    // Resolved once for the synchronous pass below: every lookup through the context resolves the service again,
-    // which a home of a thousand Sessions pays several thousand times per listing.
+    // Resolved once for the pass below: every lookup through the context resolves the service again, which a home of a
+    // thousand Sessions pays several thousand times per listing.
     const identity = this.ctx.get('identityUsers')
-    const sessions = this.ctx.sessions
-    const services: ColdListServices = {
-      cache: this.ctx.get('sessionProjectionCache'),
-      handoff: this.ctx.get('sessionHandoff'),
-    }
-    for (const record of records) {
-      if (only !== undefined && !only.has(record.header.id)) continue
+    const handoff = this.ctx.get('sessionHandoff')
+    const runsElsewhere = this.runsElsewhere()
+    const listed = only === undefined ? records : records.filter(record => only.has(record.header.id))
+    const { items, cold } = await runInSlices(this.summarizeStored(
+      listed,
       // Only the caller's own Sessions and those of its shared projects are visible to them; the rule is
       // `callerMayAccessSession`'s.
-      if (identity?.mayReach(record.header, caller) === false) continue
-      const live = sessions.get(record.header.id)
+      header => identity?.mayReach(header, caller) !== false,
+      { cache: this.ctx.get('sessionProjectionCache'), runsElsewhere },
+      keys,
+    ))
+    signal?.throwIfAborted()
+    const behind = new Set<SessionId>()
+    if (caller !== undefined) {
+      const catalog = new Map((handoff?.catalog(caller.id) ?? []).map(entry => [entry.header.id, entry]))
+      for (const [index, item] of items.entries()) {
+        const entry = catalog.get(item.sessionId)
+        catalog.delete(item.sessionId)
+        if (entry !== undefined && entry.next - 1 > (item.projections?.asOfSeq ?? -1)) behind.add(item.sessionId)
+        items[index] = withCatalogTitle(item, entry)
+      }
+      // What is left of the catalog is not stored here.
+      for (const entry of catalog.values()) {
+        if (only === undefined || only.has(entry.header.id)) items.push(sharedSummary(entry, caller.id, runsElsewhere))
+      }
+    }
+    await this.recoverMissingTitles(items, cold, behind, keys, signal)
+    items.sort((left, right) => right.updatedAt - left.updatedAt)
+    return items
+  }
+
+  /**
+   * Summarize the stored Sessions a caller may see. A Session that is attached when the pass ends is summarized from
+   * its live state, whichever way it was read before a pause.
+   * @param records - the stored and attached Sessions.
+   * @param visible - whether the caller may see a Session.
+   * @param services - the services every cold row reads.
+   * @param keys - projection keys the rows' hints carry; omitted for every value.
+   * @returns the summaries, and the entries of those built from the cache.
+   */
+  private *summarizeStored(
+    records: readonly SessionRecord[],
+    visible: (header: SessionHeader) => boolean,
+    services: ColdListServices,
+    keys: readonly string[] | undefined,
+  ): Pausable<{ items: SessionSummary[]; cold: ColdListEntry[] }> {
+    const sessions = this.ctx.sessions
+    const rows = new Map<SessionId, { readonly summary: SessionSummary; readonly cold?: ColdListEntry }>()
+    for (const [index, { header, inheritedEventCount }] of records.entries()) {
+      if (index % ROWS_PER_STEP === ROWS_PER_STEP - 1) yield
+      if (!visible(header)) continue
+      const live = sessions.get(header.id)
       if (live !== undefined) {
-        items.push(this.summaryFor(live, keys))
+        rows.set(header.id, { summary: this.summaryFor(live, keys) })
         continue
       }
       // A cold Session with no cwd belongs to a workspace that has no directory,
       // so it lists like any other. Skipping it here is what would make such a
       // Session appear while it is live and then vanish from the sidebar at the
       // next restart.
-      cold.push({
-        header: record.header,
-        ...record.inheritedEventCount === undefined
-          ? {}
-          : { inheritedEventCount: record.inheritedEventCount },
-      })
+      const cold = { header, ...inheritedEventCount === undefined ? {} : { inheritedEventCount } }
+      rows.set(header.id, { summary: this.summarizeCold(cold, services, keys), cold })
     }
-    for (const entry of cold) items.push(this.summarizeCold(entry, services, keys))
-    const behind = new Set<SessionId>()
-    if (caller !== undefined) {
-      const catalog = new Map((services.handoff?.catalog(caller.id) ?? []).map(entry => [entry.header.id, entry]))
-      for (const [index, item] of items.entries()) {
-        const entry = catalog.get(item.sessionId)
-        if (entry !== undefined && entry.next - 1 > (item.projections?.asOfSeq ?? -1)) behind.add(item.sessionId)
-        items[index] = withCatalogTitle(item, catalog.get(item.sessionId))
-      }
-      const present = new Set(items.map(item => item.sessionId))
-      for (const summary of this.sharedFor(caller.id)) {
-        if (!present.has(summary.sessionId) && (only === undefined || only.has(summary.sessionId))) items.push(summary)
-      }
+    for (const live of sessions.list()) {
+      if (rows.get(live.id)?.cold !== undefined) rows.set(live.id, { summary: this.summaryFor(live, keys) })
     }
-    await this.recoverMissingTitles(items, cold, behind, keys, signal)
-    items.sort((left, right) => right.updatedAt - left.updatedAt)
-    return items
+    const built = [...rows.values()]
+    return { items: built.map(row => row.summary), cold: built.flatMap(row => row.cold ?? []) }
   }
 
   /**
@@ -386,19 +412,22 @@ export class ApiSessionList {
   }
 
   /**
-   * Whether another device of the account runs a turn of a session this device does not run.
-   * @param owner - the account the session belongs to.
-   * @param id - the session.
-   * @returns whether its writing device publishes a running turn.
+   * Look up which Sessions other devices run a turn of. Each account's are read once, at the first question about it,
+   * so the answers are as of then.
+   * @returns whether a Session's writing device publishes a running turn.
    */
-  private remoteSessionRunning(
-    owner: string | undefined,
-    id: SessionId,
-    handoff: ColdListServices['handoff'] = this.ctx.get('sessionHandoff'),
-  ): boolean {
-    if (owner === undefined) return false
-    if (handoff?.runnerOf(owner, id) === undefined) return false
-    return remoteRunning(handoff.liveOf(owner, id))
+  private runsElsewhere(): RunsElsewhere {
+    const handoff = this.ctx.get('sessionHandoff')
+    const running = new Map<string, ReadonlySet<SessionId>>()
+    return (owner, id) => {
+      if (handoff === undefined || owner === undefined) return false
+      let ids = running.get(owner)
+      if (ids === undefined) {
+        ids = new Set([...handoff.runElsewhere(owner)].filter(session => remoteRunning(handoff.liveOf(owner, session))))
+        running.set(owner, ids)
+      }
+      return ids.has(id)
+    }
   }
 
   private summarizeCold(entry: ColdListEntry, services: ColdListServices, keys?: readonly string[]): SessionSummary {
@@ -406,16 +435,12 @@ export class ApiSessionList {
     // Cache-first: a title is served from the durable projection cache, so a
     // hit keeps listing latency independent of log size. Only a miss reaches
     // `recoverMissingTitles`, which refolds that session from its log.
-    //
-    // No live lookup here: `list` scans the live Session registry and builds
-    // these in one synchronous pass, so a Session attached after the listing
-    // read is already served by `summaryFor` and never reaches this summary.
     const projections = this.projectionsFor(entry, undefined, keys, services.cache)
     const metadata = projections?.values.sessionListMetadata
     return {
       sessionId: header.id,
       updatedAt: updatedAt(header, metadata),
-      running: this.remoteSessionRunning(header.owner, header.id, services.handoff),
+      running: services.runsElsewhere(header.owner, header.id),
       // A cache miss stays visible; the renderer keeps the localized New
       // Session label on a title-less row rather than ever showing the Session id.
       blank: metadata?.blank ?? false,
@@ -708,6 +733,15 @@ function listFields(header: SessionHeader): {
     ...(header.parentSession === undefined ? {} : { parentSessionId: header.parentSession }),
     ...(header.origin === undefined ? {} : { origin: header.origin }),
     ...(header.cwd === undefined ? {} : { cwd: header.cwd }),
+  }
+}
+
+/** Summarize a conversation of the account's catalog that this device has not stored. */
+function sharedSummary(entry: SharedSession, owner: string, runsElsewhere: RunsElsewhere): SessionSummary {
+  return {
+    sessionId: entry.header.id, ...listFields(entry.header),
+    updatedAt: entry.updatedAt, running: runsElsewhere(owner, entry.header.id), blank: false,
+    ...entry.title === undefined ? {} : { projections: { asOfSeq: entry.next - 1, values: { title: entry.title } } },
   }
 }
 

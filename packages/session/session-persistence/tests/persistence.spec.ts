@@ -625,7 +625,55 @@ describe('PersistenceCoordinator stored identity', () => {
   })
 })
 
+/**
+ * Count the turns other work gets while `work` runs. The clock moves on at every reading, so each point where the work
+ * may pause finds its slice used up.
+ */
+async function turnsDuring(work: () => Promise<unknown>): Promise<number> {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 1_000))
+  let turns = 0
+  let next = setImmediate(function count() {
+    turns++
+    next = setImmediate(count)
+  })
+  try {
+    await work()
+    return turns
+  } finally {
+    clearImmediate(next)
+    clock.mockRestore()
+  }
+}
+
 describe('PersistenceCoordinator session preparations', () => {
+  it('lets other work run while it checks and restores a long log', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    const backend = new ControlledBackend()
+    let coordinator!: PersistenceCoordinator<never>
+    await ctx.plugin(Object.assign((inner: Context) => {
+      coordinator = new PersistenceCoordinator(inner, backend)
+    }, { inject: ['sessions'] }))
+    try {
+      const header = meta('long-log')
+      const events = Array.from({ length: 640 }, (_, turn) => ([
+        { type: 'turn/start', seq: SessionSeq(turn * 2), time: turn, data: { turn: turn + 1 } },
+        { type: 'turn/end', seq: SessionSeq(turn * 2 + 1), time: turn, data: { turn: turn + 1, reason: { kind: 'completed' } } },
+      ] as unknown as SessionEvent[])).flat()
+      backend.store.set(header.id, { meta: header, events })
+
+      let restored: SessionInspection | undefined
+      const turns = await turnsDuring(async () => { restored = await coordinator.inspect(header.id) })
+
+      expect(restored?.events.slice(0, events.length)).toEqual(events)
+      // 1,280 events, checked in one pass and restored in another, each pausing every 64.
+      expect(turns).toBeGreaterThanOrEqual(30)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it.each([0, 1.5])('rejects invalid preparation cache capacity %s', (capacity) => {
     const ctx = new Context()
     const backend = new ControlledBackend()

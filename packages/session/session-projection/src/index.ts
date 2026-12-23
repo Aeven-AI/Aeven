@@ -19,6 +19,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { ZodType } from 'zod'
+import { runAtOnce, runInSlices, type Pausable } from '@aeven/concurrency'
 import { SessionLogOffset, SessionSeq } from '@aeven/session'
 import type {
   Session,
@@ -195,12 +196,15 @@ function cursorBefore(offset: SessionLogOffset): SessionSeqCursor {
   return offset === 0 ? -1 : SessionSeq(offset - 1)
 }
 
+/** How many events a fold applies between two points where it may pause. */
+const EVENTS_PER_STEP = 64
+
 /**
  * Fold one unit from `init` over `events[0, end)`, a log slice that starts at
  * seq 0. A rewind-aware unit retains its state at every seq a rewind inside
  * the slice targets — states are immutable, so retention holds references
  * only — and resolves each rewind from the retained state without another
- * pass.
+ * pass. It may pause between groups of events.
  * @param def - the unit to fold.
  * @param header - immutable metadata for the Session being projected.
  * @param inheritedEventCount - exact fork-inherited prefix length.
@@ -209,17 +213,20 @@ function cursorBefore(offset: SessionLogOffset): SessionSeqCursor {
  * @returns the unit state after `events[end - 1]`.
  * @throws when an event is out of seq order or a rewind targets a seq at or after itself.
  */
-function foldFromStart(
+function *foldFromStart(
   def: ErasedDefinition,
   header: SessionHeader,
   inheritedEventCount: SessionLogOffset,
   events: readonly SessionEvent[],
   end: number = events.length,
-): unknown {
+): Pausable<unknown> {
   let state = def.init(header, inheritedEventCount)
   const rewind = def.rewind
   if (rewind === undefined) {
-    for (let index = 0; index < end; index++) state = def.apply(state, events[index] as SessionEvent)
+    for (let index = 0; index < end; index++) {
+      if (index % EVENTS_PER_STEP === EVENTS_PER_STEP - 1) yield
+      state = def.apply(state, events[index] as SessionEvent)
+    }
     return state
   }
   const targets = new Set<number>()
@@ -229,6 +236,7 @@ function foldFromStart(
   }
   const retained = new Map<number, unknown>()
   for (let index = 0; index < end; index++) {
+    if (index % EVENTS_PER_STEP === EVENTS_PER_STEP - 1) yield
     const event = events[index] as SessionEvent
     if (event.seq !== index) {
       throw new Error(`session projection ${JSON.stringify(def.key)} cannot fold event seq ${String(event.seq)} at log index ${String(index)}`)
@@ -268,6 +276,8 @@ function foldFromStart(
 export class SessionProjectionRegistry extends Service {
   private readonly registrations = new Map<string, Registration>()
   private readonly listeners = new Set<ProjectionChangeListener>()
+  /** Folds of {@link prepareHydration} under way, by the Session they are for. */
+  private readonly preparing = new WeakMap<Session, Promise<void>>()
 
   /**
    * Create and install the registry as `ctx.sessionProjections`.
@@ -572,11 +582,29 @@ export class SessionProjectionRegistry extends Service {
     inheritedEventCount: SessionLogOffset,
   ):
   { snapshot: ProjectionSnapshot; checkpoint: ProjectionCheckpoint } {
+    const refreshed = runAtOnce(this.foldUnits(checkpoint, events, baseSeq, header, inheritedEventCount))
+    const values: Record<string, unknown> = {}
+    for (const { def } of this.registrations.values()) {
+      const row = refreshed[def.key]
+      if (def.wire !== undefined && row !== undefined) values[def.key] = def.wire.viewSchema.parse(def.wire.view(row.val))
+    }
+    return { snapshot: { asOfSeq: events.at(-1)?.seq ?? cursorBefore(baseSeq), values }, checkpoint: refreshed }
+  }
+
+  /** The states {@link restore} serves, as a computation that may pause between groups of events. */
+  private *foldUnits(
+    checkpoint: ProjectionCheckpoint,
+    events: readonly SessionEvent[],
+    baseSeq: SessionLogOffset,
+    header: SessionHeader,
+    inheritedEventCount: SessionLogOffset,
+  ): Pausable<ProjectionCheckpoint> {
     const endSeq: SessionSeqCursor = events.at(-1)?.seq ?? cursorBefore(baseSeq)
     const beforeBase = cursorBefore(baseSeq)
-    const values: Record<string, unknown> = {}
     const refreshed: ProjectionCheckpoint = {}
-    for (const registration of this.registrations.values()) {
+    // A copy: a plugin may register or withdraw a unit during a pause.
+    for (const registration of [...this.registrations.values()]) {
+      yield
       const def = registration.def
       const row = checkpoint[def.key]
       const usable = row !== undefined
@@ -593,6 +621,7 @@ export class SessionProjectionRegistry extends Service {
       const startIndex = from - baseSeq + 1
       let tailRewinds = false
       for (let index = startIndex; index < events.length; index++) {
+        if (index % EVENTS_PER_STEP === EVENTS_PER_STEP - 1) yield
         const event = events[index]
         const expectedSeq = SessionSeq(baseSeq + index)
         if (event === undefined || event.seq !== expectedSeq) {
@@ -611,18 +640,17 @@ export class SessionProjectionRegistry extends Service {
       }
       let state: unknown
       if (tailRewinds || !usable) {
-        state = foldFromStart(def, header, inheritedEventCount, events)
+        state = yield* foldFromStart(def, header, inheritedEventCount, events)
       } else {
         state = def.stateSchema.parse(row.val)
-        for (let index = startIndex; index < events.length; index++) state = def.apply(state, events[index] as SessionEvent)
+        for (let index = startIndex; index < events.length; index++) {
+          if (index % EVENTS_PER_STEP === EVENTS_PER_STEP - 1) yield
+          state = def.apply(state, events[index] as SessionEvent)
+        }
       }
-      if (def.wire !== undefined) values[def.key] = def.wire.viewSchema.parse(def.wire.view(state))
       refreshed[def.key] = { ver: def.stateVersion, seq: endSeq, val: state }
     }
-    return {
-      snapshot: { asOfSeq: endSeq, values: values },
-      checkpoint: refreshed,
-    }
+    return refreshed
   }
 
   /**
@@ -642,15 +670,7 @@ export class SessionProjectionRegistry extends Service {
     baseSeq: SessionLogOffset,
   ): ProjectionSnapshot {
     const endSeq: SessionSeqCursor = events.at(-1)?.seq ?? cursorBefore(baseSeq)
-    let complete = true
-    for (const registration of this.registrations.values()) {
-      const current = registration.cells.get(session)
-      if (current?.observedSeq !== endSeq) {
-        complete = false
-        break
-      }
-    }
-    if (complete) {
+    if (this.hydrated(session, endSeq)) {
       const values: Record<string, unknown> = {}
       for (const registration of this.registrations.values()) {
         if (registration.def.wire === undefined) continue
@@ -666,18 +686,53 @@ export class SessionProjectionRegistry extends Service {
       session.header,
       session.inheritedEventCount,
     )
-    for (const registration of this.registrations.values()) {
-      const row = restored.checkpoint[registration.def.key]
-      if (row === undefined) continue
-      const current = registration.cells.get(session)
-      if (current !== undefined && current.observedSeq > row.seq) continue
-      registration.cells.set(session, {
-        state: row.val,
-        observedSeq: row.seq,
-        views: [undefined, undefined],
-      })
-    }
+    this.keepStates(session, restored.checkpoint)
     return restored.snapshot
+  }
+
+  /**
+   * Fold the states {@link hydrate} needs and keep them on the prepared Session, letting other work of the process run
+   * in between, so that the `hydrate` after it only views them. Callers that ask for one Session at a time share one
+   * fold.
+   * @param session - exact prepared Session that owns the restored log prefix.
+   * @param checkpoint - persisted rows for this Session lifecycle.
+   * @param events - the Session's exact events from seq 0.
+   * @throws what {@link restore} throws for these rows and events.
+   */
+  async prepareHydration(
+    session: Session,
+    checkpoint: ProjectionCheckpoint,
+    events: readonly SessionEvent[],
+  ): Promise<void> {
+    if (this.hydrated(session, events.at(-1)?.seq ?? -1)) return
+    let preparing = this.preparing.get(session)
+    if (preparing === undefined) {
+      const { header, inheritedEventCount } = session
+      preparing = runInSlices(this.foldUnits(checkpoint, events, SessionLogOffset(0), header, inheritedEventCount))
+        .then((rows) => { this.keepStates(session, rows) })
+        .finally(() => { this.preparing.delete(session) })
+      this.preparing.set(session, preparing)
+    }
+    await preparing
+  }
+
+  /** Whether every registered unit holds its state for one Session at a cut. */
+  private hydrated(session: Session, endSeq: SessionSeqCursor): boolean {
+    for (const registration of this.registrations.values()) {
+      if (registration.cells.get(session)?.observedSeq !== endSeq) return false
+    }
+    return true
+  }
+
+  /** Install folded states on their Session, except where it already holds a state as new. */
+  private keepStates(session: Session, rows: ProjectionCheckpoint): void {
+    for (const registration of this.registrations.values()) {
+      const row = rows[registration.def.key]
+      if (row === undefined || row.ver !== registration.def.stateVersion) continue
+      const current = registration.cells.get(session)
+      if (current !== undefined && current.observedSeq >= row.seq) continue
+      registration.cells.set(session, { state: row.val, observedSeq: row.seq, views: [undefined, undefined] })
+    }
   }
 
   /** Materialize every registered unit cell at the Session's current cursor. */
@@ -693,7 +748,7 @@ export class SessionProjectionRegistry extends Service {
     events: readonly SessionEvent[],
   ): UnitCell {
     return {
-      state: foldFromStart(def, header, inheritedEventCount, events),
+      state: runAtOnce(foldFromStart(def, header, inheritedEventCount, events)),
       observedSeq: (events.at(-1)?.seq ?? -1),
       views: [undefined, undefined],
     }
@@ -800,7 +855,7 @@ export class SessionProjectionRegistry extends Service {
       throw new Error(`session projection ${JSON.stringify(def.key)}: session/rewind at seq ${String(event.seq)} targets seq ${String(target)}, which does not precede it`)
     }
     const prefix = session.snapshotEvents(SessionLogOffset(0), SessionLogOffset(target))
-    return def.rewind(state, foldFromStart(def, session.header, session.inheritedEventCount, prefix), event)
+    return def.rewind(state, runAtOnce(foldFromStart(def, session.header, session.inheritedEventCount, prefix)), event)
   }
 
   /** Return one schema-validated wire value. */

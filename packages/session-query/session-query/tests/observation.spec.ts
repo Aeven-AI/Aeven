@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore, { Session, SessionId, SessionLogOffset, SessionSeq } from '@aeven/session'
-import type { SessionHeader } from '@aeven/session'
+import type { SessionEvent, SessionHeader } from '@aeven/session'
 import { SessionPersistenceRevision } from '@aeven/session-persistence'
 import type { BorrowedSessionSource } from '@aeven/session-persistence'
 import SessionProjectionRegistry from '@aeven/session-projection'
@@ -14,8 +14,9 @@ function header(id: string): SessionHeader {
 function preparedSource(
   meta: SessionHeader,
   dispose = vi.fn(),
+  events: readonly SessionEvent[] = [],
 ): BorrowedSessionSource {
-  const preparedSession = Session.create(meta.id, [], meta, SessionLogOffset(0))
+  const preparedSession = Session.create(meta.id, events, meta, SessionLogOffset(0))
   return {
     source: 'prepared',
     inspection: {
@@ -29,7 +30,55 @@ function preparedSource(
   }
 }
 
+/**
+ * Count the turns other work gets while `work` runs. The clock moves on at every reading, so each point where the work
+ * may pause finds its slice used up.
+ */
+async function turnsDuring(work: () => Promise<unknown>): Promise<number> {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 1_000))
+  let turns = 0
+  let next = setImmediate(function count() {
+    turns++
+    next = setImmediate(count)
+  })
+  try {
+    await work()
+    return turns
+  } finally {
+    clearImmediate(next)
+    clock.mockRestore()
+  }
+}
+
 describe('SessionObservationReader', () => {
+  it('lets other work run while it folds the projections of a long stored Session', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    const schema = { parse: (value: unknown) => value }
+    ctx.sessionProjections.register({
+      key: 'test/observed', stateSchema: schema, init: () => 0, apply: (state: number) => state + 1, stateVersion: 1,
+      wire: { viewSchema: schema, view: (state: number) => state },
+    } as never)
+    const meta = header('long-projection')
+    const events = Array.from({ length: 1_280 }, (_, seq) => ({
+      type: 'fixture/any', seq: SessionSeq(seq), time: seq, data: {}, ignorable: true,
+    })) as unknown as SessionEvent[]
+    const prepared = preparedSource(meta, vi.fn(), events)
+    ctx.provide('sessionPersistence', { borrowSession: () => Promise.resolve(prepared) } as never)
+
+    let count: unknown
+    const turns = await turnsDuring(async () => {
+      using observed = await new SessionObservationReader(ctx).read(meta.id)
+      count = (observed.projections?.values as Record<string, unknown> | undefined)?.['test/observed']
+    })
+
+    expect(count).toBe(prepared.inspection.events.length)
+    expect(turns).toBeGreaterThanOrEqual(15)
+    await ctx.fiber.dispose()
+  })
+
   it('prefers a live Session that attaches while a prepared source is borrowed', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)

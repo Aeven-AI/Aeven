@@ -536,6 +536,34 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     expect(prefix.events).toEqual(events)
   })
 
+  it('lets other work run while it parses one large frame', async () => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('large-zstd-frame')
+    const [first] = oneTurnLog()
+    const text = 'x'.repeat(64 * 1024)
+    const events = Array.from({ length: 32 }, (_, seq) => ({ ...first, seq, type: 'fixture/large', data: { text }, ignorable: true }))
+    const stream = Buffer.concat([
+      await compressZstdFrame(`${JSON.stringify(toHeaderLine(header))}\n`),
+      await compressZstdFrame(events.map(event => `${JSON.stringify(event)}\n`).join('')),
+    ])
+    const reader = ctx.sessionPersistence as unknown as ZstdReaderInternals
+    let now = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 1_000))
+    let turns = 0
+    let next = setImmediate(function count() {
+      turns++
+      next = setImmediate(count)
+    })
+
+    const prefix = await reader.readZstdPrefix(stream)
+    clearImmediate(next)
+
+    expect(prefix.events).toEqual(events)
+    // 2 MiB of text in pieces of 128 KiB.
+    expect(turns).toBeGreaterThanOrEqual(15)
+  })
+
   it.each(['none', 'zstd'] as const)(
     'observes cancellation after each async %s header read during listing',
     async (compression) => {

@@ -2,11 +2,12 @@
 
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { producedCopyName, producedMediaType } from './produced-copies.ts'
+import { citedAttachments } from './cited-attachments.ts'
+import { producedMediaType } from './produced-copies.ts'
 import { brandString } from '@aeven/brand'
 import type { Agent, ModelSelection as AgentModelSelection } from '@aeven/agent'
 import { AttachmentError, admitPromptContent } from '@aeven/attachment'
-import type { FileAttachmentRef, ImageAttachmentRef, StoredImageAttachment } from '@aeven/attachment'
+import type { StoredImageAttachment } from '@aeven/attachment'
 import {
   ReasoningEffortId, createUserMessage, freezeMessage, messageSender,
 } from '@aeven/llm'
@@ -1504,7 +1505,7 @@ export class SessionCommandController {
         {},
       )
     }
-    const ref = referencedAttachment(source.events, 'image', String(request.attachmentId))
+    const ref = (await citedAttachments(source.events)).images.get(String(request.attachmentId))
     if (ref === undefined) {
       throw new RemoteError(
         'session/attachment-invalid',
@@ -1536,11 +1537,12 @@ export class SessionCommandController {
    */
   async referencedOriginal(sessionId: SessionId, attachmentId: string): Promise<{ mediaType: string; name?: string } | undefined> {
     const source = await this.readableSessionState(sessionId)
-    const file = referencedAttachment(source.events, 'file', attachmentId)
+    const cited = await citedAttachments(source.events)
+    const file = cited.files.get(attachmentId)
     if (file !== undefined) return { mediaType: file.mediaType, name: file.name }
-    const produced = producedCopyName(source.events, attachmentId)
+    const produced = cited.produced.get(attachmentId)
     if (produced !== undefined) return { mediaType: producedMediaType(produced), name: produced }
-    const image = referencedAttachment(source.events, 'image', attachmentId)
+    const image = cited.images.get(attachmentId)
     if (image === undefined) return undefined
     return { mediaType: image.mediaType, ...image.name === undefined ? {} : { name: image.name } }
   }
@@ -1553,7 +1555,7 @@ export class SessionCommandController {
    */
   async referencedImage(sessionId: SessionId, attachmentId: string): Promise<StoredImageAttachment | undefined> {
     const source = await this.readableSessionState(sessionId)
-    const ref = referencedAttachment(source.events, 'image', attachmentId)
+    const ref = (await citedAttachments(source.events)).images.get(attachmentId)
     return ref === undefined ? undefined : this.ctx.attachments.readImage(ref)
   }
 
@@ -2423,129 +2425,6 @@ export class SessionCommandController {
     }
     return undefined
   }
-}
-
-/** Content-block type that can cite an attachment. */
-export type AttachmentBlockType = 'image' | 'file'
-
-/** Logged reference carried by each content-block type that can cite an attachment. */
-export type AttachmentRefByType = {
-  image: ImageAttachmentRef
-  file: FileAttachmentRef
-}
-
-function attachmentBlockIn<Ref extends { readonly attachmentId: unknown }>(
-  content: unknown,
-  type: AttachmentBlockType,
-  match: (ref: Ref) => boolean,
-): Ref | undefined {
-  if (!Array.isArray(content)) return undefined
-  for (const value of content) {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
-    const block = value as { readonly type?: unknown; readonly attachment?: unknown; readonly content?: unknown }
-    if (block.type === type && typeof block.attachment === 'object' && block.attachment !== null) {
-      const ref = block.attachment as Ref
-      if (match(ref)) return ref
-    }
-    if (block.type === 'tool-result') {
-      const nested = attachmentBlockIn(block.content, type, match)
-      if (nested !== undefined) return nested
-    }
-  }
-  return undefined
-}
-
-/**
- * Find a stored file a tool recorded in its result's presentation metadata, such as the film `show_motion` stores
- * for a device that lacks the composition folder: an object carrying a string `attachmentId` and `mediaType`, not
- * an image, and a numeric `bytes`.
- * @param value - the result's `meta`, searched through nested objects and lists.
- * @param match - whether a candidate reference is the requested one.
- * @param depth - nesting levels still searched.
- * @returns the matching reference, or undefined.
- */
-function fileRefInMeta<Ref extends { readonly attachmentId: unknown }>(
-  value: unknown,
-  match: (ref: Ref) => boolean,
-  depth = 6,
-): Ref | undefined {
-  if (depth < 0 || typeof value !== 'object' || value === null) return undefined
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      const found = fileRefInMeta(item, match, depth - 1)
-      if (found !== undefined) return found
-    }
-    return undefined
-  }
-  const record = value as Record<string, unknown>
-  if (typeof record.attachmentId === 'string' && typeof record.mediaType === 'string'
-    && !record.mediaType.startsWith('image/') && typeof record.bytes === 'number' && match(record as unknown as Ref)) {
-    return record as unknown as Ref
-  }
-  for (const child of Object.values(record)) {
-    const found = fileRefInMeta(child, match, depth - 1)
-    if (found !== undefined) return found
-  }
-  return undefined
-}
-
-function attachmentInEvent<Ref extends { readonly attachmentId: unknown }>(
-  event: SessionEvent,
-  type: AttachmentBlockType,
-  match: (ref: Ref) => boolean,
-): Ref | undefined {
-  const data = event.data as {
-    readonly content?: unknown
-    readonly message?: { readonly content?: unknown }
-    readonly inserted?: readonly { readonly content?: unknown }[]
-    readonly chunk?: { readonly type?: unknown; readonly block?: unknown }
-    readonly meta?: unknown
-  }
-  const direct = attachmentBlockIn(data.content, type, match)
-  if (direct !== undefined) return direct
-  const message = attachmentBlockIn(data.message?.content, type, match)
-  if (message !== undefined) return message
-  if (type === 'file' && event.type === 'tool/result') {
-    const recorded = fileRefInMeta(data.meta, match)
-    if (recorded !== undefined) return recorded
-  }
-  // A file added to a settled call after its result is cited by its own event.
-  if (type === 'file' && (event.type as string) === 'tool/result-file') {
-    const added = fileRefInMeta(event.data, match)
-    if (added !== undefined) return added
-  }
-  for (const inserted of data.inserted ?? []) {
-    const found = attachmentBlockIn(inserted.content, type, match)
-    if (found !== undefined) return found
-  }
-  // The stored copy of a local image a reply shows is cited only by the event that recorded it.
-  if (type === 'image' && (event.type as string) === 'reply-images/stored') {
-    const images = (event.data as { readonly images?: readonly { readonly attachment?: Ref }[] }).images ?? []
-    const shown = images.find(image => image.attachment !== undefined && match(image.attachment))
-    if (shown?.attachment !== undefined) return shown.attachment
-  }
-  return event.type === 'assistant/chunk' && data.chunk?.type === 'block-end'
-    ? attachmentBlockIn([data.chunk.block], type, match)
-    : undefined
-}
-
-/**
- * Find the logged reference of one attachment cited by a Session log.
- * @param events - complete Session events.
- * @param type - content-block type carrying the reference.
- * @param attachmentId - opaque attachment identifier.
- * @returns the logged reference, or undefined when the log never cites it.
- */
-export function referencedAttachment<T extends AttachmentBlockType>(
-  events: readonly SessionEvent[],
-  type: T,
-  attachmentId: string,
-): AttachmentRefByType[T] | undefined {
-  for (const event of events) {
-    const found = attachmentInEvent<AttachmentRefByType[T]>(event, type, ref => String(ref.attachmentId) === attachmentId)
-    if (found !== undefined) return found
-  }
-  return undefined
 }
 
 /**

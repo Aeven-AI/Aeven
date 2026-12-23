@@ -68,6 +68,7 @@ describe('listing named Sessions', () => {
           next: 3, updatedAt: 3,
         }],
         runnerOf: () => undefined,
+        runElsewhere: () => new Set<never>(),
         homeOf: () => undefined,
         endChange: () => Promise.resolve(),
         placementOf: () => undefined,
@@ -95,6 +96,7 @@ describe('a Session another device erased', () => {
         catalog: () => held,
         isErased: () => held.length === 0,
         runnerOf: () => undefined,
+        runElsewhere: () => new Set<never>(),
         homeOf: () => undefined,
         endChange: () => Promise.resolve(),
         placementOf: () => undefined,
@@ -136,6 +138,7 @@ describe('summary blank = conversation not started', () => {
         }],
         // Nothing in this account runs the shared conversation on another device.
         runnerOf: () => undefined,
+        runElsewhere: () => new Set<never>(),
         homeOf: () => undefined,
         endChange: () => Promise.resolve(),
         placementOf: () => undefined,
