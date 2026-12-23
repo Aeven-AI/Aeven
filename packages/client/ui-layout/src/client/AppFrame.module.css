@@ -258,7 +258,7 @@
 /* The panel of a docked right sidebar has a level above the cover (50). While
    the cover is up its column keeps that level to itself, so the panel's old
    content goes under the cover with the conversation. */
-.frame:not([data-rightbar-overlay]):has(> .coverLayer > *) .rightbarCol {
+.frame:not([data-rightbar-overlay]) > .coverLayer:not(:empty) ~ .rightbarCol {
   isolation: isolate;
 }
 
