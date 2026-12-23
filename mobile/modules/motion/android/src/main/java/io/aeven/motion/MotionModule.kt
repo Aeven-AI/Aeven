@@ -325,6 +325,16 @@ private class Scrub(val view: View) {
     return under(timing, share * min(1f, (now - begun) / CATCH_UP_MS))
   }
 
+  /**
+   * How far a fade that ends at a time is. It goes as far as the finger, as the view covers most of its way in a small
+   * part of its time; let go, it goes evenly on to its end.
+   */
+  fun faded(now: Long, end: Double): Float {
+    val time = elapsed(now)
+    if (!runs) return share * min(1f, (now - begun) / CATCH_UP_MS)
+    return if (time >= end) 1f else share + (1 - share) * ((time - let) / (end - let)).toFloat()
+  }
+
   /** The time at which the view has covered a share of its way; never quite the end, as the finger can go back. */
   private fun under(timing: Timing, share: Float): Double {
     var low = 0f
@@ -344,7 +354,7 @@ private class Scrub(val view: View) {
 }
 
 /** A value on its way to where it belongs. */
-private class Passage<T>(private val from: T, private val to: T, timing: Timing, private val blend: (T, T, Float) -> T) {
+private class Passage<T>(private val from: T, private val to: T, timing: Timing, private val fades: Boolean = false, private val blend: (T, T, Float) -> T) {
   private val ms = timing.ms
   private val delay = timing.delayMs
   private val curve = curveOf(timing.curve)
@@ -356,6 +366,7 @@ private class Passage<T>(private val from: T, private val to: T, timing: Timing,
   fun done(now: Long) = scrub?.held != true && elapsed(now) >= delay + ms
 
   fun at(now: Long): T {
+    if (fades && scrub != null) return blend(from, to, scrub.faded(now, delay + ms))
     val time = elapsed(now) - delay
     return if (time <= 0) from else if (time >= ms) to else blend(from, to, curve.getInterpolation((time / ms).toFloat()))
   }
@@ -486,7 +497,7 @@ private class Motion(private val view: View) : Moving {
     }
     if (nextOpacity != opacity) {
       val from = fading?.at(now) ?: opacity
-      fading = move.fading?.let { Passage(from, nextOpacity, it) { a, b, share -> a + (b - a) * share } }
+      fading = move.fading?.let { Passage(from, nextOpacity, it, fades = true) { a, b, share -> a + (b - a) * share } }
       opacity = nextOpacity
       if (nextOpacity == 0f) view.findFocus()?.let(::unfocus)
     }
