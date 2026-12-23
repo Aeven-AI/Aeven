@@ -1,6 +1,6 @@
 /**
  * The provider an app site's own button named, such as "Continue with Google": the app sends the reader to the app
- * sign-in page with it, and a reader without a session goes on to that provider instead of choosing it again.
+ * sign-in page with it, and the reader goes on to that provider instead of choosing it again.
  * @module
  */
 import { isAppAuthorizeRoute } from './routes.ts'
