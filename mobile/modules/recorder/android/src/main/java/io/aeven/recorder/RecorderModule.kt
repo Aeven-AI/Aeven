@@ -16,6 +16,10 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.ReactContext
+import com.facebook.react.jstasks.HeadlessJsTaskConfig
+import com.facebook.react.jstasks.HeadlessJsTaskContext
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.functions.Queues
@@ -48,6 +52,7 @@ class RecorderModule : Module() {
   /** Guards the file against the reader thread. */
   private val lock = Any()
   private var file: SoundFile? = null
+  private var task: Int? = null
 
   private val context: Context get() = appContext.reactContext ?: throw CodedException("The app is not running")
 
@@ -80,7 +85,7 @@ class RecorderModule : Module() {
     /** Record the microphone, whose permission must be granted. */
     AsyncFunction("openMicrophone") { promise: Promise ->
       RecorderService.start(context, system != null) { failure ->
-        runCatching { if (failure != null) throw failure; listen() }
+        runCatching { if (failure != null) throw failure; listen(); stayAwake() }
           .onSuccess { promise.resolve(null) }.onFailure { promise.reject("ERR_MICROPHONE", it.message, it) }
       }
     }.runOnQueue(Queues.MAIN)
@@ -116,6 +121,7 @@ class RecorderModule : Module() {
           override fun onStop() { if (projection === granted) { release(SYSTEM); sendEvent("ended", mapOf("source" to SYSTEM)) } }
         }, main)
         capture(granted)
+        stayAwake()
       }.onSuccess { promise.resolve(true) }.onFailure { release(SYSTEM); promise.reject("ERR_SYSTEM_SOUND", it.message, it) }
     }
   }
@@ -180,7 +186,15 @@ class RecorderModule : Module() {
     val record = if (source == SYSTEM) system.also { system = null } else microphone.also { microphone = null }
     if (source == SYSTEM) { val granted = projection; projection = null; granted?.stop() }
     if (record != null) { runCatching { record.stop() }; main.postDelayed({ record.release() }, 300) }
-    if (microphone == null && system == null) appContext.reactContext?.let { RecorderService.stop(it) }
+    if (microphone != null || system != null) return
+    RecorderService.stop(appContext.reactContext ?: return)
+    task?.let { HeadlessJsTaskContext.getInstance(appContext.reactContext as ReactContext).finishTask(it) }
+    task = null
+  }
+
+  /** React Native stops its timers once the app is not in front, and with them reconnecting; a background task keeps them. */
+  private fun stayAwake() {
+    if (task == null) task = HeadlessJsTaskContext.getInstance(context as ReactContext).startTask(HeadlessJsTaskConfig("AevenRecording", Arguments.createMap(), 0, true))
   }
 
   private companion object {

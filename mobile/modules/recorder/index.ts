@@ -1,6 +1,7 @@
 /** Records the microphone and, on Android with the system's consent, the sound other apps play; see `RecorderModule.kt`. */
 
 import { requireOptionalNativeModule } from 'expo'
+import { AppRegistry } from 'react-native'
 
 export type SoundSource = 'me' | 'them'
 
@@ -22,3 +23,6 @@ interface NativeRecorder {
 
 /** Absent where the app has no recorder yet (iOS). */
 export const recorder: NativeRecorder | null = requireOptionalNativeModule<NativeRecorder>('AevenRecorder')
+
+// Runs for as long as the native side records, which ends it.
+AppRegistry.registerHeadlessTask('AevenRecording', () => () => new Promise<void>(() => {}))

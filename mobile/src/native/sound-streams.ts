@@ -1,6 +1,7 @@
 /** The browser's recording parts the Recorder uses (`navigator.mediaDevices`, `MediaRecorder`) over the phone's own recorder. */
 
 import { requestRecordingPermissionsAsync } from 'expo-audio'
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import { recorder, type SoundSource } from '../../modules/recorder'
 import { DomEvent } from '../dom/document'
 import { NativeBlob } from '../dom/blob'
@@ -62,13 +63,16 @@ export const mediaDevices = recorder === null ? undefined : {
     await recorder.openMicrophone()
     return new SoundStream('me')
   },
-  ...recorder.recordsSystem ? {
-    getDisplayMedia: async (): Promise<SoundStream> => {
-      await permit()
-      if (!await recorder.openSystem()) throw new DOMException('Sharing sound was declined', 'NotAllowedError')
-      return new SoundStream('them')
-    },
-  } : {},
+  // No `getDisplayMedia`, as in a phone's browser: Android asks to share the whole screen before it gives other apps' sound.
+}
+
+/** `navigator.wakeLock`: keeps the screen on while the app is in front. */
+export const wakeLock = {
+  request: async (): Promise<{ released: boolean; release(): Promise<void> }> => {
+    await activateKeepAwakeAsync('page')
+    const lock = { released: false, release: async (): Promise<void> => { lock.released = true; await deactivateKeepAwake('page') } }
+    return lock
+  },
 }
 
 /** Saves everything being recorded, mixed, as one AAC file. */
