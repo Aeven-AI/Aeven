@@ -24,7 +24,7 @@ describe.each([
   ['ordered items', '1. one\n2. two', true],
   ['nested list', '- one\n  - nested\n- two', true],
   ['loose list', '- one\n\n- two', true],
-  ['one item', '- one', false],
+  ['one item', '- one', true],
   ['mixed bullets', '- one\n* two', false],
   ['mixed ordered delimiters', '1. one\n2) two', false],
   ['prose before list', 'intro\n- one\n- two', false],

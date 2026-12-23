@@ -2137,6 +2137,7 @@ describe('HyperMarkdown skips blocks that render nothing', () => {
 // the item boundaries fall, and whether the list is loose or tight.
 describe('HyperMarkdown list item cache', () => {
   const cacheable: Record<string, string> = {
+    'single item': '- only one',
     'plain bullets': '- one\n- two\n- three',
     ordered: '1. one\n2. two',
     'nested sublist': '- one\n  - nested\n  - also nested\n- two',
@@ -2145,7 +2146,6 @@ describe('HyperMarkdown list item cache', () => {
   }
 
   const notCacheable: Record<string, string> = {
-    'single item': '- only one',
     'marker changes': '- one\n* two',
     'ordered delimiter changes': '1. one\n2) two',
     'prose before the list': 'Intro text\n\n- one\n- two',

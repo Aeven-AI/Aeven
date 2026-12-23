@@ -817,19 +817,7 @@ class Renderer {
     timeNow = runtime.timeNow()
 
     if (!closeObject.close) {
-      // A long list is re-parsed whole on every chunk otherwise; cache its
-      // settled items and re-parse only the one still being written.
-      if (listCacheable(mdBuffer)) {
-        vm.processCacheMd(mdBuffer, 'list', animation)
-        processedData = vm.listElement()
-
-        if (!processedData) {
-          processedData = vm.processMd(mdBuffer, streaming, animation)
-        }
-      } else {
-        vm.listCache.invalidate()
-        processedData = vm.processMd(mdBuffer, streaming, animation)
-      }
+      processedData = vm.streamedMarkup(mdBuffer, streaming, animation)
 
       key = blockId
       block = vm.streamDataMap.get(blockId)
@@ -898,7 +886,11 @@ class Renderer {
           }
         }
       } else {
-        processedData = vm.processMd(mdBuffer, streaming, animation)
+        // The shape it streamed in, so the words still fading stay mounted; the
+        // settled pass replaces it once their fades have run.
+        processedData = streaming
+          ? vm.streamedMarkup(mdBuffer, streaming, animation)
+          : vm.processMd(mdBuffer, streaming, animation)
 
         if (processedData) {
           key = blockId
@@ -1082,7 +1074,7 @@ class Renderer {
 
         codeElement = (
           <code className={vm.codeClassName()}>
-            {vm.codeCache.data}
+            {[...vm.codeCache.data]}
           </code>
         )
 
@@ -1135,7 +1127,7 @@ class Renderer {
 
           codeElement = (
             <code className={vm.codeClassName()}>
-              {vm.codeCache.data}
+              {[...vm.codeCache.data]}
             </code>
           )
 
@@ -1206,7 +1198,7 @@ class Renderer {
         scrollDown={vm.options.scrollDown}
       >
         <thead>{cache.head}</thead>
-        {hasRows ? <tbody>{cache.data}</tbody> : null}
+        {hasRows ? <tbody>{[...cache.data]}</tbody> : null}
       </MarkdownTable>
     )
   }
@@ -1279,6 +1271,32 @@ class Renderer {
     return this.processMd(mdBuffer, streaming, false)
   }
 
+  /**
+   * A text block as it streams. A list is built from its first item on out of
+   * the item cache: settled items are not parsed again, and React keeps every
+   * item mounted as the list grows and closes, so no word fades in twice.
+   */
+  private streamedMarkup(
+    mdBuffer: string,
+    streaming: boolean,
+    animation: boolean,
+  ): ReactNode {
+    const vm = this
+
+    if (listCacheable(mdBuffer)) {
+      vm.processCacheMd(mdBuffer, 'list', animation)
+      const list = vm.listElement()
+
+      if (list) {
+        return list
+      }
+    } else {
+      vm.listCache.invalidate()
+    }
+
+    return vm.processMd(mdBuffer, streaming, animation)
+  }
+
   // The list wrapper. Its attributes follow from the items themselves: the
   // start number from the first marker, the task-list class from whether any
   // item rendered a checkbox.
@@ -1291,7 +1309,10 @@ class Renderer {
 
     const vm = this
 
-    items = vm.listCache.data.filter(item => item)
+    // A copy: the cache goes on writing in its own array, and an element handed
+    // the same array again may take its children for unchanged.
+    const data = [...vm.listCache.data]
+    items = data.filter(item => item)
 
     if (items.length === 0) {
       return null
@@ -1318,7 +1339,7 @@ class Renderer {
       : undefined
 
     if (!ordered) {
-      return <ul className={className}>{vm.listCache.data}</ul>
+      return <ul className={className}>{data}</ul>
     }
 
     start = parseInt(marker?.[1] ?? '1', 10)
@@ -1326,7 +1347,7 @@ class Renderer {
 
     return (
       <ol className={className} start={start === 1 ? undefined : start} style={room === undefined ? undefined : { '--max-digits': room } as React.CSSProperties}>
-        {vm.listCache.data}
+        {data}
       </ol>
     )
   }

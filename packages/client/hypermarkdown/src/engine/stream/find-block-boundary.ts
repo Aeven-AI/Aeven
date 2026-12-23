@@ -1,4 +1,5 @@
 import { patterns } from '../patterns.ts'
+import { listMarkerFamily } from './list-structure.ts'
 
 import type { BlockBoundary, BlockType } from '../types.ts'
 
@@ -9,6 +10,8 @@ import type { BlockBoundary, BlockType } from '../types.ts'
  * often as the stream needs. The one exception is the footnote bookkeeping,
  * because a definition can arrive long after the block that refers to it.
  */
+
+const indentOf = (md: string): number => patterns.listIndentOnlyRegex.exec(md)![0].length
 
 interface CodeRegexConfig {
   fencedCodeRegex: RegExp
@@ -438,7 +441,7 @@ export function findBlockBoundary(
       while (closeIndex !== -1) {
         closeEndIndex = closeIndex + doubleLine.length
 
-        if (!listContinues(mdBuffer.substring(closeEndIndex))) {
+        if (!listContinues(mdBuffer, mdBuffer.substring(closeEndIndex))) {
           return {
             close: true,
             md: mdBuffer.substring(0, closeEndIndex),
@@ -527,8 +530,9 @@ export function findBlockBoundary(
 
   // After a blank line a list carries on only if what follows is another
   // item or an indented continuation. A marker that is still arriving counts
-  // as carrying on, so the list is never cut in half mid-bullet.
-  function listContinues(rest: string): boolean {
+  // as carrying on, so the list is never cut in half mid-bullet. An item with
+  // another kind of marker starts the next list, which is a block of its own.
+  function listContinues(list: string, rest: string): boolean {
     if (rest === '') {
       return true
     }
@@ -542,6 +546,10 @@ export function findBlockBoundary(
     // leaves the fence sitting inside a paragraph.
     if (patterns.indentedFenceRegex.test(rest)) {
       return false
+    }
+
+    if (patterns.listItemRegex.test(rest) && indentOf(rest) <= indentOf(list)) {
+      return listMarkerFamily(rest) === listMarkerFamily(list)
     }
 
     return (
