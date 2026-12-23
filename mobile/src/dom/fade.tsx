@@ -1,20 +1,22 @@
 /**
  * Fades runs of text in, word by word, as a reply streams.
  *
- * A word inside a paragraph is a span of one native text, not a view, so no view animation reaches it. Android draws the
- * word's strength itself, frame by frame. Elsewhere one clock steps every fading word together: a tick changes only the
- * words that reached their next step, in one commit, and their colour leaves the paragraph's measured layout alone.
+ * A word inside a paragraph is a span of one native text, not a view, so no view animation reaches it. The motion module
+ * fades it: Android draws the word's strength on every frame, iOS fades a mask over the paragraph. Where neither can, one
+ * clock steps every fading word together: a tick changes only the words that reached their next step, in one commit, and
+ * their colour leaves the paragraph's measured layout alone.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
-import { Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 // @ts-expect-error -- React Native ships no types for this module
 import TextEffect from 'react-native/Libraries/Text/TextEffectNativeComponent'
 import { canInk, inkView } from '../../modules/motion'
 import type { Computed } from './computed'
 import { faint } from './values'
 
-const NativeTextEffect = TextEffect as ComponentType<{ effectName: string; effectProps: object; children: ReactNode }>
+/** Android's effect on a run of text; React Native has none on iOS. */
+const NativeTextEffect = Platform.OS === 'android' ? TextEffect as ComponentType<{ effectName: string; effectProps: object; children: ReactNode }> : undefined
 const STEPS = 20
 const running = new Map<object, (now: number) => boolean>()
 let frame: number | undefined
@@ -37,10 +39,12 @@ export function fadeOf(style: Computed): { readonly duration: number; readonly d
   return { duration: play.timing.ms, delay: play.timing.delayMs }
 }
 
-interface Fading { readonly fade: { readonly duration: number; readonly delay: number }; readonly style: { readonly color?: unknown }; readonly children?: ReactNode; readonly ref?: Ref<Text> }
+interface Fading { readonly fade: { readonly duration: number; readonly delay: number }; readonly style: { readonly color?: unknown; readonly backgroundColor?: unknown }; readonly children?: ReactNode; readonly ref?: Ref<Text> }
 
 /** A run of text that arrives transparent and becomes opaque. */
-export const FadingRun: (props: Fading) => ReactNode = canInk ? InkedRun : SteppedRun
+export const FadingRun: (props: Fading) => ReactNode = canInk ? props => NativeTextEffect === undefined && props.style.backgroundColor !== undefined ? <SteppedRun {...props} /> : <InkedRun {...props} /> : SteppedRun
+/** A colour nobody sees that holds a word's number: iOS keeps it with the text, where the module finds the word by it. */
+const numbered = (id: number): string => `rgba(${id >> 16 & 255},${id >> 8 & 255},${id & 255},0)`
 
 let words = 0
 /** The native side fades the run as it draws the paragraph; it only has to know the run is new, and which paragraph to draw. */
@@ -55,6 +59,7 @@ function InkedRun({ fade, style, children, ref, ...rest }: Fading): ReactNode {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a fade runs once, from the word's arrival
   }, [])
   const merged = useMergedRefs(text, ref)
+  if (NativeTextEffect === undefined) return <Text ref={merged as never} {...rest} style={[style, { backgroundColor: numbered(effect.id) }] as never}>{children}</Text>
   return <NativeTextEffect effectName="aevenInk" effectProps={effect}><Text ref={merged as never} {...rest} style={style as never}>{children}</Text></NativeTextEffect>
 }
 

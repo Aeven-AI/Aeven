@@ -3,13 +3,12 @@ import UIKit
 
 /// The system's blur over what lies behind the view, as strong as JavaScript states and on its way there with the
 /// screen's frames. During a pull its way is the finger's.
-final class Haze: ExpoView, Ticking {
+final class Haze: ExpoView, Ticking, Returning {
   private let pane = UIVisualEffectView(effect: nil)
   /// Stands still part of the way from no blur to the whole effect: that is how far the blur goes.
   private var animator: UIViewPropertyAnimator?
   private var dark = true
-  private var strength = 0.0
-  private var passage: Passage<Double>?
+  private let strength = Value(0.0, fades: true) { $0 + ($1 - $0) * $2 }
   var endless: Bool { false }
   var seen: Bool { window != nil }
 
@@ -32,20 +31,28 @@ final class Haze: ExpoView, Ticking {
     let to = (json["strength"] as? NSNumber)?.doubleValue ?? 0
     let night = (json["dark"] as? NSNumber)?.boolValue ?? true
     if night != dark { dark = night; clear() }
-    if to != strength {
-      let from = passage?.at(nowMs()) ?? strength
-      passage = Timing(json["timing"] as? Json).map { Passage(from, to, $0, fades: true) { $0 + ($1 - $0) * $2 } }
-      strength = to
-      if passage != nil { Ticker.shared.add(self) }
-    }
-    show(passage?.at(nowMs()) ?? strength)
+    let timing = Timing(json["timing"] as? Json)
+    strength.take(to, timing, Ticker.shared.now)
+    if timing != nil { Turned.add(self) }
+    if strength.moving { Ticker.shared.add(self) }
+    show(strength.at(Ticker.shared.now))
   }
 
   func tick(_ now: Double) -> Bool {
-    if let passage = passage, passage.since < 0 { passage.since = now - 8 }
-    if passage?.done(now) == true { passage = nil }
-    show(passage?.at(now) ?? strength)
-    return passage != nil
+    strength.tick(now)
+    show(strength.at(now))
+    return strength.moving
+  }
+
+  func goBack(_ at: Double) -> Bool {
+    guard window != nil, strength.back(at, Ticker.shared.now) else { return false }
+    Ticker.shared.add(self)
+    return true
+  }
+
+  func comeBack(_ until: Double) {
+    strength.comeBack(until, Ticker.shared.now)
+    if strength.moving { Ticker.shared.add(self) }
   }
 
   private func show(_ part: Double) {
@@ -65,5 +72,5 @@ final class Haze: ExpoView, Ticking {
     pane.effect = nil
   }
 
-  @objc private func redraw() { clear(); show(passage?.at(nowMs()) ?? strength) }
+  @objc private func redraw() { clear(); show(strength.at(Ticker.shared.now)) }
 }

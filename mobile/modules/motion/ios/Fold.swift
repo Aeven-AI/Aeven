@@ -16,7 +16,7 @@ enum Shift {
     let before = of(view)
     if y == before { return }
     objc_setAssociatedObject(view, &key, y == 0 ? nil : Entry(view.tag, y), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    if let motion = Worn.known(view)?.motion { motion.apply(nowMs()); return }
+    if let motion = Worn.known(view)?.motion { motion.apply(Ticker.shared.now); return }
     view.layer.transform.m42 += CGFloat(y - before)
   }
 }

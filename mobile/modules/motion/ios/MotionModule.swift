@@ -206,6 +206,7 @@ public final class MotionModule: Module {
       self?.scrolls.settle()
       Fold.placeAll()
       Worn.keepAll()
+      Ink.placeAll()
       Ticker.shared.wake(nowMs())
     }
   }
@@ -228,7 +229,7 @@ public final class MotionModule: Module {
     Events("onSheetClosed", "onSlide", "onFolded")
 
     // A view's own content cannot be blurred in place here; what lies behind a box is blurred by the system's blur view.
-    Constants(["canBlur": false, "canFold": true, "canHaze": true, "canSlide": true])
+    Constants(["canBlur": false, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true])
 
     View(Haze.self) {
       Prop("state") { (view: Haze, given: String) in view.take(given) }
@@ -256,6 +257,10 @@ public final class MotionModule: Module {
           guard let value = value, let timing = Timing(value["timing"] as? Json) else { continue }
           let open = (value["open"] as? NSNumber)?.boolValue ?? true
           runs.append((tag, { view in Fold.of(view).take(open: open, timing: timing) }))
+        case "ink":
+          guard let value = value, let id = (value["id"] as? NSNumber)?.intValue, let ms = (value["ms"] as? NSNumber)?.doubleValue else { continue }
+          let delay = (value["delay"] as? NSNumber)?.doubleValue ?? 0
+          runs.append((tag, { view in Ink.fade(view, id: id, ms: ms, delay: delay) }))
         case "slide":
           let side = value?["side"] as? String
           runs.append((tag, { [weak self] view in self?.slides.side(tag, view, side) }))
@@ -270,6 +275,10 @@ public final class MotionModule: Module {
         for (tag, run) in runs { self.orders.give(tag, run) }
         self.orders.carryOut()
       }
+    }
+
+    Function("flip") { (left: Bool) in
+      DispatchQueue.main.async { [weak self] in self?.slides.flip(left) }
     }
 
     Function("sheet") { (tag: Int, pulls: Bool) in

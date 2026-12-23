@@ -168,6 +168,104 @@ final class Passage<T> {
   }
 }
 
+/// One change of a value: where it came from and went, how, and when.
+private struct Turn<T> { let from: T; let to: T; let timing: Timing; let at: Double }
+
+/// A value of a view, on its way to where it belongs or there, with the last change a finger or a tap can take back.
+final class Value<T: Equatable> {
+  /// Where it belongs.
+  private(set) var rest: T
+  private let blend: (T, T, Double) -> T
+  private let fades: Bool
+  private var passage: Passage<T>?
+  private var turn: Turn<T>?
+  private var before: Turn<T>?
+  /// Where JavaScript still has a value that was taken back, and since when.
+  private var left: T?
+  private var leftAt = 0.0
+  /// How far apart, in milliseconds, the parts of one change can be.
+  private let together = 60.0
+
+  init(_ rest: T, fades: Bool = false, _ blend: @escaping (T, T, Double) -> T) { self.rest = rest; self.fades = fades; self.blend = blend }
+
+  var moving: Bool { passage != nil }
+  /// When it last changed, if that can be taken back.
+  var turnedAt: Double? { turn.flatMap { $0.to == rest ? $0.at : nil } }
+  func at(_ now: Double) -> T { passage?.at(now) ?? rest }
+
+  func tick(_ now: Double) {
+    guard let passage = passage else { return }
+    // The clock starts a frame after the one that mounted the view, whose values are on screen already.
+    if passage.since < 0 { passage.since = now - 8 }
+    if passage.done(now) { self.passage = nil }
+  }
+
+  /// JavaScript has it at `next`.
+  func take(_ next: T, _ timing: Timing?, _ now: Double) {
+    if next == rest {
+      // JavaScript has come after what was taken back: from here that is one change with all it changed itself.
+      if left != nil { turn = turn.map { Turn(from: $0.from, to: $0.to, timing: $0.timing, at: now) } }
+      left = nil
+      return
+    }
+    // It still says where the value was before that.
+    if next == left { return }
+    left = nil
+    go(next, timing, now)
+  }
+
+  /// How its last change is taken back.
+  var timingBack: Timing? { turn.map { turn in before.flatMap { $0.from == turn.to && $0.to == turn.from ? $0.timing : nil } ?? turn.timing } }
+
+  /// Take back the change of a time.
+  /// - Returns: whether the value changed then.
+  func back(_ at: Double, _ now: Double) -> Bool {
+    guard let turn = turn, turn.to == rest, abs(turn.at - at) <= together else { return false }
+    let timing = timingBack
+    left = rest
+    leftAt = now
+    go(turn.from, timing, now)
+    return true
+  }
+
+  /// Go where JavaScript still has it, unless it was taken back again after a time.
+  func comeBack(_ until: Double, _ now: Double) {
+    guard let to = left, leftAt <= until else { return }
+    left = nil
+    go(to, before?.timing, now)
+  }
+
+  /// Be where it belongs at once.
+  func stop() { passage = nil }
+
+  private func go(_ next: T, _ timing: Timing?, _ now: Double) {
+    passage = timing.map { Passage(at(now), next, $0, fades: fades, blend) }
+    before = turn
+    turn = timing.map { Turn(from: rest, to: next, timing: $0, at: now) }
+    rest = next
+  }
+}
+
+/// What can go back on its last change together with a sidebar.
+protocol Returning: AnyObject {
+  /// - Returns: whether anything of it changed at that time.
+  func goBack(_ at: Double) -> Bool
+  /// Go where JavaScript still has it, except for what was taken back after a time.
+  func comeBack(_ until: Double)
+}
+
+/// All that moved with a way back.
+enum Turned {
+  private static let all = NSHashTable<AnyObject>.weakObjects()
+  static func add(_ item: Returning) { all.add(item) }
+  /// Take back all that changed together with a view's last movement.
+  /// - Returns: what did, or nil where that is not known.
+  static func back(_ view: UIView) -> [Returning]? {
+    guard let at = Worn.known(view)?.motion?.movedAt else { return nil }
+    return all.allObjects.compactMap { $0 as? Returning }.filter { $0.goBack(at) }
+  }
+}
+
 /// A critically damped spring that starts at the finger's speed, in points per millisecond.
 private final class Spring {
   private let from: Double
@@ -293,12 +391,10 @@ private func canShow(_ view: UIView) -> Bool {
 
 /// Transform and opacity of one view: the values CSS states, the transitions toward them and the animations over them.
 /// Both are layer properties, so no frame measures, lays out or draws a view again.
-final class Motion: Ticking {
+final class Motion: Ticking, Returning {
   private weak var view: UIView?
-  private var place = Pose.rest
-  private var opacity = 1.0
-  private var placing: Passage<Pose>?
-  private var fading: Passage<Double>?
+  private let place = Value(Pose.rest) { $0.toward($1, $2) }
+  private let opacity = Value(1.0, fades: true) { $0 + ($1 - $0) * $2 }
   private var plays: [Playing] = []
   private var origin: [Double]?
   private var held: (y: Double, spring: Spring?, stays: Bool)?
@@ -308,42 +404,58 @@ final class Motion: Ticking {
 
   init(_ view: UIView) { self.view = view }
 
-  private var moving: Bool { held?.spring != nil || placing != nil || fading != nil || !plays.isEmpty }
+  private var moving: Bool { held?.spring != nil || place.moving || opacity.moving || !plays.isEmpty }
 
   func take(_ move: Move) {
-    let now = nowMs()
-    if move.place != place {
-      let from = placing?.at(now) ?? place
-      if let timing = move.placing, let scrub = Scrub.current, scrub.view === view { scrub.lead(timing) }
-      placing = move.placing.map { Passage(from, move.place, $0) { $0.toward($1, $2) } }
-      place = move.place
-    }
-    if move.opacity != opacity {
-      let from = fading?.at(now) ?? opacity
-      fading = move.fading.map { Passage(from, move.opacity, $0, fades: true) { $0 + ($1 - $0) * $2 } }
-      opacity = move.opacity
-    }
+    let now = Ticker.shared.now
+    if move.place != place.rest { lead(move.placing) }
+    place.take(move.place, move.placing, now)
+    opacity.take(move.opacity, move.fading, now)
+    if move.placing != nil || move.fading != nil { Turned.add(self) }
     if move.replay { plays = move.plays.map(Playing.init) }
     origin = move.origin
     apply(now)
     if moving { Ticker.shared.add(self) }
   }
 
-  var endless: Bool { held?.spring == nil && placing == nil && fading == nil && !plays.isEmpty && plays.allSatisfy { $0.endless } }
+  /// The view a finger pulls says by its own transition when it is where.
+  private func lead(_ timing: Timing?) { if let timing = timing, let scrub = Scrub.current, scrub.view === view { scrub.lead(timing) } }
+
+  /// When the view last moved, if that can be taken back.
+  var movedAt: Double? { place.turnedAt }
+
+  func goBack(_ at: Double) -> Bool {
+    guard view?.window != nil else { return false }
+    let now = Ticker.shared.now
+    if place.turnedAt == at { lead(place.timingBack) }
+    let moved = place.back(at, now)
+    let faded = opacity.back(at, now)
+    if moved || faded { Ticker.shared.add(self) }
+    return moved || faded
+  }
+
+  func comeBack(_ until: Double) {
+    let now = Ticker.shared.now
+    place.comeBack(until, now)
+    opacity.comeBack(until, now)
+    if moving { Ticker.shared.add(self) }
+  }
+
+  var endless: Bool { held?.spring == nil && !place.moving && !opacity.moving && !plays.isEmpty && plays.allSatisfy { $0.endless } }
   var seen: Bool { view.map(canShow) ?? false }
 
   /// Take the view from wherever its motion has it, and stop that motion.
   /// - Returns: how far down it is.
   func grab() -> Double {
     let y = Double(view?.layer.presentation()?.transform.m42 ?? view?.layer.transform.m42 ?? 0)
-    placing = nil
+    place.stop()
     plays = []
     held = (y, nil, false)
     return y
   }
   func drag(_ y: Double) {
     held = (y, nil, false)
-    apply(nowMs())
+    apply(Ticker.shared.now)
   }
   /// Let the view go on to `to` by itself, at the finger's speed in points per millisecond toward it.
   func release(to: Double, speed: Double, response: Double, stays: Bool) {
@@ -355,37 +467,34 @@ final class Motion: Ticking {
   func drop() {
     if held == nil { return }
     held = nil
-    apply(nowMs())
+    apply(Ticker.shared.now)
   }
 
   func tick(_ now: Double) -> Bool {
     guard view != nil else { return false }
-    // The clock starts a frame after the one that mounted the view, whose values are on screen already.
     let since = now - 8
-    if let placing = placing, placing.since < 0 { placing.since = since }
-    if let fading = fading, fading.since < 0 { fading.since = since }
+    place.tick(now)
+    opacity.tick(now)
     for play in plays where play.since < 0 { play.since = since }
-    if placing?.done(now) == true { placing = nil }
-    if fading?.done(now) == true { fading = nil }
     if let hold = held, let spring = hold.spring {
       if spring.since < 0 { spring.since = since }
       let y = spring.at(now)
       held = spring.done(now) ? (hold.stays ? (y, nil, false) : nil) : (y, spring, hold.stays)
     }
     apply(now)
-    return held?.spring != nil || placing != nil || fading != nil || plays.contains { !$0.done(now) }
+    return held?.spring != nil || place.moving || opacity.moving || plays.contains { !$0.done(now) }
   }
 
   /// React Native or a new layout may have changed what the layer shows: put this motion's values back.
   func keep() {
     guard let layer = view?.layer else { return }
-    if !CATransform3DEqualToTransform(layer.transform, setTransform) || layer.opacity != setOpacity { apply(nowMs()) }
+    if !CATransform3DEqualToTransform(layer.transform, setTransform) || layer.opacity != setOpacity { apply(Ticker.shared.now) }
   }
 
   func apply(_ now: Double) {
     guard let view = view else { return }
-    var pose = placing?.at(now) ?? place
-    var alpha = fading?.at(now) ?? opacity
+    var pose = place.at(now)
+    var alpha = opacity.at(now)
     for play in plays {
       if let at = play.place(now) { pose = at }
       if let at = play.opacity(now) { alpha = at }
