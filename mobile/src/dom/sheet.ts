@@ -32,13 +32,15 @@ export interface Position {
   /** Place from the start: exact when a rule counts children, else only 0 or 1. */
   readonly index: number
   readonly last: boolean
-  /** The sibling before, for `+` and `~`. */
+  /** The sibling before, for `+`. */
   readonly previous: MatchNode | undefined
+  /** What stands anywhere before it, for `~`: one bit for each such compound its rules ask for ({@link earlier}). */
+  readonly behind: number
   /** Bottom margin of the block before, or undefined when none is; it collapses with this box's top margin. */
   readonly above: number | undefined
 }
 
-interface Entry extends Matched { readonly selector: Selector; readonly media: readonly string[] | undefined; readonly need: number; readonly need2: number; readonly structural: boolean; readonly counted: boolean }
+interface Entry extends Matched { readonly selector: Selector; readonly media: readonly string[] | undefined; readonly need: number; readonly need2: number; readonly structural: boolean; readonly counted: boolean; readonly behind: number }
 
 const byClass = new Map<string, Entry[]>()
 const byTag = new Map<string, Entry[]>()
@@ -47,6 +49,29 @@ const universal: Entry[] = []
 const attributeNames = new Set<string>(['disabled', 'type', 'id'])
 const keyframes = new Map<string, Keyframes>()
 let order = 0
+
+/** Compounds written before a `~`, each with its bit in {@link Position.behind}. */
+const behinds: Compound[] = []
+const behindBits = new Map<Compound, number>()
+function behindBit(compound: Compound): number {
+  let bit = behindBits.get(compound)
+  if (bit === undefined) {
+    const at = behinds.push(compound) - 1
+    if (at > 30) throw new Error('More than 31 selectors stand before a `~`')
+    behindBits.set(compound, bit = 1 << at)
+  }
+  return bit
+}
+/** @returns those of the wanted bits whose compound fits one of the siblings before a place, the nearest looked at first. */
+export function earlier(wanted: number, at: number, sibling: (index: number) => MatchNode | undefined): number {
+  let found = 0
+  for (let index = at - 1; index >= 0 && found !== wanted; index--) {
+    const node = sibling(index)
+    if (node === undefined) continue
+    for (let bit = 0; bit < behinds.length; bit++) if (((wanted & ~found) >> bit & 1) === 1 && matchesCompound(node, behinds[bit] as Compound)) found |= 1 << bit
+  }
+  return found
+}
 
 function note(compound: Compound): void {
   for (const [name] of compound.a) attributeNames.add(name)
@@ -148,7 +173,7 @@ export function registerSheet(sheet: CompiledSheet): Readonly<Record<string, str
     for (const selector of rule.s) {
       noteSelector(selector)
       const [need, need2] = noteAbove(selector)
-      const entry = { selector, declarations: rule.d, specificity: selector.s, media: rule.q, order: at, scope: sheet, need, need2, structural: usesPosition(selector.m) || selector.u?.[0]?.[0] === '+' || selector.u?.[0]?.[0] === '~', counted: usesPosition(selector.m, COUNTED) }
+      const entry = { selector, declarations: rule.d, specificity: selector.s, media: rule.q, order: at, scope: sheet, need, need2, structural: usesPosition(selector.m) || selector.u?.[0]?.[0] === '+' || selector.u?.[0]?.[0] === '~', counted: usesPosition(selector.m, COUNTED), behind: selector.u?.[0]?.[0] === '~' ? behindBit(selector.u[0][1]) : 0 }
       const [firstClass] = selector.m.c
       const [firstAttribute] = selector.m.a
       if (firstClass !== undefined) push(byClass, firstClass, entry)
@@ -211,7 +236,7 @@ const PASSED_ON = /^(?:font|color|line-height|letter-spacing|text-align|white-sp
 export function borrows(property: string, value: string): boolean { return value === 'inherit' && !PASSED_ON.test(property) }
 const NO_RULES = ruleSet([])
 
-type Matches = { readonly version: number; readonly own: RuleSet; readonly structural: boolean; readonly counted: boolean; readonly pseudo: ReadonlyMap<string, RuleSet> }
+type Matches = { readonly version: number; readonly own: RuleSet; readonly structural: boolean; readonly counted: boolean; readonly behind: number; readonly pseudo: ReadonlyMap<string, RuleSet> }
 
 /** What a selector asks of an element. */
 export interface Matchable {
@@ -254,7 +279,7 @@ export class MatchNode implements Matchable {
   child(tag: string, className: string, attributes: Readonly<Record<string, string>>, state: number, position: Position | undefined): MatchNode {
     let key = `${tag}|${className}|${state}`
     for (const name in attributes) key += `|${name}=${attributes[name]}`
-    if (position !== undefined) key += `#${position.index}/${position.last}/${position.previous === undefined ? '' : `${position.previous.signature}`}`
+    if (position !== undefined) key += `#${position.index}/${position.last}/${position.previous === undefined ? '' : `${position.previous.signature}`}/${position.behind}`
     const { children } = this.lineage()
     let node = children.get(key)
     if (node === undefined) {
@@ -299,6 +324,7 @@ export class MatchNode implements Matchable {
     const pseudo = new Map<string, Matched[]>()
     let structural = false
     let counted = false
+    let behind = 0
     const consider = (list: readonly Entry[] | undefined): void => {
       if (list === undefined) return
       for (const entry of list) {
@@ -307,6 +333,7 @@ export class MatchNode implements Matchable {
         const { selector } = entry
         if (entry.structural && this.position === undefined && (selector.m.t === undefined || selector.m.t === this.tag) && selector.m.c.every(name => this.classes.includes(name))) structural = true
         if (entry.counted && selector.m.c.every(name => this.classes.includes(name))) counted = true
+        if (entry.behind !== 0 && (selector.m.t === undefined || selector.m.t === this.tag) && selector.m.c.every(name => this.classes.includes(name))) behind |= entry.behind
         if (!matches(this, selector)) continue
         if (selector.e === undefined) own.push(entry)
         else push(pseudo, selector.e, entry)
@@ -316,7 +343,7 @@ export class MatchNode implements Matchable {
     for (const name in this.attributes) consider(byAttribute.get(name))
     consider(byTag.get(this.tag))
     consider(universal)
-    return (this.matched = { version, own: ruleSet(own), structural, counted, pseudo: new Map([...pseudo].map(([name, list]) => [name, ruleSet(list)])) })
+    return (this.matched = { version, own: ruleSet(own), structural, counted, behind, pseudo: new Map([...pseudo].map(([name, list]) => [name, ruleSet(list)])) })
   }
 }
 
@@ -379,6 +406,9 @@ export class StyleNode {
   /** Whether a rule counts children, so the exact place matters. */
   needsCount(): boolean { return this.match.rules().counted }
 
+  /** The compounds before a `~` its rules ask for, as bits. */
+  behind(): number { return this.match.rules().behind }
+
   /** The node of a pseudo-element some rule styles, or undefined. */
   pseudo(name: string): StyleNode | undefined {
     if (!this.match.rules().pseudo.has(name)) return undefined
@@ -409,6 +439,8 @@ function climb(node: Matchable, up: NonNullable<Selector['u']>, at: number): boo
   if (step === undefined) return true
   const [combinator, compound] = step
   if (combinator === '+' || combinator === '~') {
+    // Siblings share what stands above them.
+    if (combinator === '~' && ((node.position?.behind ?? 0) & behindBit(compound)) !== 0) return climb(node, up, at + 1)
     const previous = node.position?.previous
     return previous !== undefined && matchesCompound(previous, compound) && climb(previous, up, at + 1)
   }

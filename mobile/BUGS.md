@@ -44,8 +44,8 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [ ] Right sidebar: design and speed equal to web
 - [ ] Both sidebars as smooth on the phone as on web
 - [~] iOS: left and right sidebar, showing and hiding: on web the content fades, on the iPhone simulator it did not (reported 2026-12-23; that was the build of 2026-12-22, 20:23, from before the right sidebar's fade times were read. Filmed on the build of 2026-12-23: both fade, as on Android)
-- [~] iOS: preview of every app failed: BiteCount and Salmon Run "Can't open index.html. No longer exists", ZenWax an empty page (reported 2026-12-23). A web view on iOS has no service workers, which the preview site needs; it now takes a cookie there. Needs the server half live
-- [ ] Check Salmon Run and ZenWax on iOS once the server half is live
+- [x] iOS: preview of every app failed: BiteCount and Salmon Run "Can't open index.html. No longer exists", ZenWax an empty page (reported 2026-12-23). A web view on iOS has no service workers, which the preview site needs; it now takes a cookie there. Needs the server half live — live since 2026-12-23, 12:11; BiteCount, Salmon Run and ZenWax seen in the simulator
+- [x] Check Salmon Run and ZenWax on iOS once the server half is live — both open. The 3D part of Salmon Run asks for WebGPU, which the simulator does not offer
 - [x] The left sidebar listed BiteCount twice: the second, "(1)", was a branch of the first made 2026-12-22, 19:34, without messages of its own; it is in Deleted conversations
 - [ ] Workspace (work folder) selection
 
@@ -122,7 +122,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] A movement jumped ahead one frame at its start and stepped back (two clocks: a view placed late was placed by the time on the wall)
 - [x] Sign-in on iOS: the heading was cut off at the top and bottom
 - [x] The conversation's top fade vanished at once when the left sidebar opened (web hides it too; natively it can stay)
-- [ ] The conversation scrolls far too fast: a short scroll moves it many times as far
+- [~] The conversation scrolls far too fast: a short scroll moves it many times as far. Measured on Android on 2026-12-23: a slow drag of 200 points moves it 194, a flick of 200 points runs on for 465, as the system's own scrolling
 - [~] Loading a conversation shifts its layout and does not end at the end of the conversation (0 px moved after the fade; paragraphs were laid out twice, images forgot their size, an old scroll order overtook a newer one)
 - [x] Switches in Settings: the knob stood outside the track
 - [x] The "?" beside a settings label stands too low (at Recovery key it takes a line of its own, as web's rules give at this width)
@@ -139,15 +139,15 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [ ] Caching: keep parsed Markdown when a message leaves the screen; keep the last conversations and lists on the phone, so the app opens on them at once
 - [x] Conversation loader: the avatar and the right toggle disappear for a few seconds after choosing a conversation in the left sidebar
 - [x] A conversation can jump away from its end after loading (an old scroll order overtook a newer one)
-- [ ] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes
+- [x] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes — same size and place now, and the splash goes only when the start screen stands under it (it faded to an empty screen first); filmed on Android
 - [~] Black half circle left of the refresh icon in the scrolled left sidebar. Not seen any more on 2026-12-23
-- [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids
+- [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids — only wider than 768 points, so a phone on its side or a tablet; at phone width both are one column in the right order
 - [ ] An image never shown before still grows from its placeholder to its size, as on web; keep image sizes on the phone
 - [~] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
 - [x] Numbered lists that start at another number than 1 restarted at 1 on web (its CSS counter ignored `start`); seen right in Chrome's and Safari's engine
 - [x] Sign-in with email: the two lines of the heading stood too far apart (from the fix for code cut off in headings, 2026-12-23; the phone build of 10:11 still has it)
-- [ ] Web and native: from 10 on, the number of a list item touches its text (room for two characters, `10.` needs three)
-- [ ] Scroll to end: button, smooth travel and following the end, compared with web
+- [x] Web and native: from 10 on, the number of a list item touches its text (room for two characters, `10.` needs three) — the list makes room for its longest number; seen natively, web with the next merge to main
+- [~] Scroll to end: button, smooth travel, fading button seen right on Android (filmed 2026-12-23). Following the end while a reply arrives still to compare
 - [x] App card: the file details fold open and closed in 360 ms, the conversation stays at its end in every frame (filmed)
 - [x] Device Emulator in the right sidebar threw an error; it now opens web's "Continue in Æven Desktop" dialog
 - [x] Plugin settings and permission presets were loaded too, though Æven Cloud switches them off
@@ -209,7 +209,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Back closes the list of agents ("1 agent") instead of doing nothing or leaving the app
 - [x] Menus (options, account, +, composer settings), conversation, app card, action row, to-dos and composer compared with web at 360 × 840: same places and sizes
 - [x] Switching between chats: the left sidebar's toggle and the options button disappeared for a moment (reported 2026-12-23, 10:20); the loading cover lay over them. Filmed on Android
-- [~] The same on web and desktop ("fix everywhere", 2026-12-23): the cover now lies under the bar and still over a docked right sidebar. Checked on the live page with the changed rules, phone and desktop width; not live yet
+- [x] The same on web and desktop ("fix everywhere", 2026-12-23): the cover now lies under the bar and still over a docked right sidebar. Checked on the live page with the changed rules, phone and desktop width; not live yet — live since 2026-12-23, 12:11, seen on chat.aeven.io in every frame of five switches; the desktop app gets it with its next build
 - [x] A line with a code chip stood 2 to 3 px lower than web's, and lower than the number or the cell beside it
 - [x] Footnote markers: the number was not to be seen; in dark mode on web either (white on white)
 - [ ] Footnote markers natively about 2 px lower than on web (`top` of the raised text around them)
@@ -223,4 +223,6 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Left sidebar: the Show fewer button "dances" while scrolling (reported 2026-12-23, 11:15). Same place during slow scrolling and a fling, on Android and iOS
 - [~] Android: a tap on the composer's + within a second or so of closing Settings is lost (found in the screen comparison) — only seen while the computer was very busy; works on a quiet one
 - [x] iOS: inline code in a sentence sits a few points lower than the words around it, also math and footnote marks (seen 2026-12-23, 11:24). Compared with Android in text, lists, quotes, headings and tables
-- [ ] iOS: a footnote mark stands against the word before it; its 4 points of space are missing (seen 2026-12-23, 11:33)
+- [x] iOS: a footnote mark stands against the word before it; its 4 points of space are missing (seen 2026-12-23, 11:33)
+- [x] A conversation's rows touch where hidden rows stand between them: a picture and the reply below it, no space (web 12 and 16 px). The native CSS read `A ~ B` as `A + B` (found 2026-12-23, 12:08) — 12 and 16 px measured on Android
+- [x] The "Published" label of an app's bar lies above its button, which stands empty (labels stacked over each other were not held by their own box; found on iOS 2026-12-23, 12:15); seen right on Android, iOS follows with its next build

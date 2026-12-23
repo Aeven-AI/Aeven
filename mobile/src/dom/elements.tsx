@@ -24,7 +24,7 @@ import { Sound, Video } from './media'
 import { Frame } from './frame'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
 import { UNMEASURED, useRow } from './rows'
-import { EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
+import { earlier, EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
 import { inlineOf } from './inline'
 import { tags } from './tags'
@@ -139,9 +139,9 @@ function followPlace(element: DomElement | null): void { if (element?.takePlace?
 function placeOf(element: DomElement, exact: boolean): Position | undefined {
   const near = element.parentElement?.childElements
   const at = near?.indexOf(element) ?? -1
-  return near === undefined || at < 0 ? undefined : placeIn(near.ordered(), at, exact)
+  return near === undefined || at < 0 ? undefined : placeIn(near.ordered(), at, exact, element.node?.behind() ?? 0)
 }
-function placeIn(list: ArrayLike<DomElement>, at: number, exact: boolean): Position {
+function placeIn(list: ArrayLike<DomElement>, at: number, exact: boolean, wanted: number): Position {
   let above: number | undefined
   for (let index = at - 1; index >= 0; index--) {
     const node = list[index]?.node
@@ -151,7 +151,7 @@ function placeIn(list: ArrayLike<DomElement>, at: number, exact: boolean): Posit
     above = typeof style.box.marginBottom === 'number' ? style.box.marginBottom : 0
     break
   }
-  return { index: exact ? at : Math.min(at, 1), last: at === list.length - 1, previous: list[at - 1]?.node?.match, above }
+  return { index: exact ? at : Math.min(at, 1), last: at === list.length - 1, previous: list[at - 1]?.node?.match, behind: wanted === 0 ? 0 : earlier(wanted, at, index => list[index]?.node?.match), above }
 }
 
 DomElement.prototype.computedCss = function computedCss(this: DomElement) { return this.node === undefined ? {} : compute(this.node).css }
@@ -453,11 +453,19 @@ function gridTracks(template: string): readonly { grow: number; basis: number | 
 function isPile(style: Computed, known: readonly (Computed | undefined)[]): boolean {
   return style.columns === undefined && /grid$/u.test(style.display) && known.length > 1 && known.some(item => item?.css['grid-area'] === '1 / 1') && known.every(item => item === undefined || item.css['grid-area'] === '1 / 1')
 }
-/** Lay the items of a pile over the first, which gives the cell its size. */
-function pile(items: readonly ReactNode[], { box }: Computed): ReactNode {
-  const { flexDirection, alignItems, justifyContent } = box
-  return keyed(items).map((item, index) => index === 0 ? item : <View key={`over-${index}`} pointerEvents="box-none" style={[VEIL, { flexDirection, alignItems, justifyContent }] as never}>{item}</View>)
+/** Whether a pile is as wide as the widest of its items. */
+function fitsAll({ fits, box }: Computed): boolean { return fits && box.justifyContent === undefined }
+/**
+ * Lay the items of a pile over the first, which gives the cell its size. Where the cell fits its items, the others stand
+ * at the top of the column ({@link PILED} turns it around) and give back the height they take, so each counts for the
+ * width alone. Without height of their own, their text would be measured in none.
+ */
+function pile(items: readonly ReactNode[], style: Computed): ReactNode {
+  const { flexDirection, alignItems, justifyContent } = style.box
+  const over = fitsAll(style) ? { height: 1000, marginBottom: -1000, flexShrink: 0 } : [VEIL, { flexDirection, alignItems, justifyContent }]
+  return keyed(items).map((item, index) => index === 0 ? item : <View key={`over-${index}`} pointerEvents="box-none" style={over as never}>{item}</View>)
 }
+const PILED = { flexDirection: 'column-reverse' } as const
 function gridRows(children: ReactNode, style: Computed): ReactNode {
   const tracks = gridTracks(style.columns ?? '')
   if (tracks.length < 2) return children
@@ -559,7 +567,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   if (element.nodeUnder === undefined) {
     const before = around.element.childElements.expect(element)
     if (node.needsPosition() || style.collapses) {
-      element.place = placeIn(before, before.length, tag === 'li' || node.needsCount())
+      element.place = placeIn(before, before.length, tag === 'li' || node.needsCount(), node.behind())
       node = nodeUnder(around.element.node as StyleNode)
       style = compute(node)
     }
@@ -589,7 +597,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     element.takePlace = () => {
       const before = element.place
       const place = placeOf(element, exact)
-      if (place === undefined || (before !== undefined && before.index === place.index && before.last === place.last && before.above === place.above && before.previous?.signature === place.previous?.signature)) return false
+      if (place === undefined || (before !== undefined && before.index === place.index && before.last === place.last && before.above === place.above && before.behind === place.behind && before.previous?.signature === place.previous?.signature)) return false
       element.place = place
       return true
     }
@@ -779,6 +787,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   // A line of next to no height draws nothing natively; it gets one, and gives it back around itself.
   const oneLine = height !== undefined && height < style.fontSize / 2 ? { lineHeight: height + 2 * out, marginVertical: -out }
     : out > 0 ? { paddingVertical: out, marginVertical: -out } : { minHeight: height }
+  const piled = style.flex && isPile(style, list.map(child => childDisplay(node, child)))
   let body: ReactElement
   if (strings && !style.flex && (wide !== '' || list.some(child => isBlock(childDisplay(node, child))))) {
     // Text beside blocks: each stretch of inline content is a line box of its own between them.
@@ -819,7 +828,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
         ? <Text key={`text-${index}`} style={[style.text, oneLine, { flexShrink: 1 }] as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{collapse(String(child), style.css)}</Text>
         : isValidElement(child) && child.key === null ? <Fragment key={`item-${index}`}>{child}</Fragment> : child)
       : dropped ? keyed(list) : children
-    body = inner(false, style.columns !== undefined ? gridRows(wrapped, style) : isPile(style, list.map(child => childDisplay(node, child))) ? pile(list, style) : wrapped)
+    body = inner(false, style.columns !== undefined ? gridRows(wrapped, style) : piled ? pile(list, style) : wrapped)
   } else body = inner(false, dropped ? keyed(list) : content)
 
   // Inline boxes in a block sit side by side and wrap, as they do on a line.
@@ -830,7 +839,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     : tag === 'button' && !style.flex ? [box, textRun || known?.some(isBlock) === true ? { justifyContent: 'center' } : { alignItems: 'center', justifyContent: 'center' }] : box
   const blurred = style.blur > 0 || hazes(style) ? <Backdrop element={element} style={style} /> : null
   // What is hung in the box here is placed by it, which a `static` box natively leaves to one around it.
-  const holding = marker !== undefined && style.box.position === 'static' ? [arranged, HOLDS] : arranged
+  const holding = (marker !== undefined || piled) && style.box.position === 'static' ? [arranged, HOLDS, piled && fitsAll(style) ? PILED : undefined] : arranged
 
   let view: ReactElement
   if (style.scrollX || style.scrollY) {
@@ -877,7 +886,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     // Only what stands above the baseline may make the line taller: the rest hangs out of a box as tall as that.
     const hangs = deep > 0
     view = <Box {...shared} style={(hangs ? [drawn, { transform: lined.transform, marginBottom: (typeof lined.marginBottom === 'number' ? lined.marginBottom : 0) - deep }] : drawn) as never}>{blurred}{marker}{body}</Box>
-    if (hangs) view = <View>{view}</View>
+    // Native text gives a box in a line no margins beside it: a box around it holds them.
+    if (hangs || (inLine && (Number(lined.marginLeft ?? 0) > 0 || Number(lined.marginRight ?? 0) > 0))) view = <View>{view}</View>
   }
   if (style.fixed && !coversWindow(around.element)) return <Portal container={document.body} keepSurroundings>{view}</Portal>
   if (style.css['position'] === 'absolute' && POPUP.test(`${style.css['animation'] ?? ''} ${style.css['animation-name'] ?? ''}`)) return <TopLayer element={element} inside={around.element}>{view}</TopLayer>
