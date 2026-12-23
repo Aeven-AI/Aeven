@@ -94,6 +94,11 @@ export class SessionObservationReader {
 
       try {
         throwIfObservationAborted(signal)
+        if (borrowed.source === 'prepared' && projectionMode === 'all') {
+          // Whatever fails here fails again below, where a Session that went live meanwhile still wins.
+          await this.prepareProjections(borrowed).catch(() => undefined)
+          throwIfObservationAborted(signal)
+        }
         if (borrowed.inspection.meta.id !== sessionId) {
           throw new SessionQueryError(
             `session persistence returned "${borrowed.inspection.meta.id}" for "${sessionId}"`,
@@ -183,6 +188,14 @@ export class SessionObservationReader {
       }
     }
     return lease()
+  }
+
+  /** Fold a prepared Session's projections in slices, so that {@link preparedProjections} only views them. */
+  private async prepareProjections(observation: Extract<BorrowedSessionSource, { readonly source: 'prepared' }>): Promise<void> {
+    const { preparedSession, inspection } = observation
+    const cache = this.ctx.get('sessionProjectionCache')
+    if (cache !== undefined) await cache.prepareHydration(preparedSession, inspection.events)
+    else await this.ctx.get('sessionProjections')?.prepareHydration(preparedSession, {}, inspection.events)
   }
 
   private preparedProjections(

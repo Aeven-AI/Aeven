@@ -15,7 +15,7 @@ import type { Scoped } from '@aeven/scope'
 import { messageSender, type Message, type MessageSender } from '@aeven/llm'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from './types.ts'
 import type { TypertLookup } from '@aeven/typert-protocol'
-import type { CreateSessionOptions, EpochHeader, InformationalIntent, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SurfaceIntent, SurfaceEventType } from './types.ts'
+import type { CreateSessionOptions, EpochHeader, InformationalIntent, PrepareSessionOptions, RequestContext, RestoredSessionOptions, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SurfaceIntent, SurfaceEventType } from './types.ts'
 import { deriveEventMessage, SurfaceManager } from './surface.ts'
 import type { SessionSurface } from './surface.ts'
 import { canonicalHeader } from './request-header.ts'
@@ -457,6 +457,17 @@ interface SessionEntry {
   detach(): void
 }
 
+/** How many seed events {@link Session.restoring} admits between two points where it may pause. */
+const EVENTS_PER_STEP = 64
+
+/** Run a computation that can pause to its end without a pause. */
+function runToEnd<T>(work: Generator<undefined, T, undefined>): T {
+  for (;;) {
+    const step = work.next()
+    if (step.done === true) return step.value
+  }
+}
+
 /** Store attachment for the append path; module-private to keep Session store-agnostic publicly. */
 const attachments = new WeakMap<Session, SessionEntry>()
 
@@ -535,7 +546,9 @@ export class Session {
     header?: SessionHeader,
     inheritedEventCount?: SessionLogOffset,
   ): Session {
-    return new Session(id, seed, header, 'snapshot', inheritedEventCount)
+    const session = new Session(id, seed, header, 'snapshot', inheritedEventCount)
+    runToEnd(session.admitSeed(seed, 'snapshot'))
+    return session
   }
 
   /**
@@ -554,9 +567,31 @@ export class Session {
     header: SessionHeader,
     inheritedEventCount: SessionLogOffset,
   ): Session {
-    return new Session(id, seed, header, 'restore', inheritedEventCount)
+    return runToEnd(Session.restoring(id, seed, header, inheritedEventCount))
   }
 
+  /**
+   * {@link fromRestore} as a computation that can pause: it yields between groups of events, so the caller can let
+   * other work run while a long log is validated and frozen. The caller hands `seed` over at the first step and reads
+   * neither it nor the Session before the computation returns.
+   * @param id - restored session identity.
+   * @param seed - fresh detached events whose ownership is transferred.
+   * @param header - fresh detached metadata whose ownership is transferred.
+   * @param inheritedEventCount - exact fork-inherited prefix length decoded from storage.
+   * @returns the computation, which returns the restored detached session.
+   */
+  static *restoring(
+    id: SessionId,
+    seed: readonly SessionEvent[],
+    header: SessionHeader,
+    inheritedEventCount: SessionLogOffset,
+  ): Generator<undefined, Session, undefined> {
+    const session = new Session(id, seed, header, 'restore', inheritedEventCount)
+    yield* session.admitSeed(seed, 'restore')
+    return session
+  }
+
+  /** Establish the identity and the seed's extent; {@link admitSeed} then admits the seed's events. */
   private constructor(
     id: SessionId,
     seed?: readonly SessionEvent[],
@@ -564,42 +599,9 @@ export class Session {
     mode: 'snapshot' | 'restore' = 'snapshot',
     suppliedInheritedEventCount?: SessionLogOffset,
   ) {
-    const restoredHeader = mode === 'restore'
-      ? validateRestoredSessionHeader(id, header)
-      : undefined
-    if (seed !== undefined) {
-      // Validate the seed to the SAME invariants `append` enforces, so a
-      // replay/fork (`ctx.sessions.create(id, { seed })`) cannot construct a
-      // live log that no persistence backend could store: each event's `data`
-      // must be JSON-serializable, and `seq` must be contiguous from 0 (the
-      // `seq = log.length` contract the whole system relies on). Without this,
-      // a bad seed would surface only later as a backend rejection or a silent
-      // divergence between the live log and disk.
-      for (const [index, source] of seed.entries()) {
-        // The seed is a persistence/replay boundary: validate and detach the
-        // complete event in one lossless-JSON pass.
-        const snapshot = mode === 'restore' ? source : snapshotJsonValue(source)
-        if (snapshot === undefined) {
-          throw new Error(`seed event at index ${index} is not losslessly JSON-serializable`)
-        }
-        assertSessionEventEnvelope(snapshot, index)
-        assertSupportedRequestHeader(snapshot.type, snapshot.data, `seed event at index ${index}`)
-        if (snapshot.seq !== index) {
-          throw new Error(`seed event at index ${index} has seq ${snapshot.seq} (expected ${index}); seed must be contiguous from 0`)
-        }
-        // A seed is accepted incrementally through the same transition as a
-        // live append and a full-log fold. The candidate is planned before it
-        // enters `log`, so a failure cannot partially mutate the surface.
-        try {
-          this.surfaceManager.validateNext(snapshot)
-        } catch (error: unknown) {
-          throw new Error(`invalid seed event at index ${index}: ${error instanceof Error ? error.message : 'invalid surface metadata'}`)
-        }
-        this.log.push(mode === 'restore' ? freezeRestoredObject(snapshot) : deepFreeze(snapshot))
-      }
-    }
-    this.firstLiveSeq = SessionLogOffset(this.log.length)
-    this.header = restoredHeader ?? snapshotSessionHeader(id, header)
+    const seedLength = seed?.length ?? 0
+    this.firstLiveSeq = SessionLogOffset(seedLength)
+    this.header = mode === 'restore' ? validateRestoredSessionHeader(id, header) : snapshotSessionHeader(id, header)
     if (this.header.isSeeded && seed === undefined) {
       throw new Error('seeded session requires an explicit constructor seed')
     }
@@ -610,15 +612,50 @@ export class Session {
     if (!this.header.isSeeded && inheritedEventCount !== 0) {
       throw new Error('unseeded session inherited event count must be 0')
     }
-    if (inheritedEventCount > this.log.length) {
+    if (inheritedEventCount > seedLength) {
       throw new Error('session inherited event count exceeds its event log')
     }
     this.inheritedEventCount = inheritedEventCount
+  }
+
+  /** Validate the seed's events, take them into the log, and mark where the seed ends. */
+  private *admitSeed(seed: readonly SessionEvent[] | undefined, mode: 'snapshot' | 'restore'): Generator<undefined, void, undefined> {
+    if (seed === undefined) return
+    // Validate the seed to the SAME invariants `append` enforces, so a
+    // replay/fork (`ctx.sessions.create(id, { seed })`) cannot construct a
+    // live log that no persistence backend could store: each event's `data`
+    // must be JSON-serializable, and `seq` must be contiguous from 0 (the
+    // `seq = log.length` contract the whole system relies on). Without this,
+    // a bad seed would surface only later as a backend rejection or a silent
+    // divergence between the live log and disk.
+    for (const [index, source] of seed.entries()) {
+      if (index % EVENTS_PER_STEP === EVENTS_PER_STEP - 1) yield
+      // The seed is a persistence/replay boundary: validate and detach the
+      // complete event in one lossless-JSON pass.
+      const snapshot = mode === 'restore' ? source : snapshotJsonValue(source)
+      if (snapshot === undefined) {
+        throw new Error(`seed event at index ${index} is not losslessly JSON-serializable`)
+      }
+      assertSessionEventEnvelope(snapshot, index)
+      assertSupportedRequestHeader(snapshot.type, snapshot.data, `seed event at index ${index}`)
+      if (snapshot.seq !== index) {
+        throw new Error(`seed event at index ${index} has seq ${snapshot.seq} (expected ${index}); seed must be contiguous from 0`)
+      }
+      // A seed is accepted incrementally through the same transition as a
+      // live append and a full-log fold. The candidate is planned before it
+      // enters `log`, so a failure cannot partially mutate the surface.
+      try {
+        this.surfaceManager.validateNext(snapshot)
+      } catch (error: unknown) {
+        throw new Error(`invalid seed event at index ${index}: ${error instanceof Error ? error.message : 'invalid surface metadata'}`)
+      }
+      this.log.push(mode === 'restore' ? freezeRestoredObject(snapshot) : deepFreeze(snapshot))
+    }
     // Appended here so the marker is already in `events` when a backend
     // captures the creation seed: no load-time write. Re-marking is skipped
     // because a cold session is resumed on first touch, so repeatedly opening
     // one must not grow its log per open.
-    if (!this.header.replica && seed !== undefined && this.log.at(-1)?.type !== 'session/end-seed') {
+    if (!this.header.replica && this.log.at(-1)?.type !== 'session/end-seed') {
       this.append('session/end-seed', {})
     }
   }
@@ -1024,6 +1061,7 @@ export class SessionStore extends Service {
    *   non-absolute path.
    */
   prepare(id?: SessionId, options?: PrepareSessionOptions): Session {
+    if (id !== undefined && options?.seedSource === 'persistence') return runToEnd(this.restoring(id, options))
     let sessionId: SessionId
     if (id === undefined) {
       do sessionId = brandString<SessionId>(`session-${++this.counter}`)
@@ -1052,6 +1090,18 @@ export class SessionStore extends Service {
       ...meta?.replica === undefined ? {} : { replica: meta.replica },
     }
     return Session.create(sessionId, seed, header, options?.inheritedEventCount)
+  }
+
+  /**
+   * {@link prepare} a stored session as a computation that can pause between groups of events.
+   * @param id - the stored session's id.
+   * @param options - the stored events and metadata, whose ownership transfers to the computation.
+   * @returns the computation, which returns the constructed session, NOT yet in the store.
+   * @throws at the first step when a session with `id` already exists.
+   */
+  *restoring(id: SessionId, options: RestoredSessionOptions): Generator<undefined, Session, undefined> {
+    if (this.store.has(id)) throw new Error(`session "${id}" already exists`)
+    return yield* Session.restoring(id, options.seed, options.meta, options.inheritedEventCount)
   }
 
   /**

@@ -865,3 +865,68 @@ describe('SessionProjectionRegistry drive', () => {
     expect(() => ctx.sessionProjections.snapshot(session)).toThrow()
   })
 })
+
+describe('folding a prepared Session ahead of its hydration', () => {
+  const log = (length: number): SessionEvent[] => Array.from({ length }, (_, seq) => ({
+    type: 'test/mark', seq: SessionSeq(seq), time: seq, data: { marks: [String(seq)] },
+  }))
+
+  async function mounted(): Promise<Context> {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    return ctx
+  }
+
+  it('gives hydrate the states it would fold itself, and folds each event once for callers that share the Session', async () => {
+    const ctx = await mounted()
+    const apply = vi.fn(marksUnit().apply)
+    ctx.sessionProjections.register({ ...marksUnit(), apply })
+    ctx.sessionProjections.register(countUnit())
+    const events = log(300)
+    const session = Session.create(RESTORE_HEADER.id, events, RESTORE_HEADER)
+
+    await Promise.all([
+      ctx.sessionProjections.prepareHydration(session, {}, events),
+      ctx.sessionProjections.prepareHydration(session, {}, events),
+    ])
+    await ctx.sessionProjections.prepareHydration(session, {}, events)
+
+    expect(ctx.sessionProjections.hydrate(session, {}, events, SessionLogOffset(0)))
+      .toEqual({ asOfSeq: 299, values: { 'test/marks': { marks: ['299'] } } })
+    expect(apply).toHaveBeenCalledTimes(300)
+    await ctx.fiber.dispose()
+  })
+
+  it('starts at the persisted rows, and reports rows a unit refuses', async () => {
+    const ctx = await mounted()
+    const apply = vi.fn(marksUnit().apply)
+    ctx.sessionProjections.register({ ...marksUnit(), apply })
+    const events = log(10)
+    const session = Session.create(RESTORE_HEADER.id, events, RESTORE_HEADER)
+    const refused = Session.create(RESTORE_HEADER.id, events, RESTORE_HEADER)
+    const row = (val: unknown) => ({ 'test/marks': { ver: 1, seq: SessionSeq(7), val } })
+
+    await ctx.sessionProjections.prepareHydration(session, row({ marks: ['7'] }), events)
+    expect(apply).toHaveBeenCalledTimes(2)
+    await expect(ctx.sessionProjections.prepareHydration(refused, row('not marks'), events)).rejects.toThrow()
+    // The refusal leaves nothing behind: the next fold starts from the log.
+    await ctx.sessionProjections.prepareHydration(refused, {}, events)
+    expect(ctx.sessionProjections.hydrate(refused, {}, events, SessionLogOffset(0)).values).toEqual({ 'test/marks': { marks: ['9'] } })
+    await ctx.fiber.dispose()
+  })
+
+  it('leaves a unit registered during the fold to hydrate', async () => {
+    const ctx = await mounted()
+    ctx.sessionProjections.register(countUnit())
+    const events = log(10)
+    const session = Session.create(RESTORE_HEADER.id, events, RESTORE_HEADER)
+
+    const preparing = ctx.sessionProjections.prepareHydration(session, {}, events)
+    ctx.sessionProjections.register(marksUnit())
+    await preparing
+
+    expect(ctx.sessionProjections.hydrate(session, {}, events, SessionLogOffset(0)).values).toEqual({ 'test/marks': { marks: ['9'] } })
+    await ctx.fiber.dispose()
+  })
+})

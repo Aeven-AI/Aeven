@@ -532,6 +532,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SkillProviderControl: 'skills.md',
   CreateSessionOptions: 'persistence.md',
   PrepareSessionOptions: 'persistence.md',
+  RestoredSessionOptions: 'persistence.md',
   SessionHeader: 'persistence.md',
   SessionInspection: 'persistence.md',
   SessionEventSuffix: 'persistence.md',
@@ -773,6 +774,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
 export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
   'AbortSignal',
   'AsyncIterable',
+  'Generator',
   'ReadableStream',
   'Context',
   'Error',

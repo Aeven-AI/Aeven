@@ -24,6 +24,7 @@ import type {
   SessionLogOffset as SessionLogOffsetType,
   SessionSeq as SessionSeqType,
 } from '@aeven/session'
+import { runAtOnce, runInSlices, type Pausable } from '@aeven/concurrency'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import { snapshotJsonValue } from '@aeven/util-values'
 import type {
@@ -38,6 +39,9 @@ import type { SessionPersistenceRevision } from './revision.ts'
 import { observeQueuedAbort, SessionPreparations } from './preparations.ts'
 import type { SessionPreparationReservation } from './preparations.ts'
 import { SessionWriteBehind } from './write-behind.ts'
+
+/** How many stored events a load checks between two points where it may pause. */
+const EVENTS_PER_STEP = 64
 
 /** Default number of detached session preparations retained by a coordinator. */
 export const DEFAULT_PREPARED_SESSION_CACHE_SIZE = 32
@@ -372,20 +376,17 @@ function sessionStorageMetadata(session: Session): SessionStorageMetadata {
 
 /** Reject events from an obsolete v0 vocabulary that this build cannot replay. */
 function assertSupportedEvents(events: readonly SessionEvent[], id: SessionId): void {
-  const legacyType: string = 'request/header-delta'
-  const legacy = events.find(event => event.type === legacyType)
-  if (legacy !== undefined) {
-    throw new Error(`session "${id}" contains unsupported legacy request/header-delta event at seq ${legacy.seq}`)
+  for (const event of events) assertSupportedEvent(event, id)
+}
+
+/** Reject one event from an obsolete v0 vocabulary. */
+function assertSupportedEvent(event: SessionEvent, id: SessionId): void {
+  const type: string = event.type
+  if (type === 'request/header-delta' || type === 'mode/set') {
+    throw new Error(`session "${id}" contains unsupported legacy ${type} event at seq ${event.seq}`)
   }
-  const legacyModeType: string = 'mode/set'
-  const legacyMode = events.find(event => event.type === legacyModeType)
-  if (legacyMode !== undefined) {
-    throw new Error(`session "${id}" contains unsupported legacy mode/set event at seq ${legacyMode.seq}`)
-  }
-  const fallback = events.find(event => event.type === 'request/header'
-    && (event.data as { reason?: string }).reason === 'fallback')
-  if (fallback !== undefined) {
-    throw new Error(`session "${id}" contains unsupported legacy request/header reason "fallback" at seq ${fallback.seq}`)
+  if (type === 'request/header' && (event.data as { reason?: string }).reason === 'fallback') {
+    throw new Error(`session "${id}" contains unsupported legacy request/header reason "fallback" at seq ${event.seq}`)
   }
 }
 
@@ -659,11 +660,12 @@ function snapshotStoredEvents(events: readonly SessionEvent[], id: SessionId): S
   })
 }
 
-/** Upgrade and validate an exclusively owned backend result without copying it. */
-function adoptStoredEvents(events: SessionEvent[], id: SessionId): SessionEvent[] {
-  assertSupportedEvents(events, id)
+/** Upgrade and validate an exclusively owned backend result without copying it, pausing between groups of events. */
+function *adoptStoredEvents(events: SessionEvent[], id: SessionId): Pausable<SessionEvent[]> {
   const messageIds = new Map<SessionSeqType, PersistedMessageId>()
   for (const [index, event] of events.entries()) {
+    if (index % EVENTS_PER_STEP === EVENTS_PER_STEP - 1) yield
+    assertSupportedEvent(event, id)
     const migratedStart = migrateLegacyTurnStartEvent(event, id)
     const migratedTurn = migrateLegacyTurnEndEvent(migratedStart, id)
     const migratedSteering = migrateLegacySteeringEvent(migratedTurn, id)
@@ -1162,8 +1164,10 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     this.assertStoredId(id, stored.meta)
     this.assertVersion(stored.meta)
     // `loadStored` returns fresh, unretained graphs, so they are adopted in place rather than copied again.
-    const events = adoptStoredEvents(stored.events, id)
-    this.assertEventsSupported(stored.meta, events)
+    const events = await runInSlices(adoptStoredEvents(stored.events, id))
+    signal?.throwIfAborted()
+    await runInSlices(this.checkEventsSupported(stored.meta, events))
+    signal?.throwIfAborted()
     return {
       meta: stored.meta,
       inheritedEventCount: SessionLogOffset(stored.inheritedEventCount),
@@ -1179,25 +1183,25 @@ export class PersistenceCoordinator<TornMarker = unknown> {
       const { meta, inheritedEventCount, events, revision, tornMarker } = stored
       this.assertStoredId(id, meta)
       this.assertVersion(meta)
-      const storedEvents = adoptStoredEvents(events, id)
-      this.assertEventsSupported(meta, storedEvents)
+      const storedEvents = await runInSlices(adoptStoredEvents(events, id))
+      await runInSlices(this.checkEventsSupported(meta, storedEvents))
       if (inheritedEventCount > storedEvents.length) {
         throw new Error(`session "${id}" inherited event count exceeds its stored event count`)
       }
 
       // Preserve complete interrupted events and synthesize only missing closers.
       const closers = meta.replica ? [] : interruptedTurnClosers(storedEvents).map(adoptSessionEvent)
-      const balanced = [...storedEvents, ...closers]
-      const session = this.ctx.sessions.prepare(id, {
-        seed: balanced,
+      storedEvents.push(...closers)
+      const session = await runInSlices(this.ctx.sessions.restoring(id, {
+        seed: storedEvents,
         meta,
         inheritedEventCount,
         seedSource: 'persistence',
-      })
+      }))
       const inspection: SessionInspection = Object.freeze({
         meta: session.header,
         inheritedEventCount: session.inheritedEventCount,
-        events: Object.freeze(balanced),
+        events: Object.freeze(storedEvents),
       })
       return {
         inspection,
@@ -1388,7 +1392,13 @@ export class PersistenceCoordinator<TornMarker = unknown> {
    * their specific diagnostics.
    */
   private assertEventsSupported(meta: SessionHeader, events: readonly SessionEvent[]): void {
-    for (const event of events) {
+    runAtOnce(this.checkEventsSupported(meta, events))
+  }
+
+  /** {@link assertEventsSupported}, pausing between groups of events. */
+  private *checkEventsSupported(meta: SessionHeader, events: readonly SessionEvent[]): Pausable<void> {
+    for (const [index, event] of events.entries()) {
+      if (index % EVENTS_PER_STEP === EVENTS_PER_STEP - 1) yield
       if (KNOWN_SESSION_EVENT_TYPES.has(event.type) || event.ignorable === true) continue
       throw this.unsupported(meta, `session "${meta.id}" contains event type "${event.type}" (seq ${event.seq}) unknown to this harness and not marked ignorable; refusing to interpret the log — it was likely written by a newer harness`)
     }
@@ -1553,7 +1563,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
     /* v8 ignore next -- a cursor > 0 means the session was materialized, so it exists */
     if (stored === undefined) return false
     this.assertStoredId(id, stored.meta)
-    return seedCoversPrefix(seed, adoptStoredEvents(stored.events, id).slice(0, cursor))
+    return seedCoversPrefix(seed, runAtOnce(adoptStoredEvents(stored.events, id)).slice(0, cursor))
   }
 
   /**

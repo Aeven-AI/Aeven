@@ -2,7 +2,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionEvent } from '@aeven/session'
 import { describe, expect, it } from 'vitest'
 import { registerFileReadRoute } from '../src/file-uploads.ts'
-import { producedCopyName, producedMediaType } from '../src/produced-copies.ts'
+import { citedAttachments } from '../src/cited-attachments.ts'
+import { producedMediaType } from '../src/produced-copies.ts'
 
 const DIGEST = '2abf4a2f07dfbed60e7930cdbda278b33583587ef42616851e8109f333815503'
 const BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0x03, 0x04])
@@ -124,16 +125,17 @@ describe('copies named only in produced files', () => {
     return { type: 'tool/result', seq: 1, time: 0, data: { meta } } as unknown as SessionEvent
   }
 
-  it('finds the produced file a copy belongs to, by its base name, from the latest result naming it', () => {
+  it('finds the produced file a copy belongs to, by its base name, from the latest result naming it', async () => {
     const events = [
       result('/Users/elizabethtrejo/.aeven/chats/draft.jpg', 'sha256:3cd4'),
       result('/Users/elizabethtrejo/.aeven/chats/Rainbow_High_Set_of_6_Dolls_preview.jpg', 'sha256:3cd4'),
       result('C:\\Users\\e\\other.png', 'sha256:9eb1'),
     ]
 
-    expect(producedCopyName(events, 'sha256:3cd4')).toBe('Rainbow_High_Set_of_6_Dolls_preview.jpg')
-    expect(producedCopyName(events, 'sha256:9eb1')).toBe('other.png')
-    expect(producedCopyName(events, 'sha256:none')).toBeUndefined()
+    const { produced } = await citedAttachments(events)
+    expect(produced.get('sha256:3cd4')).toBe('Rainbow_High_Set_of_6_Dolls_preview.jpg')
+    expect(produced.get('sha256:9eb1')).toBe('other.png')
+    expect(produced.get('sha256:none')).toBeUndefined()
   })
 
   it('takes the media type the produced name declares, bytes for an unknown one', () => {

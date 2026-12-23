@@ -263,6 +263,14 @@ export abstract class SessionHandoff extends Service {
   abstract runnerOf(owner: string, sessionId: SessionId): SessionRunner | undefined
 
   /**
+   * The sessions {@link runnerOf} names a device for, for a caller that asks about many at once: few sessions run at a
+   * time, so one call replaces a lookup per session.
+   * @param owner - the account.
+   * @returns their ids, as of this call.
+   */
+  abstract runElsewhere(owner: string): ReadonlySet<SessionId>
+
+  /**
    * The device running a turn of a session when it is another device, for inputs that only a running turn can apply
    * (stop, queue edits). Besides {@link runnerOf}'s live runner it counts a session the shared index marks as running
    * on another writing device, because a device whose build publishes no live runner still runs turns. A stale mark

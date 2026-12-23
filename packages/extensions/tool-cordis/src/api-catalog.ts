@@ -3753,6 +3753,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the writing device, or undefined when this device writes the session or it is not synced.',
       },
       {
+        signature: 'abstract runElsewhere(owner: string): ReadonlySet<SessionId>',
+        description: 'The sessions runnerOf names a device for, for a caller that asks about many at once: few sessions run at a time, so one call replaces a lookup per session.',
+        parameters: [{ name: 'owner', description: 'the account.' }],
+        returns: 'their ids, as of this call.',
+      },
+      {
         signature: 'turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined',
         description: 'The device running a turn of a session when it is another device, for inputs that only a running turn can apply (stop, queue edits). Besides runnerOf\'s live runner it counts a session the shared index marks as running on another writing device, because a device whose build publishes no live runner still runs turns. A stale mark costs one forwarded input that expires unapplied.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
@@ -4011,6 +4017,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'all projection values at the event cut.',
       },
       {
+        signature: 'async prepareHydration(session: Session, events: readonly SessionEvent[]): Promise<void>',
+        description: 'Fold what hydratePrepared needs ahead of it, letting other work of the process run in between.',
+        parameters: [{ name: 'session', description: 'exact unpublished Session retained by persistence.' }, { name: 'events', description: 'exact logical event prefix represented by the observation.' }],
+        throws: ['when a projection cannot fold the log, which {@link hydratePrepared} then reports as well.'],
+      },
+      {
         signature: 'async write(session: Session): Promise<void>',
         description: 'Durably checkpoint one live session NOW (all mandatory points call this; tests and carriers may too). The registry cut is snapshotted at this boundary (states are live references), then the session\'s record is replaced on the domain\'s write chain. NOT fail-soft — callers on the fail-soft paths contain it.',
         parameters: [{ name: 'session', description: 'the live session to checkpoint.' }],
@@ -4094,6 +4106,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Restore an exact cut and install its states on the supplied prepared Session. A later publication reuses these cells; ordinary live reads and event drive advance any constructor-owned suffix exactly once.',
         parameters: [{ name: 'session', description: 'exact prepared Session that owns the restored log prefix.' }, { name: 'checkpoint', description: 'persisted rows for this Session lifecycle.' }, { name: 'events', description: 'exact events at the observation cut.' }, { name: 'baseSeq', description: 'first supplied event sequence.' }],
         returns: 'all projection values at the supplied cut.',
+      },
+      {
+        signature: 'async prepareHydration( session: Session, checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], ): Promise<void>',
+        description: 'Fold the states hydrate needs and keep them on the prepared Session, letting other work of the process run in between, so that the `hydrate` after it only views them. Callers that ask for one Session at a time share one fold.',
+        parameters: [{ name: 'session', description: 'exact prepared Session that owns the restored log prefix.' }, { name: 'checkpoint', description: 'persisted rows for this Session lifecycle.' }, { name: 'events', description: 'the Session\'s exact events from seq 0.' }],
+        throws: ['what {@link restore} throws for these rows and events.'],
       },
     ],
   },
@@ -4241,6 +4259,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'the session id; omitted, the store mints `session-<n>`.' }, { name: 'options', description: 'seed events and/or creation metadata for the header. With `seedSource: \'persistence\'`, metadata and events must be fresh detached graphs whose ownership transfers to this call: they are validated and frozen in place through {@link Session.fromRestore}, so the caller must retain no mutable aliases.' }],
         returns: 'the constructed session, NOT yet in the store.',
         throws: ['if a session with `id` already exists, metadata is not a plain lossless-JSON record with valid scalar fields, or `meta.cwd` is a non-absolute path.'],
+      },
+      {
+        signature: '*restoring(id: SessionId, options: RestoredSessionOptions): Generator<undefined, Session, undefined>',
+        description: 'prepare a stored session as a computation that can pause between groups of events.',
+        parameters: [{ name: 'id', description: 'the stored session\'s id.' }, { name: 'options', description: 'the stored events and metadata, whose ownership transfers to the computation.' }],
+        returns: 'the computation, which returns the constructed session, NOT yet in the store.',
+        throws: ['at the first step when a session with `id` already exists.'],
       },
       {
         signature: 'enter(session: Session): () => void',
@@ -10831,7 +10856,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Session',
-    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Session;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    turnSender(claimed: readonly Message[] = []): MessageSender | undefined;\n    actor(claimed: readonly Message[] = []): string | undefined;\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n        opts?: InformationalIntent\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    requestContext(): RequestContext | undefined;\n    deriveMessages(): Message[];\n    deriveEventMessage(event: SessionEvent): Message | null;\n}',
+    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Session;\n    static *restoring(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Generator<undefined, Session, undefined>;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    turnSender(claimed: readonly Message[] = []): MessageSender | undefined;\n    actor(claimed: readonly Message[] = []): string | undefined;\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n        opts?: InformationalIntent\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    requestContext(): RequestContext | undefined;\n    deriveMessages(): Message[];\n    deriveEventMessage(event: SessionE /* …truncated — full shape in source */',
   },
   {
     name: 'SessionAccessRequest',

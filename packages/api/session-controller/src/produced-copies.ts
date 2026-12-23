@@ -16,23 +16,19 @@ const PRODUCED_MEDIA_TYPES: Readonly<Record<string, string>> = {
 }
 
 /**
- * The name of the produced file a tool result of the log names a stored copy for.
- * @param events - the Session log.
- * @param attachmentId - the copy's id.
- * @returns the produced file's base name from the latest result that names the copy, or undefined when none does.
+ * The stored copies of produced files one event names.
+ * @param event - an event of a Session log.
+ * @returns each copy's id with the produced file's base name; none unless the event is a tool result that names some.
  */
-export function producedCopyName(events: readonly SessionEvent[], attachmentId: string): string | undefined {
-  let path: string | undefined
-  for (const event of events) {
-    if (event.type !== 'tool/result') continue
-    const produced = (event.data.meta as { producedFiles?: unknown } | undefined)?.producedFiles
-    if (!Array.isArray(produced)) continue
-    for (const file of produced as unknown[]) {
-      const entry = file as { path?: unknown; attachmentId?: unknown } | null
-      if (entry?.attachmentId === attachmentId && typeof entry.path === 'string') path = entry.path
-    }
-  }
-  return path === undefined ? undefined : path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1)
+export function producedFileCopies(event: SessionEvent): readonly { readonly attachmentId: string; readonly name: string }[] {
+  if (event.type !== 'tool/result') return []
+  const produced = (event.data.meta as { producedFiles?: unknown } | undefined)?.producedFiles
+  if (!Array.isArray(produced)) return []
+  return (produced as unknown[]).flatMap((file) => {
+    const { path, attachmentId } = (file ?? {}) as { path?: unknown; attachmentId?: unknown }
+    if (typeof attachmentId !== 'string' || typeof path !== 'string') return []
+    return [{ attachmentId, name: path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1) }]
+  })
 }
 
 /**

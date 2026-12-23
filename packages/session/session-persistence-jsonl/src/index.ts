@@ -11,7 +11,6 @@ import z from '@deepseek-ai/schemastery'
 import { readdirSync } from 'node:fs'
 import { open, mkdir, readFile, readdir, realpath, link, rename, rm, stat, truncate, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
 import { randomBytes } from 'node:crypto'
 import {
@@ -45,7 +44,7 @@ import {
 import { ensureDurableDirectoryWin32, publishNewFileWin32, replaceFileWin32 } from './win32.ts'
 import { acquireSessionWriter } from './writer-lock.ts'
 import { consolidateZstdLog } from './consolidate.ts'
-import { mapConcurrent } from '@aeven/concurrency'
+import { mapConcurrent, Slices } from '@aeven/concurrency'
 
 export type { JsonlCompression } from './format.ts'
 
@@ -56,11 +55,10 @@ const DEFAULT_CONSOLIDATE_AFTER_SMALL_FRAMES = 64
 const CONSOLIDATION_SWEEP_MARKER = '.consolidation-sweep-1'
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
 /**
- * Internal scheduling constant, not deployment configuration: balance
- * frame-boundary event-loop yields against `setImmediate` overhead. One frame
- * remains an indivisible synchronous decode.
+ * How much decoded text a load parses between two points where it may pause. A frame holds up to 4 MiB of text, which
+ * takes tens of milliseconds to parse.
  */
-const ZSTD_DECODE_YIELD_INTERVAL_MS = 500
+const PARSE_STEP_BYTES = 128 * 1024
 
 /**
  * Internal scheduling constant, not deployment configuration: how many session
@@ -550,7 +548,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     if (frames.length === 0) throw new Error('empty or header-less Zstandard session log')
 
     const decoder = createZstdFrameDecoder()
-    let yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
+    const slices = new Slices()
     try {
       const decodedFrames = decoder.decode(buffer, frames)
       signal?.throwIfAborted()
@@ -561,15 +559,11 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       assertZstdHeaderFrame(headerFrame.value)
       const scanner = new SessionLogScanner(headerFrame.value)
 
-      let remainingFrames = frames.length - 1
       for (const plaintext of decodedFrames) {
-        signal?.throwIfAborted()
-        scanner.write(plaintext)
-        remainingFrames -= 1
-        if (remainingFrames > 0 && performance.now() >= yieldDeadline) {
-          await scheduler.yield()
+        for (let start = 0; start < plaintext.length; start += PARSE_STEP_BYTES) {
           signal?.throwIfAborted()
-          yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
+          scanner.write(plaintext.subarray(start, start + PARSE_STEP_BYTES))
+          if (slices.due) await slices.pause()
         }
       }
       signal?.throwIfAborted()

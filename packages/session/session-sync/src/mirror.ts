@@ -2418,6 +2418,14 @@ export class SessionMirror {
   }
 
   /**
+   * The sessions some device publishes live state for, the only ones {@link runnerOf} can name a device for.
+   * @returns their ids, those of this device's own sessions included.
+   */
+  publishedLive(): SessionId[] {
+    return [...this.docs?.live.doc.getMap<LiveEntry>('sessions').keys() ?? []] as SessionId[]
+  }
+
+  /**
    * The live state another device published for a session and stopped confirming without clearing it, such as a
    * desktop that fell asleep or lost its connection mid-turn.
    * @param sessionId - the session.

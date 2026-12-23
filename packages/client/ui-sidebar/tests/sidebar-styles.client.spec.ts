@@ -89,8 +89,12 @@ describe('SidebarRoot.module.css', () => {
       `${eased}, opacity var(--dsw-aeven-sidebar-transition-duration) linear`,
     )
     // The header's cluster fades with the body below it.
-    expect(declarations('.headerActions')?.get('transition'))
-      .toBe('opacity var(--dsw-aeven-sidebar-transition-duration) linear')
+    // The header's search and controls fade with the rows below them.
+    for (const seat of ['.headerLeading', '.headerActions']) {
+      expect(declarations(seat)?.get('opacity')).toBe('0')
+      expect(declarations(`.visible ${seat}`)?.get('opacity')).toBe('1')
+      expect(declarations(seat)?.get('transition')).toBe('opacity var(--dsw-aeven-sidebar-transition-duration) linear')
+    }
   })
 
   it('keeps the slotted brand row at the full artwork height', () => {
