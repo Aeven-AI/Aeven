@@ -269,9 +269,10 @@ const tagOf = (view: unknown): number | undefined => (view as { readonly __nativ
 
 /**
  * Let the native side set a box's transform, opacity and blur once its CSS animates one of them.
+ * @param arrival - called once the box has its view, where that comes after the effects of its first render, as in a popup.
  * @returns whether it does, so React Native must not.
  */
-function useMotion(tag: () => number | undefined, style: Computed, able: boolean): boolean {
+function useMotion(tag: () => number | undefined, style: Computed, able: boolean, arrival?: { current: (() => void) | undefined }): boolean {
   const on = useRef(false)
   if (able && canMove && style.driven !== undefined) on.current = true
   const pose = on.current ? poseOf(style) : undefined
@@ -282,29 +283,33 @@ function useMotion(tag: () => number | undefined, style: Computed, able: boolean
     const before = last.current
     last.current = style
     if (pose === undefined) return
-    const own = tag()
-    if (own === undefined) { sent.current = undefined; return }
-    const shown = style.display !== 'none'
-    const plays = shown ? style.driven?.key ?? '' : ''
-    const known = sent.current?.tag === own ? sent.current : undefined
-    if (known === undefined ? pose.key === REST_KEY && plays === '' : known.pose === pose.key && known.plays === plays) {
+    const send = (): void => {
+      const own = tag()
+      if (arrival !== undefined) arrival.current = own === undefined ? send : undefined
+      if (own === undefined) { sent.current = undefined; return }
+      const shown = style.display !== 'none'
+      const plays = shown ? style.driven?.key ?? '' : ''
+      const known = sent.current?.tag === own ? sent.current : undefined
+      if (known === undefined ? pose.key === REST_KEY && plays === '' : known.pose === pose.key && known.plays === plays) {
+        sent.current = { tag: own, pose: pose.key, plays, shown }
+        return
+      }
       sent.current = { tag: own, pose: pose.key, plays, shown }
-      return
+      const from = poseOf(before)
+      // The motion may only now have come to a view React Native had placed: it starts from there.
+      const joins = known === undefined && before !== style && before.display !== 'none' && from !== undefined
+      if (joins) moveView(own, from)
+      const timings = [style.driven?.placing, style.driven?.fading, ...(style.driven?.plays ?? []).filter(play => play.count >= 0).map(play => play.timing)]
+      // What the movement brings into view hears of it, though no layout changes.
+      checkVisibility()
+      busyFor(QUIET_MS + Math.max(0, ...timings.map(timing => timing === undefined ? 0 : timing.ms + timing.delayMs)))
+      const { placing, fading, softening } = (known?.shown === true || joins) && shown ? style.driven ?? {} : {}
+      moveView(own, {
+        ...pose, ...placing === undefined ? {} : { placing }, ...fading === undefined ? {} : { fading }, ...softening === undefined ? {} : { softening },
+        ...plays === (known?.plays ?? '') ? {} : { replay: true, plays: plays === '' ? [] : style.driven?.plays ?? [] }, flat: style.box.boxShadow === undefined,
+      })
     }
-    sent.current = { tag: own, pose: pose.key, plays, shown }
-    const from = poseOf(before)
-    // The motion may only now have come to a view React Native had placed: it starts from there.
-    const joins = known === undefined && before !== style && before.display !== 'none' && from !== undefined
-    if (joins) moveView(own, from)
-    const timings = [style.driven?.placing, style.driven?.fading, ...(style.driven?.plays ?? []).filter(play => play.count >= 0).map(play => play.timing)]
-    // What the movement brings into view hears of it, though no layout changes.
-    checkVisibility()
-    busyFor(QUIET_MS + Math.max(0, ...timings.map(timing => timing === undefined ? 0 : timing.ms + timing.delayMs)))
-    const { placing, fading, softening } = (known?.shown === true || joins) && shown ? style.driven ?? {} : {}
-    moveView(own, {
-      ...pose, ...placing === undefined ? {} : { placing }, ...fading === undefined ? {} : { fading }, ...softening === undefined ? {} : { softening },
-      ...plays === (known?.plays ?? '') ? {} : { replay: true, plays: plays === '' ? [] : style.driven?.plays ?? [] }, flat: style.box.boxShadow === undefined,
-    })
+    send()
   })
   return drives
 }
@@ -599,7 +604,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   // A box in a line of text is part of that text's view.
   const written = around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)
   const own = (): number | undefined => tagOf(mover.current ?? element.native)
-  const drives = useMotion(own, style, !sticks && !written)
+  const arrival = useRef<() => void>(undefined)
+  const drives = useMotion(own, style, !sticks && !written, arrival)
   const [wrapped] = useState(drives)
   const [hidden] = useState(() => drives && startsHidden(style))
   const at = drives ? poseOf(style)?.place : undefined
@@ -655,7 +661,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one end event per animation, whatever else restyles
   }, [animation, element])
 
-  const attach = (native: unknown): void => { element.native = native as NativeHandle | null; if (native !== null) owners.set(native as object, element) }
+  const attach = (native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }
   const onLayout = element.layoutListeners.size === 0 ? undefined : (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout
     if (Math.abs(width - element.layout.width) < 0.1 && Math.abs(height - element.layout.height) < 0.1) return

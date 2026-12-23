@@ -213,3 +213,5 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] A line with a code chip stood 2 to 3 px lower than web's, and lower than the number or the cell beside it
 - [x] Footnote markers: the number was not to be seen; in dark mode on web either (white on white)
 - [ ] Footnote markers natively about 2 px lower than on web (`top` of the raised text around them)
+- [x] With a popup open, a tap on the avatar first closed that popup and only then opened the account menu, as if queued (reported 2026-12-23, 10:30): its opening waited for the server's answer about notifications. Filmed: both move at once, and the menu opens 0.3 s sooner on its own as well
+- [ ] Dragging the left sidebar to the side closes it, following the finger; the right sidebar likewise if it fits (asked 2026-12-23, 10:35)
