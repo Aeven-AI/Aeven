@@ -71,3 +71,19 @@
     overflow: visible;
   }
 }
+
+/* The corner's controls leave with the conversation's bar while one types sideways; a sidebar keeps them. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .frame[data-rightbar-collapsed] .cornerDock {
+    transition:
+      filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      z-index 0s linear var(--dsw-aeven-sidebar-transition-duration),
+      opacity 150ms linear;
+  }
+}
+@media (orientation: landscape) and (max-height: 240px) {
+  .frame[data-rightbar-collapsed] .cornerDock {
+    visibility: hidden;
+    opacity: 0;
+  }
+}

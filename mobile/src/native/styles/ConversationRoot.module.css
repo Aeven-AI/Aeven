@@ -55,8 +55,27 @@
   }
 }
 
-/* Sideways a keyboard leaves room for the bar and the composer only: to-dos, goal and queue come back with its closing. */
+/* Sideways a keyboard leaves room for the composer only: the top bar (with AppFrame.module.css), to-dos, goal and queue
+   come back with its closing. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .header,
+  .header .titleRow {
+    transition: opacity 150ms linear;
+  }
+  .header .navFold {
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      z-index 0s linear var(--dsw-aeven-sidebar-transition-duration),
+      opacity 150ms linear;
+  }
+}
 @media (orientation: landscape) and (max-height: 240px) {
+  .header,
+  .header .navFold,
+  .header .titleRow {
+    visibility: hidden;
+    opacity: 0;
+  }
   .dockFrame {
     display: none;
   }
