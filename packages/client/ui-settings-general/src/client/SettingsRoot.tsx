@@ -32,7 +32,7 @@ function usePageVisible(): boolean {
  * empty-Hero fact is active. Visible dialog chrome belongs to the step, so a
  * mounted-but-deciding step paints nothing here.
  */
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { memo, startTransition, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import {
@@ -193,7 +193,8 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
   const nextToMount = rows.find(row => !mounted.includes(row.id))?.id
   useEffect(() => {
     if (nextToMount === undefined) return
-    return whenIdle(() => { setMounted(previous => previous.includes(nextToMount) ? previous : [...previous, nextToMount]) })
+    // A transition draws in slices, so a press that comes meanwhile is answered first.
+    return whenIdle(() => { startTransition(() => { setMounted(previous => previous.includes(nextToMount) ? previous : [...previous, nextToMount]) }) })
   }, [nextToMount])
 
   useEffect(() => {

@@ -1403,9 +1403,11 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
   const height = ownHeight ?? stated('height')
   // An image without a stated box takes its file's own size, which has to be read before there is a view to load it.
   const unsized = source !== undefined && natural === undefined && (width === undefined || height === undefined) && aspectRatio === undefined
-  const uri = source === undefined ? undefined : new URL(source, window.location.href).href
+  // An address that carries the picture itself is whole already, and reading through it takes time for each of a long list.
+  const carried = source?.startsWith('data:') === true
+  const uri = source === undefined || carried ? source : new URL(source, window.location.href).href
   const headers = source !== undefined && typeof window.imageHeaders === 'function' ? (window.imageHeaders as (url: string) => Record<string, string>)(source) : undefined
-  const drawing = uri !== undefined && /^data:image\/svg\+xml|\.svg(?:[?#&]|$)/u.test(uri)
+  const drawing = uri !== undefined && (carried ? uri.startsWith('data:image/svg+xml') : /\.svg(?:[?#&]|$)/u.test(uri))
   const fromServer = drawing && uri.startsWith(`${window.location.origin}/`)
   const file = useServed(fromServer ? uri : undefined, headers, () => { dispatch(element, new DomEvent('error')) })
   useLayoutEffect(() => {
