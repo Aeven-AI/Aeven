@@ -5,6 +5,7 @@ import { MarkdownText } from '@aeven/client-ui-primitives'
 import Authenticate from '../../../packages/client/ui-auth-aeven/src/client/auth/views/Authenticate'
 import { HistoryDialog } from '../../../packages/client/ui-sidebar-files/src/client/VersionsDialog'
 import { en } from '../../../packages/client/ui-sidebar-files/src/client/locales'
+import { ReasoningRow } from '../../../packages/client/ui-chat/src/client/chat/ReasoningRow'
 import { CodeView } from '../native/CodeView'
 import { bodyPortals } from './elements'
 
@@ -24,6 +25,20 @@ export function specimen(text: string | undefined, top = 0, streaming = false): 
       <div style={{ position: 'absolute', top: -top, left: 0, right: 0, padding: '52px 16px 0' }}>
         <MarkdownText text={text} labels={LABELS} streaming={streaming} />
       </div>
+    </div>
+  ))
+}
+
+/**
+ * Show a thinking row over the whole app, or take it away.
+ * @param text - the thoughts, or undefined for none.
+ * @param running - whether they are still arriving.
+ */
+export function thinking(text: string | undefined, running = false): void {
+  if (text === undefined) { bodyPortals.delete(ID); return }
+  bodyPortals.set(ID, (
+    <div data-specimen="" data-chat-flow="" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-alias-bg-base)', padding: '102px 16px 0' }}>
+      <ReasoningRow text={text} running={running} t={((key: string) => key === 'message.think' ? 'Think' : key) as never} />
     </div>
   ))
 }

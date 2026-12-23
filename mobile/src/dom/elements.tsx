@@ -840,7 +840,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     // A button centres its text in the height it is given; a text view of that height starts at its top.
     const seated = tag === 'button' && (box.height !== undefined || box.minHeight !== undefined)
     const plain = !seated && !around.inText && style.blur === 0 && !hazes(style) && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
-    if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, box] as never}>{inner(true, texts(content))}</Run>
+    if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, lineKept(style, list), box] as never}>{inner(true, texts(content))}</Run>
     const line = <Text {...lines} selectable={style.selectable} style={[style.text, seated ? oneLine : undefined] as never}>{inner(true, texts(content))}</Text>
     body = !hung(before, true) && !hung(after, true) ? line : (
       <>
@@ -864,9 +864,11 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     ? [box, { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: style.css['text-align'] === 'center' ? 'center' : 'flex-start' }]
     // A button centres its content down its height, and across it what is in a line; a block in it starts at its edge.
     : tag === 'button' && !style.flex ? [box, textRun || known?.some(isBlock) === true ? { justifyContent: 'center' } : { alignItems: 'center', justifyContent: 'center' }] : box
+  // What is as wide as its words in a row that cuts it off sticks out of the row. Natively only a scrolling box leaves its content that room.
+  const roomy = style.flex && box.overflow === 'hidden' && !(style.css['flex-direction'] ?? 'row').startsWith('column') && list.some(child => childDisplay(node, child)?.css['width'] === 'max-content')
   const blurred = style.blur > 0 || hazes(style) ? <Backdrop element={element} style={style} /> : null
   // What is hung in the box here is placed by it, which a `static` box natively leaves to one around it.
-  const holding = (marker !== undefined || piled) && style.box.position === 'static' ? [arranged, HOLDS, piled && fitsAll(style) ? PILED : undefined] : arranged
+  const holding = (marker !== undefined || piled) && style.box.position === 'static' ? [arranged, HOLDS, piled && fitsAll(style) ? PILED : undefined] : roomy ? [arranged, ROOMY] : arranged
 
   let view: ReactElement
   if (style.scrollX || style.scrollY) {
@@ -1217,6 +1219,18 @@ function listMarker(style: Computed, element: DomElement): ReactNode {
 }
 
 /** A field of one line centres its text whatever its line height, as a browser's does. */
+/**
+ * A line as high as CSS makes it, also in a row that is less high: it sticks out of the row on both sides, where a native
+ * text would be made as high as the row.
+ */
+function lineKept(style: Computed, list: readonly ReactNode[]): { readonly minHeight: number } | undefined {
+  const { height, minHeight, maxHeight, paddingTop, paddingBottom, borderTopWidth, borderBottomWidth, borderWidth } = style.box
+  if (style.text.lineHeight === undefined || height !== undefined || minHeight !== undefined || maxHeight !== undefined || list.every(isBlank)) return undefined
+  const around = [paddingTop, paddingBottom, borderTopWidth ?? borderWidth, borderBottomWidth ?? borderWidth]
+  return { minHeight: around.reduce<number>((sum, part) => sum + (typeof part === 'number' ? part : 0), style.text.lineHeight) }
+}
+
+const ROOMY = { overflow: 'scroll' as const }
 const ONE_LINE = { lineHeight: undefined }
 const CAPITALS: Readonly<Record<string, 'none' | 'sentences' | 'words' | 'characters'>> = { none: 'none', off: 'none', sentences: 'sentences', on: 'sentences', words: 'words', characters: 'characters' }
 

@@ -66,7 +66,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Long file paths and code chips overlap the text (a chip wider than the line now has lines of its own, as on web); code in a heading was cut at its edges
 - [x] Loader with fade when a conversation opens (screenshots every 0.25 s: loader, fade, content at its end)
 - [ ] Long conversations load without jumping up and down
-- [ ] Thinking and reasoning rows
+- [x] Thinking and reasoning rows: icons and dots stood 2 px above their text (a line is as high as its CSS line now, also in a lower row; the tabs in Settings sit right by it too), and while thinking the row showed the first words with "…" where the web follows the newest. Compared with web's boxes and filmed on Android, 2026-12-23, 14:45; iPhone still to look at
 - [ ] Scroll-down button and scroll behaviour
 - [ ] Goals and to-dos in the composer
 - [x] Text alignment and font size on buttons (sizes and places equal to web in the conversation, composer, menus and Settings)

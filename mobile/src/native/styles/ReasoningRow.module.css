@@ -1,0 +1,14 @@
+/* Yoga takes a minimum of 100% from the row's width before it shrank, so the arriving line has none here: it starts at
+   the left, and goes to the end once it is found longer than the row. The row's box is as high as its line. */
+.summary[data-streaming] {
+  justify-content: flex-start;
+  height: 1.75rem;
+}
+
+.summary[data-streaming][data-overflowing] {
+  justify-content: flex-end;
+}
+
+.summary[data-streaming] .summaryText {
+  min-width: 0;
+}
