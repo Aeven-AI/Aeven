@@ -678,6 +678,40 @@ describe('workspace browser rows', () => {
     expect(screen.getByText('Renamed')).toBeTruthy()
   })
 
+  it('draws a Workspace row again only when something it shows has changed, and calls the newest functions', () => {
+    const group: GroupNode = {
+      key: 'still', workspaceId: wid('still'), isBuiltIn: false, managed: false, remote: false, shared: false, files: null, cwd: '/projects/still', createdAt: 0, label: 'Still',
+      sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
+    }
+    // Each draw of a row reads its controls' labels.
+    const label = vi.fn(makeTranslate(zh, commonZh))
+    const row = (next: GroupNode, onToggle: () => void, onRename: () => void, bind?: () => void) => (
+      <ProjectRowItem
+        group={next} onToggle={onToggle} onCreate={vi.fn()} t={label}
+        newSessionHref={() => ({ href: '/c/new-1', sessionId: sid('session-new-1') })}
+        actions={{ rename: onRename, delete: vi.fn(), bind }}
+      />
+    )
+    const first = vi.fn()
+    const newest = vi.fn()
+    const view = render(row(group, first, first))
+    expect(label).toHaveBeenCalled()
+    label.mockClear()
+    view.rerender(row({ ...group, sessions: [] }, newest, newest))
+    expect(label).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('treeitem'))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Still”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }))
+    expect(first).not.toHaveBeenCalled()
+    expect(newest).toHaveBeenCalledTimes(2)
+    // An action the row did not offer before, and another name, are drawn.
+    view.rerender(row(group, newest, newest, vi.fn()))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Still”的操作' }))
+    expect(screen.getByRole('menuitem', { name: '链接工作区' })).toBeTruthy()
+    view.rerender(row({ ...group, label: 'Renamed' }, newest, newest))
+    expect(screen.getByText('Renamed')).toBeTruthy()
+  })
+
   it('keeps a row\'s ring when it becomes the selected Session, and lays the arrow over it', () => {
     const node: SessionNode = {
       id: sid('ring'), title: 'Ring', blank: false, untitled: false, running: false,

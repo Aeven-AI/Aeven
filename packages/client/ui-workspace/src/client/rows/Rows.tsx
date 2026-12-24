@@ -183,23 +183,8 @@ function groupLabel(group: GroupNode, t: RowTranslate): string {
   }
 }
 
-/**
- * Project (workspace) header row: folder + title, where the folder itself is
- * the fold state (open while the group is expanded, closed while it is
- * folded); row hover reveals the options and create controls, and dwelling on a real
- * Workspace shows its hover card (the ungrouped bucket has none).
- * `containsCurrent` arrives on the node (derivation fact, no renderer scan).
- * @param props.group - derived group node.
- * @param props.onToggle - expand/collapse the group.
- * @param props.newSessionHref - mint the address the row's New Session link names.
- * @param props.onCreate - start a New Session in this row's Workspace.
- * @param props.actions - real-Workspace actions; absent for the ungrouped bucket.
- * @param props.menu - the row's own menu, in place of the Workspace actions, for a Trash row.
- * @param props.drag - optional workspace-row drag wiring.
- * @param props.t - the browser root's locale seat.
- * @returns the row element.
- */
-export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, actions, menu, drag, t }: {
+/** What a Workspace row shows, and what its controls do. */
+interface ProjectRowProps {
   group: GroupNode
   onToggle: () => void
   /** Mint the address for a browser-owned open of this row's New Session link. */
@@ -222,6 +207,37 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
   /** Present only for real Workspace rows in the grouped view. */
   drag?: WorkspaceRowDragProps | undefined
   t: RowTranslate
+}
+
+/**
+ * Project (workspace) header row: folder + title, where the folder itself is
+ * the fold state (open while the group is expanded, closed while it is
+ * folded); row hover reveals the options and create controls, and dwelling on a real
+ * Workspace shows its hover card (the ungrouped bucket has none).
+ * `containsCurrent` arrives on the node (derivation fact, no renderer scan).
+ * @param props.group - derived group node.
+ * @param props.onToggle - expand/collapse the group.
+ * @param props.newSessionHref - mint the address the row's New Session link names.
+ * @param props.onCreate - start a New Session in this row's Workspace.
+ * @param props.actions - real-Workspace actions; absent for the ungrouped bucket.
+ * @param props.menu - the row's own menu, in place of the Workspace actions, for a Trash row.
+ * @param props.drag - optional workspace-row drag wiring.
+ * @param props.t - the browser root's locale seat.
+ * @returns the row element.
+ */
+export function ProjectRowItem(props: ProjectRowProps) {
+  // The functions are new with every list change, which rarely changes what the row shows: they are called through here.
+  const latest = useRef(props)
+  latest.current = props
+  return <ProjectRow {...props} latest={latest} />
+}
+
+/** The Workspace actions a row's menu offers where they are given. */
+const OPTIONAL_ACTIONS = ['bind', 'sendCopy', 'transfer', 'together', 'installGit', 'compare'] as const
+
+const ProjectRow = memo(function ProjectRow({ group, actions, menu, drag, t, latest }: ProjectRowProps & {
+  /** The newest props, whose functions may be newer than those of the last draw. */
+  latest: { readonly current: ProjectRowProps }
 }) {
   const row = group
   const label = groupLabel(row, t)
@@ -245,7 +261,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
    * rather than one that would start a chat somewhere else.
    */
   const [newSession, setNewSession] = useState(() => (
-    row.workspaceId === undefined || row.managed ? undefined : newSessionHref().href
+    row.workspaceId === undefined || row.managed ? undefined : latest.current.newSessionHref().href
   ))
   // Delete workspace moves it to the Trash with its sessions, from where it can
   // be restored, so the row reads like the others rather than as destructive.
@@ -275,16 +291,16 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
       className={clsx(css.projectRow, menuOpen && css.menuOpen)}
       role="treeitem"
       aria-expanded={row.expanded}
-      onClick={onToggle}
+      onClick={() => { latest.current.onToggle() }}
       draggable={drag !== undefined}
       onDragStart={drag === undefined
         ? undefined
         : (e) => {
           e.dataTransfer.effectAllowed = 'move'
           e.dataTransfer.setData('text/plain', row.key)
-          drag.start()
+          latest.current.drag?.start()
         }}
-      onDragEnd={drag?.end}
+      onDragEnd={drag === undefined ? undefined : () => { latest.current.drag?.end() }}
     >
       <span className={clsx(css.slot, css.folder)}>
         {row.expanded ? <IconLucideFolderOpen /> : <IconLucideFolder />}
@@ -300,6 +316,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
             items={menu?.items ?? workspaceMenuItems}
             onSelect={(id) => {
               setMenuOpen(false)
+              const { actions, menu } = latest.current
               if (menu !== undefined) {
                 menu.onSelect(id)
                 return
@@ -378,8 +395,8 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
                 // the browser, which owns the window it can open this address
                 // in.
                 event.preventDefault()
-                onCreate()
-                setNewSession(newSessionHref().href)
+                latest.current.onCreate()
+                setNewSession(latest.current.newSessionHref().href)
               }}
             >
               {/* The New Session mark itself, so the row's add affordance and the
@@ -391,7 +408,13 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
       </span>
     </div>
   )
-}
+}, (before, after) =>
+  shallowEqual({ ...before.group, sessions: undefined }, { ...after.group, sessions: undefined })
+  && (before.actions === undefined) === (after.actions === undefined)
+  && OPTIONAL_ACTIONS.every(name => (before.actions?.[name] === undefined) === (after.actions?.[name] === undefined))
+  && before.menu === after.menu
+  && (before.drag === undefined) === (after.drag === undefined)
+  && before.t === after.t)
 
 /* v8 ignore next 3 -- closed-union backstop; only reached if a value is forged */
 function assertNever(value: never): never {
