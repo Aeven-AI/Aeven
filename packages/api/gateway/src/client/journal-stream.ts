@@ -119,6 +119,11 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
    * needed exactly when this is set.
    */
   private windowEnd: Cursor | undefined
+  /**
+   * Cursor of the window a plain request opened while no follow generation had delivered its own. The first
+   * generation's opening page is published only when it differs from that window.
+   */
+  private firstReadCursor: Cursor | undefined
   private started = false
   private opened = false
   private disposed = false
@@ -169,6 +174,20 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
   protected abstract readPage(request: PageRequest, through: Cursor, signal: AbortSignal): Promise<Page>
 
   /**
+   * Read the opening window by a plain request, for a domain whose Host serves one. The window is published when it
+   * arrives before the first follow generation's opening frame, so opening does not wait for the stream carrier.
+   * @param _request - opening-window request.
+   * @param _signal - cancellation lifetime shared with the logical stream.
+   * @returns the opening cursor and page, or `undefined` when the domain has no such read or it failed.
+   */
+  protected readOpening(
+    _request: PageRequest,
+    _signal: AbortSignal,
+  ): Promise<{ readonly cursor: Cursor; readonly page: Page } | undefined> {
+    return Promise.resolve(undefined)
+  }
+
+  /**
    * Derive an unbounded-tail request from the initial page request.
    * @param initial - request used to open the journal window.
    * @returns request suitable for reconnect and gap repair.
@@ -181,7 +200,8 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
   }
 
   /**
-   * Establish follow and publish the opening snapshot carried by its first frame.
+   * Establish follow and publish the opening window: the one {@link readOpening} returns when it arrives first,
+   * otherwise the snapshot carried by the first follow frame.
    * @param request - initial tail-page request.
    * @returns after the first complete window is published.
    */
@@ -191,6 +211,21 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     this.initialRequest = request
     const iterator = this.stream[Symbol.asyncIterator]()
     try {
+      const following = this.nextResult(iterator)
+      // A failed plain read leaves opening to the follow generation, which reports the failure when it is one.
+      const read = this.readOpening(request, this.stream.signal).catch(() => undefined)
+      const arrived = await Promise.race([
+        following.then(() => undefined),
+        // A read that returns nothing never wins the race.
+        read.then(opening => opening ?? following.then(() => undefined)),
+      ])
+      if (arrived !== undefined && !this.disposed) {
+        this.replaceFromOpening(arrived.page, arrived.cursor)
+        this.firstReadCursor = arrived.cursor
+        this.opened = true
+        this.done = this.consume(iterator)
+        return
+      }
       const first = await this.takeNext(iterator)
       if (first.done) throw protocolViolation(`${this.options.name} ended before its opening cursor`)
       this.replaceGeneration(first.value, false)
@@ -343,7 +378,7 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
         const next = await this.takeNext(iterator)
         if (next.done) return
         const item = next.value
-        if (item.generation !== this.generation) {
+        if (item.generation !== this.generation || this.firstReadCursor !== undefined) {
           this.replaceGeneration(item, true)
           continue
         }
@@ -361,7 +396,15 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     initial: JournalStreamItem<Page, Entry, Cursor>,
     resumed: boolean,
   ): void {
-    const opening = this.opening(initial, resumed)
+    // The generation after a plain read is the stream's first, and its snapshot may have been read before that
+    // plain read was, so it is not held to the resume order.
+    const firstRead = this.firstReadCursor
+    this.firstReadCursor = undefined
+    const opening = this.opening(initial, resumed && firstRead === undefined)
+    if (firstRead !== undefined && this.sameWindow(opening.cursor, firstRead)) {
+      this.setResumeCursor(opening.cursor)
+      return
+    }
     this.replaceFromOpening(opening.page, opening.cursor)
   }
 
@@ -382,6 +425,15 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     this.generation = item.generation
     item.accept()
     return { cursor, page: item.value.page }
+  }
+
+  /**
+   * Whether a generation that opens at `cursor` adds nothing to the window a plain read published: the read ended
+   * at the same cursor and the window still reaches it, so the generation's page holds entries already published.
+   */
+  private sameWindow(cursor: Cursor, firstRead: Cursor): boolean {
+    return this.options.compare(cursor, firstRead) === 0 && this.windowEnd === undefined
+      && this.lastCursor !== undefined && this.options.compare(this.lastCursor, firstRead) === 0
   }
 
   /** Publish a generation's opening page without issuing a second Remote call. */

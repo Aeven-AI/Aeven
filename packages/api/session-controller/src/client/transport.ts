@@ -208,6 +208,25 @@ export class SessionEventStream extends RemoteJournalStream<
   }
 
   /** @inheritdoc */
+  protected override async readOpening(
+    request: ClientSessionPageRequest,
+    signal: AbortSignal,
+  ): Promise<{ readonly cursor: number; readonly page: SessionJournalPage } | undefined> {
+    // A Host of an earlier release has no such method.
+    const session: { readonly opening?: SessionRemote['opening'] } = this.remote.session
+    const result = await session.opening?.({
+      address: this.address,
+      ...(request.maxMessages === undefined ? {} : { maxMessages: request.maxMessages }),
+    }, signal)
+    if (result?.ok !== true) return undefined
+    const { cursor, records, hasMore, hiddenThrough, projections } = result.value
+    return {
+      cursor,
+      page: { records, hasMore, ...(hiddenThrough === undefined ? {} : { hiddenThrough }), projections },
+    }
+  }
+
+  /** @inheritdoc */
   protected override async readPage(
     request: ClientSessionPageRequest,
     throughSeq: number,

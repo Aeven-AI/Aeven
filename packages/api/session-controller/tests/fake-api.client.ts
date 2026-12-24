@@ -13,6 +13,7 @@ import type {
   SessionControlFrame,
   SessionFollowFrame,
   SessionFollowRequest,
+  SessionOpening,
   SessionPage,
   SessionPageRequest,
   SessionProjectionBaseline,
@@ -21,7 +22,7 @@ import type {
 } from '@aeven/api-session-controller/types'
 import type { WorkspaceRemote } from '@aeven/api-workspace-controller/client'
 import type { WorkspaceFollowFrame } from '@aeven/api-workspace-controller/types'
-import type { RemoteFailure, RemoteResult } from '@aeven/typert-protocol'
+import { RemoteError, type RemoteFailure, type RemoteResult } from '@aeven/typert-protocol'
 import {
   RemoteStream,
   type RemoteStreamOptions,
@@ -126,7 +127,12 @@ export class FakeApiClient {
   readonly followStarts: SessionId[] = []
 
   // Programmable slots (defaults answer OK-empty); reassign per case.
-  onList: (payload: unknown) => Promise<RemoteResult<{ items: never[] }>> = () => Promise.resolve(ok({ items: [] }))
+  /** Answer of the plain opening read; a failure by default, which leaves opening to the follow snapshot. */
+  onOpening: (request: SessionFollowRequest) => Promise<RemoteResult<SessionOpening>> =
+    () => Promise.resolve(err(new RemoteError('gateway/internal', 'no plain opening', {})))
+
+  onList: (payload: unknown) => Promise<RemoteResult<{ items: never[]; revision?: string; unchanged?: true }>> =
+    () => Promise.resolve(ok({ items: [] }))
   /** What the signed-in caller may do with every Session. */
   callerAccess: 'write' | 'manage' = 'write'
   onSearch: (payload: unknown) => Promise<RemoteResult<{ items: SessionSearchItem[]; hasMore: boolean }>> =
@@ -262,6 +268,7 @@ export class FakeApiClient {
         ),
         workspacePathApplications: () => Promise.resolve(ok([])),
         page: request => this.page(request),
+        opening: request => this.onOpening(request),
         follow: (request, signal) => this.openFollow(request, signal),
         control: signal => this.openControl(signal),
       },
@@ -279,6 +286,7 @@ export class FakeApiClient {
         ),
       },
       workspace: {
+        list: () => Promise.resolve(err(new RemoteError('gateway/internal', 'no plain list', {}))),
         create: payload => this.record('workspace.create', payload, this.onWorkspaceCreate(payload)),
         rename: payload => this.record('workspace.rename', payload, this.onWorkspaceRename(payload)),
         bind: payload => this.record('workspace.bind', payload, this.onWorkspaceRename(payload)),

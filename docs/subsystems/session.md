@@ -1007,6 +1007,15 @@ selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<ModelSel
 @Remote('page') page(request: SessionPageRequest, signal: AbortSignal): Promise<SessionPage>
 
 /**
+ * Read one Session's opening window by a plain request. A Client reads it this way so a conversation's first page
+ * does not wait for the stream carrier to open; {@link follow} then delivers the events after it.
+ * @param request - durable address and page budget.
+ * @param signal - cancellation for persistence reads.
+ * @returns the newest page and projection baseline at the Session's current cursor.
+ */
+@Remote('opening') opening(request: SessionFollowRequest, signal: AbortSignal): Promise<SessionOpening>
+
+/**
  * Follow one Session log from its opening or resume cursor.
  * @param request - durable address and last committed sequence already held by the caller.
  * @param signal - cancellation owned by the Remote stream carrier.

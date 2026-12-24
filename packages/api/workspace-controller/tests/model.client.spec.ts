@@ -100,6 +100,10 @@ class FakeWorkspaceRemote implements WorkspaceRemote {
   ) => Promise<RemoteResult<WorkspaceArchiveValue>> = request =>
     Promise.resolve(remoteOk({ archivedSessionIds: [request.sessionId] }))
 
+  list(): Promise<RemoteResult<never>> {
+    return Promise.resolve(workspaceError(new RemoteError('gateway/internal', 'no plain list', {})))
+  }
+
   create(request: WorkspaceCreateRequest): Promise<RemoteResult<WorkspaceCreateValue>> {
     this.record('create', request)
     return this.onCreate(request)

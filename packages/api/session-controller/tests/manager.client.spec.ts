@@ -59,10 +59,32 @@ describe('list lifecycle', () => {
     gate.resolve(ok({ items: [summary(S2, { updatedAt: 200 }), summary(S1)] as never[] }))
     await Promise.all([first, second])
     // One rows request for both callers; no Session is open, so no request reads complete hints.
-    expect(api.callsOf('session.list')).toEqual([{ projections: ['title', 'schedule', 'subagentTiming', 'tokenUsage'] }])
+    expect(api.callsOf('session.list')).toEqual([{
+      projections: ['title', 'schedule', 'subagentTiming', 'tokenUsage'],
+      rootProjections: ['title', 'schedule'],
+    }])
     const snapshot = manager.getListSnapshot()
     expect(snapshot.state).toBe('idle')
     expect(snapshot.items.map(i => i.sessionId)).toEqual([S2, S1])
+  })
+
+  it('asks after a reconnect only for rows that differ from the ones it holds, and keeps its rows when none does', async () => {
+    const api = new FakeApiClient()
+    api.onList = () => Promise.resolve(ok({ items: [summary(S1)] as never[], revision: 'r1' }))
+    const manager = new SessionManager(fakeRemote(api))
+    await manager.refreshList()
+
+    api.onList = () => Promise.resolve(ok({ items: [], revision: 'r1', unchanged: true as const }))
+    manager.handleConnected()
+    await vi.waitFor(() => { expect(api.callsOf('session.list')).toHaveLength(2) })
+    await vi.waitFor(() => { expect(manager.getListSnapshot().state).toBe('idle') })
+
+    expect(api.callsOf('session.list')[1]).toMatchObject({ unlessRevision: 'r1' })
+    expect(manager.getListSnapshot().items.map(item => item.sessionId)).toEqual([S1])
+
+    // A refresh the user or a reach change asks for reads every row.
+    await manager.refreshList()
+    expect(api.callsOf('session.list')[2]).not.toHaveProperty('unlessRevision')
   })
 
   it('reads complete hints only for the Sessions this client opens', async () => {

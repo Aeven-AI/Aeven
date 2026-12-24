@@ -731,6 +731,14 @@ Host service backing the generated `ctx.remote.workspace` namespace.
 @Remote('unarchiveSession') unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue>
 
 /**
+ * Read the calling account's complete Workspace projection once. A Client reads it by a plain request so its first
+ * Workspace list does not wait for the stream carrier to open; {@link follow} then replaces it with a baseline
+ * that later increments apply to.
+ * @returns the caller's active Workspaces, archived Session identities, and Trash.
+ */
+@Remote('list') list(): Promise<WorkspaceBaseline>
+
+/**
  * Stream a complete Workspace baseline followed by ordered increments.
  * @param signal - generation cancellation.
  * @returns baseline followed by ordered Workspace increments.

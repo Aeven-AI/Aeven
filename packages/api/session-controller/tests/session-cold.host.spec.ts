@@ -231,6 +231,57 @@ describe('sessions.list cold merge', () => {
   })
 })
 
+describe('complete list for a page load', () => {
+  async function listing(values: () => Record<string, unknown>): Promise<ReturnType<typeof createSessionTestRemote>> {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    providePersistence(ctx, {
+      list: () => Promise.resolve([
+        header('root', 100),
+        header('child', 200, { parentSession: sid('root'), origin: 'subagent' }),
+      ]),
+      inspect: vi.fn(),
+    })
+    ctx.provide('sessionProjectionCache', {
+      cachedSnapshot: () => ({ asOfSeq: 1, values: values() }),
+    } as never)
+    return createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+  }
+
+  const rows = { projections: ['title', 'tokenUsage'], rootProjections: ['title'] }
+
+  it('sends a row the keys its kind of Session draws', async () => {
+    const remote = await listing(() => ({ title: 'Named', tokenUsage: { input: 9 } }))
+
+    const response = await remote.list(request(rows))
+
+    if (!response.ok) throw new Error('unreachable')
+    const byId = Object.fromEntries(response.value.items.map(item => [item.sessionId, item.projections?.values]))
+    expect(byId['root']).toEqual({ title: 'Named' })
+    expect(byId['child']).toEqual({ title: 'Named', tokenUsage: { input: 9 } })
+  })
+
+  it('answers without rows while they equal the ones the caller last read, and with rows once one differs', async () => {
+    let title = 'Named'
+    const remote = await listing(() => ({ title }))
+    const first = await remote.list(request(rows))
+    if (!first.ok || first.value.revision === undefined) throw new Error('unreachable')
+    const held = { ...rows, unlessRevision: first.value.revision }
+
+    expect(await remote.list(request(held))).toEqual({
+      ok: true,
+      value: { items: [], revision: first.value.revision, unchanged: true },
+    })
+
+    title = 'Renamed'
+    const changed = await remote.list(request(held))
+    if (!changed.ok) throw new Error('unreachable')
+    expect(changed.value.unchanged).toBeUndefined()
+    expect(changed.value.items).toHaveLength(2)
+    expect(changed.value.revision).not.toBe(first.value.revision)
+  })
+})
+
 describe('attached updatedAt tracks human prompts', () => {
   it('ignores pickup and non-prompt work after the latest human message', async () => {
     const ctx = new Context()
