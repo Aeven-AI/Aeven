@@ -33,7 +33,8 @@
     left: 0;
     width: 400px;
   }
-
+}
+@media (min-width: 901px) {
   .stepOpen[data-code] {
     position: relative;
     display: block;

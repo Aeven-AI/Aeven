@@ -743,6 +743,13 @@
   }
 }
 
+/* Beside the stage a code leaves its words too little room here, so the two stand below each other. */
+@media (max-width: 900px) {
+  .stepOpen[data-code] {
+    display: flex;
+  }
+}
+
 /* On a narrow window, or a phone turned sideways, the modal fills the screen as the settings do (ui-settings-general `.panel`), and all of it stands
    in one column that scrolls under the heading. */
 @media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
