@@ -33,8 +33,13 @@
   gap: 16px;
 }
 
+/* The report keeps inside a narrow window: a bundle address in it is one long word. */
 .card[data-avn-boot-failed] {
-  align-items: flex-start;
+  align-items: stretch;
+  width: 100%;
+  max-width: 512px;
+  padding: 0 16px;
+  box-sizing: border-box;
 }
 
 .wordmark {
@@ -105,4 +110,5 @@
   line-height: 1.125rem;
   color: var(--dsw-alias-label-secondary, var(--avn-boot-label-secondary));
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
