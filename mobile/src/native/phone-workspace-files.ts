@@ -36,6 +36,9 @@ export interface CopyOwner {
   follow(session: string, tell: (changes: readonly CopyChange[]) => void): () => void
 }
 
+/** How long the first question about a workspace's write access waits for the Host before the copy answers alone. */
+const ACCESS_WAIT_MS = 2000
+
 /** Calls that read, with the place of their path among the arguments. */
 const READS: Readonly<Record<string, number>> = { list: 1, read: 1, open: 1, count: 1, search: 2 }
 /** Calls that change the copy. */
@@ -99,10 +102,20 @@ export function copyInFront(files: object, owner: CopyOwner): Record<string, Cal
     }) as Call)
   }
 
-  replace('access', ask => ((session: string, ...rest: unknown[]): unknown => owner.copyOf(session) === undefined
-    ? (ask as (...all: unknown[]) => unknown)(session, ...rest)
-    // A delete goes on to the Host, which keeps what it removes where it has a trash; the copy itself keeps nothing.
-    : Promise.resolve({ ok: true, value: { writable: true, reason: null, trash: false, watch: true } })) as Call)
+  // Whether the workspace may be changed and whether a delete can be undone are the Host's to say: the mirror brings
+  // every change there. Without a connection the Host's last answer stands, and before any answer a delete counts as final.
+  const allowed = new Map<string, { readonly writable: boolean; readonly reason: unknown; readonly trash: boolean }>()
+  replace('access', ask => (async (session: string, ...rest: unknown[]): Promise<unknown> => {
+    const copy = owner.copyOf(session)
+    if (copy === undefined) return (ask as (...all: unknown[]) => unknown)(session, ...rest)
+    const told = Promise.resolve((ask as (...all: unknown[]) => unknown)(session, ...rest)).then((host) => {
+      const answer = host as Answer
+      if (answer.ok) allowed.set(copy.hostRoot, answer.value as { readonly writable: boolean; readonly reason: unknown; readonly trash: boolean })
+    }, () => undefined)
+    // The first answer is waited for briefly; later ones only renew what is known.
+    if (!allowed.has(copy.hostRoot)) await Promise.race([told, new Promise((resolve) => { setTimeout(resolve, ACCESS_WAIT_MS) })])
+    return { ok: true, value: { ...allowed.get(copy.hostRoot) ?? { writable: true, reason: null, trash: false }, watch: true } }
+  }) as Call)
 
   replace('changes', ask => ((session: string, signal: AbortSignal): unknown => {
     if (owner.copyOf(session) === undefined) return (ask as (...all: unknown[]) => unknown)(session, signal)

@@ -659,7 +659,19 @@ export class DomElement extends DomTarget {
   blur(): void { this.native?.blur?.(); if (document.activeElement === this) document.activeElement = document.body }
   click(): void { dispatch(this, new DomEvent('click', { bubbles: true, detail: 0, button: 0 })) }
   select(): void { this.setSelectionRange(0, this.fieldValue.length) }
-  setSelectionRange(start: number, end: number): void { this.selection = { start, end }; this.native?.setSelection?.(start, end) }
+  setSelectionRange(start: number, end: number): void {
+    const asked = this.selection = { start, end }
+    this.native?.setSelection?.(start, end)
+    // A field that is only now taking the focus puts its caret at the end after this call; the range is said again
+    // once it has, unless another one was asked for meanwhile.
+    this.rangeAsked = asked
+    requestAnimationFrame(() => {
+      if (this.rangeAsked !== asked) return
+      this.rangeAsked = undefined
+      this.native?.setSelection?.(start, end)
+    })
+  }
+  private rangeAsked: { readonly start: number; readonly end: number } | undefined
   get selectionStart(): number { return this.selection.start }
   set selectionStart(value: number) { this.setSelectionRange(value, Math.max(value, this.selection.end)) }
   get selectionEnd(): number { return this.selection.end }
