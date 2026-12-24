@@ -2,7 +2,7 @@
 
 import { requireNativeView } from 'expo'
 import type { ComponentType, Ref } from 'react'
-import { Platform, type NativeSyntheticEvent, type ViewProps } from 'react-native'
+import type { NativeSyntheticEvent, ViewProps } from 'react-native'
 
 /** Commands of a mounted screen. */
 export interface TerminalHandle {
@@ -35,5 +35,5 @@ export interface TerminalViewProps extends ViewProps {
   readonly onFocused: (event: NativeSyntheticEvent<{ readonly focused: boolean }>) => void
 }
 
-/** The screen; undefined where this binary has none. */
-export const TerminalView: ComponentType<TerminalViewProps> | undefined = Platform.OS === 'android' ? requireNativeView<TerminalViewProps>('T3TerminalSurface') : undefined
+/** The screen. */
+export const TerminalView: ComponentType<TerminalViewProps> = requireNativeView<TerminalViewProps>('T3TerminalSurface')

@@ -196,7 +196,6 @@ function Screen({ element }: { readonly element: DomElement }): ReactNode {
     terminal.attach(view.current)
     return () => { terminal.changed = undefined; terminal.attach(null) }
   }, [terminal])
-  if (TerminalView === undefined) return null
   const { background, foreground, config } = themeOf(terminal.options)
   return (
     <TerminalView ref={view} style={StyleSheet.absoluteFill} terminalKey="screen" fontSize={terminal.options.fontSize} fontFamily="monospace" backgroundColor={background} foregroundColor={foreground}

@@ -10,3 +10,5 @@ modules/*/android/build/
 modules/*/android/.cxx/
 # whisper.cpp built for iOS (`modules/whisper/ios/build-engine.sh`)
 modules/whisper/ios/.engine/
+# Ghostty's engine for iOS (`modules/terminal/ios/fetch-engine.sh`)
+modules/terminal/ios/.engine/
