@@ -38,6 +38,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@aeven/brand": "workspace:^",
+    "@aeven/concurrency": "workspace:^",
     "@aeven/home-paths": "workspace:^",
     "@aeven/timeout": "workspace:^",
     "@aeven/util-values": "workspace:^",

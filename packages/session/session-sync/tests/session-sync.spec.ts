@@ -1815,6 +1815,49 @@ describe('attachments of synced conversations', () => {
     index.close()
   })
 
+  it('lets other work run while it publishes a long conversation and while it searches one for a requested attachment', async () => {
+    const network = new MemorySyncNetwork()
+    const store = new MemoryAttachments()
+    const id = store.hold(new Uint8Array([7, 7, 7]))
+    const home = new MemoryPersistence()
+    home.start('long', Date.now(), 40)
+    // Each event notes the turn of the event loop it is serialized in; the last one cites the attachment.
+    let turn = 0
+    let turns = new Set<number>()
+    let counting = true
+    const count = (): void => { if (counting) { turn++; setImmediate(count) } }
+    setImmediate(count)
+    for (const [index, event] of home.logs.get('long')!.events.entries()) {
+      event.data = { toJSON: () => {
+        turns.add(turn)
+        return index === 39 ? { attachment: { attachmentId: id } } : { text: 'x' }
+      } } as never
+    }
+    // Every look at the clock finds the slice used up, however fast this computer is.
+    let clock = 0
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock += 1_000)
+    try {
+      const upload = store.readObjectRange.bind(store)
+      store.readObjectRange = () => { throw new Error('relay unreachable') }
+      const mirror = new SessionMirror(OWNER, network.device().asSync(), home as never, tuning, vi.fn(), store as never)
+      mirrors.push(mirror)
+      await mirror.start()
+      await mirror.publish()
+      expect(turns.size).toBeGreaterThan(20)
+
+      store.readObjectRange = upload
+      turns = new Set()
+      const index = await network.device().asSync().openDocument(OWNER, 'sessions/index')
+      index.doc.getMap<number>('attachmentRequests').set(id, Date.now())
+      await vi.waitFor(() => { expect(index.doc.getMap('attachments').has(id)).toBe(true) })
+      index.close()
+      expect(turns.size).toBeGreaterThan(20)
+    } finally {
+      counting = false
+      now.mockRestore()
+    }
+  })
+
   it('publishes no requested object that no conversation or waiting input of the account cites', async () => {
     const network = new MemorySyncNetwork()
     const storeA = new MemoryAttachments()

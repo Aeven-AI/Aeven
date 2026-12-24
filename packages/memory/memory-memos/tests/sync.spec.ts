@@ -54,6 +54,16 @@ function insertTrace(db: Database.Database, id: string, summary: string, vector?
     VALUES (?, 'ep_episode0001', '11111111-aaaa', 1, ?, 'answer', ?, 1, ?)`).run(id, `question about ${summary}`, summary, vector ?? null)
 }
 
+const DAY = 86_400_000
+
+function insertCandidate(db: Database.Database, id: string, expiresAt: number): void {
+  db.prepare(`INSERT INTO l2_candidate_pool (id, policy_id, evidence_trace_ids_json, signature, similarity, expires_at)
+    VALUES (?, NULL, '["tr_1"]', 'signature', 0.5, ?)`).run(id, expiresAt)
+}
+
+const candidates = (db: Database.Database): string[] =>
+  (db.prepare('SELECT id FROM l2_candidate_pool ORDER BY id').all() as Array<{ id: string }>).map(row => row.id)
+
 const summaryOf = (db: Database.Database, id: string): unknown => (db.prepare('SELECT summary FROM traces WHERE id = ?').get(id) as { summary?: unknown } | undefined)?.summary
 
 describe('memory sync', () => {
@@ -87,6 +97,83 @@ describe('memory sync', () => {
     await vi.waitFor(() => { expect(summaryOf(homeB.db, 'tr_aa11111111')).toBeUndefined() })
     expect(mirrorA.warn).not.toHaveBeenCalled()
     expect(mirrorB.warn).not.toHaveBeenCalled()
+  })
+
+  it('lets other work run while it applies a large document', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = memos()
+    const homeB = memos()
+    homeA.db.transaction(() => { for (let index = 0; index < 60; index++) insertCandidate(homeA.db, `cand_${String(index)}`, Date.now() + DAY) })()
+    // Every look at the clock finds the slice used up, however fast this computer is.
+    let clock = 0
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock += 1_000)
+    const seen = new Set<number>()
+    let watching = true
+    const watch = (): void => {
+      if (!watching) return
+      seen.add(candidates(homeB.db).length)
+      setImmediate(watch)
+    }
+    setImmediate(watch)
+    try {
+      mirror(network.device(), homeB.file).mirror.start()
+      mirror(network.device(), homeA.file).mirror.start()
+      await vi.waitFor(() => { expect(candidates(homeB.db)).toHaveLength(60) })
+    } finally {
+      watching = false
+      now.mockRestore()
+    }
+    expect(seen.size).toBeGreaterThan(20)
+    expect(homeB.db.prepare('SELECT COUNT(*) AS n FROM sync_changes').get()).toEqual({ n: 0 })
+  })
+
+  it('drops expired candidates from every device and the shared document, and takes one written again', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = memos()
+    const homeB = memos()
+    const deviceB = network.device()
+    insertCandidate(homeA.db, 'cand_old', Date.now() + DAY)
+    insertCandidate(homeA.db, 'cand_new', Date.now() + 90 * DAY)
+    const mirrorB = mirror(deviceB, homeB.file)
+    mirrorB.mirror.start()
+    const mirrorA = mirror(network.device(), homeA.file)
+    mirrorA.mirror.start()
+    await vi.waitFor(() => { expect(candidates(homeB.db)).toEqual(['cand_new', 'cand_old']) })
+
+    // Thirty days pass; the next change of the document drops the expired row everywhere.
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30 * DAY)
+    try {
+      insertCandidate(homeA.db, 'cand_next', Date.now() + 90 * DAY)
+      const document = await deviceB.asSync().openDocument(OWNER, 'memory/l2_candidate_pool/c')
+      const rows = document.doc.getMap('rows')
+      await vi.waitFor(() => {
+        expect([...rows.keys()].sort()).toEqual(['["cand_new"]', '["cand_next"]'])
+        expect(candidates(homeA.db)).toEqual(['cand_new', 'cand_next'])
+        expect(candidates(homeB.db)).toEqual(['cand_new', 'cand_next'])
+      })
+      expect(document.doc.getMap('forgotten').size).toBe(0)
+
+      insertCandidate(homeB.db, 'cand_old', Date.now() + 90 * DAY)
+      await vi.waitFor(() => { expect(candidates(homeA.db)).toEqual(['cand_new', 'cand_next', 'cand_old']) })
+      document.close()
+    } finally {
+      later.mockRestore()
+    }
+    expect(mirrorA.warn).not.toHaveBeenCalled()
+    expect(mirrorB.warn).not.toHaveBeenCalled()
+  })
+
+  it('drops the candidates that expired while the device was off when it starts', async () => {
+    const network = new MemorySyncNetwork()
+    const home = memos()
+    insertCandidate(home.db, 'cand_old', Date.now() - DAY)
+    insertCandidate(home.db, 'cand_new', Date.now() + DAY)
+    mirror(network.device(), home.file).mirror.start()
+    await vi.waitFor(() => { expect(candidates(home.db)).toEqual(['cand_new']) })
+    const document = await network.device().asSync().openDocument(OWNER, 'memory/l2_candidate_pool/c')
+    await vi.waitFor(() => { expect([...document.doc.getMap('rows').keys()]).toEqual(['["cand_new"]']) })
+    expect(document.doc.getMap('forgotten').size).toBe(0)
+    document.close()
   })
 
   it('lets a delete win over an edit made while one device was offline', async () => {

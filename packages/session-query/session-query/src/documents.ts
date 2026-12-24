@@ -1,5 +1,6 @@
 /** Shared event metadata and semantic-document projection. */
 
+import { runAtOnce, type Pausable } from '@aeven/concurrency'
 import { foldSurface } from '@aeven/session'
 import type { SessionEvent, SessionId, SessionSeq } from '@aeven/session'
 import type { SessionEventRecord, SessionEventSearchDocument, SessionEventSurface } from './types.ts'
@@ -42,9 +43,26 @@ export function buildSessionEventSearchDocuments(
   events: readonly SessionEvent[],
   fromSeq = 0,
 ): SessionEventSearchDocument[] {
+  return runAtOnce(projectSessionEventSearchDocuments(sessionId, events, fromSeq))
+}
+
+/**
+ * {@link buildSessionEventSearchDocuments} as a computation that may pause after each event, for a caller that builds
+ * a long log's documents without holding the event loop.
+ * @param sessionId - session that owns the log.
+ * @param events - complete contiguous raw event log.
+ * @param fromSeq - first event seq that contributes a document; defaults to the log start.
+ * @returns searchable documents in ascending seq order; structural events are omitted.
+ */
+export function* projectSessionEventSearchDocuments(
+  sessionId: SessionId,
+  events: readonly SessionEvent[],
+  fromSeq = 0,
+): Pausable<SessionEventSearchDocument[]> {
   const surfaceBySeq = classifySurface(events)
   const documents: SessionEventSearchDocument[] = []
   for (const event of fromSeq === 0 ? events : events.slice(fromSeq)) {
+    yield
     const text = extractSessionEventText(event)
     if (text.length === 0) continue
     documents.push({

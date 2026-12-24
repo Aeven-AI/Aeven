@@ -5,10 +5,9 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
-import { deflateRawSync } from 'node:zlib'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { runInSlices } from '@aeven/concurrency'
 import { SessionSeq } from '@aeven/session'
 import type {
   Session,
@@ -29,7 +28,7 @@ import SessionQueryEngine, {
   SessionSearchCursor,
   assertSessionHeadersCompatible,
   buildSessionEventRecords,
-  buildSessionEventSearchDocuments,
+  projectSessionEventSearchDocuments,
 } from '@aeven/session-query'
 import type {} from '@aeven/settings'
 import type {
@@ -45,37 +44,21 @@ import type {
   SessionSearchPage,
   SessionSearchRequest,
 } from '@aeven/session-query'
-import {
-  type JournalMode,
-  openSearchDatabase,
-} from './schema.ts'
+import type { CandidateScope, IndexedLiveRow, IndexedPersistedRow, LiveChange, SearchRow, SessionHeaderRow, WriteResult } from './index-database.ts'
+import { IndexWorker } from './index-worker.ts'
+import type { JournalMode } from './schema.ts'
 import {
   type NormalizedEventRequest,
   type NormalizedSessionRequest,
-  CJK_RUN,
-  FTS_HIGHLIGHT_END,
-  FTS_HIGHLIGHT_START,
   assertFts5OuterPredicateCount,
   assertPortableBindingCount,
   buildEventWhere,
   buildSessionWhere,
-  makeSnippet,
-  mergedSpanCount,
   normalizeEventRequest,
   normalizeSessionRequest,
-  tokenMatchExpression,
   requestFingerprint,
-  sanitizeFtsText,
   SQLITE_MAX_PAGE_LIMIT,
-  withCjkBreaks,
-  withoutCjkBreaks,
 } from './query.ts'
-
-/** A query's tokens in order, and per token the CJK run it came from, or -1 outside any run. */
-interface QueryTokens {
-  readonly tokens: readonly string[]
-  readonly phrases: readonly number[]
-}
 
 export {
   SESSION_QUERY_SQLITE_APPLICATION_ID,
@@ -104,11 +87,6 @@ export const SESSION_QUERY_SQLITE_PREFIX_MIN_CHARS = 3
 /** Default share of indexed persisted documents deleted since the last compaction that starts the next one. */
 export const SESSION_QUERY_SQLITE_COMPACT_AFTER_DELETED_SHARE = 0.25
 
-/**
- * FTS5 pages one compaction step merges. On an index five times its compact size a step blocked for at most 186 ms;
- * the step is a work quantum that keeps the Host's event loop responsive, not a deployment choice.
- */
-const COMPACTION_MERGE_PAGES = 500
 /** Default milliseconds a write waits for another process's lock on a shared index. */
 export const SESSION_QUERY_SQLITE_BUSY_TIMEOUT = 5000
 
@@ -234,46 +212,6 @@ interface Observation {
   live: Map<SessionId, ObservedLiveSession>
 }
 
-interface IndexedPersistedRow {
-  id: string
-  revision: string
-  generation: number
-}
-
-interface IndexedLiveRow {
-  id: string
-  fingerprint: string
-  indexed_seq: number
-  persisted: number
-  generation: number
-}
-
-interface SessionHeaderRow {
-  session_id: string
-  version: number
-  created_at: number
-  cwd: string | null
-  parent_session: string | null
-  seed_length: number | null
-  delegation_depth: number | null
-  agent_preset: string | null
-  owner: string | null
-  project: string | null
-}
-
-interface SearchRow extends SessionHeaderRow {
-  live: number
-  persisted: number
-  seq: number
-  type: string
-  time: number
-  surface: string
-  marked_text: string
-  phrase_count: number
-  match_count: number
-  document_length: number
-}
-
 interface CursorPayload {
   version: 1
   instance: string
@@ -313,13 +251,14 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   /** Whether a background compaction is running. */
   private _compacting = false
   private _ready: Promise<void> | undefined
-  private _db: DatabaseSync | undefined
+  private _index: IndexWorker | undefined
   private _persistenceBinding: PersistenceBinding = { identity: Symbol() }
   private _lastPersistenceIdentity: symbol | undefined
   private _persistenceEpoch = 0
   /** Revision of each stored session last reported as corrupt, so one refresh after another warns once per revision. */
   private readonly _reportedCorrupt = new Map<SessionId, string>()
-  private _globalGeneration = 0
+  /** Corpus generation this process has reached; an index opened again after its worker stopped continues above it. */
+  private _globalGeneration = -1
   private _localGeneration = 0
   private _tail: Promise<void> = Promise.resolve()
   private _closed = false
@@ -389,12 +328,12 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       const persistenceBinding = await this._reconcile(signal)
       assertNotAborted(signal)
       // Another process sharing this index file advances only the stored generation.
-      const generation = `${String(this._mainGeneration())}:${String(this._globalGeneration)}`
+      const generation = `${String(await this._requireIndex().generation())}:${String(this._globalGeneration)}`
       const fingerprint = requestFingerprint(normalized)
       const offset = normalized.cursor === undefined
         ? 0
         : decodeCursor(normalized.cursor, this._instance, 'sessions', fingerprint, generation)
-      const rows = this._querySessions(normalized, offset, persistenceBinding)
+      const rows = await this._querySessions(normalized, offset, persistenceBinding)
       return page(rows, normalized.limit, row => this._sessionHit(row), cursorOffset => encodeCursor({
         version: 1,
         instance: this._instance,
@@ -417,12 +356,12 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       await this._ensureReady(signal)
       const persistenceBinding = await this._reconcile(signal)
       assertNotAborted(signal)
-      const target = this._targetObservation(normalized.sessionId, persistenceBinding)
+      const target = await this._targetObservation(normalized.sessionId, persistenceBinding)
       const fingerprint = requestFingerprint(normalized)
       const offset = normalized.cursor === undefined
         ? 0
         : decodeCursor(normalized.cursor, this._instance, 'events', fingerprint, target.generation)
-      const rows = this._queryEvents(normalized, offset, persistenceBinding)
+      const rows = await this._queryEvents(normalized, offset, persistenceBinding)
       return {
         session: target.header,
         ...page(rows, normalized.limit, row => this._eventHit(row), cursorOffset => encodeCursor({
@@ -492,17 +431,25 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         // Opening already closed a partially-created handle; disposal only waits.
       }
     }
-    this._db?.close()
-    this._db = undefined
+    const index = this._index
+    this._index = undefined
+    await index?.close()
   }
 
   private async _open(): Promise<void> {
-    this._db = await openSearchDatabase(this.config.path, this.config.journalMode, this.config.busyTimeout)
-    const state = this._db.prepare(
-      'SELECT global_generation FROM search_state WHERE singleton = 1',
-    ).get() as { global_generation: number }
-    this._globalGeneration = state.global_generation
-    this._localGeneration = state.global_generation
+    const { path, journalMode, busyTimeout, prefixMinChars, snippetChars } = this.config
+    const { index, generation } = await IndexWorker.open(
+      { path, journalMode, busyTimeout, prefixMinChars, snippetChars },
+      () => {
+        // The next search opens the index again; until it is open, a failed open keeps its own error.
+        if (this._index === undefined) return
+        this._index = undefined
+        this._ready = undefined
+      },
+    )
+    this._index = index
+    this._globalGeneration = Math.max(generation, this._globalGeneration + 1)
+    this._localGeneration = Math.max(generation, this._localGeneration)
   }
 
   private async _ensureReady(signal: AbortSignal | undefined): Promise<void> {
@@ -545,13 +492,9 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
   private async _reconcile(signal: AbortSignal | undefined): Promise<PersistenceBinding> {
     assertNotAborted(signal)
-    const db = this._requireDb()
-    const persistedRows = db.prepare(
-      'SELECT id, revision, generation FROM persisted_sessions',
-    ).all() as unknown as IndexedPersistedRow[]
-    const liveRows = db.prepare(
-      'SELECT id, fingerprint, indexed_seq, persisted, generation FROM temp.live_sessions',
-    ).all() as unknown as IndexedLiveRow[]
+    const index = this._requireIndex()
+    const { persisted: persistedRows, live: liveRows } = await index.rows()
+    assertNotAborted(signal)
     const persistedById = new Map(persistedRows.map(row => [row.id as SessionId, row]))
     const liveById = new Map(liveRows.map(row => [row.id as SessionId, row]))
     const observation = await this._observeStable(persistedById, liveById, signal)
@@ -559,13 +502,14 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const persistentDeletes = observation.persistenceBinding.service === undefined
       ? []
       : persistedRows.filter(row => !observation.persisted.has(row.id as SessionId))
-    const liveChanges = [...observation.live.values()].filter((entry) => {
-      const indexed = liveById.get(entry.header.id)
-      const persisted = observation.persisted.has(entry.header.id) ? 1 : 0
-      return indexed?.fingerprint !== entry.fingerprint
-        || indexed.indexed_seq !== entry.seq
-        || indexed.persisted !== persisted
-    })
+    const liveChanges: LiveChange[] = [...observation.live.values()]
+      .map(entry => ({ ...entry, persisted: observation.persisted.has(entry.header.id) }))
+      .filter((entry) => {
+        const indexed = liveById.get(entry.header.id)
+        return indexed?.fingerprint !== entry.fingerprint
+          || indexed.indexed_seq !== entry.seq
+          || indexed.persisted !== (entry.persisted ? 1 : 0)
+      })
     const liveDeletes = liveRows.filter(row => !observation.live.has(row.id as SessionId))
     const pointerChanged = this._lastPersistenceIdentity !== undefined
       && this._lastPersistenceIdentity !== observation.persistenceBinding.identity
@@ -575,22 +519,16 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
     let nextLocalGeneration = this._localGeneration
     if (hasWrites) {
-      this._transaction(() => {
-        let mainGeneration = this._mainGeneration()
-        if (persistentDeletes.length > 0) {
-          mainGeneration += 1
-          for (const row of persistentDeletes) this._deleteSession('persisted', row.id as SessionId)
-          db.prepare('UPDATE search_state SET global_generation = ? WHERE singleton = 1').run(mainGeneration)
-        }
-        for (const row of liveDeletes) this._deleteSession('live', row.id as SessionId)
-        for (const entry of liveChanges) {
-          nextLocalGeneration = Math.max(nextLocalGeneration, mainGeneration) + 1
-          this._replaceLiveSession(entry, nextLocalGeneration, observation.persisted.has(entry.header.id))
-        }
-      })
+      const written = await this._write(() => index.apply({
+        persistedDeletes: persistentDeletes.map(row => row.id),
+        liveDeletes: liveDeletes.map(row => row.id),
+        live: liveChanges,
+        localGeneration: this._localGeneration,
+      }))
+      nextLocalGeneration = written.generation
+      if (persistentDeletes.length > 0) this._scheduleCompaction(written.deletedShare)
     }
 
-    if (persistentDeletes.length > 0) this._scheduleCompaction()
     if (hasWrites || pointerChanged) this._globalGeneration += 1
     if (pointerChanged) this._persistenceEpoch += 1
     this._localGeneration = nextLocalGeneration
@@ -598,28 +536,12 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     return observation.persistenceBinding
   }
 
-  /**
-   * Run index writes in one immediate transaction.
-   * @param write - synchronous writes; a throw rolls every one back.
-   */
-  private _transaction(write: () => void): void {
-    const db = this._requireDb()
-    let began = false
+  /** Run one index write, reporting a failure as a reconciliation failure; the worker rolled the write back. */
+  private async _write(write: () => Promise<WriteResult>): Promise<WriteResult> {
     try {
-      db.exec('BEGIN IMMEDIATE')
-      began = true
-      write()
-      db.exec('COMMIT')
+      return await write()
     } catch (error: unknown) {
-      /* v8 ignore next -- a BEGIN failure has no transaction to roll back; the common wrapper still reports it. */
-      if (began) {
-        /* v8 ignore next 5 -- ROLLBACK failure requires a SQLite double fault; the original failure remains actionable. */
-        try {
-          db.exec('ROLLBACK')
-        } catch {
-          // The original SQLite failure remains the actionable cause.
-        }
-      }
+      if (error instanceof SessionQueryError) throw error
       throw new SessionQueryError(
         `session-search reconciliation failed: ${errorMessage(error)}`,
         'SESSION_QUERY_INDEX_FAILED',
@@ -632,15 +554,13 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
    * Index one inspected persisted revision in its own transaction, so an
    * aborted search keeps every session it already read.
    */
-  private _commitPersistedSession(entry: ObservedSession, revision: SessionPersistenceRevision): IndexedPersistedRow {
-    let generation = 0
-    this._transaction(() => {
-      generation = this._mainGeneration() + 1
-      this._replacePersistedSession(entry, revision, generation)
-      this._requireDb().prepare('UPDATE search_state SET global_generation = ? WHERE singleton = 1').run(generation)
-    })
+  private async _commitPersistedSession(
+    entry: ObservedSession,
+    revision: SessionPersistenceRevision,
+  ): Promise<IndexedPersistedRow> {
+    const { generation, deletedShare } = await this._write(() => this._requireIndex().commit(entry, revision))
     this._globalGeneration += 1
-    this._scheduleCompaction()
+    this._scheduleCompaction(deletedShare)
     return { id: entry.header.id, revision, generation }
   }
 
@@ -698,8 +618,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
             assertSessionHeadersCompatible(entry.header, loaded.meta)
             // Rows are keyed by revision, so a revision committed here stays
             // correct even if this observation later retries or aborts.
-            indexed.set(entry.header.id, this._commitPersistedSession(
-              observeSession(loaded.meta, loaded.inheritedEventCount, loaded.events),
+            indexed.set(entry.header.id, await this._commitPersistedSession(
+              await observeSession(loaded.meta, loaded.inheritedEventCount, loaded.events),
               entry.revision,
             ))
           }
@@ -729,7 +649,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       }
       const live = new Map<SessionId, ObservedLiveSession>()
       for (const session of this.ctx.sessions.list()) {
-        const observed = observeLive(session, liveIndexed.get(session.id))
+        const observed = await observeLive(session, liveIndexed.get(session.id))
         const durable = persisted.get(session.id)
         if (durable !== undefined) assertSessionHeadersCompatible(observed.header, durable.header)
         live.set(session.id, observed)
@@ -746,149 +666,23 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     )
   }
 
-  private _mainGeneration(): number {
-    const row = this._requireDb().prepare(
-      'SELECT global_generation FROM search_state WHERE singleton = 1',
-    ).get() as { global_generation: number }
-    return row.global_generation
-  }
-
-  /** Remove one session's rows; FTS rows are addressed through the indexed meta table. */
-  private _deleteSession(source: 'persisted' | 'live', id: SessionId): void {
-    const db = this._requireDb()
-    if (source === 'persisted') {
-      // An external-content FTS5 table removes a row's tokens only when given the text it indexed.
-      db.prepare(`
-        INSERT INTO persisted_docs(persisted_docs, rowid, text)
-        SELECT 'delete', c.doc_rowid, c.text FROM persisted_doc_content AS c
-        JOIN persisted_doc_meta AS m ON m.doc_rowid = c.doc_rowid WHERE m.session_id = ?
-      `).run(id)
-      db.prepare('DELETE FROM persisted_doc_texts WHERE doc_rowid IN (SELECT doc_rowid FROM persisted_doc_meta WHERE session_id = ?)').run(id)
-      const { changes } = db.prepare('DELETE FROM persisted_doc_meta WHERE session_id = ?').run(id)
-      db.prepare(`
-        UPDATE search_state SET indexed_documents = indexed_documents - ?1, deleted_documents = deleted_documents + ?1
-        WHERE singleton = 1
-      `).run(Number(changes))
-      db.prepare('DELETE FROM persisted_sessions WHERE id = ?').run(id)
-    } else {
-      db.prepare('DELETE FROM temp.live_docs WHERE rowid IN (SELECT doc_rowid FROM temp.live_doc_meta WHERE session_id = ?)').run(id)
-      db.prepare('DELETE FROM temp.live_doc_meta WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM temp.live_sessions WHERE id = ?').run(id)
-    }
-  }
-
-  private _replacePersistedSession(
-    entry: ObservedSession,
-    revision: SessionPersistenceRevision,
-    generation: number,
-  ): void {
-    this._deleteSession('persisted', entry.header.id)
-    this._requireDb().prepare(`
-      INSERT INTO persisted_sessions
-        (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, project, revision, generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      ...headerBindings(entry.header, entry.inheritedEventCount),
-      revision,
-      generation,
-    )
-    this._insertDocuments('persisted', entry.documents)
-  }
-
-  /**
-   * Bring one live row up to its observation: a full replacement, or for an
-   * append, the new tail's documents plus any surface an append reclassified.
-   */
-  private _replaceLiveSession(entry: ObservedLiveSession, generation: number, persisted: boolean): void {
-    const db = this._requireDb()
-    if (entry.appendFrom === undefined) {
-      this._deleteSession('live', entry.header.id)
-      db.prepare(`
-        INSERT INTO temp.live_sessions
-          (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, project, fingerprint, indexed_seq, persisted, generation)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        ...headerBindings(entry.header, entry.inheritedEventCount),
-        entry.fingerprint,
-        entry.seq,
-        persisted ? 1 : 0,
-        generation,
-      )
-    } else {
-      db.prepare(
-        'UPDATE temp.live_sessions SET indexed_seq = ?, persisted = ?, generation = ? WHERE id = ?',
-      ).run(entry.seq, persisted ? 1 : 0, generation, entry.header.id)
-      if (entry.surfaces !== undefined) this._updateLiveSurfaces(entry.header.id, entry.surfaces)
-    }
-    this._insertDocuments('live', entry.documents)
-  }
-
-  /** Rewrite the surface of indexed live documents an append reclassified. */
-  private _updateLiveSurfaces(id: SessionId, surfaces: ReadonlyMap<SessionSeq, string>): void {
-    const db = this._requireDb()
-    const rows = db.prepare(
-      'SELECT doc_rowid, seq, surface FROM temp.live_doc_meta WHERE session_id = ?',
-    ).all(id) as unknown as Array<{ doc_rowid: number; seq: number; surface: string }>
-    const update = db.prepare('UPDATE temp.live_doc_meta SET surface = ? WHERE doc_rowid = ?')
-    for (const row of rows) {
-      const surface = surfaces.get(SessionSeq(row.seq))
-      if (surface !== undefined && surface !== row.surface) update.run(surface, row.doc_rowid)
-    }
-  }
-
-  /**
-   * Insert FTS text rows and their metadata rows, linked by FTS rowid. A persisted document's indexed text is stored
-   * deflated in `persisted_doc_texts` under the same rowid, which the external-content FTS table reads through its view.
-   */
-  private _insertDocuments(source: 'persisted' | 'live', documents: readonly SessionEventSearchDocument[]): void {
-    const db = this._requireDb()
-    const store = db.prepare('INSERT INTO persisted_doc_texts (deflated) VALUES (?)')
-    const index = db.prepare('INSERT INTO persisted_docs (rowid, text) VALUES (?, ?)')
-    const live = db.prepare('INSERT INTO temp.live_docs (text) VALUES (?)')
-    const meta = db.prepare(`
-      INSERT INTO ${source === 'persisted' ? 'persisted_doc_meta' : 'temp.live_doc_meta'}
-        (doc_rowid, session_id, seq, type, time, surface, codepoint_length)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `)
-    if (source === 'persisted' && documents.length > 0) {
-      db.prepare('UPDATE search_state SET indexed_documents = indexed_documents + ? WHERE singleton = 1').run(documents.length)
-    }
-    for (const document of documents) {
-      const text = sanitizeFtsText(document.text)
-      const indexed = withCjkBreaks(text)
-      let rowid: number
-      if (source === 'persisted') {
-        rowid = Number(store.run(deflateRawSync(indexed)).lastInsertRowid)
-        index.run(rowid, indexed)
-      } else {
-        rowid = Number(live.run(indexed).lastInsertRowid)
-      }
-      meta.run(
-        rowid,
-        document.sessionId,
-        document.seq,
-        document.type,
-        document.time,
-        document.surface,
-        Array.from(text).length,
-      )
-    }
-  }
-
   private _querySessions(
     request: NormalizedSessionRequest,
     offset: number,
     persistenceBinding: PersistenceBinding,
-  ): SearchRow[] {
+  ): Promise<SearchRow[]> {
     const sessionWhere = buildSessionWhere(request.sessionFilters)
     const eventWhere = buildEventWhere(request.eventFilters)
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
+    const whereParams = [...sessionWhere.params, ...eventWhere.params]
     const where = [sessionWhere.sql, eventWhere.sql].filter(Boolean).join(' AND ')
-    return this._queryDocuments({
+    // The visibility flag twice, the limit, and the offset.
+    assertPortableBindingCount(4 + whereParams.length)
+    return this._requireIndex().search({
       query: request.query,
       persistenceVisible: persistenceBinding.service !== undefined,
       where,
-      whereParams: [...sessionWhere.params, ...eventWhere.params],
+      whereParams,
       scope: ownerScope(request.sessionFilters),
       partitionBySession: true,
       limit: request.limit,
@@ -900,15 +694,18 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     request: NormalizedEventRequest,
     offset: number,
     persistenceBinding: PersistenceBinding,
-  ): SearchRow[] {
+  ): Promise<SearchRow[]> {
     const eventWhere = buildEventWhere(request.filters)
     assertFts5OuterPredicateCount(1 + eventWhere.predicateCount)
+    const whereParams = [request.sessionId, ...eventWhere.params]
     const where = ['session_id = ?', eventWhere.sql].filter(Boolean).join(' AND ')
-    return this._queryDocuments({
+    // The visibility flag twice, the limit, and the offset.
+    assertPortableBindingCount(4 + whereParams.length)
+    return this._requireIndex().search({
       query: request.query,
       persistenceVisible: persistenceBinding.service !== undefined,
       where,
-      whereParams: [request.sessionId, ...eventWhere.params],
+      whereParams,
       scope: { kind: 'session', sessionId: request.sessionId },
       partitionBySession: false,
       limit: request.limit,
@@ -916,316 +713,23 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     })
   }
 
-  /**
-   * Rank indexed documents, then highlight only the page.
-   *
-   * Match counts come from the token index. Reading `highlight()` for every
-   * hit would copy each matching document, including tool results the caller
-   * is about to filter out.
-   */
-  private _queryDocuments(request: {
-    query: string
-    persistenceVisible: boolean
-    where: string
-    whereParams: readonly (string | number)[]
-    scope: CandidateScope | undefined
-    partitionBySession: boolean
-    limit: number
-    offset: number
-  }): SearchRow[] {
-    const query = this._queryTokens(request.query)
-    if (query.tokens.length === 0) return []
-    this._fillMatchCounts(query, request.scope)
-    const visible = request.persistenceVisible ? 1 : 0
-    const bindings = [
-      visible,
-      visible,
-      ...request.whereParams,
-      request.limit + 1,
-      request.offset,
-    ]
-    assertPortableBindingCount(bindings.length)
-    // The browser fixture mirrors these rank keys in
-    // `packages/client/connection/src/client/fixture.ts`; update both together.
-    const ranked = this._requireDb().prepare(documentRankSql(request.partitionBySession, request.where))
-      .all(...bindings) as unknown as RankedDocument[]
-    return this._attachSnippets(ranked, request.query)
-  }
-
-  /**
-   * Tokenize a normalized query with the same rules as the index. Each run of CJK characters is tokenized apart and
-   * recorded as one phrase, so the match expression requires its characters adjacent and in order.
-   */
-  private _queryTokens(query: string): QueryTokens {
-    const db = this._requireDb()
-    const clear = db.prepare('DELETE FROM temp.query_probe')
-    const insert = db.prepare('INSERT INTO temp.query_probe(text) VALUES (?)')
-    const terms = db.prepare('SELECT term FROM temp.query_probe_inst ORDER BY offset')
-    const tokens: string[] = []
-    const phrases: number[] = []
-    const probe = (text: string, phrase: number): void => {
-      if (text === '') return
-      clear.run()
-      insert.run(withCjkBreaks(text))
-      for (const row of terms.all() as unknown as Array<{ term: string }>) {
-        tokens.push(row.term)
-        phrases.push(phrase)
-      }
-    }
-    let cursor = 0
-    let phrase = 0
-    for (const run of query.matchAll(CJK_RUN)) {
-      probe(query.slice(cursor, run.index), -1)
-      probe(run[0], phrase)
-      phrase += 1
-      cursor = run.index + run[0].length
-    }
-    probe(query.slice(cursor), -1)
-    return { tokens, phrases }
-  }
-
-  /**
-   * Fill `temp.match_counts` with every document holding all query tokens, in any order.
-   *
-   * `match_count` is the number of token instances the document holds; `phrase_count` is the number of merged
-   * exact-phrase spans, so documents with the tokens adjacent and in order rank first. The final token also matches
-   * as a prefix once it reaches `prefixMinChars`. Both counts come from the token index and compare across the
-   * persisted and live tables.
-   */
-  private _fillMatchCounts(query: QueryTokens, scope: CandidateScope | undefined): void {
-    const { tokens } = query
-    const db = this._requireDb()
-    db.prepare('DELETE FROM temp.match_counts').run()
-    db.prepare('DELETE FROM temp.term_hits').run()
-    const last = tokens.length - 1
-    const prefix = this._isPrefixToken(tokens[last] as string)
-    const expression = tokenMatchExpression(tokens, query.phrases, () => prefix)
-    const sources = [
-      ['persisted', 'persisted_docs', 'persisted_docs', 'persisted_docs_inst'],
-      ['live', 'temp.live_docs', 'live_docs', 'temp.live_docs_inst'],
-    ] as const
-    for (const [source, table, name, vocab] of sources) {
-      // FTS5 intersects the token doclists to find the documents holding every token; the instance vocabulary then
-      // counts hits only for those candidates.
-      db.prepare('DELETE FROM temp.match_candidates').run()
-      db.prepare(`INSERT INTO temp.match_candidates(doc) SELECT rowid FROM ${table} WHERE ${name} MATCH ?`).run(expression)
-      this._pruneCandidates(source, scope)
-      const exact = db.prepare(`
-        INSERT INTO temp.term_hits(position, source, doc, hits)
-        SELECT ?, ?, i.doc, COUNT(*) FROM ${vocab} AS i JOIN temp.match_candidates AS c ON c.doc = i.doc
-        WHERE i.term = ? AND i.col = 'text' GROUP BY i.doc
-      `)
-      // The vocabulary orders terms by byte, so every term starting with the token sorts below token + U+10FFFF.
-      const ranged = db.prepare(`
-        INSERT INTO temp.term_hits(position, source, doc, hits)
-        SELECT ?, ?, i.doc, COUNT(*) FROM ${vocab} AS i JOIN temp.match_candidates AS c ON c.doc = i.doc
-        WHERE i.term >= ? AND i.term < ? AND i.col = 'text' GROUP BY i.doc
-      `)
-      tokens.forEach((token, position) => {
-        if (position === last && prefix) ranged.run(position, source, token, `${token}\u{10FFFF}`)
-        else exact.run(position, source, token)
-      })
-      db.prepare(`
-        INSERT INTO temp.match_counts(source, doc_rowid, phrase_count, match_count)
-        SELECT ?, doc, 0, SUM(hits) FROM temp.term_hits WHERE source = ? GROUP BY doc
-        HAVING COUNT(DISTINCT position) = ?
-      `).run(source, source, tokens.length)
-    }
-    if (tokens.length === 1) {
-      db.prepare('UPDATE temp.match_counts SET phrase_count = match_count').run()
-      return
-    }
-    const update = db.prepare(
-      'UPDATE temp.match_counts SET phrase_count = ? WHERE source = ? AND doc_rowid = ?',
-    )
-    const write = (source: 'persisted' | 'live', starts: readonly PhraseStart[]): void => {
-      let doc = -1
-      let offsets: number[] = []
-      const flush = (): void => {
-        if (doc === -1) return
-        update.run(mergedSpanCount(offsets, tokens.length), source, doc)
-      }
-      for (const start of starts) {
-        if (start.doc !== doc) {
-          flush()
-          doc = start.doc
-          offsets = []
-        }
-        offsets.push(start.offset)
-      }
-      flush()
-    }
-    write('persisted', this._phraseStarts('persisted_docs_inst', tokens, prefix))
-    write('live', this._phraseStarts('temp.live_docs_inst', tokens, prefix))
-  }
-
-  /**
-   * Drop candidates outside the request's owner or session scope before their hits are counted. The rank query
-   * applies the same filter again, so pruning only saves work.
-   *
-   * @param source - which document table the candidates came from.
-   * @param scope - the owners or the one session the request is limited to.
-   */
-  private _pruneCandidates(source: 'persisted' | 'live', scope: CandidateScope | undefined): void {
-    if (scope === undefined) return
-    const meta = source === 'persisted' ? 'persisted_doc_meta' : 'temp.live_doc_meta'
-    const sessions = source === 'persisted' ? 'persisted_sessions' : 'temp.live_sessions'
-    const db = this._requireDb()
-    if (scope.kind === 'session') {
-      db.prepare(`
-        DELETE FROM temp.match_candidates WHERE NOT EXISTS (
-          SELECT 1 FROM ${meta} AS m WHERE m.doc_rowid = temp.match_candidates.doc AND m.session_id = ?
-        )
-      `).run(scope.sessionId)
-      return
-    }
-    db.prepare(`
-      DELETE FROM temp.match_candidates WHERE NOT EXISTS (
-        SELECT 1 FROM ${meta} AS m JOIN ${sessions} AS s ON s.id = m.session_id
-        WHERE m.doc_rowid = temp.match_candidates.doc
-          AND (s.owner IN (SELECT value FROM json_each(?)) OR s.project IN (SELECT value FROM json_each(?)))
-      )
-    `).run(JSON.stringify(scope.owners), JSON.stringify(scope.projects))
-  }
-
-  /** Whether the final query token also matches longer tokens it begins. */
-  private _isPrefixToken(token: string): boolean {
-    return this.config.prefixMinChars > 0 && Array.from(token).length >= this.config.prefixMinChars
-  }
-
-  /**
-   * Phrase start positions, ordered by document then token offset.
-   *
-   * Each later token's instances are read once into a keyed temp table, and
-   * the first token's instances probe it. Joining the vocabulary table to
-   * itself instead rescans a whole token instance list for every outer row.
-   *
-   * @param vocab - the instance vocabulary of the document table.
-   * @param tokens - the query tokens, in order.
-   * @param lastIsPrefix - whether the final token also matches the longer tokens it begins.
-   * @returns phrase starts, by document then offset.
-   */
-  private _phraseStarts(vocab: string, tokens: readonly string[], lastIsPrefix: boolean): PhraseStart[] {
-    const db = this._requireDb()
-    db.prepare('DELETE FROM temp.phrase_terms').run()
-    const fill = db.prepare(`
-      INSERT OR IGNORE INTO temp.phrase_terms(position, doc, token_offset)
-      SELECT ?, doc, offset FROM ${vocab} WHERE term = ? AND col = 'text'
-    `)
-    const fillPrefix = db.prepare(`
-      INSERT OR IGNORE INTO temp.phrase_terms(position, doc, token_offset)
-      SELECT ?, doc, offset FROM ${vocab} WHERE term >= ? AND term < ? AND col = 'text'
-    `)
-    const joins: string[] = []
-    for (let index = 1; index < tokens.length; index += 1) {
-      const token = tokens[index] as string
-      if (index === tokens.length - 1 && lastIsPrefix) fillPrefix.run(index, token, `${token}\u{10FFFF}`)
-      else fill.run(index, token)
-      const alias = `t${index}`
-      // CROSS JOIN keeps the vocabulary scan as the outer loop.
-      joins.push(
-        `CROSS JOIN temp.phrase_terms ${alias} ON ${alias}.position = ${index} AND ${alias}.doc = i0.doc AND ${alias}.token_offset = i0.offset + ${index}`,
-      )
-    }
-    const rows = db.prepare(`
-      SELECT i0.doc AS doc, i0.offset AS token_offset
-      FROM ${vocab} i0
-      ${joins.join('\n')}
-      WHERE i0.term = ? AND i0.col = 'text'
-      ORDER BY i0.doc, i0.offset
-    `).all(tokens[0] as string) as unknown as Array<{ doc: number; token_offset: number }>
-    return rows.map(row => ({ doc: row.doc, offset: row.token_offset }))
-  }
-
-  /** Highlight one page of already-ranked documents. */
-  private _attachSnippets(rows: readonly RankedDocument[], query: string): SearchRow[] {
-    const marked = new Map<string, string>()
-    const remember = (source: 'persisted' | 'live', texts: ReadonlyMap<number, string>): void => {
-      for (const [rowid, text] of texts) marked.set(`${source}:${rowid}`, text)
-    }
-    remember('persisted', this._highlight(
-      'persisted_docs',
-      rows.filter(row => row.source === 'persisted').map(row => row.doc_rowid),
-      query,
-    ))
-    remember('live', this._highlight(
-      'live_docs',
-      rows.filter(row => row.source === 'live').map(row => row.doc_rowid),
-      query,
-    ))
-    return rows.map((row) => {
-      const markedText = marked.get(`${row.source}:${row.doc_rowid}`)
-      // Rank and highlight read the same rows in one serialized query.
-      /* v8 ignore next -- a token hit is still present when its page is highlighted */
-      if (markedText === undefined) return { ...row, marked_text: '' }
-      return { ...row, marked_text: markedText }
-    })
-  }
-
-  /**
-   * Highlight specific FTS rows for the quoted query.
-   * @param table - `persisted_docs` or the TEMP name `live_docs`.
-   * @param rowids - ranked document ids from that table.
-   * @param query - normalized caller query.
-   * @returns highlighted text keyed by rowid.
-   */
-  private _highlight(table: 'persisted_docs' | 'live_docs', rowids: readonly number[], query: string): Map<number, string> {
-    const marked = new Map<number, string>()
-    if (rowids.length === 0) return marked
-    const db = this._requireDb()
-    const { tokens, phrases } = this._queryTokens(query)
-    const expression = tokenMatchExpression(tokens, phrases, this._isPrefixToken.bind(this))
-    const from = table === 'live_docs' ? 'temp.live_docs' : 'persisted_docs'
-    // Three bindings plus the rowid list stay under SQLite's variable limit.
-    const batchSize = 500
-    for (let start = 0; start < rowids.length; start += batchSize) {
-      const batch = rowids.slice(start, start + batchSize)
-      const placeholders = batch.map(() => '?').join(', ')
-      const hits = db.prepare(`
-        SELECT rowid AS doc_rowid, highlight(${table}, 0, ?, ?) AS marked_text
-        FROM ${from}
-        WHERE ${table} MATCH ? AND rowid IN (${placeholders})
-      `).all(FTS_HIGHLIGHT_START, FTS_HIGHLIGHT_END, expression, ...batch) as unknown as Array<{
-        doc_rowid: number
-        marked_text: string
-      }>
-      for (const hit of hits) marked.set(hit.doc_rowid, withoutCjkBreaks(hit.marked_text))
-    }
-    return marked
-  }
-
-  private _targetObservation(
+  private async _targetObservation(
     sessionId: SessionId,
     persistenceBinding: PersistenceBinding,
-  ): { header: SessionHeader; generation: string } {
-    const db = this._requireDb()
-    const live = db.prepare(
-      `SELECT
-        id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, project, generation
-      FROM temp.live_sessions
-      WHERE id = ?`,
-    ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
-    if (live !== undefined) {
-      return { header: rowHeader(live), generation: `live:${live.generation}` }
+  ): Promise<{ header: SessionHeader; generation: string }> {
+    const row = await this._requireIndex().target(sessionId, persistenceBinding.service !== undefined)
+    if (row === undefined) {
+      throw new SessionQueryError(
+        `session "${sessionId}" not found`,
+        'SESSION_QUERY_SESSION_NOT_FOUND',
+      )
     }
-    if (persistenceBinding.service !== undefined) {
-      const persisted = db.prepare(
-        `SELECT
-          id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, project, generation
-        FROM persisted_sessions
-        WHERE id = ?`,
-      ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
-      if (persisted !== undefined) {
-        return {
-          header: rowHeader(persisted),
-          generation: `persisted:${this._persistenceEpoch}:${persisted.generation}`,
-        }
-      }
+    return {
+      header: rowHeader(row),
+      generation: row.source === 'live'
+        ? `live:${row.generation}`
+        : `persisted:${this._persistenceEpoch}:${row.generation}`,
     }
-    throw new SessionQueryError(
-      `session "${sessionId}" not found`,
-      'SESSION_QUERY_SESSION_NOT_FOUND',
-    )
   }
 
   private _sessionHit(row: SearchRow): SessionSearchHit {
@@ -1244,34 +748,35 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       type: row.type as SessionEventSearchHit['type'],
       time: row.time,
       surface: row.surface as SessionEventSearchHit['surface'],
-      snippet: makeSnippet(row.marked_text, this.config.snippetChars),
+      snippet: row.snippet,
     }
   }
 
-  /** Start a background compaction when deletions since the last one reach the configured share of the index. */
-  private _scheduleCompaction(): void {
+  /**
+   * Start a background compaction once deletions since the last one reach the configured share of the index.
+   * @param deletedShare - the share the last write left.
+   */
+  private _scheduleCompaction(deletedShare: number): void {
     const share = this.config.compactAfterDeletedShare
     if (share === 0 || this._compacting || this._isClosed()) return
-    const db = this._requireDb()
-    const { deleted, indexed } = db.prepare(
-      'SELECT deleted_documents AS deleted, indexed_documents AS indexed FROM search_state WHERE singleton = 1',
-    ).get() as { deleted: number; indexed: number }
-    if (deleted === 0 || deleted < share * Math.max(indexed, 1)) return
+    if (deletedShare === 0 || deletedShare < share) return
     this._compacting = true
     void this._compact().finally(() => { this._compacting = false })
   }
 
   /**
    * Merge the persisted full-text segments in bounded steps until FTS5 reports nothing left to merge, then reset the
-   * deletion count. Each step is its own serialized operation and the event loop turns between steps, so searches and
-   * other work run in between. Closing the index ends the run; a failed step ends it with the count kept, so the next
-   * index write that deletes documents starts it again.
+   * deletion count. Each step is its own serialized operation, so searches run in between. Closing the index ends the
+   * run; a failed step ends it with the count kept, so the next index write that deletes documents starts it again.
    */
   private async _compact(): Promise<void> {
     try {
       for (;;) {
-        if (await this._serialized(undefined, () => Promise.resolve(this._mergeStep()))) return
-        await new Promise<void>((resolve) => { setImmediate(resolve) })
+        const done = await this._serialized(undefined, async () => {
+          await this._ensureReady(undefined)
+          return this._requireIndex().mergeStep()
+        })
+        if (done) return
       }
     } catch (error: unknown) {
       if (this._isClosed()) return
@@ -1279,82 +784,16 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     }
   }
 
-  /**
-   * Run one bounded FTS5 merge of the persisted documents.
-   * @returns true when nothing was left to merge and the deletion count was reset.
-   */
-  private _mergeStep(): boolean {
-    const db = this._requireDb()
-    const changes = (): number => (db.prepare('SELECT total_changes() AS n').get() as { n: number }).n
-    const before = changes()
-    db.exec(`INSERT INTO persisted_docs(persisted_docs, rank) VALUES('merge', -${String(COMPACTION_MERGE_PAGES)})`)
-    // FTS5 merged nothing when the change count grew by less than two.
-    if (changes() - before >= 2) return false
-    db.prepare('UPDATE search_state SET deleted_documents = 0 WHERE singleton = 1').run()
-    return true
-  }
-
-  private _requireDb(): DatabaseSync {
-    /* v8 ignore next -- callers await `_ready`; this guards lifecycle misuse */
-    if (this._db === undefined) throw indexClosed()
-    return this._db
+  private _requireIndex(): IndexWorker {
+    // Undefined only between the worker stopping and the next operation opening the index again.
+    if (this._index === undefined) throw indexClosed()
+    return this._index
   }
 
   private _isClosed(): boolean {
     return this._closed
   }
 }
-
-/**
- * The header columns both session upserts bind, in the order their INSERT
- * lists them. The two statements differ only in what they append after these.
- * @param header - the session header being written.
- * @returns one bound value per header column.
- */
-function headerBindings(
-  header: SessionHeader,
-  inheritedEventCount: SessionLogOffset,
-): (string | number | null)[] {
-  return [
-    header.id,
-    header.version,
-    header.createdAt,
-    header.cwd ?? null,
-    header.parentSession ?? null,
-    header.isSeeded ? inheritedEventCount : null,
-    header.delegationDepth ?? null,
-    header.agentPreset ?? null,
-    header.owner ?? null,
-    header.project ?? null,
-  ]
-}
-
-interface RankedDocument extends SessionHeaderRow {
-  doc_rowid: number
-  source: 'persisted' | 'live'
-  live: number
-  persisted: number
-  seq: number
-  type: string
-  time: number
-  surface: string
-  phrase_count: number
-  match_count: number
-  document_length: number
-}
-
-interface PhraseStart {
-  doc: number
-  offset: number
-}
-
-/**
- * The owners and shared projects, or the single session, a search is limited to, used to prune candidates before
- * counting.
- */
-type CandidateScope =
-  | { kind: 'owners'; owners: readonly string[]; projects: readonly string[] }
-  | { kind: 'session'; sessionId: string }
 
 /**
  * The first owner or owner-or-project filter of a session search, as a candidate scope. Filters are ANDed, so any one
@@ -1372,100 +811,6 @@ function ownerScope(filters: readonly SessionResultFilter[]): CandidateScope | u
 }
 
 /**
- * Rank `temp.match_counts` without reading document text.
- * @param partitionBySession - keep each session's strongest event, or every event.
- * @param where - parameterized filter over the combined document columns, without `WHERE`.
- * @returns the SQL statement. Bindings are the persisted-visibility flag twice, the
- * filter parameters, `limit + 1`, and the offset.
- */
-function documentRankSql(partitionBySession: boolean, where: string): string {
-  const filter = where.length === 0 ? '' : `WHERE ${where}`
-  const projection = partitionBySession
-    ? `,
-      ranked AS (
-        SELECT *, ROW_NUMBER() OVER (
-          PARTITION BY session_id
-          ORDER BY phrase_count DESC, match_count DESC, document_length ASC, time DESC, seq DESC
-        ) AS event_rank
-        FROM filtered
-      )
-      SELECT * FROM ranked
-      WHERE event_rank = 1
-      ORDER BY phrase_count DESC, match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC`
-    : `
-      SELECT * FROM filtered
-      ORDER BY phrase_count DESC, match_count DESC, document_length ASC, time DESC, seq DESC`
-  return `WITH persisted_hits AS (
-      SELECT
-        m.doc_rowid AS doc_rowid,
-        'persisted' AS source,
-        c.phrase_count AS phrase_count,
-        c.match_count AS match_count,
-        ps.version AS version,
-        ps.created_at AS created_at,
-        ps.cwd AS cwd,
-        ps.parent_session AS parent_session,
-        ps.seed_length AS seed_length,
-        ps.delegation_depth AS delegation_depth,
-        ps.agent_preset AS agent_preset,
-        ps.owner AS owner,
-        ps.project AS project,
-        0 AS live,
-        1 AS persisted,
-        m.session_id AS session_id,
-        m.seq AS seq,
-        m.type AS type,
-        m.time AS time,
-        m.surface AS surface,
-        m.codepoint_length AS document_length
-      FROM temp.match_counts AS c
-      JOIN persisted_doc_meta AS m ON m.doc_rowid = c.doc_rowid
-      JOIN persisted_sessions AS ps ON ps.id = m.session_id
-      WHERE c.source = 'persisted'
-        AND ? = 1
-        AND NOT EXISTS (SELECT 1 FROM temp.live_sessions AS ls WHERE ls.id = m.session_id)
-    ),
-    live_hits AS (
-      SELECT
-        m.doc_rowid AS doc_rowid,
-        'live' AS source,
-        c.phrase_count AS phrase_count,
-        c.match_count AS match_count,
-        ls.version AS version,
-        ls.created_at AS created_at,
-        ls.cwd AS cwd,
-        ls.parent_session AS parent_session,
-        ls.seed_length AS seed_length,
-        ls.delegation_depth AS delegation_depth,
-        ls.agent_preset AS agent_preset,
-        ls.owner AS owner,
-        ls.project AS project,
-        1 AS live,
-        CASE WHEN ? = 1 THEN ls.persisted ELSE 0 END AS persisted,
-        m.session_id AS session_id,
-        m.seq AS seq,
-        m.type AS type,
-        m.time AS time,
-        m.surface AS surface,
-        m.codepoint_length AS document_length
-      FROM temp.match_counts AS c
-      JOIN temp.live_doc_meta AS m ON m.doc_rowid = c.doc_rowid
-      JOIN temp.live_sessions AS ls ON ls.id = m.session_id
-      WHERE c.source = 'live'
-    ),
-    combined AS (
-      SELECT * FROM persisted_hits
-      UNION ALL
-      SELECT * FROM live_hits
-    ),
-    filtered AS (
-      SELECT * FROM combined
-      ${filter}
-    )${projection}
-    LIMIT ? OFFSET ?`
-}
-
-/**
  * Observe one live log against its indexed row.
  *
  * Events are frozen and the log only grows, so a row with the same identity
@@ -1475,7 +820,7 @@ function documentRankSql(partitionBySession: boolean, where: string): string {
  * @param indexed - this session's indexed row, if any.
  * @returns the documents to add and, for an append, the current surface of every seq.
  */
-function observeLive(session: Session, indexed: IndexedLiveRow | undefined): ObservedLiveSession {
+async function observeLive(session: Session, indexed: IndexedLiveRow | undefined): Promise<ObservedLiveSession> {
   const fingerprint = liveStamp(session)
   const seq = session.seq
   const base = {
@@ -1490,11 +835,11 @@ function observeLive(session: Session, indexed: IndexedLiveRow | undefined): Obs
   if (appendFrom === seq) return { ...base, documents: [], appendFrom }
   const events = session.snapshotEvents()
   if (appendFrom === undefined) {
-    return { ...base, documents: buildSessionEventSearchDocuments(session.id, events) }
+    return { ...base, documents: await runInSlices(projectSessionEventSearchDocuments(session.id, events)) }
   }
   return {
     ...base,
-    documents: buildSessionEventSearchDocuments(session.id, events, appendFrom),
+    documents: await runInSlices(projectSessionEventSearchDocuments(session.id, events, appendFrom)),
     appendFrom,
     surfaces: new Map(buildSessionEventRecords(session.id, events).map(record => [record.seq, record.surface])),
   }
@@ -1521,15 +866,15 @@ function liveStamp(session: Session): string {
  * Build the persisted index body for one inspected log. Inspection returns
  * immutable events, and only the derived document text is retained.
  */
-function observeSession(
+async function observeSession(
   header: SessionHeader,
   inheritedEventCount: SessionLogOffset,
   events: readonly SessionEvent[],
-): ObservedSession {
+): Promise<ObservedSession> {
   return {
     header: structuredClone(header),
     inheritedEventCount,
-    documents: buildSessionEventSearchDocuments(header.id, events),
+    documents: await runInSlices(projectSessionEventSearchDocuments(header.id, events)),
   }
 }
 
