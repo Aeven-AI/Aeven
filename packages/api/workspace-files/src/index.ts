@@ -128,7 +128,7 @@ export interface Config {
   readonly confineReads?: boolean
   /** Inclusive byte cap on one file `/api/workspace-file` serves; a larger file is refused with `413`. */
   readonly maxFileBytes: number
-  /** Inclusive byte cap on one file `PUT /api/workspace-file` receives; a larger body is refused with `413`. */
+  /** Inclusive byte cap on one file `POST /api/workspace-file` receives; a larger body is refused with `413`. */
   readonly maxUploadBytes: number
   /** Inclusive byte cap on one file the editor opens or saves whole; a larger file opens as a read-only view. */
   readonly maxEditBytes: number
@@ -600,8 +600,8 @@ export class WorkspaceFiles extends TypertRemoteService {
     ctx.inject(['connection'], (scoped) => {
       scoped.effect(() => scoped.connection.fetch.register({
         path: FILE_ROUTE,
-        methods: ['GET', 'HEAD', 'PUT'],
-        fetch: request => request.method === 'PUT' ? this.receiveFile(request) : this.serveFile(request),
+        methods: ['GET', 'HEAD', 'POST'],
+        fetch: request => request.method === 'POST' ? this.receiveFile(request) : this.serveFile(request),
       }), 'workspace-files: /api/workspace-file')
     })
   }
@@ -651,7 +651,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   }
 
   /**
-   * Answer one `PUT /api/workspace-file` request: the body becomes the named Session's file, in a folder that exists,
+   * Answer one `POST /api/workspace-file` request: the body becomes the named Session's file, in a folder that exists,
    * replacing a file already there after its bytes are kept as an earlier version. The answer is the new version as JSON.
    */
   private async receiveFile(request: Request): Promise<Response> {

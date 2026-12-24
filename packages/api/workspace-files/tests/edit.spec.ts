@@ -55,7 +55,7 @@ async function harness(
     const url = new URL('http://host/api/workspace-file')
     url.searchParams.set('sessionId', 's1')
     url.searchParams.set('path', path)
-    return (route as (request: Request) => Promise<Response>)(new Request(url, { method: 'PUT', body }))
+    return (route as (request: Request) => Promise<Response>)(new Request(url, { method: 'POST', body }))
   }
   const config = {
     ...options.maxUploadBytes === undefined ? {} : { maxUploadBytes: options.maxUploadBytes },
