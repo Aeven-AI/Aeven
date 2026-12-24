@@ -3696,6 +3696,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one chronological page.',
       },
       {
+        signature: '@Remote(\'opening\') opening(request: SessionFollowRequest, signal: AbortSignal): Promise<SessionOpening>',
+        description: 'Read one Session\'s opening window by a plain request. A Client reads it this way so a conversation\'s first page does not wait for the stream carrier to open; follow then delivers the events after it.',
+        parameters: [{ name: 'request', description: 'durable address and page budget.' }, { name: 'signal', description: 'cancellation for persistence reads.' }],
+        returns: 'the newest page and projection baseline at the Session\'s current cursor.',
+      },
+      {
         signature: '@Remote({ mode: \'stream\' }) follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame>',
         description: 'Follow one Session log from its opening or resume cursor.',
         parameters: [{ name: 'request', description: 'durable address and last committed sequence already held by the caller.' }, { name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
@@ -6187,6 +6193,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Restore one Session to Workspace grouping surfaces.',
         parameters: [{ name: 'request', description: 'Session identity to unarchive.' }],
         returns: 'the complete resulting archive set.',
+      },
+      {
+        signature: '@Remote(\'list\') list(): Promise<WorkspaceBaseline>',
+        description: 'Read the calling account\'s complete Workspace projection once. A Client reads it by a plain request so its first Workspace list does not wait for the stream carrier to open; follow then replaces it with a baseline that later increments apply to.',
+        parameters: [],
+        returns: 'the caller\'s active Workspaces, archived Session identities, and Trash.',
       },
       {
         signature: '@Remote({ mode: \'stream\' }) follow(signal: AbortSignal): AsyncIterable<WorkspaceFollowFrame>',
@@ -11040,7 +11052,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionFollowFrame',
-    declaration: 'export type SessionFollowFrame = {\n    readonly type: \'snapshot\';\n    readonly header: SessionWireHeader;\n    readonly cursor: number;\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n    readonly hiddenThrough?: number;\n    readonly projections: SessionProjectionBaseline;\n} | SessionEventEntry;',
+    declaration: 'export type SessionFollowFrame = ({\n    readonly type: \'snapshot\';\n} & SessionOpening) | SessionEventEntry;',
   },
   {
     name: 'SessionFollowRequest',
@@ -11132,11 +11144,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionListRequest',
-    declaration: 'export interface SessionListRequest {\n    readonly cursor?: string;\n    readonly projections?: readonly string[];\n    readonly sessions?: readonly SessionId[];\n}',
+    declaration: 'export interface SessionListRequest {\n    readonly cursor?: string;\n    readonly projections?: readonly string[];\n    readonly rootProjections?: readonly string[];\n    readonly sessions?: readonly SessionId[];\n    readonly unlessRevision?: string;\n}',
   },
   {
     name: 'SessionListValue',
-    declaration: 'export interface SessionListValue {\n    readonly items: readonly SessionSummary[];\n}',
+    declaration: 'export interface SessionListValue {\n    readonly items: readonly SessionSummary[];\n    readonly revision?: string;\n    readonly unchanged?: true;\n}',
   },
   {
     name: 'SessionLocation',
@@ -11165,6 +11177,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionObservationOptions',
     declaration: 'export interface SessionObservationOptions {\n    readonly signal?: AbortSignal;\n    readonly projectionMode?: \'all\' | \'none\';\n}',
+  },
+  {
+    name: 'SessionOpening',
+    declaration: 'export interface SessionOpening {\n    readonly header: SessionWireHeader;\n    readonly cursor: number;\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n    readonly hiddenThrough?: number;\n    readonly projections: SessionProjectionBaseline;\n}',
   },
   {
     name: 'SessionOpenWorkspacePathRequest',

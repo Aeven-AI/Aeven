@@ -32,6 +32,8 @@ import type { SessionRemotes } from './remotes.ts'
  * request asks for these alone, so the rows arrive without every value of every Session; the complete hints follow.
  */
 const LIST_ROW_PROJECTIONS: readonly string[] = ['title', 'schedule', 'subagentTiming', 'tokenUsage']
+/** Of {@link LIST_ROW_PROJECTIONS}, the keys a row draws for a Session that is not a subagent's. */
+const ROOT_ROW_PROJECTIONS: readonly string[] = ['title', 'schedule']
 
 function sessionSeqCursor(value: number): SessionSeqCursor {
   return value === -1 ? -1 : SessionSeq(value)
@@ -137,6 +139,8 @@ export class SessionManager {
   private listPhase: SessionListPhase = 'pending'
   private listError: RemoteFailure | null = null
   private listInflight: Promise<void> | null = null
+  /** The Host's revision of the complete list these rows were last read at; undefined before the first read. */
+  private listRevision: string | undefined
   /** The background read of the opened Sessions' complete hints; one at a time. */
   private listHintsInflight: Promise<void> | null = null
   /** Opened Sessions whose complete hints the next background read fetches. */
@@ -538,8 +542,13 @@ export class SessionManager {
 
   // ---- List API ----
 
-  /** Full refresh via session.list (single-flight: an in-flight call is reused). */
-  refreshList(): Promise<void> {
+  /**
+   * Full refresh via session.list (single-flight: an in-flight call is reused).
+   * @param unlessCurrent - ask the Host to answer without rows when its list equals the one it last sent this
+   * client. The read after a reconnect asks this: on a page load it follows the first read at once.
+   * @returns once the read is applied or has failed.
+   */
+  refreshList(unlessCurrent = false): Promise<void> {
     if (this.listInflight !== null) return this.listInflight
     this.listState = 'loading'
     this.listError = null
@@ -549,8 +558,17 @@ export class SessionManager {
     this.listChanged('microtask')
     this.listInflight = (async () => {
       try {
-        const result = await this.remote.session.list({ projections: LIST_ROW_PROJECTIONS })
-        if (result.ok) {
+        const held = unlessCurrent ? this.listRevision : undefined
+        const result = await this.remote.session.list({
+          projections: LIST_ROW_PROJECTIONS,
+          rootProjections: ROOT_ROW_PROJECTIONS,
+          ...held === undefined ? {} : { unlessRevision: held },
+        })
+        if (result.ok && result.value.unchanged === true) {
+          // The Host's rows equal the ones this client last read; events since then are already applied here.
+          this.listState = 'idle'
+        } else if (result.ok) {
+          this.listRevision = result.value.revision
           const baseline: SessionSummary[] = this.listPhase === 'pending'
             ? [...result.value.items]
             : withLatestActivity(
@@ -1075,7 +1093,7 @@ export class SessionManager {
    * Opened Session follow streams resume independently through API Gateway.
    */
   handleConnected(): void {
-    void this.refreshList()
+    void this.refreshList(true)
     const selectedAddress = this.selected === undefined ? undefined : this.addresses.get(this.selected)
     if (selectedAddress !== undefined) void this.refreshSubagents(selectedAddress.parentSessionId)
     if (this.selected !== undefined) void this.refreshSubagents(this.selected)

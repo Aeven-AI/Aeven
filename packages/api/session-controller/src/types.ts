@@ -368,13 +368,31 @@ export interface SessionListRequest {
    * Session, and reads the complete hints of the Sessions it opens with a request naming them in `sessions`.
    */
   readonly projections?: readonly string[]
+  /**
+   * The keys of {@link projections} that rows of Sessions other than subagents' carry; omitted, they carry all of
+   * them. A caller whose rows draw some values only for a subagent's Session names the rest here.
+   */
+  readonly rootProjections?: readonly string[]
   /** Only these Sessions' rows, those the caller may reach; omitted, every visible Session's. */
   readonly sessions?: readonly SessionId[]
+  /**
+   * The {@link SessionListValue.revision} of the complete list the caller last read with these projection keys.
+   * When the rows this request would return have that revision, the reply is `unchanged` and carries none. Ignored
+   * with {@link sessions}.
+   */
+  readonly unlessRevision?: string
 }
 
 /** Session list response value. */
 export interface SessionListValue {
   readonly items: readonly SessionSummary[]
+  /**
+   * A digest of the rows of a complete list as this request's projection keys select them; equal rows have equal
+   * revisions. Present on a complete list.
+   */
+  readonly revision?: string
+  /** Set when {@link SessionListRequest.unlessRevision} still names the list; `items` is then empty. */
+  readonly unchanged?: true
 }
 
 /** Session search request. */
@@ -854,18 +872,20 @@ export interface SessionPage {
   readonly hiddenThrough?: number
 }
 
+/** One Session's complete opening window: its newest message-aligned page and projection baseline at one cursor. */
+export interface SessionOpening {
+  readonly header: SessionWireHeader
+  readonly cursor: number
+  readonly records: readonly SessionHistoryRecord[]
+  readonly hasMore: boolean
+  /** The last seq hidden from this reader, as {@link SessionPage.hiddenThrough} gives it. */
+  readonly hiddenThrough?: number
+  readonly projections: SessionProjectionBaseline
+}
+
 /** Complete opening window followed by ordered events appended after its cursor. */
 export type SessionFollowFrame =
-  | {
-    readonly type: 'snapshot'
-    readonly header: SessionWireHeader
-    readonly cursor: number
-    readonly records: readonly SessionHistoryRecord[]
-    readonly hasMore: boolean
-    /** The last seq hidden from this reader, as {@link SessionPage.hiddenThrough} gives it. */
-    readonly hiddenThrough?: number
-    readonly projections: SessionProjectionBaseline
-  }
+  | ({ readonly type: 'snapshot' } & SessionOpening)
   | SessionEventEntry
 
 /** One pending inbox occurrence in the authoritative queue snapshot. */

@@ -184,6 +184,30 @@ function journalFixture(
   return { journal, changes, failed, calls, pageRequests, pageCursors, followRequests }
 }
 
+type FirstRead = Promise<{ readonly cursor: number; readonly page: Page } | undefined>
+
+/** A journal whose Host also serves the opening window by a plain request. */
+class FirstReadJournal extends FixtureJournal {
+  firstRead: FirstRead = Promise.resolve(undefined)
+
+  /** @inheritdoc */
+  protected override readOpening(): FirstRead {
+    return this.firstRead
+  }
+}
+
+function firstReadFixture(firstRead: FirstRead, frames: Generation['frames']): {
+  readonly journal: FirstReadJournal
+  readonly changes: RemoteJournalChange<Page, Entry>[]
+  readonly failed: ReturnType<typeof vi.fn>
+} {
+  const changes: RemoteJournalChange<Page, Entry>[] = []
+  const failed = vi.fn()
+  const journal = new FirstReadJournal([{ frames, hold: true }], [], [], [], [], [], changes, failed)
+  journal.firstRead = firstRead
+  return { journal, changes, failed }
+}
+
 function opened(cursor: number, value: Page): JournalFrame {
   return { type: 'opened', cursor, page: value }
 }
@@ -1238,5 +1262,73 @@ describe('RemoteJournalStream', () => {
     fixture.journal.restart()
     await fixture.journal.dispose()
     await expect(fixture.journal.prepend({})).rejects.toThrow('is not open')
+  })
+
+  it('opens from the plain read when it arrives before the follow snapshot, and publishes that window once', async () => {
+    const snapshot = Promise.withResolvers<ScriptedFrame>()
+    const fixture = firstReadFixture(
+      Promise.resolve({ cursor: 4, page: page('read', [3, 4], true) }),
+      [snapshot.promise, { type: 'entry', entry: { seq: 5 } }],
+    )
+
+    await fixture.journal.open({})
+    expect(fixture.changes).toEqual([
+      { type: 'replace', page: page('read', [3, 4], true), entries: entries(3, 4), hasMore: true },
+    ])
+
+    snapshot.resolve(opened(4, page('followed', [3, 4], true)))
+    await vi.waitFor(() => { expect(fixture.changes).toHaveLength(2) })
+    expect(fixture.changes[1]).toEqual({ type: 'append', entry: { seq: 5 } })
+    expect(fixture.failed).not.toHaveBeenCalled()
+    await fixture.journal.dispose()
+  })
+
+  it.each([
+    ['older', 3, [2, 3]],
+    ['newer', 6, [5, 6]],
+  ] as const)('republishes a follow snapshot that is %s than the plain read', async (_name, cursor, seqs) => {
+    const snapshot = Promise.withResolvers<ScriptedFrame>()
+    const fixture = firstReadFixture(
+      Promise.resolve({ cursor: 4, page: page('read', [3, 4], true) }),
+      [snapshot.promise, { type: 'entry', entry: { seq: cursor + 1 } }],
+    )
+    await fixture.journal.open({})
+
+    snapshot.resolve(opened(cursor, page('followed', [...seqs], true)))
+    await vi.waitFor(() => { expect(fixture.changes).toHaveLength(3) })
+    expect(fixture.changes.slice(1)).toEqual([
+      { type: 'replace', page: page('followed', [...seqs], true), entries: entries(...seqs), hasMore: true },
+      { type: 'append', entry: { seq: cursor + 1 } },
+    ])
+    expect(fixture.failed).not.toHaveBeenCalled()
+    await fixture.journal.dispose()
+  })
+
+  it.each([
+    ['returns nothing', (): FirstRead => Promise.resolve(undefined)],
+    ['fails', (): FirstRead => Promise.reject(new Error('no such method'))],
+  ] as const)('opens from the follow snapshot when the plain read %s', async (_name, firstRead) => {
+    const fixture = firstReadFixture(firstRead(), [opened(4, page('followed', [3, 4]))])
+
+    await fixture.journal.open({})
+
+    expect(fixture.changes).toEqual([
+      { type: 'replace', page: page('followed', [3, 4]), entries: entries(3, 4), hasMore: false },
+    ])
+    expect(fixture.failed).not.toHaveBeenCalled()
+    await fixture.journal.dispose()
+  })
+
+  it('ignores a plain read that arrives after the follow snapshot', async () => {
+    const read = Promise.withResolvers<{ readonly cursor: number; readonly page: Page }>()
+    const fixture = firstReadFixture(read.promise, [opened(4, page('followed', [3, 4]))])
+    await fixture.journal.open({})
+
+    read.resolve({ cursor: 4, page: page('read', [3, 4]) })
+    await Promise.resolve()
+
+    expect(fixture.changes).toHaveLength(1)
+    expect(fixture.changes[0]).toMatchObject({ page: { marker: 'followed' } })
+    await fixture.journal.dispose()
   })
 })

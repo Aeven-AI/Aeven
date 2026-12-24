@@ -131,6 +131,28 @@ describe('Session history raw journal', () => {
     }
   })
 
+  it('answers a plain opening read with the window a follow generation would open on', async () => {
+    const { ctx } = await harness()
+    const source = ctx.sessions.create()
+    source.append('turn/start', { turn: 1 })
+    appendUserText(source, 'first page by plain request')
+    const history = new SessionHistoryController(ctx, (observation) => { observation[Symbol.dispose]() })
+    const address = { kind: 'session' as const, sessionId: source.id }
+    const abort = new AbortController()
+    const iterator = history.follow({ address }, abort.signal)[Symbol.asyncIterator]()
+    try {
+      const opening = await history.opening({ address }, abort.signal)
+      const followed = (await iterator.next()).value as SessionFollowFrame
+
+      expect(followed).toEqual({ type: 'snapshot', ...opening })
+      expect(opening.records.length).toBeGreaterThan(0)
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('stops a follower taken out of the Session\'s shared project before the next event it would read', async () => {
     const { ctx } = await harness()
     const members = new Set(['member'])

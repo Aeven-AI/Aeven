@@ -271,6 +271,15 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
     this.invalidate()
   }
 
+  /**
+   * Install the projection a plain request read, unless a follow generation's baseline already arrived: that
+   * baseline is the later read, and increments apply to it.
+   * @param baseline - complete Workspace and archive projection.
+   */
+  acceptFirstRead(baseline: WorkspaceBaseline): void {
+    if (this.phase === 'pending') this.replaceBaseline(baseline)
+  }
+
   /** Merge one decoded Workspace upsert from the current follow generation. */
   upsertView(workspace: WorkspaceView): void {
     this.upsert(workspace)

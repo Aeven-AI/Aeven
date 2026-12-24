@@ -9,6 +9,7 @@ import { WorkspaceFeed } from './feed.ts'
 import type {
   WorkspaceArchiveSessionRequest,
   WorkspaceArchiveValue,
+  WorkspaceBaseline,
   WorkspaceBindRequest,
   WorkspaceCreateRequest,
   WorkspaceCreateValue,
@@ -260,6 +261,17 @@ export class WorkspaceController extends TypertRemoteService {
   @Remote('unarchiveSession')
   unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue> {
     return this.commands.unarchiveSession(request)
+  }
+
+  /**
+   * Read the calling account's complete Workspace projection once. A Client reads it by a plain request so its first
+   * Workspace list does not wait for the stream carrier to open; {@link follow} then replaces it with a baseline
+   * that later increments apply to.
+   * @returns the caller's active Workspaces, archived Session identities, and Trash.
+   */
+  @Remote('list')
+  list(): Promise<WorkspaceBaseline> {
+    return Promise.resolve(this.feed.baseline())
   }
 
   /**

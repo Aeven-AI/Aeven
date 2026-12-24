@@ -58,6 +58,9 @@ interface ColdListServices {
   readonly runsElsewhere: RunsElsewhere
 }
 
+/** The projection keys one Session's row carries; `undefined` for every cached value. */
+type RowKeys = (header: SessionHeader) => readonly string[] | undefined
+
 /** Whether another device of an account runs a turn of a Session this device does not run. */
 type RunsElsewhere = (owner: string | undefined, id: SessionId) => boolean
 
@@ -266,9 +269,15 @@ export class ApiSessionList {
    * value. Viewing and validating every value of every Session is most of a large home's listing time, so a caller
    * that draws rows asks for the keys its rows read and fetches the complete hints of the Sessions it opens.
    * @param only - the Sessions to list; omitted, every visible one.
+   * @param rootKeys - the keys of `keys` that rows of Sessions other than subagents' carry; omitted, all of them.
    * @returns visible Session summaries ordered by activity.
    */
-  async list(signal?: AbortSignal, keys?: readonly string[], only?: ReadonlySet<SessionId>): Promise<SessionSummary[]> {
+  async list(
+    signal?: AbortSignal,
+    keys?: readonly string[],
+    only?: ReadonlySet<SessionId>,
+    rootKeys?: readonly string[],
+  ): Promise<SessionSummary[]> {
     signal?.throwIfAborted()
     const caller = this.ctx.get('identityUsers')?.actingUser()
     const records = await this.ctx.sessionQuery.listSessions(signal)
@@ -279,13 +288,14 @@ export class ApiSessionList {
     const handoff = this.ctx.get('sessionHandoff')
     const runsElsewhere = this.runsElsewhere()
     const listed = only === undefined ? records : records.filter(record => only.has(record.header.id))
+    const keysFor: RowKeys = header => rootKeys !== undefined && header.origin !== 'subagent' ? rootKeys : keys
     const { items, cold } = await runInSlices(this.summarizeStored(
       listed,
       // Only the caller's own Sessions and those of its shared projects are visible to them; the rule is
       // `callerMayAccessSession`'s.
       header => identity?.mayReach(header, caller) !== false,
       { cache: this.ctx.get('sessionProjectionCache'), runsElsewhere },
-      keys,
+      keysFor,
     ))
     signal?.throwIfAborted()
     const behind = new Set<SessionId>()
@@ -302,7 +312,7 @@ export class ApiSessionList {
         if (only === undefined || only.has(entry.header.id)) items.push(sharedSummary(entry, caller.id, runsElsewhere))
       }
     }
-    await this.recoverMissingTitles(items, cold, behind, keys, signal)
+    await this.recoverMissingTitles(items, cold, behind, keysFor, signal)
     items.sort((left, right) => right.updatedAt - left.updatedAt)
     return items
   }
@@ -313,14 +323,14 @@ export class ApiSessionList {
    * @param records - the stored and attached Sessions.
    * @param visible - whether the caller may see a Session.
    * @param services - the services every cold row reads.
-   * @param keys - projection keys the rows' hints carry; omitted for every value.
+   * @param keysFor - projection keys a Session's row carries; `undefined` for every value.
    * @returns the summaries, and the entries of those built from the cache.
    */
   private *summarizeStored(
     records: readonly SessionRecord[],
     visible: (header: SessionHeader) => boolean,
     services: ColdListServices,
-    keys: readonly string[] | undefined,
+    keysFor: RowKeys,
   ): Pausable<{ items: SessionSummary[]; cold: ColdListEntry[] }> {
     const sessions = this.ctx.sessions
     const rows = new Map<SessionId, { readonly summary: SessionSummary; readonly cold?: ColdListEntry }>()
@@ -329,7 +339,7 @@ export class ApiSessionList {
       if (!visible(header)) continue
       const live = sessions.get(header.id)
       if (live !== undefined) {
-        rows.set(header.id, { summary: this.summaryFor(live, keys) })
+        rows.set(header.id, { summary: this.summaryFor(live, keysFor(live.header)) })
         continue
       }
       // A cold Session with no cwd belongs to a workspace that has no directory,
@@ -337,10 +347,10 @@ export class ApiSessionList {
       // Session appear while it is live and then vanish from the sidebar at the
       // next restart.
       const cold = { header, ...inheritedEventCount === undefined ? {} : { inheritedEventCount } }
-      rows.set(header.id, { summary: this.summarizeCold(cold, services, keys), cold })
+      rows.set(header.id, { summary: this.summarizeCold(cold, services, keysFor(header)), cold })
     }
     for (const live of sessions.list()) {
-      if (rows.get(live.id)?.cold !== undefined) rows.set(live.id, { summary: this.summaryFor(live, keys) })
+      if (rows.get(live.id)?.cold !== undefined) rows.set(live.id, { summary: this.summaryFor(live, keysFor(live.header)) })
     }
     const built = [...rows.values()]
     return { items: built.map(row => row.summary), cold: built.flatMap(row => row.cold ?? []) }
@@ -366,14 +376,14 @@ export class ApiSessionList {
    * @param cold - the cold entries `items` was built from.
    * @param behind - sessions whose account history is longer than their cache row: a blank row among them may predate
    * turns another device ran and this device imported.
-   * @param keys - projection keys the repaired rows' hints carry; omitted for every value.
+   * @param keysFor - projection keys a repaired Session's row carries; `undefined` for every value.
    * @param signal - cancellation for the persistence reads.
    */
   private async recoverMissingTitles(
     items: SessionSummary[],
     cold: readonly ColdListEntry[],
     behind: ReadonlySet<SessionId>,
-    keys: readonly string[] | undefined,
+    keysFor: RowKeys,
     signal?: AbortSignal,
   ): Promise<void> {
     const cache = this.ctx.get('sessionProjectionCache')
@@ -406,7 +416,7 @@ export class ApiSessionList {
         ...item,
         blank: metadata?.blank ?? item.blank,
         updatedAt: Math.max(item.updatedAt, updatedAt(entry.header, metadata)),
-        projections: listHints(snapshot, keys),
+        projections: listHints(snapshot, keysFor(entry.header)),
       }
     }
   }
