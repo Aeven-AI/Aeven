@@ -41,9 +41,11 @@ const plan = (micros: number, createdAt: string): CloudPayment =>
  * with an empty account, so only the usage group carries content.
  * @param payments - what `/payments` answers with, or a refusal.
  * @param warm - whether the page finds every answer already read.
+ * @param plans - the plans on offer.
+ * @param store - the phone's app store.
  * @returns the render handle, and the route double.
  */
-function show(payments: readonly CloudPayment[] | Error, warm = false) {
+function show(payments: readonly CloudPayment[] | Error, warm = false, plans: readonly object[] = [], store?: object) {
   const cloud = vi.fn(async (path: string) => {
     if (path === '/usage') return usage
     if (path === '/subscription') return subscription
@@ -51,7 +53,7 @@ function show(payments: readonly CloudPayment[] | Error, warm = false) {
     if (path === '/wallet') {
       return { currency: 'USD', balance: { purchasedUsdMicros: 0, currency: 'USD' }, transactions: [] }
     }
-    if (path === '/plans') return { subscriptionsEnabled: false, plans: [] }
+    if (path === '/plans') return { subscriptionsEnabled: false, plans }
     if (path === '/payments') {
       if (payments instanceof Error) throw payments
       return { currency: 'USD', payments: payments }
@@ -75,6 +77,7 @@ function show(payments: readonly CloudPayment[] | Error, warm = false) {
       record: () => {},
     },
     cloud,
+    ...store === undefined ? {} : { store },
     cached: (path: string) => (warm ? known[path] : undefined),
     t: vi.fn((key: keyof typeof en) => en[key]),
     renderSlot: () => null,
@@ -93,6 +96,26 @@ describe('the first drawing of the page', () => {
     const { t } = show([], true)
     expect(screen.getByText(en['usage.payments'])).toBeDefined()
     expect(t).not.toHaveBeenCalledWith('section.loading')
+  })
+})
+
+describe('the plans in the phone app', () => {
+  const plans = [['pro', 20], ['heavy', 100]].map(([id, dollars]) => ({ id, name: id, price: { monthlyUsdMicros: Number(dollars) * 1_000_000, currency: 'USD' } }))
+  const store = (items: readonly object[]) => ({ id: 'google', cached: () => items, items: async () => items })
+
+  it('carry the web price and no button until the store sells them', async () => {
+    show([], false, plans, store([]))
+    expect(await screen.findByText('$100')).toBeDefined()
+    expect(screen.getAllByText(en['plan.perMonth'])).toHaveLength(2)
+    expect(screen.queryByText(en['store.perWeek'])).toBeNull()
+    expect(screen.queryByRole('button', { name: en['plan.upgrade'] })).toBeNull()
+  })
+
+  it('carry the store price and a button once it does', async () => {
+    show([], false, plans, store([{ productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null, feeBasisPoints: 1500, price: { productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' } }]))
+    expect(await screen.findByText('27 EUR')).toBeDefined()
+    expect(screen.queryByText('$100')).toBeNull()
+    expect(screen.getByRole('button', { name: en['plan.upgrade'] })).toBeDefined()
   })
 })
 

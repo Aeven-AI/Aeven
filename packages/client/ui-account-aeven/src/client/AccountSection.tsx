@@ -538,6 +538,8 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
   const [flow, setFlow] = useState<PlanFlow>({ phase: 'idle' })
   const offered = plans?.plans ?? []
   const itemOf = (plan: CloudPlan) => store?.items.find(item => item.planId === plan.id)
+  /** Whether the phone's store sells plans here, by the week; until it does, the page shows the web's monthly prices. */
+  const weekly = store?.items.some(item => item.kind === 'plan') === true
   const seller = subscription.managed ? subscription.provider ?? 'stripe' : null
   // A plan is changed where it was bought: nobody else can change what its buyer pays.
   const elsewhere = seller !== null && seller !== (store?.access.id ?? 'stripe')
@@ -613,8 +615,7 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
     if (store !== undefined) {
       const item = itemOf(plan)
       if (plan.id === FREE_PLAN) manageInStore()
-      else if (item === undefined) setFlow({ phase: 'soon', plan })
-      else setFlow({ phase: 'store', plan, item, change: seller === null ? 'first' : index > currentIndex ? 'upgrade' : 'downgrade' })
+      else if (item !== undefined) setFlow({ phase: 'store', plan, item, change: seller === null ? 'first' : index > currentIndex ? 'upgrade' : 'downgrade' })
       return
     }
     if (plans?.subscriptionsEnabled !== true) {
@@ -752,7 +753,7 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
               action = <button type="button" className={pill} aria-busy={busy || undefined} onClick={() => { if (!busy) act('/subscription/change', { plan: plan.id }) }}>{t('plan.keep', { plan: planName(plan, t) })}</button>
             } else if (isCurrent) {
               action = <button type="button" className={pill} disabled>{t('plan.current')}</button>
-            } else if (plan.id === FREE_PLAN && !subscription.managed) {
+            } else if (plan.id === FREE_PLAN ? !subscription.managed : store !== undefined && item === undefined) {
               action = null
             } else {
               action = (
@@ -778,7 +779,7 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
                   <span className={css.planName}>{planName(plan, t)}</span>
                   {isRecommended && <span className={css.badge}>{t('plan.recommended')}</span>}
                 </div>
-                {/* The phone app shows the store's price, never the web's: the store charges it. */}
+                {/* What the phone's store sells carries the store's price, since the store charges it. */}
                 {item !== undefined && store !== undefined
                   ? (
                     <div>
@@ -789,10 +790,10 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
                       <span className={css.pricePer}>{t('store.includesFee', { percent: feePercent(item), store: STORE_NAME[store.access.id] })}</span>
                     </div>
                   )
-                  : (store === undefined || priceOf(plan) === 0) && (
+                  : (!weekly || priceOf(plan) === 0) && (
                     <div className={css.price}>
                       <span className={css.priceAmount}>{money(priceOf(plan), plan.price?.currency ?? 'USD', true)}</span>
-                      <span className={css.pricePer}>{t(store === undefined ? 'plan.perMonth' : 'store.perWeek')}</span>
+                      <span className={css.pricePer}>{t(weekly ? 'store.perWeek' : 'plan.perMonth')}</span>
                     </div>
                   )}
                 <ul className={css.features}>
@@ -801,8 +802,8 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
                     : features.filter(feature => feature !== 'plan.feature.storage' || plan.storage !== undefined).map(feature => (
                       <li key={feature}>
                         <IconCheckOutline14 className={css.check} />
-                        {t(feature === 'plan.feature.allowance' && store !== undefined ? 'store.allowance' : feature, {
-                          amount: money(allowanceOf(plan, store !== undefined), plan.price?.currency ?? 'USD', true),
+                        {t(feature === 'plan.feature.allowance' && weekly ? 'store.allowance' : feature, {
+                          amount: money(allowanceOf(plan, weekly), plan.price?.currency ?? 'USD', true),
                           n: String(multiple ?? ''),
                           size: plan.storage === undefined ? '' : byteSize(t, plan.storage.bytes),
                         })}
