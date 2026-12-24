@@ -416,6 +416,28 @@ export class DevServers {
   }
 
   /**
+   * Start a project's dev server before anyone asks for its page, such as when its conversation opens, and have it
+   * compile the page and the scripts the page names, which is most of a first opening's wait. Until a page uses it, it
+   * counts as a server no person opened: its idle time starts once that is read, and it is the first stopped past
+   * {@link DevServersOptions.maxIdle}. A failed start is reported.
+   * @param project - the project.
+   */
+  ahead(project: DevProject): void {
+    void this.current(project).then(async (server) => {
+      const where = await server.listening.catch(() => undefined)
+      if (where === undefined) return
+      // Held as by a request while its page is read.
+      server.requests += 1
+      try {
+        await readPage(`http://${where.host}:${String(where.port)}`, server.stop.signal)
+      } finally {
+        server.requests -= 1
+        this.touch(server, project.root)
+      }
+    })
+  }
+
+  /**
    * Lend a project's dev server to a reader outside the preview, starting it when none runs. It keeps running until
    * the loan is given back.
    * @param project - the project.
@@ -716,6 +738,24 @@ export class DevServers {
   private forget(root: string, server: Running): void {
     clearTimeout(server.timer)
     this.running.delete(root)
+  }
+}
+
+/**
+ * Read a dev server's page and the scripts it names, so the server has compiled them before a browser asks.
+ * @param origin - where the server answers.
+ * @param signal - ends the reading, such as when the server stops.
+ */
+async function readPage(origin: string, signal: AbortSignal): Promise<void> {
+  const read = async (): Promise<void> => {
+    const html = await (await fetch(`${origin}/`, { headers: { Accept: 'text/html' }, signal })).text()
+    const scripts = [...html.matchAll(/<script[^>]+src="(\/[^"]+)"/g)].map(match => (match[1] as string).replaceAll('&amp;', '&'))
+    await Promise.all(scripts.map(async (path) => { await (await fetch(`${origin}${path}`, { signal })).arrayBuffer() }))
+  }
+  try {
+    await read()
+  } catch {
+    // The server stopped, or the app does not compile, which its page shows when it opens.
   }
 }
 

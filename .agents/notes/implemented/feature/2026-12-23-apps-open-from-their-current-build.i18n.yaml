@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-23-apps-open-from-their-current-build.md
-2026-12-23-apps-open-from-their-current-build.md: 38271ded613c703420bfb59bf1202a6bfc989e54
-2026-12-23-apps-open-from-their-current-build.zh.md: 505741a79f12abc634e307c8c8c4d49460738978
+2026-12-23-apps-open-from-their-current-build.md: 87e0846021dc7a407ecb9d90adff4c3dd7bf3f5c
+2026-12-23-apps-open-from-their-current-build.zh.md: d32e946e18d623b84022332dd928056bf6657621

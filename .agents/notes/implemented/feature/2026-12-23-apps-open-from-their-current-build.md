@@ -16,6 +16,7 @@ An app opened in the right sidebar waited for its dev server whenever none was r
 - **Doubt starts the dev server.** An app whose server may do more than its files, by its script, configuration, packages or server routes, opens as before.
 - **Expo's compiled files stay in Æven's folder.** `EXPO_METRO_CACHE_OUTPUT_DIR` moves only that cache. It is trimmed by last use to `devCacheBytes`, since Expo removes nothing.
 - **A device's code is compiled while the device starts.** The Host asks the dev server for the bundle Expo Go will load.
+- **An edited app's dev server starts when its conversation opens.** Measured in the desktop app on 2026-12-24, from the click to the loaded page: 0.02 to 0.3 s for an app shown from its build, 0.2 s for one whose dev server runs, and 2.0 s for one whose dev server has to start. The Files pane therefore names the app its reader opened last in a conversation as the conversation opens, and the Host starts that app's server unless its build is current. Such a server is the first stopped past `maxIdleDevServers`, so reading through conversations holds two at most.
 
 ## Alternatives considered
 

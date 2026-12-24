@@ -28,7 +28,7 @@ import { randomUUID } from '@aeven/util-crypto'
 import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.tsx'
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
 import {
-  knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage, recheckPublished, takePublishedSites,
+  knownSitePage, notePublished, openSiteInApplication, openSiteTab, prepareSitePage, recheckPublished, startAppAhead, takePublishedSites,
 } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
 import { phoneDeviceAccess, type PhoneDeviceAccess } from './PhoneFrame.tsx'
@@ -400,6 +400,18 @@ export function apply(ctx: ClientContext): void {
       }
     }, 'ui-sidebar-files: window use')
     scoped.inject(['sessions'], (shown) => {
+      // A conversation's app is started as the conversation opens, and once for the one open when the app loads.
+      shown.effect(() => {
+        let current: SessionId | undefined
+        const opened = (): void => {
+          const next = shown.sessions.list.getSnapshot().current
+          if (next === current) return
+          current = next
+          if (next !== undefined) startAppAhead(next)
+        }
+        opened()
+        return shown.sessions.list.subscribe(opened)
+      }, 'ui-sidebar-files: apps started ahead')
       // The model's `sidebar_files` reaches the windows displaying its session. A window that holds the session but
       // displays another delegates, since the session's Files pills mount only while it is displayed. Every window
       // displaying it answers `status` and the one the reader used last wins; any other action names that window, and
