@@ -65,6 +65,24 @@
   }
 }
 
+/* Beside the conversation as well, on a tablet, the sidebars reach the screen's bottom edge. */
+@media screen and (min-width: 1025px) {
+  .frame {
+    overflow: visible;
+  }
+}
+
+/* The right sidebar in full screen: its column spans the window without moving the conversation, below the corner's
+   controls. The web fixes the column's content to the window instead, which a native box inside a clip cannot do. */
+:global(html[data-avn-rightbar-fullscreen]) .frame:not([data-rightbar-collapsed]) .rightbarCol {
+  position: relative;
+  z-index: 51;
+  width: 100vw;
+  margin-left: calc(var(--avn-frame-rightbar-width) - 100vw);
+  --avn-frame-rightbar-open-width: 100vw;
+  transition: none;
+}
+
 /* On a phone turned sideways both sidebars go on beside the camera. */
 @media (orientation: landscape) and (max-height: 500px) {
   .frame {

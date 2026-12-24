@@ -59,7 +59,7 @@ export function substitute(text: string, vars: Readonly<Record<string, string>>,
 const DIGIT = 0.6695
 export const CODE_DIGIT = 0.6
 
-export interface LengthContext { readonly em: number; readonly lineHeight?: number; /** The digit's width in em. */ readonly digit?: number }
+export interface LengthContext { readonly em: number; readonly lineHeight?: number; /** The digit's width in em. */ readonly digit?: number; /** Whether a percentage is one of the height. */ readonly down?: boolean }
 
 const TOKEN = /\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z%]*)|\s*([a-z-]+)\(|\s*([()+*/,-])/iyu
 
@@ -68,7 +68,7 @@ let lengthsVersion = -1
 /** Parse one length or math expression; undefined for keywords and unsupported units. Each text is parsed once per window state. */
 export function length(text: string, context: LengthContext): Length | undefined {
   if (lengthsVersion !== styleVersion() || lengths.size > 5000) { lengths.clear(); lengthsVersion = styleVersion() }
-  const key = `${text}|${context.em}|${context.lineHeight}|${context.digit}`
+  const key = `${text}|${context.em}|${context.lineHeight}|${context.digit}|${context.down}`
   let known = lengths.get(key)
   if (known === undefined && !lengths.has(key)) lengths.set(key, known = parseLength(text, context))
   return known
@@ -124,8 +124,8 @@ function parseLength(text: string, context: LengthContext): Length | undefined {
       const [first, second, third] = args
       if (first === undefined) return undefined
       const unitless = first.unitless
-      const width = getEnv().width
-      const size = (n: Length): number => n.px + n.pct * width / 100
+      const whole = context.down === true ? getEnv().height : getEnv().width
+      const size = (n: Length): number => n.px + n.pct * whole / 100
       const pick = (better: (a: number, b: number) => boolean): Term =>
         ({ n: args.map(arg => arg.n).reduce((a, b) => better(size(b), size(a)) ? b : a), unitless })
       if (token.fn === 'calc') return first

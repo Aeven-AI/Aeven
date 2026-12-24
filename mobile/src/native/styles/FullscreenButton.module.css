@@ -1,0 +1,7 @@
+/* Added to the web's FullscreenButton.module.css. The empty launcher's button stands at the window's left edge in full
+   screen; it is placed from the right, as beside the conversation, so it stays the same view. */
+.toggle[data-launcher][aria-pressed='true'] {
+  position: absolute;
+  right: calc(100vw - var(--dsw-aeven-page-inset) - 30px + 6px);
+  left: auto;
+}

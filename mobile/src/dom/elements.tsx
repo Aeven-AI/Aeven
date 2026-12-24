@@ -1373,10 +1373,15 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
 }
 
 /** Box of an image from its file's size: scaled down to its caps, with its proportions kept. */
-function fitted(natural: { width: number; height: number; room: number }, width: unknown, height: unknown, box: Computed['box']): object {
+function fitted(natural: { width: number; height: number; room: number; follows: boolean }, width: unknown, height: unknown, box: Computed['box']): object {
   const ratio = natural.width / Math.max(1, natural.height)
   if (width !== undefined || height !== undefined) return { aspectRatio: ratio }
   const cap = (value: unknown, whole: number): number => typeof value === 'number' ? value : typeof value === 'string' && value.endsWith('%') ? Number.parseFloat(value) * whole / 100 : Infinity
+  if (natural.follows) {
+    // The room may change while the picture is there, as a column does beside a sidebar: the layout follows it.
+    const most = Math.min(natural.width, typeof box.maxWidth === 'number' ? box.maxWidth : Infinity, cap(box.maxHeight, getEnv().height) * ratio)
+    return { width: typeof box.maxWidth === 'string' ? box.maxWidth : '100%', aspectRatio: ratio, maxWidth: most, maxHeight: most / ratio }
+  }
   const fit = Math.min(natural.width, natural.room, cap(box.maxWidth, natural.room), cap(box.maxHeight, getEnv().height) * ratio)
   return { width: fit, height: fit / ratio, maxWidth: undefined, maxHeight: undefined }
 }
@@ -1455,7 +1460,7 @@ function Placed({ shared, box, place, children }: { shared: object; box: object;
 }
 
 function Picture({ element, style, box, props, shared }: { element: DomElement; style: Computed; box: object; props: Props; shared: object }): ReactNode {
-  const [natural, setNatural] = useState<{ readonly width: number; readonly height: number; readonly room: number }>()
+  const [natural, setNatural] = useState<{ readonly width: number; readonly height: number; readonly room: number; readonly follows: boolean }>()
   const source = typeof props['src'] === 'string' && props['src'] !== '' ? props['src'] : undefined
   const { width: ownWidth, height: ownHeight, aspectRatio } = style.box
   const stated = (name: 'width' | 'height'): number | undefined => { const value = Number(props[name]); return style.box[name] === undefined && value > 0 ? value : undefined }
@@ -1479,7 +1484,10 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
       // The room comes from the nearest box around it that has a width; the cap is a share of that room.
       let holder = element.parentElement
       while (holder !== null && holder.offsetWidth === 0) holder = holder.parentElement
-      setNatural({ width: size.width, height: size.height, room: holder?.offsetWidth ?? getEnv().width })
+      // A box as wide as its content has no width of its own for a picture to follow.
+      const around = holder?.node === undefined || holder !== element.parentElement ? undefined : compute(holder.node)
+      const follows = around !== undefined && !around.fits && (!around.flex || around.css['flex-direction']?.startsWith('column') === true)
+      setNatural({ width: size.width, height: size.height, room: holder?.offsetWidth ?? getEnv().width, follows })
     }, failed)
     return () => { current = false }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the headers follow from the address

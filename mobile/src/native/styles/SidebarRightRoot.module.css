@@ -29,6 +29,26 @@
   overflow-y: hidden;
 }
 
+@media screen and (min-width: 1025px) {
+  .root .panel {
+    bottom: calc(-2px - env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Full screen (AppFrame.module.css): what lies in the column has the window's width at once, and the fill all of it. */
+:global(html[data-avn-rightbar-fullscreen]) .root.visible {
+  --avn-rightbar-open-width: 100vw;
+}
+:global(html[data-avn-rightbar-fullscreen]) .root.visible .content,
+:global(html[data-avn-rightbar-fullscreen]) .root.visible .sideContent,
+:global(html[data-avn-rightbar-fullscreen]) .root.visible .panel {
+  transition: none;
+}
+:global(html[data-avn-rightbar-fullscreen]) .root.visible .panel {
+  top: calc(-1 * env(safe-area-inset-top, 0px));
+  border-radius: 0;
+}
+
 /* The strip beside the camera, which the page itself keeps clear of. */
 @media (orientation: landscape) and (max-height: 500px) {
   .root.visible .panel {

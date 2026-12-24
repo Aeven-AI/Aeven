@@ -22,7 +22,7 @@ import {
 } from '@aeven/client-ui-primitives'
 import type { ContentSelectComponentProps } from './contract/slots.ts'
 import type { SidebarContentRegistry, SidebarSurfaceTab } from './registry.ts'
-import { useFullscreen } from './fullscreen.ts'
+import { leavesFullscreen, useFullscreen } from './fullscreen.ts'
 import { usePillDrag } from './pillDrag.ts'
 import { SIDEBAR_CONTENT_KINDS, type SidebarContentKind } from './selection.ts'
 import {
@@ -188,12 +188,18 @@ export function ContentSelect(props: ContentSelectComponentProps) {
     return () => { fullscreenState.hold(null) }
   }, [fullscreenState, holding, sessionId])
 
-  // Escape leaves full screen unless something inside already handled it.
+  // The native app has no box that leaves its ancestors' clips and layers, so there the frame's column widens instead.
+  useLayoutEffect(() => {
+    if (!fullscreen) return undefined
+    document.documentElement.setAttribute('data-avn-rightbar-fullscreen', '')
+    return () => { document.documentElement.removeAttribute('data-avn-rightbar-fullscreen') }
+  }, [fullscreen])
+
+  // Escape leaves full screen unless it closes something first.
   useEffect(() => {
     if (!fullscreen) return undefined
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      fullscreenState.set(null)
+      if (leavesFullscreen(event)) fullscreenState.set(null)
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey) }

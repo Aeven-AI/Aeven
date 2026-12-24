@@ -8,3 +8,10 @@
     padding-right: 124px;
   }
 }
+/* Full screen stays in place: the column itself is as wide as the window (AppFrame.module.css). */
+.root[data-fullscreen] {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  padding: 0;
+}

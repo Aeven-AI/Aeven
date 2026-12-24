@@ -91,6 +91,12 @@
   }
 }
 
+@media screen and (min-width: 1025px) {
+  .root .panel {
+    bottom: calc(-2px - env(safe-area-inset-bottom, 0px));
+  }
+}
+
 /* The strip beside the camera, which the page itself keeps clear of. */
 @media (orientation: landscape) and (max-height: 500px) {
   .root.visible .panel {

@@ -105,6 +105,23 @@ const FILL = { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, width
 
 const subscribe = (listener: () => void): (() => void) => { mounted.listeners.add(listener); return () => { mounted.listeners.delete(listener) } }
 
+/**
+ * Android starts a window anew when a phone is folded to a screen of another density. The page in the new one mounts
+ * before the old one goes, which therefore clears an entry they share only while it is still its own.
+ * @param holder - what holds the entry.
+ * @param key - the entry's name.
+ * @returns the ref that keeps it, the same one for each draw.
+ */
+function seat<Holder extends object>(holder: Holder, key: keyof Holder): (view: unknown) => () => void {
+  let known = seats.get(holder)
+  if (known === undefined) seats.set(holder, known = (view) => {
+    holder[key] = view as Holder[keyof Holder]
+    return () => { if (holder[key] === view) holder[key] = null as Holder[keyof Holder] }
+  })
+  return known
+}
+const seats = new WeakMap<object, (view: unknown) => () => void>()
+
 /** Draw the mounted client. */
 export function DomRoot({ container, children }: { container: DomElement; children?: ReactNode }): ReactNode {
   const version = useStyleVersion()
@@ -147,8 +164,8 @@ export function DomRoot({ container, children }: { container: DomElement; childr
   useLayoutEffect(() => { restyleInside(document.body) }, [version])
   return (
     <View style={{ flex: 1, backgroundColor: ground }} {...touches}>
-      <BackdropSource ref={behindPopups} style={FILL}>
-        <View ref={(native) => { container.native = native as never }} collapsable={false} style={[style.box, FILL] as never}>
+      <BackdropSource ref={seat(behindPopups, 'current')} style={FILL}>
+        <View ref={seat(container, 'native')} collapsable={false} style={[style.box, FILL] as never}>
           <SurroundingsContext value={contents}>{content}</SurroundingsContext>
         </View>
       </BackdropSource>

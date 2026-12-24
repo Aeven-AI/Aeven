@@ -25,6 +25,10 @@ export function closeTop(): boolean {
 
 /** @returns whether something in the page took the gesture; the system leaves the app otherwise. */
 export function goBack(): boolean {
+  if (document.documentElement.hasAttribute('data-avn-rightbar-fullscreen')) {
+    dispatch(document.body, new DomEvent('keydown', { bubbles: true, key: 'Escape', code: 'Escape' }))
+    return true
+  }
   if (getEnv().width <= OVERLAID) {
     const scrim = document.querySelector(`.${left['visible']} .${left['contentBlocker']}`)
     if (scrim !== null) { scrim.click(); return true }

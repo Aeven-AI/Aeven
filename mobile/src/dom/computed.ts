@@ -564,7 +564,8 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
       const cap = parts.find(part => part !== undefined && part.pct === 0)
       if (parts.length === 2 && fluid !== undefined && cap !== undefined) { box.width = `${fluid.pct}%`; capped = cap.px; return }
     }
-    const value = length(text, context)
+    const down = name === 'height' || name === 'top' || name === 'bottom' || name.endsWith('Height')
+    const value = length(text, down ? { ...context, down } : context)
     if (value === undefined) return
     if (value.pct !== 0 && value.px !== 0) {
       if (absolute && OFFSETS[name] !== undefined) {
@@ -590,8 +591,7 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
         box.alignSelf = 'stretch'
         return
       }
-      const reference = name === 'height' || name === 'top' || name === 'bottom' || name.endsWith('Height') ? getEnv().height : getEnv().width
-      box[name] = value.px + value.pct * reference / 100
+      box[name] = value.px + value.pct * (down ? getEnv().height : getEnv().width) / 100
       return
     }
     box[name] = native(value)
@@ -727,7 +727,7 @@ function handsOn(style: Computed): string {
   let key = handed.get(style)
   if (key !== undefined) return key
   const { css } = style
-  key = `${style.fontSize}|${style.display}|${style.definite}|${style.fits}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}`
+  key = `${style.fontSize}|${style.display}|${style.definite}|${style.fits}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}|${style.columns}`
   for (const name of INHERITED) key += `|${css[name]}`
   handed.set(style, key)
   return key
@@ -986,6 +986,9 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
     box.flexGrow = 1
     box.flexBasis = 0
   }
+
+  // The items of a grid's row are as high as the highest: each stands in a cell of its own (`gridRows`), which it fills.
+  if (!outOfFlow && outer?.columns !== undefined && /repeat\(|\s/u.test(outer.columns) && box.height === undefined && box.aspectRatio === undefined && /^(?:stretch|normal)$/u.test(css['align-self'] === undefined || css['align-self'] === 'auto' ? outer.css['align-items'] ?? 'stretch' : css['align-self'])) box.flexGrow = 1
 
   const autoWidth = /^(?:auto|fit-content|max-content|min-content)$/u.test(css['width'] ?? 'auto')
   const beside = outer !== undefined && outer.flex && outer.display !== 'grid' && outer.display !== 'inline-grid'

@@ -47,6 +47,17 @@
   }
 }
 
+/* On a tablet the window stands between the system's bars, which would take its touches. */
+@media (min-width: 769px) {
+  .overlay {
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  }
+  .overlay .panel {
+    height: min(800px, calc(100dvh - 2 * var(--dsw-aeven-page-inset)));
+  }
+}
+
 /* A section is there while the sheet still rises, instead of filling an empty one that has arrived. */
 .paneActive {
   animation-duration: 100ms;
