@@ -32,7 +32,7 @@
  * every site of one conversation. Entries whose names start with a dot are left out of a copy.
  *
  * A page's script can read the credential its origin holds. The credential opens only the files that script could
- * already request, for as long as `credentialTtlMs`.
+ * already request, for as long as the credential lasts.
  * @module @aeven/host-app-preview
  */
 import { createHash, randomBytes } from 'node:crypto'
@@ -246,8 +246,13 @@ export interface Config {
   readonly registryFile: string
   /** How long a grant can be exchanged for a credential, in milliseconds. */
   readonly grantTtlMs: number
-  /** How long a credential opens its site, in milliseconds. */
+  /**
+   * How long a credential opens its site after its last renewal, in milliseconds. Use renews it, so it lapses only
+   * once its reader stayed away this long.
+   */
   readonly credentialTtlMs: number
+  /** The least time between two renewals of one credential, in milliseconds; it bounds how often `credentialsFile` is written. */
+  readonly credentialRenewEveryMs: number
   /**
    * Absolute path of the file that keeps the credentials across a restart, each under a hash of its token. Absent, a
    * restart ends every credential, and each reader's next opening passes the entry document.
@@ -420,6 +425,7 @@ export const Config: z<Config> = z.object({
   registryFile: z.string().required(),
   grantTtlMs: z.natural().min(1).default(60_000),
   credentialTtlMs: z.natural().min(1).default(12 * 60 * 60 * 1000),
+  credentialRenewEveryMs: z.natural().min(1).default(60 * 60 * 1000),
   credentialsFile: z.string(),
   maxFileBytes: z.natural().min(1).default(64 * 1024 * 1024),
   publishDir: z.string().required(),
@@ -2427,7 +2433,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           grants.set(offered, bought.granted)
         })
       }
-      const pass = bought !== undefined ? credentials.get(bought.credential) : typeof stated === 'string' ? credentials.get(stated) : undefined
+      const pass = bought !== undefined
+        ? credentials.get(bought.credential)
+        : typeof stated === 'string' ? credentials.use(stated, config.credentialTtlMs, config.credentialRenewEveryMs) : undefined
       const record = names.find(site)
       if (pass === undefined || record === undefined || pass.site !== site || pass.expires <= Date.now()) {
         // A request that states no credential is a visitor's, and reads the published copy. One that states a

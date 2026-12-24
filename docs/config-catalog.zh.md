@@ -2160,8 +2160,13 @@ export interface Config {
   readonly registryFile: string
   /** How long a grant can be exchanged for a credential, in milliseconds. */
   readonly grantTtlMs: number
-  /** How long a credential opens its site, in milliseconds. */
+  /**
+   * How long a credential opens its site after its last renewal, in milliseconds. Use renews it, so it lapses only
+   * once its reader stayed away this long.
+   */
   readonly credentialTtlMs: number
+  /** The least time between two renewals of one credential, in milliseconds; it bounds how often `credentialsFile` is written. */
+  readonly credentialRenewEveryMs: number
   /**
    * Absolute path of the file that keeps the credentials across a restart, each under a hash of its token. Absent, a
    * restart ends every credential, and each reader's next opening passes the entry document.
