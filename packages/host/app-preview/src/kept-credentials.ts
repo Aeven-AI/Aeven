@@ -80,6 +80,27 @@ export class KeptCredentials {
   }
 
   /**
+   * The pass a token holds, as a request that states the token finds it. Use renews a credential that has not lapsed
+   * for a whole life from now, so a reader who keeps opening a site is never sent through the entry document, while
+   * one who stayed away for a whole life is. An invited reader's is not renewed: its life bounds how long a withdrawn
+   * reader stays in.
+   * @param token - the credential a request states.
+   * @param ttlMs - how long a renewed credential lasts.
+   * @param everyMs - the least time between two renewals of one credential, which bounds how often the file is written.
+   * @returns the pass, lapsed or not, or undefined for a token this Host did not issue or has ended.
+   */
+  use(token: string, ttlMs: number, everyMs: number): Pass | undefined {
+    const key = keyOf(token)
+    const pass = this.passes.get(key)
+    const now = Date.now()
+    if (pass === undefined || pass.visitor === true || pass.expires <= now || now + ttlMs - pass.expires < everyMs) return pass
+    const renewed = { ...pass, expires: now + ttlMs }
+    this.passes.set(key, renewed)
+    this.keep()
+    return renewed
+  }
+
+  /**
    * Issue a credential, dropping the ones that have lapsed.
    * @param pass - what it lets its holder do.
    * @returns its token, which only the reader's browser keeps.

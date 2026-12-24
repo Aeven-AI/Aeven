@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-24-a-site-grant-rides-on-the-page-load.md
-2026-12-24-a-site-grant-rides-on-the-page-load.md: a552daf7775b61ced135feb631ea8756eae0fee3
-2026-12-24-a-site-grant-rides-on-the-page-load.zh.md: af9853056e68d8f3266f55ddf91ccea45c2253b9
+2026-12-24-a-site-grant-rides-on-the-page-load.md: bc1c57bf96351fc6b459eec64d5d7cbe6f586bed
+2026-12-24-a-site-grant-rides-on-the-page-load.zh.md: 16295db37255c94014bf370c5c687bb2b01e6221

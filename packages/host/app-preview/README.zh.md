@@ -49,7 +49,8 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `frameAncestors` | `[]` | 除站点自身外，可在框架中嵌入站点的源；为空时任何页面都可以嵌入它。 |
 | `registryFile` | 必填 | 保存每个对话站点名的文件。 |
 | `grantTtlMs` | `60000` | 授权可兑换为凭据的时长。 |
-| `credentialTtlMs` | `43200000` | 凭据可打开其站点的时长。 |
+| `credentialTtlMs` | `43200000` | 凭据在最后一次续期之后可打开其站点的时长。使用会为它续期，所以只有读者这么久没有再来时它才过期；受邀读者的凭据从不续期。 |
+| `credentialRenewEveryMs` | `3600000` | 同一凭据两次续期之间的最短间隔，它限定了 `credentialsFile` 的写入频率。 |
 | `credentialsFile` | 无 | 跨重启保存凭据的文件，每个凭据以其令牌的 SHA-256 为名保存，绝不保存令牌本身。未设置时，重启会使所有凭据失效。 |
 | `maxFileBytes` | `64 MiB` | 站点提供的最大文件；更大的文件以 `413` 拒绝。 |
 | `publishDir` | 必填 | 已发布副本的目录，每个站点一个文件夹；`<name>/current` 链接到正在提供的副本。 |
@@ -258,8 +259,8 @@ app: The app's folder: the folder holding its package.json or index.html.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- 页面的脚本可以读取其源持有的凭据。在 `credentialTtlMs` 内，该凭据只能打开该脚本本来就能请求的文件。
-- 退出登录不会使凭据失效；凭据自行过期，只有在未设置 `credentialsFile` 时才随 Host 重启失效。
+- 页面的脚本可以读取其源持有的凭据。在凭据有效期间，它只能打开该脚本本来就能请求的文件。
+- 退出登录不会使凭据失效。使用会为凭据续期，所以它没有最后期限：只有读者 `credentialTtlMs` 没有再来时它才过期，只有在未设置 `credentialsFile` 时才随 Host 重启失效。
 - 浏览器若拒绝为另一个源的框架内站点注册 service worker，或既没有 service worker 又拒绝该 cookie，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
 - 保存的副本从不清理：更改后的文件会在 `copiesDir` 下加入新的字节，旧字节保留。从副本发布的页面是持有该文件夹的设备最后一次保存时的样子；此处不存在的项目文件夹不会从其副本运行、作为构建提供或发布。
 - 一个站点只持有一个已发布副本，对应一个文件夹。从另一个文件夹中的页面发布会替换它。
