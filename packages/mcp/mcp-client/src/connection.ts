@@ -315,7 +315,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
         // The server's own words, under its label: informational for a banner,
         // and the first thing to read when a server fails to start.
         ctx.logger.debug(`${label}: ${line}`)
-      }))
+      }, ctx.get('subprocess')))
       if (hasClosed()) {
         attemptSettled = true
         generationDown(generation)

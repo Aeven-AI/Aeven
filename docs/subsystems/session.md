@@ -329,7 +329,7 @@ interface SurfaceIntent {
 }
 ```
 
-Required for `SurfaceEventType` events — every message-producing event must declare how it joins the surface, the sole source of derived model history. A human-facing transcript is the other projection and reads the log's append-origin events instead, because the surface deliberately shadows the ranges a replacement summarizes (`isAppendSurfaceEvent` in [avn-session](../../packages/core/session/README.md)). Non-surface types reject it at compile time.
+Required for `SurfaceEventType` events — every message-producing event must declare how it joins the surface, the sole source of derived model history. A human-facing transcript is the other projection and reads the log's append-origin events instead, because the surface deliberately shadows the ranges a replacement summarizes (`isAppendSurfaceEvent` in [avn-session](../../packages/core/session/README.md)). Non-surface types reject it at compile time. They accept `InformationalIntent`, `{ ignorable: true }`, instead: a build that does not know the event's type then skips the event rather than refusing the session.
 
 Only `assistant/message` may carry a present empty `sourceEventSeqs`; when the field is absent, the event does not record which earlier events produced the message, and the provider may still have emitted chunks.
 
@@ -461,6 +461,22 @@ declare class Session {
       inheritedEventCount: SessionLogOffset,
     ): Session;
   /**
+   * {@link fromRestore} as a computation that can pause: it yields between groups of events, so the caller can let
+   * other work run while a long log is validated and frozen. The caller hands `seed` over at the first step and reads
+   * neither it nor the Session before the computation returns.
+   * @param id - restored session identity.
+   * @param seed - fresh detached events whose ownership is transferred.
+   * @param header - fresh detached metadata whose ownership is transferred.
+   * @param inheritedEventCount - exact fork-inherited prefix length decoded from storage.
+   * @returns the computation, which returns the restored detached session.
+   */
+  static *restoring(
+    id: SessionId,
+    seed: readonly SessionEvent[],
+    header: SessionHeader,
+    inheritedEventCount: SessionLogOffset,
+  ): Generator<undefined, Session, undefined>;
+  /**
      * Return the immutable event stored at one exact sequence number.
      * @param seq - event sequence number.
      * @returns the accepted event, or undefined when the log does not contain it.
@@ -524,7 +540,8 @@ declare class Session {
      *   declare how it joins the surface, the sole source of derived model
      *   history) and
      *   rejected by the compiler for non-surface types like `turn/start` or
-     *   `assistant/chunk`.
+     *   `assistant/chunk`, which accept `{ ignorable: true }` instead when the
+     *   event is informational ({@link InformationalIntent}).
      * @returns the logged event — its assigned `seq`/`time` plus the SNAPSHOT of
      *   `data` that entered the log, so reading `event.data` back sees the logged
      *   value, never the caller's still-mutable input.
@@ -545,7 +562,7 @@ declare class Session {
   append<T extends SessionEventType>(
       type: T,
       data: SessionEventMap[T],
-      ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : []
+      ...opts: T extends SurfaceEventType ? [opts: SurfaceIntent] : [opts?: InformationalIntent]
     ): SessionEvent<T>;
   /**
      * The {@link EpochHeader} in force after the log's last header event — the
@@ -990,6 +1007,15 @@ selectReasoningEffort(agent: Agent, effort: ReasoningEffortId): Promise<ModelSel
 @Remote('page') page(request: SessionPageRequest, signal: AbortSignal): Promise<SessionPage>
 
 /**
+ * Read one Session's opening window by a plain request. A Client reads it this way so a conversation's first page
+ * does not wait for the stream carrier to open; {@link follow} then delivers the events after it.
+ * @param request - durable address and page budget.
+ * @param signal - cancellation for persistence reads.
+ * @returns the newest page and projection baseline at the Session's current cursor.
+ */
+@Remote('opening') opening(request: SessionFollowRequest, signal: AbortSignal): Promise<SessionOpening>
+
+/**
  * Follow one Session log from its opening or resume cursor.
  * @param request - durable address and last committed sequence already held by the caller.
  * @param signal - cancellation owned by the Remote stream carrier.
@@ -1050,6 +1076,14 @@ abstract shared(owner: string, sessionId: SessionId): boolean
  * @returns the writing device, or undefined when this device writes the session or it is not synced.
  */
 abstract runnerOf(owner: string, sessionId: SessionId): SessionRunner | undefined
+
+/**
+ * The sessions {@link runnerOf} names a device for, for a caller that asks about many at once: few sessions run at a
+ * time, so one call replaces a lookup per session.
+ * @param owner - the account.
+ * @returns their ids, as of this call.
+ */
+abstract runElsewhere(owner: string): ReadonlySet<SessionId>
 
 /**
  * The device running a turn of a session when it is another device, for inputs that only a running turn can apply
@@ -1306,6 +1340,15 @@ create(id?: SessionId, options?: CreateSessionOptions): Session
 prepare(id?: SessionId, options?: PrepareSessionOptions): Session
 
 /**
+ * {@link prepare} a stored session as a computation that can pause between groups of events.
+ * @param id - the stored session's id.
+ * @param options - the stored events and metadata, whose ownership transfers to the computation.
+ * @returns the computation, which returns the constructed session, NOT yet in the store.
+ * @throws at the first step when a session with `id` already exists.
+ */
+*restoring(id: SessionId, options: RestoredSessionOptions): Generator<undefined, Session, undefined>
+
+/**
  * Enter a {@link prepare}d session into the store: install the module-private
  * append publication hooks and add it to the store. Returns the DETACH
  * disposer (hooks + store removal). Does NOT emit `session/created` —
@@ -1393,7 +1436,7 @@ list(): Session[]
 fork(source: SessionForkSource, boundary?: SessionSeq, childSessionId?: SessionId): Session
 ```
 
-Types: [CreateSessionOptions](persistence.md) · [PrepareSessionOptions](persistence.md) · [SessionId](core.md)
+Types: [CreateSessionOptions](persistence.md) · [PrepareSessionOptions](persistence.md) · [RestoredSessionOptions](persistence.md) · [SessionId](core.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
 

@@ -748,6 +748,14 @@ export default class SessionSync extends SessionHandoff {
   }
 
   /** @inheritdoc */
+  runElsewhere(owner: string): ReadonlySet<SessionId> {
+    const own = this.mirrors.get(owner)
+    const mirrors = [...own === undefined ? [] : [own], ...[...this.projects.values()].map(project => project.mirror)]
+    const published = new Set(mirrors.flatMap(mirror => mirror.publishedLive()))
+    return new Set([...published].filter(sessionId => this.runnerOf(owner, sessionId) !== undefined))
+  }
+
+  /** @inheritdoc */
   override isErased(owner: string, sessionId: SessionId): boolean {
     return this.route(owner, sessionId)?.isErased(sessionId) ?? false
   }

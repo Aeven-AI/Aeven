@@ -36,6 +36,7 @@ import type {
   SessionFollowRequest,
   SessionListRequest,
   SessionListValue,
+  SessionOpening,
   SessionOpenWorkspacePathRequest,
   SessionOpenWorkspacePathValue,
   SessionPage,
@@ -72,6 +73,7 @@ export interface TestSessionRemote {
     signal?: AbortSignal,
   ): Promise<RemoteResult<SessionOpenWorkspacePathValue>>
   page(request: SessionPageRequest, signal?: AbortSignal): Promise<RemoteResult<SessionPage>>
+  opening(request: SessionFollowRequest, signal?: AbortSignal): Promise<RemoteResult<SessionOpening>>
   follow(request: SessionFollowRequest, signal?: AbortSignal): AsyncIterable<SessionFollowFrame>
   control(signal?: AbortSignal): AsyncIterable<SessionControlFrame>
 }
@@ -287,6 +289,10 @@ export function createSessionTestRemote(
     ),
     page: (request, signal = new AbortController().signal) => remoteResult(
       () => direct.page(request, signal),
+      signal,
+    ),
+    opening: (request, signal = new AbortController().signal) => remoteResult(
+      () => direct.opening(request, signal),
       signal,
     ),
     follow: (request, signal = new AbortController().signal) => direct.follow(request, signal),

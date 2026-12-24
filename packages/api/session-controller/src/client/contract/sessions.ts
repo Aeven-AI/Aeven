@@ -45,6 +45,13 @@ export interface ISessions {
    */
   open(id: SessionId): void
   /**
+   * Start reading the first page of a Session that is about to be opened, such as the one the page address names
+   * while the list is still loading. Its first {@link open} shows that page; opening another Session first
+   * discards it. An id that names no Session the caller can read is ignored.
+   * @param id - an ordinary Session's id.
+   */
+  expectOpen(id: SessionId): void
+  /**
    * Open a healthy catalog child through its exact direct-parent address.
    * @param address - catalog-derived parent and child ids.
    */

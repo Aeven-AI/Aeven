@@ -151,7 +151,7 @@ async function chromeTabs(
   if (bridge === undefined) throw new Error('Chrome tabs are driven from the desktop app')
   const action = request.input.action
   const kind: ChromeKind = tab?.kind ?? (request.input.browser === 'my-chrome' ? 'user' : request.input.browser === 'extension' ? 'extension' : 'aeven')
-  if (kind === 'user' && !chrome.userAllowed()) throw new Error('the user has not allowed Aeven to use their Chrome; they can turn on Settings > General > Use your Chrome')
+  if (kind === 'user' && !chrome.userAllowed()) throw new Error('the user has not allowed Aeven to use their Chrome; they can turn on Settings > Appearance > Your Chrome')
   if (kind === 'aeven' && chrome.aevenUrl() === undefined) throw new Error('this Host runs no Chrome for Aeven')
   const all = async (): Promise<unknown[]> => [
     ...liveGuests.tabs(sessionId).map(entry => ({ tabId: entry.tabId, browser: 'sidebar', url: entry.guest.getURL(), title: entry.guest.getTitle(), current: false })),
@@ -695,7 +695,7 @@ export function apply(ctx: ClientContext): void {
   if (isDesktopShell()) ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'user-chrome',
-    // Under the Advanced switch (990), after Notifications (991).
+    // Under the Advanced heading (990), after Notifications (991).
     order: 992,
     locale: NS,
     inject: (): UserChromeRowInjected => ({

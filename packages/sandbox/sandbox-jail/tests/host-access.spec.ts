@@ -6,12 +6,13 @@ import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@aeven/agent'
 import { SessionId } from '@aeven/session'
 import JailSandboxProvider from '@aeven/sandbox-jail'
 import type { Config } from '@aeven/sandbox-jail'
+import LocalSubprocess from '@aeven/subprocess-local'
 import { hostAccessArgv } from '../src/host-access.ts'
 
 const scratches: string[] = []
@@ -84,8 +85,9 @@ describe('the repair after a turn', () => {
       commandUser: { exec: program('sandbox-exec', `printf '%s\\n' "$@" >> ${record}`), group: 'unused', accountsPath: accountsRoot },
     } as Config
     ctx = new Context()
+    await ctx.plugin(LocalSubprocess)
     let sandbox: JailSandboxProvider | undefined
-    fiber = ctx.plugin({ name: 'jail-under-test', apply: (inner: Context) => { sandbox = new JailSandboxProvider(inner, config) } })
+    fiber = ctx.plugin({ name: 'jail-under-test', inject: ['subprocess'], apply: (inner: Context) => { sandbox = new JailSandboxProvider(inner, config) } })
     await (fiber as unknown as { then: (f: () => void) => Promise<void> })
     return { sandbox: sandbox as JailSandboxProvider, workspace, record }
   }
@@ -106,7 +108,10 @@ describe('the repair after a turn', () => {
     sandbox.confine(['true'], { mode: 'workspace-write', workspaceRoot: workspace, sessionId })
     expect(existsSync(record)).toBe(false)
 
+    const spawn = vi.spyOn((ctx as Context).subprocess, 'spawn')
     await turnEnds(sessionId)
+    // The Host forks for no turn's repair: the subprocess provider owns how it starts.
+    expect(spawn).toHaveBeenCalledTimes(1)
     const argv = await recorded(record, workspace)
     expect(argv).toContain('chmod g+rwx')
     expect(argv.trimEnd().split('\n').at(-1)).toBe(workspace)

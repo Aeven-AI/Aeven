@@ -245,7 +245,7 @@ export class TestSessions implements ISessions {
 
   /** Calls observed on the service-level face, newest last. */
   readonly calls: {
-    method: 'create' | 'open' | 'openSubagent' | 'setSubagentCatalogOpen' | 'refreshSubagents' | 'interruptSubagent'
+    method: 'create' | 'open' | 'expectOpen' | 'openSubagent' | 'setSubagentCatalogOpen' | 'refreshSubagents' | 'interruptSubagent'
       | 'clear' | 'refresh' | 'search' | 'fork' | 'move' | 'delete' | 'trash' | 'restore'
     args: unknown[]
   }[] = []
@@ -490,6 +490,11 @@ export class TestSessions implements ISessions {
       draft.current = id
       draft.currentAddress = undefined
     })
+  }
+
+  /** Record the request; fixtures answer at once, so there is no first page to read ahead. */
+  expectOpen(id: SessionId): void {
+    this.calls.push({ method: 'expectOpen', args: [id] })
   }
 
   /** Open an existing fixture through its catalog address. */

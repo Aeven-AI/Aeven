@@ -2,8 +2,6 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'appearance.title': '外观',
-  'appearance.intro': '主题、字号，以及对话的显示方式。',
   'appearance.light': '浅色',
   'appearance.dark': '深色',
   'appearance.system': '跟随系统',
@@ -11,7 +9,7 @@ export const zh = {
   'fontSize.description': '影响整个界面',
   'fontSize.increase': '增大字号',
   'fontSize.decrease': '减小字号',
-  'mobileFontSize.title': '移动设备字号',
+  'mobileFontSize.title': '移动字号',
   'mobileFontSize.description': '在手机和平板上取代上面的字号',
   'mobileFontSize.increase': '增大移动设备字号',
   'mobileFontSize.decrease': '减小移动设备字号',
@@ -22,8 +20,6 @@ export type ThemeKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
-  'appearance.title': 'Appearance',
-  'appearance.intro': 'Theme, text size, and how conversations look.',
   'appearance.light': 'Light',
   'appearance.dark': 'Dark',
   'appearance.system': 'System',
@@ -31,7 +27,7 @@ export const en = {
   'fontSize.description': 'Affects the whole interface',
   'fontSize.increase': 'Increase font size',
   'fontSize.decrease': 'Decrease font size',
-  'mobileFontSize.title': 'Mobile font size',
+  'mobileFontSize.title': 'Mobile font',
   'mobileFontSize.description': 'Replaces the font size above on phones and tablets',
   'mobileFontSize.increase': 'Increase mobile font size',
   'mobileFontSize.decrease': 'Decrease mobile font size',
@@ -39,8 +35,6 @@ export const en = {
 
 /** Spanish dictionary, checked complete against the zh key set. */
 export const es = {
-  'appearance.title': 'Apariencia',
-  'appearance.intro': 'Tema, tamaño del texto y aspecto de las conversaciones.',
   'appearance.light': 'Claro',
   'appearance.dark': 'Oscuro',
   'appearance.system': 'Sistema',
@@ -48,7 +42,7 @@ export const es = {
   'fontSize.description': 'Afecta a toda la interfaz',
   'fontSize.increase': 'Aumentar el tamaño de fuente',
   'fontSize.decrease': 'Reducir el tamaño de fuente',
-  'mobileFontSize.title': 'Tamaño de fuente en móvil',
+  'mobileFontSize.title': 'Fuente en móvil',
   'mobileFontSize.description': 'Sustituye al tamaño de fuente anterior en teléfonos y tabletas',
   'mobileFontSize.increase': 'Aumentar el tamaño de fuente en móvil',
   'mobileFontSize.decrease': 'Reducir el tamaño de fuente en móvil',

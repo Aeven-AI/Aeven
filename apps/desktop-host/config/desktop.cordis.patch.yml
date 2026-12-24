@@ -151,7 +151,7 @@
 
     # A Mac with Pages or Keynote makes those files for the account's other
     # devices, such as a CV built in Aeven Cloud, unless the user switches it
-    # off in Settings → General.
+    # off in Settings → Appearance.
     - id: mac-export
       name: '@aeven/mac-export'
       config:

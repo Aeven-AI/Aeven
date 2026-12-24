@@ -689,6 +689,33 @@ describe('fork', () => {
     })
   })
 
+  it('joins a second request to the fork still being titled, and forks again once it has finished', async () => {
+    const b = bench()
+    b.svc.handleControlFrame({
+      type: 'projection', sessionId: sid('source'), key: 'title', value: 'Roadmap', seq: 2,
+    })
+    await feedList(b, [{ id: 'source', cwd: '/work' }])
+    let children = 0
+    b.api.onFork = () => Promise.resolve(ok({ sessionId: sid(`child-${String(++children)}`) }))
+    let finishRename = (): void => {}
+    b.api.onRename = payload => new Promise((resolve) => {
+      finishRename = () => { resolve(ok({ title: (payload as { title: string }).title, seq: 3 })) }
+    })
+    const request = { sessionId: sid('source'), increaseTitle: true }
+
+    const first = b.svc.fork(request)
+    await vi.waitFor(() => { expect(b.api.callsOf('session.rename')).toHaveLength(1) })
+    const second = b.svc.fork(request)
+    finishRename()
+    await expect(Promise.all([first, second])).resolves.toEqual(['child-1', 'child-1'])
+    expect(b.api.callsOf('session.fork')).toHaveLength(1)
+
+    const third = b.svc.fork(request)
+    await vi.waitFor(() => { expect(b.api.callsOf('session.rename')).toHaveLength(2) })
+    finishRename()
+    await expect(third).resolves.toBe('child-2')
+  })
+
   it('floors a fractional anchor to the real event seq the wire accepts', async () => {
     const b = bench()
     await feedList(b, [{ id: 'source', cwd: '/work' }])

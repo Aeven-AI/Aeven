@@ -11,7 +11,6 @@ import z from '@deepseek-ai/schemastery'
 import { readdirSync } from 'node:fs'
 import { open, mkdir, readFile, readdir, realpath, link, rename, rm, stat, truncate, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
 import { randomBytes } from 'node:crypto'
 import {
@@ -45,7 +44,7 @@ import {
 import { ensureDurableDirectoryWin32, publishNewFileWin32, replaceFileWin32 } from './win32.ts'
 import { acquireSessionWriter } from './writer-lock.ts'
 import { consolidateZstdLog } from './consolidate.ts'
-import { mapConcurrent } from '@aeven/concurrency'
+import { mapConcurrent, Slices } from '@aeven/concurrency'
 
 export type { JsonlCompression } from './format.ts'
 
@@ -56,11 +55,10 @@ const DEFAULT_CONSOLIDATE_AFTER_SMALL_FRAMES = 64
 const CONSOLIDATION_SWEEP_MARKER = '.consolidation-sweep-1'
 const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
 /**
- * Internal scheduling constant, not deployment configuration: balance
- * frame-boundary event-loop yields against `setImmediate` overhead. One frame
- * remains an indivisible synchronous decode.
+ * How much decoded text a load parses between two points where it may pause. A frame holds up to 4 MiB of text, which
+ * takes tens of milliseconds to parse.
  */
-const ZSTD_DECODE_YIELD_INTERVAL_MS = 500
+const PARSE_STEP_BYTES = 128 * 1024
 
 /**
  * Internal scheduling constant, not deployment configuration: how many session
@@ -70,6 +68,13 @@ const ZSTD_DECODE_YIELD_INTERVAL_MS = 500
  * at once.
  */
 const LIST_READ_CONCURRENCY = 32
+
+/**
+ * How old a project directory's modification time must be before a header listing trusts it to show every change:
+ * file systems record times in steps of up to two seconds, so a directory changed again within the step it was read
+ * in keeps the time that read saw.
+ */
+const PROJECT_MTIME_SETTLE_MS = 3_000
 
 /**
  * Project directories above which a lookup lists them instead of probing each for one session. A probe is three file
@@ -242,6 +247,20 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
   private readonly listedPaths = new Map<SessionId, string>()
   /** The listing in flight, shared by its callers; see `listArtifacts`. */
   private listing: Promise<ListedArtifact[]> | undefined
+  /** Whether a complete listing of this run has filled {@link listed}, so header listings may answer from it. */
+  private headersListed = false
+  /**
+   * The session directories each project directory held when it was last read, with the modification time it had
+   * just before that read. Adding or removing a session directory changes that time.
+   */
+  private readonly projectSessionDirs = new Map<string, { readonly mtimeNs: bigint; readonly dirs: readonly string[] }>()
+  /**
+   * Session directories whose header a header listing reads again: those this backend wrote a log or replica marker
+   * in, counted so a write during a read is not lost, and those that held no readable log when last read.
+   */
+  private readonly unsettledDirs = new Map<string, number>()
+  /** The header listing in flight, shared by its callers. */
+  private headerListing: Promise<ListedArtifact[]> | undefined
   /** The one listing queued behind {@link listing} for callers that arrived while it ran. */
   private listingAfter: Promise<ListedArtifact[]> | undefined
   /** The project-entry listing in flight, shared by concurrent lookups; see `listProjectEntries`. */
@@ -367,6 +386,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       }
     } finally {
       await rm(tmp, { force: true })
+      this.markSessionDirWritten(dirname(path))
     }
   }
 
@@ -550,7 +570,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     if (frames.length === 0) throw new Error('empty or header-less Zstandard session log')
 
     const decoder = createZstdFrameDecoder()
-    let yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
+    const slices = new Slices()
     try {
       const decodedFrames = decoder.decode(buffer, frames)
       signal?.throwIfAborted()
@@ -561,15 +581,11 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       assertZstdHeaderFrame(headerFrame.value)
       const scanner = new SessionLogScanner(headerFrame.value)
 
-      let remainingFrames = frames.length - 1
       for (const plaintext of decodedFrames) {
-        signal?.throwIfAborted()
-        scanner.write(plaintext)
-        remainingFrames -= 1
-        if (remainingFrames > 0 && performance.now() >= yieldDeadline) {
-          await scheduler.yield()
+        for (let start = 0; start < plaintext.length; start += PARSE_STEP_BYTES) {
           signal?.throwIfAborted()
-          yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
+          scanner.write(plaintext.subarray(start, start + PARSE_STEP_BYTES))
+          if (slices.due) await slices.pause()
         }
       }
       signal?.throwIfAborted()
@@ -638,6 +654,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     const path = await this.findLog(id)
     if (path === undefined) return false
     await rm(dirname(path), { recursive: true, force: true })
+    this.markSessionDirWritten(dirname(path))
     this.listedPaths.delete(id)
     return true
   }
@@ -666,7 +683,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   /** List valid unique stored sessions' metadata (header line only — no full-log parse). */
   async list(signal?: AbortSignal): Promise<SessionHeader[]> {
-    return (await this.listArtifacts(signal)).map(artifact => artifact.header)
+    return (await this.listHeaderArtifacts(signal)).map(artifact => artifact.header)
   }
 
   /**
@@ -679,7 +696,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     header: SessionHeader
     inheritedEventCount?: SessionLogOffsetType
   }>> {
-    return (await this.listArtifacts(signal)).map(artifact => ({
+    return (await this.listHeaderArtifacts(signal)).map(artifact => ({
       header: artifact.header,
       ...artifact.inheritedEventCount === undefined
         ? {}
@@ -743,6 +760,93 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     return artifacts.map(artifact => ({ ...artifact, header: { ...artifact.header } }))
   }
 
+  /**
+   * List every stored session's header without reading a directory that cannot have changed. A header changes only
+   * when its log or replica marker is replaced, and a session appears or disappears only with its directory, so
+   * after one complete listing this reads the root, takes each project directory's modification time, and reads
+   * again only the project directories whose time moved and the session directories in {@link unsettledDirs}.
+   * A session directory another process rewrote in place keeps its earlier header until the next complete listing,
+   * which every {@link listSnapshots} call is. The revisions carried are those of each header's last read.
+   * @param signal - optional cancellation for this caller's wait; the shared read itself runs to completion.
+   * @returns this caller's own copies of the listed artifacts.
+   */
+  private async listHeaderArtifacts(signal?: AbortSignal): Promise<ListedArtifact[]> {
+    if (!this.headersListed) return this.listArtifacts(signal)
+    signal?.throwIfAborted()
+    const listing = this.headerListing ?? this.readHeaderArtifacts().finally(() => {
+      if (this.headerListing === listing) this.headerListing = undefined
+    })
+    this.headerListing = listing
+    const artifacts = await listing
+    signal?.throwIfAborted()
+    // Callers own the headers they receive.
+    return artifacts.map(artifact => ({ ...artifact, header: { ...artifact.header } }))
+  }
+
+  private async readHeaderArtifacts(): Promise<ListedArtifact[]> {
+    const own = unwrapped(this)
+    const logName = `session${logSuffix(own.compression)}`
+    const projects = await this.listProjectDirs()
+    const known = new Set(projects)
+    for (const project of own.projectSessionDirs.keys()) {
+      if (!known.has(project)) own.projectSessionDirs.delete(project)
+    }
+    const dirs = (await mapConcurrent(projects, LIST_READ_CONCURRENCY, project => own.sessionDirsOf(project))).flat()
+    const read = await mapConcurrent(dirs, LIST_READ_CONCURRENCY, async (dir) => {
+      const cached = own.unsettledDirs.has(dir) ? undefined : own.listed.get(join(dir, logName))
+      if (cached !== undefined) return cached.artifact
+      const writes = own.unsettledDirs.get(dir)
+      const artifact = await own.listedArtifactHeader(dir)
+      // A directory with no readable log is read again: its log may be published without the project changing.
+      if (artifact === undefined) own.unsettledDirs.set(dir, writes ?? 0)
+      else if (own.unsettledDirs.get(dir) === writes) own.unsettledDirs.delete(dir)
+      return artifact
+    })
+    const listedDirs = new Set(dirs)
+    for (const dir of own.unsettledDirs.keys()) {
+      if (!listedDirs.has(dir)) own.unsettledDirs.delete(dir)
+    }
+    return this.collectListed(read)
+  }
+
+  /**
+   * The session directories of one project directory, read again only when its modification time moved since the
+   * last read or lies within {@link PROJECT_MTIME_SETTLE_MS} of now, when a second change could carry the same time.
+   * @param project - the project directory.
+   * @returns the session directories it holds.
+   */
+  private async sessionDirsOf(project: string): Promise<readonly string[]> {
+    const before = await stat(project, { bigint: true }).catch((error: unknown) => {
+      // A project directory removed since the root was read holds no sessions.
+      if (isENOENT(error)) return undefined
+      throw error
+    })
+    if (before === undefined) {
+      this.projectSessionDirs.delete(project)
+      return []
+    }
+    const held = this.projectSessionDirs.get(project)
+    if (held?.mtimeNs === before.mtimeNs) return held.dirs
+    const dirs = await this.listSessionDirs(project).catch((error: unknown) => {
+      if (isENOENT(error)) return []
+      throw error
+    })
+    const settled = Date.now() - Number(before.mtimeNs / 1_000_000n) > PROJECT_MTIME_SETTLE_MS
+    if (settled) this.projectSessionDirs.set(project, { mtimeNs: before.mtimeNs, dirs })
+    else this.projectSessionDirs.delete(project)
+    return dirs
+  }
+
+  /**
+   * Record that this backend replaced or removed a log or replica marker in a session directory, so header
+   * listings read the directory and its project directory again.
+   * @param dir - the session directory.
+   */
+  private markSessionDirWritten(dir: string): void {
+    this.unsettledDirs.set(dir, (this.unsettledDirs.get(dir) ?? 0) + 1)
+    this.projectSessionDirs.delete(dirname(dir))
+  }
+
   private startListing(): Promise<ListedArtifact[]> {
     const listing = this.readArtifacts().finally(() => {
       if (this.listing === listing) this.listing = undefined
@@ -792,6 +896,18 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       rejectEncoding?.(error)
       throw error
     }
+    const artifacts = this.collectListed(read)
+    this.headersListed = true
+    return artifacts
+  }
+
+  /**
+   * Turn one listing's directory reads into its result: forget the headers of logs no longer present, reject a
+   * session id stored twice, and queue the consolidation check and the index save.
+   * @param read - each session directory's artifact, in directory order; `undefined` where it holds no log.
+   * @returns the listed artifacts.
+   */
+  private collectListed(read: readonly (ListedArtifact | undefined)[]): ListedArtifact[] {
     const artifacts: ListedArtifact[] = []
     const ids = new Set<SessionId>()
     const present = new Set(read.flatMap(artifact => artifact === undefined ? [] : [artifact.path]))
@@ -1061,12 +1177,15 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     const finalPath = logPath(this.root, meta.cwd, meta.id, this.compression)
     await this.rejectOppositeArtifact(meta.cwd, meta.id)
     const content = await this.encodeMaterialization(storage, events)
+    // Marked before the write as well: a listing that reads the directory meanwhile reads it again afterwards.
+    this.markSessionDirWritten(dir)
     /* v8 ignore next -- native Windows coverage exercises this platform dispatch; Linux covers the POSIX peer */
     if (process.platform === 'win32') {
       await this.materializeWin32(project, dir, finalPath, meta.id, content, meta.replica === true)
     } else {
       await this.materializePosix(project, dir, finalPath, meta.id, content, meta.replica === true)
     }
+    this.markSessionDirWritten(dir)
     this.listedPaths.set(meta.id, finalPath)
   }
 

@@ -19,6 +19,7 @@ import { SessionQueryError, type SessionObservation } from '@aeven/session-query
 import type {} from '@aeven/subagent'
 import type {} from '@aeven/session-persistence'
 import { RemoteError } from '@aeven/typert-protocol'
+import type { User } from '@aeven/identity-user'
 import { callerMayAccessSession, callerReadableFrom } from './agent.ts'
 import type {
   SessionAddress,
@@ -27,6 +28,7 @@ import type {
   SessionFollowRequest,
   SessionFollowFrame,
   SessionHistoryRecord,
+  SessionOpening,
   SessionPage,
   SessionPageRequest,
   SessionProjectionBaseline,
@@ -118,6 +120,54 @@ export class SessionHistoryController {
   }
 
   /**
+   * Read one address's opening window without following it: the snapshot {@link follow} opens with, and the same
+   * activation of a stored Session, so the follow that comes after finds the Session attached instead of reading
+   * its log again.
+   * @param request - durable address and page budget.
+   * @param signal - caller cancellation for persistence reads.
+   * @returns the newest page and projection baseline at the Session's current cursor.
+   */
+  async opening(request: SessionFollowRequest, signal: AbortSignal): Promise<SessionOpening> {
+    validateFollowRequest(request)
+    const caller = this.ctx.get('identityUsers')?.actingUser()
+    using source = await this.sourceFor(request.address, signal, true)
+    signal.throwIfAborted()
+    const opening = this.openingOf(source, request, caller)
+    this.promotePrepared(request.address, source)
+    return opening
+  }
+
+  /** The opening window of one observed cut, limited to what the caller may read. */
+  private openingOf(source: SessionObservation, request: SessionFollowRequest, caller: User | undefined): SessionOpening {
+    const events = source.events
+    const cursor = source.cursor
+    const from = SessionLogOffset(callerReadableFrom(this.ctx, source.header, events, caller))
+    const page = paginate(events, undefined, request.maxMessages ?? DEFAULT_MAX_MESSAGES, events.at(-1)?.seq ?? -1, from)
+    return {
+      header: wireHeader(source.header, source.inheritedEventCount),
+      cursor,
+      records: pageRecords(page.events),
+      hasMore: page.hasMore,
+      ...hiddenThrough(from, cursor),
+      projections: source.projections === undefined
+        ? { asOfSeq: cursor, values: {} }
+        : projectionBlock(source.projections),
+    }
+  }
+
+  /** Start ordinary activation of a stored Session whose opening window was read. */
+  private promotePrepared(address: SessionAddress, source: SessionObservation): void {
+    if (address.kind !== 'session' || source.source !== 'prepared') return
+    const promotion = source.retain()
+    try {
+      this.promote(promotion)
+    } catch (error: unknown) {
+      promotion[Symbol.dispose]()
+      throw error
+    }
+  }
+
+  /**
    * Follow events appended after an initial cursor on one durable address.
    * @param request - durable address and last committed sequence already held by the caller.
    * @param signal - stream cancellation owned by the Remote carrier.
@@ -181,32 +231,11 @@ export class SessionHistoryController {
     signal.addEventListener('abort', onAbort, { once: true })
     try {
       using source = await this.sourceFor(address, signal, true)
-      const events = source.events
       signal.throwIfAborted()
       const cursor = source.cursor
       snapshotCursor = cursor
-      const from = SessionLogOffset(callerReadableFrom(this.ctx, source.header, events, caller))
-      const page = paginate(events, undefined, request.maxMessages ?? DEFAULT_MAX_MESSAGES, events.at(-1)?.seq ?? -1, from)
-      yield {
-        type: 'snapshot',
-        header: wireHeader(source.header, source.inheritedEventCount),
-        cursor,
-        records: pageRecords(page.events),
-        hasMore: page.hasMore,
-        ...hiddenThrough(from, cursor),
-        projections: source.projections === undefined
-          ? { asOfSeq: cursor, values: {} }
-          : projectionBlock(source.projections),
-      }
-      if (address.kind === 'session' && source.source === 'prepared') {
-        const promotion = source.retain()
-        try {
-          this.promote(promotion)
-        } catch (error: unknown) {
-          promotion[Symbol.dispose]()
-          throw error
-        }
-      }
+      yield { type: 'snapshot', ...this.openingOf(source, request, caller) }
+      this.promotePrepared(address, source)
       let nextOffset = SessionLogOffset(cursor + 1)
       while (!follower.closed && !signal.aborted) {
         const item = buffered.popFront()

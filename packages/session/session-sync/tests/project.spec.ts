@@ -384,6 +384,10 @@ describe('session sync for shared projects', () => {
     })
     await ctx.sessionHandoff.forward('member-c', 'shared' as SessionId, { operation: 'prompt', request: { requestId: 'r', content: [] } })
     await vi.waitFor(() => { expect(inputs).toEqual(['member-c:shared:prompt']) })
+    // A turn another device runs in the project's chat counts for every member asking which chats run elsewhere.
+    writer.publishLive('shared' as SessionId, { running: true })
+    await vi.waitFor(() => { expect([...ctx.sessionHandoff.runElsewhere('member-b')]).toEqual(['shared']) })
+    expect([...ctx.sessionHandoff.runElsewhere('member-c')]).toEqual(['shared'])
   })
 
   it('fetches an attachment the project scope holds without waiting out the account scope that never names it', async () => {

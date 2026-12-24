@@ -24,7 +24,7 @@ import type { ArbitrateKey, ArbitrateOutcome } from '../../contract/input.ts'
 export interface ComposerKeymapHandlers {
   /** Keyboard arbitration while the menu is open ('pass' when no pipeline). */
   arbitrate(key: ArbitrateKey, composing: boolean): ArbitrateOutcome
-  /** Accept an active inline ghost completion (Tab / ArrowRight at end of draft); true consumes the keystroke. */
+  /** Accept the grey text, a completion or a suggested message (Tab / ArrowRight at end of draft); true consumes the keystroke. */
   acceptGhost?: () => boolean
   /** Space adjudication; true = a claim was applied — the keystroke is consumed. */
   space(): boolean
@@ -90,7 +90,8 @@ export function registerComposerKeymap(editor: LexicalEditor, handlers: Composer
     // Tab accepts an active inline ghost completion first; otherwise it acts
     // when the trigger menu has a highlighted completion, else native focus traversal.
     editor.registerCommand(KEY_TAB_COMMAND, (event) => {
-      if (!isComposingEvent(event, recentlyComposing) && handlers.acceptGhost?.() === true) {
+      // Shift+Tab always leaves the composer backwards.
+      if (!isComposingEvent(event, recentlyComposing) && !event.shiftKey && handlers.acceptGhost?.() === true) {
         event.preventDefault()
         return true
       }

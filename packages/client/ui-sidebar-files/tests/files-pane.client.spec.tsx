@@ -178,6 +178,47 @@ function sitePage(published: boolean): Record<string, unknown> {
   }
 }
 
+describe('changes the Host reports', () => {
+  /** Mount the pane on `site/index.html` in its source view, over a change stream the test writes. */
+  const followed = async () => {
+    const { remote, opens } = remoteDouble()
+    let send: (changes: readonly { path: string; kind: string }[]) => void = () => {}
+    Object.assign((remote as unknown as { workspaceFiles: object }).workspaceFiles, {
+      changes: async function* (_session: string, signal: AbortSignal) {
+        yield { changes: [] }
+        while (!signal.aborted) {
+          yield { changes: await new Promise((resolve) => {
+            send = resolve
+            signal.addEventListener('abort', () => { resolve([]) }, { once: true })
+          }) }
+        }
+      },
+    })
+    mount({ remote })
+    await showSource()
+    await waitFor(() => { expect(opens.length).toBeGreaterThan(0) })
+    return { opens, send: (change: { path: string; kind: string }) => { send([change]) } }
+  }
+
+  it.each([
+    ['the open file', { path: 'site/index.html', kind: 'changed' }],
+    ['a folder around it that was moved', { path: 'site', kind: 'deleted' }],
+  ])('read the open file again after a change to %s', async (_name, change) => {
+    const { opens, send } = await followed()
+    const before = opens.length
+    send(change)
+    await waitFor(() => { expect(opens.length).toBeGreaterThan(before) })
+  })
+
+  it('leave the open file alone after a change elsewhere', async () => {
+    const { opens, send } = await followed()
+    const before = opens.length
+    send({ path: 'other', kind: 'deleted' })
+    await new Promise((resolve) => { setTimeout(resolve, 400) })
+    expect(opens.length).toBe(before)
+  })
+})
+
 describe('the Publish button of an HTML file', () => {
   it('reads Published from its first render when the page carried the site as published, before the Host answers', async () => {
     siteHost()

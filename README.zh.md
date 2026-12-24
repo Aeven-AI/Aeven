@@ -174,7 +174,7 @@ flowchart LR
 
 适用于 Chrome、Brave、Edge、Arc 等 Chromium 浏览器的 [**Æven 扩展**](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa)让 Æven 在你已登录的网站上工作。它在你面前的 **Æven** 标签组中操作，不读取你的其他标签页。操作时页面显示光晕和状态标签，需要你或完成时会通知你。桌面应用和 chat.aeven.io 都可使用。经你批准，它还可以搜索你的浏览历史和书签。
 
-**设置方法：** [从 Chrome 应用商店添加 Æven](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa)，并保持该浏览器打开。在桌面应用中，**设置 → 通用设置 → 浏览器扩展** 显示已连接的浏览器，可同时连接多个。Safari、Firefox 和手机浏览器无法添加。
+**设置方法：** [从 Chrome 应用商店添加 Æven](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa)，并保持该浏览器打开。在桌面应用中，**设置 → 外观 → 浏览器扩展** 显示已连接的浏览器，可同时连接多个。Safari、Firefox 和手机浏览器无法添加。
 
 ### 🖱️ 电脑操作
 

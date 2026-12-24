@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AccountSection, type AccountSectionProps } from '../src/client/AccountSection.tsx'
-import type { CloudPayment } from '../src/client/cloud.ts'
+import type { CloudPayment, CloudPlan } from '../src/client/cloud.ts'
 import { en } from '../src/client/locales.ts'
 
 const period = { id: 'period-1', startsAt: '2026-10-01T00:00:00.000Z', endsAt: '2026-11-01T00:00:00.000Z' }
@@ -79,7 +79,8 @@ function show(payments: readonly CloudPayment[] | Error, warm = false, plans: re
     cloud,
     ...store === undefined ? {} : { store },
     cached: (path: string) => (warm ? known[path] : undefined),
-    t: vi.fn((key: keyof typeof en) => en[key]),
+    t: vi.fn((key: keyof typeof en, values: Readonly<Record<string, string>> = {}) =>
+      en[key].replace(/\{(\w+)\}/g, (slot, name: string) => values[name] ?? slot)),
     renderSlot: () => null,
   }
   const page = (shown: boolean) => <AccountSection {...{ ...props, shown } as unknown as AccountSectionProps} />
@@ -146,6 +147,20 @@ describe('the usage payment history', () => {
     const before = cloud.mock.calls.filter(call => call[0] === '/payments').length
     fireEvent.click(retry)
     expect(cloud.mock.calls.filter(call => call[0] === '/payments').length).toBeGreaterThan(before)
+  })
+})
+
+describe('the plan cards', () => {
+  it('state the allowance as the price rounded up to the dollar, beside the price itself', async () => {
+    const offer = (id: string, name: string, micros: number): CloudPlan =>
+      ({ id, name, price: { monthlyUsdMicros: micros, currency: 'USD' }, recommended: false })
+    show([], false, [offer('pro', 'Pro', 9_990_000), offer('heavy', 'Heavy', 19_990_000), offer('superheavy', 'Super Heavy', 100_000_000)])
+
+    expect(await screen.findByText('$10 monthly allowance')).toBeDefined()
+    expect(screen.getByText('$9.99')).toBeDefined()
+    expect(screen.getByText('$20 monthly allowance')).toBeDefined()
+    expect(screen.getByText('$19.99')).toBeDefined()
+    expect(screen.getByText('$100 monthly allowance')).toBeDefined()
   })
 })
 

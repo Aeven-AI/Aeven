@@ -97,10 +97,10 @@ describe('ui-theme apply', () => {
     const before = await bench()
     declareItems(before.slots)
     await before.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(before.locale.bind(SETTINGS_NS)('appearance.title')).toBe('外观')
+    expect(before.locale.bind(SETTINGS_NS)('appearance.light')).toBe('浅色')
     expect(before.locale.bind(SETTINGS_NS)('fontSize.title')).toBe('字号大小')
     before.locale.setLocale('en')
-    expect(before.locale.bind(SETTINGS_NS)('appearance.title')).toBe('Appearance')
+    expect(before.locale.bind(SETTINGS_NS)('appearance.light')).toBe('Light')
     const entry = before.slots.entries(SLOT).find(e => e.component === AppearanceRow)!
     expect(entry.options).toMatchObject({ id: 'appearance', order: 10 })
     const fontEntries = before.slots.entries(SLOT).filter(e => e.component === FontSizeRow)
@@ -264,7 +264,7 @@ describe('ui-theme apply', () => {
     await fiber.dispose()
     expect(b.slots.entries(SLOT)).toHaveLength(0)
     // Dictionary disposal: translation falls back to the bare key.
-    expect(b.locale.bind(SETTINGS_NS)('appearance.title')).toBe('appearance.title')
+    expect(b.locale.bind(SETTINGS_NS)('appearance.light')).toBe('appearance.light')
 
     // Never-declared bench: the effect disposer's dispose arm stays undefined.
     const quiet = await bench()

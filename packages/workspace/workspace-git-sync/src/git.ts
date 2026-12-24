@@ -84,8 +84,14 @@ export async function openTransfer(git: Pick<Git, 'tool'>, folder: string): Prom
 }
 
 /**
+ * How often, and after how many more milliseconds each time, a deletion starts again when a folder it emptied holds
+ * something new. File sync still has the folders of a previous run until it is told otherwise, and marks each again.
+ */
+const REFILLED = { maxRetries: 5, retryDelay: 100 }
+
+/**
  * Delete a transfer folder or one of its entries, also where a confined command left directories this Host's own user
- * may not change.
+ * may not change, and where file sync writes into it meanwhile.
  * @param git - the Git runner that confines its commands, or undefined when they run as this device's user.
  * @param folder - an existing or missing transfer folder this Host made, which a confined command may open.
  * @param target - what to delete: the folder itself, or a path inside it.
@@ -93,11 +99,11 @@ export async function openTransfer(git: Pick<Git, 'tool'>, folder: string): Prom
  */
 export async function removeTransfer(git: Pick<Git, 'tool'> | undefined, folder: string, target: string = folder): Promise<void> {
   try {
-    await rm(target, { recursive: true, force: true })
+    await rm(target, { recursive: true, force: true, ...REFILLED })
   } catch (error) {
     if (git === undefined || (error as NodeJS.ErrnoException).code !== 'EACCES') throw error
     await openTransfer(git, folder)
-    await rm(target, { recursive: true, force: true })
+    await rm(target, { recursive: true, force: true, ...REFILLED })
   }
 }
 

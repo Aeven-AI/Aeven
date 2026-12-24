@@ -4,7 +4,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { mkdir, open } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
-import { FTS_TOKENIZER } from './query.ts'
+import { FTS_TOKENIZER } from './text.ts'
 
 /** Current derived-index schema version. Incompatible versions reset in place. */
 export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 13

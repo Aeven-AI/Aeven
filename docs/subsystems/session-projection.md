@@ -174,6 +174,14 @@ cachedSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, keys
 hydratePrepared( session: Session, events: readonly SessionEvent[], ): ProjectionSnapshot
 
 /**
+ * Fold what {@link hydratePrepared} needs ahead of it, letting other work of the process run in between.
+ * @param session - exact unpublished Session retained by persistence.
+ * @param events - exact logical event prefix represented by the observation.
+ * @throws when a projection cannot fold the log, which {@link hydratePrepared} then reports as well.
+ */
+async prepareHydration(session: Session, events: readonly SessionEvent[]): Promise<void>
+
+/**
  * Durably checkpoint one live session NOW (all mandatory points call
  * this; tests and carriers may too). The registry cut is snapshotted at
  * this boundary (states are live references), then the session's record is
@@ -352,6 +360,17 @@ restore( checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], base
  * @returns all projection values at the supplied cut.
  */
 hydrate( session: Session, checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], baseSeq: SessionLogOffset, ): ProjectionSnapshot
+
+/**
+ * Fold the states {@link hydrate} needs and keep them on the prepared Session, letting other work of the process run
+ * in between, so that the `hydrate` after it only views them. Callers that ask for one Session at a time share one
+ * fold.
+ * @param session - exact prepared Session that owns the restored log prefix.
+ * @param checkpoint - persisted rows for this Session lifecycle.
+ * @param events - the Session's exact events from seq 0.
+ * @throws what {@link restore} throws for these rows and events.
+ */
+async prepareHydration( session: Session, checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], ): Promise<void>
 ```
 
 Types: [Session](session.md) · [SessionEvent](session.md) · [SessionHeader](persistence.md) · [SessionLogOffset](session.md)

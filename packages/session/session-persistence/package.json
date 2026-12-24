@@ -40,6 +40,7 @@
     "@aeven/timeout": "workspace:^"
   },
   "dependencies": {
+    "@aeven/concurrency": "workspace:^",
     "@aeven/util-values": "workspace:^"
   }
 }

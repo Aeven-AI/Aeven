@@ -21,6 +21,7 @@ import {
 import type {
   WorkspaceArchiveSessionRequest,
   WorkspaceArchiveValue,
+  WorkspaceBaseline,
   WorkspaceCreateRequest,
   WorkspaceCreateValue,
   WorkspaceDeleteRequest,
@@ -136,8 +137,16 @@ function accepts(overrides: Partial<WorkspaceFollowSink> = {}): WorkspaceFollowS
 class ScriptedWorkspaceRemote implements WorkspaceRemote {
   readonly signals: AbortSignal[] = []
   calls = 0
+  /** Answer of the plain list read; a failure by default, which leaves the list to the follow baseline. */
+  listed: Promise<RemoteResult<WorkspaceBaseline>> = Promise.resolve(
+    remoteFailure(new RemoteError('gateway/internal', 'no plain list', {})),
+  )
 
   constructor(private readonly generations: readonly Generation[]) {}
+
+  list(): Promise<RemoteResult<WorkspaceBaseline>> {
+    return this.listed
+  }
 
   create(_request: WorkspaceCreateRequest): Promise<RemoteResult<WorkspaceCreateValue>> {
     throw new Error('unused')
@@ -240,6 +249,10 @@ class CommandWorkspaceRemote implements WorkspaceRemote {
   readonly bind = vi.fn<WorkspaceRemote['bind']>(request => Promise.resolve(remoteOk({
     workspace: workspace(String(request.workspaceId), { path: request.path, kind: 'folder' }),
   })))
+
+  readonly list = vi.fn<WorkspaceRemote['list']>(() => Promise.resolve(
+    remoteFailure(new RemoteError('gateway/internal', 'no plain list', {})),
+  ))
 
   readonly getFiles = vi.fn<WorkspaceRemote['getFiles']>(() => Promise.resolve(remoteOk({ requested: true as const })))
 
@@ -349,6 +362,41 @@ describe('Workspace Controller Client apply', () => {
     remote.create = () => Promise.resolve({ ok: true, value: { created: true, workspace: workspace('created') } })
     await ctx.workspaces.create({ path: '/work/created' })
     await waitFor(() => { expect((kept.get('workspaces')?.() as { items: unknown[] }).items).toHaveLength(2) })
+    await fiber.dispose()
+  })
+
+  it('shows the plain list read while the follow generation has no baseline yet', async () => {
+    const ctx = new Context()
+    const remote = new ScriptedWorkspaceRemote([{ frames: [], hold: true }])
+    remote.listed = Promise.resolve(remoteOk(baseline('listed').value))
+    provideClientServices(ctx, remote)
+    const fiber = ctx.plugin(WorkspaceClientPlugin)
+    await fiber
+
+    await waitFor(() => {
+      expect(ctx.workspaces.list.getSnapshot()).toMatchObject({
+        phase: 'ready',
+        items: [{ workspaceId: 'listed' }],
+      })
+    })
+    await fiber.dispose()
+  })
+
+  it('keeps the follow baseline when the plain list read arrives after it', async () => {
+    const ctx = new Context()
+    const listed = Promise.withResolvers<RemoteResult<WorkspaceBaseline>>()
+    const remote = new ScriptedWorkspaceRemote([{ frames: [baseline('followed')], hold: true }])
+    remote.listed = listed.promise
+    provideClientServices(ctx, remote)
+    const fiber = ctx.plugin(WorkspaceClientPlugin)
+    await fiber
+    await waitFor(() => { expect(ctx.workspaces.list.getSnapshot().phase).toBe('ready') })
+
+    listed.resolve(remoteOk(baseline('listed').value))
+    await listed.promise
+    await Promise.resolve()
+
+    expect(ctx.workspaces.list.getSnapshot().items.map(item => item.workspaceId)).toEqual(['followed'])
     await fiber.dispose()
   })
 

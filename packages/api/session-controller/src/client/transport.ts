@@ -1,7 +1,7 @@
 /** Session-specific adapters for Gateway-owned Remote stream lifecycles. */
 
 import type {} from '@aeven/api-session-controller/remote'
-import { RemoteError } from '@aeven/typert-protocol'
+import { RemoteError, type RemoteResult } from '@aeven/typert-protocol'
 import {
   RemoteJournalStream,
   RemoteSnapshotStream,
@@ -15,6 +15,7 @@ import type {
   SessionAddress,
   SessionControlFrame,
   SessionHistoryRecord,
+  SessionOpening,
   SessionPage,
   SessionPageRequest,
   SessionProjectionBaseline,
@@ -121,6 +122,11 @@ export interface SessionEventStreamOptions {
   readonly carrierFailed?: (error: RemoteStreamCarrierError) => void
   /** Publish a terminal stream, page, or protocol failure after opening. */
   readonly failed: (error: unknown) => void
+  /**
+   * Hand over an opening read of this address already under way, such as one started for the Session a page
+   * address names before the Session was selected; `undefined` when there is none. Called once per open.
+   */
+  readonly earlyOpening?: () => Promise<RemoteResult<SessionOpening>> | undefined
 }
 
 /**
@@ -165,7 +171,7 @@ export class SessionEventStream extends RemoteJournalStream<
   constructor(
     private readonly remote: SessionRemotes,
     private readonly address: SessionAddress,
-    options: SessionEventStreamOptions,
+    private readonly streamOptions: SessionEventStreamOptions,
   ) {
     const kept = remote.$kept
     const name = `session ${JSON.stringify(address)}`
@@ -179,7 +185,7 @@ export class SessionEventStream extends RemoteJournalStream<
       last: historyRecordLastSeq,
       compare: (left, right) => left - right,
       follows: (left, right) => right === left + 1,
-      publish: (change) => { options.publish(toSessionJournalChange(change)) },
+      publish: (change) => { streamOptions.publish(toSessionJournalChange(change)) },
       ...(kept === undefined ? {} : {
         kept: {
           read: () => kept.read(name) as Promise<KeptJournal<SessionJournalPage, number> | undefined>,
@@ -187,10 +193,10 @@ export class SessionEventStream extends RemoteJournalStream<
           extended: (page, entries) => ({ ...page, records: [...page.records, ...entries] }),
         },
       }),
-      ...(options.carrierFailed === undefined
+      ...(streamOptions.carrierFailed === undefined
         ? {}
-        : { carrierFailed: options.carrierFailed }),
-      failed: options.failed,
+        : { carrierFailed: streamOptions.carrierFailed }),
+      failed: streamOptions.failed,
     })
   }
 
@@ -217,6 +223,25 @@ export class SessionEventStream extends RemoteJournalStream<
         continue
       }
       yield { type: 'entry', entry: frame }
+    }
+  }
+
+  /** @inheritdoc */
+  protected override async readOpening(
+    request: ClientSessionPageRequest,
+    signal: AbortSignal,
+  ): Promise<{ readonly cursor: number; readonly page: SessionJournalPage } | undefined> {
+    // A Host of an earlier release has no such method.
+    const session: { readonly opening?: SessionRemote['opening'] } = this.remote.session
+    const result = await (this.streamOptions.earlyOpening?.() ?? session.opening?.({
+      address: this.address,
+      ...(request.maxMessages === undefined ? {} : { maxMessages: request.maxMessages }),
+    }, signal))
+    if (result?.ok !== true) return undefined
+    const { cursor, records, hasMore, hiddenThrough, projections } = result.value
+    return {
+      cursor,
+      page: { records, hasMore, ...(hiddenThrough === undefined ? {} : { hiddenThrough }), projections },
     }
   }
 

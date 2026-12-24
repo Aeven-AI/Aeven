@@ -138,7 +138,8 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'permission',
-    order: 95,
+    // The last Advanced row, under the Advanced heading (990), after Enter while busy (1011).
+    order: 1012,
     locale: 'settings.permission',
     inject: injected,
   }, PermissionRow))

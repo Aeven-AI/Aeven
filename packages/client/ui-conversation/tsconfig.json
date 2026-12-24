@@ -72,6 +72,9 @@
       "path": "../../goal/goal"
     },
     {
+      "path": "../../session/session-next-prompt"
+    },
+    {
       "path": "../../todo/tool-todo"
     },
     {

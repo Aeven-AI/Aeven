@@ -234,6 +234,16 @@ lend(project: AppProject): Promise<DevServerLoan | undefined>
 openOnDevice(session: Session, app: string, device: DeviceSession, signal: AbortSignal): Promise<PhoneOpenResult>
 
 /**
+ * Have a phone app's dev server compile its code for a platform while the device to show it starts. Never rejects: the
+ * device asks for the code itself where this fails.
+ * @param session - the conversation whose workspace holds the app.
+ * @param app - the app's folder, as {@link AppProjects.openOnDevice} takes it.
+ * @param platform - the device's platform.
+ * @param signal - ends the work, such as when the device does not open.
+ */
+compileForDevice(session: Session, app: string, platform: DeviceSession['platform'], signal: AbortSignal): Promise<void>
+
+/**
  * Whether a page's site has a published copy, read from the site registry in memory.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param paths - the page's path in each form a site may have been opened under: relative to the workspace, or
@@ -719,6 +729,14 @@ Host service backing the generated `ctx.remote.workspace` namespace.
  * @returns the complete resulting archive set.
  */
 @Remote('unarchiveSession') unarchiveSession(request: WorkspaceUnarchiveSessionRequest): Promise<WorkspaceArchiveValue>
+
+/**
+ * Read the calling account's complete Workspace projection once. A Client reads it by a plain request so its first
+ * Workspace list does not wait for the stream carrier to open; {@link follow} then replaces it with a baseline
+ * that later increments apply to.
+ * @returns the caller's active Workspaces, archived Session identities, and Trash.
+ */
+@Remote('list') list(): Promise<WorkspaceBaseline>
 
 /**
  * Stream a complete Workspace baseline followed by ordered increments.

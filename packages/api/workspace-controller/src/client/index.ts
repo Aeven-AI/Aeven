@@ -70,6 +70,13 @@ export function apply(ctx: Context): void {
       })
     }), 'workspace-controller.client.kept')
   }
+  // The first list is a plain request, so it does not wait for the stream carrier to open. A Host of an earlier
+  // release has no such method, and any failure leaves the list to the stream's baseline.
+  const workspace: { readonly list?: typeof ctx.remote.workspace.list } = ctx.remote.workspace
+  void workspace.list?.().then(
+    (result) => { if (result.ok) model.acceptFirstRead(result.value) },
+    () => undefined,
+  )
   ctx.effect(
     () => async () => { await control.dispose() },
     'workspace-controller.client.control',

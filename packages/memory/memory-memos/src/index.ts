@@ -32,7 +32,7 @@ import { classifyTurnDomain, TurnJudgeContext } from './domain.ts'
 import { REINDEX_VERSION, reindexIfEmbeddingChanged } from './reindex.ts'
 import { MemorySyncMirror, type MemorySyncTuning } from './sync.ts'
 
-/** Settings namespace of each account's recall preferences; Settings → General writes it. */
+/** Settings namespace of each account's recall preferences; Settings → Appearance writes it. */
 export const MEMORY_RECALL_SETTINGS_NAMESPACE = 'memory-recall'
 
 /** One account's recall preferences. */

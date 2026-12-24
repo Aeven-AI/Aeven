@@ -4,7 +4,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/settings'
 import { DEVELOPER_SETTINGS_NAMESPACE, type DeveloperSettings } from './developer-settings.ts'
-import { ADVANCED_SETTINGS_NAMESPACE, type AdvancedSettings } from './advanced-settings.ts'
 
 export {
   DEVELOPER_ENABLED_FIELD, DEVELOPER_SETTINGS_NAMESPACE,
@@ -31,11 +30,7 @@ const DeveloperSettingsSchema: z<DeveloperSettings> = z.object({
   enabled: z.boolean().default(false),
 })
 
-const AdvancedSettingsSchema: z<AdvancedSettings> = z.object({
-  open: z.boolean().default(false),
-})
-
-/** Register the durable GUI-onboarding, Developer mode and Advanced sections when a settings provider exists. */
+/** Register the durable GUI-onboarding and Developer mode sections when a settings provider exists. */
 export function apply(ctx: Context): void {
   ctx.inject(['settings'], (settingsCtx) => {
     settingsCtx.settings.register(
@@ -48,6 +43,5 @@ export function apply(ctx: Context): void {
       DEVELOPER_SETTINGS_NAMESPACE,
       DeveloperSettingsSchema,
     )
-    settingsCtx.settings.register(ADVANCED_SETTINGS_NAMESPACE, AdvancedSettingsSchema, { perAccount: true })
   })
 }

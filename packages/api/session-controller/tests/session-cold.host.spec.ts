@@ -79,6 +79,7 @@ describe('sessions.list cold merge', () => {
       ctx.provide('sessionHandoff', {
         catalog: () => [{ header: meta, next: 10, updatedAt: 100, title: 'Already shared' }],
         runnerOf: () => undefined,
+        runElsewhere: () => new Set<never>(),
         homeOf: () => undefined,
         endChange: () => Promise.resolve(),
         placementOf: () => undefined,
@@ -93,6 +94,78 @@ describe('sessions.list cold merge', () => {
         sessionId: meta.id, projections: { values: { title: 'Already shared' } },
       }] } })
       expect(readFrom).not.toHaveBeenCalled()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('lets other work run while it summarizes many stored Sessions, and lists one that attached meanwhile as live', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(AgentRegistry)
+      const metas = Array.from({ length: 640 }, (_, index) => header(`stored-${String(index)}`, 1_000 - index))
+      providePersistence(ctx, { list: () => Promise.resolve(metas) })
+      let summarized = 0
+      ctx.provide('sessionProjectionCache', {
+        cachedSnapshot: () => {
+          summarized++
+          return { asOfSeq: 0, values: { title: 'Stored', sessionListMetadata: { blank: false, lastPromptAt: null } } }
+        },
+      } as never)
+      const remote = createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+      // Every point where the pass may pause finds its slice used up.
+      let now = 0
+      vi.spyOn(performance, 'now').mockImplementation(() => (now += 1_000))
+      const turns: number[] = []
+      let next = setImmediate(function other() {
+        if (summarized > 0 && ctx.sessions.get(metas[0]!.id) === undefined) ctx.sessions.create(metas[0]!.id, { meta: metas[0]! })
+        turns.push(summarized)
+        next = setImmediate(other)
+      })
+
+      const listed = await remote.list({})
+      clearImmediate(next)
+
+      if (!listed.ok) throw new Error('list failed')
+      expect(new Set(turns).size).toBeGreaterThanOrEqual(30)
+      expect(listed.value.items.map(item => item.sessionId)).toEqual(metas.map(meta => meta.id))
+      expect(listed.value.items[0]).toMatchObject({ blank: true })
+      expect(listed.value.items[1]).toMatchObject({ blank: false, projections: { values: { title: 'Stored' } } })
+    } finally {
+      vi.restoreAllMocks()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('asks once per account which Sessions other devices run, and marks those whose device publishes a running turn', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionStore)
+      const mine = ['running', 'waiting', 'idle'].map((id, index) => header(id, 100 - index, { owner: 'account' }))
+      const theirs = header('member-chat', 50, { owner: 'member', project: 'project' })
+      providePersistence(ctx, { list: () => Promise.resolve([...mine, theirs]) })
+      ctx.provide('identityUsers', { actingUser: () => ({ id: 'account' }), mayAccess: () => true, mayReach: () => true } as never)
+      const elsewhere: Record<string, string[]> = { account: ['running', 'waiting', 'not-stored'], member: ['member-chat'] }
+      const runElsewhere = vi.fn((owner: string) => new Set(elsewhere[owner]!.map(sid)))
+      const runnerOf = vi.fn()
+      ctx.provide('sessionHandoff', {
+        catalog: () => [{ header: header('not-stored', 10, { owner: 'account' }), next: 1, updatedAt: 10, title: 'Elsewhere' }],
+        runnerOf,
+        runElsewhere,
+        liveOf: (_owner: string, id: SessionId) => ({ running: id !== 'waiting' }),
+      } as never)
+      ctx.provide('sessionProjectionCache', { cachedSnapshot: () => undefined } as never)
+      const remote = createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+
+      const listed = await remote.list({})
+
+      if (!listed.ok) throw new Error('list failed')
+      expect(Object.fromEntries(listed.value.items.map(item => [item.sessionId, item.running]))).toEqual({
+        'running': true, 'waiting': false, 'idle': false, 'member-chat': true, 'not-stored': true,
+      })
+      expect(runElsewhere.mock.calls).toEqual([['account'], ['member']])
+      expect(runnerOf).not.toHaveBeenCalled()
     } finally {
       await ctx.fiber.dispose()
     }
@@ -155,6 +228,57 @@ describe('sessions.list cold merge', () => {
     // No body read of any kind happened while listing.
     expect(inspect).not.toHaveBeenCalled()
     expect(observe).not.toHaveBeenCalled()
+  })
+})
+
+describe('complete list for a page load', () => {
+  async function listing(values: () => Record<string, unknown>): Promise<ReturnType<typeof createSessionTestRemote>> {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    providePersistence(ctx, {
+      list: () => Promise.resolve([
+        header('root', 100),
+        header('child', 200, { parentSession: sid('root'), origin: 'subagent' }),
+      ]),
+      inspect: vi.fn(),
+    })
+    ctx.provide('sessionProjectionCache', {
+      cachedSnapshot: () => ({ asOfSeq: 1, values: values() }),
+    } as never)
+    return createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+  }
+
+  const rows = { projections: ['title', 'tokenUsage'], rootProjections: ['title'] }
+
+  it('sends a row the keys its kind of Session draws', async () => {
+    const remote = await listing(() => ({ title: 'Named', tokenUsage: { input: 9 } }))
+
+    const response = await remote.list(request(rows))
+
+    if (!response.ok) throw new Error('unreachable')
+    const byId = Object.fromEntries(response.value.items.map(item => [item.sessionId, item.projections?.values]))
+    expect(byId['root']).toEqual({ title: 'Named' })
+    expect(byId['child']).toEqual({ title: 'Named', tokenUsage: { input: 9 } })
+  })
+
+  it('answers without rows while they equal the ones the caller last read, and with rows once one differs', async () => {
+    let title = 'Named'
+    const remote = await listing(() => ({ title }))
+    const first = await remote.list(request(rows))
+    if (!first.ok || first.value.revision === undefined) throw new Error('unreachable')
+    const held = { ...rows, unlessRevision: first.value.revision }
+
+    expect(await remote.list(request(held))).toEqual({
+      ok: true,
+      value: { items: [], revision: first.value.revision, unchanged: true },
+    })
+
+    title = 'Renamed'
+    const changed = await remote.list(request(held))
+    if (!changed.ok) throw new Error('unreachable')
+    expect(changed.value.unchanged).toBeUndefined()
+    expect(changed.value.items).toHaveLength(2)
+    expect(changed.value.revision).not.toBe(first.value.revision)
   })
 })
 

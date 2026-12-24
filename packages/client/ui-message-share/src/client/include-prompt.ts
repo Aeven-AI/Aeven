@@ -1,6 +1,6 @@
 /**
  * The account's choice to publish the question with a shared reply. `@aeven/host-message-share` registers the
- * section and reads it when it builds a snapshot; Settings › General writes it here.
+ * section and reads it when it builds a snapshot; Settings › Appearance writes it here.
  */
 
 import { createSnapshotStore, type SnapshotStore } from '@aeven/client-store'

@@ -1,7 +1,8 @@
 /**
- * Bounded-concurrency mapping for asynchronous work over a finite list.
+ * Bounded-concurrency mapping for asynchronous work over a finite list, and long computations that pause.
  * @module @aeven/concurrency
  */
+export { runAtOnce, runInSlices, Slices, type Pausable } from './pausable.ts'
 
 /**
  * Map `items` through `run` with at most `limit` calls in flight, preserving input order in the result. The first

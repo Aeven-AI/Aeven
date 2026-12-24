@@ -594,6 +594,8 @@ export interface Config {
   readonly confineReads?: boolean
   /** Inclusive byte cap on one file `/api/workspace-file` serves; a larger file is refused with `413`. */
   readonly maxFileBytes: number
+  /** Inclusive byte cap on one file `POST /api/workspace-file` receives; a larger body is refused with `413`. */
+  readonly maxUploadBytes: number
   /** Inclusive byte cap on one file the editor opens or saves whole; a larger file opens as a read-only view. */
   readonly maxEditBytes: number
   /** The longest line, in characters, the source view shows whole; a file with a longer line opens read-only, its long lines shortened. */
@@ -624,6 +626,12 @@ export interface Config {
   readonly statusTimeoutMs: number
   /** Delay gathering a burst of filesystem changes into one change-stream batch. */
   readonly watchDelayMs: number
+  /**
+   * How long a workspace stays watched after its last change-stream reader left, so a reader who returns within that
+   * time, as one who switches tabs or chats does, waits for no new watch. Where the platform has no recursive watch
+   * of its own a new watch walks every folder of the workspace. 0 closes the watch with its last reader.
+   */
+  readonly watchKeepMs: number
   /** Cap on the entries one delete confirmation counts inside a folder. */
   readonly countMaxItems: number
   /**
@@ -2152,8 +2160,18 @@ export interface Config {
   readonly registryFile: string
   /** How long a grant can be exchanged for a credential, in milliseconds. */
   readonly grantTtlMs: number
-  /** How long a credential opens its site, in milliseconds. */
+  /**
+   * How long a credential opens its site after its last renewal, in milliseconds. Use renews it, so it lapses only
+   * once its reader stayed away this long.
+   */
   readonly credentialTtlMs: number
+  /** The least time between two renewals of one credential, in milliseconds; it bounds how often `credentialsFile` is written. */
+  readonly credentialRenewEveryMs: number
+  /**
+   * Absolute path of the file that keeps the credentials across a restart, each under a hash of its token. Absent, a
+   * restart ends every credential, and each reader's next opening passes the entry document.
+   */
+  readonly credentialsFile?: string
   /** Inclusive byte cap on one served file; a larger file is refused with `413`. */
   readonly maxFileBytes: number
   /** Absolute path of the directory that holds the published copies; a static file server may serve it. */
@@ -3800,6 +3818,12 @@ export interface StdioConfig {
   env: Record<string, string>
   /** Working directory for the child process. */
   cwd: string
+  /**
+   * Start the server through the mounted subprocess provider (`ctx.subprocess`), which owns how it starts and ends its
+   * whole process tree. Absent or false, the MCP SDK forks the Host for it, which holds the event loop of a large Host
+   * for tens of milliseconds per server. On, a missing provider fails the connection.
+   */
+  managedProcess?: boolean
   /** Raw MCP tool names admitted to the registry; omission admits every discovered tool. */
   allowedTools?: string[]
   /** Per-tool-call timeout in milliseconds. */
@@ -4769,6 +4793,8 @@ export interface Config {
 
 ## `@aeven/sandbox-jail`
 
+需要：`subprocess`
+
 ```ts config-catalog
 /** Plugin config. */
 export interface Config {
@@ -5154,6 +5180,34 @@ export interface Config {
 ```
 
 来源：[`packages/session/session-log-deepseek/src/index.ts`](../packages/session/session-log-deepseek/src/index.ts)
+
+<a id="aevensession-next-prompt"></a>
+
+## `@aeven/session-next-prompt`
+
+需要：`llm` · `sessions` · `sessionProjections`
+
+```ts config-catalog
+/** Plugin configuration; every field is changeable from `cordis.yml`. */
+export interface Config {
+  /** Latest user messages and replies quoted to the model. */
+  maxMessages: number
+  /** Cap on the characters quoted from one message; its head and tail are kept. */
+  maxMessageChars: number
+  /** Word count the model is asked to stay within. */
+  maxWords: number
+  /** Longest suggestion accepted, in characters; a longer answer is dropped, never cut. */
+  maxSuggestionChars: number
+  /** Output-token cap of the call. */
+  maxOutputTokens: number
+  /** Reasoning efforts to request, best first; the first one the route offers is used. */
+  reasoningEfforts: string[]
+  /** End-to-end deadline of one call in milliseconds. */
+  timeoutMs: number
+}
+```
+
+来源：[`packages/session/session-next-prompt/src/index.ts`](../packages/session/session-next-prompt/src/index.ts)
 
 <a id="aevensession-persistence-jsonl"></a>
 

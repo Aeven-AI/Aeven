@@ -814,6 +814,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the app opened, or why not.',
       },
       {
+        signature: 'compileForDevice(session: Session, app: string, platform: DeviceSession[\'platform\'], signal: AbortSignal): Promise<void>',
+        description: 'Have a phone app\'s dev server compile its code for a platform while the device to show it starts. Never rejects: the device asks for the code itself where this fails.',
+        parameters: [{ name: 'session', description: 'the conversation whose workspace holds the app.' }, { name: 'app', description: 'the app\'s folder, as {@link AppProjects.openOnDevice} takes it.' }, { name: 'platform', description: 'the device\'s platform.' }, { name: 'signal', description: 'ends the work, such as when the device does not open.' }],
+      },
+      {
         signature: 'published(sessionId: SessionId, paths: readonly string[]): boolean',
         description: 'Whether a page\'s site has a published copy, read from the site registry in memory.',
         parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'paths', description: 'the page\'s path in each form a site may have been opened under: relative to the workspace, or absolute.' }],
@@ -3696,6 +3701,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one chronological page.',
       },
       {
+        signature: '@Remote(\'opening\') opening(request: SessionFollowRequest, signal: AbortSignal): Promise<SessionOpening>',
+        description: 'Read one Session\'s opening window by a plain request. A Client reads it this way so a conversation\'s first page does not wait for the stream carrier to open; follow then delivers the events after it.',
+        parameters: [{ name: 'request', description: 'durable address and page budget.' }, { name: 'signal', description: 'cancellation for persistence reads.' }],
+        returns: 'the newest page and projection baseline at the Session\'s current cursor.',
+      },
+      {
         signature: '@Remote({ mode: \'stream\' }) follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame>',
         description: 'Follow one Session log from its opening or resume cursor.',
         parameters: [{ name: 'request', description: 'durable address and last committed sequence already held by the caller.' }, { name: 'signal', description: 'cancellation owned by the Remote stream carrier.' }],
@@ -3751,6 +3762,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The device writing a session when it is not this device.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
         returns: 'the writing device, or undefined when this device writes the session or it is not synced.',
+      },
+      {
+        signature: 'abstract runElsewhere(owner: string): ReadonlySet<SessionId>',
+        description: 'The sessions runnerOf names a device for, for a caller that asks about many at once: few sessions run at a time, so one call replaces a lookup per session.',
+        parameters: [{ name: 'owner', description: 'the account.' }],
+        returns: 'their ids, as of this call.',
       },
       {
         signature: 'turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined',
@@ -4011,6 +4028,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'all projection values at the event cut.',
       },
       {
+        signature: 'async prepareHydration(session: Session, events: readonly SessionEvent[]): Promise<void>',
+        description: 'Fold what hydratePrepared needs ahead of it, letting other work of the process run in between.',
+        parameters: [{ name: 'session', description: 'exact unpublished Session retained by persistence.' }, { name: 'events', description: 'exact logical event prefix represented by the observation.' }],
+        throws: ['when a projection cannot fold the log, which {@link hydratePrepared} then reports as well.'],
+      },
+      {
         signature: 'async write(session: Session): Promise<void>',
         description: 'Durably checkpoint one live session NOW (all mandatory points call this; tests and carriers may too). The registry cut is snapshotted at this boundary (states are live references), then the session\'s record is replaced on the domain\'s write chain. NOT fail-soft — callers on the fail-soft paths contain it.',
         parameters: [{ name: 'session', description: 'the live session to checkpoint.' }],
@@ -4094,6 +4117,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Restore an exact cut and install its states on the supplied prepared Session. A later publication reuses these cells; ordinary live reads and event drive advance any constructor-owned suffix exactly once.',
         parameters: [{ name: 'session', description: 'exact prepared Session that owns the restored log prefix.' }, { name: 'checkpoint', description: 'persisted rows for this Session lifecycle.' }, { name: 'events', description: 'exact events at the observation cut.' }, { name: 'baseSeq', description: 'first supplied event sequence.' }],
         returns: 'all projection values at the supplied cut.',
+      },
+      {
+        signature: 'async prepareHydration( session: Session, checkpoint: ProjectionCheckpoint, events: readonly SessionEvent[], ): Promise<void>',
+        description: 'Fold the states hydrate needs and keep them on the prepared Session, letting other work of the process run in between, so that the `hydrate` after it only views them. Callers that ask for one Session at a time share one fold.',
+        parameters: [{ name: 'session', description: 'exact prepared Session that owns the restored log prefix.' }, { name: 'checkpoint', description: 'persisted rows for this Session lifecycle.' }, { name: 'events', description: 'the Session\'s exact events from seq 0.' }],
+        throws: ['what {@link restore} throws for these rows and events.'],
       },
     ],
   },
@@ -4241,6 +4270,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'the session id; omitted, the store mints `session-<n>`.' }, { name: 'options', description: 'seed events and/or creation metadata for the header. With `seedSource: \'persistence\'`, metadata and events must be fresh detached graphs whose ownership transfers to this call: they are validated and frozen in place through {@link Session.fromRestore}, so the caller must retain no mutable aliases.' }],
         returns: 'the constructed session, NOT yet in the store.',
         throws: ['if a session with `id` already exists, metadata is not a plain lossless-JSON record with valid scalar fields, or `meta.cwd` is a non-absolute path.'],
+      },
+      {
+        signature: '*restoring(id: SessionId, options: RestoredSessionOptions): Generator<undefined, Session, undefined>',
+        description: 'prepare a stored session as a computation that can pause between groups of events.',
+        parameters: [{ name: 'id', description: 'the stored session\'s id.' }, { name: 'options', description: 'the stored events and metadata, whose ownership transfers to the computation.' }],
+        returns: 'the computation, which returns the constructed session, NOT yet in the store.',
+        throws: ['at the first step when a session with `id` already exists.'],
       },
       {
         signature: 'enter(session: Session): () => void',
@@ -6162,6 +6198,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Restore one Session to Workspace grouping surfaces.',
         parameters: [{ name: 'request', description: 'Session identity to unarchive.' }],
         returns: 'the complete resulting archive set.',
+      },
+      {
+        signature: '@Remote(\'list\') list(): Promise<WorkspaceBaseline>',
+        description: 'Read the calling account\'s complete Workspace projection once. A Client reads it by a plain request so its first Workspace list does not wait for the stream carrier to open; follow then replaces it with a baseline that later increments apply to.',
+        parameters: [],
+        returns: 'the caller\'s active Workspaces, archived Session identities, and Trash.',
       },
       {
         signature: '@Remote({ mode: \'stream\' }) follow(signal: AbortSignal): AsyncIterable<WorkspaceFollowFrame>',
@@ -9198,6 +9240,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface IndexRequest {\n    readonly headers: Readonly<Record<string, string | readonly string[] | undefined>>;\n}',
   },
   {
+    name: 'InformationalIntent',
+    declaration: 'export interface InformationalIntent {\n    readonly ignorable: true;\n}',
+  },
+  {
     name: 'InspectorId',
     declaration: 'export type InspectorId<Role extends string> = Branded<Role>;',
   },
@@ -10827,7 +10873,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Session',
-    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Session;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    turnSender(claimed: readonly Message[] = []): MessageSender | undefined;\n    actor(claimed: readonly Message[] = []): string | undefined;\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    requestContext(): RequestContext | undefined;\n    deriveMessages(): Message[];\n    deriveEventMessage(event: SessionEvent): Message | null;\n}',
+    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Session;\n    static *restoring(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Generator<undefined, Session, undefined>;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    turnSender(claimed: readonly Message[] = []): MessageSender | undefined;\n    actor(claimed: readonly Message[] = []): string | undefined;\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n        opts?: InformationalIntent\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    requestContext(): RequestContext | undefined;\n    deriveMessages(): Message[];\n    deriveEventMessage(event: SessionE /* …truncated — full shape in source */',
   },
   {
     name: 'SessionAccessRequest',
@@ -11011,7 +11057,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionFollowFrame',
-    declaration: 'export type SessionFollowFrame = {\n    readonly type: \'snapshot\';\n    readonly header: SessionWireHeader;\n    readonly cursor: number;\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n    readonly hiddenThrough?: number;\n    readonly projections: SessionProjectionBaseline;\n} | SessionEventEntry;',
+    declaration: 'export type SessionFollowFrame = ({\n    readonly type: \'snapshot\';\n} & SessionOpening) | SessionEventEntry;',
   },
   {
     name: 'SessionFollowRequest',
@@ -11103,11 +11149,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionListRequest',
-    declaration: 'export interface SessionListRequest {\n    readonly cursor?: string;\n    readonly projections?: readonly string[];\n    readonly sessions?: readonly SessionId[];\n}',
+    declaration: 'export interface SessionListRequest {\n    readonly cursor?: string;\n    readonly projections?: readonly string[];\n    readonly rootProjections?: readonly string[];\n    readonly sessions?: readonly SessionId[];\n    readonly unlessRevision?: string;\n}',
   },
   {
     name: 'SessionListValue',
-    declaration: 'export interface SessionListValue {\n    readonly items: readonly SessionSummary[];\n}',
+    declaration: 'export interface SessionListValue {\n    readonly items: readonly SessionSummary[];\n    readonly revision?: string;\n    readonly unchanged?: true;\n}',
   },
   {
     name: 'SessionLocation',
@@ -11136,6 +11182,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionObservationOptions',
     declaration: 'export interface SessionObservationOptions {\n    readonly signal?: AbortSignal;\n    readonly projectionMode?: \'all\' | \'none\';\n}',
+  },
+  {
+    name: 'SessionOpening',
+    declaration: 'export interface SessionOpening {\n    readonly header: SessionWireHeader;\n    readonly cursor: number;\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n    readonly hiddenThrough?: number;\n    readonly projections: SessionProjectionBaseline;\n}',
   },
   {
     name: 'SessionOpenWorkspacePathRequest',

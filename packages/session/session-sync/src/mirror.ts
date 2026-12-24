@@ -35,6 +35,7 @@ import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId
 import type { SessionEraseOrigin, SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { accountNow, caughtUp, deviceGone, devicePresent, LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentError, AttachmentId, type AttachmentStore } from '@aeven/attachment'
+import { Slices } from '@aeven/concurrency'
 import type { DesktopModelGroup, HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedDeviceJobs, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
 import { JOBS, SharedJobs } from './jobs.ts'
 
@@ -776,18 +777,29 @@ function collectAttachmentIds(json: string, ids: Set<string>): void {
   for (const id of matches) ids.add(id)
 }
 
-/** Content addresses of the attachments some events or an input reference: images, files, and files' extracted text. */
-function attachmentIds(value: unknown): Set<string> {
+/**
+ * Content addresses of the attachments some events or an input reference: images, files, and files' extracted text.
+ * Events are read one at a time in slices, because an import can bring a whole conversation.
+ */
+async function attachmentIds(value: unknown): Promise<Set<string>> {
   const ids = new Set<string>()
-  if (!Array.isArray(value)) {
-    collectAttachmentIds(JSON.stringify(value), ids)
-    return ids
-  }
-  for (const item of value) {
-    if (typeof item === 'string') collectAttachmentIds(item, ids)
-    else collectAttachmentIds(JSON.stringify(item), ids)
+  const slices = new Slices()
+  for (const item of Array.isArray(value) ? value as readonly unknown[] : [value]) {
+    collectAttachmentIds(typeof item === 'string' ? item : JSON.stringify(item), ids)
+    if (slices.due) await slices.pause()
   }
   return ids
+}
+
+/** Serialize events one at a time in slices, so a long conversation does not keep the process from its other work. */
+async function serialized(events: readonly SessionEvent[]): Promise<string[]> {
+  const texts: string[] = []
+  const slices = new Slices()
+  for (const event of events) {
+    texts.push(JSON.stringify(event))
+    if (slices.due) await slices.pause()
+  }
+  return texts
 }
 
 /** @returns when a conversation was last active, for ordering imports newest first. */
@@ -1622,7 +1634,7 @@ export class SessionMirror {
     const store = this.attachments
     if (store === undefined) return
     const published = this.published()
-    for (const id of attachmentIds(events)) {
+    for (const id of await attachmentIds(events)) {
       // Two event batches citing one attachment publish it once, and the second waits until the first published it.
       const running = this.publishingAttachments.get(id)
       if (running !== undefined) {
@@ -1677,7 +1689,7 @@ export class SessionMirror {
     const store = this.attachments
     if (store === undefined) return
     const published = this.published()
-    for (const id of attachmentIds(events)) {
+    for (const id of await attachmentIds(events)) {
       if (await store.hasObject(AttachmentId(id))) continue
       if (!published.has(id)) {
         this.awaitedAttachments.add(id)
@@ -1864,7 +1876,13 @@ export class SessionMirror {
         this.warn(`session sync: reading ${header.id} for a requested attachment failed: ${String(error)}`)
         return undefined
       })
-      if (read !== undefined) take(JSON.stringify(read.events))
+      // One event at a time: the text of a whole long conversation takes hundreds of milliseconds to build and search.
+      const slices = new Slices()
+      for (const event of read?.events ?? []) {
+        take(JSON.stringify(event))
+        if (pending.size === 0) break
+        if (slices.due) await slices.pause()
+      }
       await pause(this.tuning.pauseMs)
     }
     return cited
@@ -2415,6 +2433,14 @@ export class SessionMirror {
     if (state.at !== undefined && state.at + ttl < accountNow()) return undefined
     const name = docs.names.doc.getMap<{ name: string }>('names').get(state.device)?.name ?? ''
     return { device: state.device, name }
+  }
+
+  /**
+   * The sessions some device publishes live state for, the only ones {@link runnerOf} can name a device for.
+   * @returns their ids, those of this device's own sessions included.
+   */
+  publishedLive(): SessionId[] {
+    return [...this.docs?.live.doc.getMap<LiveEntry>('sessions').keys() ?? []] as SessionId[]
   }
 
   /**
@@ -4779,7 +4805,7 @@ export class SessionMirror {
     let batchFirstSeq: number | undefined
     let bytes = 0
     const prepared: Promise<Uint8Array>[] = []
-    const serializedEvents = suffix.events.map(event => JSON.stringify(event))
+    const serializedEvents = await serialized(suffix.events)
     // Attachments travel before the events that reference them, so no device imports a reference it
     // cannot fetch yet. A failed upload costs the objects themselves, not the turn: the events still
     // publish, and the objects upload again once nothing marks them published.

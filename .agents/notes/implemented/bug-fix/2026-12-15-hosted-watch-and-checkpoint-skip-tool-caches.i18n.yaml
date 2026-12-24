@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-15-hosted-watch-and-checkpoint-skip-tool-caches.md
-2026-12-15-hosted-watch-and-checkpoint-skip-tool-caches.md: 7a1c740fecc56590fb2ec070ef34c8063edcd797
-2026-12-15-hosted-watch-and-checkpoint-skip-tool-caches.zh.md: 5d58dfe158bd3011de8577b08a7309febd36e70a
+2026-12-15-hosted-watch-and-checkpoint-skip-tool-caches.md: f19cb34fae71a1b063fde533a06b44c1c38db578
+2026-12-15-hosted-watch-and-checkpoint-skip-tool-caches.zh.md: e8d5babb723e8574a9b0d59d2a182cb613949be9

@@ -667,6 +667,19 @@ export class WorkspaceRepositories {
   }
 
   /**
+   * Delete what a previous run left in a managed account's or shared project's transfer folders: they live only while
+   * a copy travels and are never resumed. What cannot be deleted only takes space, so the account syncs regardless.
+   */
+  private async clearTransfers(owner: string): Promise<void> {
+    if (this.options.managedRoot === undefined) return
+    try {
+      await removeTransfer(this.git, this.transferRootOf(owner))
+    } catch (error) {
+      this.warn(`clearing the transfer folders of a previous run failed: ${String(error)}`)
+    }
+  }
+
+  /**
    * Re-check repositories that wait for power after this computer was plugged in.
    */
   powerChanged(): void {
@@ -776,7 +789,7 @@ export class WorkspaceRepositories {
         for (const key of [...requests.keys()]) {
           if (key.endsWith(`/${project.device}`)) requests.delete(key)
         }
-        if (this.options.managedRoot !== undefined) await removeTransfer(this.git, this.transferRootOf(scope))
+        await this.clearTransfers(scope)
         return project
       })
       this.projects.set(scope, opening)
@@ -798,8 +811,7 @@ export class WorkspaceRepositories {
       for (const key of [...requests.keys()]) {
         if (key.endsWith(`/${account.device}`)) requests.delete(key)
       }
-      // Transfer folders live only while a copy travels; what a previous run left is never resumed.
-      if (this.options.managedRoot !== undefined) await removeTransfer(this.git, this.transferRootOf(owner))
+      await this.clearTransfers(owner)
       return account
     })
     this.prepared.set(owner, prepared)

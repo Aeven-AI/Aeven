@@ -1793,6 +1793,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-locale LanguageRow id \'language\'',
       'client-ui-conversation EnterBehaviorRow id \'composer-enter\'',
+      'client-ui-conversation NextPromptRow id \'next-prompt\'',
       'client-ui-conversation ReplyHapticsRow id \'reply-haptics\'',
       'client-ui-message-share IncludePromptRow id \'share-include-prompt\'',
       'client-ui-permission-presets PermissionRow id \'permission\'',
@@ -1801,6 +1802,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-settings-general RecallPreferenceRow id \'shared-memory\'',
       'client-ui-settings-general BackgroundModeRow id \'background-mode\'',
       'client-ui-settings-general MacExportRow id \'mac-export\'',
+      'client-ui-settings-general GeneralHeading id \'general-heading\'',
       'client-ui-settings-general AdvancedHeading id \'advanced-heading\'',
       'client-ui-settings-general DeveloperModeRow id \'developer-mode\'',
       'client-ui-sidebar-browser ExtensionRow id \'browser-extension\'',

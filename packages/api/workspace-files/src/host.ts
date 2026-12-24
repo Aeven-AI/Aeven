@@ -9,8 +9,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync, watch } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { delimiter, join, relative, sep } from 'node:path'
-import { watch as watchTree } from 'chokidar'
+import { delimiter, join, sep } from 'node:path'
+import { watchFolders } from './folder-watch.ts'
 import type { WorkspaceFileChange } from './types.ts'
 
 /** Names Windows refuses for a file or folder, with or without an extension. */
@@ -111,6 +111,8 @@ interface WatchedRoot {
   /** Changes gathered since the last delivery, keyed by path. */
   readonly pending: Map<string, WorkspaceFileChange['kind'] | 'unknown'>
   timer: ReturnType<typeof setTimeout> | undefined
+  /** Runs out when the root has had no subscriber for {@link WatchOptions.keepMs}, and closes its watcher. */
+  idle: ReturnType<typeof setTimeout> | undefined
 }
 
 /** Roots under watch, by absolute Host path. */
@@ -127,6 +129,12 @@ export interface WatchOptions {
    * watched folder by folder, and neither an ignored folder nor a symbolic link's target is entered.
    */
   readonly native: boolean
+  /**
+   * How long a root stays watched after its last subscriber left. One who subscribes within that time shares the
+   * watcher that is open, where a new one may have to walk the whole tree; 0 closes the watcher at once. A root
+   * without subscribers gathers no changes.
+   */
+  readonly keepMs: number
 }
 
 /**
@@ -147,7 +155,7 @@ function ignoredPath(path: string, ignore: ReadonlySet<string>): boolean {
 
 /**
  * Subscribe to changes under one root. Every subscriber of a root shares one recursive watcher, opened with the first
- * and closed with the last; a burst of changes is delivered as one batch per `delayMs`.
+ * and closed `keepMs` after the last left; a burst of changes is delivered as one batch per `delayMs`.
  * @param root - absolute Host path of the workspace root.
  * @param options - ignored folder names, the gathering delay and the watch kind.
  * @param listener - receives each batch, paths relative to the root with `/` separators.
@@ -162,12 +170,16 @@ export function watchRoot(
   onError: (error: Error) => void,
 ): () => void {
   let entry = roots.get(root)
+  if (entry?.idle !== undefined) {
+    clearTimeout(entry.idle)
+    entry.idle = undefined
+  }
   if (entry === undefined) {
     // The watcher's callbacks run after the entry exists; the box lets them find it.
     const opened: { entry?: WatchedRoot } = {}
     const gather = (path: string, kind: WorkspaceFileChange['kind'] | 'unknown'): void => {
       const into = opened.entry
-      if (into === undefined || path === '' || ignoredPath(path, options.ignore)) return
+      if (into === undefined || into.listeners.size === 0 || path === '' || ignoredPath(path, options.ignore)) return
       into.pending.set(path, kind)
       into.timer ??= setTimeout(() => { void deliver(root, into) }, options.delayMs)
     }
@@ -177,6 +189,7 @@ export function watchRoot(
       roots.delete(root)
       void created.watcher.close()
       if (created.timer !== undefined) clearTimeout(created.timer)
+      if (created.idle !== undefined) clearTimeout(created.idle)
       const failed = [...created.listeners.values()]
       created.listeners.clear()
       for (const report of failed) report(error)
@@ -190,23 +203,9 @@ export function watchRoot(
       native.on('error', fail)
       watcher = native
     } else {
-      const relativeOf = (path: string): string => relative(root, path).split(sep).join('/')
-      const tree = watchTree(root, {
-        ignoreInitial: true,
-        persistent: false,
-        // A link may lead anywhere on the Host, even to `/`; its target is not the workspace's.
-        followSymlinks: false,
-        ignored: (path: string) => ignoredPath(relativeOf(path), options.ignore),
-      })
-      tree.on('add', (path: string) => { gather(relativeOf(path), 'created') })
-      tree.on('addDir', (path: string) => { gather(relativeOf(path), 'created') })
-      tree.on('change', (path: string) => { gather(relativeOf(path), 'changed') })
-      tree.on('unlink', (path: string) => { gather(relativeOf(path), 'deleted') })
-      tree.on('unlinkDir', (path: string) => { gather(relativeOf(path), 'deleted') })
-      tree.on('error', (error: unknown) => { fail(error instanceof Error ? error : new Error(String(error))) })
-      watcher = tree
+      watcher = watchFolders(root, options.ignore, { changed: gather, failed: fail })
     }
-    const created: WatchedRoot = { watcher, listeners: new Map(), pending: new Map(), timer: undefined }
+    const created: WatchedRoot = { watcher, listeners: new Map(), pending: new Map(), timer: undefined, idle: undefined }
     opened.entry = created
     roots.set(root, created)
     entry = created
@@ -216,10 +215,33 @@ export function watchRoot(
   return () => {
     watched.listeners.delete(listener)
     if (watched.listeners.size > 0 || roots.get(root) !== watched) return
-    roots.delete(root)
     if (watched.timer !== undefined) clearTimeout(watched.timer)
-    void watched.watcher.close()
+    watched.timer = undefined
+    watched.pending.clear()
+    if (options.keepMs <= 0) {
+      closeRoot(root, watched)
+      return
+    }
+    watched.idle = setTimeout(() => { closeRoot(root, watched) }, options.keepMs)
+    // A kept watcher alone does not hold the process open.
+    watched.idle.unref()
   }
+}
+
+/** Close a root's watcher and forget the root. */
+function closeRoot(root: string, entry: WatchedRoot): void {
+  if (roots.get(root) !== entry) return
+  roots.delete(root)
+  if (entry.idle !== undefined) clearTimeout(entry.idle)
+  entry.idle = undefined
+  void entry.watcher.close()
+}
+
+/**
+ * Close every watcher that is kept open without a subscriber, as the owner of the watches does when it stops.
+ */
+export function closeIdleRoots(): void {
+  for (const [root, entry] of [...roots]) if (entry.listeners.size === 0) closeRoot(root, entry)
 }
 
 /** Resolve each gathered path's kind from the filesystem and hand the batch to every subscriber. */

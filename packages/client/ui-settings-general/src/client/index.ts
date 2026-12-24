@@ -26,10 +26,10 @@ import type {
 } from './shell-contract.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
+import { GeneralHeading } from './GeneralHeading.tsx'
 import { GeneralSection } from './GeneralSection.tsx'
 import { DeveloperModeRow, type DeveloperModeRowInjected } from './DeveloperModeRow.tsx'
-import { AdvancedHeading, type AdvancedHeadingInjected } from './AdvancedHeading.tsx'
-import { AdvancedPolicy } from './advanced.ts'
+import { AdvancedHeading } from './AdvancedHeading.tsx'
 import { BackgroundModeRow, type BackgroundModeRowInjected } from './BackgroundModeRow.tsx'
 import { DeveloperModePolicy } from './developer-mode.ts'
 import { RecallPreferenceRow, type RecallPreferenceRowInjected } from './RecallPreferenceRow.tsx'
@@ -43,7 +43,6 @@ import {
 import { BrowserSettingsAddressRoute } from './settings-url.ts'
 import { en, es, zh, type SettingsKey } from './locales.ts'
 import { DEVELOPER_SETTINGS_NAMESPACE, type DeveloperSettings } from '../developer-settings.ts'
-import { ADVANCED_SETTINGS_NAMESPACE, type AdvancedSettings } from '../advanced-settings.ts'
 
 export type {
   CloseLabelProps, HeaderContentProps, TriggerContentProps,
@@ -54,6 +53,7 @@ export type {
 export type { SettingsKey } from './locales.ts'
 export type { DeveloperModeRowInjected, DeveloperModeRowProps } from './DeveloperModeRow.tsx'
 export type { AdvancedHeadingProps } from './AdvancedHeading.tsx'
+export type { GeneralHeadingProps } from './GeneralHeading.tsx'
 export type { BackgroundModeRowInjected, BackgroundModeRowProps } from './BackgroundModeRow.tsx'
 export type { RecallPreferenceRowInjected, RecallPreferenceRowProps } from './RecallPreferenceRow.tsx'
 export type { MacExportRowInjected, MacExportRowProps } from './MacExportRow.tsx'
@@ -264,7 +264,7 @@ export function apply(ctx: ClientContext): void {
     ctx.slots.inject('settings.general.item', () => ctx.slots.register({
       name: 'settings.general.item',
       id: 'background-mode',
-      order: 1003,
+      order: 20,
       locale: NS,
       inject: (): BackgroundModeRowInjected => ({
         hooks: { backgroundMode },
@@ -290,17 +290,19 @@ export function apply(ctx: ClientContext): void {
       setMacExport: (allowed) => { macExport.setAllowed(allowed) },
     }),
   }, MacExportRow))
-  const advanced = new AdvancedPolicy(ctx.settingsScope.bind<AdvancedSettings>({ namespace: ADVANCED_SETTINGS_NAMESPACE }))
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'general-heading',
+    // The Appearance rows (-10) come before it; Language (0) and the rows after it are general.
+    order: -5,
+    locale: NS,
+  }, GeneralHeading))
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'advanced-heading',
-    // Every row ordered after it (990) is an Advanced row and shows only while its switch is on.
+    // Every row ordered after it (990) is an Advanced row.
     order: 990,
     locale: NS,
-    inject: (): AdvancedHeadingInjected => ({
-      hooks: { advancedOpen: advanced.open },
-      setAdvancedOpen: (open) => { advanced.setOpen(open) },
-    }),
   }, AdvancedHeading))
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',

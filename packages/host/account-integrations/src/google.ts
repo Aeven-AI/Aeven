@@ -127,7 +127,7 @@ export async function googleConnection(provider: ConnectorProvider, token: strin
   const gws = join(cliRoot, 'bin', process.platform === 'win32' ? 'gws.exe' : 'gws')
   await ensureGws(gws)
   return {
-    transport: 'stdio', command: process.execPath,
+    transport: 'stdio', managedProcess: true, command: process.execPath,
     args: [fileURLToPath(import.meta.resolve('@thenavidm/google-workspace-mcp-cli'))],
     cwd: directory,
     env: {

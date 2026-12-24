@@ -1815,6 +1815,49 @@ describe('attachments of synced conversations', () => {
     index.close()
   })
 
+  it('lets other work run while it publishes a long conversation and while it searches one for a requested attachment', async () => {
+    const network = new MemorySyncNetwork()
+    const store = new MemoryAttachments()
+    const id = store.hold(new Uint8Array([7, 7, 7]))
+    const home = new MemoryPersistence()
+    home.start('long', Date.now(), 40)
+    // Each event notes the turn of the event loop it is serialized in; the last one cites the attachment.
+    let turn = 0
+    let turns = new Set<number>()
+    let counting = true
+    const count = (): void => { if (counting) { turn++; setImmediate(count) } }
+    setImmediate(count)
+    for (const [index, event] of home.logs.get('long')!.events.entries()) {
+      event.data = { toJSON: () => {
+        turns.add(turn)
+        return index === 39 ? { attachment: { attachmentId: id } } : { text: 'x' }
+      } } as never
+    }
+    // Every look at the clock finds the slice used up, however fast this computer is.
+    let clock = 0
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock += 1_000)
+    try {
+      const upload = store.readObjectRange.bind(store)
+      store.readObjectRange = () => { throw new Error('relay unreachable') }
+      const mirror = new SessionMirror(OWNER, network.device().asSync(), home as never, tuning, vi.fn(), store as never)
+      mirrors.push(mirror)
+      await mirror.start()
+      await mirror.publish()
+      expect(turns.size).toBeGreaterThan(20)
+
+      store.readObjectRange = upload
+      turns = new Set()
+      const index = await network.device().asSync().openDocument(OWNER, 'sessions/index')
+      index.doc.getMap<number>('attachmentRequests').set(id, Date.now())
+      await vi.waitFor(() => { expect(index.doc.getMap('attachments').has(id)).toBe(true) })
+      index.close()
+      expect(turns.size).toBeGreaterThan(20)
+    } finally {
+      counting = false
+      now.mockRestore()
+    }
+  })
+
   it('publishes no requested object that no conversation or waiting input of the account cites', async () => {
     const network = new MemorySyncNetwork()
     const storeA = new MemoryAttachments()
@@ -2332,6 +2375,7 @@ describe('session-sync plugin', () => {
     const inputs: unknown[] = []
     ctx.on('session-handoff/input', (owner, sessionId, input) => { inputs.push([owner, sessionId, input.operation]); return Promise.resolve() })
     expect(ctx.sessionHandoff.runnerOf(OWNER, 's' as never)).toBeUndefined()
+    expect([...ctx.sessionHandoff.runElsewhere(OWNER)]).toEqual([])
     const lives: string[] = []
     ctx.on('session-handoff/live', (_owner, sessionId) => { lives.push(sessionId) })
     ctx.sessionHandoff.publishLive(OWNER, 's' as never, { running: true })
@@ -2339,6 +2383,9 @@ describe('session-sync plugin', () => {
     expect(ctx.sessionHandoff.liveOf(OWNER, 's' as never)).toBeUndefined()
     expect(ctx.sessionHandoff.liveOf('nobody', 's' as never)).toBeUndefined()
     expect(ctx.sessionHandoff.runnerOf('nobody', 's' as never)).toBeUndefined()
+    // This Host publishes the session's live state itself, so no other device runs it.
+    expect([...ctx.sessionHandoff.runElsewhere(OWNER)]).toEqual([])
+    expect([...ctx.sessionHandoff.runElsewhere('nobody')]).toEqual([])
     await expect(ctx.sessionHandoff.forward('nobody', 's' as never, { operation: 'cancel', request: {} })).rejects.toThrow(/does not serve/)
     const other = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, tuning, vi.fn())
     mirrors.push(other)
@@ -2354,6 +2401,7 @@ describe('session-sync plugin', () => {
     await vi.waitFor(() => { expect(lives).toContain('s') })
     // Another device runs the session now, so this Host reads it as written elsewhere and sends nothing back to itself.
     expect(ctx.sessionHandoff.runnerOf(OWNER, 's' as never)).toEqual({ device: 'elsewhere', name: '' })
+    expect([...ctx.sessionHandoff.runElsewhere(OWNER)]).toEqual(['s'])
     device.setState('offline')
     ctx.emit('sync/status', OWNER)
     home.failSnapshots = true

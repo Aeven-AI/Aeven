@@ -11,7 +11,7 @@ kind: "package-reference"
 
 `ctx.macExport` 服务让没有 Pages 或 Keynote 的设备（如 Aeven Cloud）请账户的一台 Mac 从简历页面制作 Pages 文件，或从演示文稿页面制作 Keynote 文件。`@aeven/mac-export/tool` 插件在其之上为模型提供 `export_on_mac` 工具；简历与幻灯片技能在其导出器打印 `Pages file not made` 或 `Keynote file not made` 时调用它。
 
-账户的 `mac-export` 同步文档包含三个映射。Host 设置了 `exporter` 的 Mac 在本机 `mac-export` 设置分区允许请求时（`allowRequests`，默认 true；设置 → 通用 → 高级仅在 Mac 上显示该开关），把自己连同 Spotlight 找到其应用的格式列在 `exporters` 中。另一台设备上的 `make(owner, format, source, signal)` 选出一台列有该格式且在线的桌面设备，让文件同步扫描页面，再把页面在账户 Aeven 文件夹内的路径及其 SHA-256 摘要作为请求写入 `requests`。被请求的 Mac 等到该内容到达，用 Host 自身的运行时对其运行随附技能的 `scripts/export.mjs`，然后把 `done` 连同所制作文件的路径和摘要、或把 `failed` 连同原因写入 `results`。请求设备等到具有该摘要的文件到达页面旁边，若此前没有同名文件则报告为新建，并且无论结果如何都删除两条记录。
+账户的 `mac-export` 同步文档包含三个映射。Host 设置了 `exporter` 的 Mac 在本机 `mac-export` 设置分区允许请求时（`allowRequests`，默认 true；设置 → 外观 → 高级仅在 Mac 上显示该开关），把自己连同 Spotlight 找到其应用的格式列在 `exporters` 中。另一台设备上的 `make(owner, format, source, signal)` 选出一台列有该格式且在线的桌面设备，让文件同步扫描页面，再把页面在账户 Aeven 文件夹内的路径及其 SHA-256 摘要作为请求写入 `requests`。被请求的 Mac 等到该内容到达，用 Host 自身的运行时对其运行随附技能的 `scripts/export.mjs`，然后把 `done` 连同所制作文件的路径和摘要、或把 `failed` 连同原因写入 `results`。请求设备等到具有该摘要的文件到达页面旁边，若此前没有同名文件则报告为新建，并且无论结果如何都删除两条记录。
 
 Mac 只接受发给它的请求，一次一个，只处理 Aeven 文件夹内的 HTML 页面，并且只运行所请求格式的固定导出器；请求不指定任何命令或参数。撤回的请求会停止其导出。
 

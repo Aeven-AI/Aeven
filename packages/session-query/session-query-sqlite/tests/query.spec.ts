@@ -4,19 +4,21 @@ import { SessionSearchCursor, type SessionQueryErrorCode } from '@aeven/session-
 import {
   buildEventWhere,
   buildSessionWhere,
-  FTS_HIGHLIGHT_END,
-  FTS_HIGHLIGHT_START,
-  makeSnippet,
-  mergedSpanCount,
   normalizeEventRequest,
   normalizeSessionRequest,
-  tokenMatchExpression,
   requestFingerprint,
   SQLITE_FTS5_OUTER_PREDICATE_LIMIT,
   SQLITE_MAX_PAGE_LIMIT,
   type NormalizedEventRequest,
   type NormalizedSessionRequest,
 } from '../src/query.ts'
+import {
+  FTS_HIGHLIGHT_END,
+  FTS_HIGHLIGHT_START,
+  makeSnippet,
+  mergedSpanCount,
+  tokenMatchExpression,
+} from '../src/text.ts'
 
 const limits = { defaultLimit: 2, maxLimit: 3 }
 

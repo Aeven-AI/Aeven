@@ -182,6 +182,11 @@
         apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
         workspaceMount: /workspace
 
+    # Suggested next message: after a turn the user started, one short call on the conversation's own
+    # model writes the message the composer offers in grey. Settings > Appearance turns it off per account.
+    - id: session-next-prompt
+      name: '@aeven/session-next-prompt'
+
     # Send a copy and Notifications: encrypts a copy of a workspace folder on this device, sends it
     # to an email address through the Aeven API, and lists the offers and answers of the signed-in
     # account. An accepted copy lands in the Aeven folder's Projects folder.

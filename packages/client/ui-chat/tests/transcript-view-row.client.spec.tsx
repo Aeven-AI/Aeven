@@ -45,7 +45,7 @@ function mount(mode: 'normal' | 'extended' = 'normal') {
 describe('TranscriptViewRow', () => {
   it('explains the preference and shows Normal by default', () => {
     mount()
-    expect(screen.getByText('Conversation display')).toBeDefined()
+    expect(screen.getByText('Chat display')).toBeDefined()
     expect(screen.getByText('Controls process content in completed turns')).toBeDefined()
     expect(screen.getByRole('button', { name: /Normal/ }).getAttribute('aria-expanded')).toBe('false')
   })

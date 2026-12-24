@@ -562,9 +562,11 @@ export function FilesPane({
         const base = rootRef.current ?? undefined
         const changed = resolveWorkspacePath(base, change.path)
         const shown = buildsRef.current.has(changed) || loadedBySite(changed, siteFolderRef.current)
-        if (open !== null && (shown || changed === resolveWorkspacePath(base, open))) {
-          fileChanged = true
-        }
+        if (open === null) continue
+        const file = resolveWorkspacePath(base, open)
+        // A folder that was moved, or took another one's place, is reported without the files in it.
+        const moved = change.kind !== 'changed' && isBelow(file, changed)
+        if (shown || moved || changed === file) fileChanged = true
       }
       if (changes.length > 0) timer ??= setTimeout(flush, CHANGE_DEBOUNCE_MS)
     }
@@ -2522,12 +2524,14 @@ function FileView({
     && (onDevice !== false || liveSite !== null || (sitePage === 'pending' && siteActions))
   // An app with no page file opens elsewhere as its built page, and the file manager shows its folder.
   const held = onDevice === false ? liveSite?.held : undefined
+  // A phone app is installed, not visited, so its bar opens it neither in a browser nor with another application.
+  const phone = liveSite?.phone !== undefined
   // No answer of the Host moves the bar's controls: each keeps its place while the file stays open.
   const kept = useBarPlaces(`${sessionId}\u0000${path}`, {
     view: isHtml ? !sourceless || phoneMain !== null : phonePage !== null,
-    openWith: !nativeKnown || (canOpenNative && (onDevice !== false || held !== undefined)),
+    openWith: !phone && (!nativeKnown || (canOpenNative && (onDevice !== false || held !== undefined))),
     // A Host without a desktop, such as hosted Web, opens a page in a tab of the reader's browser instead.
-    browser: nativeKnown && !canOpenNative && isHtml && !isFilm,
+    browser: nativeKnown && !canOpenNative && isHtml && !isFilm && !phone,
     share: shareable,
     // A phone app's code puts the app on a phone too, as its preview does.
     publish: siteActions || phonePage !== null,
@@ -2773,7 +2777,6 @@ function FileView({
   // An HTML file's three views: the running page, the source with the folder tree beside it, and the source alone.
   const viewLabel = phonePage === null && (showPreview || sourceless) ? t('file.source') : t('file.preview')
   // Both words lie on one another, so the button is as wide as the longer one and a publish moves nothing beside it.
-  const phone = liveSite?.phone !== undefined
   // A phone app is installed, not visited, so its buttons put it on a phone and in the stores; Share links to its web
   // version. Its code and its preview have the same ones, for the one app.
   const installed = phone ? path : phonePage
@@ -2993,7 +2996,7 @@ function FileView({
           />
         )}
         {/* With the browser's own control known, Open with was never this file's, and its place goes to that control. */}
-        {places.openWith === 'held' && places.browser === 'none' && <span className={css.heldOpenWith} aria-hidden />}
+        {places.openWith === 'held' && places.browser === 'none' && !phone && <span className={css.heldOpenWith} aria-hidden />}
         {places.browser === 'shown' && (
           <Tooltip label={t('file.openInBrowser')} side="top" anchor="icon">
             <button
@@ -3010,7 +3013,8 @@ function FileView({
             </button>
           </Tooltip>
         )}
-        {places.browser === 'held' && <span className={css.heldPlace} aria-hidden />}
+        {/* A page that turns out to be a phone app gives either control's place to its address pill. */}
+        {places.browser === 'held' && !phone && <span className={css.heldPlace} aria-hidden />}
         {/* Where the Host serves the file's folder as a site of its own, its owner can invite people to it. */}
         {shareOpen && <ShareDialog sessionId={sessionId} path={path} onClose={() => { setShareOpen(false) }} />}
         {versionsOpen && (

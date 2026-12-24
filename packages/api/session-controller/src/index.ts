@@ -1,5 +1,6 @@
 /** Session Remote owner: cold reads, explicit Agent commands, and live control state. */
 
+import { createHash } from 'node:crypto'
 import type { Agent } from '@aeven/agent'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -65,6 +66,7 @@ import type {
   SessionCommandValue,
   SessionFollowFrame,
   SessionFollowRequest,
+  SessionOpening,
   SessionContinueOnRequest,
   SessionContinueOnValue,
   SessionForkRequest,
@@ -523,8 +525,13 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
    */
   @Remote('list')
   async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue> {
-    const only = _request.sessions === undefined ? undefined : new Set(_request.sessions)
-    return { items: await this.listState.list(signal, _request.projections, only) }
+    if (_request.sessions !== undefined) {
+      return { items: await this.listState.list(signal, _request.projections, new Set(_request.sessions)) }
+    }
+    const items = await this.listState.list(signal, _request.projections, undefined, _request.rootProjections)
+    // A digest of the rows themselves, so no change of any row field can leave it standing.
+    const revision = createHash('sha1').update(JSON.stringify(items)).digest('base64')
+    return _request.unlessRevision === revision ? { items: [], revision, unchanged: true } : { items, revision }
   }
 
   /**
@@ -934,6 +941,18 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
   @Remote('page')
   page(request: SessionPageRequest, signal: AbortSignal): Promise<SessionPage> {
     return this.history.page(request, signal)
+  }
+
+  /**
+   * Read one Session's opening window by a plain request. A Client reads it this way so a conversation's first page
+   * does not wait for the stream carrier to open; {@link follow} then delivers the events after it.
+   * @param request - durable address and page budget.
+   * @param signal - cancellation for persistence reads.
+   * @returns the newest page and projection baseline at the Session's current cursor.
+   */
+  @Remote('opening')
+  opening(request: SessionFollowRequest, signal: AbortSignal): Promise<SessionOpening> {
+    return this.history.opening(request, signal)
   }
 
   /**

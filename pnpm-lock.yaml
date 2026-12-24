@@ -1272,6 +1272,9 @@ importers:
       '@aeven/brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@aeven/deque':
         specifier: workspace:^
         version: link:../../util/deque
@@ -1652,9 +1655,6 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
-      chokidar:
-        specifier: ^5.0.0
-        version: 5.0.0
       mime-types:
         specifier: ^3.0.2
         version: 3.0.2
@@ -2753,6 +2753,9 @@ importers:
       '@aeven/recordings':
         specifier: workspace:^
         version: link:../../speech/recordings
+      '@aeven/session-next-prompt':
+        specifier: workspace:^
+        version: link:../../session/session-next-prompt
       '@aeven/session-reference':
         specifier: workspace:^
         version: link:../../context/session-reference
@@ -3754,6 +3757,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-next-prompt':
+        specifier: workspace:^
+        version: link:../../session/session-next-prompt
       '@aeven/settings':
         specifier: workspace:^
         version: link:../../settings/settings
@@ -10773,6 +10779,9 @@ importers:
       '@aeven/subprocess':
         specifier: workspace:^
         version: link:../../subprocess/subprocess
+      '@aeven/subprocess-local':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess-local
       '@aeven/timeout':
         specifier: workspace:^
         version: link:../../util/timeout
@@ -11053,6 +11062,9 @@ importers:
       '@aeven/brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@aeven/home-paths':
         specifier: workspace:^
         version: link:../../util/home-paths
@@ -11506,6 +11518,12 @@ importers:
       '@aeven/skill':
         specifier: workspace:^
         version: link:../../skill/skill
+      '@aeven/subprocess':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess
+      '@aeven/subprocess-local':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess-local
       '@aeven/sync':
         specifier: workspace:^
         version: link:../../sync/sync
@@ -11764,6 +11782,10 @@ importers:
         version: link:../../../vendor/loader
 
   packages/session-query/session-query:
+    dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
     devDependencies:
       '@aeven/brand':
         specifier: workspace:^
@@ -11795,6 +11817,9 @@ importers:
 
   packages/session-query/session-query-sqlite:
     dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -11952,8 +11977,48 @@ importers:
         specifier: workspace:^
         version: link:../../../vendor/cordis
 
+  packages/session/session-next-prompt:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      zod:
+        specifier: ^4.4.3
+        version: 4.6.7
+    devDependencies:
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@aeven/agent-loop':
+        specifier: workspace:^
+        version: link:../../core/agent-loop
+      '@aeven/agent-loop-testkit':
+        specifier: workspace:^
+        version: link:../../test-support/agent-loop-testkit
+      '@aeven/llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@aeven/session-projection':
+        specifier: workspace:^
+        version: link:../session-projection
+      '@aeven/settings':
+        specifier: workspace:^
+        version: link:../../settings/settings
+      '@aeven/timeout':
+        specifier: workspace:^
+        version: link:../../util/timeout
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
   packages/session/session-persistence:
     dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@aeven/util-values':
         specifier: workspace:^
         version: link:../../util/values
@@ -12001,6 +12066,9 @@ importers:
 
   packages/session/session-projection:
     dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       zod:
         specifier: ^4.4.3
         version: 4.6.7
@@ -12073,6 +12141,9 @@ importers:
 
   packages/session/session-sync:
     dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
