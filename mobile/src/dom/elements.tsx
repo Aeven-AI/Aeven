@@ -1393,8 +1393,17 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
         send('change')
       }}
       onSelectionChange={(event) => { element.selection = { ...event.nativeEvent.selection }; document.dispatchEvent(new DomEvent('selectionchange')); send('select') }}
-      onFocus={() => { writing.current = true; document.activeElement = element; onFocused(true); mark(FOCUS_WITHIN, element); send('focus') }}
-      onBlur={() => { writing.current = false; if (document.activeElement === element) document.activeElement = document.body; if (document.activeElement === document.body) mark(FOCUS_WITHIN, null); onFocused(false); rewind(); send('blur') }}
+      onFocus={() => {
+        writing.current = true
+        document.activeElement = element
+        const asked = element.rangeOnFocus
+        element.rangeOnFocus = undefined
+        if (asked !== undefined) element.native?.setSelection?.(asked.start, asked.end)
+        onFocused(true)
+        mark(FOCUS_WITHIN, element)
+        send('focus')
+      }}
+      onBlur={() => { writing.current = false; element.rangeOnFocus = undefined; if (document.activeElement === element) document.activeElement = document.body; if (document.activeElement === document.body) mark(FOCUS_WITHIN, null); onFocused(false); rewind(); send('blur') }}
       onKeyPress={(event) => { send('keydown', { key: event.nativeEvent.key, code: event.nativeEvent.key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, keyCode: event.nativeEvent.key === 'Enter' ? 13 : 0 }) }}
       onSubmitEditing={() => {
         if (multiline) return
