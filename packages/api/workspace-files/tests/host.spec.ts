@@ -1,14 +1,15 @@
 /**
  * The explorer's Host-filesystem helpers: entry names every platform refuses are refused, and one shared recursive
  * watcher per root, native or folder by folder, delivers a burst of changes as one batch, leaves ignored folders out,
- * and closes with its last subscriber. The folder-by-folder watch opens one watch per folder, none on a file or an
- * ignored folder, and follows folders that appear later or are made again.
+ * and closes with its last subscriber, or a set time after it, within which a new subscriber shares the open watcher.
+ * The folder-by-folder watch opens one watch per folder, none on a file or an ignored folder, and follows folders
+ * that appear later or are made again.
  */
 import { chmod, mkdir, mkdtemp, realpath, rename, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { invalidName, nativeRecursiveWatch, watchRoot } from '../src/host.ts'
+import { closeIdleRoots, invalidName, nativeRecursiveWatch, watchRoot } from '../src/host.ts'
 import type { WorkspaceFileChange } from '../src/types.ts'
 
 /** Every path the platform's watch was opened on. */
@@ -29,6 +30,7 @@ const releases: Array<() => void> = []
 
 afterEach(async () => {
   for (const release of releases.splice(0)) release()
+  closeIdleRoots()
   if (root !== undefined) await chmod(join(root, 'node_modules'), 0o755).catch(() => undefined)
   if (root !== undefined) await rm(root, { recursive: true, force: true })
   root = undefined
@@ -79,7 +81,8 @@ describe.each(kinds)('watchRoot ($kind)', ({ native }) => {
     const dir = await workspace()
     await mkdir(join(dir, 'src'))
     const batches: Array<readonly WorkspaceFileChange[]> = []
-    releases.push(watchRoot(dir, { ignore: new Set(), delayMs: 50, native }, (changes) => { batches.push(changes) }, () => undefined))
+    const options = { ignore: new Set<string>(), delayMs: 50, native, keepMs: 0 }
+    releases.push(watchRoot(dir, options, (changes) => { batches.push(changes) }, () => undefined))
     await settled(dir, () => batches.flat().map(change => change.path))
 
     await writeFile(join(dir, 'a.txt'), 'a')
@@ -96,7 +99,8 @@ describe.each(kinds)('watchRoot ($kind)', ({ native }) => {
     const dir = await workspace()
     await writeFile(join(dir, 'gone.txt'), 'x')
     const batches: Array<readonly WorkspaceFileChange[]> = []
-    releases.push(watchRoot(dir, { ignore: new Set(), delayMs: 30, native }, (changes) => { batches.push(changes) }, () => undefined))
+    const options = { ignore: new Set<string>(), delayMs: 30, native, keepMs: 0 }
+    releases.push(watchRoot(dir, options, (changes) => { batches.push(changes) }, () => undefined))
     await settled(dir, () => batches.flat().map(change => change.path))
 
     await unlink(join(dir, 'gone.txt'))
@@ -110,7 +114,7 @@ describe.each(kinds)('watchRoot ($kind)', ({ native }) => {
     const dir = await workspace()
     await mkdir(join(dir, 'node_modules'))
     const batches: Array<readonly WorkspaceFileChange[]> = []
-    releases.push(watchRoot(dir, { ignore: new Set(['node_modules']), delayMs: 30, native }, (changes) => { batches.push(changes) }, () => undefined))
+    releases.push(watchRoot(dir, { ignore: new Set(['node_modules']), delayMs: 30, native, keepMs: 0 }, (changes) => { batches.push(changes) }, () => undefined))
     await settled(dir, () => batches.flat().map(change => change.path))
 
     await writeFile(join(dir, 'node_modules', 'dep.js'), 'x')
@@ -126,7 +130,7 @@ describe.each(kinds)('watchRoot ($kind)', ({ native }) => {
     const dir = await workspace()
     const first: string[] = []
     const second: string[] = []
-    const options = { ignore: new Set<string>(), delayMs: 30, native }
+    const options = { ignore: new Set<string>(), delayMs: 30, native, keepMs: 0 }
     const leave = watchRoot(dir, options, (changes) => { first.push(...changes.map(change => change.path)) }, () => undefined)
     releases.push(watchRoot(dir, options, (changes) => { second.push(...changes.map(change => change.path)) }, () => undefined))
     await settled(dir, () => first)
@@ -143,12 +147,54 @@ describe.each(kinds)('watchRoot ($kind)', ({ native }) => {
 })
 
 describe('watchRoot (folder by folder)', () => {
+  /** Subscribe with a kept time, wait for the watch to report, and give the way to leave. */
+  const subscribe = async (dir: string, keepMs: number): Promise<() => void> => {
+    const seen: string[] = []
+    const leave = watchRoot(dir, { ignore: new Set(), delayMs: 30, native: false, keepMs },
+      (changes) => { seen.push(...changes.map(change => change.path)) }, () => undefined)
+    releases.push(leave)
+    await settled(dir, () => seen)
+    return leave
+  }
+
+  it('lets a subscriber who comes within the kept time share the open watcher', async () => {
+    const dir = await workspace()
+    const leave = await subscribe(dir, 60_000)
+    leave()
+    watched.length = 0
+
+    await subscribe(dir, 60_000)
+    expect(watched).toEqual([])
+  })
+
+  it('opens a new watch for a subscriber who comes after the kept time', async () => {
+    const dir = await workspace()
+    const leave = await subscribe(dir, 40)
+    leave()
+    await new Promise((resolve) => { setTimeout(resolve, 150) })
+    watched.length = 0
+
+    await subscribe(dir, 40)
+    expect(watched).toContain(dir)
+  })
+
+  it('closes a kept watch when the idle ones are closed', async () => {
+    const dir = await workspace()
+    const leave = await subscribe(dir, 60_000)
+    leave()
+    closeIdleRoots()
+    watched.length = 0
+
+    await subscribe(dir, 60_000)
+    expect(watched).toContain(dir)
+  })
+
   /** Watch a workspace folder by folder, gathering what it reports. */
   const follow = async (dir: string, ignore: readonly string[] = []) => {
     const batches: Array<readonly WorkspaceFileChange[]> = []
     const failures: Error[] = []
     const paths = (): string[] => batches.flat().map(change => change.path)
-    releases.push(watchRoot(dir, { ignore: new Set(ignore), delayMs: 30, native: false },
+    releases.push(watchRoot(dir, { ignore: new Set(ignore), delayMs: 30, native: false, keepMs: 0 },
       (changes) => { batches.push(changes) }, (error) => { failures.push(error) }))
     await settled(dir, paths)
     return { batches, failures, paths }
@@ -228,7 +274,7 @@ describe('watchRoot (folder by folder)', () => {
     try {
       await symlink(outside, join(dir, 'linked'))
       const batches: Array<readonly WorkspaceFileChange[]> = []
-      const options = { ignore: new Set<string>(), delayMs: 30, native: false }
+      const options = { ignore: new Set<string>(), delayMs: 30, native: false, keepMs: 0 }
       releases.push(watchRoot(dir, options, (changes) => { batches.push(changes) }, () => undefined))
       await settled(dir, () => batches.flat().map(change => change.path))
 
