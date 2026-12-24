@@ -814,6 +814,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the app opened, or why not.',
       },
       {
+        signature: 'compileForDevice(session: Session, app: string, platform: DeviceSession[\'platform\'], signal: AbortSignal): Promise<void>',
+        description: 'Have a phone app\'s dev server compile its code for a platform while the device to show it starts. Never rejects: the device asks for the code itself where this fails.',
+        parameters: [{ name: 'session', description: 'the conversation whose workspace holds the app.' }, { name: 'app', description: 'the app\'s folder, as {@link AppProjects.openOnDevice} takes it.' }, { name: 'platform', description: 'the device\'s platform.' }, { name: 'signal', description: 'ends the work, such as when the device does not open.' }],
+      },
+      {
         signature: 'published(sessionId: SessionId, paths: readonly string[]): boolean',
         description: 'Whether a page\'s site has a published copy, read from the site registry in memory.',
         parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'paths', description: 'the page\'s path in each form a site may have been opened under: relative to the workspace, or absolute.' }],

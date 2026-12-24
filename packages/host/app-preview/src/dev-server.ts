@@ -11,6 +11,8 @@ import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage,
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { FILE_CONCURRENCY, mapBounded } from './bounded.ts'
+import { trimCache } from './dev-cache.ts'
 import type { Duplex, Readable } from 'node:stream'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 
@@ -168,6 +170,8 @@ export interface DevServersOptions {
   readonly graceMs: number
   /** Most bytes of a script's output kept for the report of a failure. */
   readonly outputBytes: number
+  /** Where Expo keeps the files it compiled, and the most bytes kept there; absent, Expo keeps them in its own place. */
+  readonly cache?: { readonly folder: string; readonly maxBytes: number } | undefined
   /** Report a dev server that failed to start, or an install or a build that failed, with the end of its output. */
   readonly report: (message: string) => void
 }
@@ -413,6 +417,28 @@ export class DevServers {
   }
 
   /**
+   * Start a project's dev server before anyone asks for its page, such as when its conversation opens, and have it
+   * compile the page and the scripts the page names, which is most of a first opening's wait. Until a page uses it, it
+   * counts as a server no person opened: its idle time starts once that is read, and it is the first stopped past
+   * {@link DevServersOptions.maxIdle}. A failed start is reported.
+   * @param project - the project.
+   */
+  ahead(project: DevProject): void {
+    void this.current(project).then(async (server) => {
+      const where = await server.listening.catch(() => undefined)
+      if (where === undefined) return
+      // Held as by a request while its page is read.
+      server.requests += 1
+      try {
+        await readPage(`http://${where.host}:${String(where.port)}`, server.kind, server.stop.signal)
+      } finally {
+        server.requests -= 1
+        this.touch(server, project.root)
+      }
+    })
+  }
+
+  /**
    * Lend a project's dev server to a reader outside the preview, starting it when none runs. It keeps running until
    * the loan is given back.
    * @param project - the project.
@@ -471,7 +497,7 @@ export class DevServers {
    */
   async build(project: DevProject, signal: AbortSignal): Promise<boolean> {
     return await this.complete(project, scriptArgv(project.manager, 'build', []), 'build', {
-      NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production', EXPO_NO_TELEMETRY: '1',
+      NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production', EXPO_NO_TELEMETRY: '1', ...this.cacheEnv(project),
     }, signal)
   }
 
@@ -541,6 +567,20 @@ export class DevServers {
     }
   }
 
+  /**
+   * Whether a project's dev server runs or is starting.
+   * @param root - the project folder.
+   * @returns true until it stops.
+   */
+  runs(root: string): boolean {
+    return this.running.has(root)
+  }
+
+  /** What tells a project's tool where to keep the files it compiled. */
+  private cacheEnv(project: DevProject): Readonly<Record<string, string>> {
+    return project.kind === 'expo' && this.options.cache !== undefined ? { EXPO_METRO_CACHE_OUTPUT_DIR: this.options.cache.folder } : {}
+  }
+
   /** Stop every dev server and install, and wait until their process trees are gone. */
   async stopAll(): Promise<void> {
     this.closing.abort()
@@ -608,7 +648,7 @@ export class DevServers {
       stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
       graceMs: this.options.graceMs,
       // A dev server that would open a browser tab of its own opens none, and Expo reports no use of it.
-      env: { NO_COLOR: '1', FORCE_COLOR: '0', BROWSER: 'none', EXPO_NO_TELEMETRY: '1' },
+      env: { NO_COLOR: '1', FORCE_COLOR: '0', BROWSER: 'none', EXPO_NO_TELEMETRY: '1', ...this.cacheEnv(project) },
     })
     slot.handle = started
     return await new Promise<{ host: string; port: number }>((resolve, reject) => {
@@ -686,6 +726,11 @@ export class DevServers {
       if (handle === undefined) return
       handle.terminate()
       await handle.waitForExit()
+      // While no server uses the cache, and not while the Host waits to end.
+      const { cache } = this.options
+      if (cache !== undefined && server.kind === 'expo' && this.running.size === 0 && !this.closing.signal.aborted) {
+        await trimCache(cache.folder, cache.maxBytes)
+      }
     })().finally(() => { this.stopping.delete(gone) })
     this.stopping.add(gone)
   }
@@ -694,6 +739,47 @@ export class DevServers {
   private forget(root: string, server: Running): void {
     clearTimeout(server.timer)
     this.running.delete(root)
+  }
+}
+
+/** The most files of one app a dev server is asked for ahead of its page. */
+const AHEAD_FILES = 2_000
+
+/** A module a compiled file imports, as Vite writes it: by a path, a relative one or an address. */
+const IMPORTED = /(?:\bfrom|\bimport)\s*\(?\s*["']([^"'\s]+)["']/g
+
+/**
+ * Read a dev server's page and the scripts it names, so the server has compiled them before a browser asks. Vite
+ * compiles each file when it is asked for, so there the files each one imports are read too, down to the last; Expo
+ * answers its one script with all of them.
+ * @param origin - where the server answers.
+ * @param kind - the server's tool.
+ * @param signal - ends the reading, such as when the server stops.
+ */
+async function readPage(origin: string, kind: DevProjectKind, signal: AbortSignal): Promise<void> {
+  const read = async (): Promise<void> => {
+    const html = await (await fetch(`${origin}/`, { headers: { Accept: 'text/html' }, signal })).text()
+    const seen = new Set<string>()
+    let next = [...html.matchAll(/<script[^>]+src="(\/[^"]+)"/g)].map(match => (match[1] as string).replaceAll('&amp;', '&'))
+    while (next.length > 0) {
+      const layer = [...new Set(next)].filter(path => !seen.has(path)).slice(0, AHEAD_FILES - seen.size)
+      for (const path of layer) seen.add(path)
+      next = []
+      await mapBounded(layer, FILE_CONCURRENCY, async (path) => {
+        const answer = await fetch(`${origin}${path}`, { signal })
+        const text = await answer.text()
+        if (kind !== 'vite' || answer.headers.get('content-type')?.includes('javascript') !== true) return
+        for (const [, named] of text.matchAll(IMPORTED)) {
+          const url = URL.parse(named as string, `${origin}${path}`)
+          if (url?.origin === origin) next.push(`${url.pathname}${url.search}`)
+        }
+      })
+    }
+  }
+  try {
+    await read()
+  } catch {
+    // The server stopped, or the app does not compile, which its page shows when it opens.
   }
 }
 

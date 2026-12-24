@@ -2226,6 +2226,19 @@ export interface Config {
   /** Most bytes of a dev server's or build's output kept for the log entry of its failure. */
   readonly devServerOutputBytes: number
   /**
+   * Most source files read to tell whether an app's last build in `dist` is newer than its source. Such an app shows
+   * that build, and its dev server starts at the first change to its source; an app with more files, one whose page
+   * needs its server, and with 0 every app, starts its dev server as it opens.
+   */
+  readonly currentBuildFiles: number
+  /**
+   * Absolute directory Expo's dev servers and builds keep their compiled files in. Absent, Expo keeps them in the
+   * system's folder for temporary files, which the system clears.
+   */
+  readonly devCacheDir?: string
+  /** Most bytes kept there; past it the least recently used files go once no Expo dev server runs. */
+  readonly devCacheBytes: number
+  /**
    * How long a phone app may take to open on a simulator or emulator, in milliseconds; the first one on a device
    * downloads Expo Go to it.
    */

@@ -70,6 +70,36 @@ export class PhoneDevices {
   }
 
   /**
+   * Have an app's dev server compile what a platform loads, while the device to show it starts: the device then finds
+   * its code ready. Each platform has code of its own, so the preview's is no help. Nothing depends on it; the device
+   * asks for the code itself.
+   * @param project - the app's project, or undefined for a folder that holds none.
+   * @param platform - the device's platform.
+   * @param signal - ends the work, such as when the device did not open.
+   */
+  async compile(project: DevProject | undefined, platform: DeviceSession['platform'], signal: AbortSignal): Promise<void> {
+    const { servers } = this.options
+    if (project?.kind !== 'expo' || servers === undefined || !await servers.install(project) || signal.aborted) return
+    const loan = await servers.lend(project, 'person')
+    if (loan === undefined) return
+    try {
+      const manifest = await fetch(`${loan.origin}/`, {
+        headers: { 'Expo-Platform': platform, Accept: 'application/expo+json,application/json' }, signal,
+      })
+      const { launchAsset } = await manifest.json() as { launchAsset?: { url?: unknown } }
+      if (typeof launchAsset?.url !== 'string') return
+      const { pathname, search } = new URL(launchAsset.url)
+      const code = await fetch(`${loan.origin}${pathname}${search}`, { signal })
+      // The answer ends once all of it is compiled; the device asks for the bytes itself.
+      await code.body?.pipeTo(new WritableStream())
+    } catch {
+      // The device did not open, or the app does not compile, which the device shows as it loads the app.
+    } finally {
+      loan.release()
+    }
+  }
+
+  /**
    * Open a phone app on a device the conversation holds, starting the app's dev server when none runs. The dev server
    * keeps running until the conversation closes the device or opens another app on it.
    * @param device - the conversation's open device.
