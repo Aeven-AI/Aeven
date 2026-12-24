@@ -867,9 +867,7 @@ export class Session implements SessionFace {
       failed: (error) => {
         this.failEventStream(events, generation, error)
       },
-      ...this.address === undefined && this.options.earlyOpening !== undefined
-        ? { earlyOpening: this.options.earlyOpening }
-        : {},
+      earlyOpening: () => this.address === undefined ? this.options.earlyOpening?.() : undefined,
     })
     this.events = events
     try {

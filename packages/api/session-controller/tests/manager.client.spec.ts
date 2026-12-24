@@ -93,8 +93,8 @@ describe('list lifecycle', () => {
       api.onList = () => Promise.resolve(ok({ items: [summary(S1), summary(S2)] as never[] }))
       // The follow snapshot never arrives, so only a plain read can open a Session.
       api.onHistory = () => new Promise(() => {})
-      api.onOpening = request => Promise.resolve(ok({
-        header: { version: 0, id: request.address.sessionId, createdAt: 0 },
+      api.onOpening = () => Promise.resolve(ok({
+        header: { version: 0, id: S1, createdAt: 0 },
         cursor: -1,
         records: [],
         hasMore: false,
