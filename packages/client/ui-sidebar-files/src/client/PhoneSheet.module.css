@@ -744,7 +744,7 @@
 }
 
 /* Beside the stage a code leaves its words too little room here, so the two stand below each other. */
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .stepOpen[data-code] {
     display: flex;
   }

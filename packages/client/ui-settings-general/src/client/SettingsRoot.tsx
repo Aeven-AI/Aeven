@@ -197,7 +197,8 @@ const SettingsPanel = memo(function SettingsPanel({
   useEffect(() => {
     if (nextToMount === undefined) return
     // A transition draws in slices, so a press that comes meanwhile is answered first.
-    return whenIdle(() => { startTransition(() => { setMounted(previous => previous.includes(nextToMount) ? previous : [...previous, nextToMount]) }) })
+    const mount = (previous: readonly string[]): readonly string[] => previous.includes(nextToMount) ? previous : [...previous, nextToMount]
+    return whenIdle(() => { startTransition(() => { setMounted(mount) }) })
   }, [nextToMount])
 
   useEffect(() => {
