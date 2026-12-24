@@ -660,7 +660,10 @@ export function depth(style: Computed, tag: string, size: number, height: number
   if (place === 'middle' && height !== undefined) return height / 2 - size * 0.26
   const raised = length(place, { em: style.fontSize })
   const own = tag === 'svg' || tag === 'img' || tag === 'input' || (height !== undefined && box.paddingTop === undefined) ? 0
-    : picture ? px(box.paddingBottom) + px(box.borderBottomWidth) : (text.lineHeight ?? style.fontSize * 1.252) / 2 - style.fontSize * 0.34 + px(box.paddingBottom) + px(box.borderBottomWidth)
+    : picture ? px(box.paddingBottom) + px(box.borderBottomWidth)
+    // Letters centred in a stated height, whatever their line takes of it.
+    : style.flex && height !== undefined && box.alignItems === 'center' && box.boxSizing !== 'content-box' ? (height - px(box.paddingTop) + px(box.paddingBottom)) / 2 - style.fontSize * 0.34
+    : (text.lineHeight ?? style.fontSize * 1.252) / 2 - style.fontSize * 0.34 + px(box.paddingBottom) + px(box.borderBottomWidth)
   return own + px(box.marginBottom) - (raised === undefined ? 0 : raised.px + raised.pct / 100 * (text.lineHeight ?? style.fontSize * 1.252))
 }
 
