@@ -44,6 +44,9 @@ overrides:
   # loads both aborts on the second (duplicate Objective-C classes on macOS). Transformers only imports sharp, for
   # image inputs memory never sends, so it shares Hyperframes' copy.
   '@huggingface/transformers>sharp': '0.35.6'
+  # rehype-katex asks for KaTeX ^0.16 and the client imports the stylesheet of 0.19, whose class names differ: an
+  # exponent drawn by one and styled by the other has the size of its base. Both use the one the client names.
+  'rehype-katex>katex': '0.19.1'
 
 peerDependencyRules:
   allowedVersions:
