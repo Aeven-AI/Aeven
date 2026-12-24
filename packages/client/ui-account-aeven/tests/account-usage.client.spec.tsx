@@ -40,10 +40,12 @@ const plan = (micros: number, createdAt: string): CloudPayment =>
  * Render the account page with one payment answer. The other account routes answer
  * with an empty account, so only the usage group carries content.
  * @param payments - what `/payments` answers with, or a refusal.
- * @param plans - what `/plans` offers.
+ * @param warm - whether the page finds every answer already read.
+ * @param plans - the plans on offer.
+ * @param store - the phone's app store.
  * @returns the render handle, and the route double.
  */
-function show(payments: readonly CloudPayment[] | Error, plans: readonly CloudPlan[] = []) {
+function show(payments: readonly CloudPayment[] | Error, warm = false, plans: readonly object[] = [], store?: object) {
   const cloud = vi.fn(async (path: string) => {
     if (path === '/usage') return usage
     if (path === '/subscription') return subscription
@@ -58,6 +60,11 @@ function show(payments: readonly CloudPayment[] | Error, plans: readonly CloudPl
     }
     throw new Error(`unexpected route ${path}`)
   })
+  const known: Record<string, unknown> = {
+    '/usage': usage, '/subscription': subscription, '/topup/options': { enabled: false, currency: null, presets: [] },
+    '/wallet': { currency: 'USD', balance: { purchasedUsdMicros: 0, currency: 'USD' }, transactions: [] },
+    '/plans': { subscriptionsEnabled: false, plans: [] }, '/payments': { currency: 'USD', payments },
+  }
   const props = {
     reader: () => ({ userId: 'reader-1', displayName: 'Ollie', email: 'ollie@example.test' }),
     signOut: vi.fn(),
@@ -70,17 +77,48 @@ function show(payments: readonly CloudPayment[] | Error, plans: readonly CloudPl
       record: () => {},
     },
     cloud,
-    cached: () => undefined,
-    t: (key: keyof typeof en, values: Readonly<Record<string, string>> = {}) =>
-      en[key].replace(/\{(\w+)\}/g, (slot, name: string) => values[name] ?? slot),
+    ...store === undefined ? {} : { store },
+    cached: (path: string) => (warm ? known[path] : undefined),
+    t: vi.fn((key: keyof typeof en, values: Readonly<Record<string, string>> = {}) =>
+      en[key].replace(/\{(\w+)\}/g, (slot, name: string) => values[name] ?? slot)),
     renderSlot: () => null,
   }
   const page = (shown: boolean) => <AccountSection {...{ ...props, shown } as unknown as AccountSectionProps} />
   const rendered = render(page(true))
-  return { ...rendered, cloud, show: (shown: boolean) => { rendered.rerender(page(shown)) } }
+  return { ...rendered, cloud, t: props.t, show: (shown: boolean) => { rendered.rerender(page(shown)) } }
 }
 
 afterEach(cleanup)
+
+describe('the first drawing of the page', () => {
+  it('waits for the answers, and shows them at once when they were read before', () => {
+    expect(show([]).t).toHaveBeenCalledWith('section.loading')
+    cleanup()
+    const { t } = show([], true)
+    expect(screen.getByText(en['usage.payments'])).toBeDefined()
+    expect(t).not.toHaveBeenCalledWith('section.loading')
+  })
+})
+
+describe('the plans in the phone app', () => {
+  const plans = [['pro', 20], ['heavy', 100]].map(([id, dollars]) => ({ id, name: id, price: { monthlyUsdMicros: Number(dollars) * 1_000_000, currency: 'USD' } }))
+  const store = (items: readonly object[]) => ({ id: 'google', cached: () => items, items: async () => items })
+
+  it('carry the web price and no button until the store sells them', async () => {
+    show([], false, plans, store([]))
+    expect(await screen.findByText('$100')).toBeDefined()
+    expect(screen.getAllByText(en['plan.perMonth'])).toHaveLength(2)
+    expect(screen.queryByText(en['store.perWeek'])).toBeNull()
+    expect(screen.queryByRole('button', { name: en['plan.upgrade'] })).toBeNull()
+  })
+
+  it('carry the store price and a button once it does', async () => {
+    show([], false, plans, store([{ productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null, feeBasisPoints: 1500, price: { productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' } }]))
+    expect(await screen.findByText('27 EUR')).toBeDefined()
+    expect(screen.queryByText('$100')).toBeNull()
+    expect(screen.getByRole('button', { name: en['plan.upgrade'] })).toBeDefined()
+  })
+})
 
 describe('the usage payment history', () => {
   it('lists plan and credit payments as soon as the page has answered, with no control to open them', async () => {
@@ -116,7 +154,7 @@ describe('the plan cards', () => {
   it('state the allowance as the price rounded up to the dollar, beside the price itself', async () => {
     const offer = (id: string, name: string, micros: number): CloudPlan =>
       ({ id, name, price: { monthlyUsdMicros: micros, currency: 'USD' }, recommended: false })
-    show([], [offer('pro', 'Pro', 9_990_000), offer('heavy', 'Heavy', 19_990_000), offer('superheavy', 'Super Heavy', 100_000_000)])
+    show([], false, [offer('pro', 'Pro', 9_990_000), offer('heavy', 'Heavy', 19_990_000), offer('superheavy', 'Super Heavy', 100_000_000)])
 
     expect(await screen.findByText('$10 monthly allowance')).toBeDefined()
     expect(screen.getByText('$9.99')).toBeDefined()

@@ -1249,6 +1249,44 @@ describe('ChatView', () => {
     expect(scroller.scrollTop).toBe(590) // latest 90 + the anchored row's 500px prepend shift
   })
 
+  it.each([
+    ['a row of the list', user(9, 'first visible'), 'fixture:user:9'],
+    ['a row inside one', toolResult(9, 'nested'), 'call:nested'],
+  ] as const)('leaves the scroll position alone where the scroller moves with its rows itself, held by %s', (_name, node, key) => {
+    const h = makeHarness({ nodes: [node] }, { hasMore: true })
+    const view = render(<h.ChatView {...h.props} />)
+    const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
+    const first = view.container.querySelector(`[data-chat-anchor-key="${key}"]:not(:has([data-chat-anchor-key]))`) as HTMLDivElement
+    const list = view.container.querySelector('[data-chat-flow]')
+    const hitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [first] })
+    const computed = window.getComputedStyle.bind(window)
+    const styles = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const style = computed(element, pseudo)
+      if (element === list) {
+        const read = style.getPropertyValue.bind(style)
+        style.getPropertyValue = name => name === 'keeps-rows' ? 'yes' : read(name)
+      }
+      return style
+    })
+    let firstOffset = 100
+    vi.spyOn(scroller, 'getBoundingClientRect').mockImplementation(() => ({ top: 0, bottom: 200 } as DOMRect))
+    vi.spyOn(first, 'getBoundingClientRect').mockImplementation(() => {
+      const top = firstOffset - scroller.scrollTop
+      return { top, bottom: top + 40 } as DOMRect
+    })
+    Object.defineProperty(scroller, 'scrollHeight', { value: 800, writable: true })
+    Object.defineProperty(scroller, 'clientHeight', { value: 200, writable: true })
+    readerScroll(scroller, 90)
+    Object.defineProperty(scroller, 'scrollHeight', { value: 1300, writable: true })
+    firstOffset += 500
+    act(() => { h.setChat({ nodes: [assistant(2, 'older'), node] }) })
+    styles.mockRestore()
+    if (hitTest === undefined) Reflect.deleteProperty(document, 'elementsFromPoint')
+    else Object.defineProperty(document, 'elementsFromPoint', hitTest)
+    expect(scroller.scrollTop).toBe(90)
+  })
+
   it('bounds no-anchor hit testing before using the mounted-row fallback', () => {
     const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
     const hitTest = vi.fn((): Element[] => [])
@@ -1782,13 +1820,13 @@ describe('ChatView', () => {
     ['AUTH', '请重新登录'],
     ['MISSING_CREDENTIAL', '请重新登录'],
     ['INVALID_CREDENTIAL', '请重新登录'],
-    ['RATE_LIMIT', 'Aeven 现在有点忙'],
-    ['RATE_LIMITED', 'Aeven 现在有点忙'],
-    ['CONCURRENCY_LIMITED', 'Aeven 现在有点忙'],
-    ['TRANSPORT', '无法连接到 Aeven'],
-    ['TIMEOUT', '无法连接到 Aeven'],
-    ['SERVER', '无法连接到 Aeven'],
-    ['PROVIDER_UNAVAILABLE', '无法连接到 Aeven'],
+    ['RATE_LIMIT', 'Æven 现在有点忙'],
+    ['RATE_LIMITED', 'Æven 现在有点忙'],
+    ['CONCURRENCY_LIMITED', 'Æven 现在有点忙'],
+    ['TRANSPORT', '无法连接到 Æven'],
+    ['TIMEOUT', '无法连接到 Æven'],
+    ['SERVER', '无法连接到 Æven'],
+    ['PROVIDER_UNAVAILABLE', '无法连接到 Æven'],
     ['UNRECOGNIZED_CODE', '出了点问题'],
     [undefined, '出了点问题'],
   ])('groups the %s failure code under its plain-language copy', (code, title) => {
@@ -3443,13 +3481,13 @@ describe('ChatView', () => {
     // to `hasMore` alone would be on screen for the whole session.
     const boundary = view.container.querySelector('[data-earlier-history]')
     expect(boundary?.getAttribute('data-earlier-history')).toBe('idle')
-    expect(view.queryByText('正在加载更早的消息…')).toBeNull()
+    expect(view.queryByText('正在加载更早的消息')).toBeNull()
     expect(view.queryByText('加载更早')).toBeNull()
 
     act(() => { h.setSession({ loadingOlder: true }) })
     expect(view.container.querySelector('[data-earlier-history]')?.getAttribute('data-earlier-history'))
       .toBe('loading')
-    expect(view.getByText('正在加载更早的消息…')).toBeTruthy()
+    expect(view.getByText('正在加载更早的消息')).toBeTruthy()
   })
 
   it('pulls once the reader reaches the prefetch margin and not before', () => {
@@ -3488,7 +3526,7 @@ describe('ChatView', () => {
     expect(view.container.querySelector('[data-earlier-history]')?.getAttribute('data-earlier-history'))
       .toBe('idle')
     expect(view.queryByText('加载更早')).toBeNull()
-    expect(view.queryByText('正在加载更早的消息…')).toBeNull()
+    expect(view.queryByText('正在加载更早的消息')).toBeNull()
 
     // The settlement re-tests the head, and the reader is still inside the
     // margin — a window with nothing to scroll is always inside it — so the next
@@ -3565,7 +3603,7 @@ describe('ChatView', () => {
     })
     const xv = render(<executing.ChatView {...executing.props} />)
     expect(xv.container.querySelector('[data-state="running"]')).not.toBeNull()
-    expect(xv.getByText('执行中…')).toBeTruthy()
+    expect(xv.getByText('执行中')).toBeTruthy()
     expect(xv.getByText('运行中')).toBeTruthy()
 
     // Cross-window soft-fall (run page truncated): generic title, outcome preserved.
@@ -3585,7 +3623,7 @@ describe('ChatView', () => {
     })
     const h = makeHarness({ nodes: [running] })
     const view = render(<h.ChatView {...h.props} />)
-    expect(view.getByText('正在压缩…')).toBeTruthy()
+    expect(view.getByText('正在压缩')).toBeTruthy()
     expect(view.container.querySelector('[data-state="running"]')).not.toBeNull()
 
     act(() => {
@@ -3601,7 +3639,7 @@ describe('ChatView', () => {
       })
     })
 
-    expect(view.queryByText('正在压缩…')).toBeNull()
+    expect(view.queryByText('正在压缩')).toBeNull()
     expect(view.queryByText('上下文已压缩')).toBeNull()
     expect(view.getByText('已压缩 16 条历史记录（约 11309 tokens）')).toBeTruthy()
     const row = view.getByRole('button', { name: /compact/ })

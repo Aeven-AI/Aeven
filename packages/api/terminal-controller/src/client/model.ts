@@ -65,6 +65,8 @@ export class TerminalView {
   private closing: Promise<void> | undefined
   private writes: Promise<void> = Promise.resolve()
   private queuedInput = 0
+  /** Input at the end of the queue that has yet to leave; what is typed meanwhile joins it. */
+  private unsent: { readonly attachmentId: TerminalAttachmentId; data: string; bytes: number } | undefined
   private readonly detaching = new Set<Promise<void>>()
 
   /**
@@ -214,7 +216,8 @@ export class TerminalView {
   }
 
   /**
-   * Serialize raw input so concurrent RPC requests cannot reorder keystrokes.
+   * Serialize raw input so concurrent RPC requests cannot reorder keystrokes. Keys typed while a request is under way
+   * leave together in the next one, so a slow connection delays typing by one round trip and not by one for each key.
    * @param data - input from the terminal emulator.
    */
   write(data: string): void {
@@ -224,11 +227,21 @@ export class TerminalView {
     const bytes = new TextEncoder().encode(data).byteLength
     if (this.queuedInput + bytes > (state.environment?.maxInputBytes ?? 0)) { this.fail(new TerminalViewError('inputFull')); return }
     this.queuedInput += bytes
+    if (this.unsent?.attachmentId === attachmentId) {
+      this.unsent.data += data
+      this.unsent.bytes += bytes
+      return
+    }
     const id = state.info.id
+    const input = { attachmentId, data, bytes }
+    this.unsent = input
     this.writes = this.writes.then(async () => {
+      if (this.unsent === input) this.unsent = undefined
       if (this.attachmentId !== attachmentId || !this.state.getSnapshot().writable) return
-      valueOf(await this.remote.write(this.sessionId, id, attachmentId, data))
-    }).catch((error: unknown) => { if (this.attachmentId === attachmentId) this.fail(error) }).finally(() => { this.queuedInput -= bytes })
+      valueOf(await this.remote.write(this.sessionId, id, attachmentId, input.data))
+    }).catch((error: unknown) => {
+      if (this.attachmentId === attachmentId) this.fail(error)
+    }).finally(() => { this.queuedInput -= input.bytes })
   }
 
   /**
@@ -244,6 +257,8 @@ export class TerminalView {
     const id = state.info.id
     cols = Math.min(cols, state.environment?.maxCols ?? cols)
     rows = Math.min(rows, state.environment?.maxRows ?? rows)
+    // Input typed from here on follows the new size.
+    this.unsent = undefined
     this.writes = this.writes.then(async () => {
       if (this.attachmentId !== attachmentId || !this.state.getSnapshot().writable) return
       valueOf(await this.remote.resize(this.sessionId, id, attachmentId, cols, rows))

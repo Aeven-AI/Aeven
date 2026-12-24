@@ -1,0 +1,15 @@
+/* The web draws these screens before its token sheet loads, on the page's own black. The app's sheets are all in place
+   from the start, so the ink is stated. */
+#app-root {
+  color: #000000;
+  /* A phone turned sideways has a strip beside the camera, which the page keeps clear of. */
+  box-shadow:
+    calc(-1 * env(safe-area-inset-left, 0px)) 0 0 0 rgb(242, 242, 242),
+    env(safe-area-inset-right, 0px) 0 0 0 rgb(242, 242, 242);
+}
+/* Sideways a keyboard leaves room for the field alone. */
+@media (orientation: landscape) and (max-height: 240px) {
+  #app-root .view-container .authenticate.view .header-text {
+    display: none;
+  }
+}

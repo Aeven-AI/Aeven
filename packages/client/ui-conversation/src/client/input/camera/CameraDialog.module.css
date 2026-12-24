@@ -181,18 +181,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.recDot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--dsw-alias-state-error-primary);
-  animation: camera-rec 1.2s ease-in-out infinite;
-}
-
-@keyframes camera-rec {
-  50% { opacity: 0.25; }
-}
-
 /* The countdown disc holds the frame's center: the number is the last thing
    seen before the still is taken. */
 .countdown {
@@ -448,7 +436,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .recDot,
   .countdownNumber,
   .pendingGlyph {
     animation: none;

@@ -1499,6 +1499,14 @@ export const IconLucideCircleArrowRight = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** The arrow of lucide `circle-arrow-right` alone, to lay over {@link IconLucideCircle}. */
+export const IconLucideCircleArrow = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="m12 16 4-4-4-4" />
+    <path d="M8 12h8" />
+  </LucideSvg>
+)
+
 /** lucide `users`: two people (working on a project together). */
 export const IconLucideUsers = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>

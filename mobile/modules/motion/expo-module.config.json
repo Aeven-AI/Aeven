@@ -1,0 +1,19 @@
+{
+  "platforms": [
+    "android",
+    "apple"
+  ],
+  "android": {
+    "modules": [
+      "io.aeven.motion.MotionModule"
+    ]
+  },
+  "apple": {
+    "modules": [
+      "MotionModule"
+    ],
+    "appDelegateSubscribers": [
+      "MotionAppStart"
+    ]
+  }
+}

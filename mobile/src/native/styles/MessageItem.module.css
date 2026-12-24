@@ -1,0 +1,21 @@
+/* Letters cannot be see-through over a gradient natively. The dark theme's white band over grey letters is a mask over
+   white ones; the light theme has one colour for both, so nothing moves there. */
+.retryRow[data-active] .retryText {
+  background: none;
+  color: var(--dsw-alias-label-tertiary);
+  animation: none;
+}
+
+:global(body[data-ds-dark-theme]) .retryRow[data-active] .retryText {
+  color: var(--dsw-alias-label-secondary);
+  mask-image: linear-gradient(90deg, rgb(0 0 0 / 65%) 0%, rgb(0 0 0 / 65%) 40%, rgb(0 0 0 / 100%) 50%, rgb(0 0 0 / 65%) 60%, rgb(0 0 0 / 65%) 100%);
+  mask-position: 100% center;
+  mask-size: 200% 100%;
+  animation: retry-band 1.6s ease-in-out infinite;
+}
+
+@keyframes retry-band {
+  to {
+    mask-position: 0% center;
+  }
+}

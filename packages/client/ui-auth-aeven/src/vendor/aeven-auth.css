@@ -5,6 +5,9 @@
  * (apps/web/src/aeven-fonts.css), and Aeven's paths point at font files AVN
  * does not serve, so keeping them only produced 404s. Libre Bodoni was
  * declared and never used.
+ *
+ * Text that fills a box of a fixed height states its line height in px, not in
+ * Aeven's rem: phones set a 17px root, and a line taller than its box hangs low.
  */
 /* responsive sizes */
 /* main vars */
@@ -3283,7 +3286,7 @@ body .mermaid-render-sandbox {
   box-sizing: border-box;
   width: 100%;
   height: 40px;
-  line-height: 2.5rem;
+  line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   padding-left: 12px;
   padding-right: 12px;
   font-weight: 400;
@@ -3327,7 +3330,7 @@ body .mermaid-render-sandbox {
 }
 .input-text.large input {
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
   font-size: 1rem;
   padding-left: 16px;
   padding-right: 16px;
@@ -3440,7 +3443,7 @@ body .mermaid-render-sandbox {
   width: 100%;
   min-width: 0;
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
   text-align: left;
   user-select: none;
   color: #000;
@@ -3454,13 +3457,13 @@ body .mermaid-render-sandbox {
 @media screen and (max-width: 768px) {
   .input-select .select-text .txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 @media screen and (max-width: 640px) {
   .input-select .select-text .txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 .input-select .select-text .Txt.light {
@@ -3523,18 +3526,18 @@ body .mermaid-render-sandbox {
 .input-select.outline .txt {
   color: #000;
   height: 46px;
-  line-height: 2.875rem;
+  line-height: 46px; /* type-scale-allow: fills a box of fixed height */
 }
 @media screen and (max-width: 768px) {
   .input-select.outline .txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 @media screen and (max-width: 640px) {
   .input-select.outline .txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 .input-select.outline .icon {
@@ -3543,13 +3546,13 @@ body .mermaid-render-sandbox {
 @media screen and (max-width: 768px) {
   .input-select.outline .icon {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 @media screen and (max-width: 640px) {
   .input-select.outline .icon {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 .input-select.outline .icon svg {
@@ -3580,7 +3583,7 @@ body .mermaid-render-sandbox {
   flex: 1 !important;
   min-width: 0 !important;
   height: 40px;
-  line-height: 2.5rem;
+  line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   border-radius: 8px !important;
   font-weight: 400;
   white-space: nowrap;
@@ -3619,7 +3622,7 @@ body .mermaid-render-sandbox {
 }
 .input-numbers.large input {
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
   font-size: 1rem;
 }
 @media screen and (max-width: 640px) {
@@ -3654,7 +3657,7 @@ body .mermaid-render-sandbox {
   box-sizing: border-box;
   width: 100%;
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
   font-size: 1.125rem;
   font-weight: 400;
   white-space: nowrap;
@@ -3677,13 +3680,13 @@ body .mermaid-render-sandbox {
 @media screen and (max-width: 768px) {
   .input-number-select input {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 @media screen and (max-width: 640px) {
   .input-number-select input {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 .input-number-select .MinButton,
@@ -3804,7 +3807,7 @@ body .mermaid-render-sandbox {
   box-sizing: border-box;
   width: 100%;
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
   font-size: 1.125rem;
   font-weight: 400;
   white-space: nowrap;
@@ -3827,7 +3830,7 @@ body .mermaid-render-sandbox {
 @media screen and (max-width: 768px) {
   .input-text-date-range input {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
     padding-left: 16px;
     padding-right: 16px;
   }
@@ -3835,7 +3838,7 @@ body .mermaid-render-sandbox {
 @media screen and (max-width: 640px) {
   .input-text-date-range input {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
     padding-left: 16px;
     padding-right: 16px;
   }
@@ -3856,14 +3859,14 @@ body .mermaid-render-sandbox {
 }
 .input-text-date-range.outline input {
   height: 46px;
-  line-height: 2.875rem;
+  line-height: 46px; /* type-scale-allow: fills a box of fixed height */
   padding-left: 23px;
   padding-right: 23px;
 }
 @media screen and (max-width: 768px) {
   .input-text-date-range.outline input {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
     padding-left: 14px;
     padding-right: 14px;
   }
@@ -3871,7 +3874,7 @@ body .mermaid-render-sandbox {
 @media screen and (max-width: 640px) {
   .input-text-date-range.outline input {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
     padding-left: 14px;
     padding-right: 14px;
   }
@@ -4145,7 +4148,7 @@ body .mermaid-render-sandbox {
   overflow: hidden;
   min-width: 0;
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
   color: #fff;
   font-size: 1.125rem;
   font-weight: 400;
@@ -4157,20 +4160,20 @@ body .mermaid-render-sandbox {
 @media screen and (max-width: 768px) {
   .checkbox-button .checkbox-label .checkbox-txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 @media screen and (max-width: 640px) {
   .checkbox-button .checkbox-label .checkbox-txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 .checkbox-button .checkbox-number-txt {
   display: flex;
   position: relative;
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
   padding-left: 15px;
   color: #fff;
   opacity: 0.3;
@@ -4243,34 +4246,34 @@ body .mermaid-render-sandbox {
 }
 .checkbox-button.menu .checkbox-txt {
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
 }
 @media screen and (max-width: 768px) {
   .checkbox-button.menu .checkbox-txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 @media screen and (max-width: 640px) {
   .checkbox-button.menu .checkbox-txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 .checkbox-button.menu .checkbox-number-txt {
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
 }
 @media screen and (max-width: 768px) {
   .checkbox-button.menu .checkbox-number-txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 @media screen and (max-width: 640px) {
   .checkbox-button.menu .checkbox-number-txt {
     height: 40px;
-    line-height: 2.5rem;
+    line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 
@@ -4525,7 +4528,7 @@ body .mermaid-render-sandbox {
   text-align: center;
   user-select: none;
   height: 40px;
-  line-height: 2.5rem;
+  line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   color: #fff;
   font-size: 0.875rem;
   font-weight: 400;
@@ -4581,13 +4584,13 @@ body .mermaid-render-sandbox {
 .loader-button.large .container .txt {
   font-size: 1rem;
   height: 48px;
-  line-height: 3rem;
+  line-height: 48px; /* type-scale-allow: fills a box of fixed height */
 }
 @media screen and (max-width: 640px) {
   .loader-button.large .container .txt {
     font-size: 1rem;
     height: 48px;
-    line-height: 3rem;
+    line-height: 48px; /* type-scale-allow: fills a box of fixed height */
   }
 }
 .loader-button.large .loader {
@@ -4661,7 +4664,7 @@ body .mermaid-render-sandbox {
   text-align: center;
   user-select: none;
   height: 40px;
-  line-height: 2.5rem;
+  line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   color: #fff;
   font-size: 0.875rem;
   padding-left: 6px;
@@ -4723,7 +4726,7 @@ body .mermaid-render-sandbox {
 .loader-button-icon.large .container .txt {
   font-size: 1rem;
   height: 50px;
-  line-height: 3.125rem;
+  line-height: 50px; /* type-scale-allow: fills a box of fixed height */
 }
 .loader-button-icon.large .icon {
   width: 18px;
@@ -4836,7 +4839,7 @@ body .mermaid-render-sandbox {
   position: relative;
   user-select: none;
   height: 40px;
-  line-height: 2.5rem;
+  line-height: 40px; /* type-scale-allow: fills a box of fixed height */
   text-align: left;
   font-weight: 400;
   letter-spacing: normal;
@@ -4904,7 +4907,7 @@ body .mermaid-render-sandbox {
   padding-left: 15px;
   padding-right: 15px;
   height: 30px;
-  line-height: 1.875rem;
+  line-height: 30px; /* type-scale-allow: fills a box of fixed height */
   border-radius: 15px;
   text-align: left;
   color: #fff;

@@ -407,7 +407,7 @@
 /* A window short of the card's full width: an example and its column stay two equal halves, the halves narrow with the
    card, and the column's own copy may make the card taller than the square. The template popup, which shares this
    shell, stacks here instead. */
-@media (max-width: 1024px) {
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 1024px) and (min-height: 501px) {
   .dialog[role='dialog'] {
     height: auto;
     max-height: calc(100vh - 32px);
@@ -438,7 +438,7 @@
    everything it draws inside it — padding and the gaps between blocks alike —
    and rides 16px off the window's own edges: the shared mask's 24px padding is
    widened by the eight each side, so the card's edges land on the phone inset. */
-@media (max-width: 640px) {
+@media (max-width: 640px) and (orientation: portrait), (max-width: 640px) and (min-height: 501px) {
   .dialog[role='dialog'] {
     --im-pad: 16px;
     --im-block: 16px;
@@ -479,5 +479,47 @@
   .inset {
     top: 16px;
     left: 16px;
+  }
+}
+
+/* A phone turned sideways: the two halves at the window's height, the title and the action still, the rest between them
+   scrolling under a fade. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .dialog[role='dialog'] {
+    --im-pad: 16px;
+    --im-block: 16px;
+    max-height: 100%;
+  }
+
+  .layout {
+    display: flex;
+    height: calc(100vh - 24px);
+    height: calc(100dvh - 24px);
+  }
+
+  .layout[data-art='none'] {
+    height: auto;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .stage,
+  .detail,
+  .layout[data-art='single'] .detail,
+  .layout[data-art='pair'] .detail {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+  }
+
+  .headText {
+    max-height: 45vh;
+    max-height: 45dvh;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .body[data-fade-top] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px);
   }
 }

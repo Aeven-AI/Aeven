@@ -743,6 +743,13 @@
   }
 }
 
+/* Beside the stage a code leaves its words too little room here, so the two stand below each other. */
+@media (max-width: 1024px) {
+  .stepOpen[data-code] {
+    display: flex;
+  }
+}
+
 /* On a narrow window, or a phone turned sideways, the modal fills the screen as the settings do (ui-settings-general `.panel`), and all of it stands
    in one column that scrolls under the heading. */
 @media (max-width: 768px), (pointer: coarse) and (max-height: 500px) {
@@ -760,7 +767,7 @@
     flex-direction: column;
     box-sizing: border-box;
     height: 100%;
-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
+    padding: env(safe-area-inset-top, 0px) 0 0;
   }
 
   /* The sheet starts below the window controls of the macOS desktop shell. */
@@ -772,7 +779,7 @@
     align-items: center;
     box-sizing: border-box;
     height: 56px;
-    padding: 0 16px;
+    padding: 0 calc(16px + env(safe-area-inset-right, 0px)) 0 calc(16px + env(safe-area-inset-left, 0px));
   }
 
   .title {
@@ -797,6 +804,7 @@
 
   .side {
     display: block;
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
   }
 
   /* The upper part of the app; the stage cuts the rest. */
@@ -814,7 +822,7 @@
   .screens {
     position: static;
     gap: 0;
-    padding: 0;
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px);
   }
 
   .view {
@@ -922,6 +930,30 @@
     width: 100%;
     height: var(--dsw-aeven-control-size);
     border-radius: 999px;
+  }
+}
+
+/* On a phone turned sideways the heading stays, and what lies under it scrolls under a fade. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .card[role='dialog'] {
+    max-height: none;
+    overflow: hidden;
+  }
+
+  .header {
+    flex: none;
+  }
+
+  .room[data-fade-top] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px);
+  }
+
+  .room[data-fade-bottom] {
+    mask-image: linear-gradient(to top, transparent, black 24px);
+  }
+
+  .room[data-fade-top][data-fade-bottom] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent);
   }
 }
 

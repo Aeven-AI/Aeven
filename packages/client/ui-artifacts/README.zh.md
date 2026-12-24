@@ -27,7 +27,7 @@ kind: "package-reference"
 
 当 Web 客户端应当提供“创作”页面时编排本插件。它注入 `slots`、`locale`、`uiWorkspace`、`sessions`、`remote` 与 `remote.artifacts`，并在 `sidebarFiles`、`remote.session` 与 `remote.workspaceFiles` 存在时读取它们；本插件没有配置项。`apply` 在插件 fiber 的 effect 中注册 `artifacts` 字典（英文、中文、西班牙文）、起始地址、侧栏行与页面，因此销毁 fiber 会撤下这一切。
 
-页面通过 `uiWorkspace.registerStartAddress` 声明七个起始地址：`/created` 对应“全部”，`/created/apps`、`/created/images`、`/created/videos`、`/created/slides`、`/created/resumes` 与 `/created/documents` 对应各个筛选，因此筛选后的视图可以被链接和重新加载。每个声明都设置输入框占位文字（“做点什么…”）与 `builtInWorkspace: true`，因此在这里输入的消息会在内置 Workspace 中开始一个聊天，而不是在当时打开的项目文件夹中。每个地址都用同一个页面填充 `conversation.start` 插槽，并选中对应的筛选；按下某个筛选会打开该筛选的地址。
+页面通过 `uiWorkspace.registerStartAddress` 声明七个起始地址：`/created` 对应“全部”，`/created/apps`、`/created/images`、`/created/videos`、`/created/slides`、`/created/resumes` 与 `/created/documents` 对应各个筛选，因此筛选后的视图可以被链接和重新加载。每个声明都设置输入框占位文字（“做点什么”）与 `builtInWorkspace: true`，因此在这里输入的消息会在内置 Workspace 中开始一个聊天，而不是在当时打开的项目文件夹中。每个地址都用同一个页面填充 `conversation.start` 插槽，并选中对应的筛选；按下某个筛选会打开该筛选的地址。
 
 `sidebar.nav` 中的“创作”行位于 order 1，在 Bots 之下、Inspiration 之上，链接到 `/created`；普通点击会就地打开页面并清除任何搜索，带修饰键的点击交给浏览器处理。
 

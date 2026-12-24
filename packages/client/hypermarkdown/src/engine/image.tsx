@@ -1,6 +1,7 @@
-import { memo, useCallback, useEffect, useState, useSyncExternalStore, type ImgHTMLAttributes } from 'react'
+import { memo, useCallback, useEffect, useState, useSyncExternalStore, type CSSProperties, type ImgHTMLAttributes } from 'react'
 
 import type { RendererHost } from './components.tsx'
+import { imageSize, keepImageSize, type ImageSize } from './image-sizes.ts'
 
 interface ImageProps extends ImgHTMLAttributes<HTMLImageElement> {
   renderer?: RendererHost | undefined
@@ -13,6 +14,10 @@ interface ImageProps extends ImgHTMLAttributes<HTMLImageElement> {
 const SYNC_RETRY_MS = 1000
 /** The longest wait between loads of a syncing image. */
 const SYNC_RETRY_MAX_MS = 30_000
+
+/** URLs loaded in this visit, whose bytes the browser still has: such an image comes back without its loader. */
+const loadedUrls = new Set<string>()
+const orientationOf = (size: ImageSize): 'portrait' | 'landscape' => size.height > size.width ? 'portrait' : 'landscape'
 
 /** lucide `circle-question-mark`: the mark of an image that is not there. */
 function MissingMark() {
@@ -51,7 +56,10 @@ function SyncingMark() {
  *
  * A loaded image also reports its own orientation, which is what lets a host
  * lay a row of images out in the shape each one actually has. Until the bytes
- * arrive nothing is stamped, so the host's own default holds.
+ * arrive nothing is stamped, so the host's own default holds. The size it
+ * reports is kept in browser storage: the frame of the same URL rendered again carries
+ * `data-sized` and its size in `--markdown-image-width` and
+ * `--markdown-image-ratio`, so a host can hold its room from the first frame.
  */
 function MarkdownImage(props: ImageProps) {
   const { src, alt, title, renderer, 'data-blocked-src': blocked } = props
@@ -65,8 +73,9 @@ function MarkdownImage(props: ImageProps) {
   const resolved = src === undefined || options?.resolveImage === undefined
     ? src
     : options.resolveImage(src)
-  const [orientation, setOrientation] = useState<'portrait' | 'landscape' | undefined>(undefined)
-  const [loaded, setLoaded] = useState(false)
+  const size = resolved === undefined ? undefined : imageSize(resolved)
+  const [orientation, setOrientation] = useState(() => size === undefined ? undefined : orientationOf(size))
+  const [loaded, setLoaded] = useState(resolved !== undefined && loadedUrls.has(resolved))
   // The URL whose load failed; a later resolver naming another URL tries again.
   const [failed, setFailed] = useState<string | undefined>(undefined)
   // Loads of a syncing image so far; a new count mounts a fresh element, which loads the URL again.
@@ -129,6 +138,8 @@ function MarkdownImage(props: ImageProps) {
       data-orientation={orientation}
       data-loaded={loaded ? true : undefined}
       data-syncing={syncing ? true : undefined}
+      data-sized={size === undefined ? undefined : true}
+      style={size === undefined ? undefined : { '--markdown-image-width': `${String(size.width)}px`, '--markdown-image-ratio': `${String(size.width)} / ${String(size.height)}` } as CSSProperties}
       aria-busy={syncing && !loaded ? true : undefined}
     >
       <span className="markdown-image">
@@ -157,7 +168,10 @@ function MarkdownImage(props: ImageProps) {
             onClick={onOpen}
             onLoad={(event) => {
               const image = event.currentTarget
-              setOrientation(image.naturalHeight > image.naturalWidth ? 'portrait' : 'landscape')
+              const natural = { width: image.naturalWidth, height: image.naturalHeight }
+              loadedUrls.add(resolved)
+              if (natural.width > 0 && natural.height > 0) keepImageSize(resolved, natural)
+              setOrientation(orientationOf(natural))
               setLoaded(true)
             }}
             onError={() => { setFailed(resolved) }}

@@ -18,7 +18,7 @@ const COPY: Partial<Record<IntegrationsLocaleKey, string>> = {
   discordAdd: 'Add server', discordConnected: 'Server added', discordInstall: 'Discord opens in your browser.',
   discordInstalledBy: 'Added by ', discordPrivacy: 'The bot token stays on this computer.',
   discordRemove: 'Remove server', discordRemoveConfirm: 'Remove the Aeven bot from this server?',
-  discordRelink: 'The Aeven bot is no longer in this server.', discordWaiting: 'Waiting for Discord…', discordMonogram: 'DC', close: 'Close', cancel: 'Cancel',
+  discordRelink: 'The Aeven bot is no longer in this server.', discordWaiting: 'Waiting for Discord', discordMonogram: 'DC', close: 'Close', cancel: 'Cancel',
 }
 
 type Connection = AccountIntegrationsView['connectors'][number]
@@ -101,10 +101,10 @@ describe('installing another server', () => {
     const page = mount([guild()])
     fireEvent.click(screen.getByRole('button', { name: 'Add server' }))
     expect(page.startInstall).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('Waiting for Discord…')).toBeDefined()
+    expect(screen.getByText('Waiting for Discord')).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Add server' })).toBeNull()
     page.update([guild(), guild({ id: 'c2' as Connection['id'], name: 'Second' })])
-    expect(screen.queryByText('Waiting for Discord…')).toBeNull()
+    expect(screen.queryByText('Waiting for Discord')).toBeNull()
     expect(screen.getByRole('button', { name: 'Add server' })).toBeDefined()
   })
 
@@ -112,13 +112,13 @@ describe('installing another server', () => {
     const page = mount([guild()])
     fireEvent.click(screen.getByRole('button', { name: 'Add server' }))
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
-    expect(screen.queryByText('Waiting for Discord…')).toBeNull()
+    expect(screen.queryByText('Waiting for Discord')).toBeNull()
     expect(page.startInstall).toHaveBeenCalledTimes(1)
   })
 
   it('starts the installation on first render when the page was opened by the switch', () => {
     const page = mount([guild()], true)
     expect(page.startInstall).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('Waiting for Discord…')).toBeDefined()
+    expect(screen.getByText('Waiting for Discord')).toBeDefined()
   })
 })

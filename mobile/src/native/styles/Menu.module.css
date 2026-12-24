@@ -1,0 +1,11 @@
+/* Added to the web's Menu.module.css. A list with side cards does not scroll, so on a phone turned sideways its rows are
+   as low as the web's dense ones. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .item {
+    min-height: 36px;
+    padding-block: 6px;
+  }
+  .separator {
+    margin: 2px;
+  }
+}

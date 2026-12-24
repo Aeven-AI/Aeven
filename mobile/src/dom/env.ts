@@ -1,0 +1,149 @@
+/** The window facts CSS lengths and media queries resolve against, and the change signal that restyles the tree. */
+
+import { canBlur, canHaze } from '../../modules/motion'
+import { Appearance, Dimensions } from 'react-native'
+import { initialWindowMetrics } from 'react-native-safe-area-context'
+
+export interface StyleEnv {
+  readonly width: number
+  readonly height: number
+  readonly insets: { readonly top: number; readonly right: number; readonly bottom: number; readonly left: number }
+  readonly reducedMotion: boolean
+  readonly dark: boolean
+  /** Root font size in px, which every `rem` follows. */
+  readonly rem: number
+  /** What a line's height is lowered by, too little to see; see {@link lowered}. */
+  readonly lowered: number
+}
+
+/**
+ * React Native keeps the measured size of a text and does not notice that a folded phone's other screen has another
+ * density, where the same text can need a fraction more. A line height of its own for each density measures it again.
+ */
+const densities: number[] = []
+function lowered(): number {
+  const { scale } = Dimensions.get('window')
+  if (!densities.includes(scale)) densities.push(scale)
+  return densities.indexOf(scale) / 100
+}
+
+const { width, height } = Dimensions.get('window')
+let env: StyleEnv = {
+  width, height, insets: initialWindowMetrics?.insets ?? { top: 0, right: 0, bottom: 0, left: 0 },
+  reducedMotion: false, dark: Appearance.getColorScheme() === 'dark', rem: 16, lowered: lowered(),
+}
+let version = 0
+let matchEpoch = 0
+const listeners = new Set<() => void>()
+
+export function getEnv(): StyleEnv { return env }
+export function styleVersion(): number { return version }
+/** Changes when a rule may start or stop matching: a media fact or the sheet set moved, not a value. */
+export function matchVersion(): number { return matchEpoch }
+export function invalidateMatches(): void { matchEpoch++; invalidateStyles() }
+
+/** Restyle everything: the window, a theme attribute on the document, or the sheet set changed. */
+export function invalidateStyles(): void {
+  version++
+  for (const listener of [...listeners]) listener()
+}
+
+export function subscribeStyles(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+/** Follow the document's root font size. The caller already restyles, so nothing is signalled. */
+export function setRem(rem: number): void { if (rem !== env.rem) env = { ...env, rem } }
+
+/** The window without a keyboard, and how much of its foot the keyboard takes. */
+let whole = { height: env.height, insets: env.insets }
+let keyboard = 0
+
+/**
+ * End the page above the keyboard, as `interactive-widget=resizes-content` does on the web. The inset at its foot lies
+ * behind the keyboard, so nothing that adds the inset to its own room moves once more when the keyboard is at rest.
+ */
+export function coverFoot(points: number): void {
+  if (points === keyboard) return
+  keyboard = points
+  updateEnv({})
+}
+
+/** Replace the changed window facts; an unchanged set is ignored. */
+export function updateEnv(next: Partial<StyleEnv>): void {
+  whole = { height: next.height ?? whole.height, insets: next.insets ?? whole.insets }
+  const merged = { ...env, ...next, height: whole.height - Math.max(0, keyboard - whole.insets.bottom), insets: whole.insets, lowered: lowered() }
+  const same = (Object.keys(merged) as (keyof StyleEnv)[]).every(key => key === 'insets'
+    ? (['top', 'right', 'bottom', 'left'] as const).every(side => merged.insets[side] === env.insets[side])
+    : merged[key] === env[key])
+  if (same) return
+  if (merged.width !== env.width || merged.height !== env.height || merged.dark !== env.dark || merged.reducedMotion !== env.reducedMotion) matchEpoch++
+  env = merged
+  invalidateStyles()
+}
+
+/** Evaluate a media query list against the current window of a touch device. */
+export function matchesMedia(query: string): boolean {
+  return splitTop(query.toLowerCase(), /^,/u).some(part => evaluate(part.trim()))
+}
+
+function splitTop(text: string, separator: RegExp): string[] {
+  const out: string[] = []
+  let depth = 0
+  let from = 0
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '(') depth++
+    else if (text[i] === ')') depth--
+    else if (depth === 0) {
+      const match = separator.exec(text.slice(i))
+      if (match !== null) {
+        out.push(text.slice(from, i))
+        i += match[0].length - 1
+        from = i + 1
+      }
+    }
+  }
+  out.push(text.slice(from))
+  return out
+}
+
+function evaluate(condition: string): boolean {
+  const text = condition.trim()
+  if (text.startsWith('not ') || text.startsWith('not(')) return !evaluate(text.slice(3))
+  const any = splitTop(text, /^\bor\b/u)
+  if (any.length > 1) return any.some(evaluate)
+  const all = splitTop(text, /^\band\b/u)
+  if (all.length > 1) return all.every(evaluate)
+  if (text.startsWith('(') && text.endsWith(')')) {
+    const inner = text.slice(1, -1).trim()
+    if (inner.startsWith('(') || inner.startsWith('not')) return evaluate(inner)
+    return feature(inner)
+  }
+  return text === 'screen' || text === 'all' || text === 'only screen' || text === ''
+}
+
+/** @returns whether the window is a phone's, turned sideways. */
+export function isSideways(width: number, height: number): boolean { return width > height && height <= 500 }
+
+/** The width a layout is chosen by. A phone turned sideways keeps the phone's: the web names such a window (`max-height: 500px`) in part of its rules only. */
+function layoutWidth(): number { return isSideways(env.width, whole.height) ? whole.height : env.width }
+
+function feature(text: string): boolean {
+  const [name = '', raw = ''] = text.split(':').map(part => part.trim())
+  const px = Number.parseFloat(raw) * (raw.endsWith('em') ? 16 : 1)
+  switch (name) {
+    case 'max-width': return layoutWidth() <= px
+    case 'min-width': return layoutWidth() >= px
+    case 'max-height': return env.height <= px
+    case 'min-height': return env.height >= px
+    case 'orientation': return raw === (env.width > whole.height ? 'landscape' : 'portrait')
+    case 'pointer': case 'any-pointer': return raw === 'coarse'
+    case 'hover': case 'any-hover': return raw === 'none'
+    case 'prefers-color-scheme': return raw === (env.dark ? 'dark' : 'light')
+    // `gpu`: what lies under a scrim blurs itself, in place of a backdrop blur over it. `system`: the blur over it can fade.
+    case 'content-blur': return (raw === 'gpu' && canBlur) || (raw === 'system' && canHaze)
+    case 'prefers-reduced-motion': return raw === (env.reducedMotion ? 'reduce' : 'no-preference')
+    default: return false
+  }
+}

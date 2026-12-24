@@ -18,7 +18,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import type { ObservableSnapshot } from '@aeven/client-store'
 import { IDLE_HIDE_MS, type Point } from '@aeven/experimental-browser-overlay/src/overlay.ts'
 import { acquireColumnPointer } from '@aeven/experimental-browser-overlay/src/column-pointer.ts'
-import { Button, Modal } from '@aeven/client-ui-primitives'
+import { Button, Modal, Spinner } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-locale/client'
 import { ChromeRow } from './ChromeRow.tsx'
 import {
@@ -30,6 +30,7 @@ import { PILL_STEP_KEYS, SEARCH_PLACEHOLDER_KEYS } from './locales.ts'
 import type { SearchEnginePreference } from './search-engine.ts'
 import { MoreMenu } from './MoreMenu.tsx'
 import { createMobileGuest } from './mobile-guest.ts'
+import { mobileShell } from './mobile-shell.ts'
 import { HandoffModal } from './HandoffModal.tsx'
 import { recordTitle, recordVisit, searchHistory } from './history.ts'
 import { centreOf, leftOf, type AimBox } from './aim.ts'
@@ -119,6 +120,8 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
   /** The address field, so the pointer can be shown typing into it. */
   const addressRef = useRef<HTMLInputElement | null>(null)
   const [state, setState] = useState<GuestState>({ url: '', loading: false, canGoBack: false, canGoForward: false })
+  /** Whether an address has been asked for and none of its page is there yet. */
+  const [opening, setOpening] = useState(false)
   const [typingUrl, setTypingUrl] = useState<string | undefined>()
   useEffect(() => { setTypingUrl(undefined) }, [state.url, state.loading])
   const [suggestions, setSuggestions] = useState<readonly string[]>([])
@@ -172,7 +175,15 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
       // guest the pane has just created has no override yet: re-apply the stored
       // choice as soon as its contents are ready.
       ['dom-ready', () => { applyScheme(schemeRef.current) }],
-      ['did-start-loading', () => { setState(current => ({ ...current, loading: true })) }],
+      ['dom-ready', () => {
+        if (guest.getURL() === 'about:blank') guest.removeAttribute('data-page')
+        else guest.setAttribute('data-page', '')
+      }],
+      ['did-start-loading', () => {
+        setState(current => ({ ...current, loading: true }))
+        if (!guest.hasAttribute('data-page') && guest.getURL() !== 'about:blank') setOpening(true)
+      }],
+      ...['dom-ready', 'did-fail-load', 'did-stop-loading', 'did-navigate-in-page'].map((name): [string, () => void] => [name, () => { setOpening(false) }]),
       ['did-stop-loading', sync(false)],
       ['did-navigate', sync(true)],
       ['did-navigate-in-page', sync(false)],
@@ -525,6 +536,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
           suggestSeq.current++
           const target = resolveTarget(text)
           if (target === undefined) return
+          setOpening(true)
           void guestRef.current?.loadURL(target.kind === 'url' ? target.url : search.search(target.query))
         }}
         onDraftChange={requestSuggestions}
@@ -559,8 +571,10 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
                 writeColorScheme(sessionId, scheme)
                 applyScheme(scheme)
               },
-              onZoom: zoom,
               onClearCookies: () => { void bridge?.clearData(partition, 'cookies') },
+            }}
+            {...mobile && mobileShell()?.controls !== true ? {} : {
+              onZoom: zoom,
               onClearCache: () => { void bridge?.clearData(partition, 'cache') },
             }}
             t={t}
@@ -569,10 +583,15 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
       />
       {/* Not JSX-typed: `webview` is an Electron tag, so it is created through
           the DOM rather than declared as an intrinsic element React knows. */}
-      <div
-        className={css.stage}
-        ref={(node) => { guestRef.current = attachGuest(node, sessionId, tabId) }}
-      />
+      <div className={css.page}>
+        <div
+          className={css.stage}
+          ref={(node) => { guestRef.current = attachGuest(node, sessionId, tabId) }}
+        />
+        <div className={css.loader} data-loaded={opening ? undefined : true} role="status" aria-label={t('loading')} aria-hidden={opening ? undefined : true}>
+          <Spinner />
+        </div>
+      </div>
       {active && activity !== undefined && (
         <div className={css.pill} data-tone={activity.tone} role="status" aria-live="polite">
           {activity.tone === 'working'

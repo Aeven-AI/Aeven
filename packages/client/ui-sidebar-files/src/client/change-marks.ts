@@ -139,20 +139,21 @@ function chunkChanges(before: Text, after: Text): { readonly changes: ChangeSpec
 }
 
 /** A mark as the editor holds it, with the id its review and actions name it by. */
-interface HeldMark extends ChangeMark {
+export interface HeldMark extends ChangeMark {
   readonly id: number
 }
 
 /** Add marks for changes the transaction applies; their positions are in the document after it. */
 export const addChangeMarks = StateEffect.define<readonly ChangeMark[]>()
 /** Drop one mark, as Keep and Revert do. */
-const dropMark = StateEffect.define<number>()
+export const dropMark = StateEffect.define<number>()
 /** Show or hide one mark's review. */
-const toggleMark = StateEffect.define<number>()
+export const toggleMark = StateEffect.define<number>()
 
 let nextId = 1
 
-const marks = StateField.define<{ readonly held: readonly HeldMark[]; readonly open: number | null }>({
+/** The marks a document carries and the one whose review shows. A view that draws them itself reads them here. */
+export const marks = StateField.define<{ readonly held: readonly HeldMark[]; readonly open: number | null }>({
   create: () => ({ held: [], open: null }),
   update(value, transaction) {
     let held: HeldMark[] = transaction.docChanged

@@ -279,8 +279,8 @@ describe('ModelSelect chooser', () => {
 
     // The loading state is the trigger's accessible name and the card's Model
     // row value until the catalog and the Session projection are both ready.
-    fireEvent.click(screen.getByRole('button', { name: '正在加载模型…' }))
-    expect(screen.getAllByRole('menuitem')[0]!.textContent).toBe('模型正在加载模型…')
+    fireEvent.click(screen.getByRole('button', { name: '正在加载模型' }))
+    expect(screen.getAllByRole('menuitem')[0]!.textContent).toBe('模型正在加载模型')
     store.set(state())
     await waitFor(() => {
       expect(screen.getByRole('button', {

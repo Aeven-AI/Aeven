@@ -59,6 +59,16 @@ export class SurfaceFullscreen {
 }
 
 /**
+ * Whether a key leaves full screen: Escape does, unless a menu or dialog is open, which it closes instead.
+ * @param event - the key event as it reaches the window.
+ * @returns true when full screen should end.
+ */
+export function leavesFullscreen(event: KeyboardEvent): boolean {
+  return event.key === 'Escape' && !event.defaultPrevented
+    && document.querySelector('[role="menu"],[role="dialog"],[role="alertdialog"]') === null
+}
+
+/**
  * Whether one session's column is full screen, re-rendering on change.
  * @param store - the shared full screen state.
  * @param sessionId - the session asked about.

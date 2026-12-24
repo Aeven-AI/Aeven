@@ -1,0 +1,64 @@
+/* Added to the web's SettingsRoot.module.css. On a phone the web lifts the title, tabs, header and options out of their
+   boxes into one grid with named areas, which native layout does not have. Here the same rows stand in a column, and the
+   header's end lies over the title row's right side, where the grid seats it. The sheet starts below the status bar, as
+   it starts below the browser's own bar, so its rounded corners show. */
+@media (max-width: 768px) {
+  .overlay {
+    top: env(safe-area-inset-top, 0px);
+  }
+  .overlay .panel {
+    display: flex;
+    flex-direction: column;
+    padding-top: 0;
+  }
+  .overlay .grabber {
+    top: 10px;
+  }
+  .panel .nav {
+    display: flex;
+    gap: 0;
+    width: 100%;
+    padding: 0;
+  }
+  .panel .navTitle {
+    align-self: stretch;
+    height: 56px;
+    padding-right: 80px;
+    line-height: 56px;
+  }
+  .panel .content {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+  .panel .header {
+    display: block;
+    padding: 0;
+  }
+  .panel .headerEnd {
+    position: absolute;
+    top: 0;
+    right: env(safe-area-inset-right, 0px);
+    height: 56px;
+  }
+  .panel .headerEnd[data-page-open] {
+    left: 0;
+    padding-left: var(--dsw-aeven-page-inset);
+  }
+}
+
+/* On a tablet the window stands between the system's bars, which would take its touches. */
+@media (min-width: 769px) {
+  .overlay {
+    box-sizing: border-box;
+    padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+  }
+  .overlay .panel {
+    height: min(800px, calc(100dvh - 2 * var(--dsw-aeven-page-inset)));
+  }
+}
+
+/* A section is there while the sheet still rises, instead of filling an empty one that has arrived. */
+.paneActive {
+  animation-duration: 100ms;
+}

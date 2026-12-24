@@ -614,18 +614,19 @@ describe('app card', () => {
     const view = render(<ProducedFiles {...props} matched={bakery} />)
     const card = view.container.querySelector('[data-app-files]')
     expect(card?.querySelector('[title="bakery"]')).not.toBeNull()
-    expect(view.queryByTitle('/work/bakery/src/App.tsx')).toBeNull()
+    const rows = card?.querySelector('[data-changed-files]')?.parentElement
+    expect(rows?.hasAttribute('data-open')).toBe(false)
 
     const details = view.getByRole('button', { name: 'app.details' })
     expect(details.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(details)
     expect(details.getAttribute('aria-expanded')).toBe('true')
-    expect(card?.querySelector('[data-changed-files]')).not.toBeNull()
-    expect(card?.querySelector('[data-created-files]')).not.toBeNull()
+    expect(rows?.hasAttribute('data-open')).toBe(true)
+    expect(rows?.querySelector('[data-created-files]')).not.toBeNull()
     expect(view.getByTitle('/work/bakery/index.html')).not.toBeNull()
 
     fireEvent.click(details)
-    expect(view.queryByTitle('/work/bakery/index.html')).toBeNull()
+    expect(rows?.hasAttribute('data-open')).toBe(false)
   })
 
   it('names an app built into an output folder after the app\'s own folder', () => {
@@ -862,7 +863,7 @@ describe('app card', () => {
   it('opens the workspace from its folder button only where the Host can open it', () => {
     const openFile = vi.fn()
     const local = render(<ProducedFiles {...props} isLoopback openFile={openFile} matched={bakery} />)
-    fireEvent.click(local.getByRole('button', { name: /^produced\.showIn/ }))
+    fireEvent.click(local.getAllByRole('button', { name: /^produced\.showIn/ })[0]!)
     expect(openFile).toHaveBeenCalledWith('.')
     local.unmount()
 

@@ -1,0 +1,47 @@
+/* Added to the web's CameraDialog.module.css. On a phone turned sideways the controls stand beside the picture, or the
+   shutter would lie below the window. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .dialog.dialog {
+    height: 100%;
+    padding: 0;
+    overflow: hidden;
+  }
+  .dialog.dialog > * {
+    flex: 1;
+  }
+  .card {
+    flex: 1;
+    flex-direction: row;
+  }
+  .stage {
+    flex: 1;
+    width: auto;
+    height: 100%;
+    max-height: none;
+    aspect-ratio: auto;
+    border-radius: var(--dsw-aeven-radius-surface) 0 0 var(--dsw-aeven-radius-surface);
+  }
+  .close {
+    right: auto;
+    left: 16px;
+  }
+  .rec {
+    left: 58px;
+  }
+  .controls,
+  .controls[data-reviewing] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    height: auto;
+    margin: 0;
+    padding: 24px;
+  }
+  .controls[data-reviewing] {
+    justify-content: center;
+  }
+  .controls[data-reviewing] > * {
+    flex: none;
+  }
+}

@@ -6,10 +6,10 @@
  * it, or delete it. A deletion asks first in the standard Aeven confirmation dialog.
  */
 import type { ReactNode } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
-  AudioPlayer, Button, IconCloseOutline16, IconLucideArrowLeft, IconLucideCheck, IconLucideCopy, IconLucideTrash, Modal, Spinner,
-  Tooltip,
+  AudioPlayer, Button, IconCloseOutline16, IconLucideArrowLeft, IconLucideCheck, IconLucideCopy, IconLucideTrash, Modal, ScrollFade,
+  Spinner, Tooltip,
 } from '@aeven/client-ui-primitives'
 import type { RecordingId, RecordingSummary, SavedRecording } from '@aeven/api-speech-to-text/types'
 import { formatDate, formatDuration, groupTurns, namesSpeakers, speakerLabel, transcriptText, type MeetingTranslate } from './format.ts'
@@ -31,9 +31,6 @@ export interface RecordingsModalProps {
   /** Called after a recording was deleted. */
   readonly onRemoved: (id: RecordingId) => void
 }
-
-/** Scroll-edge slack below which a pixel of overflow is not worth a fade. */
-const EDGE_TOLERANCE = 1
 
 /**
  * Render the saved-recordings modal.
@@ -197,36 +194,6 @@ function Detail({ t, library, id, onDelete, addToChat }: {
           </button>
         </Tooltip>
       </div>
-    </div>
-  )
-}
-
-/**
- * A scrolling region without a scrollbar whose top and bottom edges fade only while more of its
- * content lies beyond them.
- */
-function ScrollFade({ className, children }: { className: string | undefined; children: ReactNode }): ReactNode {
-  const ref = useRef<HTMLDivElement>(null)
-  const [fade, setFade] = useState({ top: false, bottom: false })
-  const measure = (): void => {
-    const box = ref.current
-    if (box === null) return
-    const top = box.scrollTop > EDGE_TOLERANCE
-    const bottom = box.scrollTop + box.clientHeight < box.scrollHeight - EDGE_TOLERANCE
-    setFade(current => current.top === top && current.bottom === bottom ? current : { top, bottom })
-  }
-  useLayoutEffect(measure)
-  useEffect(() => {
-    const box = ref.current
-    if (box === null) return undefined
-    const observer = new ResizeObserver(measure)
-    observer.observe(box)
-    return () => { observer.disconnect() }
-  }, [])
-  return (
-    <div ref={ref} className={className} onScroll={measure}
-      data-fade-top={fade.top || undefined} data-fade-bottom={fade.bottom || undefined}>
-      {children}
     </div>
   )
 }

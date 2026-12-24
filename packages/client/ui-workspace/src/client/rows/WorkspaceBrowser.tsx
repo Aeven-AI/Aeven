@@ -436,6 +436,9 @@ function SessionTree({
       console.warn('session reorder rejected:', reason)
     })
   }
+  // The rows' drag functions may be those of an earlier draw (SessionNodeItem).
+  const latestDrag = useRef({ drag, commitSessionDrag })
+  latestDrag.current = { drag, commitSessionDrag }
   const commitWorkspaceDrag = (
     activeDrag: WorkspaceDragState,
     over: NonNullable<WorkspaceDragState['over']>,
@@ -620,12 +623,14 @@ function SessionTree({
                       setDrag(d => (d === null ? d : { ...d, over: { id: node.id, half } }))
                     },
                     drop: (half: 'before' | 'after') => {
-                    /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
-                      if (drag === null) return
-                      commitSessionDrag(drag, { id: node.id, half })
+                      const latest = latestDrag.current
+                      /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
+                      if (latest.drag === null) return
+                      latest.commitSessionDrag(latest.drag, { id: node.id, half })
                     },
                     end: () => {
-                      if (drag?.over !== null && drag?.over !== undefined) commitSessionDrag(drag, drag.over)
+                      const latest = latestDrag.current
+                      if (latest.drag?.over != null) latest.commitSessionDrag(latest.drag, latest.drag.over)
                       else setDrag(null)
                       sessionDropCommitted.current = false
                     },
@@ -2180,7 +2185,41 @@ function OverflowRows({ sessions, expanded, render }: {
     <>
       {sessions.slice(0, cut).map(render)}
       {!expanded && tail.filter(session => session.blank).map(render)}
-      <GroupFold open={expanded && tail.length > 0}>{tail.map(render)}</GroupFold>
+      <GroupFold open={expanded && tail.length > 0}><PagedRows sessions={tail} render={render} /></GroupFold>
+    </>
+  )
+}
+
+/** One Session row's height in pixels, `--dsw-aeven-control-size`. */
+const ROW_HEIGHT = 40
+/** When the rows out of sight begin to render: after the fold has opened. */
+const FIRST_PAGE_MS = 300
+const NEXT_PAGE_MS = 50
+
+/**
+ * Session rows, of which there can be hundreds. The ones a window can show
+ * render at once, so the fold opens without waiting for the rest, which follow
+ * a few windows at a time. Until then a box of their height holds their place.
+ * @param props.sessions - the rows, in display order.
+ * @param props.render - one session's row, keyed by its id.
+ * @returns the rendered rows, and the box below them while some are missing.
+ */
+function PagedRows({ sessions, render }: {
+  readonly sessions: readonly SessionNode[]
+  readonly render: (node: SessionNode) => ReactNode
+}): ReactNode {
+  const [page] = useState(() => Math.ceil(window.innerHeight / ROW_HEIGHT))
+  const [shown, setShown] = useState(page)
+  const missing = Math.max(0, sessions.length - shown)
+  useEffect(() => {
+    if (missing === 0) return
+    const timer = setTimeout(() => { setShown(shown + 2 * page) }, shown === page ? FIRST_PAGE_MS : NEXT_PAGE_MS)
+    return () => { clearTimeout(timer) }
+  }, [missing, shown, page])
+  return (
+    <>
+      {sessions.slice(0, shown).map(render)}
+      {missing > 0 && <div aria-hidden style={{ height: missing * ROW_HEIGHT }} />}
     </>
   )
 }

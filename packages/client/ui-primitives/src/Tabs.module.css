@@ -2,12 +2,18 @@
   display: flex;
   align-items: flex-end;
   gap: 22px;
-  border-bottom: 1px solid var(--dsw-alias-border-l2);
+  /* The strip scrolls sideways where its tabs do not fit. A scroller clips at its border, so the rule and the shown
+     tab's mark over it lie inside. */
+  overflow: auto hidden;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+  box-shadow: inset 0 -1px 0 var(--dsw-alias-border-l2);
   margin-top: 2px;
 }
 
 .tab {
   position: relative;
+  flex: none;
   border: 0;
   border-radius: 0;
   padding: 7px 1px 9px;
@@ -16,6 +22,7 @@
   font: inherit;
   font-size: 0.875rem;
   line-height: 1.25rem;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -37,7 +44,7 @@
 
 .tab:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
-  outline-offset: 2px;
+  outline-offset: -2px;
   border-radius: 2px;
   color: var(--dsw-alias-label-primary);
 }

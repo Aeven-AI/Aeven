@@ -1,0 +1,22 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.aeven.motion'
+version = '0.0.0'
+
+android {
+  namespace 'io.aeven.motion'
+  defaultConfig {
+    versionCode 1
+    versionName '0.0.0'
+  }
+}
+
+dependencies {
+  // The scroll view and the mount listener.
+  implementation 'com.facebook.react:react-android'
+  // The client behind `fetch`; the version is React Native's.
+  implementation 'com.squareup.okhttp3:okhttp'
+}

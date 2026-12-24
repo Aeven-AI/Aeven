@@ -82,7 +82,7 @@
   white-space: nowrap;
 }
 
-/* The scrubber: a thin rail filled up to the playing position, with a round handle. */
+/* The scrubber: a thin rail filled up to the playing position. It has no handle. */
 .seek {
   flex: 1 1 auto;
   min-width: 16px;
@@ -110,18 +110,13 @@
 }
 
 .seek::-webkit-slider-thumb {
-  width: 10px;
-  height: 10px;
-  margin-top: -3.5px;
-  border-radius: 50%;
-  background: var(--avn-audio-fg);
+  width: 0;
+  height: 0;
   appearance: none;
 }
 
 .seek::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
+  width: 0;
+  height: 0;
   border: 0;
-  border-radius: 50%;
-  background: var(--avn-audio-fg);
 }

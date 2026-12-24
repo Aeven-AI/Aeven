@@ -120,3 +120,50 @@
     align-items: stretch;
   }
 }
+
+/* On a phone turned sideways the title and the buttons stay, and what lies between them scrolls. A 24px band fades at
+   each edge that still has content beyond it. A headless card lays out its own parts and scrolls whole where it does
+   not fit. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .root {
+    padding: 12px 24px;
+  }
+
+  .dialog {
+    max-height: 100%;
+    --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+    --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  }
+
+  .headless {
+    overflow-y: auto;
+  }
+
+  .content {
+    min-height: 0;
+  }
+
+  .header,
+  .description,
+  .footer {
+    flex: none;
+  }
+
+  .body {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .body[data-fade-top] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px);
+  }
+
+  .body[data-fade-bottom] {
+    mask-image: linear-gradient(to top, transparent, black 24px);
+  }
+
+  .body[data-fade-top][data-fade-bottom] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent);
+  }
+}

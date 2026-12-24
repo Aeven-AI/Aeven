@@ -6,9 +6,9 @@ import { patterns } from '../patterns.ts'
  * A streaming list is re-examined on every chunk, so these answer from the
  * buffer alone and never hold state of their own.
  * @param md - the list block source to examine.
- * @returns true when the buffer is a single top-level list of more than one
- *   item whose items all share one marker family, so its settled items can be
- *   cached and only the last one re-parsed.
+ * @returns true when the buffer is a single top-level list whose items all share
+ *   one marker family, so its settled items can be cached and only the last one
+ *   re-parsed.
  */
 export function listCacheable(md: string): boolean {
   let i
@@ -54,7 +54,7 @@ export function listCacheable(md: string): boolean {
     }
   }
 
-  return itemCount > 1
+  return itemCount > 0
 }
 
 // "-" and "*" start different lists; "1." and "1)" likewise.

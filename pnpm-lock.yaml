@@ -9,6 +9,7 @@ overrides:
   '@deepseek-ai/schemastery': link:vendor/schemastery
   onnxruntime-node: 1.23.2
   '@huggingface/transformers>sharp': 0.35.6
+  rehype-katex>katex: 0.19.1
 
 patchedDependencies:
   node-pty@1.2.0-beta.15: e6fba930d7e1698e1661b1062f999232a38e5bc2bb9b772d862a7598dd80b943
@@ -30545,7 +30546,7 @@ snapshots:
       '@types/katex': 0.16.8
       hast-util-from-html-isomorphic: 2.0.0
       hast-util-to-text: 4.0.5
-      katex: 0.16.47
+      katex: 0.19.1
       unist-util-visit-parents: 6.1.0
       vfile: 6.0.3
 

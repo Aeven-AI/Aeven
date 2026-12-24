@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from 'react'
 import { useState } from 'react'
-import { Button, Spinner } from '@aeven/client-ui-primitives'
+import { Button, ScrollFade, Spinner } from '@aeven/client-ui-primitives'
 import type { DevicePlatform, DeviceServiceState } from '@aeven/device/types'
 import { Switch, type DeviceTranslate } from './controls.tsx'
 import { Check, CircleAlert } from './icons.tsx'
@@ -67,92 +67,95 @@ export function DeviceSetup(props: {
     <div className={css.setup}>
       <div className={css.setupCard}>
         <h2 className={css.setupTitle}>{t('setup.title')}</h2>
-        <p className={css.setupDescription}>{t('setup.description')}</p>
-        <ol className={css.setupSteps}>
-          {steps.map((label, index) => (
-            <li key={label} className={css.setupStep} data-reached={index <= step || undefined} data-current={index === step || undefined}>
-              {label}
-            </li>
-          ))}
-        </ol>
+        <ScrollFade className={css.setupBody}>
+          <p className={css.setupDescription}>{t('setup.description')}</p>
+          <ol className={css.setupSteps}>
+            {steps.map((label, index) => (
+              <li key={label} className={css.setupStep} data-reached={index <= step || undefined}
+                data-current={index === step || undefined}>
+                {label}
+              </li>
+            ))}
+          </ol>
 
-        {step === 0 && (
-          <section className={css.setupSection}>
-            <h3 className={css.setupSectionTitle}>{t('setup.hubTitle')}</h3>
-            <div className={css.setupSwitchRow}>
-              <p>{t('setup.hubDescription')}</p>
-              <Switch label={t('setup.enableHub')} checked={enabled} busy={locked}
-                onChange={(checked) => {
-                  void run('hub', () => client.configure({ enabled: checked, ...checked ? {} : { agentAccessEnabled: false } }))
-                }} />
-            </div>
-            {(pending === 'hub' || busy || state.status === 'ready') && (
-              <p className={pending === 'hub' || busy ? css.status : `${css.status} ${css.statusReady}`} role="status">
-                {pending === 'hub' || busy ? <Spinner /> : <Check />}
-                {state.status === 'installing'
-                  ? state.statusDetail ?? t('setup.installingHub')
-                  : state.status === 'starting'
-                    ? t('setup.startingHub')
-                    : pending === 'hub' ? t('setup.updating') : t('setup.hubReady')}
-              </p>
-            )}
-          </section>
-        )}
-
-        {step === 1 && (
-          <section className={css.setupSection}>
-            <h3 className={css.setupSectionTitle}>{t('setup.platformsTitle')}</h3>
-            {(['ios', 'android'] as const).map((platform) => {
-              const status = platformStatus(t, state, platform)
-              return (
-                <div key={platform} className={css.platform} data-ready={status.ready || undefined}>
-                  {status.ready ? <Check /> : <CircleAlert />}
-                  <div>
-                    <p className={css.platformName}>{t(platform === 'ios' ? 'setup.platformIos' : 'setup.platformAndroid')}</p>
-                    <p className={css.platformMessage}>{status.message}</p>
-                  </div>
-                </div>
-              )
-            })}
-            <p className={css.muted}>{t('setup.platformsHint')}</p>
-            <div>
-              <Button variant="outline" size="sm" disabled={!enabled} aria-busy={locked || undefined} onClick={() => { if (!locked) void run('check', () => client.list()) }}>
-                {pending === 'check' ? t('setup.checking') : t('setup.checkAgain')}
-              </Button>
-            </div>
-          </section>
-        )}
-
-        {step === 2 && (
-          <section className={css.setupSection}>
-            <h3 className={css.setupSectionTitle}>{t('setup.agentTitle')}</h3>
-            <div className={css.setupSwitchRow}>
-              <p>{t('setup.agentDescription')}</p>
-              <Switch label={t('setup.allowAgent')} checked={state.agentAccessEnabled} disabled={!enabled} busy={locked}
-                onChange={(checked) => { void run('agent', () => client.configure({ agentAccessEnabled: checked })) }} />
-            </div>
-            {pending === 'agent'
-              ? (
-                <p className={css.status} role="status">
-                  <Spinner />
-                  {state.status === 'installing' ? t('setup.installingAgent') : state.status === 'starting' ? t('setup.startingAgent') : t('setup.updating')}
+          {step === 0 && (
+            <section className={css.setupSection}>
+              <h3 className={css.setupSectionTitle}>{t('setup.hubTitle')}</h3>
+              <div className={css.setupSwitchRow}>
+                <p>{t('setup.hubDescription')}</p>
+                <Switch label={t('setup.enableHub')} checked={enabled} busy={locked}
+                  onChange={(checked) => {
+                    void run('hub', () => client.configure({ enabled: checked, ...checked ? {} : { agentAccessEnabled: false } }))
+                  }} />
+              </div>
+              {(pending === 'hub' || busy || state.status === 'ready') && (
+                <p className={pending === 'hub' || busy ? css.status : `${css.status} ${css.statusReady}`} role="status">
+                  {pending === 'hub' || busy ? <Spinner /> : <Check />}
+                  {state.status === 'installing'
+                    ? state.statusDetail ?? t('setup.installingHub')
+                    : state.status === 'starting'
+                      ? t('setup.startingHub')
+                      : pending === 'hub' ? t('setup.updating') : t('setup.hubReady')}
                 </p>
-              )
-              : state.agentAccessEnabled && state.status === 'ready' && state.hosts.some(host => host.agentInstalled) && (
-                <p className={`${css.status} ${css.statusReady}`} role="status"><Check />{t('setup.agentReady')}</p>
               )}
-            <p className={css.muted}>{t('setup.agentHint')}</p>
-          </section>
-        )}
+            </section>
+          )}
 
-        {error !== null && <p className={css.setupError} role="alert">{error}</p>}
-        {error === null && state.status === 'failed' && state.statusDetail !== undefined && (
-          <p className={css.setupError} role="alert">{state.statusDetail}</p>
-        )}
-        {state.status === 'failed' && state.hosts.map(host => (
-          <Button key={host.id} variant="outline" size="sm" aria-busy={locked || undefined}
-            onClick={() => { if (!locked) void run('check', () => client.retryHost(host.id)) }}>{t('retry')}</Button>
-        ))}
+          {step === 1 && (
+            <section className={css.setupSection}>
+              <h3 className={css.setupSectionTitle}>{t('setup.platformsTitle')}</h3>
+              {(['ios', 'android'] as const).map((platform) => {
+                const status = platformStatus(t, state, platform)
+                return (
+                  <div key={platform} className={css.platform} data-ready={status.ready || undefined}>
+                    {status.ready ? <Check /> : <CircleAlert />}
+                    <div>
+                      <p className={css.platformName}>{t(platform === 'ios' ? 'setup.platformIos' : 'setup.platformAndroid')}</p>
+                      <p className={css.platformMessage}>{status.message}</p>
+                    </div>
+                  </div>
+                )
+              })}
+              <p className={css.muted}>{t('setup.platformsHint')}</p>
+              <div>
+                <Button variant="outline" size="sm" disabled={!enabled} aria-busy={locked || undefined} onClick={() => { if (!locked) void run('check', () => client.list()) }}>
+                  {pending === 'check' ? t('setup.checking') : t('setup.checkAgain')}
+                </Button>
+              </div>
+            </section>
+          )}
+
+          {step === 2 && (
+            <section className={css.setupSection}>
+              <h3 className={css.setupSectionTitle}>{t('setup.agentTitle')}</h3>
+              <div className={css.setupSwitchRow}>
+                <p>{t('setup.agentDescription')}</p>
+                <Switch label={t('setup.allowAgent')} checked={state.agentAccessEnabled} disabled={!enabled} busy={locked}
+                  onChange={(checked) => { void run('agent', () => client.configure({ agentAccessEnabled: checked })) }} />
+              </div>
+              {pending === 'agent'
+                ? (
+                  <p className={css.status} role="status">
+                    <Spinner />
+                    {state.status === 'installing' ? t('setup.installingAgent') : state.status === 'starting' ? t('setup.startingAgent') : t('setup.updating')}
+                  </p>
+                )
+                : state.agentAccessEnabled && state.status === 'ready' && state.hosts.some(host => host.agentInstalled) && (
+                  <p className={`${css.status} ${css.statusReady}`} role="status"><Check />{t('setup.agentReady')}</p>
+                )}
+              <p className={css.muted}>{t('setup.agentHint')}</p>
+            </section>
+          )}
+
+          {error !== null && <p className={css.setupError} role="alert">{error}</p>}
+          {error === null && state.status === 'failed' && state.statusDetail !== undefined && (
+            <p className={css.setupError} role="alert">{state.statusDetail}</p>
+          )}
+          {state.status === 'failed' && state.hosts.map(host => (
+            <Button key={host.id} variant="outline" size="sm" aria-busy={locked || undefined}
+              onClick={() => { if (!locked) void run('check', () => client.retryHost(host.id)) }}>{t('retry')}</Button>
+          ))}
+        </ScrollFade>
 
         <div className={css.setupFooter}>
           {step === 0 && (

@@ -1,0 +1,89 @@
+/* Added to the web's ConversationRoot.module.css. The web scrolls the transcript and the composer together and sticks
+   the composer to the floor; here the transcript scrolls alone, on behalf of `.scrollBody`, so the composer is still. */
+.scrollBody {
+  overflow: hidden !important;
+}
+.scrollBody .viewArea,
+.scrollBody .startPage {
+  flex: 1 1 0 !important;
+  min-height: 0;
+  overflow-y: auto !important;
+  scroll-owner: parent;
+}
+.root[data-phase="hero"] .scrollBody .viewArea {
+  flex: 0 1 auto !important;
+}
+.root[data-phase="active"] .composerSeat {
+  position: relative !important;
+}
+
+/* The sidebar's toggle rides the open panel's edge above the panel. Its bar cannot rise to carry it natively, where
+   `z-index` orders siblings only, so it is drawn among the frame's layers, at its seat in the bar. While the
+   left sidebar is out, its way back included, it lies above the account avatar (52), where it lands; otherwise it stays
+   under the right sidebar (49), whose own closing uncovers it. */
+@media screen and (max-width: 1024px) {
+  .header .navFold {
+    lift: frame;
+    position: absolute;
+    top: 0;
+    left: var(--dsw-aeven-page-inset);
+    height: var(--avn-session-header-height);
+    margin: 0;
+    z-index: 30;
+    transform: translateX(0px);
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      z-index 0s linear var(--dsw-aeven-sidebar-transition-duration);
+  }
+  .header[data-sidebar-open] .navFold {
+    z-index: 53;
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  /* The options button and the other session controls stay in sight too while a conversation loads. */
+  .header .titleRow {
+    lift: frame;
+    z-index: 30;
+  }
+  /* The web raises the whole bar with the toggle, so it has to hide the rest, the transcript's top fade included. Here the
+     bar stays under the sidebar and keeps its fade. */
+  .header[data-sidebar-open] {
+    z-index: 30;
+  }
+  .header[data-sidebar-open] > .navBackground {
+    visibility: visible;
+  }
+}
+
+/* Sideways a keyboard leaves room for the composer only: the top bar (with AppFrame.module.css), to-dos, goal and queue
+   come back with its closing. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .header,
+  .header .titleRow {
+    transition: opacity 150ms linear;
+  }
+  .header .navFold {
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      z-index 0s linear var(--dsw-aeven-sidebar-transition-duration),
+      opacity 150ms linear;
+  }
+}
+@media (orientation: landscape) and (max-height: 240px) {
+  .header,
+  .header .navFold,
+  .header .titleRow {
+    visibility: hidden;
+    opacity: 0;
+  }
+  .dockFrame {
+    display: none;
+  }
+}
+/* Beside a docked sidebar the web lets the toggle's own level (11) count in the bar; a native level counts among siblings. */
+@media screen and (min-width: 1025px) {
+  .header .navFold {
+    position: relative;
+    z-index: 11;
+  }
+}

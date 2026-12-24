@@ -206,6 +206,11 @@ const LOADING_MARK_SIZE_DEBT: SweepDebtRegistry = {
     offences: ['.loader'],
     reason: 'dictation loader draws the mark at 16px instead of the shared size',
   },
+  // The frame around a loading image, not the mark in it, takes the image's own width.
+  'ui-primitives/src/markdown/MarkdownText.module.css': {
+    offences: ['.markdown :global(p > .markdown-image-container[data-syncing][data-sized] .image-loader)'],
+    reason: 'loading frame of an image is as wide as the image will be',
+  },
 }
 
 describe('the loading mark', () => {

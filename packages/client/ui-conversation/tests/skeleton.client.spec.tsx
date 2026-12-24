@@ -671,11 +671,11 @@ describe('ConversationRoot resident composer', () => {
   it('resolves a patterned start address to its key and names the composer in the page\'s words', () => {
     const b = mount(sessionSnapshotOf({ blank: true }), undefined, undefined, {
       summaryBlank: true,
-      startPage: { address: '/bots/3a2b1c0d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', key: '/bots/:id', composer: true, composerPlaceholder: 'Change this bot…' },
+      startPage: { address: '/bots/3a2b1c0d-5e6f-4a7b-8c9d-0e1f2a3b4c5d', key: '/bots/:id', composer: true, composerPlaceholder: 'Change this bot' },
     })
     expect(b.slotCalls).toContain('conversation.start:/bots/:id')
     expect(b.view.container.querySelector('[data-composer-seat]')?.hasAttribute('data-composer-hidden')).toBe(false)
-    expect(b.view.getByRole('textbox').getAttribute('data-placeholder')).toBe('Change this bot…')
+    expect(b.view.getByRole('textbox').getAttribute('data-placeholder')).toBe('Change this bot')
   })
 
   it('sends the message a link left for this tab as a blank Session\'s first message, once', () => {

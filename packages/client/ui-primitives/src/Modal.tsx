@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { IconCloseOutline16 } from './icons/index.tsx'
+import { ScrollFade } from './ScrollFade.tsx'
 import { useDialogMotion } from './useDialogMotion.ts'
 import css from './Modal.module.css'
 
@@ -89,7 +90,7 @@ export function Modal({
       <div
         {...motion.dialog}
         ref={dialogRef}
-        className={clsx(css.dialog, className, motion.dialog.className)}
+        className={clsx(css.dialog, headless && css.headless, className, motion.dialog.className)}
         style={width === undefined ? undefined : { width }}
         role="dialog"
         aria-modal="true"
@@ -109,7 +110,7 @@ export function Modal({
                 {content.description !== undefined && content.description !== '' && (
                   <p className={css.description}>{content.description}</p>
                 )}
-                {content.children !== undefined && <div className={css.body}>{content.children}</div>}
+                {content.children !== undefined && <ScrollFade className={css.body}>{content.children}</ScrollFade>}
               </div>
               {content.footer !== undefined && (
                 <div

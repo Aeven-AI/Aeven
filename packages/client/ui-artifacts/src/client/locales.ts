@@ -4,7 +4,7 @@
 export const zh = {
   'title': '创作',
   'loading': '正在加载创作',
-  'composerPlaceholder': '做点什么…',
+  'composerPlaceholder': '做点什么',
   'filters.label': '创作类型',
   'filter.all': '全部',
   'filter.document': '文档',
@@ -49,7 +49,7 @@ export type ArtifactsKey = keyof typeof zh
 export const en = {
   'title': 'Created',
   'loading': 'Loading what Æven created',
-  'composerPlaceholder': 'Make something…',
+  'composerPlaceholder': 'Make something',
   'filters.label': 'Kinds',
   'filter.all': 'All',
   'filter.document': 'Documents',
@@ -91,7 +91,7 @@ export const en = {
 export const es = {
   'title': 'Creado',
   'loading': 'Cargando lo que creó Æven',
-  'composerPlaceholder': 'Crea algo…',
+  'composerPlaceholder': 'Crea algo',
   'filters.label': 'Tipos',
   'filter.all': 'Todo',
   'filter.document': 'Documentos',

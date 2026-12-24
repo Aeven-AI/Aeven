@@ -10,10 +10,17 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ClientRemote } from '@aeven/api-remotes/client'
+import { fileGlyph } from '@aeven/client-ui-primitives'
 import { FilesPane, type FilesPaneProps } from '../src/client/FilesPane.tsx'
 import { phoneDeviceAccess } from '../src/client/PhoneFrame.tsx'
 import { en } from '../src/client/locales.ts'
 import { setShareLinks } from '../src/client/ShareDialog.tsx'
+
+// Every drawing of a file's row asks for the glyph of its kind.
+vi.mock('@aeven/client-ui-primitives', async (original) => {
+  const real = await original<typeof import('@aeven/client-ui-primitives')>()
+  return { ...real, fileGlyph: vi.fn(real.fileGlyph) }
+})
 
 /** The workspace the stand-in Remote serves, by workspace-relative path. */
 const FILES: Record<string, string> = {
@@ -108,7 +115,9 @@ function mount(props: Partial<FilesPaneProps> = {}, history?: readonly unknown[]
   const { rerender } = render(pane())
   /** Draw the pane again as its parent does when its own state changes: with new callbacks. */
   const redraw = (): void => { rerender(pane({ openInNewTab: vi.fn(), setTab: vi.fn() })) }
-  return { setTab, openInNewTab, reads, redraw }
+  /** Open or close the sidebar around the pane. */
+  const show = (visible: boolean): void => { rerender(pane({ visible })) }
+  return { setTab, openInNewTab, reads, redraw, show }
 }
 
 /** Switch a page, which opens running, to its source, where the tree docks beside it. */
@@ -916,6 +925,66 @@ describe('a site another device of the account changed', () => {
     await waitFor(() => { expect(screen.queryByRole('alert')).toBeNull() })
   })
 
+  it('follows changes from when it is first seen, then reads again what it had read unseen', async () => {
+    const { remote } = remoteDouble()
+    const files = (remote as unknown as { workspaceFiles: Record<string, (...args: never[]) => unknown> }).workspaceFiles
+    const list = vi.spyOn(files, 'list')
+    let followed = 0
+    files.changes = async function* (_session: string, signal: AbortSignal) {
+      followed += 1
+      yield { changes: [] }
+      await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+    }
+    const { show } = mount({ remote, visible: false, requestedFile: undefined })
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(1) })
+    expect(followed).toBe(0)
+    show(true)
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(2) })
+    show(false)
+    show(true)
+    expect(followed).toBe(1)
+    expect(list).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads nothing when the window comes back while it is hidden, and reads once as it shows', async () => {
+    const { remote } = remoteDouble()
+    const files = (remote as unknown as { workspaceFiles: Record<string, (...args: never[]) => unknown> }).workspaceFiles
+    const list = vi.spyOn(files, 'list')
+    const { show } = mount({ remote, visible: false, requestedFile: undefined })
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(1) })
+    fireEvent.focus(window)
+    fireEvent(document, new Event('visibilitychange'))
+    await Promise.resolve()
+    expect(list).toHaveBeenCalledTimes(1)
+    show(true)
+    await waitFor(() => { expect(list.mock.calls.length).toBeGreaterThan(1) })
+  })
+
+  it('leaves its tree alone while it is hidden, and reads the changed folder once as it shows again', async () => {
+    const { remote } = remoteDouble()
+    const files = (remote as unknown as { workspaceFiles: Record<string, (...args: never[]) => unknown> }).workspaceFiles
+    const list = vi.spyOn(files, 'list')
+    let change = (): void => {}
+    files.changes = async function* (_session: string, signal: AbortSignal) {
+      while (!signal.aborted) {
+        await new Promise<void>((resolve) => { change = resolve; signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+        yield { changes: [{ path: 'notes.md' }] }
+      }
+    }
+    const { show } = mount({ remote, requestedFile: undefined })
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(1) })
+    change()
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(2) })
+    show(false)
+    for (let round = 0; round < 3; round += 1) {
+      change()
+      await new Promise((resolve) => { setTimeout(resolve, 250) })
+    }
+    expect(list).toHaveBeenCalledTimes(2)
+    show(true)
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(3) })
+  })
+
   it('says that a page is gone, with only its menu beside the path, and opens it on Try again once it is there', async () => {
     let there = false
     Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => Promise.resolve(new Response('{"error":"not found"}', { status: 404, headers: { 'Content-Type': 'application/json' } })) } })
@@ -1268,5 +1337,20 @@ describe('the open button of a file on a desktop', () => {
     mount({ remote })
     const open = await screen.findByRole('button', { name: 'Open in Brave Browser' })
     expect(open.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AA==')
+  })
+})
+
+describe('the rows of the tree', () => {
+  it('are drawn again only when they show something else', async () => {
+    const { redraw } = mount({ requestedFile: undefined })
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'site' }))
+    const row = await screen.findByRole('treeitem', { name: 'about.html' })
+    const drawn = (): number => vi.mocked(fileGlyph).mock.calls.filter(([name]) => name === 'about.html').length
+    const before = drawn()
+    redraw()
+    expect(drawn()).toBe(before)
+    fireEvent.contextMenu(row)
+    expect(row.getAttribute('data-focused')).toBe('true')
+    expect(drawn()).toBe(before + 1)
   })
 })

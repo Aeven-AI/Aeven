@@ -13,7 +13,7 @@
  * toggle (FullscreenButton.tsx), stay above it.
  */
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
 import {
   IconLucideFolderSearch, IconLucideGlobe, IconLucideMicAudioLines, IconLucidePlus, IconLucideTabletSmartphone, IconLucideX,
@@ -21,8 +21,8 @@ import {
   Menu, type MenuEntry,
 } from '@aeven/client-ui-primitives'
 import type { ContentSelectComponentProps } from './contract/slots.ts'
-import type { SidebarContentRegistry, SidebarSurfaceTab } from './registry.ts'
-import { useFullscreen } from './fullscreen.ts'
+import type { SidebarContentComponent, SidebarContentPaneProps, SidebarContentRegistry, SidebarSurfaceTab } from './registry.ts'
+import { leavesFullscreen, useFullscreen } from './fullscreen.ts'
 import { usePillDrag } from './pillDrag.ts'
 import { SIDEBAR_CONTENT_KINDS, type SidebarContentKind } from './selection.ts'
 import {
@@ -129,6 +129,19 @@ export function ContentSelect(props: ContentSelectComponentProps) {
     return setter
   }, [])
 
+  // One stable closer per surface, for the same reason and so a pane is drawn again only when what it is given changes.
+  const closeRef = useRef(close)
+  closeRef.current = close
+  const closers = useRef(new Map<string, () => void>())
+  const closerFor = useCallback((id: string) => {
+    let closer = closers.current.get(id)
+    if (closer === undefined) {
+      closer = () => { closeRef.current([id]) }
+      closers.current.set(id, closer)
+    }
+    return closer
+  }, [])
+
   // A pill saved for a kind that has since become a launcher has nothing to
   // show; it is dropped rather than left as an empty pane.
   const stale = state.surfaces.filter(surface => registry.launcher(surface.kind) !== undefined)
@@ -171,7 +184,7 @@ export function ContentSelect(props: ContentSelectComponentProps) {
     else if (id === 'close-all') close(state.surfaces.map(surface => surface.id))
   }
 
-  const strip = useStripScroll(state.active)
+  const strip = useStripScroll(state.active, state.active === null ? undefined : tabs.get(state.active)?.title)
   usePillDrag(strip.element, `${sessionId}\n${state.surfaces.map(surface => surface.id).join('\n')}`, {
     move: (id, index) => { update(current => moveSurface(current, id, index)) },
     menu: (surfaceId, x, y) => { setPillMenu({ surfaceId, x, y }) },
@@ -188,12 +201,18 @@ export function ContentSelect(props: ContentSelectComponentProps) {
     return () => { fullscreenState.hold(null) }
   }, [fullscreenState, holding, sessionId])
 
-  // Escape leaves full screen unless something inside already handled it.
+  // The native app has no box that leaves its ancestors' clips and layers, so there the frame's column widens instead.
+  useLayoutEffect(() => {
+    if (!fullscreen) return undefined
+    document.documentElement.setAttribute('data-avn-rightbar-fullscreen', '')
+    return () => { document.documentElement.removeAttribute('data-avn-rightbar-fullscreen') }
+  }, [fullscreen])
+
+  // Escape leaves full screen unless it closes something first.
   useEffect(() => {
     if (!fullscreen) return undefined
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      fullscreenState.set(null)
+      if (leavesFullscreen(event)) fullscreenState.set(null)
     }
     window.addEventListener('keydown', onKey)
     return () => { window.removeEventListener('keydown', onKey) }
@@ -307,13 +326,14 @@ export function ContentSelect(props: ContentSelectComponentProps) {
               <div key={`${sessionId}:${surface.id}`} className={css.pane} hidden={!active} data-sidebar-right-pane={surface.kind}>
                 {Pane === undefined
                   ? <div className={css.unavailable}>{t('entry.unavailable')}</div>
-                  : <Pane
+                  : <PaneHost
+                    Pane={Pane}
                     sessionId={sessionId}
                     surfaceId={surface.id}
                     active={active}
                     visible={active && !collapsed}
                     setTab={setTabFor(surface.id)}
-                    closeSurface={() => { close([surface.id]) }}
+                    closeSurface={closerFor(surface.id)}
                   />}
               </div>
             )
@@ -334,6 +354,11 @@ export function ContentSelect(props: ContentSelectComponentProps) {
     </div>
   )
 }
+
+/** A pane, drawn again only when one of the values it is given changes: the column is drawn far more often than that. */
+const PaneHost = memo(function PaneHost({ Pane, ...props }: SidebarContentPaneProps & { readonly Pane: SidebarContentComponent }) {
+  return <Pane {...props} />
+})
 
 /**
  * The kinds a provider currently answers, in the selection's order.
@@ -375,9 +400,10 @@ function Launcher({ t, kinds, onOpen }: {
  * the right edge fades while more pills lie past it, and the shown pill
  * scrolls into view.
  * @param active - the shown surface id, re-revealed when it changes.
+ * @param title - the shown surface's title; a longer one can push the pill past the edge.
  * @returns the strip's element, its callback ref, and which edges fade.
  */
-function useStripScroll(active: string | null) {
+function useStripScroll(active: string | null, title: string | undefined) {
   // State, not a ref object: the strip mounts with the first open surface,
   // after this hook's first effects, and the listeners must bind to it then.
   const [strip, ref] = useState<HTMLDivElement | null>(null)
@@ -414,7 +440,7 @@ function useStripScroll(active: string | null) {
   useEffect(() => {
     strip?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     measure()
-  }, [active, strip, measure])
+  }, [active, title, strip, measure])
 
   return { element: strip, ref, fadeLeft, fadeRight }
 }

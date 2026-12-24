@@ -1,0 +1,16 @@
+/* The web's scroll-driven animation: the pills fade at an end only while more of them lie past it. */
+.bar > .tabs {
+  marks-ends: yes;
+}
+
+.bar > .tabs[data-fade="left"] {
+  mask-image: linear-gradient(to right, transparent, #000 24px);
+}
+
+.bar > .tabs[data-fade="right"] {
+  mask-image: linear-gradient(to left, transparent, #000 24px);
+}
+
+.bar > .tabs[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+}

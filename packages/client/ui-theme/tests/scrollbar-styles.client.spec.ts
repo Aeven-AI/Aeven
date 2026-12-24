@@ -442,6 +442,11 @@ const ELEVATED_SCROLL_SURFACE_DEBT: SweepDebtRegistry = {
     offences: ['--dsw-specific-input-major'],
     reason: 'item list scrolls on the major input surface without the l2 thumb pair',
   },
+  // The settings tab strip scrolls sideways and draws no scrollbar.
+  'ui-primitives/src/Tabs.module.css': {
+    offences: ['--dsw-alias-bg-module-platform'],
+    reason: 'tab strip scrolls with `scrollbar-width: none`, so it has no thumb to colour',
+  },
   // The tool card scrolls its expanded body on the major input's surface.
   'ui-tool/src/client/tool/components/ToolRow.module.css': {
     offences: ['--dsw-specific-input-major'],

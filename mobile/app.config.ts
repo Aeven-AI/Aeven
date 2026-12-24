@@ -12,11 +12,24 @@
  */
 
 import type { ExpoConfig } from 'expo/config'
+import { AndroidConfig, withAndroidStyles, type ConfigPlugin } from 'expo/config-plugins'
+
+/**
+ * Android draws a highlight of its own, a pale square, over the view that holds the keyboard focus once a key was
+ * pressed; the web client's CSS draws the focus itself.
+ */
+const withoutFocusHighlight: ConfigPlugin = config => withAndroidStyles(config, (styles) => {
+  styles.modResults = AndroidConfig.Styles.assignStylesValue(styles.modResults, {
+    add: true, parent: AndroidConfig.Styles.getAppThemeGroup(), name: 'android:defaultFocusHighlightEnabled', value: 'false',
+  })
+  return styles
+})
 
 const origin = process.env['EXPO_PUBLIC_AEVEN_ORIGIN'] ?? 'https://chat.aeven.io'
 const host = new URL(origin).host
 const appId = process.env['AEVEN_MOBILE_APP_ID'] ?? 'io.aeven.app'
-const en = require('./locales/en.json') as Record<string, string>
+// The iPhone's permission texts. The locale files keep them under `ios`, or Expo writes them into the Android app too.
+const { ios: permissions } = require('./locales/en.json') as { readonly ios: Record<string, string> }
 const googleServicesFile = process.env['AEVEN_ANDROID_GOOGLE_SERVICES_FILE']
 
 const config: ExpoConfig = {
@@ -42,7 +55,7 @@ const config: ExpoConfig = {
     // Both take effect once the site serves an apple-app-site-association file naming this app.
     ...(process.env['AEVEN_IOS_ASSOCIATED_DOMAINS'] === '0' ? {} : { associatedDomains: [`webcredentials:${host}`, `applinks:${host}`] }),
     infoPlist: {
-      ...en,
+      ...permissions,
       CFBundleAllowMixedLocalizations: true,
     },
   },
@@ -55,15 +68,27 @@ const config: ExpoConfig = {
   plugins: [
     'expo-web-browser',
     'expo-dev-client',
+    'expo-sharing',
+    'expo-image',
+    'expo-video',
+    // Plans and credit sold through the App Store and Google Play (`src/native/store.ts`).
+    'expo-iap',
+    // Dictation and calls' recordings listen; the camera dialog looks and records clips with sound.
+    ['expo-audio', { microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.' }],
+    ['expo-camera', { cameraPermission: 'Æven uses the camera for the photos and clips you attach.', microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.', recordAudioAndroid: true }],
+    ['expo-image-picker', { photosPermission: 'Æven opens your photos so you can attach them.', cameraPermission: 'Æven uses the camera for the photos and clips you attach.', microphonePermission: 'Æven uses the microphone for dictation and for the clips you record.' }],
     // A Firebase notification that names no channel shows in the channel `src/push.ts` creates.
     ['expo-notifications', { defaultChannel: 'default' }],
     // The mark on white in light mode and on the web client's preloader background (apps/web/src/preloader.css) in dark mode.
     ['expo-splash-screen', {
       image: './assets/splash.png',
-      imageWidth: 96,
-      backgroundColor: '#ffffff',
+      // The start screen's logo (50 wide) and spinner together (apps/web/src/preloader.css), so the mark does not move.
+      imageWidth: 72,
+      // The start screen's own ground, light and dark.
+      backgroundColor: '#f2f2f2',
       dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
     }],
+    withoutFocusHighlight as never,
   ],
 }
 

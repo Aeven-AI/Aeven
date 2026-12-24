@@ -19,7 +19,7 @@ import type {
   CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent,
   ReactNode, RefObject, UIEvent as ReactUIEvent,
 } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { ClientRemote, SessionId } from '@aeven/api-remotes/client'
 // Type-only: pulls the generated `workspaceFiles` namespace into ClientRemote.
@@ -419,6 +419,9 @@ export function FilesPane({
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [watching, setWatching] = useState(false)
+  /** Whether the pane has been on screen, and whether it was from the start or stood unseen first, as in a closed sidebar. */
+  const [seen, setSeen] = useState<'at-once' | 'late' | undefined>(visible ? 'at-once' : undefined)
+  if (visible && seen === undefined) setSeen('late')
 
   // Each folder's newest request: an answer from an older one is dropped, and a new request aborts the old.
   const generations = useRef(new Map<string, number>())
@@ -522,14 +525,23 @@ export function FilesPane({
   }, [refreshing, revalidate])
 
   // Changes elsewhere in the workspace (a shell command, an agent turn, another device) reach the tree through the
-  // Host's change stream, gathered into one reload per visible folder per burst.
+  // Host's change stream, gathered into one reload per visible folder per burst. A Host may have to walk the whole
+  // workspace to watch it, so a pane nobody has seen yet follows nothing. A pane that is hidden again gathers on, and
+  // its tree reloads as it shows; the open file follows its changes at all times.
+  const onScreen = useRef(visible)
+  onScreen.current = visible
+  const catchUp = useRef<(() => void) | undefined>(undefined)
   useEffect(() => {
+    if (seen === undefined) return undefined
     const lifetime = new AbortController()
     const folderChanges = new Set<string>()
     let fileChanged = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const flush = (): void => {
       timer = undefined
+      if (fileChanged) setFileVersion(version => version + 1)
+      fileChanged = false
+      if (!onScreen.current) return
       const shown = new Set(shownFolders(memoryRef.current.expanded))
       const visible: string[] = []
       for (const folder of folderChanges) {
@@ -537,10 +549,9 @@ export function FilesPane({
         else if (foldersRef.current.has(folder)) dirty.current.add(folder)
       }
       folderChanges.clear()
-      if (fileChanged) setFileVersion(version => version + 1)
-      fileChanged = false
       void reload(visible)
     }
+    catchUp.current = flush
     const take = (changes: readonly WorkspaceFileChange[]): void => {
       const open = memoryRef.current.openFile
       for (const change of changes) {
@@ -565,7 +576,8 @@ export function FilesPane({
     })
     const stopped = (): boolean => lifetime.signal.aborted
     void (async () => {
-      for (let attempt = 0; !stopped(); attempt += 1) {
+      // What a pane read before it was seen may be out of date, as after a time without the Host.
+      for (let attempt = seen === 'late' ? 1 : 0; !stopped(); attempt += 1) {
         try {
           for await (const batch of remote.workspaceFiles.changes(session, lifetime.signal)) {
             // A pane opened while the Host was away, as while it restarts, read nothing until now either.
@@ -591,15 +603,28 @@ export function FilesPane({
     })()
     return () => {
       lifetime.abort()
+      catchUp.current = undefined
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [remote, session, reload, revalidate, shownFolders])
+  }, [remote, session, reload, revalidate, seen, shownFolders])
+  useEffect(() => { if (visible) catchUp.current?.() }, [visible])
 
-  // Without a change stream, the tree and the open file revalidate whenever the window comes back.
+  // Without a change stream, the tree and the open file revalidate whenever the window comes back. A pane that is
+  // hidden then reads nothing, and revalidates once as it shows.
+  const returned = useRef(false)
+  useEffect(() => {
+    if (!visible || !returned.current) return
+    returned.current = false
+    void revalidate(false)
+  }, [visible, revalidate])
   useEffect(() => {
     if (watching) return undefined
-    const onFocus = (): void => { void revalidate(false) }
-    const onVisible = (): void => { if (document.visibilityState === 'visible') void revalidate(false) }
+    const back = (): void => {
+      if (onScreen.current) void revalidate(false)
+      else returned.current = true
+    }
+    const onFocus = back
+    const onVisible = (): void => { if (document.visibilityState === 'visible') back() }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
@@ -1080,39 +1105,36 @@ export function FilesPane({
     syncViewport(list.scrollTop, list.clientHeight)
   }
 
-  const renderEntry = (row: Extract<Row, { kind: 'entry' }>): ReactNode => {
-    const expanded = memory.expanded.has(row.path)
-    const renaming = editing?.kind === 'rename' && editing.path === row.path
-    return (
-      <div
-        key={row.path}
-        role="treeitem"
-        aria-level={row.depth + 1}
-        aria-setsize={row.siblings}
-        aria-posinset={row.position}
-        aria-expanded={row.type === 'directory' ? expanded : undefined}
-        aria-selected={row.path === memory.openFile || row.path === memory.browse?.folder}
-        tabIndex={row.path === tabStop ? 0 : -1}
-        data-path={row.path}
-        className={css.row}
-        data-focused={row.path === focus || undefined}
-        data-selected={row.path === memory.openFile || row.path === memory.browse?.folder || undefined}
-        data-kind={row.type}
-        style={{ paddingLeft: rowIndent(row.depth) }}
-        title={row.path}
-        onClick={() => { if (!renaming) { setFocus(row.path); activate(row.path, row.type) } }}
-        onContextMenu={(event) => { onRowMenu(event, row.path, row.type) }}
-      >
-        <span className={css.glyph} data-folder={row.type === 'directory' || undefined}>
-          {row.type === 'directory' ? expanded ? <IconLucideFolderOpen /> : <IconLucideFolder /> : fileGlyph(row.name)}
-        </span>
-        {renaming
-          ? <NameInput initial={row.name} label={row.type === 'directory' ? t('name.folder') : t('name.file')}
-            onCommit={commitName} onCancel={() => { setEditing(null) }} />
-          : <span className={css.name}>{row.name}</span>}
-      </div>
-    )
-  }
+  // The rows keep their handlers, so a render of the pane alone reaches none of them.
+  const rowHandlers = { press: activate, menu: onRowMenu }
+  const rowHandlersRef = useRef(rowHandlers)
+  rowHandlersRef.current = rowHandlers
+  const onRowPress = useCallback((path: string, type: EntryType) => { setFocus(path); rowHandlersRef.current.press(path, type) }, [])
+  const onRowContext = useCallback((event: ReactMouseEvent, path: string, type: EntryType) => {
+    rowHandlersRef.current.menu(event, path, type)
+  }, [])
+
+  const renderEntry = (row: Extract<Row, { kind: 'entry' }>): ReactNode => (
+    <EntryRow
+      key={row.path}
+      path={row.path}
+      name={row.name}
+      type={row.type}
+      depth={row.depth}
+      siblings={row.siblings}
+      position={row.position}
+      expanded={memory.expanded.has(row.path)}
+      selected={row.path === memory.openFile || row.path === memory.browse?.folder}
+      focused={row.path === focus}
+      tabbable={row.path === tabStop}
+      renaming={editing?.kind === 'rename' && editing.path === row.path
+        ? <NameInput initial={row.name} label={row.type === 'directory' ? t('name.folder') : t('name.file')}
+          onCommit={commitName} onCancel={() => { setEditing(null) }} />
+        : undefined}
+      onPress={onRowPress}
+      onMenu={onRowContext}
+    />
+  )
 
   const renderRow = (row: Row): ReactNode => {
     switch (row.kind) {
@@ -1875,6 +1897,55 @@ function useSearch(remote: ClientRemote, sessionId: string, query: string, folde
   }, [folder, query, remote, sessionId])
   return state
 }
+
+interface EntryRowProps {
+  path: string
+  name: string
+  type: EntryType
+  depth: number
+  siblings: number
+  position: number
+  expanded: boolean
+  selected: boolean
+  focused: boolean
+  /** Whether the tab key stops at this row. */
+  tabbable: boolean
+  /** The field that takes the name's place while the row is renamed. */
+  renaming: ReactNode | undefined
+  onPress: (path: string, type: EntryType) => void
+  onMenu: (event: ReactMouseEvent, path: string, type: EntryType) => void
+}
+
+/** A file or folder of the tree. The pane renders for each answer it gets; a row does when it shows something else. */
+const EntryRow = memo(function EntryRow({
+  path, name, type, depth, siblings, position, expanded, selected, focused, tabbable, renaming, onPress, onMenu,
+}: EntryRowProps): ReactNode {
+  return (
+    <div
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-setsize={siblings}
+      aria-posinset={position}
+      aria-expanded={type === 'directory' ? expanded : undefined}
+      aria-selected={selected}
+      tabIndex={tabbable ? 0 : -1}
+      data-path={path}
+      className={css.row}
+      data-focused={focused || undefined}
+      data-selected={selected || undefined}
+      data-kind={type}
+      style={{ paddingLeft: rowIndent(depth) }}
+      title={path}
+      onClick={() => { if (renaming === undefined) onPress(path, type) }}
+      onContextMenu={(event) => { onMenu(event, path, type) }}
+    >
+      <span className={css.glyph} data-folder={type === 'directory' || undefined}>
+        {type === 'directory' ? expanded ? <IconLucideFolderOpen /> : <IconLucideFolder /> : fileGlyph(name)}
+      </span>
+      {renaming ?? <span className={css.name}>{name}</span>}
+    </div>
+  )
+})
 
 /** Search results: one row per hit, its folder dimmed after its name and shortened from the middle. */
 function SearchRows({ search, focus, tabStop, openFile, t, onOpen, onFocus, onMenu }: {

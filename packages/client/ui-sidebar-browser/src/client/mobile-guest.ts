@@ -13,6 +13,7 @@ import type {
   BrowserCursor, BrowserGuest, ChromeKind, DesktopBrowserBridge, DesktopBrowserRequestId,
 } from './guest.ts'
 import { executeBody, sendCdp, type MobilePage } from './mobile-cdp.ts'
+import { loadEngine, overlayScript } from './mobile-engine.ts'
 import { mobileShell, type MobileBrowserEvent, type MobileFrame, type MobilePageState, type MobileShell } from './mobile-shell.ts'
 
 /** The tag of the placeholder element. */
@@ -85,56 +86,6 @@ function listen(shell: MobileShell): void {
   })
 }
 
-/**
- * The address of one script the web build serves for the phone browser, as the page's `<meta>` of that name states it.
- * @param name - the meta name.
- * @returns the absolute address, or undefined when the page names none.
- */
-function phoneScript(name: 'avn-browser-engine' | 'avn-browser-overlay'): string | undefined {
-  const address = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content
-  return address === undefined || address === '' ? undefined : new URL(address, document.baseURI).href
-}
-
-/** The agent's browser engine module (`@aeven/browser-engine`). */
-type Engine = typeof import('@aeven/browser-engine')
-let engine: Promise<Engine> | undefined
-
-/**
- * The browser engine, imported on first use from the module the web build serves beside the page, so only the phone
- * downloads it. A failed import is retried by the next call.
- * @returns the engine module.
- * @throws {Error} when the deployment serves no engine.
- */
-function loadEngine(): Promise<Engine> {
-  engine ??= (async () => {
-    const address = phoneScript('avn-browser-engine')
-    if (address === undefined) throw new Error('this Æven deployment does not serve the phone browser engine')
-    return await import(/* @vite-ignore */ address) as Engine
-  })()
-  engine.catch(() => { engine = undefined })
-  return engine
-}
-
-/** The pointer overlay as a classic page script. */
-let overlay: Promise<string> | undefined
-
-/**
- * The agent pointer's page script, fetched once from the address the web build serves it at.
- * @returns the script, or empty when the page names none or it cannot be fetched; the pointer is then not drawn.
- */
-function overlayScript(): Promise<string> {
-  overlay ??= (async () => {
-    const address = phoneScript('avn-browser-overlay')
-    if (address === undefined) return ''
-    const response = await fetch(address)
-    return response.ok ? await response.text() : ''
-  })().catch((error: unknown) => {
-    console.warn('ui-sidebar-browser: the agent pointer script did not load', error)
-    return ''
-  })
-  return overlay
-}
-
 /** A CDP event listener as {@link ChromeTab}'s channel takes it. */
 type CdpListener = (method: string, params: unknown) => void
 
@@ -147,6 +98,7 @@ class MobileBrowserGuest extends ElementBase {
   #state: MobilePageState = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
   #loads = 0
   #frame = ''
+  #ready = false
   #measuring = 0
   #stillFrames = 0
   #cleanup: Array<() => void> = []
@@ -165,7 +117,7 @@ class MobileBrowserGuest extends ElementBase {
     listen(shell)
     guests.set(this.#id, this)
     shell.post({ op: 'open', guest: this.#id, url: this.getAttribute('src') ?? 'about:blank' })
-    this.#trackFrame()
+    if (!shell.inPlace) this.#trackFrame()
   }
 
   disconnectedCallback(): void {
@@ -187,6 +139,7 @@ class MobileBrowserGuest extends ElementBase {
     switch (event.event) {
       case 'load-start': {
         this.#loads++
+        this.#ready = false
         this.#update({ ...event, loading: true })
         this.dispatchEvent(new Event('did-start-loading'))
         this.#emit('Page.frameStartedLoading', { frameId: MAIN_FRAME })
@@ -197,12 +150,14 @@ class MobileBrowserGuest extends ElementBase {
         return
       case 'load-end': {
         this.#update({ ...event, loading: false })
-        this.dispatchEvent(new Event('dom-ready'))
+        this.#becomeReady()
         this.dispatchEvent(new Event('did-stop-loading'))
-        this.#emit('Page.domContentEventFired', {})
         this.#emit('Page.loadEventFired', {})
         return
       }
+      case 'dom-ready':
+        this.#becomeReady()
+        return
       case 'load-error':
         this.#update({ ...this.#state, loading: false })
         this.dispatchEvent(new Event('did-fail-load'))
@@ -219,6 +174,14 @@ class MobileBrowserGuest extends ElementBase {
         console.warn('ui-sidebar-browser: unknown phone browser event', unknown)
       }
     }
+  }
+
+  /** The document's content is there. A shell that does not report it leaves this to the end of the load. */
+  #becomeReady(): void {
+    if (this.#ready) return
+    this.#ready = true
+    this.dispatchEvent(new Event('dom-ready'))
+    this.#emit('Page.domContentEventFired', {})
   }
 
   /**
@@ -363,8 +326,8 @@ class MobileBrowserGuest extends ElementBase {
   stop(): void { this.#shell.post({ op: 'stop', guest: this.#id }) }
   /** A phone web view has no DevTools the reader can open; the pane does not offer it. */
   openDevTools(): void {}
-  /** The phone zooms with a pinch; the pane does not offer zoom steps. */
-  setZoomFactor(): void {}
+  setZoomFactor(factor: number): void { if (this.#shell.controls) this.#shell.post({ op: 'zoom', guest: this.#id, factor }) }
+  clearCache(): void { if (this.#shell.controls) this.#shell.post({ op: 'clear-cache', guest: this.#id }) }
   getWebContentsId(): number { return this.#id }
 
   async executeJavaScript(code: string): Promise<unknown> {
@@ -411,7 +374,11 @@ export function mobileBrowser(): DesktopBrowserBridge | undefined {
       return Promise.resolve()
     },
     setColorScheme: () => Promise.resolve(),
-    clearData: () => Promise.resolve(),
+    clearData: (_partition, data) => {
+      // The web views share the app's cookies, its own sign-in among them, so only the cache goes.
+      if (data === 'cache') for (const guest of guests.values()) guest.clearCache()
+      return Promise.resolve()
+    },
     capture: async (webContentsId) => {
       const guest = guests.get(webContentsId)
       if (guest === undefined) throw new Error('the browser has closed')

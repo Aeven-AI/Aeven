@@ -900,7 +900,7 @@ describe('MessageItem arms', () => {
     expect(details?.open).toBe(false)
     expect(details?.dataset.active).toBe('true')
     expect(view.getByRole('status').textContent).toBe('连接中断了，3 秒后自动重试')
-    expect(view.getByText('与模型的连接短暂中断，Aeven 已自动重新发送请求。没有丢失任何内容。')).toBeTruthy()
+    expect(view.getByText('与模型的连接短暂中断，Æven 已自动重新发送请求。没有丢失任何内容。')).toBeTruthy()
     expect(view.getByText('第 1 次尝试，共 2 次')).toBeTruthy()
 
     act(() => { vi.advanceTimersByTime(1_100) })

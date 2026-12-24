@@ -6,7 +6,7 @@ import {
   RemoteStreamCarrierError,
   type ClientRemote,
 } from '@aeven/api-gateway/client'
-import type { WorkspaceFollowFrame, WorkspaceFollowIncrement } from '../types.ts'
+import type { WorkspaceBaseline, WorkspaceFollowFrame, WorkspaceFollowIncrement } from '../types.ts'
 import type { WorkspaceFollowSink } from './model.ts'
 import { ClientWorkspaceModel } from './model.ts'
 import { WorkspaceController } from './service.ts'
@@ -38,6 +38,9 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Name the last Workspace state is kept under for the next visit. */
+const KEPT_WORKSPACES = 'workspaces'
+
 /** Required Client Remote services. */
 export const inject = ['remote', 'remote.workspace']
 
@@ -54,6 +57,19 @@ export function apply(ctx: Context): void {
     failed: (error) => { model.handleStreamFailure(error) },
   })
   control.start()
+  const kept = ctx.remote.$kept
+  if (kept !== undefined) {
+    void kept.read(KEPT_WORKSPACES).then((baseline) => {
+      if (baseline !== undefined && model.getSnapshot().phase === 'pending') model.replaceBaseline(baseline as WorkspaceBaseline)
+    })
+    ctx.effect(() => model.subscribe(() => {
+      if (model.getSnapshot().phase !== 'ready') return
+      kept.write(KEPT_WORKSPACES, (): WorkspaceBaseline => {
+        const { items, archivedSessionIds, trashedSessions } = model.getSnapshot()
+        return { items, archivedSessionIds, trashedSessions }
+      })
+    }), 'workspace-controller.client.kept')
+  }
   // The first list is a plain request, so it does not wait for the stream carrier to open. A Host of an earlier
   // release has no such method, and any failure leaves the list to the stream's baseline.
   const workspace: { readonly list?: typeof ctx.remote.workspace.list } = ctx.remote.workspace

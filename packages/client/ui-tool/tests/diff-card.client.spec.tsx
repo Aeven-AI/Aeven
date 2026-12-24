@@ -473,10 +473,10 @@ describe('DetailsPanel diff Output section', () => {
     expect(view.getByText('hello fixture')).toBeTruthy()
   })
 
-  it('a running diff call renders its intended change, not the 运行中… placeholder', () => {
+  it('a running diff call renders its intended change, not the 运行中 placeholder', () => {
     const view = mount(snapshot({ runningCalls: [running()] }), target)
     expect(view.container.querySelector('[data-diff]')).not.toBeNull()
-    expect(view.queryByText('运行中…')).toBeNull()
+    expect(view.queryByText('运行中')).toBeNull()
   })
 
   it('a non-diff result keeps the flattened pre', () => {

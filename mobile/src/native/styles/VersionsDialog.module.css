@@ -1,0 +1,93 @@
+/* Added to the web's VersionsDialog.module.css: the look VersionDiff.tsx gives CodeMirror's parts. */
+.file :global(.cm-editor) {
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-markdown-code-block);
+}
+.file :global(.cm-line),
+.file :global(.cm-deletedLine) {
+  position: relative;
+  padding: 0 var(--versions-inset) 0 calc(var(--versions-inset) + 18px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.file :global(.cm-changedLine) {
+  background-color: color-mix(in srgb, var(--dsw-alias-state-success-primary) 9%, transparent);
+}
+.file :global(.cm-deletedLine) {
+  background-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
+}
+.file :global(.cm-changedLine)::before,
+.file :global(.cm-deletedLine)::before {
+  position: absolute;
+  left: var(--versions-inset);
+}
+.file :global(.cm-changedLine)::before {
+  content: "+";
+  color: var(--dsw-alias-state-success-primary);
+}
+.file :global(.cm-deletedLine)::before {
+  content: "−";
+  color: var(--dsw-alias-state-error-primary);
+}
+.file :global(.cm-collapsedLines) {
+  position: relative;
+  padding: 5px var(--versions-inset) 5px calc(var(--versions-inset) + 18px);
+  color: var(--dsw-alias-label-tertiary);
+  font: 400 0.875rem/1.375rem var(--dsw-font-family);
+  cursor: pointer;
+}
+.file :global(.cm-collapsedLines)::before,
+.file :global(.cm-collapsedLines)::after {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  left: 0;
+  height: 44px;
+  content: "";
+  pointer-events: none;
+}
+.file :global(.cm-collapsedLines)::before {
+  bottom: 100%;
+  background: linear-gradient(to bottom, transparent, var(--dsw-alias-bg-module-platform));
+}
+.file :global(.cm-collapsedLines)::after {
+  top: 100%;
+  background: linear-gradient(to top, transparent, var(--dsw-alias-bg-module-platform));
+}
+.file :global(.cm-collapsedLines):first-child::before,
+.file :global(.cm-collapsedLines):last-child::after {
+  display: none;
+}
+/* The web's two columns: natively no grid cell spans rows, so the stage stands beside the column of the others. */
+.sheet {
+  --versions-side: 320px;
+}
+@media (max-width: 1024px) {
+  .sheet {
+    --versions-side: 288px;
+  }
+}
+@media (min-width: 769px), (orientation: landscape) and (max-height: 500px) {
+  .sheet {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+  }
+  .header,
+  .versions,
+  .footer {
+    box-sizing: border-box;
+    width: var(--versions-side);
+  }
+  .versions {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .stage {
+    position: absolute;
+    top: 0;
+    right: var(--versions-side);
+    bottom: 0;
+    left: 0;
+  }
+}

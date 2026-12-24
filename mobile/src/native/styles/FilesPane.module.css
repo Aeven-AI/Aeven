@@ -1,0 +1,106 @@
+/* Added to the web's FilesPane.module.css: the look CodeView.tsx gives CodeMirror's parts, for the native lines. */
+.codeView {
+  position: relative;
+}
+.codeView :global(.cm-editor) {
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-markdown-code-block);
+}
+.codeView :global(.cm-content) {
+  padding: 36px 0 56px;
+}
+.codeView :global(.cm-line) {
+  padding: 0 calc(var(--dsw-aeven-page-inset) + 16px) 0 0;
+}
+.codeView :global(.cm-gutters) {
+  padding-left: calc(var(--dsw-aeven-page-inset) + 2px);
+  background-color: var(--dsw-specific-sidebar-fill);
+}
+.codeView :global(.cm-gutterElement) {
+  color: var(--dsw-alias-label-tertiary);
+}
+.codeView :global(.cm-changeBar) {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+}
+.codeView :global(.cm-changeBar[data-kind="added"]) {
+  background-color: var(--hljs-string);
+}
+.codeView :global(.cm-changeBar[data-kind="changed"]) {
+  background-color: var(--hljs-number);
+}
+.codeView :global(.cm-changeBar[data-kind="removed"]) {
+  height: 6px;
+  background-color: var(--hljs-keyword);
+  transform: translateY(-3px);
+}
+.codeView :global(.cm-changedLine[data-kind="added"]) {
+  background-color: color-mix(in srgb, var(--hljs-string) 10%, transparent);
+}
+.codeView :global(.cm-changedLine[data-kind="changed"]) {
+  background-color: color-mix(in srgb, var(--hljs-number) 10%, transparent);
+}
+.codeView :global(.cm-clipped) {
+  color: var(--dsw-alias-label-tertiary);
+}
+.codeView :global(.cm-selectionBackground) {
+  background-color: var(--dsw-alias-interactive-bg-active);
+}
+.codeView :global(.cm-changeReview) {
+  padding: 4px 0 8px;
+}
+.codeView :global(.cm-changeReviewBox) {
+  padding: 8px;
+  border-radius: var(--dsw-aeven-radius-compact);
+  background-color: var(--dsw-alias-interactive-bg-hover);
+}
+.codeView :global(.cm-changeOld) {
+  margin: 0;
+  padding: 0 8px;
+  border-radius: 8px;
+  font: var(--dsw-font-markdown-code-block);
+  white-space: pre-wrap;
+  color: var(--dsw-alias-label-secondary);
+  background-color: color-mix(in srgb, var(--hljs-keyword) 10%, transparent);
+}
+.codeView :global(.cm-changeActions) {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+.codeView :global(.cm-changeAction) {
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--dsw-aeven-radius-compact);
+  font: 400 0.875rem/1.25rem var(--dsw-font-family);
+  color: var(--dsw-alias-label-primary-foreground);
+  background-color: var(--dsw-alias-button-primary-fill);
+}
+.codeView :global(.cm-changeAction[data-kind="outline"]) {
+  border: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+  background-color: transparent;
+}
+.codeView :global(.cm-edge) {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+.codeView :global(.cm-edge[data-side="left"]) {
+  background: linear-gradient(to right, var(--dsw-specific-sidebar-fill), transparent);
+}
+.codeView :global(.cm-edge[data-side="right"]) {
+  right: 0;
+  background: linear-gradient(to left, var(--dsw-specific-sidebar-fill), transparent);
+}
+.codeView :global(.cm-edge[data-on]) {
+  opacity: 1;
+}

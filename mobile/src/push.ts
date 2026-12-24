@@ -18,9 +18,6 @@ export type PushTokenAnswer =
 /** Window event the page awaits after `push-register`. */
 const PUSH_TOKEN_EVENT = 'aeven:push-token'
 
-/** Window event that asks `@aeven/client-ui-push` to open a chat or an invitation. */
-const PUSH_OPEN_EVENT = 'aeven:push-open'
-
 // A notification that arrives while the app is open still shows: the Aeven API already held back the ones about
 // the chat on screen.
 Notifications.setNotificationHandler({
@@ -45,14 +42,15 @@ const TOKEN_WAIT_MS = 20_000
 export const ANDROID_CHANNEL = 'default'
 
 /**
- * Answer the page's `push-register` message: ask for permission when it is still undecided, tell the page the
+ * Answer the client's `push-register` message: ask for permission when it is still undecided, tell the client the
  * answer at once, then read the device's push token.
- * @param inject - runs a script in the page.
+ * @param emit - dispatches a window event with its detail.
  */
-export async function answerPushRegister(inject: (script: string) => void): Promise<void> {
+export async function answerPushRegister(emit: (name: string, detail: object) => void): Promise<void> {
+  const answer = (token: PushTokenAnswer): void => { emit(PUSH_TOKEN_EVENT, token) }
   const kind = Platform.OS === 'ios' ? 'apns' : Platform.OS === 'android' ? 'fcm' : undefined
   if (kind === undefined) {
-    inject(pushTokenScript({ ok: false, reason: 'unavailable' }))
+    answer({ ok: false, reason: 'unavailable' })
     return
   }
   // Android 13 and later asks for the notification permission only once the app has a channel.
@@ -63,9 +61,9 @@ export async function answerPushRegister(inject: (script: string) => void): Prom
   // Android reports a permission it never asked for as `denied` that it can still ask for, not as `undetermined`.
   if (permission.status !== 'granted' && permission.canAskAgain) permission = await Notifications.requestPermissionsAsync()
   const granted = permission.status === 'granted'
-  inject(`window.dispatchEvent(new CustomEvent(${JSON.stringify(PUSH_PERMISSION_EVENT)}, { detail: { granted: ${String(granted)} } })); true;`)
+  emit(PUSH_PERMISSION_EVENT, { granted })
   if (!granted) {
-    inject(pushTokenScript({ ok: false, reason: 'blocked' }))
+    answer({ ok: false, reason: 'blocked' })
     return
   }
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -73,18 +71,9 @@ export async function answerPushRegister(inject: (script: string) => void): Prom
   // An Android build without `google-services.json` has no Firebase app, and the token request rejects.
   const token = await Promise.race([Notifications.getDevicePushTokenAsync().catch(() => undefined), timeout])
     .finally(() => { clearTimeout(timer) })
-  inject(pushTokenScript(token === undefined
+  answer(token === undefined
     ? { ok: false, reason: 'unavailable' }
-    : { ok: true, kind, token: String(token.data), environment: __DEV__ ? 'development' : 'production' }))
-}
-
-/**
- * Script that hands the page the shell's answer.
- * @param answer - the token or the refusal.
- * @returns JavaScript for `injectJavaScript`.
- */
-export function pushTokenScript(answer: PushTokenAnswer): string {
-  return `window.dispatchEvent(new CustomEvent(${JSON.stringify(PUSH_TOKEN_EVENT)}, { detail: ${JSON.stringify(answer)} })); true;`
+    : { ok: true, kind, token: String(token.data), environment: __DEV__ ? 'development' : 'production' })
 }
 
 /** What a tapped notification opens: a chat, or an invitation to a shared workspace or chat. */
@@ -95,15 +84,6 @@ export const SESSION_ID = /^[0-9A-Za-z_-]{8,64}$/u
 
 /** An invitation's id as the Aeven API assigns it. */
 const INVITATION_ID = /^[0-9a-f]{32}$/u
-
-/**
- * Script that opens a tapped notification's chat or invitation in the loaded page.
- * @param target - what it opens.
- * @returns JavaScript for `injectJavaScript`.
- */
-export function openTargetScript(target: PushTarget): string {
-  return `window.dispatchEvent(new CustomEvent(${JSON.stringify(PUSH_OPEN_EVENT)}, { detail: ${JSON.stringify(target)} })); true;`
-}
 
 /**
  * The address that opens a tapped notification's chat or invitation when no page is loaded yet.

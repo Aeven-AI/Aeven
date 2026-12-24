@@ -5,7 +5,7 @@ export const NS = 'update'
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'title': 'Aeven 更新',
+  'title': 'Æven 更新',
   'close': '关闭',
   'checking': '正在检查更新',
   'current': '当前已是最新版本。',
@@ -27,7 +27,7 @@ export type UpdateKey = keyof typeof zh
 
 /** English dictionary, key-identical to the Chinese source of truth. */
 export const en: Record<UpdateKey, string> = {
-  'title': 'Aeven update',
+  'title': 'Æven update',
   'close': 'Close',
   'checking': 'Checking for updates',
   'current': 'You already have the latest version.',
@@ -48,7 +48,7 @@ export const en: Record<UpdateKey, string> = {
  * Spanish dictionary, checked complete against the zh key set.
  */
 export const es = {
-  'title': 'Actualización de Aeven',
+  'title': 'Actualización de Æven',
   'close': 'Cerrar',
   'checking': 'Buscando actualizaciones',
   'current': 'Ya tienes la última versión.',

@@ -119,7 +119,7 @@ const SIGNED_OUT = 'signed_out'
 const SIGNED_OUT_MESSAGE = 'This account is signed out of Æven, so Æven Cloud cannot run this. Sign in again to continue.'
 
 /** What an unfunded owner reads, as the confined command's or the turn's failure. */
-const UNFUNDED_MESSAGE = 'This account\'s Aeven credit is used up, so Aeven Cloud cannot run this. Add credit or upgrade the plan in Settings, Account, to continue.'
+const UNFUNDED_MESSAGE = 'This account\'s Æven credit is used up, so Æven Cloud cannot run this. Add credit or upgrade the plan in Settings, Account, to continue.'
 
 const run = promisify(execFile)
 

@@ -1,14 +1,14 @@
-# Æven 移动外壳
+# Æven 移动应用
 
 [English](README.md) | 中文
 
-一个 Expo 应用，在 iOS 和 Android 上以全屏原生 WebView 呈现 Æven 网页客户端（`https://chat.aeven.io`）。它不打包任何网页资源，因此网页部署无需应用商店发布即可到达应用。
+一个面向 iOS 和 Android 的 Expo 应用，把 Æven Web 客户端自己的组件和 CSS 作为原生视图运行。它没有放在 WebView 里的页面：Metro 从源码解析 `@aeven/*` 客户端包，应用自己的 JSX 运行时把它们的元素映射为 React Native 视图，应用在构建时编译它们的 CSS。Æven Cloud 提供的同一批客户端插件在这里针对所配置的 Host（默认 `https://chat.aeven.io`）运行。
 
-此目录是独立的 npm 项目，位于 pnpm 工作区和仓库检查之外；`npm run typecheck` 和 `npm run bundle` 是它自己的检查。
+本目录是独立的 npm 项目，不在 pnpm 工作区和仓库门禁之内；`npm run typecheck` 和 `npm run bundle` 是它自己的检查。[BUGS.md](BUGS.md) 列出已报告、已修改和已确认正确的事项。
 
 ## 在手机上运行
 
-外壳需要开发构建；Expo Go 缺少它的原生配置。用数据线连接手机后：
+应用需要开发构建；Expo Go 缺少它的原生模块。手机用数据线连接后：
 
 ```sh
 cd mobile
@@ -17,30 +17,25 @@ npm run ios        # needs Xcode and an Apple developer team that allows associa
 npm run android    # needs Android Studio's SDK and USB debugging
 ```
 
-在 iOS 模拟器上，不带签名团队构建时省略关联域名：`AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`。
+在 iOS 模拟器上，去掉关联域即可不带签名团队构建：`AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`。
 
-`EXPO_PUBLIC_AEVEN_ORIGIN` 让外壳指向另一个部署，`AEVEN_MOBILE_APP_ID` 更改 bundle identifier 和 Android 包名（默认 `io.aeven.app`）。
+`EXPO_PUBLIC_AEVEN_ORIGIN` 让应用指向另一个部署，`AEVEN_MOBILE_APP_ID` 更改 bundle identifier 和 Android 包名（默认 `io.aeven.app`）。`EXPO_PUBLIC_AEVEN_INSPECT=1` 会把 [src/dom/inspect.ts](src/dom/inspect.ts) 的检查器构建进去，它执行以 `aeven://inspect/…` 链接发来的 JavaScript；给个人手机的构建不包含它。
 
-## 工作原理
+## 工作方式
 
-- [src/App.tsx](src/App.tsx) 是唯一的屏幕。WebView 只加载配置的源；其他地址都在系统浏览器中打开。
-- [src/bridge.ts](src/bridge.ts) 在页面脚本运行之前定义 `window.avnMobile`（`protocolVersion`、`platform`、`capabilities`），以及页面和外壳交换的 JSON 消息。
-- [src/provider-sign-in.ts](src/provider-sign-in.ts) 在系统浏览器中运行 Google、Apple、X 和通行密钥登录，因为提供方拒绝嵌入式 WebView。它与桌面外壳一样使用网站现有的 `/oauth/desktop/claim` 路由，随后页面自己交换结果，使会话 cookie 保存在 WebView 中。
-- `aeven://c/<conversation>` 打开一个对话。
-- `haptics` 能力在每条 `haptic` 消息到来时通过 `expo-haptics` 播放系统的选择触感；页面在回复流式出现时发送这些消息。
-- [src/browser.tsx](src/browser.tsx) 是右侧边栏的浏览器（`browser` 能力）。页面报告其浏览器窗格的位置，应用在其正上方叠放一个原生 web view；页面的菜单或对话框与之重叠时，web view 移到屏幕外。页面通过 `browser` 消息加载、操控、截取和读取它，并在其中以 JavaScript 运行智能体的页面操作；每次加载和每个应答都以 `aeven:browser` 窗口事件返回。被浏览的页面拿不到外壳的任何桥接。http(s) 以外协议的链接（如 `mailto:` 或 `tel:`）在手机处理它的地方打开，Android 的返回键先在屏幕上的浏览器中后退。截图使用 `react-native-view-shot`，截取控件通过 `expo-clipboard` 复制到剪贴板。
-- [assets/](assets/) 存放应用图标（iOS 上分浅色和深色，Android 上为自适应图标）和启动画面标志，均由 Web 客户端的标志（`apps/web/public/favicon.svg`）渲染而成。启动画面在浅色模式下为白色，在深色模式下使用 Web 预加载页的深色背景，页面背后的屏幕在页面绘制之前保持该背景。
-- [src/push.ts](src/push.ts) 响应页面的 `push-register` 消息：请求通知权限并立即以 `aeven:push-permission` 窗口事件把结果告诉页面，然后通过 `expo-notifications` 读取设备的推送令牌，并连同其类型以 `aeven:push-token` 窗口事件交给页面，由页面向 Aeven API 注册。iOS 上为 APNs 令牌，Android 上为 Firebase Cloud Messaging 令牌；在 Android 上应用会先创建 Firebase 通知所用的 `default` 通知渠道。20 秒内未到达的令牌报告为不可用。点按通知会打开其对话。iOS 模拟器没有 APNs 令牌；真实推送需要 iPhone。Android 构建需要 Firebase 应用的 `google-services.json`，由 `AEVEN_ANDROID_GOOGLE_SERVICES_FILE` 指定；没有它时 Android 报告推送不可用。
+- **客户端的代码就是应用。** [src/roster.ts](src/roster.ts) 按 Web 应用的 Host 提供的顺序列出客户端插件；[metro.config.js](metro.config.js) 从 `packages/` 解析它们，并把少数需要浏览器的模块替换为 [src/native/](src/native/) 下的模块。
+- **元素。** [src/dom/](src/dom/) 是客户端代码运行其中的文档：`document`、`window`、事件、选择器、焦点和滚动（[document.ts](src/dom/document.ts)），以及元素到视图的映射（[elements.tsx](src/dom/elements.tsx)）。`src/` 下的文件从那里导入 `document` 和 `window`；没有任何全局量。
+- **CSS。** [metro/compile-css.js](metro/compile-css.js) 在构建时把每个 CSS 文件编译一次；[src/dom/sheet.ts](src/dom/sheet.ts) 和 [computed.ts](src/dom/computed.ts) 在运行时匹配并计算样式。文件 `src/native/styles/<name>.css` 会追加到同名的 Web 文件之后，用于手机另外需要的少数规则。
+- **动效。** 过渡、关键帧动画、侧边栏、弹出面板、折叠、逐词淡入和模糊在 [modules/motion](modules/motion/) 中由合成器运行；JavaScript 只启动一次运动，不参与其中。
+- **本应由浏览器完成之处用原生部件。** 终端屏幕（[modules/terminal](modules/terminal/)）、使用本地 Whisper 模型的听写（[modules/whisper](modules/whisper/)）、会议录音（[modules/recorder](modules/recorder/)）、侧边栏浏览器的 cookie（[modules/cookies](modules/cookies/)）以及系统外观（[modules/app-appearance](modules/app-appearance/)）。Web 视图只显示本身就是网页的内容：侧边栏浏览器、应用预览和图表。
+- **手机上的工作区。** [src/native/phone-workspace.ts](src/native/phone-workspace.ts) 在应用的文档目录中保留当前对话的文件夹工作区的副本，并在对话打开、应用返回、回复结束或文件变更时与 Host 镜像（[workspace-mirror.ts](src/native/workspace-mirror.ts)）。文件标签页读取该副本，因此立即打开并可离线使用；副本无法回答的调用交给 Host。
+- **登录。** [src/provider-sign-in.ts](src/provider-sign-in.ts) 在系统浏览器中进行 Google、Apple、X 和通行密钥登录，因为提供方拒绝内嵌 Web 视图；它与桌面应用一样使用站点的 `/oauth/desktop/claim` 路由。
+- **启动。** [src/native/kept.ts](src/native/kept.ts) 保留上次访问的对话列表、工作区和打开的对话，因此应用立即以它们打开，并在 Host 回答后更新。
+- **推送。** [src/push.ts](src/push.ts) 请求通知权限，读取设备的 APNs 或 Firebase Cloud Messaging 令牌并向 Aeven API 注册。点按通知会打开其对话；`aeven://c/<conversation>` 也一样。
+- **商店。** [src/native/store.ts](src/native/store.ts) 通过 App Store 和 Google Play 用 `expo-iap` 出售套餐和额度，并向账户页面宣告商店。购买只有在 Aeven API 授予之后才完成。没有 `ExpoIap` 模块的二进制不宣告任何商店。
+- [assets/](assets/) 存放应用图标和启动标记，由 Web 客户端的标记（`apps/web/public/favicon.svg`）渲染而来。
 
-## 试验清单
+## 检查
 
-开发构建在每次页面加载时向 Metro 控制台记录一份 `WebView probe` 报告：service worker 支持与控制、WebAuthn 客户端能力（包括 PRF）、媒体设备和安全区域边距。在真实的 iPhone 和真实的 Android 手机上检查：
-
-1. **通行密钥。** 用通行密钥登录，并解锁加密同步。查看探测报告中的 `webAuthnCapabilities`。
-2. **提供方登录。** Google、Apple 和 X 都在应用内完成登录。在 Android 上浏览器标签页不会自动关闭。
-3. **会话。** 强制退出并重新打开应用后仍保持登录。
-4. **流式输出。** 应用在后台停留一分钟后，正在进行的回答继续或恢复。
-5. **输入框。** 键盘不遮挡输入框，页面在状态栏和主屏幕指示条之下铺满屏幕。
-6. **Service worker。** 在 Android 上第二次加载时 `serviceWorkerControlled` 为 true；iPhone 应用不运行 service worker，因为 WKWebView 只在 app-bound 域内运行它，而 app-bound 域会阻止侧边栏浏览器的脚本。
-7. **媒体。** 语音听写、相机拍摄和附加文件。
-8. **下载。** 从对话导出简历或文件。
+- [scripts/frames.py](scripts/frames.py) 在连接的 Android 设备上运行一组固定的动效，并根据系统的帧统计报告迟到的帧。
+- 检查器的 `__dom` 对象显示每个界面自己的样本（对话、代码视图、文件面板、对话框），不触及账户的数据。

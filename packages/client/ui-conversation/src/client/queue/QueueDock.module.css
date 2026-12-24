@@ -89,7 +89,7 @@
 
 .preview {
   overflow: hidden;
-  color: #000;
+  color: var(--dsw-alias-label-primary);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

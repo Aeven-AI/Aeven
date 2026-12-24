@@ -1,0 +1,35 @@
+/* Added to the web's Modal.module.css. A browser's window ends at the system's bars; the app's goes on under them, so
+   the card keeps clear of them here. In a column a card taller than the room left gives way instead of sticking out. */
+.root {
+  flex-direction: column;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) 24px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+/* No system bar lies above or below a card there, so it takes the web's own room. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .root {
+    padding: 12px 24px;
+  }
+}
+
+/* What a keyboard leaves there holds the title and the field. The keyboard has a key that confirms, and the text and
+   the buttons are back once it closes. */
+@media (orientation: landscape) and (max-height: 240px) {
+  .root {
+    padding: 4px 24px;
+  }
+  .dialog {
+    gap: 8px;
+    padding: 10px 0;
+  }
+  .header {
+    padding: 0 24px;
+  }
+  .description,
+  .footer {
+    display: none;
+  }
+  .body {
+    margin-top: 0;
+  }
+}

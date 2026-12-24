@@ -45,6 +45,26 @@ function mountShell({ collapsed = false, width = 300 }: { collapsed?: boolean; w
   let footerActionOwner: SidebarFooterActionOwnerProps | undefined
   const brandMark = <span data-testid="custom-brand-mark">M</span>
   const brandName = <span data-testid="custom-brand-name">Custom Brand</span>
+  const renderSlot = vi.fn((
+    key: string,
+    owner: SidebarFooterActionOwnerProps | SidebarSectionOwnerProps | SidebarSettingsOwnerProps,
+  ) => {
+    if (key === 'sidebar.brand.mark') return brandMark
+    if (key === 'sidebar.brand.name') return brandName
+    // The header row's two seats and the nav rows: the browsing region's
+    // own occupants, left empty here so the region seat is unambiguous.
+    if (key === 'sidebar.header.leading' || key === 'sidebar.header.action' || key === 'sidebar.nav') return null
+    if (key === 'sidebar.settings') {
+      settingsOwner = owner
+      return <div data-testid="settings-seat" data-wide={owner.wide} />
+    }
+    if (key === 'sidebar.footer.action') {
+      footerActionOwner = owner
+      return <div data-testid="footer-action-seat" data-wide={owner.wide} />
+    }
+    regionOwner = owner as SidebarSectionOwnerProps
+    return <div data-testid="region" data-wide={owner.wide} />
+  })
   let current = { collapsed, width }
   const root = () => (
     <SidebarRoot
@@ -52,26 +72,7 @@ function mountShell({ collapsed = false, width = 300 }: { collapsed?: boolean; w
       useSessions={neverHook} useSessionPendingInteraction={useSessionPendingInteraction} useWorkspaces={neverHook}
       startSession={startSession} chooseWorkspace={chooseWorkspace} newSessionHref={newSessionHref}
       toggleSidebar={toggleSidebar} t={t}
-      renderSlot={((
-        key: string,
-        owner: SidebarFooterActionOwnerProps | SidebarSectionOwnerProps | SidebarSettingsOwnerProps,
-      ) => {
-        if (key === 'sidebar.brand.mark') return brandMark
-        if (key === 'sidebar.brand.name') return brandName
-        // The header row's two seats and the nav rows: the browsing region's
-        // own occupants, left empty here so the region seat is unambiguous.
-        if (key === 'sidebar.header.leading' || key === 'sidebar.header.action' || key === 'sidebar.nav') return null
-        if (key === 'sidebar.settings') {
-          settingsOwner = owner
-          return <div data-testid="settings-seat" data-wide={owner.wide} />
-        }
-        if (key === 'sidebar.footer.action') {
-          footerActionOwner = owner
-          return <div data-testid="footer-action-seat" data-wide={owner.wide} />
-        }
-        regionOwner = owner as SidebarSectionOwnerProps
-        return <div data-testid="region" data-wide={owner.wide} />
-      }) as SidebarRootComponentProps['renderSlot']}
+      renderSlot={renderSlot as SidebarRootComponentProps['renderSlot']}
     />
   )
   const view = render(root())
@@ -79,6 +80,7 @@ function mountShell({ collapsed = false, width = 300 }: { collapsed?: boolean; w
     startSession,
     chooseWorkspace,
     toggleSidebar,
+    renderSlot,
     regionOwner: () => {
       if (regionOwner === undefined) throw new Error('region owner not rendered')
       return regionOwner
@@ -197,6 +199,14 @@ describe('SidebarRoot shell', () => {
     expect(screen.queryByText('1.2.3-rc.4-0123456-dirty')).toBeNull()
     // The mark keeps its own fallback, so the brand still renders something.
     expect(container.querySelector('svg')).not.toBeNull()
+  })
+
+  it('leaves its contents as they are while the column opens and closes', () => {
+    const b = mountShell()
+    const drawn = b.renderSlot.mock.calls.length
+    b.rerender({ collapsed: true })
+    b.rerender({ collapsed: false })
+    expect(b.renderSlot).toHaveBeenCalledTimes(drawn)
   })
 
   it('hands the region its wide flag and clamps expandSidebar to the collapsed state', () => {

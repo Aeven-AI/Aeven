@@ -82,7 +82,7 @@ function failureText(error: unknown): string {
 }
 
 /**
- * How long a scan may stay visually silent before the floating "Loading…"
+ * How long a scan may stay visually silent before the floating "Loading"
  * pill appears. The stale view keeps rendering while a scan is in flight, so
  * a listing that settles inside this window swaps the panes with no
  * intermediate frame at all; only a genuinely slow host (a network mount, a

@@ -216,18 +216,6 @@
   font-weight: 400;
 }
 
-.statusDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--dsw-alias-label-tertiary);
-}
-
-.status[data-live] .statusDot {
-  background: var(--dsw-alias-state-error-primary);
-  animation: 1.4s ease-in-out infinite blink;
-}
-
 .timer {
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
@@ -468,14 +456,8 @@
   50% { transform: scale(1.04); opacity: 1; }
 }
 
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .ring,
-  .status[data-live] .statusDot {
+  .ring {
     animation: none !important;
   }
 

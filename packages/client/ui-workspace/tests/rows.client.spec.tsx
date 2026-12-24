@@ -656,6 +656,81 @@ describe('workspace browser rows', () => {
     }
   })
 
+  it('draws a row again only when something it shows has changed', () => {
+    const node: SessionNode = {
+      id: sid('still'), title: 'Still', blank: false, untitled: false, running: false,
+      runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
+    }
+    const onOpen = vi.fn()
+    // Each draw of a row reads its status label.
+    const label = vi.fn(makeTranslate(zh, commonZh))
+    const row = (next: SessionNode, currentId: string | undefined) => (
+      <SessionNodeItem node={next} currentId={currentId} onOpen={onOpen} drag={dragProps()} t={label} />
+    )
+    const view = render(row(node, 'one'))
+    expect(label).toHaveBeenCalled()
+    label.mockClear()
+    view.rerender(row({ ...node }, 'two'))
+    expect(label).not.toHaveBeenCalled()
+    view.rerender(row({ ...node }, 'still'))
+    expect(screen.getByRole('treeitem').getAttribute('aria-selected')).toBe('true')
+    view.rerender(row({ ...node, title: 'Renamed' }, 'still'))
+    expect(screen.getByText('Renamed')).toBeTruthy()
+  })
+
+  it('draws a Workspace row again only when something it shows has changed, and calls the newest functions', () => {
+    const group: GroupNode = {
+      key: 'still', workspaceId: wid('still'), isBuiltIn: false, managed: false, remote: false, shared: false, files: null, cwd: '/projects/still', createdAt: 0, label: 'Still',
+      sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
+    }
+    // Each draw of a row reads its controls' labels.
+    const label = vi.fn(makeTranslate(zh, commonZh))
+    const row = (next: GroupNode, onToggle: () => void, onRename: () => void, bind?: () => void) => (
+      <ProjectRowItem
+        group={next} onToggle={onToggle} onCreate={vi.fn()} t={label}
+        newSessionHref={() => ({ href: '/c/new-1', sessionId: sid('session-new-1') })}
+        actions={{ rename: onRename, delete: vi.fn(), bind }}
+      />
+    )
+    const first = vi.fn()
+    const newest = vi.fn()
+    const view = render(row(group, first, first))
+    expect(label).toHaveBeenCalled()
+    label.mockClear()
+    view.rerender(row({ ...group, sessions: [] }, newest, newest))
+    expect(label).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('treeitem'))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Still”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }))
+    expect(first).not.toHaveBeenCalled()
+    expect(newest).toHaveBeenCalledTimes(2)
+    // An action the row did not offer before, and another name, are drawn.
+    view.rerender(row(group, newest, newest, vi.fn()))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Still”的操作' }))
+    expect(screen.getByRole('menuitem', { name: '链接工作区' })).toBeTruthy()
+    view.rerender(row({ ...group, label: 'Renamed' }, newest, newest))
+    expect(screen.getByText('Renamed')).toBeTruthy()
+  })
+
+  it('keeps a row\'s ring when it becomes the selected Session, and lays the arrow over it', () => {
+    const node: SessionNode = {
+      id: sid('ring'), title: 'Ring', blank: false, untitled: false, running: false,
+      runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
+    }
+    const onOpen = vi.fn()
+    const row = (currentId: string) => <SessionNodeItem node={node} currentId={currentId} onOpen={onOpen} t={t} />
+    const view = render(row('other'))
+    const slot = screen.getByText('Ring').previousElementSibling as HTMLElement
+    const ring = slot.firstElementChild
+    expect(slot.querySelectorAll('svg')).toHaveLength(1)
+    view.rerender(row('ring'))
+    expect(slot.firstElementChild).toBe(ring)
+    expect(slot.querySelectorAll('svg')).toHaveLength(2)
+    view.rerender(row('other'))
+    expect(slot.firstElementChild).toBe(ring)
+    expect(slot.querySelectorAll('svg')).toHaveLength(1)
+  })
+
   it('draggable row wires start/end and gates hover/drop on an active same-group drag', () => {
     const node: SessionNode = {
       id: sid('s1'), title: 'Drag me', blank: false, untitled: false, running: false,

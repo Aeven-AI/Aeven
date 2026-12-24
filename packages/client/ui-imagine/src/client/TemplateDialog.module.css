@@ -216,7 +216,7 @@
    then the reading column, with the action row pinned to the card's foot and
    the fade across the card's full width. The detail column dissolves so the
    row's sticky frame is the card's scroll area rather than the column. */
-@media (max-width: 1024px) {
+@media (max-width: 1024px) and (orientation: portrait), (max-width: 1024px) and (min-height: 501px) {
   .dialog[role='dialog'],
   .portrait.dialog[role='dialog'] {
     width: min(680px, 100%);
@@ -270,7 +270,7 @@
 /* Phone width: the shell's phone card (this sheet's own widths would
    otherwise outrank it), and a strip whose thumbnails leave the
    next one peeking at the edge. */
-@media (max-width: 640px) {
+@media (max-width: 640px) and (orientation: portrait), (max-width: 640px) and (min-height: 501px) {
   .dialog[role='dialog'],
   .portrait.dialog[role='dialog'] {
     width: calc(100% + 16px);
@@ -382,4 +382,61 @@
 .addHint {
   color: var(--dsw-alias-label-tertiary);
   font-weight: 400;
+}
+
+/* A phone turned sideways keeps the two columns; the picture takes the height the strip leaves. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .stage {
+    flex: 1 1 0;
+    gap: 10px;
+  }
+
+  .view {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .slide,
+  .portrait .slide {
+    height: 100%;
+    aspect-ratio: auto;
+  }
+
+  .step {
+    opacity: 1;
+  }
+
+  .strip {
+    flex: none;
+  }
+
+  .thumb {
+    width: 72px;
+    border-radius: 12px;
+  }
+
+  .portrait .thumb {
+    width: 34px;
+  }
+
+  .dialog .detail {
+    flex: none;
+    width: 288px;
+  }
+
+  .fade {
+    width: 288px;
+  }
+
+  /* An A4 page shows whole, and the copy takes the rest. */
+  .portrait .stage {
+    flex: none;
+    width: calc((100vh - 114px) * 0.707 + 32px);
+    width: calc((100dvh - 114px) * 0.707 + 32px);
+  }
+
+  .portrait.dialog .detail {
+    flex: 1 1 0;
+    width: auto;
+  }
 }

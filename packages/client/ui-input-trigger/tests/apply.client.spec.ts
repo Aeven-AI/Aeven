@@ -54,7 +54,7 @@ describe('apply', () => {
     locale.setLocale('en')
     expect(t('skill')).toBe('Skills')
     expect(t('subagent')).toBe('Subagents')
-    expect(t('loading')).toBe('Loading…')
+    expect(t('loading')).toBe('Loading')
   })
 
   it('mounts ctx.inputTriggers once sessions is up, before any conversation service exists', async () => {

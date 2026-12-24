@@ -1,5 +1,5 @@
 /**
- * The "Available in Aeven Desktop" dialog: says why the request needs the reader's own computer, opens the same
+ * The "Available in Æven Desktop" dialog: says why the request needs the reader's own computer, opens the same
  * conversation in the installed desktop app through an `aeven://` link, and offers the download when nothing opens.
  */
 import { useEffect, useState } from 'react'

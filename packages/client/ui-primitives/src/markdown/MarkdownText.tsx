@@ -212,7 +212,9 @@ const PLUGINS = {
   math: katexPlugin({ strict: katexStrict }),
   cjk: cjkPlugin(),
   code: highlightPlugin(),
-  diagram: mermaidPlugin({ securityLevel: 'strict' }),
+  // Mermaid sizes each label's box from the typeface named here, and the stylesheet draws the label in the product
+  // typeface: naming another one here cuts the label's last letters off.
+  diagram: mermaidPlugin({ securityLevel: 'strict', fontFamily: 'var(--dsw-font-family, sans-serif)' }),
 }
 
 /**

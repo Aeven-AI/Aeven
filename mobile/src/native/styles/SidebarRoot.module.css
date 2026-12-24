@@ -1,0 +1,105 @@
+/* Added to the web's SidebarRoot.module.css. Below the breakpoint where the sidebar overlays the conversation, the web
+   widens it from zero, which natively lays the tree out on every frame. Here it keeps its open width and moves: the
+   column rides its right edge, and the rows move back by as much inside it, so the moving edge uncovers them in place. */
+@media screen and (max-width: 1024px) {
+  .root .content {
+    width: var(--dsw-aeven-sidebar-width);
+    transform: translateX(calc(-1 * var(--dsw-aeven-sidebar-width)));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root .panel {
+    width: 100%;
+    transition: opacity var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root .sideContent {
+    width: 100%;
+    transition: opacity var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root .sideContentInner {
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  /* The search stands still at its place, as the rows do, and fades with them. */
+  .root .headerLeading {
+    opacity: 0;
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      opacity var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root.visible .headerLeading {
+    opacity: 1;
+  }
+  /* What is on it fades in as on the right sidebar: after 40% of the slide, over half again as long as the slide. */
+  .root.visible .sideContent {
+    transition: opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-sidebar-transition-duration) * 0.4);
+  }
+  .root.visible .headerLeading,
+  .root.visible .headerActions {
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-sidebar-transition-duration) * 0.4);
+  }
+  /* The web's icons ride the panel's edge and are cut off where the search ends. Here the box that cuts stands still, as
+     the search does, and the icons move in it; the slot's own wrapper around them draws no box. */
+  .root .headerActions {
+    flex: 1 1 0;
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      opacity var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root .headerActions > * > * {
+    transform: translateX(calc(-1 * var(--dsw-aeven-sidebar-width)));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root.visible .headerActions,
+  .root.visible .headerActions > * > *,
+  .root.visible .content,
+  .root.visible .headerLeading,
+  .root.visible .sideContentInner {
+    transform: translateX(0px);
+  }
+  .root.visible .content {
+    slides-off: left;
+  }
+  /* A finger can start beside the sidebar as well. */
+  .root.visible .contentBlocker {
+    slides-off: beside;
+  }
+}
+
+/* What the scrim covers blurs itself (AppFrame.module.css). */
+@media screen and (max-width: 1024px) and (content-blur: gpu) {
+  .root .contentBlocker,
+  .root.visible .contentBlocker {
+    backdrop-filter: none;
+  }
+}
+
+/* The system's blur loses its effect in a box that is not fully opaque, so only its strength fades. The web's column has
+   no width once it closes, and the blur is gone at once; here it covers the window until it has faded. */
+@media screen and (max-width: 1024px) and (content-blur: system) {
+  .root .contentBlocker {
+    width: 100vw;
+    opacity: 1;
+    pointer-events: none;
+    transition: backdrop-filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .root.visible .contentBlocker {
+    pointer-events: auto;
+  }
+}
+
+@media screen and (min-width: 1025px) {
+  .root .panel {
+    bottom: calc(-2px - env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* The strip beside the camera, which the page itself keeps clear of. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .root.visible .panel {
+    box-shadow: calc(-1 * env(safe-area-inset-left, 0px)) 0 0 0 var(--dsw-specific-sidebar-fill);
+  }
+}

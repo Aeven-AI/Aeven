@@ -29,9 +29,9 @@ export interface MoreMenuProps {
   onColorScheme?: (scheme: BrowserColorScheme) => void
   /** Step the zoom by one level, or reset it with 0; absent hides the row. */
   onZoom?: (direction: -1 | 0 | 1) => void
-  /** Clear the browser's cookies; absent hides the row with the cache row. */
+  /** Clear the browser's cookies; absent hides the row. */
   onClearCookies?: () => void
-  /** Clear the browser's HTTP cache; absent hides the row with the cookies row. */
+  /** Clear the browser's HTTP cache; absent hides the row. */
   onClearCache?: () => void
   t: (key: SidebarBrowserKey) => string
 }
@@ -89,11 +89,9 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
         </span>
       ),
     }],
-    ...props.onClearCache === undefined || props.onClearCookies === undefined ? [] : [
-      { type: 'separator', id: 'sep-data' } as const,
-      { id: 'clear-cache', label: t('menu.clearCache') },
-      { id: 'clear-cookies', label: t('menu.clearCookies') },
-    ],
+    ...props.onClearCache === undefined && props.onClearCookies === undefined ? [] : [{ type: 'separator', id: 'sep-data' } as const],
+    ...props.onClearCache === undefined ? [] : [{ id: 'clear-cache', label: t('menu.clearCache') }],
+    ...props.onClearCookies === undefined ? [] : [{ id: 'clear-cookies', label: t('menu.clearCookies') }],
     ...props.onOpenDevTools === undefined ? [] : [
       { type: 'separator', id: 'sep-devtools' } as const,
       { id: 'devtools', label: t('menu.devtools'), disabled },

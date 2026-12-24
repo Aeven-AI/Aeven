@@ -1209,6 +1209,32 @@
   padding: 8px 24px 24px;
 }
 
+/* On a phone turned sideways the heading and the buttons stay, and what lies between them scrolls under a fade. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .publishHeader,
+  .publishFooter {
+    flex: none;
+  }
+
+  .publishBody {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .publishBody[data-fade-top] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px);
+  }
+
+  .publishBody[data-fade-bottom] {
+    mask-image: linear-gradient(to top, transparent, black 24px);
+  }
+
+  .publishBody[data-fade-top][data-fade-bottom] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent);
+  }
+}
+
 /* A footer action: at least 92px wide, on one line beside an error, with a 16px spinner while busy. */
 .publishAction {
   flex: none;

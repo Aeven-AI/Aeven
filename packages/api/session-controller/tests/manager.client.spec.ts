@@ -68,6 +68,30 @@ describe('list lifecycle', () => {
     expect(snapshot.items.map(i => i.sessionId)).toEqual([S2, S1])
   })
 
+  it('shows the rows of the last visit until the Host answers, none of them running', async () => {
+    const api = new FakeApiClient()
+    const gate = deferred<Awaited<ReturnType<FakeApiClient['onList']>>>()
+    api.onList = () => gate.promise
+    const kept = new Map<string, () => unknown>([['sessions', () => [
+      { ...summary(S1, { running: true }), projections: { asOfSeq: 3, values: { title: 'Kept title' } } },
+    ]]])
+    const manager = new SessionManager({
+      ...fakeRemote(api),
+      $kept: { read: name => Promise.resolve(kept.get(name)?.()), write: (name, make) => { kept.set(name, make) } },
+    })
+    const refresh = manager.refreshList()
+    await vi.waitFor(() => { expect(manager.getListSnapshot().phase).toBe('ready') })
+    expect(manager.getListSnapshot()).toMatchObject({ state: 'loading', items: [{ sessionId: S1, running: false, title: 'Kept title' }] })
+
+    gate.resolve(ok({ items: [
+      summary(S2, { updatedAt: 200 }),
+      { ...summary(S1, { running: true }), projections: { asOfSeq: 5, values: { title: 'New title' } } },
+    ] as never[] }))
+    await refresh
+    expect(manager.getListSnapshot().items).toMatchObject([{ sessionId: S2 }, { sessionId: S1, running: true, title: 'New title' }])
+    expect(kept.get('sessions')?.()).toMatchObject([{ sessionId: S2 }, { sessionId: S1, projections: { values: { title: 'New title' } } }])
+  })
+
   it('asks after a reconnect only for rows that differ from the ones it holds, and keeps its rows when none does', async () => {
     const api = new FakeApiClient()
     api.onList = () => Promise.resolve(ok({ items: [summary(S1)] as never[], revision: 'r1' }))

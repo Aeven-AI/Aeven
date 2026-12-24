@@ -650,16 +650,16 @@ describe('DetailsPanel Output section', () => {
     expect(view.getByText('row-0')).toBeTruthy()
   })
 
-  it('a running terminal call shows the prompt line, not the 运行中… placeholder', () => {
+  it('a running terminal call shows the prompt line, not the 运行中 placeholder', () => {
     const view = mount(snapshot({ runningCalls: [running()] }), target)
     expect(view.getByText('ls -la')).toBeTruthy()
-    expect(view.queryByText('运行中…')).toBeNull()
+    expect(view.queryByText('运行中', { selector: ':not([class*="runStateLabel"])' })).toBeNull()
     expect(runStateOf(view.container)).toBe('ongoing')
   })
 
-  it('a running non-terminal call keeps the 运行中… placeholder', () => {
+  it('a running non-terminal call keeps the 运行中 placeholder', () => {
     const view = mount(snapshot({ runningCalls: [running({ argsRaw: shellArgs({ run_in_background: true }) })] }), target)
-    expect(view.getByText('运行中…')).toBeTruthy()
+    expect(view.getByText('运行中')).toBeTruthy()
   })
 
   it('a non-terminal result keeps the flattened pre with its error styling', () => {
@@ -694,7 +694,7 @@ describe('DetailsPanel Output section', () => {
         ],
       })],
     }), target)
-    expect(view.queryByText('运行中…')).toBeNull()
+    expect(view.queryByText('运行中', { selector: ':not([class*="runStateLabel"])' })).toBeNull()
     expect(view.getByText('ls -la')).toBeTruthy()
     expect(runStateOf(view.container)).toBe('ongoing')
   })

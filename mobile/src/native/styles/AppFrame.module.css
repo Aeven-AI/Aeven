@@ -1,0 +1,108 @@
+/* Added to the web's AppFrame.module.css. The open left sidebar's scrim blurs what it covers; where the GPU can blur a
+   view's own content, the covered columns do it themselves, on the scrim's curve and by its amount. */
+@media screen and (max-width: 1024px) and (content-blur: gpu) {
+  .frame .centerCol,
+  .frame .cornerDock {
+    filter: blur(0px);
+    transition: filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  /* The corner stays under the sidebar until that has gone. */
+  .frame .cornerDock {
+    transition:
+      filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      z-index 0s linear var(--dsw-aeven-sidebar-transition-duration);
+  }
+  .frame:not([data-sidebar-collapsed]) .cornerDock {
+    transition: filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+  .frame:not([data-sidebar-collapsed]) .centerCol,
+  .frame:not([data-sidebar-collapsed]) .cornerDock {
+    filter: blur(2px);
+  }
+}
+
+/* Both sidebars slide in a quarter of a second, as Android's own drawers do, and on one curve, opening and closing, so
+   the two feel the same. What is on them, the blur and the header read the same values. */
+@media screen and (max-width: 1024px) {
+  .frame {
+    --dsw-aeven-sidebar-transition-duration: 250ms;
+    --dsw-aeven-rightbar-transition-duration: 250ms;
+    --dsw-aeven-sidebar-transition-timing: var(--dsw-aeven-rightbar-transition-timing);
+  }
+}
+
+/* The left sidebar (50) lies over the right one at all times, its closing included. The web drops the right one to this
+   level only while the left is open. */
+@media screen and (max-width: 1024px) {
+  .frame .detailsCol,
+  .frame[data-rightbar-overlay] .rightbarCol {
+    z-index: 49;
+  }
+}
+
+/* An overlaying right sidebar hangs out of a column without width. Android gives a touch to a native view (a scroller, a
+   page, the terminal) only inside its parents, so the column has the panel's width and lets touches beside it through. */
+.frame[data-rightbar-overlay] .rightbarCol {
+  width: var(--avn-frame-rightbar-open-width);
+  pointer-events: none;
+}
+
+/* The cover of a conversation that loads lies right over the conversation. The web has it over the sidebars and moves its
+   edge with the left one; under them it needs no movement, and the corner's controls are never behind it, wherever they
+   stand while the left sidebar leaves. The bar's own buttons (30) stay in sight above it, which the web covers. */
+@media screen and (max-width: 1024px) {
+  .frame .coverLayer,
+  .frame[data-sidebar-collapsed] .coverLayer {
+    left: 0;
+    z-index: 29;
+    transition: background-color 160ms linear;
+  }
+  /* The open conversation fades out from the tap on another one (sidebar-slide.ts), until the cover is up. */
+  .frame .coverLayer[data-leaving] {
+    background-color: var(--dsw-alias-bg-base);
+  }
+}
+
+/* Beside the conversation as well, on a tablet, the sidebars reach the screen's bottom edge. */
+@media screen and (min-width: 1025px) {
+  .frame {
+    overflow: visible;
+  }
+  .frame .coverLayer {
+    bottom: calc(-1 * env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* The right sidebar in full screen: its column spans the window without moving the conversation, below the corner's
+   controls. The web fixes the column's content to the window instead, which a native box inside a clip cannot do. */
+:global(html[data-avn-rightbar-fullscreen]) .frame:not([data-rightbar-collapsed]) .rightbarCol {
+  position: relative;
+  z-index: 51;
+  width: 100vw;
+  margin-left: calc(var(--avn-frame-rightbar-width) - 100vw);
+  --avn-frame-rightbar-open-width: 100vw;
+  transition: none;
+}
+
+/* On a phone turned sideways both sidebars go on beside the camera. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .frame {
+    overflow: visible;
+  }
+}
+
+/* The corner's controls leave with the conversation's bar while one types sideways; a sidebar keeps them. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .frame[data-rightbar-collapsed] .cornerDock {
+    transition:
+      filter var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      z-index 0s linear var(--dsw-aeven-sidebar-transition-duration),
+      opacity 150ms linear;
+  }
+}
+@media (orientation: landscape) and (max-height: 240px) {
+  .frame[data-rightbar-collapsed] .cornerDock {
+    visibility: hidden;
+    opacity: 0;
+  }
+}

@@ -28,7 +28,7 @@ export function apply(ctx: ClientContext): void {
   const dictionaries: [locale: string, dict: Record<string, string>][] = [
     ['en', {
       'name.title': 'New workspace',
-      'name.hint': 'A workspace keeps related conversations, and what Aeven learns about the project, together.',
+      'name.hint': 'A workspace keeps related conversations, and what Æven learns about the project, together.',
       'name.label': 'Workspace name',
       'name.placeholder': 'Workspace name',
       'name.create': 'Create',
@@ -36,7 +36,7 @@ export function apply(ctx: ClientContext): void {
     }],
     ['zh', {
       'name.title': '新建工作区',
-      'name.hint': '工作区把相关的对话以及 Aeven 对该项目的了解放在一起。',
+      'name.hint': '工作区把相关的对话以及 Æven 对该项目的了解放在一起。',
       'name.label': '工作区名称',
       'name.placeholder': '工作区名称',
       'name.create': '创建',
@@ -44,7 +44,7 @@ export function apply(ctx: ClientContext): void {
     }],
     ['es', {
       'name.title': 'Nuevo espacio de trabajo',
-      'name.hint': 'Un espacio de trabajo reúne conversaciones relacionadas y lo que Aeven aprende del proyecto.',
+      'name.hint': 'Un espacio de trabajo reúne conversaciones relacionadas y lo que Æven aprende del proyecto.',
       'name.label': 'Nombre del espacio de trabajo',
       'name.placeholder': 'Nombre del espacio de trabajo',
       'name.create': 'Crear',

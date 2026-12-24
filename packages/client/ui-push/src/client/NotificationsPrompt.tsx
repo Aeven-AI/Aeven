@@ -83,7 +83,7 @@ export function NotificationsPrompt(props: NotificationsPromptProps) {
         open={asking && quiet}
         onClose={dismiss}
         title={t('title')}
-        description={t('info')}
+        description={t('description')}
         closeLabel={t('close')}
         footer={(
           <div className={css.actions}>

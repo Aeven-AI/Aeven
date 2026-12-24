@@ -842,7 +842,14 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
   padding: 0;
+}
+
+.setupBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .setupTitle {
@@ -972,6 +979,44 @@
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+}
+
+/* On a phone turned sideways the title and the buttons stay, and what lies between them scrolls under a fade. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .setupDialog {
+    max-height: 100%;
+  }
+
+  .setup {
+    overflow: hidden;
+  }
+
+  .setupTitle,
+  .setupFooter {
+    flex: none;
+  }
+
+  .setupBody {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .setupBody > * {
+    flex: none;
+  }
+
+  .setupBody[data-fade-top] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px);
+  }
+
+  .setupBody[data-fade-bottom] {
+    mask-image: linear-gradient(to top, transparent, black 24px);
+  }
+
+  .setupBody[data-fade-top][data-fade-bottom] {
+    mask-image: linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent);
+  }
 }
 
 .setupError {

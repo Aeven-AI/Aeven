@@ -11,12 +11,11 @@ import { downloadPhoneFile, knownPhoneListing, phoneListing, type ListingFields,
 import { AppStoreSteps, PageButton } from './AppStoreSteps.tsx'
 import { AppPicture, type PhoneAppProps } from './InstallButton.tsx'
 import { PhoneSheet, SheetNote, SheetProblem, Step, Steps } from './PhoneSheet.tsx'
+import { iconOf } from './store-icon.ts'
 import { AppStoreMark, GooglePlayMark } from './StoreMarks.tsx'
 import { usePhoneBuild } from './use-phone-build.ts'
 import css from './PhoneSheet.module.css'
 
-/** The width and height of the icon both stores take, in pixels. */
-const ICON_SIZE = 1024
 /** The longest name either store takes, and the longest description. */
 const NAME_LENGTH = 30
 const DESCRIPTION_LENGTH = 4000
@@ -37,24 +36,6 @@ async function base64Of(file: Blob): Promise<string> {
     reader.readAsDataURL(file)
   })
   return address.slice(address.indexOf(',') + 1)
-}
-
-/** A picture cut square and set on white, as both stores take an icon: a PNG with nothing transparent. */
-async function iconOf(file: Blob): Promise<Blob> {
-  const canvas = document.createElement('canvas')
-  canvas.width = ICON_SIZE
-  canvas.height = ICON_SIZE
-  const pen = canvas.getContext('2d')
-  if (pen === null) throw new Error('This browser cannot draw the icon.')
-  const picture = await createImageBitmap(file)
-  pen.fillStyle = '#ffffff'
-  pen.fillRect(0, 0, ICON_SIZE, ICON_SIZE)
-  const side = Math.min(picture.width, picture.height)
-  pen.drawImage(picture, (picture.width - side) / 2, (picture.height - side) / 2, side, side, 0, 0, ICON_SIZE, ICON_SIZE)
-  picture.close()
-  return await new Promise((resolve, reject) => {
-    canvas.toBlob((drawn) => { if (drawn === null) reject(new Error('The icon could not be drawn.')); else resolve(drawn) }, 'image/png')
-  })
 }
 
 /** The Launch modal's app, whether it is open, and the way to the conversation's composer. */

@@ -1,0 +1,14 @@
+/* Added to the web's ChatView.module.css. Rows far from the reader keep their height and drop their views. */
+.flowItem {
+  content-visibility: auto;
+}
+/* `keeps-rows`: the native scroller holds the row at its top edge where the reader has it, whatever changes height above. */
+.column {
+  keeps-rows: yes;
+}
+
+/* The web hides a folded step with an attribute set once the row is in. Known from the first drawing, the row is drawn
+   once instead of three times. */
+.flowItem[data-turn-process-hidden] {
+  display: none;
+}

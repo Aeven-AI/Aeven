@@ -577,9 +577,22 @@
   pointer-events: none;
 }
 
-.widthHandle:hover::after,
 .widthHandle[data-dragging]::after {
   opacity: 1;
+}
+
+/* A touch leaves its target hovered, which would leave the rule standing. */
+@media (hover: hover) {
+  .widthHandle:hover::after {
+    opacity: 1;
+  }
+}
+
+/* A phone's column has no width to choose, and a strip would take the scrolls that start in the margin. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .widthHandles {
+    display: none;
+  }
 }
 
 /* The rule is drawn for the light surface: 10% black over the dark

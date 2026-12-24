@@ -13,7 +13,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
-import { Button, IconCloseOutline16, IconPlusOutline20, Modal } from '@aeven/client-ui-primitives'
+import { Button, IconCloseOutline16, IconPlusOutline20, Modal, ScrollFade } from '@aeven/client-ui-primitives'
 import type { InputActions } from '@aeven/client-ui-conversation/client'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type {} from './locales.ts'
@@ -166,7 +166,7 @@ export function PromptDialog({ prompt, inputActions, t, onClose }: {
               <IconCloseOutline16 size={14} />
             </button>
           </div>
-          <div className={`${css.body} no-scrollbar`}>
+          <ScrollFade className={`${css.body} no-scrollbar`}>
             <section className={css.section}>
               <div className={css.sectionHead}>
                 <span className={css.sectionLabel}>{t('dialog.aspect.label')}</span>
@@ -234,7 +234,7 @@ export function PromptDialog({ prompt, inputActions, t, onClose }: {
                 </div>
               </section>
             )}
-          </div>
+          </ScrollFade>
           <div className={css.foot}>
             {notice !== null && <p className={css.notice} role="alert">{notice}</p>}
             <Button variant="primary" className={css.try} onClick={apply}>{t('dialog.try')}</Button>

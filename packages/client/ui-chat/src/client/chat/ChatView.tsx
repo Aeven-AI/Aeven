@@ -21,6 +21,7 @@ import { turnRailMarks, type TurnRailMark } from './turn-rail-marks.ts'
 import { callsAeven } from '@aeven/session/group'
 import type { SessionSeq } from '@aeven/session/types'
 import a11yCss from './accessibility.module.css'
+import { heightAbove } from './runway.ts'
 import css from './ChatView.module.css'
 
 const FOLLOW_THRESHOLD = 24
@@ -36,6 +37,9 @@ const OLDER_PREFETCH_MARGIN = 1500
  * reader has that many screens left to travel while it is out.
  */
 const OLDER_PREFETCH_SCREENS = 8
+
+/** Longest time older pages wait for a just-opened conversation to paint. */
+const OPENING_PAINT_MS = 1000
 
 /** Active column host when present; otherwise the view-local scroller. */
 function scrollerOf(from: HTMLElement): HTMLElement {
@@ -587,9 +591,14 @@ export const ChatView = memo(function ChatView({
     let rect = row.getBoundingClientRect()
     const shift = rect.top - viewportTop + el.scrollTop - anchor.offset
     if (Math.abs(shift) > 0.5) {
-      const before = el.scrollTop
-      el.scrollTop = before + shift
-      observedTopRef.current += el.scrollTop - before
+      // The mobile app's scroller moves with its rows natively, in the frame that draws them; only the ledger follows.
+      if (columnRef.current !== null && getComputedStyle(columnRef.current).getPropertyValue('keeps-rows') !== '') {
+        observedTopRef.current += shift
+      } else {
+        const before = el.scrollTop
+        el.scrollTop = before + shift
+        observedTopRef.current += el.scrollTop - before
+      }
       rect = row.getBoundingClientRect()
     }
     // Re-select only once the row no longer covers the top edge: most frames
@@ -598,6 +607,15 @@ export const ChatView = memo(function ChatView({
       ? { key: anchor.key, offset: rect.top - viewportTop + el.scrollTop }
       : readingAnchor(local, el)
   }
+
+  /** Idle callback that ends the opening; paging waits for it. */
+  const openingIdleRef = useRef<number | null>(null)
+  const endOpening = useCallback(() => {
+    if (openingIdleRef.current === null) return
+    window.cancelIdleCallback(openingIdleRef.current)
+    openingIdleRef.current = null
+  }, [])
+  useEffect(() => endOpening, [endOpening])
 
   const toBottom = (el: HTMLElement): void => {
     anchorRef.current = null
@@ -681,8 +699,16 @@ export const ChatView = memo(function ChatView({
       lastSubmissionIdRef.current = lastSubmissionId
       followSigRef.current = followSig
       // A tail page shorter than the scrollport leaves nothing to scroll:
-      // fill it here so history is reachable without a reader gesture.
-      maybeLoadOlderRef.current()
+      // fill it here so history is reachable without a reader gesture. A taller
+      // one is on screen first: older pages render only once it has painted.
+      if (el.scrollHeight > el.clientHeight && typeof window.requestIdleCallback === 'function') {
+        openingIdleRef.current = window.requestIdleCallback(() => {
+          openingIdleRef.current = null
+          maybeLoadOlderRef.current()
+        }, { timeout: OPENING_PAINT_MS })
+      } else {
+        maybeLoadOlderRef.current()
+      }
       return
     }
     // Prepend (head seq decreased) away from the floor: the hold above keeps
@@ -754,6 +780,7 @@ export const ChatView = memo(function ChatView({
       const top = el.scrollTop
       const movedByReader = Math.abs(top - deliveredTop) > 0.5
       if (movedByReader) {
+        endOpening()
         // Any upward reader movement leaves the live tail immediately. Moving
         // back down re-arms following only once the reader reaches its margin.
         atBottomRef.current = !detached && top > deliveredTop
@@ -1189,7 +1216,7 @@ export const ChatView = memo(function ChatView({
    * takes priority when the window is short enough to reach both margins.
    */
   maybeLoadOlderRef.current = () => {
-    if (openState !== 'open' || loadingOlder) return
+    if (openState !== 'open' || loadingOlder || openingIdleRef.current !== null) return
     if (eventNavigation !== null) return
     if (eventNavigationLoadRef.current !== null) return
     const local = listRef.current
@@ -1206,7 +1233,7 @@ export const ChatView = memo(function ChatView({
       loadNewer()
       return
     }
-    if (hasMore && !(el.scrollTop > margin && scrollable)) loadOlder()
+    if (hasMore && !(heightAbove(el) > margin && scrollable)) loadOlder()
   }
 
   // ChatView commits inside a resident shell whose sticky composer and cover

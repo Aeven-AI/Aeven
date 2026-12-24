@@ -1,0 +1,7 @@
+/* Added to the web's SearchDialog.module.css. Above a keyboard sideways the panel takes all the room there is. */
+@media (orientation: landscape) and (max-height: 240px) {
+  .panel {
+    height: calc(100% - 8px);
+    --dsw-aeven-page-inset: 10px;
+  }
+}

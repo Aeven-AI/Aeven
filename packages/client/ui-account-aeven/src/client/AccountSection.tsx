@@ -8,6 +8,8 @@ import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@a
 import { externalWindow, MfaForm, useChangesWhileShown } from '@aeven/client-ui-primitives'
 import type { AevenReader } from '@aeven/client-ui-auth-aeven'
 import { Avatar } from './Avatar.tsx'
+import { feePercent, StoreDialog, StoreFailure, type StoreChange } from './StoreDialog.tsx'
+import { STORE_NAME, type StoreAccess, type StoreItem } from './store.ts'
 import type { AccountReader } from './AccountMenu.tsx'
 import {
   MICROS_PER_USD,
@@ -84,6 +86,8 @@ export interface AccountSectionInjected {
    * @returns when the account will be erased, as an ISO date.
    */
   requestDeletion: (email: string, code?: string) => Promise<{ readonly purgeAt: string }>
+  /** The phone's app store, the only way to pay in the phone app; absent everywhere else, where Stripe takes payments. */
+  store?: StoreAccess
 }
 
 /** Full component props assembled by the slot renderer. */
@@ -154,12 +158,40 @@ function priceOf(plan: CloudPlan): number {
 }
 
 /**
- * What a plan lets the reader spend in one period: the monthly price rounded up to the dollar.
+ * What a plan lets the reader spend in one period: the monthly price rounded up to the dollar, or a week's share of it
+ * for a plan bought through an app store.
  * @param plan - the plan.
+ * @param weekly - whether a period is a week.
  * @returns the allowance in micros.
  */
-function allowanceOf(plan: CloudPlan): number {
-  return Math.ceil(priceOf(plan) / MICROS_PER_USD) * MICROS_PER_USD
+function allowanceOf(plan: CloudPlan, weekly: boolean): number {
+  const month = Math.ceil(priceOf(plan) / MICROS_PER_USD) * MICROS_PER_USD
+  return weekly ? Math.ceil(month * 12 / 52) : month
+}
+
+/** What the page shows of the phone's app store: the store, and what it has on sale here. */
+interface StoreOffer {
+  readonly access: StoreAccess
+  readonly items: readonly StoreItem[]
+  /** Address of the pages with the terms and the privacy policy; absent where the deployment names none. */
+  readonly legalUrl: string | undefined
+}
+
+/** What the page reads below `/api/cloud` before it draws. */
+const ROUTES = {
+  usage: '/usage', subscription: '/subscription', options: '/topup/options', wallet: '/wallet', plans: '/plans', payments: '/payments',
+} as const
+
+/**
+ * Read what the page draws before it opens, so its first visit finds the answers as a later one does.
+ * @param face - the account face.
+ */
+export function warmAccountSection({ cloud, security, store }: Pick<AccountSectionInjected, 'cloud' | 'security' | 'store'>): void {
+  const reads: Promise<unknown>[] = Object.values(ROUTES).map(path => cloud(path))
+  if (security.cached() === undefined) reads.push(security.read())
+  if (store !== undefined && store.cached() === undefined) reads.push(store.items())
+  // The page reads a failed one again and shows its error there.
+  void Promise.allSettled(reads)
 }
 
 /**
@@ -246,13 +278,25 @@ function useTwoFactor(security: AccountSectionInjected['security']): {
  */
 export function AccountSection(props: AccountSectionProps) {
   const { t, cloud, cached } = props
-  const usage = useLoad<CloudUsage>(cloud, cached, '/usage')
-  const subscription = useLoad<CloudSubscription>(cloud, cached, '/subscription')
-  const options = useLoad<TopUpOptions>(cloud, cached, '/topup/options')
-  const wallet = useLoad<CloudWallet>(cloud, cached, '/wallet')
-  const plans = useLoad<CloudPlans>(cloud, cached, '/plans')
-  const payments = useLoad<CloudPayments>(cloud, cached, '/payments')
+  const usage = useLoad<CloudUsage>(cloud, cached, ROUTES.usage)
+  const subscription = useLoad<CloudSubscription>(cloud, cached, ROUTES.subscription)
+  const options = useLoad<TopUpOptions>(cloud, cached, ROUTES.options)
+  const wallet = useLoad<CloudWallet>(cloud, cached, ROUTES.wallet)
+  const plans = useLoad<CloudPlans>(cloud, cached, ROUTES.plans)
+  const payments = useLoad<CloudPayments>(cloud, cached, ROUTES.payments)
   const twoFactor = useTwoFactor(props.security)
+  const { store: access } = props
+  const readStore = useCallback(<T,>() => (access === undefined ? Promise.resolve([]) : access.items()) as Promise<T>, [access])
+  const cachedStore = useCallback(() => access === undefined ? [] : access.cached(), [access])
+  const storeItems = useLoad<readonly StoreItem[]>(readStore, cachedStore, '/store')
+  const helpCenterUrl = props.reader()?.helpCenterUrl
+  const store: StoreOffer | undefined = access === undefined
+    ? undefined
+    : {
+      access,
+      items: storeItems.state.status === 'ready' ? storeItems.state.value : [],
+      legalUrl: helpCenterUrl === undefined ? undefined : `${helpCenterUrl}/${t('helpCenter.locale')}/docs`,
+    }
   const refreshPlan = useCallback(async () => {
     void usage.refresh()
     return subscription.refresh()
@@ -279,9 +323,9 @@ export function AccountSection(props: AccountSectionProps) {
   // pixels, and the usage group only exists once `/usage` has answered. The
   // latch lets a group be retried from its own error row without the rest of
   // the page collapsing back to the spinner.
-  const settled = [subscription, usage, options, wallet, plans, payments].every(load => load.state.status !== 'loading')
+  const settled = [subscription, usage, options, wallet, plans, payments, storeItems].every(load => load.state.status !== 'loading')
     && twoFactor.state.status !== 'loading'
-  const [painted, setPainted] = useState(false)
+  const [painted, setPainted] = useState(settled)
   useEffect(() => {
     if (settled) setPainted(true)
   }, [settled])
@@ -306,6 +350,7 @@ export function AccountSection(props: AccountSectionProps) {
                 subscription={value}
                 plans={plans.state.status === 'ready' ? plans.state.value : undefined}
                 usage={usage.state.status === 'ready' ? usage.state.value : undefined}
+                store={store}
                 refresh={refreshPlan}
               />
             )}
@@ -320,6 +365,7 @@ export function AccountSection(props: AccountSectionProps) {
                 cloud={cloud}
                 usage={value}
                 options={options.state.status === 'ready' ? options.state.value : undefined}
+                store={store}
                 refresh={refreshBalance}
               />
             )}
@@ -475,19 +521,28 @@ type PlanFlow =
   | { readonly phase: 'checkout'; readonly plan: CloudPlan }
   | { readonly phase: 'done'; readonly plan: CloudPlan }
   | { readonly phase: 'soon'; readonly plan: CloudPlan }
+  /** The phone app's payment dialog. */
+  | { readonly phase: 'storeFailed'; readonly error: unknown }
+  | { readonly phase: 'store'; readonly plan: CloudPlan; readonly item: StoreItem; readonly change: StoreChange }
   | { readonly phase: 'failed' }
 
-function Plans({ t, cloud, subscription, plans, usage, refresh }: {
+function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
   readonly t: Translate
   readonly cloud: AccountSectionInjected['cloud']
   readonly subscription: CloudSubscription
   readonly plans: CloudPlans | undefined
   readonly usage: CloudUsage | undefined
+  readonly store: StoreOffer | undefined
   readonly refresh: () => Promise<CloudSubscription | undefined>
 }) {
   const [flow, setFlow] = useState<PlanFlow>({ phase: 'idle' })
   const offered = plans?.plans ?? []
-  const enabled = plans?.subscriptionsEnabled === true
+  const itemOf = (plan: CloudPlan) => store?.items.find(item => item.planId === plan.id)
+  /** Whether the phone's store sells plans here, by the week; until it does, the page shows the web's monthly prices. */
+  const weekly = store?.items.some(item => item.kind === 'plan') === true
+  const seller = subscription.managed ? subscription.provider ?? 'stripe' : null
+  // A plan is changed where it was bought: nobody else can change what its buyer pays.
+  const elsewhere = seller !== null && seller !== (store?.access.id ?? 'stripe')
   const used = usage?.allowance.usedPercent
   const currentIndex = offered.findIndex(plan => plan.id === subscription.plan)
   const current = offered[currentIndex]
@@ -543,8 +598,27 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
     )
   }
 
+  const manageInStore = () => {
+    const current = store?.items.find(item => item.planId === subscription.plan)
+    store?.access.manage(current?.productId).catch((error: unknown) => { setFlow({ phase: 'storeFailed', error }) })
+  }
+
+  const restore = () => {
+    setFlow({ phase: 'working' })
+    store?.access.restore().then(() => refresh()).then(
+      () => { setFlow({ phase: 'idle' }) },
+      (error: unknown) => { setFlow({ phase: 'storeFailed', error }) },
+    )
+  }
+
   const choose = (plan: CloudPlan, index: number) => {
-    if (!enabled) {
+    if (store !== undefined) {
+      const item = itemOf(plan)
+      if (plan.id === FREE_PLAN) manageInStore()
+      else if (item !== undefined) setFlow({ phase: 'store', plan, item, change: seller === null ? 'first' : index > currentIndex ? 'upgrade' : 'downgrade' })
+      return
+    }
+    if (plans?.subscriptionsEnabled !== true) {
       setFlow({ phase: 'soon', plan })
       return
     }
@@ -557,6 +631,7 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
   }
 
   const busy = flow.phase === 'working'
+  const changing = subscription.cancelAtPeriodEnd || subscription.pendingPlan !== null
   const currentName = current === undefined ? subscription.planName : planName(current, t)
 
   let statusLine: string
@@ -595,7 +670,38 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
         )}
       </div>
 
-      {subscription.managed && (
+      {elsewhere && (
+        <div className={css.row}>
+          <span className={css.rowText}>
+            <span className={css.title}>{t('plan.billing')}</span>
+            <span className={css.desc}>
+              {seller === 'stripe' ? t('store.managedWeb') : t('store.managedStore', { store: STORE_NAME[seller] })}
+            </span>
+          </span>
+        </div>
+      )}
+      {subscription.managed && !elsewhere && store !== undefined && (
+        <div className={css.row}>
+          <span className={css.rowText}>
+            <span className={css.title}>{t('plan.billing')}</span>
+            <span className={css.desc}>{t('store.manageNote', { store: STORE_NAME[store.access.id] })}</span>
+          </span>
+          <button type="button" className={css.pill} onClick={manageInStore}>
+            {t('store.manage')}
+            <IconRightUpOutline16 size={14} />
+          </button>
+        </div>
+      )}
+      {!subscription.managed && store !== undefined && (
+        <div className={css.row}>
+          <span className={css.rowText}>
+            <span className={css.title}>{t('store.restoreTitle')}</span>
+            <span className={css.desc}>{t('store.restoreNote', { store: STORE_NAME[store.access.id] })}</span>
+          </span>
+          <button type="button" className={css.pill} aria-busy={busy || undefined} onClick={() => { if (!busy) restore() }}>{t('store.restore')}</button>
+        </div>
+      )}
+      {subscription.managed && !elsewhere && store === undefined && (
         <div className={css.row}>
           <span className={css.rowText}>
             <span className={css.title}>{t('plan.billing')}</span>
@@ -633,14 +739,21 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
             // the tile says which plan is being recommended, so no action
             // needs a fill of its own.
             const pill = `${css.pill} ${css.planAction}`
+            const item = itemOf(plan)
             let action: ReactNode
-            if (isCurrent && subscription.managed && subscription.cancelAtPeriodEnd) {
+            if (elsewhere && !isCurrent) {
+              action = null
+            } else if (isCurrent && !elsewhere && store !== undefined && changing) {
+              action = <button type="button" className={pill} onClick={manageInStore}>{t('store.manage')}</button>
+            } else if (isCurrent && elsewhere) {
+              action = <button type="button" className={pill} disabled>{t('plan.current')}</button>
+            } else if (isCurrent && subscription.managed && subscription.cancelAtPeriodEnd) {
               action = <button type="button" className={pill} aria-busy={busy || undefined} onClick={() => { if (!busy) act('/subscription/resume') }}>{t('plan.resume')}</button>
             } else if (isCurrent && subscription.pendingPlan !== null) {
               action = <button type="button" className={pill} aria-busy={busy || undefined} onClick={() => { if (!busy) act('/subscription/change', { plan: plan.id }) }}>{t('plan.keep', { plan: planName(plan, t) })}</button>
             } else if (isCurrent) {
               action = <button type="button" className={pill} disabled>{t('plan.current')}</button>
-            } else if (plan.id === FREE_PLAN && !subscription.managed) {
+            } else if (plan.id === FREE_PLAN ? !subscription.managed : store !== undefined && item === undefined) {
               action = null
             } else {
               action = (
@@ -666,18 +779,31 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
                   <span className={css.planName}>{planName(plan, t)}</span>
                   {isRecommended && <span className={css.badge}>{t('plan.recommended')}</span>}
                 </div>
-                <div className={css.price}>
-                  <span className={css.priceAmount}>{money(priceOf(plan), plan.price?.currency ?? 'USD', true)}</span>
-                  <span className={css.pricePer}>{t('plan.perMonth')}</span>
-                </div>
+                {/* What the phone's store sells carries the store's price, since the store charges it. */}
+                {item !== undefined && store !== undefined
+                  ? (
+                    <div>
+                      <div className={css.price}>
+                        <span className={css.priceAmount}>{item.price.display}</span>
+                        <span className={css.pricePer}>{t('store.perWeek')}</span>
+                      </div>
+                      <span className={css.pricePer}>{t('store.includesFee', { percent: feePercent(item), store: STORE_NAME[store.access.id] })}</span>
+                    </div>
+                  )
+                  : (!weekly || priceOf(plan) === 0) && (
+                    <div className={css.price}>
+                      <span className={css.priceAmount}>{money(priceOf(plan), plan.price?.currency ?? 'USD', true)}</span>
+                      <span className={css.pricePer}>{t(weekly ? 'store.perWeek' : 'plan.perMonth')}</span>
+                    </div>
+                  )}
                 <ul className={css.features}>
                   {features === undefined
                     ? plan.description !== undefined && <li>{plan.description}</li>
                     : features.filter(feature => feature !== 'plan.feature.storage' || plan.storage !== undefined).map(feature => (
                       <li key={feature}>
                         <IconCheckOutline14 className={css.check} />
-                        {t(feature, {
-                          amount: money(allowanceOf(plan), plan.price?.currency ?? 'USD', true),
+                        {t(feature === 'plan.feature.allowance' && weekly ? 'store.allowance' : feature, {
+                          amount: money(allowanceOf(plan, weekly), plan.price?.currency ?? 'USD', true),
                           n: String(multiple ?? ''),
                           size: plan.storage === undefined ? '' : byteSize(t, plan.storage.bytes),
                         })}
@@ -704,6 +830,27 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
             else act('/subscription/change', { plan: confirmed.plan.id })
           }}
         />
+        {flow.phase === 'storeFailed' && store !== undefined && (
+          <StoreFailure t={t} store={store.access} error={flow.error} onClose={() => { setFlow({ phase: 'idle' }) }} />
+        )}
+        {flow.phase === 'store' && store !== undefined && (
+          <StoreDialog
+            t={t}
+            store={store.access}
+            item={flow.item}
+            name={planName(flow.plan, t)}
+            change={flow.change}
+            periodEnd={periodEnd}
+            legalUrl={store.legalUrl}
+            money={money}
+            onBought={() => {
+              const { plan, change } = flow
+              // A smaller plan starts at the renewal, so the reader is not on it yet.
+              void refresh().then(() => { setFlow(change === 'downgrade' ? { phase: 'idle' } : { phase: 'done', plan }) })
+            }}
+            onClose={() => { setFlow({ phase: 'idle' }) }}
+          />
+        )}
       </div>
     </>
   )
@@ -750,6 +897,8 @@ function PlanNotice({ t, flow, currentName, periodEnd, storageNote, dismiss, con
 }) {
   switch (flow.phase) {
     case 'idle':
+    case 'store':
+    case 'storeFailed':
       return null
     case 'working':
       return <div className={css.notice} role="status"><span className={css.pending}><Spinner /> {t('plan.opening')}</span></div>
@@ -805,15 +954,91 @@ type Checkout =
   | { readonly phase: 'added' }
   | { readonly phase: 'refused' }
 
-function Credits({ t, cloud, usage, options, refresh }: {
+/** Adding credit in the phone app: fixed amounts, each a product of the store. */
+function StoreCredits({ t, store, refresh }: {
+  readonly t: Translate
+  readonly store: StoreOffer
+  readonly refresh: () => Promise<number | undefined>
+}) {
+  const offer = store.items.filter(item => item.kind === 'credit')
+  const [picked, setPicked] = useState<string>()
+  const [open, setOpen] = useState(false)
+  const [added, setAdded] = useState(false)
+  const selected = offer.find(item => item.productId === picked) ?? offer[1] ?? offer[0]
+  const creditOf = (item: StoreItem) => money(item.creditUsdMicros ?? 0, 'USD', true)
+  if (selected === undefined) {
+    return (
+      <div className={css.row}>
+        <span className={css.rowText}><span className={css.desc}>{t('credits.unavailable')}</span></span>
+      </div>
+    )
+  }
+  const seller = STORE_NAME[store.access.id]
+  return (
+    <div className={`${css.row} ${css.wrapRow}`}>
+      <span className={css.rowText}>
+        <span className={css.title}>{t('credits.add')}</span>
+        <span className={css.desc} role="status">
+          {added
+            ? <span className={css.success}><IconCheckOutline14 /> {t('credits.added')}</span>
+            : `${selected.price.display}. ${t('store.includesFee', { percent: feePercent(selected), store: seller })}`}
+        </span>
+      </span>
+      <span className={css.actions}>
+        <span className={css.segmented} role="radiogroup" aria-label={t('credits.amounts')}>
+          {offer.map(item => (
+            <button
+              key={item.productId}
+              type="button"
+              role="radio"
+              aria-checked={item === selected}
+              className={css.segment}
+              onClick={() => {
+                setPicked(item.productId)
+                setAdded(false)
+              }}
+            >
+              {creditOf(item)}
+            </button>
+          ))}
+        </span>
+        <Button variant="primary" className={css.addButton} onClick={() => { setOpen(true) }}>
+          {t('credits.submit', { amount: creditOf(selected) })}
+        </Button>
+      </span>
+      {open && (
+        <StoreDialog
+          t={t}
+          store={store.access}
+          item={selected}
+          name={t('credits.submit', { amount: creditOf(selected) })}
+          change="first"
+          periodEnd=""
+          legalUrl={store.legalUrl}
+          money={money}
+          onBought={() => {
+            void refresh()
+            setOpen(false)
+            setAdded(true)
+          }}
+          onClose={() => { setOpen(false) }}
+        />
+      )}
+    </div>
+  )
+}
+
+function Credits({ t, cloud, usage, options, store, refresh }: {
   readonly t: Translate
   readonly cloud: AccountSectionInjected['cloud']
   readonly usage: CloudUsage
   readonly options: TopUpOptions | undefined
+  readonly store: StoreOffer | undefined
   readonly refresh: () => Promise<number | undefined>
 }) {
   const balance = usage.balance
-  const offer = options?.enabled === true ? options : undefined
+  // In the phone app only its store may take the payment.
+  const offer = options?.enabled === true && store === undefined ? options : undefined
   const [preset, setPreset] = useState<string | undefined>(undefined)
   const [custom, setCustom] = useState('')
   const [checkout, setCheckout] = useState<Checkout>({ phase: 'idle' })
@@ -882,7 +1107,8 @@ function Credits({ t, cloud, usage, options, refresh }: {
         </span>
         <span className={css.balance}>{money(balance.purchasedUsdMicros, balance.currency)}</span>
       </div>
-      {options !== undefined && offer === undefined && (
+      {store !== undefined && <StoreCredits t={t} store={store} refresh={refresh} />}
+      {options !== undefined && offer === undefined && store === undefined && (
         <div className={css.row}>
           <span className={css.rowText}><span className={css.desc}>{t('credits.unavailable')}</span></span>
         </div>
@@ -1292,7 +1518,7 @@ function DeleteAccount({ t, email, mfaEnabled, subscription, usage, requestDelet
       <ul className={css.deleteList}>
         <li>{t('delete.local')}</li>
         <li>{t('delete.cloud')}</li>
-        {paidPlan && <li>{t('delete.plan', { plan: subscription.planName })}</li>}
+        {paidPlan && <li>{subscription.provider === 'apple' ? t('store.deletePlan') : t('delete.plan', { plan: subscription.planName })}</li>}
         {balance !== undefined && balance.purchasedUsdMicros > 0 && (
           <li>{t('delete.credit', { amount: money(balance.purchasedUsdMicros, balance.currency) })}</li>
         )}

@@ -32,7 +32,7 @@ function usePageVisible(): boolean {
  * empty-Hero fact is active. Visible dialog chrome belongs to the step, so a
  * mounted-but-deciding step paints nothing here.
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { memo, startTransition, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import {
@@ -127,6 +127,24 @@ function whenIdle(run: () => void): () => void {
   return () => { clearTimeout(id) }
 }
 
+/** One opened section. It renders for its own changes only: opening another tab leaves the rest of them as they are. */
+const SectionPane = memo(function SectionPane({ id, active, shown, detail, renderSlot, onSelect, onClose }: {
+  id: string
+  active: boolean
+  shown: boolean
+  detail: string | undefined
+  renderSlot: SettingsRootComponentProps['renderSlot']
+  onSelect: (id: string, detail?: string) => void
+  onClose: () => void
+}) {
+  const showDetail = useCallback((page?: string) => { onSelect(id, page) }, [id, onSelect])
+  return (
+    <div className={active ? css.paneActive : css.pane}>
+      {renderSlot('settings.section', { close: onClose, shown, detail, showDetail }, { only: id })}
+    </div>
+  )
+})
+
 type PanelProps = {
   /** Whether the panel shows; a closed panel stays mounted and hidden, so its sections keep what they read. */
   shown: boolean
@@ -152,8 +170,11 @@ type PanelProps = {
  * the listener lifetime is the panel's), and on a narrow viewport, where the
  * panel is a full-screen sheet under a grabber pill, a swipe down
  * ({@link useSheetMotion}); a click on the mask leaves it open.
+ * It renders for its own changes only: the sidebar around the root opens and closes without it.
  */
-function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t, motion, panelRef }: PanelProps) {
+const SettingsPanel = memo(function SettingsPanel({
+  shown, rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t, motion, panelRef,
+}: PanelProps) {
   // Entries can unmount underneath the requested id, so the render-time
   // projection falls back to the first row when the id is gone.
   const active = rows.find(r => r.id === activeId)?.id ?? rows[0]?.id
@@ -175,7 +196,9 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
   const nextToMount = rows.find(row => !mounted.includes(row.id))?.id
   useEffect(() => {
     if (nextToMount === undefined) return
-    return whenIdle(() => { setMounted(previous => previous.includes(nextToMount) ? previous : [...previous, nextToMount]) })
+    // A transition draws in slices, so a press that comes meanwhile is answered first.
+    const mount = (previous: readonly string[]): readonly string[] => previous.includes(nextToMount) ? previous : [...previous, nextToMount]
+    return whenIdle(() => { startTransition(() => { setMounted(mount) }) })
   }, [nextToMount])
 
   useEffect(() => {
@@ -280,18 +303,16 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
             <div ref={options} className={clsx(css.options, 'no-scrollbar')}>
               <div ref={optionsBody}>
                 {mounted.map(id => (
-                  <div key={id} className={id === active ? css.paneActive : css.pane}>
-                    {renderSlot(
-                      'settings.section',
-                      {
-                        close: onClose,
-                        shown: shown && id === active,
-                        detail: id === active ? detail : undefined,
-                        showDetail: (page?: string) => { onSelect(id, page) },
-                      },
-                      { only: id },
-                    )}
-                  </div>
+                  <SectionPane
+                    key={id}
+                    id={id}
+                    active={id === active}
+                    shown={shown && id === active}
+                    detail={id === active ? detail : undefined}
+                    renderSlot={renderSlot}
+                    onSelect={onSelect}
+                    onClose={onClose}
+                  />
                 ))}
               </div>
             </div>
@@ -300,7 +321,7 @@ function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDet
       </div>
     </div>
   ), document.body)
-}
+})
 
 /**
  * Render the connection toast, the sidebar-foot spacing row, and the settings panel.

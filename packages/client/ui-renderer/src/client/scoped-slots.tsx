@@ -2,7 +2,7 @@
  * React renderer for declarative slots. Per-entry bindings enforce child
  * authorization, and entry boundaries contain registrant failures.
  */
-import { Component, useMemo, useState, useSyncExternalStore, type FC, type ReactNode } from 'react'
+import { Component, memo, useMemo, useState, useSyncExternalStore, type FC, type ReactNode } from 'react'
 import {
   SlotOwnershipError, StaleAuthorizationError, standardHookPropName,
   type ChainRenderOpts, type HostObservable, type KeyedStandardSource, type LocaleFace, type RenderOpts,
@@ -643,12 +643,19 @@ function RootEntry({ entry, ownerProps, slotKey, slotInjected, hookContext, hasH
   hasHookContext: boolean
 }) {
   const host = useHost()
+  useLocaleRevision(host.locale)
   const rootBinding = useRootBinding()
   const Comp = entry.component as FC<InjectedProps>
   const { kit, standard, actions } = standardKit(host, entry, 'root', rootBinding, undefined)
   const injected = cachedRootInject(entry, actions)
   return renderEntry(slotKey, Comp, kit, standard, injected, slotInjected, ownerProps, hookContext, hasHookContext)
 }
+
+/**
+ * An entry of a slot no Session scopes. Its outlet renders with every Session switch; the entry renders for its own
+ * props and for a locale switch only.
+ */
+const RootSlotEntry = memo(RootEntry)
 
 function StrictSessionEntry({ slotKey, entry, ownerProps, slotInjected, hookContext, hasHookContext, onEntryError }: {
   slotKey: string
@@ -806,7 +813,7 @@ function renderOutletContent(
               />
             )
             : (
-              <RootEntry
+              <RootSlotEntry
                 entry={entry}
                 ownerProps={owner}
                 slotKey={slotKey}

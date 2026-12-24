@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import {
-  fileGlyph, fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
+  fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
   IconLucideFolderSearch2, IconLucideList, IconLucidePlay, Tooltip, VideoPlayer, videoPlayerLabels,
 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@aeven/client-ui-slots'
@@ -14,6 +14,7 @@ import {
 import { revealLabel } from './file-menu.ts'
 import { openProducedFile } from './file-links.ts'
 import type { NS } from './locales.ts'
+import { Counts, FileRows } from './FileRows.tsx'
 import css from './ProducedFiles.module.css'
 
 /** Rows or cards shown before the fold. */
@@ -95,8 +96,6 @@ function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page:
   const name = appNameOf(folder) || (root !== undefined && root !== '' ? basename(root) : basename(page.path).replace(WEB_PAGE, ''))
   return { page, name }
 }
-
-const GROUPED = new Intl.NumberFormat('en-US')
 
 /** Registration-side Host capability facts. */
 export interface ProducedFilesInjected {
@@ -323,7 +322,7 @@ function AppCard({ name, onPreview, onSource, openWorkspace, t, children }: {
         </Tooltip>
       )} />
       <div className={css.appBody}>
-        {open && <div className={css.appDetails}>{children}</div>}
+        {children !== null && <div className={css.appDetails} data-open={open || undefined}>{children}</div>}
         <div className={css.appActions}>
           <Tooltip label={t('app.preview')} side="top" boundary={appCard}>
             <button type="button" className={css.appButton} aria-label={t('app.preview')} onClick={onPreview}>
@@ -469,14 +468,6 @@ function MediaPlayer({ path, src, t }: { path: string; src: string; t: Translate
     : <audio className={css.audio} src={src} controls preload="metadata" aria-label={name} onError={onError} />
 }
 
-/** Added and deleted line counts in the card's colors. */
-function Counts({ counts, t }: { counts: NonNullable<ProducedFile['counts']>; t: Translate }) {
-  return <>
-    <span className={css.added}>{t('changes.added', { count: GROUPED.format(counts.added) })}</span>
-    <span className={css.deleted}>{t('changes.deleted', { count: GROUPED.format(counts.deleted) })}</span>
-  </>
-}
-
 /** Expand or collapse a folded list. */
 function FoldToggle({ expanded, count, onToggle, className, t }: {
   expanded: boolean
@@ -520,7 +511,10 @@ function FilesTable({ files, created = false, openFile, menu, openWorkspace, t }
 }) {
   const [expanded, setExpanded] = useState(false)
   const foldable = files.length > COLLAPSED_COUNT
-  const rows = foldable && !expanded ? files.slice(0, COLLAPSED_COUNT) : files
+  const count = expanded ? files.length : Math.min(files.length, COLLAPSED_COUNT)
+  // The rows past the fold stay until the list has closed over them.
+  const [kept, setKept] = useState(count)
+  if (count > kept) setKept(count)
   const total = created ? undefined : totalCounts(files)
   const heading = (
     <span className={css.heading}>
@@ -534,23 +528,8 @@ function FilesTable({ files, created = false, openFile, menu, openWorkspace, t }
     <div className={css.card} data-changed-files={!created || undefined} data-created-files={created || undefined}>
       <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} />
       <div className={css.content}>
-        <div className={css.list}>
-          <ul className={css.rows}>
-            {rows.map(file => (
-              <li key={file.path} data-produced-file={created || undefined}>
-                <button type="button" className={css.row} title={file.path}
-                  aria-label={t('produced.open', { name: file.path })}
-                  onClick={() => { openFile(file) }}
-                  onContextMenu={menu?.(file.path)}>
-                  <span className={css.rowName}>
-                    {fileGlyph(basename(file.path))}
-                    <span className={css.path}>{file.path}</span>
-                  </span>
-                  {!created && file.counts !== undefined && <span className={css.counts}><Counts counts={file.counts} t={t} /></span>}
-                </button>
-              </li>
-            ))}
-          </ul>
+        <div className={css.rowsFold} style={{ '--deliverable-rows': String(count) } as CSSProperties} onTransitionEnd={() => { setKept(count) }}>
+          <FileRows files={files.slice(0, kept)} created={created} openFile={openFile} menu={menu} t={t} />
         </div>
         {foldable && (
           <FoldToggle className={css.listToggle} expanded={expanded} count={files.length} t={t}

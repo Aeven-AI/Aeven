@@ -1,0 +1,23 @@
+/* Added to the web's AccountMenu.module.css. On a phone turned sideways the menu ends above the window's foot and scrolls,
+   and the picture stands beside the name. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .mount .popover :global(.tippy-box[data-theme='menu'] .tippy-content) {
+    max-height: calc(100vh - 72px - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
+  .mount .popover :global(.menu-container) .profile:global(.profile-overview) {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 12px;
+    padding: 6px 16px;
+  }
+  .mount .popover :global(.menu-container) .profile:global(.profile-overview) :global(.profile-info) {
+    align-items: flex-start;
+    padding-top: 0;
+  }
+  .mount .popover .profile :global(.avatar.avatar) {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+  }
+}

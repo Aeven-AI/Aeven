@@ -1,0 +1,59 @@
+/* Added to the web's SidebarRightRoot.module.css. Where the panel overlays the conversation, the web widens it from
+   zero with its content pinned to the moving left edge; at its open width that is a slide, which needs no layout. */
+:global([data-rightbar-overlay]) .root .content {
+  width: var(--avn-frame-rightbar-open-width);
+  pointer-events: auto;
+  transform: translateX(var(--avn-frame-rightbar-open-width));
+  transition: transform var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
+}
+:global([data-rightbar-overlay]) .root.visible .content {
+  transform: translateX(0px);
+  slides-off: right;
+}
+:global([data-rightbar-overlay]) .root .panel {
+  width: 100%;
+  transition: opacity var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
+}
+:global([data-rightbar-overlay]) .root .sideContent {
+  width: 100%;
+  transition: opacity calc(var(--ds-transition-duration-fast) / 2) ease-out 0s;
+}
+:global([data-rightbar-overlay]) .root.visible .sideContent {
+  transition: opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-rightbar-transition-duration) * 0.4);
+}
+
+/* Every pane scrolls its own content. On the web the panel's body never does, as its content shrinks to it; a native
+   scroller lets its content grow instead, so the tabs and tools above a long list would scroll away with it. */
+.root .sideContent {
+  overflow-x: hidden;
+  overflow-y: hidden;
+}
+
+@media screen and (min-width: 1025px) {
+  .root .panel {
+    bottom: calc(-2px - env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Full screen (AppFrame.module.css): what lies in the column has the window's width at once, and the fill all of it. */
+:global(html[data-avn-rightbar-fullscreen]) .root.visible {
+  --avn-rightbar-open-width: 100vw;
+}
+:global(html[data-avn-rightbar-fullscreen]) .root.visible .content,
+:global(html[data-avn-rightbar-fullscreen]) .root.visible .sideContent,
+:global(html[data-avn-rightbar-fullscreen]) .root.visible .panel {
+  transition: none;
+}
+:global(html[data-avn-rightbar-fullscreen]) .root.visible .panel {
+  top: calc(-1 * env(safe-area-inset-top, 0px));
+  border-radius: 0;
+}
+
+/* The strip beside the camera, which the page itself keeps clear of. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .root.visible .panel {
+    box-shadow:
+      calc(-1 * env(safe-area-inset-left, 0px)) 0 0 0 var(--dsw-specific-sidebar-fill),
+      env(safe-area-inset-right, 0px) 0 0 0 var(--dsw-specific-sidebar-fill);
+  }
+}

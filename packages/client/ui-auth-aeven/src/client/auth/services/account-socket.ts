@@ -81,6 +81,9 @@ function deliverFrame(data: unknown, events: AccountSocketEvents): void {
  * then. One whose handshake was refused before it opened is reopened with a
  * renewed token, so a token the API no longer matches to a session is not
  * offered again: a session that truly ended surfaces as the renewal's refusal.
+ * That happens once until a socket opens. A socket the renewed token does not
+ * open either is one the network stops, and each renewal replaces the
+ * session's refresh cookie.
  * @param bearer - supplies the token to present, renewing it when asked.
  * @param events - receives what the socket reports.
  * @returns disposer closing the socket and cancelling any reopen.
@@ -91,10 +94,12 @@ export function openAccountSocket(bearer: AccountSocketBearer, events: AccountSo
   let socket: WebSocket | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let refused: string | undefined
+  let renewed = false
 
   if (url === undefined) return () => {}
 
   const open = async (): Promise<void> => {
+    if (refused !== undefined) renewed = true
     const token = await bearer(refused)
     if (stopped || token === undefined) return
     let opened = false
@@ -103,11 +108,12 @@ export function openAccountSocket(bearer: AccountSocketBearer, events: AccountSo
     current.addEventListener('open', () => {
       opened = true
       refused = undefined
+      renewed = false
     })
     current.addEventListener('message', (event: MessageEvent) => { deliverFrame(event.data, events) })
     current.addEventListener('close', (event: CloseEvent) => {
       if (stopped || socket !== current || FINAL_CLOSE_CODES.has(event.code)) return
-      refused = opened ? undefined : token
+      refused = opened || renewed ? undefined : token
       timer = setTimeout(() => { void open() }, REOPEN_MILLISECONDS)
     })
   }
