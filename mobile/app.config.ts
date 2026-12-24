@@ -12,6 +12,18 @@
  */
 
 import type { ExpoConfig } from 'expo/config'
+import { AndroidConfig, withAndroidStyles, type ConfigPlugin } from 'expo/config-plugins'
+
+/**
+ * Android draws a highlight of its own, a pale square, over the view that holds the keyboard focus once a key was
+ * pressed; the web client's CSS draws the focus itself.
+ */
+const withoutFocusHighlight: ConfigPlugin = config => withAndroidStyles(config, (styles) => {
+  styles.modResults = AndroidConfig.Styles.assignStylesValue(styles.modResults, {
+    add: true, parent: AndroidConfig.Styles.getAppThemeGroup(), name: 'android:defaultFocusHighlightEnabled', value: 'false',
+  })
+  return styles
+})
 
 const origin = process.env['EXPO_PUBLIC_AEVEN_ORIGIN'] ?? 'https://chat.aeven.io'
 const host = new URL(origin).host
@@ -76,6 +88,7 @@ const config: ExpoConfig = {
       backgroundColor: '#f2f2f2',
       dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
     }],
+    withoutFocusHighlight as never,
   ],
 }
 
