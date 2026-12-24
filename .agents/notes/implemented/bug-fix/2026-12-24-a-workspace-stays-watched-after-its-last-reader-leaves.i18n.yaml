@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-24-a-workspace-stays-watched-after-its-last-reader-leaves.md
+2026-12-24-a-workspace-stays-watched-after-its-last-reader-leaves.md: 92963c0e4156fc6c961b5f5be757e58aedf71662
+2026-12-24-a-workspace-stays-watched-after-its-last-reader-leaves.zh.md: 8fcd8367540010ef72af069bd5b8d05d64459f7f

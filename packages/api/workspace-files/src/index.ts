@@ -80,7 +80,7 @@ import type {
   WorkspaceSearchHit, WorkspaceSearchResult,
 } from './types.ts'
 import { EXPLORER_CONTEXT, explorerOutcome, renderExplorerContext, renderUserEdits } from './explorer.ts'
-import { hasTrash, invalidName, moveToTrash, nativeRecursiveWatch, watchRoot } from './host.ts'
+import { closeIdleRoots, hasTrash, invalidName, moveToTrash, nativeRecursiveWatch, watchRoot } from './host.ts'
 import { FileHistory } from './history.ts'
 
 export type * from './types.ts'
@@ -160,6 +160,12 @@ export interface Config {
   readonly statusTimeoutMs: number
   /** Delay gathering a burst of filesystem changes into one change-stream batch. */
   readonly watchDelayMs: number
+  /**
+   * How long a workspace stays watched after its last change-stream reader left, so a reader who returns within that
+   * time, as one who switches tabs or chats does, waits for no new watch. Where the platform has no recursive watch
+   * of its own a new watch walks every folder of the workspace. 0 closes the watch with its last reader.
+   */
+  readonly watchKeepMs: number
   /** Cap on the entries one delete confirmation counts inside a folder. */
   readonly countMaxItems: number
   /**
@@ -547,6 +553,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     maxFileBytes: z.number().step(1).min(1).default(512 * 1024 * 1024),
     maxUploadBytes: z.number().step(1).min(1).default(64 * 1024 * 1024),
     watchDelayMs: z.number().step(1).min(0).default(150),
+    watchKeepMs: z.number().step(1).min(0).default(120_000),
     countMaxItems: z.number().step(1).min(1).default(10_000),
     arrivalWaitMs: z.number().step(1).min(0).default(10_000),
   })
@@ -591,6 +598,8 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'workspaceFiles')
+    // A watch kept past its last reader ends with the plugin.
+    ctx.effect(() => closeIdleRoots)
     this.history = config.historyDir === ''
       ? undefined
       : new FileHistory(config.historyDir, {
@@ -1782,7 +1791,10 @@ export class WorkspaceFiles extends TypertRemoteService {
     const notify = (): void => { wake?.(); wake = undefined }
     const unsubscribe = watchRoot(
       host,
-      { ignore: new Set(this.config.searchSkip), delayMs: this.config.watchDelayMs, native: nativeRecursiveWatch(process.platform) },
+      {
+        ignore: new Set(this.config.searchSkip), delayMs: this.config.watchDelayMs,
+        native: nativeRecursiveWatch(process.platform), keepMs: this.config.watchKeepMs,
+      },
       (changes) => { batches.push({ changes }); notify() },
       (error) => { failure = error; notify() },
     )
