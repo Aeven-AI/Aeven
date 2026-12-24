@@ -4,8 +4,8 @@
  *
  * A session whose workspace has no finished copy on the phone is answered by the Host as before. With a copy, listing,
  * reading, counting and searching read the phone; a path the copy does not hold (a name the mirror leaves out, a file
- * above its size limit) is asked of the Host. Saving, creating, renaming, copying and deleting change the phone's copy,
- * and the mirror brings the change to the Host. Earlier versions and stored copies stay the Host's.
+ * above its size limit) is asked of the Host, for a change too. Saving, creating, renaming, copying and deleting
+ * otherwise change the phone's copy, and the mirror brings the change to the Host. Earlier versions and stored copies stay the Host's.
  *
  * The callers keep the Host's paths: an absolute path under the workspace's root on the Host names the same file in
  * the copy, and answers name the Host's root and absolute paths again.
@@ -91,8 +91,9 @@ export function copyInFront(files: object, owner: CopyOwner): Record<string, Cal
       const asked = [...args]
       asked[at] = path
       const answer = asHost(await (phone.workspaceFiles[method as keyof typeof phone.workspaceFiles] as (...all: unknown[]) => Promise<Answer>)(...asked), phone.root, copy.hostRoot)
-      if (changes) { if (answer.ok) owner.changed(session) }
-      else if (!answer.ok && answer.error.code === 'workspace-file/not-found') return (ask as (...all: unknown[]) => unknown)(...args)
+      // What the copy does not hold is the Host's to answer: a name the mirror leaves out, a file above its limit.
+      if (!answer.ok && answer.error.code === 'workspace-file/not-found') return (ask as (...all: unknown[]) => unknown)(...args)
+      if (changes && answer.ok) owner.changed(session)
       else if (method === 'list' && path === '') owner.listed(session)
       return answer
     }) as Call)
