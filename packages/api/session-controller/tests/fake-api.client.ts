@@ -268,7 +268,7 @@ export class FakeApiClient {
         ),
         workspacePathApplications: () => Promise.resolve(ok([])),
         page: request => this.page(request),
-        opening: request => this.onOpening(request),
+        opening: request => this.record('session.opening', request, this.onOpening(request)),
         follow: (request, signal) => this.openFollow(request, signal),
         control: signal => this.openControl(signal),
       },

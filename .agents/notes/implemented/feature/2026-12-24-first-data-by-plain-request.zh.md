@@ -10,7 +10,7 @@
 
 ## 决定
 
-[`@aeven/api-workspace-controller`](../../../../packages/api/workspace-controller/README.zh.md) 通过一元 `list` 提供其完整投影，[`@aeven/api-session-controller`](../../../../packages/api/session-controller/README.zh.md) 通过一元 `opening` 提供对话的打开窗口。Client 启动时在打开流的同时发送这两个请求。先到达的应答被显示；此后 [`RemoteJournalStream`](../../../../packages/api/gateway/README.zh.md) 只在 follow 快照的游标与已显示窗口不同时才发布该快照。`opening` 激活已存储 Session 的方式与 follow generation 完全相同，因此日志只读取一次。
+[`@aeven/api-workspace-controller`](../../../../packages/api/workspace-controller/README.zh.md) 通过一元 `list` 提供其完整投影，[`@aeven/api-session-controller`](../../../../packages/api/session-controller/README.zh.md) 通过一元 `opening` 提供对话的打开窗口。Client 启动时在打开流的同时发送这两个请求。先到达的应答被显示；此后 [`RemoteJournalStream`](../../../../packages/api/gateway/README.zh.md) 只在 follow 快照的游标与已显示窗口不同时才发布该快照。`opening` 激活已存储 Session 的方式与 follow generation 完全相同，因此日志只读取一次。选中对话要等待两份列表，因此 Workspace 导航一启动就请求页面地址所指名对话的首页（`sessions.expectOpen`），该对话的首次打开直接取用其应答；否则这次读取要到 Session 列表到达之后才开始，约晚 0.5 秒。
 
 完整的 Session 列表携带其各行的摘要，重连之后的读取会指明自己持有的摘要；若 Host 将要发送的各行具有该摘要，它就应答不含任何行的 `unchanged`。列表请求指明非 subagent 的 Session 的行所绘制的键。
 

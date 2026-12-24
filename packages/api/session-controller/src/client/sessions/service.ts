@@ -362,6 +362,11 @@ export class ClientSessions implements ISessions {
     if (this.list.getSnapshot().current === id) this.reopenFailedCurrent()
   }
 
+  /** @inheritdoc */
+  expectOpen(id: SessionId): void {
+    this.manager.expectOpen(id)
+  }
+
   /**
    * Open a healthy catalog child through its direct-parent address.
    * @param address - catalog-derived parent and child ids.

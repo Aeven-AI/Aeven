@@ -154,6 +154,7 @@ class FakeSessions {
   readonly list: MutableSource<SessionListState>
   readonly create: ReturnType<typeof vi.fn<ISessions['create']>>
   readonly open: ReturnType<typeof vi.fn<(id: SessionId) => void>>
+  readonly expectOpen = vi.fn<(id: SessionId) => void>()
   readonly clear: ReturnType<typeof vi.fn<() => void>>
   /** These fixtures hold no subagent conversation, so no address resolves to a parent. */
   readonly subagentAddress = vi.fn<ISessions['subagentAddress']>(() => undefined)
@@ -460,6 +461,14 @@ describe('UiWorkspaceService', () => {
     await flush()
     expect(b.sessions.create).not.toHaveBeenCalled()
     expect(b.sessionUrl.replacements).toEqual([undefined])
+  })
+
+  it('asks for the first page of the chat its opening address names while both lists are still loading', () => {
+    const named = bench({ sessionUrl: new FakeSessionUrl(sid('named')) })
+    expect(named.sessions.expectOpen).toHaveBeenCalledExactlyOnceWith(sid('named'))
+    expect(named.sessions.open).not.toHaveBeenCalled()
+
+    expect(bench().sessions.expectOpen).not.toHaveBeenCalled()
   })
 
   it('leaves the selection alone when the opening address already names it', () => {

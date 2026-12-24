@@ -1016,6 +1016,9 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private watchNavigation(): () => void {
     let urlInitialized = false
     let disposed = false
+    // The address names its chat before either list arrives, so the chat's first page is read beside them.
+    const named = this.sessionUrl.read()
+    if (named !== undefined) this.sessions.expectOpen(named)
     const reconcile = (): void => {
       if (disposed) return
       const workspace = this.workspaces.list.getSnapshot()
