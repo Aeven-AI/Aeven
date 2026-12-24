@@ -10,8 +10,14 @@ import type {
   ClientModuleSystemOptions,
 } from './manifest.ts'
 
-/** Default bundle-load hook: same-origin external classic script. */
-const defaultLoadBundle = (url: string): Promise<void> => new Promise((resolve, reject) => {
+/**
+ * How long each further try of a bundle script waits after a failed load, in milliseconds. A script whose request was
+ * dropped is asked for again, because one lost request on a weak connection would otherwise fail the whole application.
+ */
+const BUNDLE_RETRY_AFTER_MS = [300, 1000, 3000] as const
+
+/** Load one same-origin external classic script and remove its node once it settled. */
+const loadScript = (url: string): Promise<void> => new Promise((resolve, reject) => {
   const el = document.createElement('script')
   el.async = true
   el.src = url
@@ -25,6 +31,23 @@ const defaultLoadBundle = (url: string): Promise<void> => new Promise((resolve, 
   }, { once: true })
   document.head.append(el)
 })
+
+/**
+ * Default bundle-load hook: same-origin external classic script, tried again after each failed load. A script that
+ * arrived never fires `error`, so no bundle is evaluated twice.
+ */
+const defaultLoadBundle = async (url: string): Promise<void> => {
+  for (const wait of BUNDLE_RETRY_AFTER_MS) {
+    try {
+      await loadScript(url)
+      return
+    } catch {
+      // The failed load is reported by the last try below; this one only waits before the next.
+      await new Promise<void>((resolve) => { setTimeout(resolve, wait) })
+    }
+  }
+  await loadScript(url)
+}
 
 /** Replace the rev query while preserving absolute, protocol-relative, or path-relative form. */
 function atRevision(url: string, rev: string): string {

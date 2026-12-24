@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-24-a-plugin-script-is-asked-for-again-when-its-load-fails.md
+2026-12-24-a-plugin-script-is-asked-for-again-when-its-load-fails.md: 313ec63c44bd5a9809bfb396892eb135a579ea0d
+2026-12-24-a-plugin-script-is-asked-for-again-when-its-load-fails.zh.md: c8caf9f0feb491527ea135e1e0126c667959a9a9

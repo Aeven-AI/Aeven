@@ -550,16 +550,49 @@ describe('default transport seam', () => {
     expect([...document.querySelectorAll('script')]).toEqual([])
   })
 
-  it('a script load failure is loud and removes the node', async () => {
-    vi.spyOn(document.head, 'append').mockImplementation((...nodes) => {
-      const script = nodes[0]
-      if (!(script instanceof HTMLScriptElement)) throw new Error('expected script node')
-      queueMicrotask(() => { script.dispatchEvent(new Event('error')) })
-    })
-    const b = bench([row('dee')], {}, { defaultTransport: true })
-    await expect(b.loader.prefetch('dee')).rejects.toThrow(
-      `bundle script ${APPLICATION_URL} failed to load`,
-    )
-    expect([...document.querySelectorAll('script')]).toEqual([])
+  it('tries a bundle script again when its load failed', async () => {
+    vi.useFakeTimers()
+    try {
+      let tries = 0
+      const append = vi.spyOn(document.head, 'append').mockImplementation((...nodes) => {
+        const script = nodes[0]
+        if (!(script instanceof HTMLScriptElement)) throw new Error('expected script node')
+        tries++
+        queueMicrotask(() => {
+          if (tries === 1) { script.dispatchEvent(new Event('error')); return }
+          win.__ModuleLoader__?.load({ id: 'dee', factory: () => ({ marker: 'second-try' }) })
+          script.dispatchEvent(new Event('load'))
+        })
+      })
+      const b = bench([row('dee')], {}, { defaultTransport: true })
+      const imported = b.loader.import('dee', '', {})
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(((await imported) as { marker: string }).marker).toBe('second-try')
+      expect(append).toHaveBeenCalledTimes(2)
+      expect([...document.querySelectorAll('script')]).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a script that keeps failing to load is loud after its last try and removes the node', async () => {
+    vi.useFakeTimers()
+    try {
+      const append = vi.spyOn(document.head, 'append').mockImplementation((...nodes) => {
+        const script = nodes[0]
+        if (!(script instanceof HTMLScriptElement)) throw new Error('expected script node')
+        queueMicrotask(() => { script.dispatchEvent(new Event('error')) })
+      })
+      const b = bench([row('dee')], {}, { defaultTransport: true })
+      const failed = expect(b.loader.prefetch('dee')).rejects.toThrow(
+        `bundle script ${APPLICATION_URL} failed to load`,
+      )
+      await vi.advanceTimersByTimeAsync(10_000)
+      await failed
+      expect(append).toHaveBeenCalledTimes(4)
+      expect([...document.querySelectorAll('script')]).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
