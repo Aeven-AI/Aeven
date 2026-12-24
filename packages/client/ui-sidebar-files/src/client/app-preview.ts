@@ -855,6 +855,29 @@ function rememberSitePage(sessionId: string, path: string, page: SitePage): void
   writeKnown(pages)
 }
 
+/** Whether the Host starts apps ahead; false once it answered that it has no such route. */
+let startsAhead = true
+
+/**
+ * Have the Host start the dev server of the app a conversation's reader opened last in this browser, as the
+ * conversation opens, so the app's page finds it running. The Host starts none for an app it shows from a build. A
+ * conversation with no known app, and a Host that serves no sites or starts no dev servers, ask nothing.
+ * @param sessionId - the conversation that opens.
+ */
+export function startAppAhead(sessionId: string): void {
+  if (!sitesServed || !startsAhead) return
+  const prefix = pageKey(sessionId, '')
+  let path: string | undefined
+  // The pages are kept least recently opened first, so the last app found is the one opened last.
+  for (const [key, page] of known()) if (page.app && key.startsWith(prefix)) path = key.slice(prefix.length)
+  if (path === undefined) return
+  void post('api/app-preview/ahead', sessionId, path).then((response) => {
+    if (response.status === 404 && response.headers.get('Content-Type')?.includes('json') !== true) startsAhead = false
+  }, () => {
+    // A network failure: the app's page starts its dev server itself when it opens.
+  })
+}
+
 /**
  * Drop what the browser keeps about a page's site, and a request made ahead for it: the page then waits for the
  * Host's answer the next time it opens.

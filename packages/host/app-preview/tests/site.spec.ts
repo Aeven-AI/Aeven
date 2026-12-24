@@ -897,6 +897,14 @@ describe('an app on its dev server', () => {
     await vi.waitFor(() => { expect(ran).toEqual([['pnpm', 'run', 'dev']]) })
   })
 
+  it('starts the dev server of an app whose conversation opens, and none for a page the workspace lacks', async () => {
+    const { host, ran } = await mountWith({ 'app/package.json': PROJECT['app/package.json'], 'app/pnpm-lock.yaml': '', 'app/index.html': 'page', ...packages })
+    expect((await post(host, '/api/app-preview/ahead', { path: 'other/index.html' })).status).toBe(404)
+    expect(ran).toEqual([])
+    expect((await post(host, '/api/app-preview/ahead', { path: 'app/index.html' })).status).toBe(200)
+    await vi.waitFor(() => { expect(ran).toEqual([['pnpm', 'run', 'dev']]) })
+  })
+
   it("starts a phone app's dev server while its device starts", async () => {
     let refuse = (_error: Error): void => {}
     const devices = { open: () => new Promise((_resolve, reject) => { refuse = reject }), snapshot: () => ({ devices: [] }) }

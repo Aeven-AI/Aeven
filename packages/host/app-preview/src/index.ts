@@ -553,6 +553,9 @@ interface OpenedPage {
 /** Path of the route that opens a preview, below the API channel. */
 const OPEN_ROUTE = '/api/app-preview'
 
+/** Path of the route that starts an app's dev server before its page is opened. */
+const AHEAD_ROUTE = '/api/app-preview/ahead'
+
 /** Path of the route that opens a page's preview address in a desktop browser. */
 const OPEN_IN_ROUTE = '/api/app-preview/open-in'
 
@@ -2549,11 +2552,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /**
    * Start the dev server of an app a person opens, so it starts while the site is settled and the page's frame loads.
    * An app without its packages, and one whose last build is current, show that build instead. Runs as the caller.
+   * @param opening - whether a person opens the page now; false starts the server for a page nobody has asked for yet.
    */
-  const warm = async (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<void> => {
+  const warm = async (sessionId: SessionId, folder: string, signal: AbortSignal, opening = true): Promise<void> => {
     const project = devServers === undefined ? undefined : await projectIn(sessionId, folder, signal)
     if (project === undefined || !await hasPackages(sessionId, folder, signal)) return
-    if (await shownBuild(project) === undefined) devServers?.warm(project)
+    if (await shownBuild(project) !== undefined) return
+    if (opening) devServers?.warm(project)
+    else devServers?.ahead(project)
   }
 
   /**
@@ -2602,6 +2608,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return found instanceof Response ? found : answer(200, await openedOf(found.record, found.page, found.user, request.signal))
     },
   }), 'app-preview: /api/app-preview')
+
+  // A conversation that opens names the app its reader opened last, whose dev server then runs by the time they open
+  // it again. No site is made and no grant given: the page's own opening does both.
+  if (devServers !== undefined) ctx.effect(() => ctx.connection.fetch.register({
+    path: AHEAD_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const asked = await requested(request)
+      if (asked instanceof Response) return asked
+      const { sessionId, path } = asked
+      const account = ctx.get('identityUsers')?.actingUser()?.id
+      if (!await opens(sessionId, path, request.signal, { account })) return answer(404, { error: 'not found' })
+      await warm(sessionId, placeOf(path).folder, request.signal, false)
+      return answer(200, {})
+    },
+  }), 'app-preview: /api/app-preview/ahead')
 
   // The page opens in a browser outside the app, so its address carries the grant in its fragment, which the
   // site's entry document exchanges and removes, as for a tab the app opens.
