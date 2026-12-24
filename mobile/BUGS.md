@@ -107,10 +107,10 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 ## Reported 2026-12-22, 16:00
 
 - [x] Glass of the composer's "+" and send buttons gone, the placeholder gone (the "+" button's blur filled the whole composer)
-- [~] Bottom corners of the composer 20 px instead of web's 30 px (same cause)
+- [x] Bottom corners of the composer 20 px instead of web's 30 px (same cause). Measured on the emulator 2026-12-24: the bottom corner follows a circle of 90 px, which is 30 points
 - [x] Avatar popup and composer settings popup do not open; the "+" popup does (popup layer lost its place while the button redrew)
 - [x] Composer settings popup 32 px too far left (a parent without an overflow rule counted as clipping)
-- [~] "Create link" label outside its button in Share (boxes stacked in one grid cell were laid below each other; 8 places)
+- [x] "Create link" label outside its button in Share (boxes stacked in one grid cell were laid below each other; 8 places). Seen right on the emulator 2026-12-24: the label and its icon stand inside the button, and the preview card loads
 - [~] Popups and dialogs open and close with main's new motion (closing was skipped natively)
 - [x] To-dos fold open and closed with main's motion — filmed on Android 2026-12-23: a new frame every 16 ms
 - [~] Flashes while content loads: opening a chat from the sidebar made the closing sidebar jump ahead for one frame and back (views were placed by the clock on the wall after a mount, which is ahead of the frame when mounting takes long). Android filmed frame by frame, 2026-12-23, 15:00: two chats open without a jump; the iPhone got the same change. Other flashes still to look for
