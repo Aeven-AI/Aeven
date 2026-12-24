@@ -404,6 +404,21 @@ const FILE_HEADERS = {
   'Content-Security-Policy': "sandbox; default-src 'none'",
 }
 
+/**
+ * The Session and path an `/api/workspace-file` request names.
+ * @param request - the request.
+ * @returns its address with both values, or the `400` answer for a request that names neither.
+ */
+function fileNamed(request: Request): { url: URL; sessionId: string; path: string } | Response {
+  const url = new URL(request.url)
+  const sessionId = url.searchParams.get('sessionId')
+  const path = url.searchParams.get('path')
+  if (sessionId === null || sessionId === '' || path === null || path === '' || path.includes('\0')) {
+    return plain(400, 'sessionId and path are required')
+  }
+  return { url, sessionId, path }
+}
+
 /** A plain-text response with the route's headers. */
 function plain(status: number, text: string): Response {
   return new Response(text, { status, headers: { ...FILE_HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
@@ -655,12 +670,9 @@ export class WorkspaceFiles extends TypertRemoteService {
    * replacing a file already there after its bytes are kept as an earlier version. The answer is the new version as JSON.
    */
   private async receiveFile(request: Request): Promise<Response> {
-    const url = new URL(request.url)
-    const sessionId = url.searchParams.get('sessionId')
-    const path = url.searchParams.get('path')
-    if (sessionId === null || sessionId === '' || path === null || path === '' || path.includes('\0')) {
-      return plain(400, 'sessionId and path are required')
-    }
+    const named = fileNamed(request)
+    if (named instanceof Response) return named
+    const { sessionId, path } = named
     const limit = this.config.maxUploadBytes
     if (Number(request.headers.get('content-length') ?? 0) > limit) return plain(413, 'file exceeds byte limit')
     const bytes = new Uint8Array(await request.arrayBuffer())
@@ -704,12 +716,9 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   /** Answer one `/api/workspace-file` request: the named Session's file, whole or as one byte range. */
   private async serveFile(request: Request): Promise<Response> {
-    const url = new URL(request.url)
-    const sessionId = url.searchParams.get('sessionId')
-    const path = url.searchParams.get('path')
-    if (sessionId === null || sessionId === '' || path === null || path === '' || path.includes('\0')) {
-      return plain(400, 'sessionId and path are required')
-    }
+    const named = fileNamed(request)
+    if (named instanceof Response) return named
+    const { url, sessionId, path } = named
     let target: FsTarget
     let size: number
     let bytes: Uint8Array | undefined
