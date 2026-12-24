@@ -12,6 +12,9 @@ export const OWN_PREFIX = '/__aeven/'
 /** Path of the service worker script. */
 export const WORKER_PATH = `${OWN_PREFIX}sw.js`
 
+/** Path of the script a page shown from its app's current build also runs, and of the connection that script opens. */
+export const FOLLOW_PATH = `${OWN_PREFIX}follow`
+
 /** Path of the script every served page runs first. */
 export const PAGE_SCRIPT_PATH = `${OWN_PREFIX}page.js`
 
@@ -354,12 +357,48 @@ ${READY_PART}${PHONE_PART}  // An app that changes its address without loading a
 export const PAGE_SCRIPT_VERSION = createHash('sha256').update(pageScript()).digest('base64url').slice(0, 16)
 
 /**
+ * The script of a page shown from its app's current build: it holds a connection to the Host, which says when the app's
+ * source changed and its dev server answers, and then loads the page again at the address it shows. A connection that
+ * ends, such as with the Host, is opened again after a growing wait.
+ * @returns the script's text.
+ */
+export function followScript(): string {
+  return `(() => {
+  const { search } = new URL(document.currentScript.src);
+  let wait = 500;
+  const follow = () => {
+    const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + ${JSON.stringify(FOLLOW_PATH)} + search);
+    socket.onopen = () => { wait = 500; };
+    socket.onmessage = () => { socket.onclose = null; location.reload(); };
+    socket.onclose = () => { setTimeout(follow, wait); wait = Math.min(wait * 2, 30000); };
+  };
+  follow();
+})();
+`
+}
+
+/**
+ * Add the follow script to a page of an app's current build.
+ * @param html - the document as the build wrote it.
+ * @param build - the build's name, which the page's connection states.
+ * @returns the document with the script element.
+ */
+export function withFollowScript(html: string, build: string): string {
+  return withScript(html, `${FOLLOW_PATH}?build=${encodeURIComponent(build)}`)
+}
+
+/**
  * Add the page script to an HTML document, ahead of the document's own scripts.
  * @param html - the document as the workspace holds it.
  * @returns the document with the script element after its `<head>` tag, else after its doctype, else first.
  */
 export function withPageScript(html: string): string {
-  const element = `<script src="${PAGE_SCRIPT_PATH}?v=${PAGE_SCRIPT_VERSION}"></script>`
+  return withScript(html, `${PAGE_SCRIPT_PATH}?v=${PAGE_SCRIPT_VERSION}`)
+}
+
+/** Add a script to an HTML document after its `<head>` tag, else after its doctype, else first. */
+function withScript(html: string, address: string): string {
+  const element = `<script src="${address}"></script>`
   const head = /<head(?:\s[^>]*)?>/i.exec(html)
   if (head !== null) {
     const at = head.index + head[0].length

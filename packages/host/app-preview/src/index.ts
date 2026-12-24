@@ -78,6 +78,7 @@ import { SiteDirectory, type DirectoryRefusal, type PreparedFile, type PublishFi
 import { SITE_NAME, SiteNames, type AdoptedSite, type PublishedSite, type SiteRecord } from './names.ts'
 import { PageCopies, type PublishRequest } from './page-copies.ts'
 import { COPY_CONCURRENCY, FILE_CONCURRENCY, mapBounded } from './bounded.ts'
+import { BuildPages, currentBuild, type CurrentBuild } from './current-build.ts'
 import { PhoneDevices, type PhoneOpenResult } from './phone-devices.ts'
 import { PublishedCopies } from './published.ts'
 import { SiteDocuments } from './site-documents.ts'
@@ -88,8 +89,8 @@ import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from 
 import {
   CREDENTIAL_COOKIE, CREDENTIAL_HEADER,
   ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER,
-  PHONE_APP_PREFIX, WORKER_PATH,
-  entryDocument, pageScript, withPageScript, workerScript,
+  FOLLOW_PATH, PHONE_APP_PREFIX, WORKER_PATH,
+  entryDocument, followScript, pageScript, withFollowScript, withPageScript, workerScript,
 } from './pages.ts'
 import { AppStoreUnreachableError, type AppStoreKey } from './app-store.ts'
 import { PhoneBuilds, type UploadKey } from './phone-builds.ts'
@@ -140,6 +141,15 @@ export interface AppProjects {
    * @returns whether the app opened, or why not.
    */
   openOnDevice(session: Session, app: string, device: DeviceSession, signal: AbortSignal): Promise<PhoneOpenResult>
+  /**
+   * Have a phone app's dev server compile its code for a platform while the device to show it starts. Never rejects: the
+   * device asks for the code itself where this fails.
+   * @param session - the conversation whose workspace holds the app.
+   * @param app - the app's folder, as {@link AppProjects.openOnDevice} takes it.
+   * @param platform - the device's platform.
+   * @param signal - ends the work, such as when the device does not open.
+   */
+  compileForDevice(session: Session, app: string, platform: DeviceSession['platform'], signal: AbortSignal): Promise<void>
   /**
    * Whether a page's site has a published copy, read from the site registry in memory.
    * @param sessionId - the conversation whose workspace holds the page.
@@ -306,6 +316,19 @@ export interface Config {
   /** Most bytes of a dev server's or build's output kept for the log entry of its failure. */
   readonly devServerOutputBytes: number
   /**
+   * Most source files read to tell whether an app's last build in `dist` is newer than its source. Such an app shows
+   * that build, and its dev server starts at the first change to its source; an app with more files, one whose page
+   * needs its server, and with 0 every app, starts its dev server as it opens.
+   */
+  readonly currentBuildFiles: number
+  /**
+   * Absolute directory Expo's dev servers and builds keep their compiled files in. Absent, Expo keeps them in the
+   * system's folder for temporary files, which the system clears.
+   */
+  readonly devCacheDir?: string
+  /** Most bytes kept there; past it the least recently used files go once no Expo dev server runs. */
+  readonly devCacheBytes: number
+  /**
    * How long a phone app may take to open on a simulator or emulator, in milliseconds; the first one on a device
    * downloads Expo Go to it.
    */
@@ -411,6 +434,9 @@ export const Config: z<Config> = z.object({
   maxIdleDevServers: z.natural().min(1).default(2),
   devServerGraceMs: z.natural().min(1).default(3_000),
   devServerOutputBytes: z.natural().min(1).default(16 * 1024),
+  currentBuildFiles: z.natural().default(5000),
+  devCacheDir: z.string(),
+  devCacheBytes: z.natural().min(1).default(512 * 1024 * 1024),
   phoneOpenTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
   phoneBuildsDir: z.string(),
   phoneFileCommand: z.array(z.string()).default([]),
@@ -526,6 +552,9 @@ interface OpenedPage {
 
 /** Path of the route that opens a preview, below the API channel. */
 const OPEN_ROUTE = '/api/app-preview'
+
+/** Path of the route that starts an app's dev server before its page is opened. */
+const AHEAD_ROUTE = '/api/app-preview/ahead'
 
 /** Path of the route that opens a page's preview address in a desktop browser. */
 const OPEN_IN_ROUTE = '/api/app-preview/open-in'
@@ -1266,10 +1295,27 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       maxIdle: config.maxIdleDevServers,
       graceMs: config.devServerGraceMs,
       outputBytes: config.devServerOutputBytes,
+      cache: config.devCacheDir === undefined ? undefined : { folder: config.devCacheDir, maxBytes: config.devCacheBytes },
       report: (message) => { ctx.logger.warn(message) },
     })
     : undefined
   if (devServers !== undefined) ctx.effect(() => () => devServers.stopAll(), 'app-preview: dev servers')
+  const buildPages = new BuildPages({
+    limit: config.currentBuildFiles,
+    // The page loads again at once, and until its live-reload connection opens the pause of an opened page holds the server.
+    start: async (project) => {
+      const loan = await devServers?.lend(project, 'person')
+      loan?.release()
+      return loan !== undefined
+    },
+  })
+  ctx.effect(() => () => { buildPages.closeAll() }, 'app-preview: pages of current builds')
+  /** The build an app shows in place of its dev server; none while that server runs, which shows each edit as it is made. */
+  const shownBuild = async (project: DevProject): Promise<CurrentBuild | undefined> => {
+    if (devServers === undefined || devServers.runs(project.root)) return undefined
+    const build = await currentBuild(project, config.currentBuildFiles)
+    return devServers.runs(project.root) ? undefined : build
+  }
   const phones = new PhoneDevices({
     devices: () => ctx.get('devices'), servers: devServers, openTimeoutMs: config.phoneOpenTimeoutMs,
   })
@@ -1404,6 +1450,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     lend: async project => await devServers?.lend(project.dev, 'picture'),
     openOnDevice: async (session, app, device, signal) =>
       await phones.open(device, await projectIn(session.id, folderOf(session, app), signal), signal),
+    compileForDevice: async (session, app, platform, signal) => {
+      // A folder that cannot be read is told as the app opens.
+      const project = await projectIn(session.id, folderOf(session, app), signal).catch(() => undefined)
+      await phones.compile(project, platform, signal)
+    },
     keepCopy: (sessionId, path, owner, stamp) => {
       const page = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
       if (page === undefined) return
@@ -1455,6 +1506,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * once they are. Read again when a page loads.
    */
   const uninstalled = new Map<string, string>()
+  /** Each site whose page last loaded from its project's current build, with that build. Read again when a page loads. */
+  const current = new Map<string, CurrentBuild>()
   /** Projects whose packages could not be installed, by folder, with their manifest's stamp then: tried again once it changes. */
   const notInstalled = new Map<string, number>()
   /**
@@ -1874,6 +1927,51 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /** A page as the preview serves it; a phone app's draws its phone when a browser opens it outside the app. */
   const previewPage = (html: string, phone: boolean): string => withPageScript(phone ? withPhonePage(html, 'preview') : html)
 
+  /**
+   * Serve one file of an app's current build from the disk to a request that carries the site's credential. A page
+   * address that names no file loads the build's index page, whose app routes on the client.
+   */
+  const serveCurrent = async (req: IncomingMessage, res: ServerResponse, url: URL, build: CurrentBuild, phone: boolean): Promise<void> => {
+    const inside = workspacePath(url.pathname)
+    const find = async (place: string): Promise<{ path: string; place: string; at: number; size: number } | undefined> => {
+      const path = join(build.folder, place)
+      const info = await stat(path).catch(() => undefined)
+      return info?.isFile() === true ? { path, place, at: info.mtimeMs, size: info.size } : undefined
+    }
+    const file = inside === undefined
+      ? undefined
+      : await find(inside) ?? (isNavigation(req) ? await find(`${inside}.html`) ?? await find('index.html') : undefined)
+    if (file === undefined) {
+      plain(res, 404, 'not found')
+      return
+    }
+    const type = mime.lookup(file.path) || 'application/octet-stream'
+    const isPage = type === 'text/html'
+    const tag = `${String(file.at)}:${String(file.size)}`
+    const etag = JSON.stringify(isPage ? `${tag}:current:${build.tag}${phone ? `:${PHONE_PAGE_VERSION}` : ''}` : tag)
+    const headers: Record<string, string> = {
+      'Content-Type': mime.contentType(type) || type,
+      'Cache-Control': HASHED_ASSET.test(file.place) ? `private, ${IMMUTABLE}` : 'private, no-cache',
+      ETag: etag,
+      ...isPage ? { [PAGE_TAG_HEADER]: etag } : {},
+    }
+    if (matchesEtag(req.headers['if-none-match'], etag)) {
+      send(res, 304, headers)
+      return
+    }
+    if (!isPage) {
+      await sendFile(req, res, headers, file.path, file.size)
+      return
+    }
+    const html = await readFile(file.path, 'utf8').catch(() => undefined)
+    if (html === undefined) {
+      plain(res, 404, 'not found')
+      return
+    }
+    const page = Buffer.from(previewPage(withFollowScript(html, build.tag), phone), 'utf8')
+    send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
+  }
+
   /** Serve one workspace file of a site to a request that carries the site's credential. */
   const serveFile = async (
     req: IncomingMessage, res: ServerResponse, url: URL, record: SiteRecord, user: User | undefined, output?: string,
@@ -2255,13 +2353,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return
       }
       const reads = req.method === 'GET' || req.method === 'HEAD'
-      const own = url.pathname === WORKER_PATH || url.pathname === PAGE_SCRIPT_PATH || url.pathname === ENTER_PATH
+      const own = [WORKER_PATH, PAGE_SCRIPT_PATH, FOLLOW_PATH, ENTER_PATH].includes(url.pathname)
       if (own && !reads) {
         plain(res, 405, 'method not allowed')
         return
       }
       if (url.pathname === WORKER_PATH) {
         script(req, res, workerScript(), { 'Service-Worker-Allowed': '/' })
+        return
+      }
+      if (url.pathname === FOLLOW_PATH) {
+        script(req, res, followScript())
         return
       }
       if (url.pathname === PAGE_SCRIPT_PATH) {
@@ -2314,15 +2416,29 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (!projects.has(record.id) || isNavigation(req)) {
           const found = await whileOpen(res, pass.user, async (signal) => {
             const project = await projectOf(record, signal)
-            return { project, output: project === undefined ? undefined : await lastBuildOf(record, signal) }
+            const output = project === undefined ? undefined : await lastBuildOf(record, signal)
+            const build = project === undefined || output !== undefined ? undefined : await shownBuild(project)
+            return { project, output, build }
           })
           if (found === undefined) return
+          // The first request after this Host started may come from a page still open, whose files tell what it shows.
+          const inside = workspacePath(url.pathname)
+          const shows = found.build !== undefined
+            && (isNavigation(req) || (inside !== undefined && await exists(join(found.build.folder, inside))))
+          if (found.build !== undefined && shows) current.set(record.id, found.build)
+          else current.delete(record.id)
           if (found.output === undefined) uninstalled.delete(record.id)
           else uninstalled.set(record.id, found.output)
           projects.set(record.id, found.project)
         }
         const project = projects.get(record.id)
         const runs = project !== undefined && !uninstalled.has(record.id)
+        const build = current.get(record.id)
+        if (project !== undefined && build !== undefined) {
+          if (reads) await serveCurrent(req, res, url, build, project.kind === 'expo')
+          else plain(res, 405, 'method not allowed')
+          return
+        }
         const page = (html: string): string => previewPage(html, project?.kind === 'expo')
         if (runs && await devServers.forward(record.id, project, req, res, page, ownHeaders)) return
       }
@@ -2356,8 +2472,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const record = site === undefined ? undefined : names.find(site)
       // A live-reload connection states no credential, since a service worker does not see it. Only a page of the
       // site's own origin opens one, and only to a dev server a credentialed request of the site started.
-      const opened = record !== undefined && req.headers.origin === originOf(record.name)
-        && await devServers?.connect(record.id, req, socket, head, ownHeaders) === true
+      const own = record !== undefined && req.headers.origin === originOf(record.name)
+      const url = new URL(req.url ?? '/', 'http://x')
+      if (own && url.pathname === FOLLOW_PATH) {
+        // Only a page of a current build, which a credentialed request loaded, has a project to follow.
+        const project = projects.get(record.id)
+        if (project === undefined) socket.destroy()
+        else buildPages.accept(req, socket, project, url.searchParams.get('build'))
+        return
+      }
+      const opened = own && await devServers?.connect(record.id, req, socket, head, ownHeaders) === true
       if (!opened) socket.destroy()
     },
   }), 'app-preview: site host route')
@@ -2427,11 +2551,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   /**
    * Start the dev server of an app a person opens, so it starts while the site is settled and the page's frame loads.
-   * An app without its packages shows its last build instead. Runs as the caller.
+   * An app without its packages, and one whose last build is current, show that build instead. Runs as the caller.
+   * @param opening - whether a person opens the page now; false starts the server for a page nobody has asked for yet.
    */
-  const warm = async (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<void> => {
+  const warm = async (sessionId: SessionId, folder: string, signal: AbortSignal, opening = true): Promise<void> => {
     const project = devServers === undefined ? undefined : await projectIn(sessionId, folder, signal)
-    if (project !== undefined && await hasPackages(sessionId, folder, signal)) devServers?.warm(project)
+    if (project === undefined || !await hasPackages(sessionId, folder, signal)) return
+    if (await shownBuild(project) !== undefined) return
+    if (opening) devServers?.warm(project)
+    else devServers?.ahead(project)
   }
 
   /**
@@ -2481,6 +2609,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   }), 'app-preview: /api/app-preview')
 
+  // A conversation that opens names the app its reader opened last, whose dev server then runs by the time they open
+  // it again. No site is made and no grant given: the page's own opening does both.
+  if (devServers !== undefined) ctx.effect(() => ctx.connection.fetch.register({
+    path: AHEAD_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const asked = await requested(request)
+      if (asked instanceof Response) return asked
+      const { sessionId, path } = asked
+      const account = ctx.get('identityUsers')?.actingUser()?.id
+      if (!await opens(sessionId, path, request.signal, { account })) return answer(404, { error: 'not found' })
+      await warm(sessionId, placeOf(path).folder, request.signal, false)
+      return answer(200, {})
+    },
+  }), 'app-preview: /api/app-preview/ahead')
+
   // The page opens in a browser outside the app, so its address carries the grant in its fragment, which the
   // site's entry document exchanges and removes, as for a tab the app opens.
   if (config.openInApplications) ctx.effect(() => ctx.connection.fetch.register({
@@ -2515,8 +2659,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const refusal = await phones.prepare(project)
       if (refusal !== undefined) return answer(409, { error: refusal })
       request.signal.throwIfAborted()
-      // The dev server starts while the device does.
-      if (project !== undefined) devServers?.warm(project)
+      // The dev server starts, and compiles the device's code, while the device does.
+      const compiling = new AbortController()
+      detach(phones.compile(project, platform, AbortSignal.any([compiling.signal, stopped.signal])))
       let device: DeviceSession
       try {
         // Opening the device shows it beside the conversation, where its own start is drawn.
@@ -2524,6 +2669,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           hostId: brandString<DeviceHostId>(hostId), deviceId: brandString<DeviceId>(deviceId), platform,
         })
       } catch (error: unknown) {
+        compiling.abort()
         return answer(409, { error: error instanceof Error ? error.message : String(error) })
       }
       const opened = await phones.open(device, project, request.signal)

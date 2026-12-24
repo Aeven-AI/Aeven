@@ -57,6 +57,36 @@ describe('a phone app without its packages', () => {
   })
 })
 
+describe('a phone app whose device is starting', () => {
+  it("has the device's own code compiled, and the dev server given back", async () => {
+    const asked: string[] = []
+    const metro = createServer((request, response) => {
+      asked.push(`${String(request.headers['expo-platform'])} ${request.url ?? ''}`)
+      if (request.url === '/') response.end(JSON.stringify({ launchAsset: { url: 'http://192.168.1.2:8081/entry.bundle?platform=ios' } }))
+      else response.end('code')
+    })
+    await new Promise<void>((resolve) => { metro.listen(0, '127.0.0.1', resolve) })
+    const release = vi.fn()
+    const servers = {
+      install: () => Promise.resolve(true),
+      lend: () => Promise.resolve({ origin: `http://127.0.0.1:${String((metro.address() as AddressInfo).port)}`, release }),
+    } as unknown as DevServers
+    try {
+      const phones = new PhoneDevices({ devices: () => ({}) as DeviceService, servers, openTimeoutMs: 1000 })
+      const project: DevProject = { root, manager: 'npm', kind: 'expo', script: 'dev', builds: true }
+      await phones.compile(project, 'ios', new AbortController().signal)
+      expect(asked).toEqual(['ios /', 'undefined /entry.bundle?platform=ios'])
+      expect(release).toHaveBeenCalledOnce()
+      // A device that did not open leaves nothing to do, and no failure.
+      await phones.compile(project, 'ios', AbortSignal.abort())
+      expect(asked).toHaveLength(2)
+    } finally {
+      metro.closeAllConnections()
+      await new Promise<void>((resolve) => { metro.close(() => { resolve() }) })
+    }
+  })
+})
+
 describe('a dev server that does not open the app on a device', () => {
   it.each([
     ['a page', '<html>Cannot POST</html>', 'the dev server answered 500'],
