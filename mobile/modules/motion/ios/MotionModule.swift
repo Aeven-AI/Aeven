@@ -477,6 +477,24 @@ public final class MotionModule: Module {
       }
     }.runOnQueue(.main)
 
+    // The middle square of a picture on white, as a PNG without transparency; the next one overwrites it.
+    AsyncFunction("square") { (address: URL, side: Double) -> String in
+      guard let picture = UIImage(data: try Data(contentsOf: address)) else { throw Exception(name: "NoPicture", description: "This file is no picture.") }
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      format.opaque = true
+      let scale = side / min(picture.size.width, picture.size.height)
+      let (width, height) = (picture.size.width * scale, picture.size.height * scale)
+      let icon = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).pngData { drawing in
+        UIColor.white.setFill()
+        drawing.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        picture.draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
+      }
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent("square.png")
+      try icon.write(to: file)
+      return file.absoluteString
+    }
+
     Function("glide") { (tag: Int, y: Double, floor: Bool, ms: Double) in
       DispatchQueue.main.async { [weak self] in
         guard let self = self, let view = self.scroller(tag) else { return }

@@ -114,6 +114,7 @@ interface Native {
   sheet?(tag: number, pulls: boolean): void
   flip?(left: boolean): void
   lowerColour?(tag: number): Promise<number[] | null>
+  square?(address: string, side: number): Promise<string>
   putAway?(): boolean
   dropKeys?(): void
   levelSignIn?(host: string): Promise<void>
@@ -287,6 +288,17 @@ export function flipSidebar(left: boolean): void { native?.flip?.(left) }
  */
 export function lowerColour(tag: number, found: (colour: string) => void): void {
   void native?.lowerColour?.(tag).then((colour) => { if (colour !== null) found(`rgb(${colour.join(', ')})`) })
+}
+
+/**
+ * Cut the middle square out of a picture and set it on white, the way up it was taken.
+ * @param address - the picture's file.
+ * @param side - the width and height of the result, in pixels.
+ * @returns the address of a PNG without transparency, which the next call overwrites. Rejects when the file is no picture.
+ */
+export async function squarePicture(address: string, side: number): Promise<string> {
+  if (native?.square === undefined) throw new Error('This build cannot draw pictures.')
+  return await native.square(address, side)
 }
 
 /**

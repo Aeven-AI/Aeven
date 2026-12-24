@@ -76,6 +76,7 @@ const REPLACED = new Map([
   ['packages/client/ui-sidebar-files/src/client/CodeView.tsx', 'CodeView.tsx'],
   ['packages/client/ui-artifacts/src/client/ground.ts', 'ground.ts'],
   ['packages/client/ui-sidebar-files/src/client/VersionDiff.tsx', 'VersionDiff.tsx'],
+  ['packages/client/ui-sidebar-files/src/client/store-icon.ts', 'store-icon.ts'],
 ].map(([web, native]) => [path.join(repository, web), path.join(__dirname, 'src/native', native)]))
 
 /** xterm.js draws in a browser's page; the native screen has the part of it the terminal pane uses. */

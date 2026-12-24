@@ -4,15 +4,19 @@ import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.graphics.LinearGradient
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -49,6 +53,7 @@ import com.facebook.react.views.scroll.ReactScrollView
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.Locale
@@ -1499,6 +1504,17 @@ private fun pictureIn(drawable: Drawable?): Drawable? = when (drawable) {
   else -> drawable?.takeIf { it.intrinsicWidth > 0 && it.intrinsicHeight > 0 && !it.bounds.isEmpty }
 }
 
+/** A file's picture the way up it was taken, no larger in memory than its use at `side` pixels needs. Before Android 9 it lies as it was stored. */
+private fun pictureAt(context: Context, address: Uri, side: Int): Bitmap {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+    return context.contentResolver.openInputStream(address).use { BitmapFactory.decodeStream(it) } ?: throw IllegalArgumentException("This file is no picture.")
+  }
+  return ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, address)) { decoder, info, _ ->
+    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    decoder.setTargetSampleSize(max(1, min(info.size.width, info.size.height) / side))
+  }
+}
+
 /** The average red, green and blue of a picture's lower half, from a drawing of it 16 pixels square. */
 private fun lowerColour(picture: Drawable): List<Int> {
   val side = 16
@@ -1612,6 +1628,24 @@ class MotionModule : Module() {
     AsyncFunction("lowerColour") { tag: Int ->
       pictureIn(appContext.findView<ImageView>(tag)?.drawable)?.let { lowerColour(it) }
     }.runOnQueue(Queues.MAIN)
+
+    // The middle square of a picture on white, as a PNG without transparency; the next one overwrites it.
+    AsyncFunction("square") { address: String, side: Int ->
+      val context = appContext.reactContext ?: throw IllegalStateException("The app is closing.")
+      val picture = pictureAt(context, Uri.parse(address), side)
+      val icon = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+      val edge = min(picture.width, picture.height)
+      val left = (picture.width - edge) / 2
+      val top = (picture.height - edge) / 2
+      Canvas(icon).apply {
+        drawColor(Color.WHITE)
+        drawBitmap(picture, Rect(left, top, left + edge, top + edge), Rect(0, 0, side, side), Paint(Paint.FILTER_BITMAP_FLAG))
+      }
+      icon.setHasAlpha(false)
+      val file = File(context.cacheDir, "square.png")
+      file.outputStream().use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
+      Uri.fromFile(file).toString()
+    }
 
     Function("glide") { tag: Int, y: Double, floor: Boolean, ms: Double ->
       listen()
