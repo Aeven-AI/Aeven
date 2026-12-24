@@ -31,9 +31,6 @@
   }
   /* The same curve, written apart: FIXME the left sidebar's content is only told that the sidebar opened or closed when a
      value it reads changes with it (see BUGS.md, "told of a state above"). */
-  .frame[data-sidebar-collapsed] {
-    --dsw-aeven-sidebar-transition-timing: cubic-bezier(0.320, 0.72, 0, 1);
-  }
 }
 
 /* The left sidebar (50) lies over the right one at all times, its closing included. The web drops the right one to this

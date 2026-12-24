@@ -136,15 +136,16 @@ function passOn(element: DomElement, reach: Reach | undefined, around?: Reach | 
   element.leaveBehind()
   if (around !== undefined && around !== null && reach.within(around)) return
   const met: DomElement[] = []
-  const visit = (parent: DomElement): void => {
+  // A rule that styles elements it does not name, as `.actions > * > *` does, reaches what stands in the element it names.
+  const visit = (parent: DomElement, inside: boolean): void => {
     const list = parent.childElements.ordered()
     for (let at = 0; at < list.length; at++) {
       const child = list[at] as DomElement
-      if (child.held !== undefined && reach.meets(child.held, child.readsVars && (child.localName === 'svg' || child.localName === 'iframe'))) met.push(child)
-      if (child.childElements.size > 0) visit(child)
+      if (child.held !== undefined && (inside || reach.meets(child.held, child.readsVars && (child.localName === 'svg' || child.localName === 'iframe')))) met.push(child)
+      if (child.childElements.size > 0) visit(child, inside || (child.held !== undefined && reach.holds(child.held)))
     }
   }
-  visit(element)
+  visit(element, false)
   const moved = new Set<DomElement>()
   for (const child of met) if (restyle(child, reach) && child.parentElement !== null) moved.add(child.parentElement)
   for (const parent of moved) for (const child of parent.childElements) followPlace(child)

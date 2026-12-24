@@ -126,13 +126,18 @@ export function classesOf(className: string): readonly string[] { return namesOf
 interface Above { readonly id: number; readonly compound: Compound; readonly positional: boolean; readonly beside: boolean; readonly need: number; readonly need2: number; readonly subjects: Subjects }
 const aboveKnown = new Map<string, Above>()
 /** What the elements a selector styles have: one of its names is on each of them, unless it names nothing. */
-interface Subjects { readonly classes: Set<string>; readonly tags: Set<string>; readonly attributes: Set<string>; any: boolean }
-function noteSubject(subjects: Subjects, { c: [name], a: [attribute], t, p }: Compound): void {
+/**
+ * `under` holds, for subjects a selector does not name, the class of the element nearest above them that it does name:
+ * they stand in such an element. `any` is left for a selector that names nothing between.
+ */
+interface Subjects { readonly classes: Set<string>; readonly tags: Set<string>; readonly attributes: Set<string>; readonly under: Set<string>; any: boolean }
+function noteSubject(subjects: Subjects, { c: [name], a: [attribute], t, p }: Compound, under?: string): void {
   const either = p.find(([kind, argument]) => (kind === 'is' || kind === 'where') && Array.isArray(argument))?.[1] as readonly Selector[] | undefined
   if (name !== undefined) subjects.classes.add(name)
   else if (attribute !== undefined) subjects.attributes.add(attribute[0])
   else if (t !== undefined) subjects.tags.add(t)
-  else if (either !== undefined) for (const { m } of either) noteSubject(subjects, m)
+  else if (either !== undefined) for (const { m } of either) noteSubject(subjects, m, under)
+  else if (under !== undefined) subjects.under.add(under)
   else subjects.any = true
 }
 const aboveByClass = new Map<string, Above[]>()
@@ -152,13 +157,14 @@ function noteAbove(selector: Selector, subject = selector.m): readonly [number, 
     noteInner(compound, subject)
     let entry = aboveKnown.get(key)
     if (entry === undefined) {
-      aboveKnown.set(key, entry = { id: aboveKnown.size + 1, compound, positional: beside || usesPosition(compound), beside, need, need2, subjects: { classes: new Set(), tags: new Set(), attributes: new Set(), any: false } })
+      aboveKnown.set(key, entry = { id: aboveKnown.size + 1, compound, positional: beside || usesPosition(compound), beside, need, need2, subjects: { classes: new Set(), tags: new Set(), attributes: new Set(), under: new Set(), any: false } })
       const [name] = compound.c
       if (name !== undefined) push(aboveByClass, name, entry)
       else if (compound.t !== undefined) push(aboveByTag, compound.t, entry)
       else aboveRest.push(entry)
     }
-    noteSubject(entry.subjects, subject)
+    // The named element nearest above the subject, among the steps below this one.
+    noteSubject(entry.subjects, subject, steps.slice(0, at).find(([, below]) => below.c.length > 0)?.[1].c[0])
     beside = combinator === '+' || combinator === '~'
     if (!beside && compound.c.length > 0) [need, need2] = filterOf(compound.c, need, need2)
   }
@@ -470,6 +476,8 @@ export class Reach {
   private readonly reading = new WeakMap<Matches, boolean>()
   private readonly subjects: readonly Subjects[]
   private readonly attributes = new Set<string>()
+  private readonly under = new Set<string>()
+  private readonly holding = new Map<Names, boolean>()
   /** Whether a selector that names nothing asks about the change, so that every element may differ. */
   readonly everything: boolean
   private readonly movesFrames: boolean
@@ -489,11 +497,21 @@ export class Reach {
     this.subjects = [...told.values()].map(entry => entry.subjects)
     this.everything = this.subjects.some(({ any }) => any)
     for (const { attributes } of this.subjects) for (const name of attributes) this.attributes.add(name)
+    for (const { under } of this.subjects) for (const name of under) this.under.add(name)
     this.movesFrames = this.reads(frameReads)
   }
 
   /** Whether this change says nothing the other does not. */
   within(other: Reach): boolean { return this === other || [...this.told.keys()].every(id => other.told.has(id)) && [...this.vars].every(name => other.vars.has(name)) }
+
+  /** Whether the change may give every element in this one another style: a subject no selector names stands in it. */
+  holds(node: StyleNode): boolean {
+    if (this.under.size === 0) return false
+    const { match } = node
+    let holding = this.holding.get(match.names)
+    if (holding === undefined) this.holding.set(match.names, holding = match.classes.some(name => this.under.has(name)))
+    return holding
+  }
 
   /** Whether the change may give an element another style. */
   meets(node: StyleNode, readsVars: boolean): boolean {
