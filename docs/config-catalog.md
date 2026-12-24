@@ -2154,6 +2154,11 @@ export interface Config {
   readonly grantTtlMs: number
   /** How long a credential opens its site, in milliseconds. */
   readonly credentialTtlMs: number
+  /**
+   * Absolute path of the file that keeps the credentials across a restart, each under a hash of its token. Absent, a
+   * restart ends every credential, and each reader's next opening passes the entry document.
+   */
+  readonly credentialsFile?: string
   /** Inclusive byte cap on one served file; a larger file is refused with `413`. */
   readonly maxFileBytes: number
   /** Absolute path of the directory that holds the published copies; a static file server may serve it. */

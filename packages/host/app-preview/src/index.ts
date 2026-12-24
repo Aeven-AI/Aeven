@@ -12,8 +12,8 @@
  * 1. The app, signed in, posts the conversation and a page to `/api/app-preview`. The Host checks the conversation
  *    belongs to the caller and answers the site's origin, the page's address and a grant: one use, short-lived.
  * 2. The app frames the address. Without a credential the site answers its entry document, which asks the app for
- *    a grant over `postMessage`, exchanges it at the site for a credential, and hands the credential to a service
- *    worker of the site's origin.
+ *    a grant over `postMessage` and hands it to a service worker of the site's origin. The worker states the grant
+ *    on the page load that follows, and the Host answers that load with the page and the credential the grant bought.
  * 3. The service worker states the credential in a request header on every request of that origin, and the Host
  *    serves the workspace's files to requests that carry it, resolved as the owner under the read rules of
  *    `/api/workspace-file`.
@@ -21,8 +21,9 @@
  * The site sets no cookie where there are service workers, since a browser may refuse one to a frame of another site.
  * A browser without them, such as an iPhone app's web view, gets the credential as a cookie no script can read, which
  * counts only on requests the site's own pages or the reader make. The site's address alone opens
- * nothing: any request without a valid credential gets the same `404` as a name that was never assigned. Grants and
- * credentials are held in memory, so a Host restart ends every credential and the entry document obtains a new one.
+ * nothing: any request without a valid credential gets the same `404` as a name that was never assigned. Grants are
+ * held in memory. Credentials are too unless `credentialsFile` names a file to keep them in, under a hash of each
+ * token: without it a Host restart ends every credential and the entry document obtains a new one.
  *
  * The owner can publish a site: `POST /api/app-preview/publish` copies the folder of the page they publish from,
  * and from then on the site answers everyone with that copy for addresses inside the folder, while a request that
@@ -85,9 +86,10 @@ import { SiteDocuments } from './site-documents.ts'
 import type {} from './types.ts'
 import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
 import { credentialIn, holdsText, PublishCredentialError } from './credentials.ts'
+import { KeptCredentials, type Pass } from './kept-credentials.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
-  CREDENTIAL_COOKIE, CREDENTIAL_HEADER,
+  CREDENTIAL_COOKIE, CREDENTIAL_HEADER, GRANT_HEADER,
   ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER,
   FOLLOW_PATH, PHONE_APP_PREFIX, WORKER_PATH,
   entryDocument, followScript, pageScript, withFollowScript, withPageScript, workerScript,
@@ -246,6 +248,11 @@ export interface Config {
   readonly grantTtlMs: number
   /** How long a credential opens its site, in milliseconds. */
   readonly credentialTtlMs: number
+  /**
+   * Absolute path of the file that keeps the credentials across a restart, each under a hash of its token. Absent, a
+   * restart ends every credential, and each reader's next opening passes the entry document.
+   */
+  readonly credentialsFile?: string
   /** Inclusive byte cap on one served file; a larger file is refused with `413`. */
   readonly maxFileBytes: number
   /** Absolute path of the directory that holds the published copies; a static file server may serve it. */
@@ -413,6 +420,7 @@ export const Config: z<Config> = z.object({
   registryFile: z.string().required(),
   grantTtlMs: z.natural().min(1).default(60_000),
   credentialTtlMs: z.natural().min(1).default(12 * 60 * 60 * 1000),
+  credentialsFile: z.string(),
   maxFileBytes: z.natural().min(1).default(64 * 1024 * 1024),
   publishDir: z.string().required(),
   maxPublishBytes: z.natural().min(1).default(256 * 1024 * 1024),
@@ -641,14 +649,6 @@ const NAME_SLOT = '{name}'
 const MAX_GRANT_BODY = 4096
 
 /** Who a grant or credential acts for, and on which site. */
-interface Pass {
-  readonly site: string
-  readonly user: User | undefined
-  readonly expires: number
-  /** Present on an invited reader's pass, which lasts a shorter time and ends when an invitation is withdrawn. */
-  readonly visitor?: true
-}
-
 /** A byte range a request asks for, parsed against the file's length. */
 type ByteRange = { readonly start: number; readonly end: number } | 'unsatisfiable' | undefined
 
@@ -1277,7 +1277,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ? undefined
     : new AppDatabases({ apiUrl: config.apiUrl, timeoutMs: config.databaseTimeoutMs, sessionToken })
   const grants = new Map<string, Pass>()
-  const credentials = new Map<string, Pass>()
+  const credentials = new KeptCredentials(config.credentialsFile, (message) => { ctx.logger.warn(message) })
+  await credentials.load()
+  ctx.effect(() => () => credentials.settled(), 'app-preview: kept credentials')
 
   /** The subprocess service, which runs a project's scripts. */
   const processes = (): SubprocessRuntime => {
@@ -1492,7 +1494,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   } satisfies AppProjects)
   /** Request headers of a preview that stay with this Host. */
-  const ownHeaders: ReadonlySet<string> = new Set([CREDENTIAL_HEADER, NAVIGATION_HEADER])
+  const ownHeaders: ReadonlySet<string> = new Set([CREDENTIAL_HEADER, GRANT_HEADER, NAVIGATION_HEADER])
   /** Each site's project, as last read: undefined for a folder served as files. Read again when a page loads. */
   const projects = new Map<string, DevProject | undefined>()
   /**
@@ -1705,7 +1707,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return {
       origin,
       url: copyAnswers ? `${origin}${ENTER_PATH}?to=${encodeURIComponent(at)}` : `${origin}${at}`,
-      grant: issue(grants, { site: record.name, user, expires: Date.now() + config.grantTtlMs }),
+      grant: issue({ site: record.name, user, expires: Date.now() + config.grantTtlMs }),
       name: record.name,
       hostSuffix: publicSuffix,
       sharing: directory !== undefined && record.owner !== undefined,
@@ -1747,14 +1749,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return await hasPackages(record.sessionId, record.folder, signal) ? undefined : await outputOf(record, signal)
   }
 
-  /** Issue a pass under a new unguessable token, dropping the passes that have expired. */
-  const issue = (table: Map<string, Pass>, pass: Pass): string => {
+  /** Issue a grant under a new unguessable token, dropping the grants that have lapsed. */
+  const issue = (pass: Pass): string => {
     const now = Date.now()
-    for (const [token, held] of table) {
-      if (held.expires <= now) table.delete(token)
+    for (const [token, held] of grants) {
+      if (held.expires <= now) grants.delete(token)
     }
     const token = randomBytes(32).toString('base64url')
-    table.set(token, pass)
+    grants.set(token, pass)
     return token
   }
 
@@ -2144,6 +2146,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return true
   }
 
+  /**
+   * Spend a grant, which no later request can then state.
+   * @returns the credential it bought, how long that lasts and the grant's pass, or undefined for a grant this Host
+   * does not hold, one of another site, and one that lapsed.
+   */
+  const redeem = (
+    grant: string, site: string,
+  ): { readonly credential: string; readonly ttlMs: number; readonly granted: Pass } | undefined => {
+    const granted = grants.get(grant)
+    grants.delete(grant)
+    if (granted === undefined || granted.site !== site || granted.expires <= Date.now()) return undefined
+    const ttlMs = granted.visitor === undefined ? config.credentialTtlMs : config.visitorCredentialTtlMs
+    const credential = credentials.issue({
+      site, user: granted.user, ...granted.visitor === undefined ? {} : { visitor: true }, expires: Date.now() + ttlMs,
+    })
+    return { credential, ttlMs, granted }
+  }
+
   /** Exchange a grant for a credential of the same site. */
   const exchange = async (req: IncomingMessage, res: ServerResponse, site: string): Promise<void> => {
     const text = await bodyText(req, MAX_GRANT_BODY)
@@ -2154,16 +2174,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // Not JSON: it names no grant, which is refused below.
     }
     const grant = asked?.grant
-    const pass = typeof grant === 'string' ? grants.get(grant) : undefined
-    if (typeof grant === 'string') grants.delete(grant)
-    if (pass === undefined || pass.site !== site || pass.expires <= Date.now()) {
+    const bought = typeof grant === 'string' ? redeem(grant, site) : undefined
+    if (bought === undefined) {
       plain(res, 403, 'grant refused')
       return
     }
-    const ttlMs = pass.visitor === undefined ? config.credentialTtlMs : config.visitorCredentialTtlMs
-    const credential = issue(credentials, {
-      site, user: pass.user, ...pass.visitor === undefined ? {} : { visitor: true }, expires: Date.now() + ttlMs,
-    })
+    const { credential, ttlMs } = bought
     if (asked?.cookie === true) {
       // No script needs the credential then, so none can read it.
       const secure = address.scheme === 'https:' ? '; Secure' : ''
@@ -2399,13 +2415,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return
       }
       const stated = req.headers[CREDENTIAL_HEADER]
-      const pass = typeof stated === 'string' ? credentials.get(stated) : undefined
+      // A page load that states a grant is answered as its reader's, and the answer names the credential it bought.
+      const offered = req.method === 'GET' ? req.headers[GRANT_HEADER] : undefined
+      const bought = typeof offered === 'string' ? redeem(offered, site) : undefined
+      if (typeof offered === 'string' && bought !== undefined) {
+        res.setHeader(CREDENTIAL_HEADER, bought.credential)
+        // The worker cannot read a redirect's headers: the grant then stays good for the address the redirect leads to.
+        res.once('finish', () => {
+          if (res.statusCode < 300 || res.statusCode >= 400 || res.statusCode === 304) return
+          credentials.end(bought.credential)
+          grants.set(offered, bought.granted)
+        })
+      }
+      const pass = bought !== undefined ? credentials.get(bought.credential) : typeof stated === 'string' ? credentials.get(stated) : undefined
       const record = names.find(site)
       if (pass === undefined || record === undefined || pass.site !== site || pass.expires <= Date.now()) {
         // A request that states no credential is a visitor's, and reads the published copy. One that states a
         // credential the Host no longer holds is the owner's, and is sent to the entry document for a new one.
         // With the account directory, the published copy is served from its own server, not from this Host.
-        const readsCopy = stated === undefined && record !== undefined && directory === undefined && reads
+        const readsCopy = stated === undefined && offered === undefined && record !== undefined && directory === undefined && reads
         if (!readsCopy || !await servePublished(req, res, url, record)) {
           refuse(req, res, url, record)
         }
@@ -4499,9 +4527,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const invites = await directory?.uninvite(shared.owner, shared.record.id, email) ?? 'unavailable'
       if (typeof invites === 'string') return answer(refusalStatus(invites), { error: invites })
       // Every invited reader's credential ends, so the one withdrawn is out at once; the others are let in again.
-      for (const [token, pass] of credentials) {
-        if (pass.site === shared.record.name && pass.visitor === true) credentials.delete(token)
-      }
+      credentials.endWhere(pass => pass.site === shared.record.name && pass.visitor === true)
       // So does a grant nobody has exchanged yet, which would give a credential.
       for (const [token, pass] of grants) {
         if (pass.site === shared.record.name && pass.visitor === true) grants.delete(token)
@@ -4556,7 +4582,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         : { site: record.name, user: { id: record.owner }, visitor: true, expires: Date.now() + config.grantTtlMs }
       return answer(200, {
         url: `${origin}${ENTER_PATH}?to=${encodeURIComponent(new URL(addressOf(record.name, path)).pathname)}`,
-        grant: issue(grants, pass),
+        grant: issue(pass),
       })
     },
   }), 'app-preview: /api/app-preview/enter')

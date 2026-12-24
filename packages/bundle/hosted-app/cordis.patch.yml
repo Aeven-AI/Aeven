@@ -373,6 +373,8 @@
     origin: !!js process.env.AVN_HOSTED_PREVIEW_ORIGIN
     frameAncestors: !!js "process.env.AVN_HOSTED_TRUSTED_HOSTS?.split(',').map(host => host.trim()).filter(host => host !== '').map(host => `https://${host}`) ?? []"
     registryFile: !!js avnHomePath('app-preview', 'registry.json')
+    # A reader's browser stays let in across a restart, such as a deploy; the file holds a hash of each credential.
+    credentialsFile: !!js avnHomePath('app-preview', 'credentials.json')
     # A published site's files, one folder per site; `<name>/current` is the copy being served.
     publishDir: !!js avnHomePath('app-preview', 'published')
     # The copies an account's desktops keep of their pages' folders, which file sync carries here: a page whose

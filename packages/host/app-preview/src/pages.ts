@@ -34,6 +34,12 @@ export const GRANT_PATH = `${OWN_PREFIX}grant`
 /** Request header the service worker states the credential in. */
 export const CREDENTIAL_HEADER = 'x-aeven-preview'
 
+/**
+ * Request header the service worker states a grant in on the page load that follows the entry document. The answer
+ * names the credential the grant bought in {@link CREDENTIAL_HEADER}, so letting a reader in costs no request of its own.
+ */
+export const GRANT_HEADER = 'x-aeven-preview-grant'
+
 /** Cookie that holds the credential in a browser without service workers, such as an iPhone app's web view. */
 export const CREDENTIAL_COOKIE = 'aeven-preview'
 
@@ -74,8 +80,10 @@ const NOT_SHARED = {
 /**
  * The document a navigation without a valid credential receives, under a `404` status. Framed by the app, it asks
  * the app for a grant; opened by the app in a tab of its own, it takes the grant from the address fragment. It
- * exchanges the grant for a credential, hands the credential to the service worker and loads the address again,
- * without the fragment; in a browser without service workers the credential comes as a cookie instead. A reader who
+ * hands the grant to the service worker and loads the address again, without the fragment; the worker states the
+ * grant on that load, whose answer brings the credential. The worker is registered while the grant is on its way, and
+ * the document waits for the worker of its own version: one an earlier document registered may know no grant. In a
+ * browser without service workers the document exchanges the grant itself, for a cookie. A reader who
  * opened the address directly, and a frame whose app gives no grant, is told the address is not shared. A framed
  * document asks again every `GRANT_ASK_MS` until the app answers, and waiting is no attempt. After two grants that did
  * not reach the page, or in a browser that refuses the service worker or the cookie, it tells the app the preview
@@ -133,6 +141,29 @@ export function entryDocument(signIn?: string): string {
     return;
   }
   const cookie = !('serviceWorker' in navigator);
+  const WORKER = ${JSON.stringify(WORKER_ADDRESS)};
+  // The worker written for this document, once it runs. It is registered on the first grant asked for or carried.
+  let worker = null;
+  const register = () => {
+    if (cookie || worker !== null) return;
+    worker = (async () => {
+      const registration = await navigator.serviceWorker.register(WORKER, { scope: '/' });
+      const own = new URL(WORKER, location.origin).href;
+      if (registration.active && registration.active.scriptURL === own) return registration.active;
+      const coming = registration.installing || registration.waiting;
+      if (!coming) throw new Error('no worker');
+      return new Promise((resolve, reject) => {
+        const settle = () => {
+          if (coming.state === 'activated') resolve(coming);
+          else if (coming.state === 'redundant') reject(new Error('worker refused'));
+        };
+        coming.addEventListener('statechange', settle);
+        settle();
+      });
+    })();
+    // A failed registration is told to the reader once a grant is here.
+    worker.catch(() => {});
+  };
   // Attempts with a grant in this frame since a page last loaded; a page that loads clears the count. An entry
   // document still waiting for its grant is no attempt, so an app slow to answer never uses one up.
   let tries = 0, stored = true;
@@ -148,26 +179,29 @@ export function entryDocument(signIn?: string): string {
   const enter = (grant) => {
     if (stored) sessionStorage.setItem(KEY, String(tries + 1)); else window.name = 'avn-preview-' + String(tries + 1);
     (async () => {
-      const answer = await fetch(${JSON.stringify(GRANT_PATH)}, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(cookie ? { grant, cookie } : { grant }),
-      });
-      if (!answer.ok) throw new Error('grant refused');
-      if (cookie) { location.replace(target); return; }
-      const { credential } = await answer.json();
-      await navigator.serviceWorker.register(${JSON.stringify(WORKER_PATH)}, { scope: '/' });
-      const worker = (await navigator.serviceWorker.ready).active;
+      if (cookie) {
+        const answer = await fetch(${JSON.stringify(GRANT_PATH)}, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ grant, cookie }),
+        });
+        if (!answer.ok) throw new Error('grant refused');
+        location.replace(target);
+        return;
+      }
+      register();
+      const active = await worker;
       await new Promise((resolve, reject) => {
         const channel = new MessageChannel();
         channel.port1.onmessage = resolve;
-        worker.postMessage({ [KEY]: 'credential', credential }, [channel.port2]);
+        active.postMessage({ [KEY]: 'grant', grant }, [channel.port2]);
         setTimeout(reject, 5000);
       });
       location.replace(target);
     })().catch(fail);
   };
   if (!framed) { enter(carried); return; }
+  register();
   let asked = false;
   const GRANT_ASK_MS = ${String(GRANT_ASK_MS)}, GRANT_ASKS = ${String(GRANT_ASKS)};
   addEventListener('message', (event) => {
@@ -192,9 +226,12 @@ export function entryDocument(signIn?: string): string {
 }
 
 /**
- * The service worker of a preview origin: it keeps the credential the entry document hands it and states it on
- * every request for a workspace file of this origin, which is what lets the server answer the page and everything
- * the page loads without a cookie. Requests to other origins and for this origin's own scripts pass untouched.
+ * The service worker of a preview origin: it keeps the grant the entry document hands it and states it on the next
+ * page load, whose answer names the credential the grant bought. It keeps that credential and states it on every
+ * request for a workspace file of this origin, which is what lets the server answer the page and everything the page
+ * loads without a cookie. A grant stated on a load the server redirected stays kept for the address the redirect
+ * leads to, since a redirect's headers cannot be read here. Requests to other origins and for this origin's own
+ * scripts pass untouched.
  * It keeps each page it loads and asks the server whether that version is still the page, so an unchanged page of any
  * size is not downloaded again; the server checks the credential before it answers that it is.
  * @returns the script's text.
@@ -203,12 +240,33 @@ export function workerScript(): string {
   return `const KEY = ${JSON.stringify(CHANNEL)}, STORE = 'avn-app-preview', SLOT = ${JSON.stringify(`${OWN_PREFIX}credential`)};
 const OWN = ${JSON.stringify(OWN_PREFIX)}, HEADER = ${JSON.stringify(CREDENTIAL_HEADER)}, NAVIGATION = ${JSON.stringify(NAVIGATION_HEADER)};
 const PAGES = 'avn-app-preview-pages', TAG = ${JSON.stringify(PAGE_TAG_HEADER)}, MAX_PAGES = ${String(MAX_KEPT_PAGES)};
-let credential;
+const GRANT = ${JSON.stringify(GRANT_HEADER)}, HELD = ${JSON.stringify(`${OWN_PREFIX}held-grant`)};
+// The grant is undefined until the store was read, and null when there is none.
+let credential, grant;
 const stored = async () => {
   if (credential !== undefined) return credential;
   const kept = await (await caches.open(STORE)).match(SLOT);
   credential = kept === undefined ? undefined : await kept.text();
   return credential;
+};
+const held = async () => {
+  if (grant !== undefined) return grant;
+  const kept = await (await caches.open(STORE)).match(HELD);
+  // A grant handed over while the store was read is the newer one.
+  if (grant === undefined) grant = kept === undefined ? null : await kept.text();
+  return grant;
+};
+// What a page load made with the grant brought. The credential is set before the page asks for anything.
+const took = (answer) => {
+  const issued = answer.headers.get(HEADER);
+  if (issued === null && answer.type === 'opaqueredirect') return Promise.resolve();
+  grant = null;
+  if (issued !== null) credential = issued;
+  return (async () => {
+    const store = await caches.open(STORE);
+    if (issued !== null) await store.put(SLOT, new Response(issued));
+    await store.delete(HELD);
+  })();
 };
 // The kept pages, or undefined in a browser that refuses the storage: the page then loads from the server.
 const openPages = () => caches.open(PAGES).catch(() => undefined);
@@ -217,13 +275,14 @@ const keepPage = async (pages, key, answer) => {
   const kept = await pages.keys();
   for (const old of kept.slice(0, Math.max(0, kept.length - MAX_PAGES))) await pages.delete(old);
 };
-const loadPage = async (event, headers) => {
+const loadPage = async (event, headers, granted) => {
   const key = event.request.url.replace(/#.*$/, '');
   const pages = await openPages();
   const kept = pages === undefined ? undefined : await pages.match(key).catch(() => undefined);
   if (kept !== undefined) headers.set('If-None-Match', kept.headers.get(TAG));
   // The page is kept here, so the browser's own cache holds no second copy of it.
   const answer = await fetch(new Request(event.request, { headers, mode: 'same-origin', cache: 'no-store' }));
+  if (granted) event.waitUntil(took(answer).catch(() => undefined));
   if (kept !== undefined && answer.status === 304) return kept;
   if (pages !== undefined && answer.status === 200 && answer.headers.has(TAG)) {
     // A page that cannot be kept, such as on a full disk, costs the reader nothing: it is already on its way.
@@ -237,10 +296,10 @@ self.addEventListener('install', () => { self.skipWaiting(); });
 self.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()); });
 self.addEventListener('message', (event) => {
   const data = event.data;
-  if (data === null || typeof data !== 'object' || data[KEY] !== 'credential' || typeof data.credential !== 'string') return;
-  credential = data.credential;
+  if (data === null || typeof data !== 'object' || data[KEY] !== 'grant' || typeof data.grant !== 'string') return;
+  grant = data.grant;
   event.waitUntil((async () => {
-    await (await caches.open(STORE)).put(SLOT, new Response(data.credential));
+    await (await caches.open(STORE)).put(HELD, new Response(data.grant));
     if (event.ports[0] !== undefined) event.ports[0].postMessage('stored');
   })());
 });
@@ -248,13 +307,16 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith(OWN)) return;
   event.respondWith((async () => {
-    const value = await stored();
-    if (value === undefined) return fetch(event.request);
+    const loads = event.request.mode === 'navigate' && event.request.method === 'GET';
+    const pass = loads ? await held() : null;
+    const value = pass === null ? await stored() : undefined;
+    if (pass === null && value === undefined) return fetch(event.request);
     const headers = new Headers(event.request.headers);
-    headers.set(HEADER, value);
+    if (pass === null) headers.set(HEADER, value);
+    else headers.set(GRANT, pass);
     if (event.request.mode === 'navigate') {
       headers.set(NAVIGATION, '1');
-      if (event.request.method === 'GET') return loadPage(event, headers);
+      if (loads) return loadPage(event, headers, pass !== null);
     }
     // An image or stylesheet request is 'no-cors', which drops the header; every request here is same-origin.
     return fetch(new Request(event.request, { headers, mode: 'same-origin' }));
@@ -262,6 +324,12 @@ self.addEventListener('fetch', (event) => {
 });
 `
 }
+
+/**
+ * The address the entry document registers the service worker at: the script's path with a version that changes with
+ * its text, so a browser that runs an earlier worker installs this one before the document hands it a grant.
+ */
+export const WORKER_ADDRESS = `${WORKER_PATH}?v=${createHash('sha256').update(workerScript()).digest('base64url').slice(0, 16)}`
 
 /** The statements that tell the frame's owner the document is parsed; they read `KEY`, the message channel. */
 export const READY_PART = `  const ready =() => { parent.postMessage({ [KEY]: 'ready', path: location.pathname }, '*'); };
