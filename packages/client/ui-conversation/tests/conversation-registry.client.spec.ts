@@ -90,6 +90,7 @@ function fakeSessions(ctx: Context): { sessions: ISessions; binding: SessionBind
     create: () => Promise.reject(new Error('unused fake Sessions operation')),
     open: () => {},
     openSubagent: () => {},
+    expectOpen: () => {},
     subagentAddress: () => undefined,
     setSubagentCatalogOpen: () => {},
     refreshSubagents: () => Promise.reject(new Error('unused fake Sessions operation')),

@@ -13,6 +13,7 @@ import type {
   QueueAction,
   SessionAddress,
   SessionControlFrame,
+  SessionOpening,
   SessionProjectionBaseline,
   SessionQueuedItem,
   SessionRequestId,
@@ -84,6 +85,11 @@ export interface SessionOptions {
    * (hidden, still reusable by connectWorkspace).
    */
   onEngaged?(session: Session): void
+  /**
+   * Hand over an opening read of this Session started before it was selected, with {@link PAGE_MESSAGES} as its
+   * page budget; `undefined` when there is none. Asked only while the Session has no subagent address.
+   */
+  earlyOpening?(): Promise<RemoteResult<SessionOpening>> | undefined
   /**
    * Manager-owned projection value store to adopt (frames route through the
    * manager and values outlive instantiation); omitted, the Session owns a
@@ -861,6 +867,9 @@ export class Session implements SessionFace {
       failed: (error) => {
         this.failEventStream(events, generation, error)
       },
+      ...this.address === undefined && this.options.earlyOpening !== undefined
+        ? { earlyOpening: this.options.earlyOpening }
+        : {},
     })
     this.events = events
     try {

@@ -87,6 +87,50 @@ describe('list lifecycle', () => {
     expect(api.callsOf('session.list')[2]).not.toHaveProperty('unlessRevision')
   })
 
+  describe('a first page read before its Session is selected', () => {
+    function expecting(): { api: FakeApiClient; manager: SessionManager } {
+      const api = new FakeApiClient()
+      api.onList = () => Promise.resolve(ok({ items: [summary(S1), summary(S2)] as never[] }))
+      // The follow snapshot never arrives, so only a plain read can open a Session.
+      api.onHistory = () => new Promise(() => {})
+      api.onOpening = request => Promise.resolve(ok({
+        header: { version: 0, id: request.address.sessionId, createdAt: 0 },
+        cursor: -1,
+        records: [],
+        hasMore: false,
+        projections: { asOfSeq: -1, values: {} },
+      }))
+      return { api, manager: new SessionManager(fakeRemote(api)) }
+    }
+
+    it('opens the Session from the read started while the list was still loading', async () => {
+      const { api, manager } = expecting()
+      manager.expectOpen(S1)
+      manager.expectOpen(S1)
+      expect(api.callsOf('session.opening')).toEqual([{ address: { kind: 'session', sessionId: S1 }, maxMessages: 50 }])
+      await manager.refreshList()
+      manager.select(S1)
+
+      await manager.get(S1).open()
+
+      expect(manager.get(S1).getSnapshot().openState).toBe('open')
+      expect(api.callsOf('session.opening')).toHaveLength(1)
+    })
+
+    it('discards the read once another Session is selected first', async () => {
+      const { api, manager } = expecting()
+      manager.expectOpen(S1)
+      await manager.refreshList()
+      manager.select(S2)
+      manager.select(S1)
+
+      await manager.get(S1).open()
+
+      expect(api.callsOf('session.opening').map(call => (call as { address: { sessionId: string } }).address.sessionId))
+        .toEqual([S1, S1])
+    })
+  })
+
   it('reads complete hints only for the Sessions this client opens', async () => {
     const api = new FakeApiClient()
     api.onList = () => Promise.resolve(ok({ items: [summary(S2, { updatedAt: 200 }), summary(S1)] as never[] }))

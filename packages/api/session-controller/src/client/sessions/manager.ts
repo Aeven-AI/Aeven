@@ -9,6 +9,7 @@ import type {
   SessionControlBaseline,
   SessionInputNotice,
   SessionControlFrame,
+  SessionOpening,
   SessionQueuedItem,
   SessionSummary,
   SessionJob as JobView,
@@ -24,7 +25,7 @@ import { flattenLineage } from './lineage.ts'
 import type {} from '@aeven/session-title/client'
 import { Notifier } from './notifier.ts'
 import { ProjectionValueStore } from './projection-store.ts'
-import { Session } from './session.ts'
+import { PAGE_MESSAGES, Session } from './session.ts'
 import type { SessionRemotes } from './remotes.ts'
 
 /**
@@ -141,6 +142,8 @@ export class SessionManager {
   private listInflight: Promise<void> | null = null
   /** The Host's revision of the complete list these rows were last read at; undefined before the first read. */
   private listRevision: string | undefined
+  /** Opening reads started by {@link expectOpen} that no open has taken yet. */
+  private readonly earlyOpenings = new Map<SessionId, Promise<RemoteResult<SessionOpening>>>()
   /** The background read of the opened Sessions' complete hints; one at a time. */
   private listHintsInflight: Promise<void> | null = null
   /** Opened Sessions whose complete hints the next background read fetches. */
@@ -232,6 +235,9 @@ export class SessionManager {
    * @param address - its direct-parent address, when it is a catalog-addressed child.
    */
   private selectAddressed(sessionId: SessionId, address: SubagentAddress | undefined): void {
+    for (const expected of this.earlyOpenings.keys()) {
+      if (expected !== sessionId || address !== undefined) this.earlyOpenings.delete(expected)
+    }
     if (!this.summaries.some(summary => summary.sessionId === sessionId) && address === undefined) {
       throw new Error(`sessions.select: unknown session ${sessionId}`)
     }
@@ -405,7 +411,30 @@ export class SessionManager {
         this.recordMutation({ kind: 'engaged', sessionId: engaged.sessionId, at: Date.now() })
       },
       projections: this.projectionStore(sessionId),
+      earlyOpening: () => {
+        const early = this.earlyOpenings.get(sessionId)
+        this.earlyOpenings.delete(sessionId)
+        return early
+      },
     })
+  }
+
+  /**
+   * Start reading the opening window of a Session expected to be selected, before the list that selection needs
+   * has arrived. The Session's first open uses the answer; selecting any Session first discards the others'.
+   * @param sessionId - an ordinary Session, as a page address names one.
+   */
+  expectOpen(sessionId: SessionId): void {
+    // A Host of an earlier release has no such method.
+    const session: { readonly opening?: SessionRemotes['session']['opening'] } = this.remote.session
+    if (session.opening === undefined || this.earlyOpenings.has(sessionId) || this.sessions.has(sessionId)) return
+    const read = this.remote.session.opening({
+      address: { kind: 'session', sessionId },
+      maxMessages: PAGE_MESSAGES,
+    })
+    // The stream that takes this read treats a failure as no answer; one nobody takes is dropped here.
+    read.catch(() => undefined)
+    this.earlyOpenings.set(sessionId, read)
   }
 
   /** Resident per-session projection store (create-on-demand; outlives instantiation). */
