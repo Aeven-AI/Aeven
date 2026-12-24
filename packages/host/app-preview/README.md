@@ -49,7 +49,8 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 | `frameAncestors` | `[]` | Origins that may frame a site, besides the site itself; empty lets any page frame it. |
 | `registryFile` | required | File that keeps each conversation's site name. |
 | `grantTtlMs` | `60000` | How long a grant can be exchanged for a credential. |
-| `credentialTtlMs` | `43200000` | How long a credential opens its site. |
+| `credentialTtlMs` | `43200000` | How long a credential opens its site after its last renewal. Use renews it, so it lapses only once its reader stayed away this long; an invited reader's is never renewed. |
+| `credentialRenewEveryMs` | `3600000` | The least time between two renewals of one credential, which bounds how often `credentialsFile` is written. |
 | `credentialsFile` | none | File that keeps the credentials across a restart, each under the SHA-256 of its token and never the token. Absent, a restart ends every credential. |
 | `maxFileBytes` | `64 MiB` | Largest file a site serves; a larger one is refused with `413`. |
 | `publishDir` | required | Directory of the published copies, one folder per site; `<name>/current` links to the copy being served. |
@@ -258,8 +259,8 @@ Append-only: the entry is part of the request's tool list and is stable across t
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- A page's script can read the credential its origin holds. The credential opens only the files that script could already request, for `credentialTtlMs`.
-- Signing out does not end a credential; it expires on its own, and with a Host restart only where no `credentialsFile` is set.
+- A page's script can read the credential its origin holds. The credential opens only the files that script could already request, for as long as the credential lasts.
+- Signing out does not end a credential. Use renews it, so it has no last day: it expires once its reader stayed away for `credentialTtlMs`, and with a Host restart only where no `credentialsFile` is set.
 - A browser that refuses a framed site of another origin its service worker, or that has none and refuses the cookie, cannot show the site; the entry document tells the app, and the pane shows the inlined preview.
 - Kept copies are never pruned: a changed file adds its new bytes under `copiesDir` and the old bytes stay. A page published from its copy is the folder as the device that holds it last kept it, and a project folder that is absent here is not run, served as a build or published from its copy.
 - A site holds one published copy, of one folder. Publishing from a page in another folder replaces it.
