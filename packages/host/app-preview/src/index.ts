@@ -899,6 +899,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })())
   }, (record) => { detach(announcePublished(record)) })
   await names.load()
+  const credentials = new KeptCredentials(config.credentialsFile, (message) => { ctx.logger.warn(message) })
+  await credentials.load()
   const copies = new PublishedCopies(config.publishDir)
   const pageCopies = config.copiesDir === undefined ? undefined : new PageCopies(config.copiesDir)
   /** Accounts whose kept copies file sync already shares. */
@@ -1283,8 +1285,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ? undefined
     : new AppDatabases({ apiUrl: config.apiUrl, timeoutMs: config.databaseTimeoutMs, sessionToken })
   const grants = new Map<string, Pass>()
-  const credentials = new KeptCredentials(config.credentialsFile, (message) => { ctx.logger.warn(message) })
-  await credentials.load()
   ctx.effect(() => () => credentials.settled(), 'app-preview: kept credentials')
 
   /** The subprocess service, which runs a project's scripts. */
