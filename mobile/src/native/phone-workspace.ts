@@ -5,7 +5,7 @@
  */
 
 import { Directory, File, Paths } from 'expo-file-system'
-import { BrowserSessionUrlNavigation } from '../../../packages/client/ui-workspace/src/client/session-url'
+import { document } from '../dom/document'
 import { hostTransfer, mirrorWorkspace, type CloudFiles } from './workspace-mirror-ends'
 
 /** The largest file moved: what the Host receives in one request by default. */
@@ -13,6 +13,7 @@ const MAX_BYTES = 64 * 1024 * 1024
 
 interface Workspace { readonly workspaceId: string; readonly kind: string; readonly title: string; readonly sessionIds: readonly string[] }
 interface Workspaces { readonly list: { getSnapshot(): { readonly items: readonly Workspace[] }; subscribe(listener: () => void): () => void } }
+interface Sessions { readonly list: { getSnapshot(): { readonly current: string | undefined }; subscribe(listener: () => void): () => void } }
 interface Files extends CloudFiles { changes(session: string, signal: AbortSignal): AsyncIterable<unknown> }
 interface Scope { get(name: string): object | undefined; effect(make: () => () => void, label: string): void }
 
@@ -47,7 +48,7 @@ function folderOf(workspace: Workspace): Directory {
 }
 
 export const name = 'phone-workspace'
-export const inject = ['remote', 'remote.workspaceFiles', 'workspaces']
+export const inject = ['remote', 'remote.workspaceFiles', 'workspaces', 'sessions']
 
 /**
  * Follow the open chat and mirror its workspace.
@@ -56,7 +57,7 @@ export const inject = ['remote', 'remote.workspaceFiles', 'workspaces']
 export function apply(ctx: Scope): void {
   const files = ctx.get('remote.workspaceFiles') as Files
   const workspaces = ctx.get('workspaces') as Workspaces
-  const address = new BrowserSessionUrlNavigation(() => window as never)
+  const sessions = ctx.get('sessions') as Sessions
   let following: { readonly session: string; readonly stop: AbortController } | undefined
   let running = false
   let again = false
@@ -91,18 +92,18 @@ export function apply(ctx: Scope): void {
     }
   }
 
-  /** Follow the chat the address names. */
+  /** Follow the chat that is open. */
   const follow = (): void => {
-    const session = address.read()
+    const session = sessions.list.getSnapshot().current
     if (session === following?.session) return
     following?.stop.abort()
     following = session === undefined ? undefined : { session, stop: new AbortController() }
     if (following === undefined) return
-    const { stop } = following
+    const { stop, session: open } = following
     void pass()
     void (async () => {
       try {
-        for await (const _batch of files.changes(session as string, stop.signal)) void pass()
+        for await (const _batch of files.changes(open, stop.signal)) void pass()
       } catch {
         // The stream ends with the chat's turn in the app or with the connection; the next chat or return starts one.
       }
@@ -111,7 +112,7 @@ export function apply(ctx: Scope): void {
 
   const back = (): void => { if (document.visibilityState === 'visible') void pass() }
   ctx.effect(() => {
-    const stops = [address.subscribe(follow), workspaces.list.subscribe(() => { if (unlisted) void pass() })]
+    const stops = [sessions.list.subscribe(follow), workspaces.list.subscribe(() => { if (unlisted) void pass() })]
     document.addEventListener('visibilitychange', back)
     follow()
     return () => {

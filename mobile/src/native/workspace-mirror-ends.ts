@@ -4,6 +4,7 @@
  */
 
 import { Directory, File } from 'expo-file-system'
+import { window } from '../dom/document'
 import { workspaceFileUrl } from '../../../packages/client/ui-primitives/src/workspace-file-url'
 import { mirror, type MirrorEntry, type MirrorPort, type MirrorResult, type MirrorSide, type MirrorState } from './workspace-mirror'
 
@@ -118,7 +119,10 @@ export interface MirrorRun {
  */
 export async function mirrorWorkspace(run: MirrorRun): Promise<MirrorResult> {
   const { folder, stateFile, files, transfer, session, signal } = run
-  if (!folder.exists) folder.create({ intermediates: true, idempotent: true })
+  // A folder that is gone while its state was kept was removed as a whole, not file by file: the pass starts as for a
+  // folder never mirrored, so the workspace's files come back and none is removed from the Host.
+  const fresh = !folder.exists
+  if (fresh) folder.create({ intermediates: true, idempotent: true })
   const phone = phoneSide(folder)
   const scratch = new File(stateFile.parentDirectory, `${stateFile.name}.compare`)
   const cloud = cloudSide(files, session, signal)
@@ -148,7 +152,7 @@ export async function mirrorWorkspace(run: MirrorRun): Promise<MirrorResult> {
     renameOnPhone: async (from, to) => { await phone.fileAt(from).move(phone.fileAt(to)) },
   }
   let before: MirrorState = {}
-  if (stateFile.exists) {
+  if (stateFile.exists && !fresh) {
     try {
       before = JSON.parse(await stateFile.text()) as MirrorState
     } catch {

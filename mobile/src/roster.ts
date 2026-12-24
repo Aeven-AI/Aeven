@@ -67,6 +67,7 @@ import * as p58 from '@aeven/client-connection/client'
 import * as p59 from '@aeven/api-terminal-controller/client'
 import * as p60 from '@aeven/subscription-auth/client'
 import * as p61 from '@aeven/client-ui-workspace-name/client'
+import * as phoneWorkspace from './native/phone-workspace'
 
 /** Plugin modules by package name. */
 export const ROSTER: readonly (readonly [name: string, plugin: unknown])[] = [
@@ -130,4 +131,6 @@ export const ROSTER: readonly (readonly [name: string, plugin: unknown])[] = [
   ['@aeven/api-terminal-controller', p59],
   ['@aeven/subscription-auth', p60],
   ['@aeven/client-ui-workspace-name', p61],
+  // The app's own: the open chat's workspace is kept as a folder on the phone.
+  ['phone-workspace', phoneWorkspace],
 ]
