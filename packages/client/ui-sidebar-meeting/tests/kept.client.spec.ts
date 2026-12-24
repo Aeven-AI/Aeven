@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi, type Mock } from 'vitest'
 import { keepRecordings, type LeftRecording, type RecordingKeep } from '../src/client/kept.ts'
 import type { RecorderSnapshot, Segment } from '../src/client/recorder.ts'
 
@@ -43,8 +43,8 @@ describe('kept recordings', () => {
   })
 
   it('saves what an earlier run left, and leaves for later what cannot be saved', async () => {
-    const left = (startedAt: number): LeftRecording & { drop: ReturnType<typeof vi.fn> } =>
-      ({ startedAt, durationMs: 5000, segments: [segment(1, 'Hello')], audio: new Blob(['sound']), drop: vi.fn() })
+    const left = (startedAt: number): LeftRecording & { drop: Mock<() => void> } =>
+      ({ startedAt, durationMs: 5000, segments: [segment(1, 'Hello')], audio: new Blob(['sound']), drop: vi.fn<() => void>() })
     const [offline, fine] = [left(1000), left(2000)]
     const save = vi.fn(() => Promise.resolve()).mockRejectedValueOnce(new Error('offline'))
     setUp([offline, fine], save)
