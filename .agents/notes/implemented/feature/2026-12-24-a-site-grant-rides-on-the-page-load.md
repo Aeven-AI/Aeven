@@ -17,11 +17,14 @@ A reader whose browser holds no valid credential of a preview site made three re
 - **A browser without service workers is unchanged.** It still posts its grant to `/__aeven/grant` for a cookie.
 - **Credentials outlast a restart.** `credentialsFile` names a file that keeps each credential under the SHA-256 of its token, written with owner-only permissions; the token stays in the reader's browser alone. After a restart, such as a deploy, a reader's next opening is the page's request alone. The desktop and hosted compositions set it; a Host without it holds credentials in memory as before.
 
-## Rejected
+## Alternatives considered
 
 - **A grant in the address.** A grant in the query would let the Host answer the first request with the page, but addresses are written to server and proxy logs.
 - **The worker answering the entry document itself.** A worker without a credential cannot tell a reader the Host would refuse from a visitor the published copy answers.
 
-## Left open
+## Consequences
 
+- An opening without a valid credential makes two requests of the site before the page shows, in place of three, and one after a restart where the credential was issued before it.
+- Signing out still does not end a credential, and where `credentialsFile` is set a restart no longer does either; it lapses after `credentialTtlMs`.
+- The file holds each reader's user record beside the hash, as the pass in memory does.
 - The first request to a site's host waits for Cloudflare to open a connection to the origin, about 300 ms from Europe. That is a property of the route, not of this package.
