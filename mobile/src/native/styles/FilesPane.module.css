@@ -104,3 +104,11 @@
 .codeView :global(.cm-edge[data-on]) {
   opacity: 1;
 }
+
+/* The web's block shows the address `/` through the index page's name here; a centring row does not, and a native
+   text ends in an ellipsis in a row as well. */
+.siteHome {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

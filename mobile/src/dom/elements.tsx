@@ -1343,6 +1343,8 @@ function lineKept(style: Computed, list: readonly ReactNode[]): { readonly minHe
 
 const ROOMY = { overflow: 'scroll' as const }
 const ONE_LINE = { lineHeight: undefined }
+// Android's text field reads a colour of nothing as no colour stated and writes in its own; one step of opacity stays unseen.
+const CLEAR_INK = { color: '#00000001' }
 const CAPITALS: Readonly<Record<string, 'none' | 'sentences' | 'words' | 'characters'>> = { none: 'none', off: 'none', sentences: 'sentences', on: 'sentences', words: 'words', characters: 'characters' }
 
 function Field({ element, style, box, props, attach, onLayout, onFocused, multiline }: {
@@ -1371,7 +1373,7 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
       ref={attach as never}
       {...onLayout === undefined ? {} : { onLayout }}
       disableFullscreenUI
-      style={[style.text, multiline ? undefined : ONE_LINE, { textAlignVertical: multiline ? 'top' : 'center', paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0 }, tall, box] as never}
+      style={[style.text, multiline ? undefined : ONE_LINE, { textAlignVertical: multiline ? 'top' : 'center', paddingTop: 0, paddingBottom: 0, paddingLeft: 0, paddingRight: 0 }, style.text.color === 'transparent' ? CLEAR_INK : undefined, tall, box] as never}
       multiline={multiline}
       {...controlled === undefined ? { defaultValue: typeof props['defaultValue'] === 'string' ? props['defaultValue'] : undefined } : { value: controlled }}
       placeholder={typeof props['placeholder'] === 'string' ? props['placeholder'] : undefined}

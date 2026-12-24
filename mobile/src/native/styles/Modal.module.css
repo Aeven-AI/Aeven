@@ -5,6 +5,12 @@
   padding: calc(24px + env(safe-area-inset-top, 0px)) 24px calc(24px + env(safe-area-inset-bottom, 0px));
 }
 
+/* In the web's row a card wider than the window shrinks to it. In a column its width is the cross axis and does not,
+   so the card is held to the room between the paddings. */
+.dialog {
+  max-width: 100%;
+}
+
 /* No system bar lies above or below a card there, so it takes the web's own room. */
 @media (orientation: landscape) and (max-height: 500px) {
   .root {
