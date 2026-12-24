@@ -13,7 +13,7 @@
  * toggle (FullscreenButton.tsx), stay above it.
  */
 import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
 import {
   IconLucideFolderSearch, IconLucideGlobe, IconLucideMicAudioLines, IconLucidePlus, IconLucideTabletSmartphone, IconLucideX,
@@ -21,7 +21,7 @@ import {
   Menu, type MenuEntry,
 } from '@aeven/client-ui-primitives'
 import type { ContentSelectComponentProps } from './contract/slots.ts'
-import type { SidebarContentRegistry, SidebarSurfaceTab } from './registry.ts'
+import type { SidebarContentComponent, SidebarContentPaneProps, SidebarContentRegistry, SidebarSurfaceTab } from './registry.ts'
 import { leavesFullscreen, useFullscreen } from './fullscreen.ts'
 import { usePillDrag } from './pillDrag.ts'
 import { SIDEBAR_CONTENT_KINDS, type SidebarContentKind } from './selection.ts'
@@ -127,6 +127,19 @@ export function ContentSelect(props: ContentSelectComponentProps) {
       tabSetters.current.set(id, setter)
     }
     return setter
+  }, [])
+
+  // One stable closer per surface, for the same reason and so a pane is drawn again only when what it is given changes.
+  const closeRef = useRef(close)
+  closeRef.current = close
+  const closers = useRef(new Map<string, () => void>())
+  const closerFor = useCallback((id: string) => {
+    let closer = closers.current.get(id)
+    if (closer === undefined) {
+      closer = () => { closeRef.current([id]) }
+      closers.current.set(id, closer)
+    }
+    return closer
   }, [])
 
   // A pill saved for a kind that has since become a launcher has nothing to
@@ -313,13 +326,14 @@ export function ContentSelect(props: ContentSelectComponentProps) {
               <div key={`${sessionId}:${surface.id}`} className={css.pane} hidden={!active} data-sidebar-right-pane={surface.kind}>
                 {Pane === undefined
                   ? <div className={css.unavailable}>{t('entry.unavailable')}</div>
-                  : <Pane
+                  : <PaneHost
+                    Pane={Pane}
                     sessionId={sessionId}
                     surfaceId={surface.id}
                     active={active}
                     visible={active && !collapsed}
                     setTab={setTabFor(surface.id)}
-                    closeSurface={() => { close([surface.id]) }}
+                    closeSurface={closerFor(surface.id)}
                   />}
               </div>
             )
@@ -340,6 +354,11 @@ export function ContentSelect(props: ContentSelectComponentProps) {
     </div>
   )
 }
+
+/** A pane, drawn again only when one of the values it is given changes: the column is drawn far more often than that. */
+const PaneHost = memo(function PaneHost({ Pane, ...props }: SidebarContentPaneProps & { readonly Pane: SidebarContentComponent }) {
+  return <Pane {...props} />
+})
 
 /**
  * The kinds a provider currently answers, in the selection's order.

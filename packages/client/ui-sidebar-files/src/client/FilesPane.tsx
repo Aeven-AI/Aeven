@@ -607,11 +607,22 @@ export function FilesPane({
   }, [remote, session, reload, revalidate, seen, shownFolders])
   useEffect(() => { if (visible) catchUp.current?.() }, [visible])
 
-  // Without a change stream, the tree and the open file revalidate whenever the window comes back.
+  // Without a change stream, the tree and the open file revalidate whenever the window comes back. A pane that is
+  // hidden then reads nothing, and revalidates once as it shows.
+  const returned = useRef(false)
+  useEffect(() => {
+    if (!visible || !returned.current) return
+    returned.current = false
+    void revalidate(false)
+  }, [visible, revalidate])
   useEffect(() => {
     if (watching) return undefined
-    const onFocus = (): void => { void revalidate(false) }
-    const onVisible = (): void => { if (document.visibilityState === 'visible') void revalidate(false) }
+    const back = (): void => {
+      if (onScreen.current) void revalidate(false)
+      else returned.current = true
+    }
+    const onFocus = back
+    const onVisible = (): void => { if (document.visibilityState === 'visible') back() }
     window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisible)
     return () => {

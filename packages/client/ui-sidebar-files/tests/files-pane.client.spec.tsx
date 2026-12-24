@@ -905,6 +905,20 @@ describe('a site another device of the account changed', () => {
     expect(list).toHaveBeenCalledTimes(2)
   })
 
+  it('reads nothing when the window comes back while it is hidden, and reads once as it shows', async () => {
+    const { remote } = remoteDouble()
+    const files = (remote as unknown as { workspaceFiles: Record<string, (...args: never[]) => unknown> }).workspaceFiles
+    const list = vi.spyOn(files, 'list')
+    const { show } = mount({ remote, visible: false, requestedFile: undefined })
+    await waitFor(() => { expect(list).toHaveBeenCalledTimes(1) })
+    fireEvent.focus(window)
+    fireEvent(document, new Event('visibilitychange'))
+    await Promise.resolve()
+    expect(list).toHaveBeenCalledTimes(1)
+    show(true)
+    await waitFor(() => { expect(list.mock.calls.length).toBeGreaterThan(1) })
+  })
+
   it('leaves its tree alone while it is hidden, and reads the changed folder once as it shows again', async () => {
     const { remote } = remoteDouble()
     const files = (remote as unknown as { workspaceFiles: Record<string, (...args: never[]) => unknown> }).workspaceFiles
