@@ -27,7 +27,7 @@ import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type AppP
 import { SiteNames, type SiteRecord } from '../src/names.ts'
 import { MemorySyncNetwork } from '../../../sync/sync/tests/memory.ts'
 import { PageCopies } from '../src/page-copies.ts'
-import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER, entryDocument } from '../src/pages.ts'
+import { CREDENTIAL_HEADER, GRANT_HEADER, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER, entryDocument } from '../src/pages.ts'
 
 const dirs: string[] = []
 const servers: Server[] = []
@@ -1103,6 +1103,35 @@ describe('served builds', () => {
     const asset = await call(port, hostname, '/assets/app.js', { headers: forwarded })
     expect(asset.status).toBe(404)
     expect(asset.body).toBe('not found')
+  })
+
+  it('answers a page load that states a grant with the page and the credential it bought, once, and leaves the grant of a redirected load unspent', async () => {
+    const host = await mount({ services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, {
+      'site/index.html': '<!doctype html><title>home</title>home page', 'site/app.js': 'console.log(1)\n',
+      'site/docs/index.html': '<!doctype html><title>docs</title>',
+    })
+    const opened = await (await open(host, 'site/index.html')).json() as AppPreviewOpened
+    const port = await listen(host.host())
+    const hostname = `${opened.name}${opened.hostSuffix}`
+    const load = { [GRANT_HEADER]: opened.grant, [NAVIGATION_HEADER]: '1' }
+
+    const redirected = await call(port, hostname, '/docs', { headers: load })
+    expect(redirected.status).toBe(302)
+    const page = await call(port, hostname, '/', { headers: load })
+    expect(page.status).toBe(200)
+    expect(page.body).toContain('home page')
+    const credential = page.headers[CREDENTIAL_HEADER] as string
+    expect(credential).toEqual(expect.any(String))
+    expect((await call(port, hostname, '/app.js', { headers: { [CREDENTIAL_HEADER]: credential } })).status).toBe(200)
+
+    const again = await call(port, hostname, '/', { headers: load })
+    expect(again.status).toBe(404)
+    expect(again.body).toBe(entryDocument())
+    expect(again.headers[CREDENTIAL_HEADER]).toBeUndefined()
+    // The credential the redirected answer named opens nothing.
+    const named = redirected.headers[CREDENTIAL_HEADER] as string
+    expect((await call(port, hostname, '/app.js', { headers: { [CREDENTIAL_HEADER]: named } })).status).toBe(404)
   })
 
   it('sends a page request without a credential or a navigation mark to the entry document, and a file request to a plain 404', async () => {

@@ -12,8 +12,8 @@
  * 1. The app, signed in, posts the conversation and a page to `/api/app-preview`. The Host checks the conversation
  *    belongs to the caller and answers the site's origin, the page's address and a grant: one use, short-lived.
  * 2. The app frames the address. Without a credential the site answers its entry document, which asks the app for
- *    a grant over `postMessage`, exchanges it at the site for a credential, and hands the credential to a service
- *    worker of the site's origin.
+ *    a grant over `postMessage` and hands it to a service worker of the site's origin. The worker states the grant
+ *    on the page load that follows, and the Host answers that load with the page and the credential the grant bought.
  * 3. The service worker states the credential in a request header on every request of that origin, and the Host
  *    serves the workspace's files to requests that carry it, resolved as the owner under the read rules of
  *    `/api/workspace-file`.
@@ -87,7 +87,7 @@ import { expoAddress, pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } fr
 import { credentialIn, holdsText, PublishCredentialError } from './credentials.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
-  CREDENTIAL_COOKIE, CREDENTIAL_HEADER,
+  CREDENTIAL_COOKIE, CREDENTIAL_HEADER, GRANT_HEADER,
   ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, PAGE_TAG_HEADER,
   FOLLOW_PATH, PHONE_APP_PREFIX, WORKER_PATH,
   entryDocument, followScript, pageScript, withFollowScript, withPageScript, workerScript,
@@ -1492,7 +1492,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   } satisfies AppProjects)
   /** Request headers of a preview that stay with this Host. */
-  const ownHeaders: ReadonlySet<string> = new Set([CREDENTIAL_HEADER, NAVIGATION_HEADER])
+  const ownHeaders: ReadonlySet<string> = new Set([CREDENTIAL_HEADER, GRANT_HEADER, NAVIGATION_HEADER])
   /** Each site's project, as last read: undefined for a folder served as files. Read again when a page loads. */
   const projects = new Map<string, DevProject | undefined>()
   /**
@@ -2144,6 +2144,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return true
   }
 
+  /**
+   * Spend a grant, which no later request can then state.
+   * @returns the credential it bought, how long that lasts and the grant's pass, or undefined for a grant this Host
+   * does not hold, one of another site, and one that lapsed.
+   */
+  const redeem = (
+    grant: string, site: string,
+  ): { readonly credential: string; readonly ttlMs: number; readonly granted: Pass } | undefined => {
+    const granted = grants.get(grant)
+    grants.delete(grant)
+    if (granted === undefined || granted.site !== site || granted.expires <= Date.now()) return undefined
+    const ttlMs = granted.visitor === undefined ? config.credentialTtlMs : config.visitorCredentialTtlMs
+    const credential = issue(credentials, {
+      site, user: granted.user, ...granted.visitor === undefined ? {} : { visitor: true }, expires: Date.now() + ttlMs,
+    })
+    return { credential, ttlMs, granted }
+  }
+
   /** Exchange a grant for a credential of the same site. */
   const exchange = async (req: IncomingMessage, res: ServerResponse, site: string): Promise<void> => {
     const text = await bodyText(req, MAX_GRANT_BODY)
@@ -2154,16 +2172,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // Not JSON: it names no grant, which is refused below.
     }
     const grant = asked?.grant
-    const pass = typeof grant === 'string' ? grants.get(grant) : undefined
-    if (typeof grant === 'string') grants.delete(grant)
-    if (pass === undefined || pass.site !== site || pass.expires <= Date.now()) {
+    const bought = typeof grant === 'string' ? redeem(grant, site) : undefined
+    if (bought === undefined) {
       plain(res, 403, 'grant refused')
       return
     }
-    const ttlMs = pass.visitor === undefined ? config.credentialTtlMs : config.visitorCredentialTtlMs
-    const credential = issue(credentials, {
-      site, user: pass.user, ...pass.visitor === undefined ? {} : { visitor: true }, expires: Date.now() + ttlMs,
-    })
+    const { credential, ttlMs } = bought
     if (asked?.cookie === true) {
       // No script needs the credential then, so none can read it.
       const secure = address.scheme === 'https:' ? '; Secure' : ''
@@ -2399,13 +2413,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return
       }
       const stated = req.headers[CREDENTIAL_HEADER]
-      const pass = typeof stated === 'string' ? credentials.get(stated) : undefined
+      // A page load that states a grant is answered as its reader's, and the answer names the credential it bought.
+      const offered = req.method === 'GET' ? req.headers[GRANT_HEADER] : undefined
+      const bought = typeof offered === 'string' ? redeem(offered, site) : undefined
+      if (typeof offered === 'string' && bought !== undefined) {
+        res.setHeader(CREDENTIAL_HEADER, bought.credential)
+        // The worker cannot read a redirect's headers: the grant then stays good for the address the redirect leads to.
+        res.once('finish', () => {
+          if (res.statusCode < 300 || res.statusCode >= 400 || res.statusCode === 304) return
+          credentials.delete(bought.credential)
+          grants.set(offered, bought.granted)
+        })
+      }
+      const pass = bought !== undefined ? credentials.get(bought.credential) : typeof stated === 'string' ? credentials.get(stated) : undefined
       const record = names.find(site)
       if (pass === undefined || record === undefined || pass.site !== site || pass.expires <= Date.now()) {
         // A request that states no credential is a visitor's, and reads the published copy. One that states a
         // credential the Host no longer holds is the owner's, and is sent to the entry document for a new one.
         // With the account directory, the published copy is served from its own server, not from this Host.
-        const readsCopy = stated === undefined && record !== undefined && directory === undefined && reads
+        const readsCopy = stated === undefined && offered === undefined && record !== undefined && directory === undefined && reads
         if (!readsCopy || !await servePublished(req, res, url, record)) {
           refuse(req, res, url, record)
         }
