@@ -594,6 +594,8 @@ export interface Config {
   readonly confineReads?: boolean
   /** Inclusive byte cap on one file `/api/workspace-file` serves; a larger file is refused with `413`. */
   readonly maxFileBytes: number
+  /** Inclusive byte cap on one file `POST /api/workspace-file` receives; a larger body is refused with `413`. */
+  readonly maxUploadBytes: number
   /** Inclusive byte cap on one file the editor opens or saves whole; a larger file opens as a read-only view. */
   readonly maxEditBytes: number
   /** The longest line, in characters, the source view shows whole; a file with a longer line opens read-only, its long lines shortened. */

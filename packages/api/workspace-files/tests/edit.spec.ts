@@ -4,7 +4,7 @@
  * byte-order mark. Writing needs a policy wider than read-only and a file inside the workspace; a symbolic link saves
  * its target, which must itself be inside the workspace.
  */
-import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -27,7 +27,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
  */
 async function harness(
   files: Record<string, string | Buffer>,
-  options: { mode?: 'read-only' | 'workspace-write'; maxEditBytes?: number; maxLineChars?: number } = {},
+  options: { mode?: 'read-only' | 'workspace-write'; maxEditBytes?: number; maxLineChars?: number; maxUploadBytes?: number } = {},
 ) {
   const workspace = mkdtempSync(join(tmpdir(), 'avn-edit-'))
   dirs.push(workspace)
@@ -41,12 +41,29 @@ async function harness(
   ctx.set('sessionQuery', {
     observeSession: async () => ({ header: { id: 's1', cwd: workspace }, projections: { values: {} }, [Symbol.dispose]() {} }),
   })
+  ctx.provide('connection')
+  let route: ((request: Request) => Promise<Response>) | undefined
+  ctx.set('connection', {
+    fetch: {
+      register: (registered: { fetch: (request: Request) => Promise<Response> }) => {
+        route = registered.fetch
+        return () => { route = undefined }
+      },
+    },
+  })
+  const put = (path: string, body: Uint8Array | string): Promise<Response> => {
+    const url = new URL('http://host/api/workspace-file')
+    url.searchParams.set('sessionId', 's1')
+    url.searchParams.set('path', path)
+    return (route as (request: Request) => Promise<Response>)(new Request(url, { method: 'POST', body: body as BodyInit }))
+  }
   const config = {
+    ...options.maxUploadBytes === undefined ? {} : { maxUploadBytes: options.maxUploadBytes },
     ...options.maxEditBytes === undefined ? {} : { maxEditBytes: options.maxEditBytes },
     ...options.maxLineChars === undefined ? {} : { maxLineChars: options.maxLineChars },
   }
   await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config(config as Parameters<typeof WorkspaceFiles.Config>[0]))
-  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, workspace, ctx }
+  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, workspace, ctx, put }
 }
 
 const signal = new AbortController().signal
@@ -238,5 +255,38 @@ describe('saving a stored copy into the folder', () => {
     await expect(files.saveCopy(session, 'sha256:early', 'early-again.png', signal)).rejects.toMatchObject({ code: 'workspace-file/not-found' })
     expect(await files.saveCopy(session, 'sha256:later', 'later.png', signal)).toEqual({ path: 'later.png' })
     expect(readFileSync(join(workspace, 'later.png'), 'utf8')).toBe('later bytes')
+  })
+})
+
+describe('a file sent to the workspace', () => {
+  it('is written byte for byte, in a folder that exists, and answers with its version', async () => {
+    const { put, workspace, files } = await harness({})
+    await files.createFolder(session, '', 'img', signal)
+    const bytes = new Uint8Array([0, 255, 1, 254, 137, 80])
+    const answer = await put('img/dot.png', bytes)
+    expect(answer.status).toBe(201)
+    const saved = await answer.json() as { path: string; version: string }
+    expect(saved.path).toBe('img/dot.png')
+    expect(saved.version).toMatch(/^[0-9a-f]{64}$/)
+    expect(new Uint8Array(readFileSync(join(workspace, 'img', 'dot.png')))).toEqual(bytes)
+    expect(readdirSync(join(workspace, 'img'))).toEqual(['dot.png'])
+  })
+
+  it('replaces a file already there', async () => {
+    const { put, workspace } = await harness({ 'a.txt': 'old' })
+    expect((await put('a.txt', 'new')).status).toBe(200)
+    expect(readFileSync(join(workspace, 'a.txt'), 'utf8')).toBe('new')
+  })
+
+  it('is refused above the byte limit, in a folder that does not exist, outside the workspace, and under a read-only policy', async () => {
+    const small = await harness({}, { maxUploadBytes: 4 })
+    expect((await small.put('big.bin', 'xxxxx')).status).toBe(413)
+    expect(readdirSync(small.workspace)).toEqual([])
+    const { put } = await harness({})
+    expect((await put('none/a.txt', 'x')).status).toBe(404)
+    expect((await put('../escaped.txt', 'x')).status).toBe(404)
+    const locked = await harness({}, { mode: 'read-only' })
+    expect((await locked.put('a.txt', 'x')).status).toBe(403)
+    expect(readdirSync(locked.workspace)).toEqual([])
   })
 })
