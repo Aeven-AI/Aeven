@@ -288,6 +288,8 @@ function Lines({ element }: { readonly element: DomElement }): ReactNode {
   const [share, setShare] = useState(letterShare)
   const [slide] = useState(() => new Animated.Value(0))
   const [lift] = useState(() => new Animated.Value(0))
+  const scrolled = useRef<(event: NativeSyntheticEvent<NativeScrollEvent>) => void>(() => {})
+  const lifted = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: lift } } }], { useNativeDriver: true, listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => { scrolled.current(event) } }), [lift])
   const list = useRef<InstanceType<typeof VirtualizedList>>(null)
   const sideways = useRef<ComponentRef<typeof Animated.ScrollView>>(null)
   const view = useRef<Window>({ top: 0, left: 0, height: 0, width: 0 })
@@ -316,9 +318,7 @@ function Lines({ element }: { readonly element: DomElement }): ReactNode {
   if (share === undefined) {
     return <Text style={[look.line.text, { position: 'absolute', opacity: 0, width: 10_000 }] as never} onTextLayout={({ nativeEvent: { lines } }) => { letterShare = (lines[0]?.width ?? 60) / RULER.length / Number(look.line.text.fontSize); setShare(letterShare) }}>{RULER}</Text>
   }
-  const scrolled = useRef<(event: NativeSyntheticEvent<NativeScrollEvent>) => void>(() => {})
   scrolled.current = ({ nativeEvent: { contentOffset, layoutMeasurement } }) => { view.current.top = contentOffset.y; source.colour(Math.ceil((contentOffset.y + layoutMeasurement.height * 2) / height)) }
-  const lifted = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: lift } } }], { useNativeDriver: true, listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => { scrolled.current(event) } }), [lift])
   // A selection over lines that are all as high and as wide as the letters say; wrapped lines and an open change are not.
   const picking = active === undefined && !source.state.selection.main.empty && !wrapped && open === undefined
   const rows = (
