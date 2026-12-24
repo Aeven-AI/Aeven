@@ -70,7 +70,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长；在此时间内再次打开的应用无需等待启动。[Web 捆绑包](../../bundle/web-app/README.zh.md)将其保留十分钟。 |
 | `maxIdleDevServers` | `2` | 没有预览连接时最多保留运行的开发服务器数量。 |
 | `currentBuildFiles` | `5000` | 判断应用在 `dist` 中的构建是否比其源码更新时最多读取的源文件数；这样的应用显示该构建，而不启动开发服务器。设为 `0` 时，每个应用都启动开发服务器。 |
-| `devCacheDir` | 未设置 | Expo 存放已编译文件的绝对目录。未设置时 Expo 使用系统的临时文件夹，macOS 会在三天后清理其中的文件。由 [`avn-web-app`](../../bundle/web-app/README.md) 设置。 |
+| `devCacheDir` | 未设置 | Expo 存放已编译文件的绝对目录。未设置时 Expo 使用系统的临时文件夹，macOS 会在三天后清理其中的文件。由 [`avn-web-app`](../../bundle/web-app/README.zh.md) 设置。 |
 | `devCacheBytes` | `536870912` | `devCacheDir` 中最多保留的字节数；超过后，在没有 Expo 开发服务器运行时删除最久未使用的文件。 |
 | `devServerGraceMs` | `3000` | 停止开发服务器或构建时，SIGTERM 与 SIGKILL 之间的时间。 |
 | `devServerOutputBytes` | `16384` | 开发服务器或构建失败时，为其日志条目保留的输出最多字节数。 |
