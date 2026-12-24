@@ -4,6 +4,7 @@
  */
 
 import { Directory, File } from 'expo-file-system'
+import { workspaceFileUrl } from '../../../packages/client/ui-primitives/src/workspace-file-url'
 import { mirror, type MirrorEntry, type MirrorPort, type MirrorResult, type MirrorSide, type MirrorState } from './workspace-mirror'
 
 /** A Host's answer: the value, or a refusal with its code. */
@@ -20,7 +21,7 @@ export interface CloudFiles {
 export interface CloudTransfer {
   /** Write a file of the workspace to a file on the phone, replacing it. */
   download(path: string, to: File, signal: AbortSignal): Promise<void>
-  /** Write a file on the phone to the workspace, replacing the file there or making it with the folders above it. */
+  /** Write a file on the phone to the workspace, in a folder that exists there, replacing the file there or making it. */
   upload(path: string, from: File, signal: AbortSignal): Promise<void>
 }
 
@@ -47,7 +48,7 @@ export function phoneSide(folder: Directory): { readonly side: MirrorSide; fileA
   const stampOf = (file: File): string => `${String(file.modificationTime ?? 0)}:${String(file.size ?? 0)}`
   const side: MirrorSide = {
     list: (path) => Promise.resolve(directory(path).list().map((child): MirrorEntry => child instanceof File
-      ? { name: child.name, type: 'file', stamp: stampOf(child) }
+      ? { name: child.name, type: 'file', stamp: stampOf(child), size: child.size ?? 0 }
       : { name: child.name, type: 'directory', stamp: '' })),
     stamp: (path) => { const file = fileAt(path); return Promise.resolve(file.exists ? stampOf(file) : undefined) },
     createFolder: (path) => { directory(path).create({ intermediates: true, idempotent: true }); return Promise.resolve() },
@@ -78,7 +79,7 @@ export function cloudSide(files: CloudFiles, session: string, signal: AbortSigna
   }
   return {
     list: async (path) => (await entriesOf(path)).flatMap((entry): MirrorEntry[] => entry.type === 'file'
-      ? [{ name: entry.name, type: 'file', stamp: entry.stamp ?? String(entry.size) }]
+      ? [{ name: entry.name, type: 'file', stamp: entry.stamp ?? String(entry.size), size: entry.size ?? 0 }]
       : entry.type === 'directory' ? [{ name: entry.name, type: 'directory', stamp: '' }] : []),
     stamp: async (path) => {
       const listed = await files.list(session, parentOf(path), signal)
@@ -106,6 +107,8 @@ export interface MirrorRun {
   readonly signal: AbortSignal
   /** Seven capitals or digits naming this phone in a conflict copy's name. */
   readonly device: string
+  /** The largest file moved, in bytes: what the Host receives in one request. */
+  readonly maxBytes: number
 }
 
 /**
@@ -118,15 +121,22 @@ export async function mirrorWorkspace(run: MirrorRun): Promise<MirrorResult> {
   if (!folder.exists) folder.create({ intermediates: true, idempotent: true })
   const phone = phoneSide(folder)
   const scratch = new File(stateFile.parentDirectory, `${stateFile.name}.compare`)
+  const cloud = cloudSide(files, session, signal)
+  const made = new Set([''])
   const port: MirrorPort = {
-    cloud: cloudSide(files, session, signal),
+    cloud,
     phone: phone.side,
     pull: async (path) => {
       const target = phone.fileAt(path)
       if (!target.parentDirectory.exists) target.parentDirectory.create({ intermediates: true, idempotent: true })
       await transfer.download(path, target, signal)
     },
-    push: path => transfer.upload(path, phone.fileAt(path), signal),
+    push: async (path) => {
+      const parent = parentOf(path)
+      if (!made.has(parent)) await cloud.createFolder(parent)
+      made.add(parent)
+      await transfer.upload(path, phone.fileAt(path), signal)
+    },
     same: async (path) => {
       await transfer.download(path, scratch, signal)
       try {
@@ -145,8 +155,32 @@ export async function mirrorWorkspace(run: MirrorRun): Promise<MirrorResult> {
       // A state file cut short by the app's end reads as none: the pass then compares the files themselves.
     }
   }
-  const result = await mirror(port, before, { signal, now: () => new Date(), device: run.device })
+  const result = await mirror(port, before, { signal, now: () => new Date(), device: run.device, maxBytes: run.maxBytes })
   if (!stateFile.exists) stateFile.create({ intermediates: true })
   await stateFile.write(JSON.stringify(result.state))
   return result
+}
+
+/**
+ * A workspace's files over the Host's own file route, signed in as the app is.
+ * @param session - a session of the workspace.
+ * @returns the transfer.
+ * @throws CloudRefusal with the answer's status for a file the Host does not give or take.
+ */
+export function hostTransfer(session: string): CloudTransfer {
+  const send = window['fetch'] as typeof fetch
+  const answered = async (path: string, response: Response): Promise<Response> => {
+    if (response.ok) return response
+    throw new CloudRefusal(String(response.status), `"${path}": ${await response.text()}`)
+  }
+  return {
+    download: async (path, to, signal) => {
+      const response = await answered(path, await send(workspaceFileUrl(session, path), { credentials: 'include', signal }))
+      if (!to.exists) to.create()
+      await to.write(new Uint8Array(await response.arrayBuffer()))
+    },
+    upload: async (path, from, signal) => {
+      await answered(path, await send(workspaceFileUrl(session, path), { method: 'POST', credentials: 'include', body: await from.bytes(), signal }))
+    },
+  }
 }
