@@ -462,6 +462,14 @@ public final class MotionModule: Module {
       }
     }
 
+    Function("tabStops") { (tag: Int, columns: Int) in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else { return }
+        self.orders.give(tag) { view in TabStops.give(view, columns: columns) }
+        self.orders.carryOut()
+      }
+    }
+
     // The average colour of the lower half of the picture a view shows.
     AsyncFunction("lowerColour") { (tag: Int) -> [Int]? in
       guard let picture = self.picture(tag)?.cgImage else { return nil }
