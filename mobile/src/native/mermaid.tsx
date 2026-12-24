@@ -29,7 +29,7 @@ async function prepare(): Promise<{ readonly page: string; readonly folder: stri
   const script = new File(folder, `${library?.hash ?? 'mermaid'}.js`)
   if (!script.exists) await new File(library?.localUri ?? '').copy(script)
   const page = new File(folder, 'page.html')
-  page.write(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body><script src="${script.name}"></script><script>mermaid.initialize(${JSON.stringify(config).replaceAll('<', '\\u003c')});${PAGE}</script>`)
+  await page.write(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body><script src="${script.name}"></script><script>mermaid.initialize(${JSON.stringify(config).replaceAll('<', '\\u003c')});${PAGE}</script>`)
   return { page: page.uri, folder: folder.uri }
 }
 

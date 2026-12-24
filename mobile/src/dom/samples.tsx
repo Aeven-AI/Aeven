@@ -7,6 +7,10 @@ import { PhoneSheet, Step, Steps } from '../../../packages/client/ui-sidebar-fil
 import { RetryNodeView } from '../../../packages/client/ui-chat/src/client/chat/MessageItem'
 import { en as chat } from '../../../packages/client/ui-chat/src/client/locale'
 import { en as goal } from '../../../packages/client/ui-goal/src/client/locales'
+import { Directory, File, Paths } from 'expo-file-system'
+import { FilesPane } from '../../../packages/client/ui-sidebar-files/src/client/FilesPane'
+import { en as files } from '../../../packages/client/ui-sidebar-files/src/client/locales'
+import { phoneFiles } from '../native/phone-files'
 
 const Goal = GoalBar as unknown as ComponentType<object>
 const said = (words: object) => ((key: string) => (words as Record<string, string>)[key] ?? key) as never
@@ -54,11 +58,31 @@ const retryIn = (retryState: string): ReactNode => (
   <Retry key={retryState} {...{ t: filled(chat), node: { data: { current: { seq: 1, retryState, delayMs: 9000, retry: 2, mode: 'normal', maxRetries: 5, failure: { message: 'connection reset' } } } } }} />
 )
 
+const Files = FilesPane as unknown as ComponentType<object>
+/** The Files pane over a folder of the app's own on the phone, made for the sample. */
+const ownFiles = (): ReactNode => {
+  const folder = new Directory(Paths.document, 'own-sample-files')
+  if (!folder.exists) {
+    folder.create()
+    new File(folder, 'notes.md').writeSync('# Notes\n\nA file on the phone itself.\n\n- one\n- two\n')
+    new File(folder, 'script.js').writeSync('const answer = 6 * 7\nconsole.log(answer)\n')
+    const inner = new Directory(folder, 'inner')
+    inner.create()
+    new File(inner, 'deep.txt').writeSync('deep\n')
+  }
+  return (
+    <div style={{ height: '70%', display: 'flex' }}>
+      <Files {...{ sessionId: 'own-sample-files', surfaceId: 'files:sample', active: true, visible: true, setTab: nothing, closeSurface: nothing, t: filled(files), remote: phoneFiles(folder), openInNewTab: nothing }} />
+    </div>
+  )
+}
+
 /** What each sample shows. */
 export const SAMPLES: Readonly<Record<string, () => ReactNode>> = {
   goal: () => <>{goalIn('active', 'Ship the calorie counter with all its tests')}{goalIn('paused', 'Short one')}{goalIn('blocked', 'Waits for an answer about the colours of the icon')}</>,
   growing: () => <Growing />,
   retry: () => <>{(['scheduled', 'started', 'cancelled'] as const).map(retryIn)}</>,
+  files: ownFiles,
 }
 
 /** Samples that are dialogs, which stand over the app by themselves. */

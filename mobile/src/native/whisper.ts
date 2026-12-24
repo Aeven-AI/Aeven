@@ -78,7 +78,7 @@ class PhoneWhisper {
         await File.downloadFileAsync(new URL(new URL(asset.url).pathname, origin).href, partial, { signal, onProgress: ({ bytesWritten }) => { report(bytesWritten) } })
         this.publish({ phase: 'checking', step: 'verify', startedAt: Date.now() })
         if (await whisper?.sha256(partial.uri) !== asset.sha256) throw new Error(`${asset.name} arrived damaged`)
-        partial.move(fileOf(asset))
+        await partial.move(fileOf(asset))
         return
       } catch (error) {
         if (partial.exists) partial.delete()
