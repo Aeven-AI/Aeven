@@ -1,7 +1,7 @@
 /**
  * Keeps the workspace of the chat that is open as a folder on the phone, in the app's own documents, and mirrors it
- * with the workspace's files on the Host: when the chat opens, when the app comes back to the front, and when the
- * Host reports a change. Only folder workspaces have files to keep.
+ * with the workspace's files on the Host: when the chat opens, when the app comes back to the front, and when a reply
+ * in the chat ends. Only folder workspaces have files to keep.
  */
 
 import { Directory, File, Paths } from 'expo-file-system'
@@ -15,8 +15,12 @@ const AT_ONCE = 4
 
 interface Workspace { readonly workspaceId: string; readonly kind: string; readonly title: string; readonly sessionIds: readonly string[] }
 interface Workspaces { readonly list: { getSnapshot(): { readonly items: readonly Workspace[] }; subscribe(listener: () => void): () => void } }
-interface Sessions { readonly list: { getSnapshot(): { readonly current: string | undefined }; subscribe(listener: () => void): () => void } }
-interface Files extends CloudFiles { changes(session: string, signal: AbortSignal): AsyncIterable<unknown> }
+interface Sessions {
+  readonly list: {
+    getSnapshot(): { readonly current: string | undefined; readonly byId: Readonly<Record<string, { readonly running: boolean } | undefined>> }
+    subscribe(listener: () => void): () => void
+  }
+}
 interface Scope { get(name: string): object | undefined; effect(make: () => () => void, label: string): void }
 
 /** Where the app keeps what it knows about its folders; a name starting with a dot stays out of the Files app. */
@@ -57,7 +61,7 @@ export const inject = ['remote', 'remote.workspaceFiles', 'workspaces', 'session
  * @param ctx - the client's context, with the Host's file calls and the workspaces.
  */
 export function apply(ctx: Scope): void {
-  const files = ctx.get('remote.workspaceFiles') as Files
+  const files = ctx.get('remote.workspaceFiles') as CloudFiles
   const workspaces = ctx.get('workspaces') as Workspaces
   const sessions = ctx.get('sessions') as Sessions
   let following: { readonly session: string; readonly stop: AbortController } | undefined
@@ -95,22 +99,24 @@ export function apply(ctx: Scope): void {
     }
   }
 
-  /** Follow the chat that is open. */
+  // Whether the open chat was answering when the list last told: files a reply wrote are fetched when it ends.
+  let answering = false
+
+  /**
+   * Follow the chat that is open. The Host's change stream is not read: on Æven Cloud its first reader has the server
+   * walk the whole workspace, which a chat that only opens must not cost.
+   */
   const follow = (): void => {
-    const session = sessions.list.getSnapshot().current
-    if (session === following?.session) return
+    const { current: session, byId } = sessions.list.getSnapshot()
+    const was = answering
+    answering = session !== undefined && byId[session]?.running === true
+    if (session === following?.session) {
+      if (was && !answering) void pass()
+      return
+    }
     following?.stop.abort()
     following = session === undefined ? undefined : { session, stop: new AbortController() }
-    if (following === undefined) return
-    const { stop, session: open } = following
     void pass()
-    void (async () => {
-      try {
-        for await (const _batch of files.changes(open, stop.signal)) void pass()
-      } catch {
-        // The stream ends with the chat's turn in the app or with the connection; the next chat or return starts one.
-      }
-    })()
   }
 
   const back = (): void => { if (document.visibilityState === 'visible') void pass() }
