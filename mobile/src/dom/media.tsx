@@ -12,7 +12,11 @@ import type { CameraStream } from '../native/camera-capture'
 import type { Computed } from './computed'
 import { dispatch, DomEvent, window, type DomElement } from './document'
 
-export const absolute = (source: string): string => new URL(source, window.location.href).href
+export const absolute = (source: string): string => {
+  const served = new URL(source, window.location.href).href
+  // A film or a sound of a workspace that is kept on the phone plays from the phone.
+  return typeof window.fileOnPhone === 'function' ? (window.fileOnPhone as (url: string) => string)(served) : served
+}
 const flag = (props: Record<string, unknown>, name: string): boolean => props[name] === true || props[name] === ''
 /** Give an element live members a player answers. */
 export function drive(element: DomElement, members: PropertyDescriptorMap): void {

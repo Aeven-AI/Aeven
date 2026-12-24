@@ -1503,8 +1503,10 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
   const unsized = source !== undefined && natural === undefined && (width === undefined || height === undefined) && aspectRatio === undefined
   // An address that carries the picture itself is whole already, and reading through it takes time for each of a long list.
   const carried = source?.startsWith('data:') === true
-  const uri = source === undefined || carried ? source : new URL(source, window.location.href).href
-  const headers = source !== undefined && typeof window.imageHeaders === 'function' ? (window.imageHeaders as (url: string) => Record<string, string>)(source) : undefined
+  const served = source === undefined || carried ? source : new URL(source, window.location.href).href
+  // A picture of a workspace that is kept on the phone is read from the phone.
+  const uri = served === undefined || carried || typeof window.fileOnPhone !== 'function' ? served : (window.fileOnPhone as (url: string) => string)(served)
+  const headers = uri === served && source !== undefined && typeof window.imageHeaders === 'function' ? (window.imageHeaders as (url: string) => Record<string, string>)(source) : undefined
   const drawing = uri !== undefined && (carried ? uri.startsWith('data:image/svg+xml') : /\.svg(?:[?#&]|$)/u.test(uri))
   const fromServer = drawing && uri.startsWith(`${window.location.origin}/`)
   const file = useServed(fromServer ? uri : undefined, headers, () => { dispatch(element, new DomEvent('error')) })
