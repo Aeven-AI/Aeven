@@ -31,7 +31,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Taps right after starting are missed or late (a page in the closed sidebar loaded at the start; it now waits until its pane is seen. Most of the lateness measured on 2026-12-22 was macOS slowing down the hidden emulator)
 - [~] The app stands still for seconds when a page of older messages comes in (searches of the page about 3 times faster; pages of 50 messages instead of 150 were measured and are worse, 2 to 3 times the total)
 - [x] App card: icons drawn over the file names; folded-out files at the wrong x position
-- [ ] Fades: conversation top and bottom, left sidebar top and bottom, top pill (agent) cut off hard
+- [~] Fades: conversation top and bottom, left sidebar top and bottom, top pill (agent) cut off hard. Seen on the emulator 2026-12-24: the conversation fades under the top bar and above the composer, the left sidebar's list fades at both ends, and the pill of a subagent's conversation ("← Build BiteCount… /") fades out at its right edge. To be seen on the phone
 - [x] Settings: odd animation on opening and closing (filmed)
 
 ## Sidebars
