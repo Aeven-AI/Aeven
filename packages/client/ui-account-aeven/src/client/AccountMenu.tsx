@@ -241,6 +241,16 @@ function dateFormat(locale: string): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' })
 }
 
+/**
+ * Whether a read of the notifications returned what the menu already shows, so the menu is not drawn again for it.
+ * @param shown - the list the menu holds.
+ * @param read - the list just read.
+ * @returns whether both hold the same values.
+ */
+function sameList(shown: AccountNotificationList | undefined, read: AccountNotificationList): boolean {
+  return shown !== undefined && JSON.stringify(shown) === JSON.stringify(read)
+}
+
 /** The plan every account without a subscription is on. */
 const FREE_PLAN = 'free'
 
@@ -325,7 +335,7 @@ export function AccountMenu({
     void notices?.list().then((answer) => {
       if (!live || read !== noticeReads.current) return
       setNoticesFailed(answer === undefined)
-      if (answer !== undefined) setNoticeList(answer)
+      if (answer !== undefined) setNoticeList(current => sameList(current, answer) ? current : answer)
     })
     return () => { live = false }
   }, [notices])
@@ -356,7 +366,9 @@ export function AccountMenu({
     setNoticesOpen(true)
     const unseen = noticeList?.items.filter(item => !item.read).map(item => item.id) ?? []
     if (unseen.length === 0 || notices === undefined) return
-    void notices.markRead(unseen).then((answer) => { if (answer !== undefined) setNoticeList(answer) })
+    void notices.markRead(unseen).then((answer) => {
+      if (answer !== undefined) setNoticeList(current => sameList(current, answer) ? current : answer)
+    })
   }, [noticeList, notices])
   const closeNotices = useCallback(() => { setNoticesOpen(false) }, [])
 

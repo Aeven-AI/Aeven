@@ -304,6 +304,22 @@ describe('Aeven account menu', () => {
       }
     }
 
+    it('is not drawn again when the notifications are read and nothing changed', async () => {
+      const reader = vi.fn(() => ({ userId: 'u-1', displayName: 'Ollie' }))
+      let changed = (): void => {}
+      const list = vi.fn(async () => ({ items: [notice('a', 'offer', false)], unread: 1 }))
+      const follow = vi.fn((listener: () => void) => { changed = listener; return () => {} })
+      const ops = operations({ items: [], unread: 0 }, { list, follow })
+      render(<AccountMenu {...props({ reader, notifications: () => ops })} />)
+      await waitFor(() => { expect(list).toHaveBeenCalled() })
+      await act(async () => { await Promise.resolve() })
+      const reads = list.mock.calls.length
+      const drawn = reader.mock.calls.length
+      await act(async () => { changed(); await Promise.resolve() })
+      expect(list.mock.calls.length).toBe(reads + 1)
+      expect(reader.mock.calls.length).toBe(drawn)
+    })
+
     it('offers a Notifications row above Sign out with the unread count, read with the page', async () => {
       const ops = operations({ items: [notice('a', 'offer', false), notice('b', 'accepted', false), notice('c', 'declined', true)], unread: 2 })
       render(<AccountMenu {...props({ notifications: () => ops })} />)
