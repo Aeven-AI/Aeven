@@ -21,16 +21,6 @@
   }
 }
 
-/* Both sidebars slide in a quarter of a second, as Android's own drawers do, and on one curve, opening and closing, so
-   the two feel the same. What is on them, the blur and the header read the same values. */
-@media screen and (max-width: 1024px) {
-  .frame {
-    --dsw-aeven-sidebar-transition-duration: 250ms;
-    --dsw-aeven-rightbar-transition-duration: 250ms;
-    --dsw-aeven-sidebar-transition-timing: var(--dsw-aeven-rightbar-transition-timing);
-  }
-}
-
 /* The left sidebar (50) lies over the right one at all times, its closing included. The web drops the right one to this
    level only while the left is open. */
 @media screen and (max-width: 1024px) {
