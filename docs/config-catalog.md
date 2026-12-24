@@ -624,6 +624,12 @@ export interface Config {
   readonly statusTimeoutMs: number
   /** Delay gathering a burst of filesystem changes into one change-stream batch. */
   readonly watchDelayMs: number
+  /**
+   * How long a workspace stays watched after its last change-stream reader left, so a reader who returns within that
+   * time, as one who switches tabs or chats does, waits for no new watch. Where the platform has no recursive watch
+   * of its own a new watch walks every folder of the workspace. 0 closes the watch with its last reader.
+   */
+  readonly watchKeepMs: number
   /** Cap on the entries one delete confirmation counts inside a folder. */
   readonly countMaxItems: number
   /**
