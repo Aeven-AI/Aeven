@@ -27,10 +27,8 @@
   .frame {
     --dsw-aeven-sidebar-transition-duration: 250ms;
     --dsw-aeven-rightbar-transition-duration: 250ms;
-    --dsw-aeven-sidebar-transition-timing: cubic-bezier(0.32, 0.72, 0, 1);
+    --dsw-aeven-sidebar-transition-timing: var(--dsw-aeven-rightbar-transition-timing);
   }
-  /* The same curve, written apart: FIXME the left sidebar's content is only told that the sidebar opened or closed when a
-     value it reads changes with it (see BUGS.md, "told of a state above"). */
 }
 
 /* The left sidebar (50) lies over the right one at all times, its closing included. The web drops the right one to this
