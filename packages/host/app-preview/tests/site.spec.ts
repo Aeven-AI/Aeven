@@ -128,10 +128,12 @@ async function mount(options: {
   services?: Record<string, unknown>
   registry?: unknown
   workspace?: string
+  /** The folder the Host keeps its own files in; a second Host given the first one's is that Host after a restart. */
+  state?: string
   /** Runs before a file of the workspace is looked up, with the lookup's signal. */
   locating?: (signal: AbortSignal | undefined) => Promise<void>
 } = {}) {
-  const state = await scratch()
+  const state = options.state ?? await scratch()
   const workspace = options.workspace ?? await scratch()
   const registryFile = join(state, 'sites.json')
   if (options.registry !== undefined) await writeFile(registryFile, `${JSON.stringify(options.registry)}\n`)
@@ -1132,6 +1134,34 @@ describe('served builds', () => {
     // The credential the redirected answer named opens nothing.
     const named = redirected.headers[CREDENTIAL_HEADER] as string
     expect((await call(port, hostname, '/app.js', { headers: { [CREDENTIAL_HEADER]: named } })).status).toBe(404)
+  })
+
+  it('lets a reader in after a restart with the credential issued before it, where the Host is given a file to keep credentials in', async () => {
+    const state = await scratch()
+    const workspace = await scratch()
+    const site = { 'site/index.html': '<!doctype html><title>home</title>home page' }
+    const enter = async (kept: boolean): Promise<{ before: number; after: number; file: string | undefined }> => {
+      const folder = join(state, kept ? 'kept' : 'memory')
+      const credentialsFile = kept ? join(folder, 'credentials.json') : undefined
+      const config = credentialsFile === undefined ? {} : { credentialsFile }
+      const started = disposers.length
+      const first = await mount({ config, state: folder, workspace, services: { identityUsers: identity({ id: 'owner-a' }) } })
+      await files(workspace, site)
+      const opened = await (await open(first, 'site/index.html')).json() as AppPreviewOpened
+      const hostname = `${opened.name}${opened.hostSuffix}`
+      const load = { [GRANT_HEADER]: opened.grant, [NAVIGATION_HEADER]: '1' }
+      const credential = (await call(await listen(first.host()), hostname, '/', { headers: load })).headers[CREDENTIAL_HEADER] as string
+      const stated = { [CREDENTIAL_HEADER]: credential, [NAVIGATION_HEADER]: '1' }
+      const before = (await call(await listen(first.host()), hostname, '/', { headers: stated })).status
+      // The Host stops, which waits for the file to hold what it issued.
+      for (const dispose of disposers.splice(started).reverse()) await dispose()
+      const second = await mount({ config, state: folder, workspace, services: { identityUsers: identity({ id: 'owner-a' }) } })
+      const after = (await call(await listen(second.host()), hostname, '/', { headers: stated })).status
+      const text = credentialsFile === undefined ? undefined : await readFile(credentialsFile, 'utf8')
+      return { before, after, file: text === undefined ? undefined : text.includes(credential) ? 'holds the token' : 'holds no token' }
+    }
+    expect(await enter(false)).toEqual({ before: 200, after: 404, file: undefined })
+    expect(await enter(true)).toEqual({ before: 200, after: 200, file: 'holds no token' })
   })
 
   it('sends a page request without a credential or a navigation mark to the entry document, and a file request to a plain 404', async () => {

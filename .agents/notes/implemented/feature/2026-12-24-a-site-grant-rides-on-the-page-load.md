@@ -15,6 +15,7 @@ A reader whose browser holds no valid credential of a preview site made three re
 - **The entry document waits for the worker of its own version.** It registers `/__aeven/sw.js?v=<hash of the worker's text>`. A browser that runs an earlier worker installs this one before the document hands it a grant, since an earlier worker would not answer.
 - **A redirected load leaves its grant unspent.** A worker cannot read a redirect's headers. When the answer to a load that stated a grant is a redirect, the Host takes back the credential and holds the grant again, and the worker states it at the address the redirect leads to.
 - **A browser without service workers is unchanged.** It still posts its grant to `/__aeven/grant` for a cookie.
+- **Credentials outlast a restart.** `credentialsFile` names a file that keeps each credential under the SHA-256 of its token, written with owner-only permissions; the token stays in the reader's browser alone. After a restart, such as a deploy, a reader's next opening is the page's request alone. The desktop and hosted compositions set it; a Host without it holds credentials in memory as before.
 
 ## Rejected
 
@@ -23,5 +24,4 @@ A reader whose browser holds no valid credential of a preview site made three re
 
 ## Left open
 
-- Credentials are still held in memory, so a restart sends every reader through the entry document once. Keeping them across a restart would make that opening one request.
 - The first request to a site's host waits for Cloudflare to open a connection to the origin, about 300 ms from Europe. That is a property of the route, not of this package.

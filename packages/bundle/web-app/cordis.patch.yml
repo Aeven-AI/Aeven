@@ -234,6 +234,8 @@
       config:
         origin: !!js "'http://{name}.localhost:' + String(ctx.webServer.port)"
         registryFile: !!js avnHomePath('app-preview', 'registry.json')
+        # A reader's browser stays let in across a restart; the file holds a hash of each credential, never the credential.
+        credentialsFile: !!js avnHomePath('app-preview', 'credentials.json')
         publishDir: !!js avnHomePath('app-preview', 'published')
         # A copy of each page's folder and the package files it loads, which file sync carries to the account's
         # other devices, so a page made here opens on Aeven Web while this machine is off.
