@@ -11,6 +11,7 @@ import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage,
 import { connect, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { FILE_CONCURRENCY, mapBounded } from './bounded.ts'
 import { trimCache } from './dev-cache.ts'
 import type { Duplex, Readable } from 'node:stream'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
@@ -429,7 +430,7 @@ export class DevServers {
       // Held as by a request while its page is read.
       server.requests += 1
       try {
-        await readPage(`http://${where.host}:${String(where.port)}`, server.stop.signal)
+        await readPage(`http://${where.host}:${String(where.port)}`, server.kind, server.stop.signal)
       } finally {
         server.requests -= 1
         this.touch(server, project.root)
@@ -741,16 +742,39 @@ export class DevServers {
   }
 }
 
+/** The most files of one app a dev server is asked for ahead of its page. */
+const AHEAD_FILES = 2_000
+
+/** A module a compiled file imports, as Vite writes it: by a path, a relative one or an address. */
+const IMPORTED = /(?:\bfrom|\bimport)\s*\(?\s*["']([^"'\s]+)["']/g
+
 /**
- * Read a dev server's page and the scripts it names, so the server has compiled them before a browser asks.
+ * Read a dev server's page and the scripts it names, so the server has compiled them before a browser asks. Vite
+ * compiles each file when it is asked for, so there the files each one imports are read too, down to the last; Expo
+ * answers its one script with all of them.
  * @param origin - where the server answers.
+ * @param kind - the server's tool.
  * @param signal - ends the reading, such as when the server stops.
  */
-async function readPage(origin: string, signal: AbortSignal): Promise<void> {
+async function readPage(origin: string, kind: DevProjectKind, signal: AbortSignal): Promise<void> {
   const read = async (): Promise<void> => {
     const html = await (await fetch(`${origin}/`, { headers: { Accept: 'text/html' }, signal })).text()
-    const scripts = [...html.matchAll(/<script[^>]+src="(\/[^"]+)"/g)].map(match => (match[1] as string).replaceAll('&amp;', '&'))
-    await Promise.all(scripts.map(async (path) => { await (await fetch(`${origin}${path}`, { signal })).arrayBuffer() }))
+    const seen = new Set<string>()
+    let next = [...html.matchAll(/<script[^>]+src="(\/[^"]+)"/g)].map(match => (match[1] as string).replaceAll('&amp;', '&'))
+    while (next.length > 0) {
+      const layer = [...new Set(next)].filter(path => !seen.has(path)).slice(0, AHEAD_FILES - seen.size)
+      for (const path of layer) seen.add(path)
+      next = []
+      await mapBounded(layer, FILE_CONCURRENCY, async (path) => {
+        const answer = await fetch(`${origin}${path}`, { signal })
+        const text = await answer.text()
+        if (kind !== 'vite' || answer.headers.get('content-type')?.includes('javascript') !== true) return
+        for (const [, named] of text.matchAll(IMPORTED)) {
+          const url = URL.parse(named as string, `${origin}${path}`)
+          if (url?.origin === origin) next.push(`${url.pathname}${url.search}`)
+        }
+      })
+    }
   }
   try {
     await read()
