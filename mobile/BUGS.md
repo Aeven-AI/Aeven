@@ -129,7 +129,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Settings: buttons and the close button are black in dark mode (as on web, whose Settings sets #111 and #000)
 - [~] Scrolling the Settings content is janky (Account: 3 of 285 frames late now)
 - [x] Bullets and numbers of lists in the conversation are missing (bullets seen; numbers use a CSS counter the app did not know, now added, not seen yet)
-- [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
+- [x] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view). Proven on 2026-12-24: with text under the bar no pixel changes after either sidebar, the options and the composer settings (Android)
 - [x] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now) — filmed on Android 2026-12-23: a new frame every 16 ms
 - [x] App card: long paths scroll sideways instead of ending in …
 - [x] App card: the name's pill shows while the header is not pinned. Checked on 2026-12-24 at 12 scroll places: on only while the header is pinned under the top bar
