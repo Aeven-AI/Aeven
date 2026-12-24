@@ -970,7 +970,7 @@ class DomHistory {
   forward(): void { this.go(1) }
 }
 
-class LayoutObserver {
+export class LayoutObserver {
   private readonly stops = new Map<DomElement, () => void>()
   constructor(private readonly callback: (entries: unknown[], observer: LayoutObserver) => void) {}
   observe(target: DomElement): void {

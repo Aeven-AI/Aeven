@@ -14,7 +14,7 @@ import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, handedApart, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
-import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
+import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, LayoutObserver, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
 import { BackdropSource, BackdropView, canMove, foldView, HazeView, keepRows, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
@@ -606,6 +606,26 @@ function useKeptRows(element: DomElement, keeps: boolean): void {
   }, [element, keeps])
 }
 
+/** `marks-ends`: say in `data-fade` at which ends a sideways strip has more, as `left`, `right` or `both`. */
+function useMarkedEnds(element: DomElement, marks: boolean): void {
+  useLayoutEffect(() => {
+    if (!marks) return
+    const mark = (): void => {
+      const { scrollLeft, clientWidth, scrollWidth } = element
+      if (clientWidth === 0) return
+      const right = scrollLeft + clientWidth < scrollWidth - 1
+      const ends = scrollLeft > 1 ? right ? 'both' : 'left' : right ? 'right' : undefined
+      if (ends === undefined) element.removeAttribute('data-fade')
+      else element.setAttribute('data-fade', ends)
+    }
+    element.addEventListener('scroll', mark)
+    element.contentListeners.add(mark)
+    const observer = new LayoutObserver(mark)
+    observer.observe(element)
+    return () => { element.removeEventListener('scroll', mark); element.contentListeners.delete(mark); observer.disconnect() }
+  }, [element, marks])
+}
+
 const LISTENED = ['onClick', 'onPointerDown', 'onPointerUp', 'onPointerMove', 'onMouseDown', 'onContextMenu', 'onTouchStart', 'onTouchMove', 'onTouchEnd', 'onDoubleClick', 'href'] as const
 const ROLES: Readonly<Record<string, string>> = { button: 'button', a: 'link', h1: 'header', h2: 'header', h3: 'header', img: 'image' }
 
@@ -721,6 +741,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const sticks = style.sticky !== undefined
   useSticky(element, style.sticky, style.css['slides-off'])
   useKeptRows(element, style.css['keeps-rows'] !== undefined)
+  useMarkedEnds(element, style.css['marks-ends'] !== undefined)
   const mover = useRef<ComponentRef<typeof View>>(null)
   // A box in a line of text is part of that text's view.
   const written = around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)

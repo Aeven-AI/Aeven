@@ -112,6 +112,8 @@ async function takePlace(): Promise<string> {
   AppState.addEventListener('change', (state) => {
     const { pathname, search, hash } = window.location
     if (state === 'background') void AsyncStorage.setItem(PLACE_KEY, pathname + search + hash)
+    // Back in the app the reader goes on elsewhere: an app that then ends at once would start at a page they had closed.
+    else if (state === 'active') void AsyncStorage.removeItem(PLACE_KEY)
   })
   const place = await AsyncStorage.getItem(PLACE_KEY)
   await AsyncStorage.removeItem(PLACE_KEY)
