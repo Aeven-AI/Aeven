@@ -1,0 +1,152 @@
+/**
+ * The two ends `workspace-mirror.ts` works between: a folder in the app's own storage, and a workspace's folder as a
+ * Host's file calls reach it. A pass's state is kept beside the phone's folders, one file per workspace.
+ */
+
+import { Directory, File } from 'expo-file-system'
+import { mirror, type MirrorEntry, type MirrorPort, type MirrorResult, type MirrorSide, type MirrorState } from './workspace-mirror'
+
+/** A Host's answer: the value, or a refusal with its code. */
+type Answer<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: { readonly code: string; readonly message: string } }
+
+/** The file calls of a Host the mirror uses, as `remote.workspaceFiles` has them, for one session's workspace. */
+export interface CloudFiles {
+  list(session: string, path: string, signal: AbortSignal): Promise<Answer<{ readonly entries: ReadonlyArray<{ readonly name: string; readonly type: string; readonly size: number | null; readonly stamp: string | null }> }>>
+  createFolder(session: string, folder: string, name: string, signal: AbortSignal): Promise<Answer<unknown>>
+  deleteEntry(session: string, path: string, signal: AbortSignal): Promise<Answer<unknown>>
+}
+
+/** How a file's bytes travel between the phone and the Host. */
+export interface CloudTransfer {
+  /** Write a file of the workspace to a file on the phone, replacing it. */
+  download(path: string, to: File, signal: AbortSignal): Promise<void>
+  /** Write a file on the phone to the workspace, replacing the file there or making it with the folders above it. */
+  upload(path: string, from: File, signal: AbortSignal): Promise<void>
+}
+
+/** A refusal of the Host, with its code for the caller. */
+export class CloudRefusal extends Error {
+  constructor(readonly code: string, message: string) { super(message) }
+}
+
+const valueOf = <T>(answer: Answer<T>): T => {
+  if (answer.ok) return answer.value
+  throw new CloudRefusal(answer.error.code, answer.error.message)
+}
+const parentOf = (path: string): string => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+const nameOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+
+/**
+ * A folder of the app's own storage as one side.
+ * @param folder - the folder; it must exist.
+ * @returns the side, and the file a path names.
+ */
+export function phoneSide(folder: Directory): { readonly side: MirrorSide; fileAt(path: string): File } {
+  const directory = (path: string): Directory => path === '' ? folder : new Directory(folder, ...path.split('/'))
+  const fileAt = (path: string): File => new File(folder, ...path.split('/'))
+  const stampOf = (file: File): string => `${String(file.modificationTime ?? 0)}:${String(file.size ?? 0)}`
+  const side: MirrorSide = {
+    list: (path) => Promise.resolve(directory(path).list().map((child): MirrorEntry => child instanceof File
+      ? { name: child.name, type: 'file', stamp: stampOf(child) }
+      : { name: child.name, type: 'directory', stamp: '' })),
+    stamp: (path) => { const file = fileAt(path); return Promise.resolve(file.exists ? stampOf(file) : undefined) },
+    createFolder: (path) => { directory(path).create({ intermediates: true, idempotent: true }); return Promise.resolve() },
+    remove: (path) => {
+      const asFolder = directory(path)
+      if (asFolder.exists) asFolder.delete()
+      else { const file = fileAt(path); if (file.exists) file.delete() }
+      return Promise.resolve()
+    },
+  }
+  return { side, fileAt }
+}
+
+/**
+ * A workspace's folder on a Host as the other side.
+ * @param files - the Host's file calls.
+ * @param session - a session of the workspace, which the calls are made for.
+ * @param signal - ends the calls.
+ * @returns the side.
+ */
+export function cloudSide(files: CloudFiles, session: string, signal: AbortSignal): MirrorSide {
+  const entriesOf = async (path: string) => valueOf(await files.list(session, path, signal)).entries
+  const createFolder = async (path: string): Promise<void> => {
+    if (path === '') return
+    await createFolder(parentOf(path))
+    const made = await files.createFolder(session, parentOf(path), nameOf(path), signal)
+    if (!made.ok && made.error.code !== 'workspace-file/exists') valueOf(made)
+  }
+  return {
+    list: async (path) => (await entriesOf(path)).flatMap((entry): MirrorEntry[] => entry.type === 'file'
+      ? [{ name: entry.name, type: 'file', stamp: entry.stamp ?? String(entry.size) }]
+      : entry.type === 'directory' ? [{ name: entry.name, type: 'directory', stamp: '' }] : []),
+    stamp: async (path) => {
+      const listed = await files.list(session, parentOf(path), signal)
+      if (!listed.ok) return undefined
+      const entry = listed.value.entries.find(candidate => candidate.name === nameOf(path) && candidate.type === 'file')
+      return entry === undefined ? undefined : entry.stamp ?? String(entry.size)
+    },
+    createFolder,
+    remove: async (path) => {
+      const removed = await files.deleteEntry(session, path, signal)
+      if (!removed.ok && removed.error.code !== 'workspace-file/not-found') valueOf(removed)
+    },
+  }
+}
+
+/** The options of one run. */
+export interface MirrorRun {
+  /** The folder on the phone; it is made when missing. */
+  readonly folder: Directory
+  /** Where the state of the last pass is kept. */
+  readonly stateFile: File
+  readonly files: CloudFiles
+  readonly transfer: CloudTransfer
+  readonly session: string
+  readonly signal: AbortSignal
+  /** Seven capitals or digits naming this phone in a conflict copy's name. */
+  readonly device: string
+}
+
+/**
+ * Run one pass between a folder on the phone and a workspace on a Host, and keep its state.
+ * @param run - both ends.
+ * @returns what the pass did.
+ */
+export async function mirrorWorkspace(run: MirrorRun): Promise<MirrorResult> {
+  const { folder, stateFile, files, transfer, session, signal } = run
+  if (!folder.exists) folder.create({ intermediates: true, idempotent: true })
+  const phone = phoneSide(folder)
+  const scratch = new File(stateFile.parentDirectory, `${stateFile.name}.compare`)
+  const port: MirrorPort = {
+    cloud: cloudSide(files, session, signal),
+    phone: phone.side,
+    pull: async (path) => {
+      const target = phone.fileAt(path)
+      if (!target.parentDirectory.exists) target.parentDirectory.create({ intermediates: true, idempotent: true })
+      await transfer.download(path, target, signal)
+    },
+    push: path => transfer.upload(path, phone.fileAt(path), signal),
+    same: async (path) => {
+      await transfer.download(path, scratch, signal)
+      try {
+        return await scratch.digest('SHA-256') === await phone.fileAt(path).digest('SHA-256')
+      } finally {
+        scratch.delete()
+      }
+    },
+    renameOnPhone: async (from, to) => { await phone.fileAt(from).move(phone.fileAt(to)) },
+  }
+  let before: MirrorState = {}
+  if (stateFile.exists) {
+    try {
+      before = JSON.parse(await stateFile.text()) as MirrorState
+    } catch {
+      // A state file cut short by the app's end reads as none: the pass then compares the files themselves.
+    }
+  }
+  const result = await mirror(port, before, { signal, now: () => new Date(), device: run.device })
+  if (!stateFile.exists) stateFile.create({ intermediates: true })
+  await stateFile.write(JSON.stringify(result.state))
+  return result
+}
