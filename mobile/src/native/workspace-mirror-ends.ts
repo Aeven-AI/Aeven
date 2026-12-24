@@ -110,6 +110,8 @@ export interface MirrorRun {
   readonly device: string
   /** The largest file moved, in bytes: what the Host receives in one request. */
   readonly maxBytes: number
+  /** How many files are moved at the same time. */
+  readonly atOnce: number
 }
 
 /**
@@ -159,7 +161,7 @@ export async function mirrorWorkspace(run: MirrorRun): Promise<MirrorResult> {
       // A state file cut short by the app's end reads as none: the pass then compares the files themselves.
     }
   }
-  const result = await mirror(port, before, { signal, now: () => new Date(), device: run.device, maxBytes: run.maxBytes })
+  const result = await mirror(port, before, { signal, now: () => new Date(), device: run.device, maxBytes: run.maxBytes, atOnce: run.atOnce })
   if (!stateFile.exists) stateFile.create({ intermediates: true })
   await stateFile.write(JSON.stringify(result.state))
   return result

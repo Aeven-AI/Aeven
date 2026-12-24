@@ -110,14 +110,14 @@ export function conflictPath(path: string, at: Date, device: string): string {
  * @param port - both folders.
  * @param before - what the last pass left; empty for folders never mirrored.
  * @param options - `signal` ends the pass between two files; `now` and `device` name conflict copies; a file above
- * `maxBytes` on either side is not moved.
+ * `maxBytes` on either side is not moved; `atOnce` files are moved at the same time.
  * @returns the state to keep for the next pass and what was done. A file whose step fails keeps the state it had, and
  * the pass goes on with the next. A pass the signal ends throws and keeps nothing, so the next one finds the files it
  * moved unchanged on both sides and only records them.
  */
 export async function mirror(
   port: MirrorPort, before: MirrorState,
-  options: { readonly signal: AbortSignal; readonly now: () => Date; readonly device: string; readonly maxBytes: number },
+  options: { readonly signal: AbortSignal; readonly now: () => Date; readonly device: string; readonly maxBytes: number; readonly atOnce: number },
 ): Promise<MirrorResult> {
   const { signal } = options
   const [cloud, phone] = await Promise.all([walk(port.cloud, signal), walk(port.phone, signal)])
@@ -130,31 +130,37 @@ export async function mirror(
   const tooLarge: string[] = []
   const failed: Record<string, string> = {}
 
-  /** Keep both stamps of a file as they are now. */
-  const keep = async (path: string): Promise<void> => {
-    const [inCloud, onPhone] = await Promise.all([port.cloud.stamp(path), port.phone.stamp(path)])
-    if (inCloud !== undefined && onPhone !== undefined) state[path] = { cloud: inCloud, phone: onPhone }
+  /** Files sent this pass with the phone's stamp they had; the cloud's stamps are read per folder once all are sent. */
+  const sent = new Map<string, string>()
+  const pull = async (path: string, inCloud: string): Promise<void> => {
+    await port.pull(path)
+    pulled.push(path)
+    const onPhone = await port.phone.stamp(path)
+    if (onPhone !== undefined) state[path] = { cloud: inCloud, phone: onPhone }
   }
-  const pull = async (path: string): Promise<void> => { await port.pull(path); pulled.push(path); await keep(path) }
-  const push = async (path: string): Promise<void> => { await port.push(path); pushed.push(path); await keep(path) }
+  const push = async (path: string): Promise<void> => {
+    const onPhone = await port.phone.stamp(path)
+    await port.push(path)
+    pushed.push(path)
+    if (onPhone !== undefined) sent.set(path, onPhone)
+  }
 
   const files = new Set<string>()
   for (const [path, entry] of cloud) if (entry.type === 'file') files.add(path)
   for (const [path, entry] of phone) if (entry.type === 'file') files.add(path)
   for (const [path, kept] of Object.entries(before)) if (kept !== 'folder') files.add(path)
 
-  for (const path of [...files].sort()) {
-    signal.throwIfAborted()
+  const step = async (path: string): Promise<void> => {
     const inCloud = cloud.get(path)
     const onPhone = phone.get(path)
     const kept = before[path]
     const last = kept === undefined || kept === 'folder' ? undefined : kept
     // A name that is a file on one side and a folder on the other is left as it is.
-    if (inCloud?.type === 'directory' || onPhone?.type === 'directory') continue
+    if (inCloud?.type === 'directory' || onPhone?.type === 'directory') return
     if ((inCloud?.size ?? 0) > options.maxBytes || (onPhone?.size ?? 0) > options.maxBytes) {
       tooLarge.push(path)
       if (last !== undefined) state[path] = last
-      continue
+      return
     }
     try {
       await one(path, inCloud, onPhone, last)
@@ -164,6 +170,27 @@ export async function mirror(
       if (last !== undefined) state[path] = last
     }
   }
+  const paths = [...files].sort()
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < paths.length) {
+      signal.throwIfAborted()
+      await step(paths[next++] as string)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.max(1, options.atOnce) }, worker))
+
+  // One listing per folder that received files gives the stamps the cloud keeps for them.
+  const listed = new Map<string, Promise<readonly MirrorEntry[]>>()
+  for (const [path, onPhone] of sent) {
+    const slash = path.lastIndexOf('/')
+    const folder = slash < 0 ? '' : path.slice(0, slash)
+    let entries = listed.get(folder)
+    if (entries === undefined) listed.set(folder, entries = port.cloud.list(folder).catch(() => []))
+    const inCloud = (await entries).find(entry => entry.name === path.slice(slash + 1))?.stamp
+    if (inCloud !== undefined) state[path] = { cloud: inCloud, phone: onPhone }
+  }
+  for (const list of [pulled, pushed, removedOnPhone, removedInCloud, tooLarge]) list.sort()
 
   /** Bring one file's two sides together. */
   async function one(path: string, inCloud: Found | undefined, onPhone: Found | undefined, last: { cloud: string; phone: string } | undefined): Promise<void> {
@@ -171,20 +198,20 @@ export async function mirror(
       const cloudChanged = last === undefined || inCloud.stamp !== last.cloud
       const phoneChanged = last === undefined || onPhone.stamp !== last.phone
       if (!cloudChanged && !phoneChanged && last !== undefined) state[path] = last
-      else if (cloudChanged && !phoneChanged) await pull(path)
+      else if (cloudChanged && !phoneChanged) await pull(path, inCloud.stamp)
       else if (!cloudChanged && phoneChanged) await push(path)
       else if (await port.same(path)) state[path] = { cloud: inCloud.stamp, phone: onPhone.stamp }
       else {
         const copy = conflictPath(path, options.now(), options.device)
         await port.renameOnPhone(path, copy)
-        await pull(path)
+        await pull(path, inCloud.stamp)
         await push(copy)
         conflicts[path] = copy
       }
     } else if (inCloud !== undefined) {
       // Gone from the phone: deleted there since the last pass, unless the cloud's changed meanwhile or is new.
       if (last !== undefined && inCloud.stamp === last.cloud) { await port.cloud.remove(path); removedInCloud.push(path) }
-      else await pull(path)
+      else await pull(path, inCloud.stamp)
     } else if (onPhone !== undefined) {
       if (last !== undefined && onPhone.stamp === last.phone) { await port.phone.remove(path); removedOnPhone.push(path) }
       else await push(path)

@@ -10,6 +10,8 @@ import { hostTransfer, mirrorWorkspace, type CloudFiles } from './workspace-mirr
 
 /** The largest file moved: what the Host receives in one request by default. */
 const MAX_BYTES = 64 * 1024 * 1024
+/** Files moved at the same time: enough to hide a request's waiting time without crowding the chat's own requests. */
+const AT_ONCE = 4
 
 interface Workspace { readonly workspaceId: string; readonly kind: string; readonly title: string; readonly sessionIds: readonly string[] }
 interface Workspaces { readonly list: { getSnapshot(): { readonly items: readonly Workspace[] }; subscribe(listener: () => void): () => void } }
@@ -83,6 +85,7 @@ export function apply(ctx: Scope): void {
         signal: stop.signal,
         device: deviceName(),
         maxBytes: MAX_BYTES,
+        atOnce: AT_ONCE,
       })
     } catch (error) {
       if (!stop.signal.aborted) console.warn('[phone-workspace]', error instanceof Error ? error.message : error)
