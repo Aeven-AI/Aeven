@@ -35,7 +35,7 @@ The hamburger row spans the panel and places its leading glyph 24px from the des
 
 ### Collapse behavior
 
-During a live collapse, the panel width and content opacity resolve over 400ms on Aeven's `cubic-bezier(0.23, 1, 0.32, 1)` curve. The layout column ends at zero width; New Session, workspace controls and rows, footer actions, and Settings are hidden, while the 68×40px hamburger button remains fixed at the upper-left. Reduced-motion mode disables the transitions.
+During a live collapse, the panel width and content opacity resolve over 400ms on Aeven's `cubic-bezier(0.32, 0.72, 0, 1)` curve. The layout column ends at zero width; New Session, workspace controls and rows, footer actions, and Settings are hidden, while the 68×40px hamburger button remains fixed at the upper-left. Reduced-motion mode disables the transitions.
 
 ### Scrollbars
 

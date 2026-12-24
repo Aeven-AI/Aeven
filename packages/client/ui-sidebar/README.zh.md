@@ -35,7 +35,7 @@ hamburger 行横跨整个面板，其前导字形在桌面端距离边缘 24px�
 
 ### 折叠行为
 
-实时收起时，面板宽度与内容透明度使用 Aeven 的 `cubic-bezier(0.23, 1, 0.32, 1)` 曲线在 400ms 内完成变化。布局栏最终为零宽度；New Session、workspace 控件与行、页脚操作和 Settings 全部隐藏，只有 68×40px hamburger 按钮固定保留在左上角。减少动态效果模式会禁用这些过渡。
+实时收起时，面板宽度与内容透明度使用 Aeven 的 `cubic-bezier(0.32, 0.72, 0, 1)` 曲线在 400ms 内完成变化。布局栏最终为零宽度；New Session、workspace 控件与行、页脚操作和 Settings 全部隐藏，只有 68×40px hamburger 按钮固定保留在左上角。减少动态效果模式会禁用这些过渡。
 
 ### 滚动条
 
