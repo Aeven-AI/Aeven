@@ -10,10 +10,17 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ClientRemote } from '@aeven/api-remotes/client'
+import { fileGlyph } from '@aeven/client-ui-primitives'
 import { FilesPane, type FilesPaneProps } from '../src/client/FilesPane.tsx'
 import { phoneDeviceAccess } from '../src/client/PhoneFrame.tsx'
 import { en } from '../src/client/locales.ts'
 import { setShareLinks } from '../src/client/ShareDialog.tsx'
+
+// Every drawing of a file's row asks for the glyph of its kind.
+vi.mock('@aeven/client-ui-primitives', async (original) => {
+  const real = await original<typeof import('@aeven/client-ui-primitives')>()
+  return { ...real, fileGlyph: vi.fn(real.fileGlyph) }
+})
 
 /** The workspace the stand-in Remote serves, by workspace-relative path. */
 const FILES: Record<string, string> = {
@@ -1275,5 +1282,20 @@ describe('the open button of a file on a desktop', () => {
     mount({ remote })
     const open = await screen.findByRole('button', { name: 'Open in Brave Browser' })
     expect(open.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AA==')
+  })
+})
+
+describe('the rows of the tree', () => {
+  it('are drawn again only when they show something else', async () => {
+    const { redraw } = mount({ requestedFile: undefined })
+    fireEvent.click(await screen.findByRole('treeitem', { name: 'site' }))
+    const row = await screen.findByRole('treeitem', { name: 'about.html' })
+    const drawn = (): number => vi.mocked(fileGlyph).mock.calls.filter(([name]) => name === 'about.html').length
+    const before = drawn()
+    redraw()
+    expect(drawn()).toBe(before)
+    fireEvent.contextMenu(row)
+    expect(row.getAttribute('data-focused')).toBe('true')
+    expect(drawn()).toBe(before + 1)
   })
 })

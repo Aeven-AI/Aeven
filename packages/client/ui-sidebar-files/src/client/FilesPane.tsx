@@ -19,7 +19,7 @@ import type {
   CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent,
   ReactNode, RefObject, UIEvent as ReactUIEvent,
 } from 'react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { ClientRemote, SessionId } from '@aeven/api-remotes/client'
 // Type-only: pulls the generated `workspaceFiles` namespace into ClientRemote.
@@ -1092,39 +1092,36 @@ export function FilesPane({
     syncViewport(list.scrollTop, list.clientHeight)
   }
 
-  const renderEntry = (row: Extract<Row, { kind: 'entry' }>): ReactNode => {
-    const expanded = memory.expanded.has(row.path)
-    const renaming = editing?.kind === 'rename' && editing.path === row.path
-    return (
-      <div
-        key={row.path}
-        role="treeitem"
-        aria-level={row.depth + 1}
-        aria-setsize={row.siblings}
-        aria-posinset={row.position}
-        aria-expanded={row.type === 'directory' ? expanded : undefined}
-        aria-selected={row.path === memory.openFile || row.path === memory.browse?.folder}
-        tabIndex={row.path === tabStop ? 0 : -1}
-        data-path={row.path}
-        className={css.row}
-        data-focused={row.path === focus || undefined}
-        data-selected={row.path === memory.openFile || row.path === memory.browse?.folder || undefined}
-        data-kind={row.type}
-        style={{ paddingLeft: rowIndent(row.depth) }}
-        title={row.path}
-        onClick={() => { if (!renaming) { setFocus(row.path); activate(row.path, row.type) } }}
-        onContextMenu={(event) => { onRowMenu(event, row.path, row.type) }}
-      >
-        <span className={css.glyph} data-folder={row.type === 'directory' || undefined}>
-          {row.type === 'directory' ? expanded ? <IconLucideFolderOpen /> : <IconLucideFolder /> : fileGlyph(row.name)}
-        </span>
-        {renaming
-          ? <NameInput initial={row.name} label={row.type === 'directory' ? t('name.folder') : t('name.file')}
-            onCommit={commitName} onCancel={() => { setEditing(null) }} />
-          : <span className={css.name}>{row.name}</span>}
-      </div>
-    )
-  }
+  // The rows keep their handlers, so a render of the pane alone reaches none of them.
+  const rowHandlers = { press: activate, menu: onRowMenu }
+  const rowHandlersRef = useRef(rowHandlers)
+  rowHandlersRef.current = rowHandlers
+  const onRowPress = useCallback((path: string, type: EntryType) => { setFocus(path); rowHandlersRef.current.press(path, type) }, [])
+  const onRowContext = useCallback((event: ReactMouseEvent, path: string, type: EntryType) => {
+    rowHandlersRef.current.menu(event, path, type)
+  }, [])
+
+  const renderEntry = (row: Extract<Row, { kind: 'entry' }>): ReactNode => (
+    <EntryRow
+      key={row.path}
+      path={row.path}
+      name={row.name}
+      type={row.type}
+      depth={row.depth}
+      siblings={row.siblings}
+      position={row.position}
+      expanded={memory.expanded.has(row.path)}
+      selected={row.path === memory.openFile || row.path === memory.browse?.folder}
+      focused={row.path === focus}
+      tabbable={row.path === tabStop}
+      renaming={editing?.kind === 'rename' && editing.path === row.path
+        ? <NameInput initial={row.name} label={row.type === 'directory' ? t('name.folder') : t('name.file')}
+          onCommit={commitName} onCancel={() => { setEditing(null) }} />
+        : undefined}
+      onPress={onRowPress}
+      onMenu={onRowContext}
+    />
+  )
 
   const renderRow = (row: Row): ReactNode => {
     switch (row.kind) {
@@ -1887,6 +1884,55 @@ function useSearch(remote: ClientRemote, sessionId: string, query: string, folde
   }, [folder, query, remote, sessionId])
   return state
 }
+
+interface EntryRowProps {
+  path: string
+  name: string
+  type: EntryType
+  depth: number
+  siblings: number
+  position: number
+  expanded: boolean
+  selected: boolean
+  focused: boolean
+  /** Whether the tab key stops at this row. */
+  tabbable: boolean
+  /** The field that takes the name's place while the row is renamed. */
+  renaming: ReactNode | undefined
+  onPress: (path: string, type: EntryType) => void
+  onMenu: (event: ReactMouseEvent, path: string, type: EntryType) => void
+}
+
+/** A file or folder of the tree. The pane renders for each answer it gets; a row does when it shows something else. */
+const EntryRow = memo(function EntryRow({
+  path, name, type, depth, siblings, position, expanded, selected, focused, tabbable, renaming, onPress, onMenu,
+}: EntryRowProps): ReactNode {
+  return (
+    <div
+      role="treeitem"
+      aria-level={depth + 1}
+      aria-setsize={siblings}
+      aria-posinset={position}
+      aria-expanded={type === 'directory' ? expanded : undefined}
+      aria-selected={selected}
+      tabIndex={tabbable ? 0 : -1}
+      data-path={path}
+      className={css.row}
+      data-focused={focused || undefined}
+      data-selected={selected || undefined}
+      data-kind={type}
+      style={{ paddingLeft: rowIndent(depth) }}
+      title={path}
+      onClick={() => { if (renaming === undefined) onPress(path, type) }}
+      onContextMenu={(event) => { onMenu(event, path, type) }}
+    >
+      <span className={css.glyph} data-folder={type === 'directory' || undefined}>
+        {type === 'directory' ? expanded ? <IconLucideFolderOpen /> : <IconLucideFolder /> : fileGlyph(name)}
+      </span>
+      {renaming ?? <span className={css.name}>{name}</span>}
+    </div>
+  )
+})
 
 /** Search results: one row per hit, its folder dimmed after its name and shortened from the middle. */
 function SearchRows({ search, focus, tabStop, openFile, t, onOpen, onFocus, onMenu }: {

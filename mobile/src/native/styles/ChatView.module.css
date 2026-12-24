@@ -6,3 +6,9 @@
 .column {
   keeps-rows: yes;
 }
+
+/* The web hides a folded step with an attribute set once the row is in. Known from the first drawing, the row is drawn
+   once instead of three times. */
+.flowItem[data-turn-process-hidden] {
+  display: none;
+}

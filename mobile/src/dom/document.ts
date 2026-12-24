@@ -397,7 +397,8 @@ export class DomElement extends DomTarget {
   setAttribute(name: string, value: string): void {
     if (this.attributes[name] === String(value)) return
     this.attributes[name] = String(value)
-    this.changed()
+    // Hiding a far row that is hidden already changes nothing of it.
+    if (name !== 'hidden' || !this.skipped || (this.drawn[0] as { display?: string } | undefined)?.display !== 'none') this.changed()
     noteAttribute(this, name)
   }
   removeAttribute(name: string): void {
