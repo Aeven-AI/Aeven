@@ -70,6 +70,11 @@ const ownFiles = (): ReactNode => {
     inner.create()
     new File(inner, 'deep.txt').writeSync('deep\n')
   }
+  const many = new Directory(folder, 'many')
+  if (!many.exists) {
+    many.create()
+    for (let at = 1; at <= 30; at++) new File(many, `row-${String(at).padStart(2, '0')}.txt`).writeSync(`${at}\n`)
+  }
   return (
     <div style={{ height: '70%', display: 'flex' }}>
       <Files {...{ sessionId: 'own-sample-files', surfaceId: 'files:sample', active: true, visible: true, setTab: nothing, closeSurface: nothing, t: filled(files), remote: phoneFiles(folder), openInNewTab: nothing }} />
