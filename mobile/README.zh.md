@@ -13,8 +13,8 @@
 ```sh
 cd mobile
 npm install
-npm run ios        # 需要 Xcode 和允许关联域的 Apple 开发者团队
-npm run android    # 需要 Android Studio 的 SDK 和 USB 调试
+npm run ios        # needs Xcode and an Apple developer team that allows associated domains
+npm run android    # needs Android Studio's SDK and USB debugging
 ```
 
 在 iOS 模拟器上，去掉关联域即可不带签名团队构建：`AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`。
