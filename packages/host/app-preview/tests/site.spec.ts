@@ -132,6 +132,8 @@ async function mount(options: {
   state?: string
   /** Runs before a file of the workspace is looked up, with the lookup's signal. */
   locating?: (signal: AbortSignal | undefined) => Promise<void>
+  /** Runs as the plugin starts listening to an event, with the event's name and the listener. */
+  listening?: (name: string, listener: (...args: never[]) => unknown) => void
 } = {}) {
   const state = options.state ?? await scratch()
   const workspace = options.workspace ?? await scratch()
@@ -158,6 +160,7 @@ async function mount(options: {
       if (typeof dispose === 'function') disposers.push(dispose as () => unknown)
     },
     on: (name: string, listener: (...args: never[]) => unknown) => {
+      options.listening?.(name, listener)
       if (name !== 'tools/pre-execute') {
         listeners.set(name, listener)
         return () => { listeners.delete(name) }
@@ -2505,6 +2508,28 @@ describe("a shared project's app", () => {
     expect((await stored(second))[0]?.changedAt).toBeUndefined()
     ;(second.listeners.get('session-persistence/erased') as (...args: unknown[]) => void)(HEADER, [], 'local')
     await vi.waitFor(() => { expect(api.calls).toContain('DELETE /api/sites/id-desk-live') })
+  })
+
+  it('joins a scope whose status arrives while the Host is still starting', async () => {
+    const network = new MemorySyncNetwork()
+    const state = await scratch()
+    let joined: Promise<unknown> | undefined
+    await mount({
+      config: { copiesDir: await scratch(), credentialsFile: join(state, 'credentials.json') },
+      state,
+      services: {
+        identityUsers: { ...identity(OWNER), mayReach: () => true }, sessions: { get: () => ({ header: HEADER }) },
+        sync: network.device().asSync(),
+      },
+      registry: registryOf(record()),
+      listening: (name, listener) => {
+        if (name !== 'sync/status') return
+        // The status is announced from a timer of account sync, whenever that falls during the start.
+        const announce = async (): Promise<void> => { (listener as (scope: string) => void)(OWNER.id) }
+        joined = new Promise((resolve) => { setImmediate(() => { resolve(announce()) }) })
+      },
+    })
+    await expect(joined).resolves.toBeUndefined()
   })
 
   describe('once its sites are settled', () => {
