@@ -207,7 +207,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] Opened from a notification or a link, Back closed the app instead of putting it away, so it started from nothing next time (2026-12-23: put away with everything loaded)
 - [~] The keyboard sometimes comes up by itself on return to the app (one cause was the tap through a popup)
 - [x] A newly opened tab in the right sidebar is wholly in sight, its × clear of the fade (web too); closing it takes the left fade away.
-- [ ] The first terminal after a long pause showed its loader for more than 17 s once, while the Mac under the emulator was dozing; the next one started in about 1 s. Measure again with the Mac awake.
+- [x] The first terminal after a long pause showed its loader for more than 17 s once, while the Mac under the emulator was dozing; the next one started in about 1 s. Measure again with the Mac awake. Measured 2026-12-24, 18:20, Mac awake, two minutes after a restart of the cloud Host: the prompt stood 1.3 s after choosing bash
 - [x] Swiping a long file path of the app card sideways past its end closed the app (Android's stretch effect crashed its renderer). No scroller stretches now, as on web
 - [x] Every blur (top bar, popups, behind the left sidebar) was gone after the app had been in the background: Android drops the picture and it was not drawn again
 - [x] Back closes the list of agents ("1 agent") instead of doing nothing or leaving the app
