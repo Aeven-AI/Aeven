@@ -5,13 +5,14 @@
  */
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from 'react'
-import { Animated, Text, TextInput, View, VirtualizedList, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from 'react-native'
+import { Animated, findNodeHandle, Text, TextInput, View, VirtualizedList, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from 'react-native'
 import type { HeldMark } from '@aeven/client-ui-sidebar-files/src/client/change-marks.ts'
 import { compute, type Computed } from '../dom/computed'
 import type { DomElement } from '../dom/document'
+import { tabStops } from '../../modules/motion'
 import { natives, SurroundingsContext, useStyleVersion } from '../dom/elements'
 import type { StyleNode } from '../dom/sheet'
-import { TONES, untabbed, type CodeSource, type Run } from './code-source'
+import { TAB, TONES, untabbed, type CodeSource, type Run } from './code-source'
 
 /** What the pane hands the view, as properties of its element. */
 export interface CodeLinesProps {
@@ -128,6 +129,10 @@ function Field({ source, id, look, style, onFocused }: Pick<LineProps, 'source' 
   const input = useRef<ComponentRef<typeof TextInput>>(null)
   const at = useRef({ start: 0, end: 0 })
   useEffect(() => () => { onFocused(id, false) }, [onFocused, id])
+  useEffect(() => {
+    const tag = findNodeHandle(input.current)
+    if (typeof tag === 'number') tabStops(tag, TAB)
+  }, [])
   // Commands overtake the views and the text drawn with them, and Android refuses the keyboard to a field without a
   // size, so both wait for the next frame.
   useEffect(() => {

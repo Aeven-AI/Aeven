@@ -21,7 +21,7 @@ const highlighter = tagHighlighter(PALETTE.specs.map(({ tag }, index) => ({ tag,
 
 const loading = Annotation.define<true>()
 /** CodeMirror's own width of a tab, in characters. */
-const TAB = 4
+export const TAB = 4
 /** Lines coloured beyond those asked for. */
 const AHEAD = 200
 /** How long one idle slice colours, in ms. */

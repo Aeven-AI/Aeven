@@ -34,6 +34,7 @@ import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.ScrollView
@@ -1622,6 +1623,12 @@ class MotionModule : Module() {
       } else {
         main.post { sheets.clear(tag) }
       }
+      Unit
+    }
+
+    Function("tabStops") { tag: Int, columns: Int ->
+      orders.give(tag) { view -> (view as? EditText)?.let { TabStops.give(it, columns) } }
+      orders.flush()
       Unit
     }
 

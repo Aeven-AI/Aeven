@@ -112,6 +112,7 @@ interface Native {
   scrollAcross?(tag: number, x: number, content: number): void
   glide?(tag: number, y: number, floor: boolean, ms: number): void
   sheet?(tag: number, pulls: boolean): void
+  tabStops?(tag: number, columns: number): void
   flip?(left: boolean): void
   lowerColour?(tag: number): Promise<number[] | null>
   square?(address: string, side: number): Promise<string>
@@ -202,6 +203,13 @@ export const canGlide = native?.glide !== undefined
  * @param by - the distance in points.
  */
 export function glideView(tag: number, y: number, floor: boolean, by: number): void { native?.glide?.(tag, y, floor, Math.min(Math.sqrt(Math.abs(by)) * 25, 1500)) }
+
+/**
+ * Give a text field tab stops of its own font, where the platform draws a tab at a width of its own.
+ * @param tag - the field's native tag.
+ * @param columns - how many blanks apart the stops are; 0 takes them away.
+ */
+export function tabStops(tag: number, columns: number): void { native?.tabStops?.(tag, columns) }
 
 /**
  * Let a finger pull a sheet down to close it. The sheet follows the finger and leaves by itself on the UI thread.
