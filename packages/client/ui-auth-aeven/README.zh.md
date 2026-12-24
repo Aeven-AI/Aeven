@@ -114,6 +114,12 @@ Aeven 无法抵达期间，access token 会过期而没有续期能替换它，�
 
 每份 `/get-profile` 回答都保存在 `aevenProfile` 下，无法抵达 Aeven 的启动会据此恢复读者，因此账户菜单会显示读者的姓名与头像，而不是一个无名用户。读者选择的名字会写回该保留条目，因此下次加载不会再询问。登出会连同 bearer 一起丢弃它；无法解析的条目，或未指明任何人的条目，都按不存在处理，读者需要登录。
 
+### 提前发出的请求
+
+页面的 HTML 以内联脚本携带 [`src/client/early-requests.ts`](src/client/early-requests.ts)，它在应用代码加载完成之前运行。当浏览器持有一个客户端无需续期即可发送的 bearer 时，该脚本会重发该账户上次访问开头的读取请求，并把这些请求留在 `window.__AVN_EARLY__` 上。`installAuthenticatedTransport(earlyReads)` 把它们的回答作为 `early` transport hook 提供给连接，前提是这些请求以页面恢复的账户、凭页面持有的 bearer 发出；端点与 payload 相同的调用会直接取用该回答，而不再发送请求。被拒绝、失败或未匹配的提前请求，其调用照常发送。页面绘制出首批数据后，启动流程即关闭该 hook。
+
+两次访问之间只保留请求，按账户 id 存于 `aevenEarlyReads`：端点、payload，以及依赖页面地址的读取所对应的路径。不保存任何回答，因此页面绘制的一切都是 Host 在本次加载中的回答。脚本只发送页面构建交给它的列表中的端点，并且在标签页为某个 app 登录读者期间不发送任何请求。登出会丢弃该账户保留的读取请求。
+
 ### 跟随页面自身的 loopback 主机
 
 当配置的 origin 与页面都是 loopback 时，配置的 `localhost` origin 会被改写为页面自身的主机名。对浏览器而言 `localhost` 与 `127.0.0.1` 是不同站点，因此 API 在其中一个下设置的 cookie 绝不会在另一个下被送回。配置为非 loopback 的主机是部署的刻意选择，不作改动。

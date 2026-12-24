@@ -473,6 +473,26 @@ describe('preloader reveal after mount', () => {
     await entry.dispose()
   })
 
+  it('closes the answers to early requests once the first data is on the page', async () => {
+    const close = vi.fn()
+    const scope = globalThis as { __AVN_TRANSPORT__?: { early?: { take: () => undefined; close: () => void } } }
+    scope.__AVN_TRANSPORT__ = { early: { take: () => undefined, close } }
+    const gate = Promise.withResolvers<undefined>()
+    const { entry, booting } = installBootPage({ whenInitialDataReady: () => gate.promise })
+    try {
+      await vi.waitFor(() => {
+        expect(document.body.textContent).toContain('mounted')
+      })
+      expect(close).not.toHaveBeenCalled()
+      gate.resolve(undefined)
+      await booting
+      expect(close).toHaveBeenCalledTimes(1)
+    } finally {
+      delete scope.__AVN_TRANSPORT__
+      await entry.dispose()
+    }
+  })
+
   it('reveals immediately when uiWorkspace does not wait', async () => {
     const { entry, preloader, booting } = installBootPage()
     await booting

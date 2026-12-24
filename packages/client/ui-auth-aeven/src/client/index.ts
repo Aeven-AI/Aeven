@@ -42,6 +42,11 @@ import { cachedProfile, session, storage, type AevenProfile } from './auth/servi
 import { bearerToken, usableToken } from './auth/services/tokens.ts'
 import { sessionBearer, watchSession, hostRefusedSession, leaveForSignIn, noteHostRefusal, pageIsLeaving } from './auth/services/watch.ts'
 import { authLocalePending } from './locales.ts'
+import { adoptEarlyRequests, type EarlyAnswers } from './early-answers.ts'
+import type { EarlyRead } from './early-requests.ts'
+
+export type { EarlyAnswers } from './early-answers.ts'
+export type { EarlyRead } from './early-requests.ts'
 
 /** How the gate resolved for this page load. */
 export type AuthGateResult =
@@ -175,6 +180,7 @@ export function requireSignIn(address: string, create = false): void {
 interface TransportHooks {
   fetch?: (input: URL, init: RequestInit) => Promise<Response>
   socketCredential?: () => Promise<string>
+  early?: EarlyAnswers
 }
 
 /** The watcher the last install started, so a second install replaces rather than stacks it. */
@@ -201,10 +207,16 @@ let stopWatching: (() => void) | undefined
  *
  * Must be called before the plugin graph boots: the connection builds its
  * caller once, from whatever the hook holds at that moment.
+ * @param earlyReads - the reads the page may have sent before its client code loaded; their answers are offered to
+ * the connection for the account and bearer this page runs as, and to no other.
  * @returns disposer stopping the background renewal; the page keeps the transport hook.
  */
-export function installAuthenticatedTransport(): () => void {
+export function installAuthenticatedTransport(earlyReads: readonly EarlyRead[] = []): () => void {
   const scope = globalThis as { __AVN_TRANSPORT__?: TransportHooks }
+  const userId = session.userId
+  const early = userId === null
+    ? undefined
+    : adoptEarlyRequests(window, { userId, bearer: bearerToken(userId) }, earlyReads)
   const existing = scope.__AVN_TRANSPORT__?.fetch
   const send = existing ?? ((input: URL, init: RequestInit) => globalThis.fetch(input, init))
   const sendWith = (input: URL, init: RequestInit, bearer: string | undefined): Promise<Response> => {
@@ -215,8 +227,12 @@ export function installAuthenticatedTransport(): () => void {
   /** The answer a page with no session of its own owes a caller. */
   const unauthorized = (): Response => new Response(null, { status: 401 })
 
+  // The answers of an earlier install belonged to the session that install served.
+  const { early: previous, ...hooks } = scope.__AVN_TRANSPORT__ ?? {}
+  void previous
   scope.__AVN_TRANSPORT__ = {
-    ...scope.__AVN_TRANSPORT__,
+    ...hooks,
+    ...early === undefined ? {} : { early },
     fetch: async (input: URL, init: RequestInit): Promise<Response> => {
       if (pageIsLeaving()) return unauthorized()
       const bearer = await sessionBearer()

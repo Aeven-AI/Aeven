@@ -12,7 +12,7 @@ import {
   type ConnectionState,
 } from './connection.ts'
 import { createFixtureConnectionRpc } from './fixture.ts'
-import { createWebConnectionRpc, type RpcFetch, type RpcStreamOpen } from './rpc.ts'
+import { createWebConnectionRpc, type EarlyAnswers, type RpcFetch, type RpcStreamOpen } from './rpc.ts'
 import { isLoopbackHostname } from '../loopback-hostname.ts'
 import type { ClientConnectionRpc } from '../rpc.ts'
 
@@ -52,7 +52,7 @@ export type {
 export type {
   ClientConnectionRpc, ConnectionRpcFailure, ConnectionRpcResult,
 } from '../rpc.ts'
-export type { RpcFetch } from './rpc.ts'
+export type { EarlyAnswers, RpcFetch } from './rpc.ts'
 export { RpcTransportError } from './rpc.ts'
 
 /** Observable identity and Host facts for the active connection generation. */
@@ -110,6 +110,8 @@ export interface ClientTransportHooks {
   socketCredential?(): Promise<string>
   /** Values of the page's last visit, for drawing before the Host answers; absent when the page keeps none. */
   kept?: KeptValues
+  /** Answers to requests the page sent before its client code had loaded; absent when it sent none. */
+  early?: EarlyAnswers
 }
 
 /**
@@ -255,7 +257,7 @@ export function apply(ctx: Context): void {
   const fixture = pageLocation !== undefined && new URLSearchParams(pageLocation.search).has('fixture')
   const fixtureRpc = fixture ? createFixtureConnectionRpc() : undefined
   const transport = (globalThis as ClientTransportGlobal).__AVN_TRANSPORT__
-  const rpc = fixtureRpc ?? createWebConnectionRpc(transport?.fetch, transport?.openStream)
+  const rpc = fixtureRpc ?? createWebConnectionRpc(transport?.fetch, transport?.openStream, transport?.early)
   let generationSource: ConnectionGenerationSource | undefined
   let owner: ConnectionOwner | undefined
   let generationId = 0
