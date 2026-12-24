@@ -11061,6 +11061,9 @@ importers:
       '@aeven/brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@aeven/home-paths':
         specifier: workspace:^
         version: link:../../util/home-paths
@@ -11778,6 +11781,10 @@ importers:
         version: link:../../../vendor/loader
 
   packages/session-query/session-query:
+    dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
     devDependencies:
       '@aeven/brand':
         specifier: workspace:^
@@ -11809,6 +11816,9 @@ importers:
 
   packages/session-query/session-query-sqlite:
     dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -12130,6 +12140,9 @@ importers:
 
   packages/session/session-sync:
     dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery

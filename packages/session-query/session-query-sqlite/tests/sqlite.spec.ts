@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { Worker } from 'node:worker_threads'
 import SessionStore, {
   SESSION_FORMAT_VERSION,
   SessionId,
@@ -19,6 +20,7 @@ import JsonlSessionPersistence from '@aeven/session-persistence-jsonl'
 import SqliteSessionQueryEngine, {
   SESSION_QUERY_SQLITE_SCHEMA_VERSION,
 } from '@aeven/session-query-sqlite'
+import type { IndexWorker } from '../src/index-worker.ts'
 import { openSearchDatabase } from '../src/schema.ts'
 import {
   SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
@@ -443,9 +445,8 @@ describe('SQLite session search', () => {
       })
     await expect(ctx.sessionQuery.searchSessions({ query: 'AI' }))
       .resolves.toMatchObject({ items: [{ header: session.header, live: true, persisted: false }] })
-    const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
-    expect(db.prepare('SELECT seed_length FROM temp.live_sessions WHERE id = ?').get(session.id))
-      .toEqual({ seed_length: 1 })
+    const { _index: index } = ctx.sessionQuery as unknown as { _index: IndexWorker }
+    await expect(index.target(session.id, false)).resolves.toMatchObject({ source: 'live', seed_length: 1 })
   })
 
   it('retains a persisted inherited cut and reindexes when that source identity changes', async () => {
@@ -461,12 +462,11 @@ describe('SQLite session search', () => {
     }])
     const ctx = await liveContext()
     await ctx.plugin(TestPersistence)
-    const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
+    const { _index: index } = ctx.sessionQuery as unknown as { _index: IndexWorker }
 
     await expect(ctx.sessionQuery.searchSessions({ query: 'needle' }))
       .resolves.toMatchObject({ items: [{ header: { ...meta, isSeeded: true } }] })
-    expect(db.prepare('SELECT seed_length FROM persisted_sessions WHERE id = ?').get(meta.id))
-      .toEqual({ seed_length: 1 })
+    await expect(index.target(meta.id, true)).resolves.toMatchObject({ source: 'persisted', seed_length: 1 })
 
     TestPersistence.set({
       meta,
@@ -474,8 +474,7 @@ describe('SQLite session search', () => {
       events,
     })
     await ctx.sessionQuery.searchSessions({ query: 'needle' })
-    expect(db.prepare('SELECT seed_length FROM persisted_sessions WHERE id = ?').get(meta.id))
-      .toEqual({ seed_length: 2 })
+    await expect(index.target(meta.id, true)).resolves.toMatchObject({ source: 'persisted', seed_length: 2 })
   })
 
   it('excludes assistant reasoning while indexing visible answer text', async () => {
@@ -1430,7 +1429,8 @@ describe('SQLite reconciliation and source lifecycle', () => {
 
   it('recovers on the next search after source and SQLite transaction failures', async () => {
     TestPersistence.reset([{ meta: header('durable'), events: messageEvents('durable needle') }])
-    const ctx = await liveContext()
+    const path = await temporaryPath()
+    const ctx = await liveContext({ path, busyTimeout: 0 })
     await ctx.plugin(TestPersistence)
     TestPersistence.failure = 'offline'
     await expect(ctx.sessionQuery.searchSessions({ query: 'needle' }))
@@ -1446,17 +1446,51 @@ describe('SQLite reconciliation and source lifecycle', () => {
 
     const live = ctx.sessions.create(SessionId('live'), { seed: messageEvents('base') })
     await ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'base' })
-    const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
-    db.exec('PRAGMA query_only = ON')
+    const otherProcess = new DatabaseSync(path)
+    otherProcess.exec('BEGIN IMMEDIATE')
     live.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'retry needle' }], source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     await expect(ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'needle' }))
       .rejects.toThrow(expectCode('SESSION_QUERY_INDEX_FAILED'))
-    db.exec('PRAGMA query_only = OFF')
+    otherProcess.close()
     // seq 2: one-event seed, end-seed, then the live message.
     await expect(ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'needle' }))
       .resolves.toMatchObject({ items: [{ seq: 2 }] })
+    await ctx.fiber.dispose()
+  })
+
+  it('keeps the event loop free while a statement waits for another process', async () => {
+    const path = await temporaryPath()
+    const ctx = await liveContext({ path, busyTimeout: 2_000 })
+    const otherProcess = new DatabaseSync(path)
+    otherProcess.exec('BEGIN IMMEDIATE')
+    ctx.sessions.create(SessionId('live'), { seed: messageEvents('needle') })
+    // The write waits inside SQLite for a lock that only this thread can release.
+    setTimeout(() => { otherProcess.close() }, 50)
+
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle' })).resolves.toMatchObject({ items: [{ live: true }] })
+    await ctx.fiber.dispose()
+  })
+
+  it('opens the index again after its worker stopped', async () => {
+    const ctx = await liveContext({ path: await temporaryPath(), defaultLimit: 1 })
+    TestPersistence.reset([{ meta: header('durable'), events: messageEvents('durable needle') }])
+    await ctx.plugin(TestPersistence)
+    ctx.sessions.create(SessionId('live'), { seed: messageEvents('live needle') })
+    const { nextCursor } = await ctx.sessionQuery.searchSessions({ query: 'needle' })
+    const internals = ctx.sessionQuery as unknown as { _index: { worker: Worker } }
+    const stopped = internals._index
+    const pending = ctx.sessionQuery.searchSessions({ query: 'needle' })
+    await stopped.worker.terminate()
+    await expect(pending).rejects.toThrow(expectCode('SESSION_QUERY_INDEX_FAILED'))
+
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle', cursor: nextCursor! }))
+      .rejects.toThrow(expectCode('SESSION_QUERY_STALE_CURSOR'))
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle', limit: 5 }))
+      .resolves.toMatchObject({ items: [{}, {}] })
+    expect(internals._index).not.toBe(stopped)
+    await ctx.fiber.dispose()
   })
 })
 
@@ -1893,8 +1927,8 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
     releaseActive()
     await expect(active).rejects.toThrow(expectCode('SESSION_QUERY_ABORTED'))
 
-    const db = (ctx.sessionQuery as unknown as { _db: DatabaseSync })._db
-    expect(db.prepare('SELECT COUNT(*) AS count FROM persisted_sessions').get()).toEqual({ count: 0 })
+    const { _index: index } = ctx.sessionQuery as unknown as { _index: IndexWorker }
+    await expect(index.rows()).resolves.toEqual({ persisted: [], live: [] })
     await expect(ctx.sessionQuery.searchSessions({ query: 'needle' }))
       .resolves.toMatchObject({ items: [{ header: { id: SessionId('uncommitted') } }] })
   })
@@ -1921,7 +1955,7 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
     TestPersistence.reset()
     const ctx = await liveContext()
     const internals = ctx.sessionQuery as unknown as {
-      _db: DatabaseSync
+      _index: IndexWorker
       _ready: Promise<void>
       _ensureReady(signal: AbortSignal | undefined): Promise<void>
     }
@@ -1934,7 +1968,7 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
       readyWaitStarted.resolve(undefined)
       return pending
     })
-    const prepare = vi.spyOn(internals._db, 'prepare')
+    const rows = vi.spyOn(internals._index, 'rows')
     const reason = new Error('cancelled after readiness')
     const controller = new AbortController()
     const pending = ctx.sessionQuery.searchSessions({ query: 'needle' }, { signal: controller.signal })
@@ -1947,7 +1981,7 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
     await queueBoundaryAbort
 
     await expect(pending).rejects.toThrow(expectCode('SESSION_QUERY_ABORTED'))
-    expect(prepare).not.toHaveBeenCalled()
+    expect(rows).not.toHaveBeenCalled()
   })
 
   it('rejects queued and future work when close waits for an accepted operation', async () => {

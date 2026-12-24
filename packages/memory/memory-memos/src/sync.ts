@@ -20,6 +20,7 @@
  */
 import Database from 'better-sqlite3'
 import { getState, type Doc, type Map as YMap } from 'yjs'
+import { Slices } from '@aeven/concurrency'
 import { accountNow, laterThan, type Sync, type SyncDocument } from '@aeven/sync'
 
 /** A replicated table: its key columns, the shard prefix length, its vector columns, and a unique index besides the key. */
@@ -32,6 +33,11 @@ interface TableSpec {
    * on it; every device keeps the row whose encoded key sorts first and drops the other, so they converge.
    */
   readonly unique?: readonly string[]
+  /**
+   * Column holding the time a row stops counting, in milliseconds. Every device drops such rows by itself, from its
+   * table and from the documents, and marks none forgotten: a row written again under the same key travels again.
+   */
+  readonly expires?: string
 }
 
 /** Tables whose rows are the account's memory; every other MemOS table is local bookkeeping or derived. */
@@ -46,7 +52,7 @@ const TABLES: Readonly<Record<string, TableSpec>> = {
   skill_trials: { key: ['id'], prefix: 1, vectors: [] },
   feedback: { key: ['id'], prefix: 1, vectors: [] },
   decision_repairs: { key: ['id'], prefix: 1, vectors: [] },
-  l2_candidate_pool: { key: ['id'], prefix: 1, vectors: [] },
+  l2_candidate_pool: { key: ['id'], prefix: 1, vectors: [], expires: 'expires_at' },
 }
 
 /** Characters a shard prefix can take: MemOS ids are lowercase Crockford base-32 and Aeven ids are hex. */
@@ -181,6 +187,19 @@ function sameColumnValue(localValue: unknown, remoteValue: unknown): boolean {
 /** How far each writer's changes of a document are known here: the clock after its last one, by Yjs writer id. */
 type KnownWrites = Readonly<Record<string, number>>
 
+/** Whether a row of a table whose rows expire no longer counts. */
+function hasExpired(spec: TableSpec, row: SyncedRow): boolean {
+  const until = spec.expires === undefined ? undefined : row[spec.expires]
+  return typeof until === 'number' && until < accountNow()
+}
+
+/** The later of two states of a document, writer by writer. */
+function laterWrites(a: KnownWrites, b: KnownWrites): KnownWrites {
+  const merged: Record<string, number> = { ...a }
+  for (const [writer, clock] of Object.entries(b)) merged[writer] = Math.max(merged[writer] ?? 0, clock)
+  return merged
+}
+
 /** Every write a document holds now. */
 function writesOf(doc: Doc): KnownWrites {
   return Object.fromEntries([...doc.store.clients.keys()].map(client => [client, getState(doc.store, client)]))
@@ -275,6 +294,7 @@ export class MemorySyncMirror {
       if (this.isClosed()) return
       this.withdrawing = false
       this.queueStored()
+      this.queueExpired()
       this.applyLater()
       this.timer = setInterval(() => { void this.drain() }, this.tuning.drainMs)
       void this.drain()
@@ -345,6 +365,16 @@ export class MemorySyncMirror {
     for (const [id, version] of this.sync.storedDocuments(this.owner)) {
       const name = this.names.get(id)
       if (name !== undefined && applied.get(id) !== this.appliedStamp(name, version)) this.documentChanged(id)
+    }
+  }
+
+  /** Queue the shard documents of the rows here that expired, so applying them drops those rows. */
+  private queueExpired(): void {
+    for (const [table, spec] of this.tables()) {
+      if (spec.expires === undefined) continue
+      const expired = this.db.prepare(`SELECT ${spec.key[0] as string} AS key FROM ${table} WHERE ${spec.expires} < ?`)
+        .all(accountNow()) as Array<{ key: string }>
+      for (const { key } of expired) this.queued.add(shardOf(table, key))
     }
   }
 
@@ -485,6 +515,12 @@ export class MemorySyncMirror {
           // Times before values: an edit made between the two reads is recorded after this batch and publishes again.
           const times = this.editTimes(change.tbl, change.pk)
           const row = change.op === 'upsert' ? this.readRow(change.tbl, JSON.parse(change.pk) as unknown[]) : undefined
+          const spec = specOf(change.tbl)
+          // A recorded edit of a row that expired since says nothing about a deletion; a deletion is recorded as one.
+          if (row === undefined ? change.op === 'upsert' && spec.expires !== undefined : hasExpired(spec, row)) {
+            rows.delete(change.pk)
+            continue
+          }
           if (row === undefined) {
             this.forgetEditTimes(change.tbl, change.pk)
             rows.delete(change.pk)
@@ -500,6 +536,8 @@ export class MemorySyncMirror {
       const id = this.sync.documentId(this.owner, shard)
       const written = getState(handle.doc.store, handle.doc.clientID)
       if (written > 0) this.know(id, { ...this.known(id), [String(handle.doc.clientID)]: written })
+      const [, table = ''] = shard.split('/')
+      await this.dropExpired(table, handle.doc)
     } finally {
       handle.close()
     }
@@ -591,10 +629,14 @@ export class MemorySyncMirror {
       const forgotten = handle.doc.getMap<boolean>('forgotten')
       if (this.isClosed()) return
       if (rows.size > 0 || forgotten.size > 0) {
-        this.apply(table, columns, rows, forgotten, this.known(id))
-        this.know(id, writesOf(handle.doc))
+        // Writes that arrive while this applies are not counted as known: their rows may have been read before them.
+        const held = writesOf(handle.doc)
+        if (!await this.apply(table, columns, rows, forgotten, this.known(id))) return
+        this.know(id, laterWrites(this.known(id), held))
         this.applied(table)
       }
+      await this.dropExpired(table, handle.doc)
+      if (this.isClosed()) return
       if (version !== undefined) {
         this.stmt('INSERT INTO sync_state (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')
           .run(`applied:${id}`, this.appliedStamp(name, version))
@@ -614,58 +656,133 @@ export class MemorySyncMirror {
     return deleted === 1 ? 'delete' : 'upsert'
   }
 
-  private apply(
+  /**
+   * Run writes that are not changes to publish, in transactions of a few milliseconds with other work of the process in
+   * between. A step that fails undoes its own transaction only.
+   * @param steps - yields after each row.
+   * @returns false when the mirror closed before the last row.
+   */
+  private async applyInSlices(steps: Generator<undefined, void, undefined>): Promise<boolean> {
+    const slices = new Slices()
+    const slice = this.db.transaction((): boolean => {
+      this.stmt('INSERT INTO sync_applying (marker) VALUES (1)').run()
+      let step = steps.next()
+      while (step.done !== true && !slices.due) step = steps.next()
+      this.stmt('DELETE FROM sync_applying').run()
+      return step.done === true
+    })
+    while (!this.isClosed()) {
+      if (slice()) return true
+      await slices.pause()
+    }
+    return false
+  }
+
+  /**
+   * Drop the expired rows of a table from one of its documents and from the local table. A row another device writes
+   * again meanwhile stays: its new entry is not the one removed here.
+   */
+  private async dropExpired(table: string, doc: Doc): Promise<void> {
+    const spec = specOf(table)
+    if (spec.expires === undefined || this.isClosed()) return
+    const rows = doc.getMap<SyncedRow>('rows')
+    const entries = [...rows].filter(([, row]) => hasExpired(spec, row)).map(([key]) => key)
+    const slices = new Slices()
+    while (entries.length > 0) {
+      if (this.isClosed()) return
+      doc.transact(() => {
+        do {
+          const key = entries.pop() as string
+          const row = rows.get(key)
+          if (row !== undefined && hasExpired(spec, row)) rows.delete(key)
+        } while (entries.length > 0 && !slices.due)
+      })
+      await slices.pause()
+    }
+    const local = this.stmt(`SELECT json_array(${spec.key.join(', ')}) AS pk FROM ${table} WHERE ${spec.expires} < ?`)
+      .all(accountNow()) as Array<{ pk: string }>
+    if (local.length > 0) await this.applyInSlices(this.expiredSteps(table, spec, local.map(({ pk }) => pk)))
+  }
+
+  private* expiredSteps(table: string, spec: TableSpec, keys: readonly string[]): Generator<undefined, void, undefined> {
+    const where = spec.key.map(column => `${column} = ?`).join(' AND ')
+    const deleteRow = this.stmt(`DELETE FROM ${table} WHERE ${where} AND ${spec.expires as string} < ?`)
+    for (const key of keys) {
+      if (deleteRow.run(...JSON.parse(key) as unknown[], accountNow()).changes > 0) this.forgetEditTimes(table, key)
+      yield
+    }
+  }
+
+  /**
+   * Apply a document's rows and forget marks to the local table.
+   * @returns false when the mirror closed before the last row.
+   */
+  private async apply(
     table: string, columns: readonly string[], rows: YMap<SyncedRow>, forgotten: YMap<boolean>, known: KnownWrites,
-  ): void {
+  ): Promise<boolean> {
+    return this.applyInSlices(this.applySteps(table, columns, rows, forgotten, known))
+  }
+
+  private* applySteps(
+    table: string, columns: readonly string[], rows: YMap<SyncedRow>, forgotten: YMap<boolean>, known: KnownWrites,
+  ): Generator<undefined, void, undefined> {
     const spec = specOf(table)
     const where = spec.key.map(column => `${column} = ?`).join(' AND ')
     const deleteRow = this.stmt(`DELETE FROM ${table} WHERE ${where}`)
-    this.db.transaction(() => {
-      this.stmt('INSERT INTO sync_applying (marker) VALUES (1)').run()
-      for (const key of forgotten.keys()) {
-        deleteRow.run(...JSON.parse(key) as unknown[])
-        this.forgetEditTimes(table, key)
-      }
-      for (const [key, row] of rows) {
-        if (forgotten.get(key) === true) continue
-        const keepLocalVectors = row.$model !== this.model
-        const present = columns.filter(column => column in row && !(keepLocalVectors && spec.vectors.includes(column)))
-        const local = this.readRow(table, JSON.parse(key) as unknown[])
-        const theirs = editTimesOf(row)
-        const differing = local === undefined ? present : present.filter(column => !sameColumnValue(local[column], row[column]))
-        if (differing.length === 0) {
-          this.learnEditTimes(table, key, theirs, present)
-          continue
-        }
-        const pending = this.unpublished(table, key)
-        // A deletion wins everywhere once published.
-        if (pending === 'delete') continue
-        // Without times to compare, an edit recorded here stands unless another device wrote the entry since this
-        // device last applied the document, which makes the two edits concurrent.
-        const stands = pending === 'upsert' && !writtenSince(rows, key, known)
-        if (theirs === undefined && stands) continue
-        const ours = local === undefined ? {} : this.editTimes(table, key)
-        const kept = theirs === undefined || local === undefined ? [] : differing.filter((column) => {
-          const mine = ours[column] ?? 0
-          const other = theirs[column] ?? 0
-          return mine > other || (mine === other && stands)
-        })
-        const taken = differing.filter(column => !kept.includes(column))
-        // The document lost a later edit made here to a concurrent entry: the row publishes again with both.
-        if (kept.length > 0 && pending === undefined) {
-          this.stmt("INSERT INTO sync_changes (tbl, pk, op) VALUES (?, ?, 'upsert')").run(table, key)
-        }
-        if (taken.length === 0) continue
-        if (this.yieldsToRival(table, spec, key, { ...row, ...Object.fromEntries(kept.map(column => [column, local?.[column]])) })) continue
-        const updates = taken.filter(column => !spec.key.includes(column)).map(column => `${column} = excluded.${column}`)
-        this.stmt(
-          `INSERT INTO ${table} (${present.join(', ')}) VALUES (${present.map(() => '?').join(', ')})
-           ON CONFLICT (${spec.key.join(', ')}) DO ${updates.length === 0 ? 'NOTHING' : `UPDATE SET ${updates.join(', ')}`}`,
-        ).run(...present.map(column => decode(row[column])))
-        this.learnEditTimes(table, key, theirs, present.filter(column => !kept.includes(column)), taken)
-      }
-      this.stmt('DELETE FROM sync_applying').run()
-    })()
+    for (const key of [...forgotten.keys()]) {
+      deleteRow.run(...JSON.parse(key) as unknown[])
+      this.forgetEditTimes(table, key)
+      yield
+    }
+    // The entry is read when its turn comes: the document can change between two slices.
+    for (const key of [...rows.keys()]) {
+      this.applyRow(table, spec, columns, rows, forgotten, known, key)
+      yield
+    }
+  }
+
+  /** Apply one entry of a document to the local table. */
+  private applyRow(
+    table: string, spec: TableSpec, columns: readonly string[], rows: YMap<SyncedRow>, forgotten: YMap<boolean>, known: KnownWrites,
+    key: string,
+  ): void {
+    const row = rows.get(key)
+    if (row === undefined || forgotten.get(key) === true || hasExpired(spec, row)) return
+    const keepLocalVectors = row.$model !== this.model
+    const present = columns.filter(column => column in row && !(keepLocalVectors && spec.vectors.includes(column)))
+    const local = this.readRow(table, JSON.parse(key) as unknown[])
+    const theirs = editTimesOf(row)
+    const differing = local === undefined ? present : present.filter(column => !sameColumnValue(local[column], row[column]))
+    if (differing.length === 0) {
+      this.learnEditTimes(table, key, theirs, present)
+      return
+    }
+    const pending = this.unpublished(table, key)
+    // A deletion wins everywhere once published.
+    if (pending === 'delete') return
+    // Without times to compare, an edit recorded here stands unless another device wrote the entry since this
+    // device last applied the document, which makes the two edits concurrent.
+    const stands = pending === 'upsert' && !writtenSince(rows, key, known)
+    if (theirs === undefined && stands) return
+    const ours = local === undefined ? {} : this.editTimes(table, key)
+    const kept = theirs === undefined || local === undefined ? [] : differing.filter((column) => {
+      const mine = ours[column] ?? 0
+      const other = theirs[column] ?? 0
+      return mine > other || (mine === other && stands)
+    })
+    const taken = differing.filter(column => !kept.includes(column))
+    // The document lost a later edit made here to a concurrent entry: the row publishes again with both.
+    if (kept.length > 0 && pending === undefined) {
+      this.stmt("INSERT INTO sync_changes (tbl, pk, op) VALUES (?, ?, 'upsert')").run(table, key)
+    }
+    if (taken.length === 0) return
+    if (this.yieldsToRival(table, spec, key, { ...row, ...Object.fromEntries(kept.map(column => [column, local?.[column]])) })) return
+    const updates = taken.filter(column => !spec.key.includes(column)).map(column => `${column} = excluded.${column}`)
+    this.stmt(
+      `INSERT INTO ${table} (${present.join(', ')}) VALUES (${present.map(() => '?').join(', ')})
+       ON CONFLICT (${spec.key.join(', ')}) DO ${updates.length === 0 ? 'NOTHING' : `UPDATE SET ${updates.join(', ')}`}`,
+    ).run(...present.map(column => decode(row[column])))
+    this.learnEditTimes(table, key, theirs, present.filter(column => !kept.includes(column)), taken)
   }
 
   /**
