@@ -86,7 +86,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [ ] Behaves like the desktop app; the web app sets the design
 - [ ] Speed: every tap answers at once, all animations on the GPU
 - [ ] Meeting recorder
-- [ ] Spinners
+- [x] Spinners: all of the web's 65 named animations gone through on 2026-12-24. Everything that turns, fades, grows or slides runs natively. One did not: see the row that says a request is tried again
 - [x] Splash and light, dark and system mode (2026-12-23, 16:35, filmed in light and dark on both). In light mode the start screen was white and the app's own light grey, so the colour jumped; both are the same grey now. On Android the start screen follows the mode chosen in the app; iOS shows it before the app runs, in the system's mode
 - [ ] iOS build
 - [ ] Workspace buttons, popups and menus: labels and positions equal to web
@@ -132,7 +132,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] A hard band appears under the top bar after opening and closing the left or right sidebar (React Native cleared every mask and blur with each update of its view)
 - [x] App card: the file details were broken when folded out (row height on touch screens; folding is plain CSS now) — filmed on Android 2026-12-23: a new frame every 16 ms
 - [x] App card: long paths scroll sideways instead of ending in …
-- [ ] App card: the name's pill shows while the header is not pinned (not seen on 2026-12-23; check with a list long enough to pin it)
+- [x] App card: the name's pill shows while the header is not pinned. Checked on 2026-12-24 at 12 scroll places: on only while the header is pinned under the top bar
 - [x] Starting: opens on the last chat after 1.3 s on the emulator, was 3 s (2026-12-23). The chat and workspace lists and the opened chats are kept on the phone and checked with the server afterwards; signing out deletes them
 - [~] App card: its title lies over the buttons right after the conversation loads (sticky parts are placed natively before each frame now)
 - [~] Connecting a service (Settings › Connectors) opens an empty page in the phone's browser instead of the sign-in page
@@ -141,7 +141,7 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] A conversation can jump away from its end after loading (an old scroll order overtook a newer one)
 - [x] Splash logo is larger than the start screen's logo, so one fades into the other at two sizes — same size and place now, and the splash goes only when the start screen stands under it (it faded to an empty screen first); filmed on Android
 - [~] Black half circle left of the refresh icon in the scrolled left sidebar. Not seen any more on 2026-12-23
-- [ ] Grids with explicit rows and columns (versions dialog, phone sheet) are not laid out as grids — only wider than 768 points, so a phone on its side or a tablet; at phone width both are one column in the right order
+- [x] Grids with explicit rows and columns (versions dialog, phone sheet) were not laid out as grids wider than 768 points. Both have their two columns there since 2026-12-24, seen at tablet size
 - [x] An image shown before takes its size from its first frame, also after a restart (sizes of the last 1000 images are kept; on web too). Its loading frame has that size as well, it was 320 points at 4:3. iPhone 2026-12-23, 15:50. An image never shown before still grows from its placeholder, as on web: nothing knows its size yet
 - [~] Saving a file opens the share sheet with "attachment-file" as its name instead of the file's own
 - [x] Numbered lists that start at another number than 1 restarted at 1 on web (its CSS counter ignored `start`); seen right in Chrome's and Safari's engine
@@ -321,4 +321,5 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] Tablet size: layout and the rest like the desktop (user 2026-12-24: "also check tablet size. should be like desktop. layout etc"). Follows the web's own widths: above 1024 points both sidebars stand beside the conversation, below that they lie over it. Seen right on the emulator at 1280×800 and 800×1280: sidebars down to the edge, full screen in place with a way back (Back too), Settings clear of the status bar, equal cards in a row, pictures that follow their column, the versions and setup dialogs in two columns, the left toggle above the fade, blur after the window changes its density. The sign-in screen fits an iPad (simulator). Open: a real tablet, and the rest on an iPad
 - [ ] Between 769 and 1024 wide, web and native alike: in the versions dialog "Close" and "Restore this version" do not fit beside each other, and in the setup dialog the words beside a code get a column of 50 points
 - [x] A switch between conversations still drew each hidden step of a finished turn three times, and every row of the closed Files list four times (found 2026-12-24). Now once each: to a long conversation 1,850 elements instead of 2,170, to a short one 620 instead of 1,120. The Files part helps web and desktop too
+- [x] "Something went wrong, trying again in 9s" could not be seen: its letters were see-through, as the web draws them over a moving gradient (found 2026-12-24). The white band moves over grey letters now, and the row unfolds
 - [ ] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44)

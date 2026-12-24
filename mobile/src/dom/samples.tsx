@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { GoalBar } from '../../../packages/client/ui-goal/src/client/GoalBar'
 import { PhoneSheet, Step, Steps } from '../../../packages/client/ui-sidebar-files/src/client/PhoneSheet'
+import { RetryNodeView } from '../../../packages/client/ui-chat/src/client/chat/MessageItem'
+import { en as chat } from '../../../packages/client/ui-chat/src/client/locale'
 import { en as goal } from '../../../packages/client/ui-goal/src/client/locales'
 
 const Goal = GoalBar as unknown as ComponentType<object>
@@ -46,10 +48,17 @@ const setup = (): ReactNode => (
   </PhoneSheet>
 )
 
+const Retry = RetryNodeView as unknown as ComponentType<object>
+const filled = (words: object) => ((key: string, values: object = {}) => Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, String(value)), (words as Record<string, string>)[key] ?? key)) as never
+const retryIn = (retryState: string): ReactNode => (
+  <Retry key={retryState} {...{ t: filled(chat), node: { data: { current: { seq: 1, retryState, delayMs: 9000, retry: 2, mode: 'normal', maxRetries: 5, failure: { message: 'connection reset' } } } } }} />
+)
+
 /** What each sample shows. */
 export const SAMPLES: Readonly<Record<string, () => ReactNode>> = {
   goal: () => <>{goalIn('active', 'Ship the calorie counter with all its tests')}{goalIn('paused', 'Short one')}{goalIn('blocked', 'Waits for an answer about the colours of the icon')}</>,
   growing: () => <Growing />,
+  retry: () => <>{(['scheduled', 'started', 'cancelled'] as const).map(retryIn)}</>,
 }
 
 /** Samples that are dialogs, which stand over the app by themselves. */
