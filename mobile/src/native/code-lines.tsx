@@ -9,7 +9,7 @@ import { Animated, findNodeHandle, Text, TextInput, View, VirtualizedList, type 
 import type { HeldMark } from '@aeven/client-ui-sidebar-files/src/client/change-marks.ts'
 import { compute, type Computed } from '../dom/computed'
 import type { DomElement } from '../dom/document'
-import { tabStops } from '../../modules/motion'
+import { codeField } from '../../modules/motion'
 import { natives, SurroundingsContext, useStyleVersion } from '../dom/elements'
 import type { StyleNode } from '../dom/sheet'
 import { TAB, TONES, untabbed, type CodeSource, type Run } from './code-source'
@@ -131,7 +131,7 @@ function Field({ source, id, look, style, onFocused }: Pick<LineProps, 'source' 
   useEffect(() => () => { onFocused(id, false) }, [onFocused, id])
   useEffect(() => {
     const tag = findNodeHandle(input.current)
-    if (typeof tag === 'number') tabStops(tag, TAB)
+    if (typeof tag === 'number') codeField(tag, TAB)
   }, [])
   // Commands overtake the views and the text drawn with them, and Android refuses the keyboard to a field without a
   // size, so both wait for the next frame.

@@ -462,10 +462,10 @@ public final class MotionModule: Module {
       }
     }
 
-    Function("tabStops") { (tag: Int, columns: Int) in
+    Function("codeField") { (tag: Int, columns: Int) in
       DispatchQueue.main.async { [weak self] in
         guard let self = self else { return }
-        self.orders.give(tag) { view in TabStops.give(view, columns: columns) }
+        self.orders.give(tag) { view in CodeField.give(view, columns: columns) }
         self.orders.carryOut()
       }
     }

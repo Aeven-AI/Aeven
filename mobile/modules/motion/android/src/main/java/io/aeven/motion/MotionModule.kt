@@ -1626,7 +1626,7 @@ class MotionModule : Module() {
       Unit
     }
 
-    Function("tabStops") { tag: Int, columns: Int ->
+    Function("codeField") { tag: Int, columns: Int ->
       orders.give(tag) { view -> (view as? EditText)?.let { TabStops.give(it, columns) } }
       orders.flush()
       Unit
