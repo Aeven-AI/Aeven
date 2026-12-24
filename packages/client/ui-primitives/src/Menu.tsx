@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
@@ -278,99 +278,112 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   const scrollable = !items.some(entry => !isSeparator(entry) && !isLabel(entry) && !isStatus(entry)
     && entry.submenu !== undefined && entry.submenu.length > 0)
 
-  const renderEntry = (entry: MenuEntry) => {
-    if (isSeparator(entry)) {
-      return <div key={entry.id} className={clsx(css.separator, entry.blank === true && css.blank)} role="separator" />
-    }
-    if (isLabel(entry)) {
-      return <div key={entry.id} className={css.label} role="presentation">{entry.text}</div>
-    }
-    if (isStatus(entry)) {
+  const selectRef = useRef(onSelect)
+  selectRef.current = onSelect
+  const submenuLeaving = submenuMotion.leaving
+  const submenuEnded = submenuMotion.props.onAnimationEnd
+  // The rows are drawn again only when one of their own values changes: placing the list and its enter and leave
+  // steps render this component without touching them.
+  const [rows, footerRows] = useMemo(() => {
+    const renderEntry = (entry: MenuEntry) => {
+      if (isSeparator(entry)) {
+        return <div key={entry.id} className={clsx(css.separator, entry.blank === true && css.blank)} role="separator" />
+      }
+      if (isLabel(entry)) {
+        return <div key={entry.id} className={css.label} role="presentation">{entry.text}</div>
+      }
+      if (isStatus(entry)) {
+        return (
+          <div key={entry.id} className={css.status} role="status">
+            {entry.icon !== undefined && <span className={css.itemIcon} aria-hidden="true">{entry.icon}</span>}
+            <span className={css.statusText}>{entry.text}</span>
+            {entry.trailing !== undefined && <span className={css.statusTrailing}>{entry.trailing}</span>}
+          </div>
+        )
+      }
+      const hasSub = entry.submenu !== undefined && entry.submenu.length > 0
+      const subOpen = hasSub && openSubmenuId === entry.id
+      const subShown = hasSub && placedSubmenuId === entry.id
+      const selected = entry.id === selectedId || selectedIds?.includes(entry.id) === true
       return (
-        <div key={entry.id} className={css.status} role="status">
-          {entry.icon !== undefined && <span className={css.itemIcon} aria-hidden="true">{entry.icon}</span>}
-          <span className={css.statusText}>{entry.text}</span>
-          {entry.trailing !== undefined && <span className={css.statusTrailing}>{entry.trailing}</span>}
+        <div
+          key={entry.id}
+          className={css.itemWrap}
+          onMouseEnter={(event) => {
+            submenuRowRef.current = event.currentTarget
+            cancelSubmenuClose()
+            setOpenSubmenuId(hasSub ? entry.id : null)
+          }}
+          onMouseLeave={() => {
+            // The card is portaled, so leaving the row is leaving the card's
+            // subtree: the grace is what lets the pointer cross to it.
+            if (hasSub) armSubmenuClose()
+            else setOpenSubmenuId(null)
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={clsx(css.item, selected && css.selected, entry.danger === true && css.danger)}
+            data-has-description={entry.description === undefined ? undefined : ''}
+            disabled={entry.disabled}
+            aria-haspopup={hasSub ? 'menu' : undefined}
+            aria-expanded={hasSub ? subOpen : undefined}
+            onFocus={(event) => {
+              submenuRowRef.current = event.currentTarget
+              setOpenSubmenuId(hasSub ? entry.id : null)
+            }}
+            onClick={() => {
+              if (hasSub) {
+                setOpenSubmenuId(entry.id)
+                return
+              }
+              selectRef.current(entry.id)
+            }}
+          >
+            {entry.icon !== undefined && <span className={css.itemIcon}>{entry.icon}</span>}
+            <span className={css.itemLabel}>{entry.label}</span>
+            {entry.description !== undefined && <span className={css.itemDescription}>{entry.description}</span>}
+            {/* Selection marker is a trailing check (figma .Menu_cell), not a fill. */}
+            {selected && <IconCheckOutline16 className={css.check} />}
+          </button>
+          {subShown && entry.submenu !== undefined && createPortal(
+            <div
+              ref={submenuRef}
+              className={clsx(css.submenu, compact && css.compactList, submenuMotion.className)}
+              style={submenuPos ?? MEASURE_STYLE}
+              role="menu"
+              data-leaving={submenuLeaving ? '' : undefined}
+              onAnimationEnd={submenuEnded}
+              onMouseEnter={cancelSubmenuClose}
+              onMouseLeave={armSubmenuClose}
+            >
+              {entry.submenu.map(sub => (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="menuitem"
+                  className={css.item}
+                  data-has-description={sub.description === undefined ? undefined : ''}
+                  disabled={sub.disabled}
+                  onClick={() => { selectRef.current(sub.id) }}
+                >
+                  {sub.icon !== undefined && <span className={css.itemIcon}>{sub.icon}</span>}
+                  <span className={css.itemLabel}>{sub.label}</span>
+                  {sub.description !== undefined && <span className={css.itemDescription}>{sub.description}</span>}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )}
         </div>
       )
     }
-    const hasSub = entry.submenu !== undefined && entry.submenu.length > 0
-    const subOpen = hasSub && openSubmenuId === entry.id
-    const subShown = hasSub && placedSubmenuId === entry.id
-    const selected = entry.id === selectedId || selectedIds?.includes(entry.id) === true
-    return (
-      <div
-        key={entry.id}
-        className={css.itemWrap}
-        onMouseEnter={(event) => {
-          submenuRowRef.current = event.currentTarget
-          cancelSubmenuClose()
-          setOpenSubmenuId(hasSub ? entry.id : null)
-        }}
-        onMouseLeave={() => {
-          // The card is portaled, so leaving the row is leaving the card's
-          // subtree: the grace is what lets the pointer cross to it.
-          if (hasSub) armSubmenuClose()
-          else setOpenSubmenuId(null)
-        }}
-      >
-        <button
-          type="button"
-          role="menuitem"
-          className={clsx(css.item, selected && css.selected, entry.danger === true && css.danger)}
-          data-has-description={entry.description === undefined ? undefined : ''}
-          disabled={entry.disabled}
-          aria-haspopup={hasSub ? 'menu' : undefined}
-          aria-expanded={hasSub ? subOpen : undefined}
-          onFocus={(event) => {
-            submenuRowRef.current = event.currentTarget
-            setOpenSubmenuId(hasSub ? entry.id : null)
-          }}
-          onClick={() => {
-            if (hasSub) {
-              setOpenSubmenuId(entry.id)
-              return
-            }
-            onSelect(entry.id)
-          }}
-        >
-          {entry.icon !== undefined && <span className={css.itemIcon}>{entry.icon}</span>}
-          <span className={css.itemLabel}>{entry.label}</span>
-          {entry.description !== undefined && <span className={css.itemDescription}>{entry.description}</span>}
-          {/* Selection marker is a trailing check (figma .Menu_cell), not a fill. */}
-          {selected && <IconCheckOutline16 className={css.check} />}
-        </button>
-        {subShown && entry.submenu !== undefined && createPortal(
-          <div
-            ref={submenuRef}
-            className={clsx(css.submenu, compact && css.compactList, submenuMotion.className)}
-            style={submenuPos ?? MEASURE_STYLE}
-            role="menu"
-            {...submenuMotion.props}
-            onMouseEnter={cancelSubmenuClose}
-            onMouseLeave={armSubmenuClose}
-          >
-            {entry.submenu.map(sub => (
-              <button
-                key={sub.id}
-                type="button"
-                role="menuitem"
-                className={css.item}
-                data-has-description={sub.description === undefined ? undefined : ''}
-                disabled={sub.disabled}
-                onClick={() => { onSelect(sub.id) }}
-              >
-                {sub.icon !== undefined && <span className={css.itemIcon}>{sub.icon}</span>}
-                <span className={css.itemLabel}>{sub.label}</span>
-                {sub.description !== undefined && <span className={css.itemDescription}>{sub.description}</span>}
-              </button>
-            ))}
-          </div>,
-          document.body,
-        )}
-      </div>
-    )
-  }
+    return [items.map(renderEntry), footer?.map(renderEntry)]
+  }, [
+    items, footer, openSubmenuId, placedSubmenuId, selectedId, selectedIds, submenuPos, submenuMotion.className, submenuLeaving,
+    submenuEnded, compact, armSubmenuClose, cancelSubmenuClose,
+  ])
 
   // Portal lists render hidden until placed: the placement effect measures
   // this pre-render in the same commit, so the first painted frame is
@@ -391,11 +404,11 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       onClick={(e) => { e.stopPropagation() }}
     >
       <div className={css.viewport} role="presentation">
-        {items.map(renderEntry)}
+        {rows}
       </div>
       {footer !== undefined && footer.length > 0 && (
         <div className={css.footer} role="presentation">
-          {footer.map(renderEntry)}
+          {footerRows}
         </div>
       )}
     </div>

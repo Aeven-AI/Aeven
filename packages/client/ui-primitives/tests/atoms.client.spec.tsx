@@ -70,6 +70,17 @@ describe('Input', () => {
 })
 
 describe('Menu', () => {
+  it('draws a row once when a list in a portal opens and is placed', () => {
+    let drawn = 0
+    const items = [{ id: 'one', get label() { drawn += 1; return 'One' } }]
+    const select = (): void => {}
+    const close = (): void => {}
+    const rect = (): DOMRect => new DOMRect(10, 10, 20, 20)
+    render(<Menu open anchor={<button type="button">a</button>} items={items} onSelect={select} onClose={close} portal getAnchorRect={rect} />)
+    expect(screen.getByRole('menu').style.left).not.toBe('')
+    expect(drawn).toBe(1)
+  })
+
   const items = [
     { id: 'a', label: 'Alpha' },
     { id: 'b', label: 'Beta', disabled: true },

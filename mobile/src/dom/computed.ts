@@ -1043,8 +1043,19 @@ export function sameStyle(a: Computed, b: Computed): boolean {
   let known = compared.get(a)
   if (known === undefined) compared.set(a, known = new WeakMap())
   let same = known.get(b)
-  if (same === undefined) known.set(b, same = (Object.keys(a) as (keyof Computed)[]).every(name => name === 'version' || name === 'vars' || equal(a[name], b[name])))
+  if (same === undefined) known.set(b, same = (Object.keys(a) as (keyof Computed)[]).every(name => name === 'version' || name === 'vars' || (name === 'css' ? sameCss(a.css, b.css) : equal(a[name], b[name]))))
   return same
+}
+/**
+ * Whether two sets of values draw the same. `visibility` is left out: the element that turns hidden takes it as
+ * opacity in its box, which hides what is in it, so an element that only inherits it draws as before.
+ */
+function sameCss(a: Longhands, b: Longhands): boolean {
+  if (a === b) return true
+  let count = 0
+  for (const name in a) { if (name === 'visibility') continue; if (a[name] !== b[name]) return false; count += 1 }
+  for (const name in b) if (name !== 'visibility') count -= 1
+  return count === 0
 }
 /** Many elements share a style and go from one to the same other. */
 const compared = new WeakMap<Computed, WeakMap<Computed, boolean>>()
