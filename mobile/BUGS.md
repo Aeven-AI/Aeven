@@ -21,7 +21,7 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Right sidebar: its content did not wait for the slide and fade in as on web (`calc()` in transition times was not read)
 - [x] Right sidebar with a web page in it opened in 3 frames; the page did not fade along (60 frames a second now)
 - [ ] Browser menu: clear cookies (Android keeps the app's own sign-in in the same store, so it must spare that) and appearance (Android's web view follows the app and has no switch per page)
-- [~] Browser: the address field shows the end of a long address, web shows the start
+- [x] Browser: the address field shows the end of a long address, web shows the start. Seen on the emulator 2026-12-24, 17:05: a long address shows from "https://" on
 - [~] App icon: the logo a little smaller, as large as the web app's
 - [x] Popups and dialogs move as web does now (popup grows from 80%, dialog from 85%, to-do list opens in height; web branch feat/todo-panel-motion). Popups filmed on Android on 2026-12-23, frame by frame as web
 - [x] Browser: white background in dark mode, on web as well
