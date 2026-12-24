@@ -1,7 +1,7 @@
 import { MessageId, createUserMessage, createMessage } from '@aeven/llm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { appendFile, mkdtemp, mkdir, rm, readFile, writeFile, readdir, stat, symlink } from 'node:fs/promises'
+import { appendFile, mkdtemp, mkdir, rm, readFile, writeFile, readdir, stat, symlink, utimes } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import SessionStore, { SessionId, SessionLogOffset, SessionSeq } from '@aeven/session'
@@ -17,6 +17,9 @@ import { runCoordinatorContract, type CoordinatorFixture } from '../../session-p
 /** Files opened through `node:fs/promises`, for cases that bound how many a lookup opens. */
 const opened = vi.hoisted(() => ({ count: 0 }))
 
+/** Directory reads made through `node:fs/promises`, for cases that bound what a listing reads. */
+const directoryReads = vi.hoisted(() => ({ paths: [] as string[] }))
+
 const statRace = vi.hoisted(() => ({
   path: undefined as string | undefined,
   reads: 0,
@@ -26,6 +29,10 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    readdir: ((...args: Parameters<typeof actual.readdir>) => {
+      directoryReads.paths.push(String(args[0]))
+      return actual.readdir(...args)
+    }) as typeof actual.readdir,
     open: ((...args: Parameters<typeof actual.open>) => {
       opened.count += 1
       return actual.open(...args)
@@ -1376,6 +1383,112 @@ describe('JsonlSessionPersistence: edge cases', () => {
     // The log materialized under the ORIGINAL cwd, not the mutated one.
     expect((await stat(rawLogPath(root, '/orig', SessionId('create-snap')))).isFile()).toBe(true)
     await expect(stat(rawLogPath(root, '/mutated', SessionId('create-snap')))).rejects.toThrow()
+  })
+
+  describe('header listings after a complete one', () => {
+    /** Give a project directory a modification time old enough to be trusted, distinct per `age`. */
+    async function settle(cwd: string, age = 60): Promise<void> {
+      const at = new Date(Date.now() - age * 1000)
+      await utimes(projectDir(root, cwd), at, at)
+    }
+
+    async function stored(id: string, cwd: string, target = ctx): Promise<void> {
+      await target.sessionPersistence.create(meta(id, cwd))
+      await target.sessionPersistence.append(SessionId(id), oneTurnLog())
+    }
+
+    async function another(): Promise<Context> {
+      const other = new Context()
+      await other.plugin(SessionStore)
+      await other.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+      return other
+    }
+
+    const ids = async (): Promise<string[]> => (await ctx.sessionPersistence.list()).map(header => header.id).sort()
+
+    it('read the root alone while no project directory changed', async () => {
+      await stored('kept-1', '/projA')
+      await stored('kept-2', '/projA')
+      await stored('kept-3', '/projB')
+      await ctx.sessionPersistence.listSnapshots()
+      await settle('/projA')
+      await settle('/projB')
+      // The first header listing reads each settled project directory once and each session directory this
+      // backend wrote in.
+      await ctx.sessionPersistence.list()
+
+      directoryReads.paths.length = 0
+      expect(await ids()).toEqual(['kept-1', 'kept-2', 'kept-3'])
+      expect((await ctx.sessionPersistence.listWithInheritedCuts!()).map(entry => entry.header.id).sort())
+        .toEqual(['kept-1', 'kept-2', 'kept-3'])
+
+      const projects = [projectDir(root, '/projA'), projectDir(root, '/projB')]
+      expect(directoryReads.paths.filter(path => projects.some(project => path.startsWith(project)))).toEqual([])
+    })
+
+    it('list what this backend created, marked as a replica, and deleted since', async () => {
+      await stored('first', '/projA')
+      await ctx.sessionPersistence.listSnapshots()
+      await settle('/projA')
+      await ctx.sessionPersistence.list()
+
+      await stored('second', '/projA')
+      await settle('/projA')
+      expect(await ids()).toEqual(['first', 'second'])
+
+      await ctx.sessionPersistence.setReplica(SessionId('first'), true)
+      await settle('/projA')
+      expect((await ctx.sessionPersistence.list()).find(header => header.id === 'first')?.replica).toBe(true)
+
+      await ctx.sessionPersistence.delete(SessionId('first'))
+      await settle('/projA')
+      expect(await ids()).toEqual(['second'])
+    })
+
+    it('list a session another process stored, and drop one it removed', async () => {
+      await stored('here', '/projA')
+      await ctx.sessionPersistence.listSnapshots()
+      await settle('/projA')
+      await ctx.sessionPersistence.list()
+      const other = await another()
+
+      await stored('elsewhere', '/projA', other)
+      await stored('new-project', '/projC', other)
+      await settle('/projA', 30)
+      expect(await ids()).toEqual(['elsewhere', 'here', 'new-project'])
+
+      await other.sessionPersistence.delete(SessionId('elsewhere'))
+      await settle('/projA', 20)
+      expect(await ids()).toEqual(['here', 'new-project'])
+      await other.fiber.dispose()
+    })
+
+    it('list a log published into a directory that held none when it was last read', async () => {
+      await stored('here', '/projA')
+      await ctx.sessionPersistence.listSnapshots()
+      const late = SessionId('late')
+      await mkdir(sessionDir(root, '/projA', late), { recursive: true })
+      await settle('/projA')
+      expect(await ids()).toEqual(['here'])
+
+      await writeFile(rawLogPath(root, '/projA', late), `${JSON.stringify(toHeaderLine(meta('late', '/projA')))}\n`)
+      await settle('/projA')
+
+      expect(await ids()).toEqual(['here', 'late'])
+    })
+
+    it('keep a header another process rewrote in place until the next complete listing', async () => {
+      await stored('here', '/projA')
+      await ctx.sessionPersistence.listSnapshots()
+      await settle('/projA')
+      await ctx.sessionPersistence.list()
+
+      await rewriteHeader(rawLogPath(root, '/projA', SessionId('here')), (header) => { header.createdAt = 4242 })
+      expect((await ctx.sessionPersistence.list())[0]?.createdAt).not.toBe(4242)
+
+      await ctx.sessionPersistence.listSnapshots()
+      expect((await ctx.sessionPersistence.list())[0]?.createdAt).toBe(4242)
+    })
   })
 
   it('list discovers sessions across multiple project directories', async () => {
