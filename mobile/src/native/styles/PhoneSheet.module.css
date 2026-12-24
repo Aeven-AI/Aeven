@@ -10,3 +10,41 @@
     margin: 8px 0 0 -40px;
   }
 }
+
+/* The web's two columns: natively no grid cell spans rows, so the stage stands beside the column of the others, and a
+   step's code beside its words. */
+@media (min-width: 769px) {
+  .sheet {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+  }
+  .header,
+  .side {
+    margin-left: 400px;
+  }
+  .side {
+    flex: 1 1 0;
+  }
+  .stage {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 400px;
+  }
+
+  .stepOpen[data-code] {
+    position: relative;
+    display: block;
+    min-height: 184px;
+  }
+  .stepOpen > .code {
+    position: absolute;
+    top: 8px;
+    left: 0;
+  }
+  .stepOpen[data-code] > :not(.code) {
+    margin-left: 196px;
+  }
+}

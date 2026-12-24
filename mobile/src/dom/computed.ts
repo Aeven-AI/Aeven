@@ -935,7 +935,11 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
         const value = length(basis, context)
         // In a row as wide as its content, CSS counts a flexible item at its content's width; Yoga would count nothing.
         // The same holds in a column whose height its content makes.
-        if (value !== undefined && (value.pct + value.px !== 0 ? !(column && value.pct !== 0 && !outer.definite) : column ? outer.definite : !outer.fits)) box.flexBasis = value.pct === 0 && value.px === 0 ? '0%' : native(value)
+        if (value !== undefined && (value.pct + value.px !== 0 ? !(column && value.pct !== 0 && !outer.definite) : column ? outer.definite : !outer.fits)) {
+          // Yoga resolves a basis in percent once and keeps it when the row changes its width; it resolves a size each time.
+          if (value.pct !== 0) box[column ? 'height' : 'width'] = native(value)
+          else box.flexBasis = value.px === 0 ? '0%' : value.px
+        }
       }
       // CSS keeps a flex item at its content's size unless it states a minimum or clips; Yoga has no such floor.
       const free: boolean = css[column ? 'min-height' : 'min-width'] !== undefined || (column ? clipY : clipX) !== 'visible'
@@ -988,7 +992,7 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
   }
 
   // The items of a grid's row are as high as the highest: each stands in a cell of its own (`gridRows`), which it fills.
-  if (!outOfFlow && outer?.columns !== undefined && /repeat\(|\s/u.test(outer.columns) && box.height === undefined && box.aspectRatio === undefined && /^(?:stretch|normal)$/u.test(css['align-self'] === undefined || css['align-self'] === 'auto' ? outer.css['align-items'] ?? 'stretch' : css['align-self'])) box.flexGrow = 1
+  if (!outOfFlow && outer?.columns !== undefined && (outer.columns.includes('repeat(') || split(outer.columns).length > 1) && box.height === undefined && box.aspectRatio === undefined && /^(?:stretch|normal)$/u.test(css['align-self'] === undefined || css['align-self'] === 'auto' ? outer.css['align-items'] ?? 'stretch' : css['align-self'])) box.flexGrow = 1
 
   const autoWidth = /^(?:auto|fit-content|max-content|min-content)$/u.test(css['width'] ?? 'auto')
   const beside = outer !== undefined && outer.flex && outer.display !== 'grid' && outer.display !== 'inline-grid'

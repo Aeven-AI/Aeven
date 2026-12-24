@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { GoalBar } from '../../../packages/client/ui-goal/src/client/GoalBar'
+import { PhoneSheet, Step, Steps } from '../../../packages/client/ui-sidebar-files/src/client/PhoneSheet'
 import { en as goal } from '../../../packages/client/ui-goal/src/client/locales'
 
 const Goal = GoalBar as unknown as ComponentType<object>
@@ -33,8 +34,23 @@ function Growing(): ReactNode {
   )
 }
 
+const nothing = (): void => {}
+/** The modal an app is installed from, with a step that has a code. */
+const setup = (): ReactNode => (
+  <PhoneSheet title="Set up a device" stage={null} ways={[{ id: 'a', label: 'iPhone', mark: null }, { id: 'b', label: 'Android', mark: null }]} way="a" onWay={nothing} problem={null} onProblemRead={nothing} t={said({}) as never} onClose={nothing}>
+    <Steps>
+      <Step number={1} state="done" title="Done before" />
+      <Step number={2} state="next" title="Scan the code" text="Open the camera on the other device and point it at the code. The rest goes by itself." code={{ svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><path d="M0 0h2v2H0zM3 3h1v1H3z"/></svg>', label: 'Code' }} actions={<button type="button">Copy link</button>} />
+      <Step number={3} state="later" title="Still to come" />
+    </Steps>
+  </PhoneSheet>
+)
+
 /** What each sample shows. */
 export const SAMPLES: Readonly<Record<string, () => ReactNode>> = {
   goal: () => <>{goalIn('active', 'Ship the calorie counter with all its tests')}{goalIn('paused', 'Short one')}{goalIn('blocked', 'Waits for an answer about the colours of the icon')}</>,
   growing: () => <Growing />,
 }
+
+/** Samples that are dialogs, which stand over the app by themselves. */
+export const DIALOGS: typeof SAMPLES = { setup }
