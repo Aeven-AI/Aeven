@@ -50,6 +50,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `registryFile` | 必填 | 保存每个对话站点名的文件。 |
 | `grantTtlMs` | `60000` | 授权可兑换为凭据的时长。 |
 | `credentialTtlMs` | `43200000` | 凭据可打开其站点的时长。 |
+| `credentialsFile` | 无 | 跨重启保存凭据的文件，每个凭据以其令牌的 SHA-256 为名保存，绝不保存令牌本身。未设置时，重启会使所有凭据失效。 |
 | `maxFileBytes` | `64 MiB` | 站点提供的最大文件；更大的文件以 `413` 拒绝。 |
 | `publishDir` | 必填 | 已发布副本的目录，每个站点一个文件夹；`<name>/current` 链接到正在提供的副本。 |
 | `maxPublishBytes` | `256 MiB` | 可发布的最大文件夹。 |
@@ -98,7 +99,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 3. 入口文档在授权到来之前就在 `/__aeven/sw.js?v=<version>` 注册 service worker，把授权交给它，然后重新加载该地址。版本是 worker 文本的哈希，入口文档等待该版本的 worker，因此运行旧 worker 的浏览器会先安装这一个。worker 在这次加载中以 `X-Aeven-Preview-Grant` 请求头声明授权，Host 以页面作答，并在 `X-Aeven-Preview` 响应头中给出该授权换得的凭据：让读者进入不需要单独的请求。worker 读不到重定向的响应头，所以被 Host 或开发服务器重定向的加载不会用掉授权，worker 会在重定向指向的地址再次声明它。
 4. service worker 在站点源的每个请求中以 `X-Aeven-Preview` 请求头声明凭据。Host 提供路径所指的工作区文件，按 `/api/workspace-file` 的读取规则以所有者身份解析。没有 service worker 的浏览器（例如 iPhone 应用的网页视图）把授权发送到 `/__aeven/grant` 并请求一个 cookie：`HttpOnly`、`SameSite=Lax`，且只属于该站点的主机。Host 只在请求的 `Sec-Fetch-Site` 为 `same-origin` 或 `none` 时把它当作该请求头读取，并在请求到达开发服务器之前将其移除。框架必须位于该站点自身源的文档中，因为这类网页视图不会为另一个站点的框架保留 cookie。
 
-没有有效凭据的请求，无论站点名已分配还是从未分配，都得到相同的 `404`。授权和凭据保存在内存中；Host 重启会使其失效，入口文档在下一次导航时获取新凭据。没有有效凭据（Host 已不再持有的凭据，或没有凭据）的读取请求，只要其地址指向页面（根目录、文件夹、HTML 文件，或最后一段没有文件扩展名），无论 service worker 是否把它标记为导航，都会收到入口文档；其他地址收到普通的 `404`。
+没有有效凭据的请求，无论站点名已分配还是从未分配，都得到相同的 `404`。授权保存在内存中。凭据保存在 `credentialsFile` 中，所以 Host 重启之后读者的浏览器只凭页面的请求就能打开站点；没有该文件的 Host 把凭据保存在内存中，重启会使其失效，入口文档在下一次导航时获取新凭据。没有有效凭据（Host 已不再持有的凭据，或没有凭据）的读取请求，只要其地址指向页面（根目录、文件夹、HTML 文件，或最后一段没有文件扩展名），无论 service worker 是否把它标记为导航，都会收到入口文档；其他地址收到普通的 `404`。
 
 ### 站点提供什么
 
@@ -258,7 +259,7 @@ app: The app's folder: the folder holding its package.json or index.html.
 <a id="known-limitations-and-deferred-work"></a>
 
 - 页面的脚本可以读取其源持有的凭据。在 `credentialTtlMs` 内，该凭据只能打开该脚本本来就能请求的文件。
-- 退出登录不会使凭据失效；凭据自行过期，或随 Host 重启失效。
+- 退出登录不会使凭据失效；凭据自行过期，只有在未设置 `credentialsFile` 时才随 Host 重启失效。
 - 浏览器若拒绝为另一个源的框架内站点注册 service worker，或既没有 service worker 又拒绝该 cookie，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
 - 保存的副本从不清理：更改后的文件会在 `copiesDir` 下加入新的字节，旧字节保留。从副本发布的页面是持有该文件夹的设备最后一次保存时的样子；此处不存在的项目文件夹不会从其副本运行、作为构建提供或发布。
 - 一个站点只持有一个已发布副本，对应一个文件夹。从另一个文件夹中的页面发布会替换它。

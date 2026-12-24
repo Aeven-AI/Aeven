@@ -50,6 +50,7 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 | `registryFile` | required | File that keeps each conversation's site name. |
 | `grantTtlMs` | `60000` | How long a grant can be exchanged for a credential. |
 | `credentialTtlMs` | `43200000` | How long a credential opens its site. |
+| `credentialsFile` | none | File that keeps the credentials across a restart, each under the SHA-256 of its token and never the token. Absent, a restart ends every credential. |
 | `maxFileBytes` | `64 MiB` | Largest file a site serves; a larger one is refused with `413`. |
 | `publishDir` | required | Directory of the published copies, one folder per site; `<name>/current` links to the copy being served. |
 | `maxPublishBytes` | `256 MiB` | Largest folder that can be published. |
@@ -98,7 +99,7 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 3. The entry document registers the service worker at `/__aeven/sw.js?v=<version>` while the grant is on its way, hands the worker the grant, and loads the address again. The version is a hash of the worker's text, and the document waits for the worker of that version, so a browser that runs an earlier worker installs this one first. The worker states the grant in the `X-Aeven-Preview-Grant` request header on that load, and the Host answers it with the page and, in the `X-Aeven-Preview` response header, the credential the grant bought: letting a reader in costs no request of its own. A redirect's headers cannot be read by the worker, so a load the Host or a dev server redirects leaves the grant unspent, and the worker states it again at the address the redirect leads to.
 4. The service worker states the credential in the `X-Aeven-Preview` request header on every request of the site's origin. The Host serves the workspace file the path names, resolved as the owner under the read rules of `/api/workspace-file`. A browser without service workers, such as an iPhone app's web view, posts its grant to `/__aeven/grant` and asks for a cookie: `HttpOnly`, `SameSite=Lax`, for this site's host alone. The Host reads it as the header only on a request whose `Sec-Fetch-Site` is `same-origin` or `none`, and takes it off before a dev server sees the request. The frame must stand in a document of the site's own origin, since such a web view keeps no cookie for a frame of another site.
 
-A request without a valid credential gets the same `404` for an assigned name and for one never assigned. Grants and credentials are held in memory; a Host restart ends them, and the entry document obtains a new credential on the next navigation. A read without a valid credential, one the Host no longer holds or none, gets the entry document whenever its address names a page (the root, a folder, an HTML file, or a last segment without a file extension), whether or not the service worker marked it as a navigation; any other address gets the plain `404`.
+A request without a valid credential gets the same `404` for an assigned name and for one never assigned. Grants are held in memory. Credentials are kept in `credentialsFile`, so a reader's browser opens the site after a Host restart with the page's request alone; a Host without that file holds them in memory, a restart ends them, and the entry document obtains a new credential on the next navigation. A read without a valid credential, one the Host no longer holds or none, gets the entry document whenever its address names a page (the root, a folder, an HTML file, or a last segment without a file extension), whether or not the service worker marked it as a navigation; any other address gets the plain `404`.
 
 ### What a site serves
 
@@ -258,7 +259,7 @@ Append-only: the entry is part of the request's tool list and is stable across t
 <a id="known-limitations-and-deferred-work"></a>
 
 - A page's script can read the credential its origin holds. The credential opens only the files that script could already request, for `credentialTtlMs`.
-- Signing out does not end a credential; it expires on its own or with a Host restart.
+- Signing out does not end a credential; it expires on its own, and with a Host restart only where no `credentialsFile` is set.
 - A browser that refuses a framed site of another origin its service worker, or that has none and refuses the cookie, cannot show the site; the entry document tells the app, and the pane shows the inlined preview.
 - Kept copies are never pruned: a changed file adds its new bytes under `copiesDir` and the old bytes stay. A page published from its copy is the folder as the device that holds it last kept it, and a project folder that is absent here is not run, served as a build or published from its copy.
 - A site holds one published copy, of one folder. Publishing from a page in another folder replaces it.
