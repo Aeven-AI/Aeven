@@ -11,3 +11,7 @@
 .selectedArrow[data-leaving] {
   animation-duration: 160ms;
 }
+/* Rows far from the reader keep their height and drop their views: a workspace can hold hundreds of sessions. */
+.sessionRow {
+  content-visibility: auto;
+}

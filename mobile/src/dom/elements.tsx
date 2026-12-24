@@ -670,7 +670,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   element.node = node
   element.drawn = drawing(node)
   // Far rows of a long list hold their height without their content.
-  const held = useRow(element, style.css['content-visibility'] === 'auto' && given.length > 0, style.display === 'none')
+  const held = useRow(element, around.element, style.css['content-visibility'] === 'auto' && given.length > 0, style.display === 'none', typeof style.box.height === 'number' ? style.box.height : undefined)
   const children = held === undefined ? markedUp : undefined
   const items = held === undefined ? given : []
 

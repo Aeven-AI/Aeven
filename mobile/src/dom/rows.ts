@@ -4,7 +4,8 @@
  * A row's content is dropped while it is far away, and its box holds the height the content last had. A row that never
  * rendered has no known height, and many render nothing at all: it takes no room until it is mounted, from the reader
  * outward, so nothing in the list ever has a height that turns out to be another. The same holds for a row that is
- * hidden, as the steps of a folded turn are: it mounts nothing until it shows.
+ * hidden, as the steps of a folded turn are: it mounts nothing until it shows. A row whose style states its height is known
+ * from the start, and only the first ones, as many as fill a screen, mount with the list.
  */
 
 import { startTransition, useLayoutEffect, useRef, useState } from 'react'
@@ -15,6 +16,8 @@ import { beforePaint } from './priority'
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
 const DROP_BEYOND = 12
+/** The same for rows of a stated height: single lines, which mount again at little cost. */
+const DROP_LINE_BEYOND = 4
 /** How far ahead of a scroll rows mount, in milliseconds of its speed, and the most that adds in scrollport heights. */
 const AHEAD_MS = 500
 const AHEAD_MOST = 5
@@ -31,18 +34,19 @@ const BATCH = { now: 8, idle: 2 }
 const LIKELY = 140
 /** The same for the rows of an opened fold, which are mostly single lines. */
 const LIKELY_LINE = 40
-/** Rows of an opened fold that mounted in the render under way. */
-let unfolding = 0
-/** @returns whether a row that shows after it was hidden mounts at once: the first ones do, as many as fill a screen. */
-function unfolds(): boolean {
-  if (unfolding >= getEnv().height / LIKELY_LINE) return false
-  if (unfolding++ === 0) queueMicrotask(() => { unfolding = 0 })
+/** Rows of each list that mounted in its render under way, which may take several turns; its commit ends the count. */
+const unfolding = new WeakMap<DomElement, number>()
+/** @returns whether a row that begins to show mounts at once: the first ones of a list do, as many as fill a screen. */
+function unfolds(list: DomElement): boolean {
+  const count = unfolding.get(list) ?? 0
+  if (count >= getEnv().height / LIKELY_LINE) return false
+  unfolding.set(list, count + 1)
   return true
 }
 /** What {@link useRow} returns for a row whose height nobody knows yet. */
 export const UNMEASURED = -1
 
-interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; kept: boolean; show(next: boolean): void }
+interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
 
 /** The windowed rows of one scroller. */
 class Rows {
@@ -136,8 +140,9 @@ class Rows {
       const from = first(frame.top - screen * MOUNT_WITHIN + Math.min(0, lead))
       const to = first(frame.bottom + screen * MOUNT_WITHIN + Math.max(0, lead))
       for (let at = from; at <= Math.min(to, rows.length - 1); at++) near.push(rows[at] as Row)
-      const keepFrom = first(frame.top - screen * DROP_BEYOND)
-      const keepTo = first(frame.bottom + screen * DROP_BEYOND)
+      const drop = all[0]?.drop ?? DROP_BEYOND
+      const keepFrom = first(frame.top - screen * drop)
+      const keepTo = first(frame.bottom + screen * drop)
       if (rows.length < all.length) {
         const reader = rows.length === 0 ? all.length : all.indexOf(rows[Math.min(first(frame.top), rows.length - 1)] as Row)
         // Without enough measured rows around it the screen would run out of content.
@@ -178,22 +183,26 @@ function rowsOf(element: DomElement): Rows | undefined {
 /**
  * Follow whether a row's content is mounted.
  * @param element - the row.
+ * @param around - the element that holds it.
  * @param enabled - whether its style asks for `content-visibility: auto`.
  * @param hidden - whether the row is not displayed.
+ * @param stated - the height its style states, if it does.
  * @returns the height to hold while the content is dropped, {@link UNMEASURED} before it is known, or undefined while
  *   the content is mounted.
  */
-export function useRow(element: DomElement, enabled: boolean, hidden: boolean): number | undefined {
-  const [row] = useState<Row>(() => ({ element, shown: !enabled, height: undefined, kept: false, show: () => {} }))
-  const [shown, setShown] = useState(!enabled)
+export function useRow(element: DomElement, around: DomElement, enabled: boolean, hidden: boolean, stated?: number): number | undefined {
+  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), height: stated, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
+  const [shown, setShown] = useState(row.shown)
   row.show = setShown
   const [folded, setFolded] = useState(hidden)
   if (folded !== hidden) {
     setFolded(hidden)
-    if (enabled && !hidden && !shown && unfolds()) { row.shown = true; setShown(true) }
+    if (enabled && !hidden && !shown && unfolds(around)) { row.shown = true; setShown(true) }
   }
   useLayoutEffect(() => {
     if (!enabled || hidden) return
+    // Rows of a stated height that come in later mount by their place: one screenful at once is all such a list needs.
+    if (stated === undefined) unfolding.delete(around)
     const rows = rowsOf(element)
     if (rows === undefined) { setShown(true); return }
     const remove = rows.add(row)
@@ -206,7 +215,7 @@ export function useRow(element: DomElement, enabled: boolean, hidden: boolean): 
     // Runs once the whole list is in: a microtask still precedes the paint.
     if (list !== null) queueMicrotask(() => { beforePaint(() => { rows.open(list) }) })
     return () => { remove(); element.layoutListeners.delete(measure); element.removeEventListener('pointerdown', keep) }
-  }, [element, enabled, hidden, row])
+  }, [element, around, enabled, hidden, stated, row])
   const counted = useRef(shown)
   useLayoutEffect(() => {
     if (counted.current === shown) return
