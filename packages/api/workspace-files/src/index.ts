@@ -128,6 +128,8 @@ export interface Config {
   readonly confineReads?: boolean
   /** Inclusive byte cap on one file `/api/workspace-file` serves; a larger file is refused with `413`. */
   readonly maxFileBytes: number
+  /** Inclusive byte cap on one file `PUT /api/workspace-file` receives; a larger body is refused with `413`. */
+  readonly maxUploadBytes: number
   /** Inclusive byte cap on one file the editor opens or saves whole; a larger file opens as a read-only view. */
   readonly maxEditBytes: number
   /** The longest line, in characters, the source view shows whole; a file with a longer line opens read-only, its long lines shortened. */
@@ -528,6 +530,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     statusTimeoutMs: z.number().step(1).min(1).default(2_000),
     confineReads: z.boolean().default(false),
     maxFileBytes: z.number().step(1).min(1).default(512 * 1024 * 1024),
+    maxUploadBytes: z.number().step(1).min(1).default(64 * 1024 * 1024),
     watchDelayMs: z.number().step(1).min(0).default(150),
     countMaxItems: z.number().step(1).min(1).default(10_000),
     arrivalWaitMs: z.number().step(1).min(0).default(10_000),
@@ -597,8 +600,8 @@ export class WorkspaceFiles extends TypertRemoteService {
     ctx.inject(['connection'], (scoped) => {
       scoped.effect(() => scoped.connection.fetch.register({
         path: FILE_ROUTE,
-        methods: ['GET', 'HEAD'],
-        fetch: request => this.serveFile(request),
+        methods: ['GET', 'HEAD', 'PUT'],
+        fetch: request => request.method === 'PUT' ? this.receiveFile(request) : this.serveFile(request),
       }), 'workspace-files: /api/workspace-file')
     })
   }
@@ -645,6 +648,58 @@ export class WorkspaceFiles extends TypertRemoteService {
     return this.ctx.fs.contains(root, target)
       ? workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target))
       : undefined
+  }
+
+  /**
+   * Answer one `PUT /api/workspace-file` request: the body becomes the named Session's file, in a folder that exists,
+   * replacing a file already there after its bytes are kept as an earlier version. The answer is the new version as JSON.
+   */
+  private async receiveFile(request: Request): Promise<Response> {
+    const url = new URL(request.url)
+    const sessionId = url.searchParams.get('sessionId')
+    const path = url.searchParams.get('path')
+    if (sessionId === null || sessionId === '' || path === null || path === '' || path.includes('\0')) {
+      return plain(400, 'sessionId and path are required')
+    }
+    const limit = this.config.maxUploadBytes
+    if (Number(request.headers.get('content-length') ?? 0) > limit) return plain(413, 'file exceeds byte limit')
+    const bytes = new Uint8Array(await request.arrayBuffer())
+    if (bytes.byteLength > limit) return plain(413, 'file exceeds byte limit')
+    try {
+      const id = brandString<SessionId>(sessionId)
+      const cut = path.lastIndexOf('/')
+      const name = path.slice(cut + 1)
+      const place = await this.writableFolder(id, path.slice(0, Math.max(cut, 0)), request.signal)
+      const written = this.childPath(place.path, name)
+      const host = join(place.host, name)
+      const replaced = await this.keepReplaced(host, Date.now())
+      const staging = join(place.host, `.${name}.${randomBytes(6).toString('hex')}.avn-save`)
+      await this.hostWrite(id, written, async () => {
+        try {
+          await writeFile(staging, bytes, { flag: 'wx', signal: request.signal, ...replaced === undefined ? {} : { mode: replaced.mode } })
+          await rename(staging, host)
+        } catch (error: unknown) {
+          await rm(staging, { force: true })
+          throw error
+        }
+      })
+      return new Response(JSON.stringify({ path: written, version: versionOf(bytes) }), {
+        status: replaced === undefined ? 201 : 200,
+        headers: { ...FILE_HEADERS, 'Content-Type': 'application/json; charset=utf-8' },
+      })
+    } catch (error: unknown) {
+      const code = error instanceof RemoteError ? String(error.code) : undefined
+      if (code === undefined) return fileFailure(error)
+      const statuses: Record<string, number> = {
+        'session/not-found': 404,
+        'workspace-file/outside-workspace': 404,
+        'workspace-file/not-found': 404,
+        'workspace-file/read-only': 403,
+        'workspace-file/permission-denied': 403,
+        'workspace-file/exists': 409,
+      }
+      return plain(statuses[code] ?? 400, code)
+    }
   }
 
   /** Answer one `/api/workspace-file` request: the named Session's file, whole or as one byte range. */
