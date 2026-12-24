@@ -27,7 +27,12 @@
   .frame {
     --dsw-aeven-sidebar-transition-duration: 250ms;
     --dsw-aeven-rightbar-transition-duration: 250ms;
-    --dsw-aeven-sidebar-transition-timing: var(--dsw-aeven-rightbar-transition-timing);
+    --dsw-aeven-sidebar-transition-timing: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  /* The same curve, written apart: FIXME the left sidebar's content is only told that the sidebar opened or closed when a
+     value it reads changes with it (see BUGS.md, "told of a state above"). */
+  .frame[data-sidebar-collapsed] {
+    --dsw-aeven-sidebar-transition-timing: cubic-bezier(0.320, 0.72, 0, 1);
   }
 }
 
