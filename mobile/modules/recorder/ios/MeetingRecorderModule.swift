@@ -3,6 +3,50 @@ import ExpoModulesCore
 
 private let rate = 16_000.0
 
+/// Copy the frames of an ADTS file to an M4A file beside it, which players expect; nil when it holds no sound.
+private func finish(_ sound: URL) throws -> [String: Any]? {
+  func check(_ status: OSStatus) throws { if status != noErr { throw Exception(name: "SoundFile", description: "The sound file could not be finished (\(status))") } }
+  func read<Value>(_ file: AudioFileID, _ property: AudioFilePropertyID, _ value: inout Value) throws {
+    var size = UInt32(MemoryLayout<Value>.size)
+    try withUnsafeMutablePointer(to: &value) { try check(AudioFileGetProperty(file, property, &size, $0)) }
+  }
+  var from: AudioFileID?
+  guard FileManager.default.fileExists(atPath: sound.path), AudioFileOpenURL(sound as CFURL, .readPermission, kAudioFileAAC_ADTSType, &from) == noErr, let from = from else { return nil }
+  defer { AudioFileClose(from) }
+  var format = AudioStreamBasicDescription(), largest = UInt32(0)
+  try read(from, kAudioFilePropertyDataFormat, &format)
+  try read(from, kAudioFilePropertyPacketSizeUpperBound, &largest)
+
+  let url = sound.deletingPathExtension().appendingPathExtension("m4a")
+  var made: AudioFileID?
+  try check(AudioFileCreateWithURL(url as CFURL, kAudioFileM4AType, &format, .eraseFile, &made))
+  guard let to = made else { return nil }
+  var frames = Int64(0)
+  do {
+    defer { AudioFileClose(to) }
+    var cookieSize = UInt32(0)
+    if AudioFileGetPropertyInfo(from, kAudioFilePropertyMagicCookieData, &cookieSize, nil) == noErr, cookieSize > 0 {
+      var cookie = [UInt8](repeating: 0, count: Int(cookieSize))
+      try check(AudioFileGetProperty(from, kAudioFilePropertyMagicCookieData, &cookieSize, &cookie))
+      try check(AudioFileSetProperty(to, kAudioFilePropertyMagicCookieData, cookieSize, cookie))
+    }
+    let most = UInt32(256)
+    var bytes = [UInt8](repeating: 0, count: Int(largest * most))
+    var packets = [AudioStreamPacketDescription](repeating: AudioStreamPacketDescription(), count: Int(most))
+    while true {
+      var size = UInt32(bytes.count), count = most
+      let status = AudioFileReadPacketData(from, false, &size, &packets, frames, &count, &bytes)
+      // The end of the file, or a frame cut short there.
+      if count == 0 || (status != noErr && status != kAudioFileEndOfFileError) { break }
+      try check(AudioFileWritePackets(to, false, size, packets, frames, &count, bytes))
+      frames += Int64(count)
+    }
+  }
+  if frames == 0 { try? FileManager.default.removeItem(at: url); return nil }
+  let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber
+  return ["uri": url.absoluteString, "size": size?.doubleValue ?? 0, "seconds": Double(frames) * Double(format.mFramesPerPacket) / format.mSampleRate]
+}
+
 /**
  * Records the microphone, also with the screen locked or another app in front: 16 kHz mono 16-bit parts of a tenth of a
  * second reach JavaScript, and the same sound goes to one AAC file. iOS gives no app the sound of others or of calls.
@@ -29,21 +73,23 @@ public final class MeetingRecorderModule: Module {
       self.queue.async { self.release() }
     }
 
-    /// Write the sound to a file from now on.
-    AsyncFunction("startFile") { (bits: Int) in
-      let url = FileManager.default.temporaryDirectory.appendingPathComponent("recording-\(UUID().uuidString).m4a")
+    /// Write the sound to a file from now on: its address, ending in `.aac`. Every frame of such a file has a header of
+    /// its own, so whatever part was written when the system ended the app can be read.
+    AsyncFunction("startFile") { (bits: Int, address: URL) in
       let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: bits]
-      self.file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatInt16, interleaved: true)
+      self.file = try AVAudioFile(forWriting: address, settings: settings, commonFormat: .pcmFormatInt16, interleaved: true)
     }.runOnQueue(queue)
 
-    /// Finish the file: its address and size.
+    /// End the file and make the M4A file: its address, size and seconds.
     AsyncFunction("stopFile") { () -> [String: Any]? in
       guard let url = self.file?.url else { return nil }
       // The file is finished as the last reference to it goes.
       self.file = nil
-      let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber
-      return ["uri": url.absoluteString, "size": size?.doubleValue ?? 0]
+      return try finish(url)
     }.runOnQueue(queue)
+
+    /// Make the M4A file from one an earlier run of the app left behind.
+    AsyncFunction("finishFile") { (address: URL) in try finish(address) }.runOnQueue(queue)
 
     OnDestroy { self.queue.async { self.release() } }
   }

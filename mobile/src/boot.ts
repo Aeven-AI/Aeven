@@ -17,6 +17,7 @@ import './dom/inspect'
 import { trace } from './trace'
 import { invalidateStyles, updateEnv } from './dom/env'
 import { forgetKept, keptValues, started } from './native/kept'
+import { recordingKeep } from './native/recording-keep'
 import { installShell } from './native/shell'
 import { ROSTER } from './roster'
 import { setAppearance, type Preference } from '../modules/app-appearance'
@@ -189,7 +190,10 @@ async function runOnce(): Promise<void> {
   const ended = new Promise<void>((resolve) => { const stop = auth.onSessionEnded(() => { stop(); resolve() }) })
   await signIn()
   const reader = auth.publishedReader()
-  if (reader !== undefined) Object.assign(window['__AVN_TRANSPORT__'] as object, { kept: keptValues(reader.userId) })
+  if (reader !== undefined) {
+    Object.assign(window['__AVN_TRANSPORT__'] as object, { kept: keptValues(reader.userId) })
+    window['avnRecordingKeep'] = recordingKeep(reader.userId)
+  }
   const ctx = new Context()
   trace('[boot] session')
   followTheme(ctx)

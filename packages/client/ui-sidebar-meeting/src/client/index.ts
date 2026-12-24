@@ -24,12 +24,14 @@ import type { DiarizationState, RecordingId, SpeechCatalog } from '@aeven/api-sp
 import type { SpeechProviderId } from '@aeven/speech-to-text/types'
 import { meetingDiarizer } from './diarization.ts'
 import { observeHostState } from './host-state.ts'
+import { keepRecordings, type RecordingKeep } from './kept.ts'
 import { formatDate } from './format.ts'
 import { RecordingLibrary } from './library.ts'
 import { en, es, zh } from './locales.ts'
 import { MeetingPane } from './MeetingPane.tsx'
 import { MeetingRecorder, type RecorderSnapshot } from './recorder.ts'
 
+export type { KeptRecording, LeftRecording, RecordingKeep } from './kept.ts'
 export type { MeetingPaneProps } from './MeetingPane.tsx'
 
 /**
@@ -95,7 +97,9 @@ export function apply(ctx: ClientContext): void {
     scoped.remote.$on('sync/changed', (_owner, kind) => { if (kind === 'recordings') library.changed() })
     scoped.on('connection/reset', () => { library.changed() })
     // A finished recording reaches here only with transcribed speech (see MeetingRecorder.stop).
-    const persist = async (recording: RecorderSnapshot, audio: Blob | undefined): Promise<RecordingId> => {
+    const persist = async (
+      recording: Pick<RecorderSnapshot, 'startedAt' | 'stoppedAt' | 'segments'>, audio: Blob | undefined,
+    ): Promise<RecordingId> => {
       const startedAt = recording.startedAt ?? Date.now()
       const saved = await library.save({
         id: recordingUuid(),
@@ -119,6 +123,8 @@ export function apply(ctx: ClientContext): void {
       transcribe: async (request, signal) => await speech.transcribe(request, signal),
     }, diarizer, persist)
     scoped.effect(() => () => { recorder.dispose() }, 'ui-sidebar-meeting: recorder')
+    const keep = (window as { avnRecordingKeep?: RecordingKeep }).avnRecordingKeep
+    if (keep !== undefined) scoped.effect(() => keepRecordings(keep, recorder, persist), 'ui-sidebar-meeting: kept recordings')
     const prepareDiarization = (): void => { diarizer.prepare() }
     const prepareSpeech = (providerId: SpeechProviderId): void => { void speech.prepare(providerId) }
 

@@ -4,6 +4,7 @@ import { requestRecordingPermissionsAsync } from 'expo-audio'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import { recorder } from '../../modules/recorder'
 import { NativeBlob } from '../dom/blob'
+import { nextSound } from './recording-keep'
 
 type Heard = (sound: Float32Array) => void
 
@@ -65,7 +66,7 @@ export class SoundRecorder {
 
   start(): void {
     this.state = 'recording'
-    this.started = recorder?.startFile(this.options.audioBitsPerSecond ?? 32_000) ?? Promise.resolve()
+    this.started = recorder?.startFile(this.options.audioBitsPerSecond ?? 32_000, nextSound()) ?? Promise.resolve()
     this.started.catch((error: unknown) => { this.state = 'inactive'; this.onerror?.(error) })
   }
 

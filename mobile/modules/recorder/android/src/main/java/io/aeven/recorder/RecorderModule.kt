@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import com.facebook.react.bridge.Arguments
@@ -56,19 +57,28 @@ class RecorderModule : Module() {
       Unit
     }
 
-    /** Write the sound to a file from now on. */
-    AsyncFunction("startFile") { bits: Int ->
-      synchronized(lock) { file = SoundFile(File.createTempFile("recording", ".m4a", context.cacheDir), RATE, bits) }
+    /** Write the sound to a file from now on: its address, ending in `.aac`. */
+    AsyncFunction("startFile") { bits: Int, address: String ->
+      synchronized(lock) { file = SoundFile(fileOf(address), RATE, bits) }
     }
 
-    /** Finish the file: its address and size. */
+    /** End the file and make the M4A file: its address, size and seconds. */
     AsyncFunction("stopFile") {
       val done = synchronized(lock) { file.also { file = null } } ?: return@AsyncFunction null
       done.close()
-      mapOf("uri" to "file://${done.file.path}", "size" to done.file.length().toDouble())
+      finish(done.file)
     }
 
+    /** Make the M4A file from one an earlier run of the app left behind. */
+    AsyncFunction("finishFile") { address: String -> finish(fileOf(address)) }
+
     OnDestroy { main.post { release() } }
+  }
+
+  private fun fileOf(address: String) = File(requireNotNull(Uri.parse(address).path))
+
+  private fun finish(sound: File): Map<String, Any>? = finishSound(sound, RATE)?.let { (file, seconds) ->
+    mapOf("uri" to "file://${file.path}", "size" to file.length().toDouble(), "seconds" to seconds)
   }
 
   @SuppressLint("MissingPermission")
