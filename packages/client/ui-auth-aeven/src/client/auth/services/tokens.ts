@@ -12,6 +12,7 @@ import { appSignInRunning } from './app-session.ts'
 import { apiUrl } from './config.ts'
 import { AevenApiError, IDENTITY_CHANGED_CODE } from './errors.ts'
 import { session, storage } from './session.ts'
+import { renewEarlyReads } from '../../early-answers.ts'
 
 /** Aeven refuses a token within two minutes of expiry rather than racing it. */
 const EXPIRY_MARGIN_SECONDS = 120
@@ -173,6 +174,7 @@ async function exchangeRefreshCookie(): Promise<SessionGrant> {
   // credential for this one: nothing is stored for it.
   if (!servesPage(grant.userId)) throw new AevenApiError(IDENTITY_CHANGED_CODE)
   setBearerToken(grant.userId, grant.accessToken)
+  renewEarlyReads(grant.userId, grant.accessToken)
   storage.setItem('userId', grant.userId)
   session.userId = grant.userId
   session.userSignedIn = true

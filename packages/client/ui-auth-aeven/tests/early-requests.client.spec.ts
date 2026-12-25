@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { adoptEarlyRequests, forgetEarlyReads } from '../src/client/early-answers.ts'
-import { APP_SIGN_IN_KEY, EARLY_NOTES_KEY, startEarlyRequests, type EarlyPage, type EarlyRead, type SentEarly } from '../src/client/early-requests.ts'
+import { adoptEarlyRequests, forgetEarlyReads, renewEarlyReads } from '../src/client/early-answers.ts'
+import { APP_SIGN_IN_KEY, EARLY_NOTES_KEY, bearerUsableUntil, startEarlyRequests, type EarlyPage, type EarlyRead, type SentEarly } from '../src/client/early-requests.ts'
 import { setBearerToken, usableToken } from '../src/client/auth/services/tokens.ts'
 import { appSignInRunning } from '../src/client/auth/services/app-session.ts'
 import { storage } from '../src/client/auth/services/session.ts'
@@ -54,7 +54,7 @@ describe('requests a page sends before its client code has loaded', () => {
 
     expect(fetch.mock.calls.map(call => call[0])).toEqual(['https://chat.test/api/session/list', 'https://chat.test/api/session/opening'])
     const init = fetch.mock.calls[0]?.[1]
-    expect(init?.headers).toEqual({ 'content-type': 'application/json', Authorization: `Bearer ${bearer}` })
+    expect(init?.headers).toEqual({ 'content-type': 'application/json', Authorization: `Bearer ${bearer}`, 'x-aeven-early': '1' })
     expect(JSON.parse(init?.body as string)).toEqual({
       type: 'client-request', rpcId: 'id-1', method: 'session/list', payload: JSON.parse(LIST) as unknown,
     })
@@ -170,6 +170,61 @@ describe('answers the client takes from the early requests', () => {
     signedIn()
     forgetEarlyReads('u-1')
     expect(JSON.parse(window.localStorage.getItem(EARLY_NOTES_KEY) ?? '{}')).toEqual({})
+  })
+})
+
+describe('what the page tells its service worker', () => {
+  /** A registered worker that records what the page posts to it. */
+  function worker() {
+    const postMessage = vi.fn()
+    vi.stubGlobal('navigator', { serviceWorker: { getRegistration: () => Promise.resolve({ active: { postMessage } }) } })
+    return postMessage
+  }
+
+  beforeEach(() => {
+    window.localStorage.clear()
+    window.sessionStorage.clear()
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('hands over the reads a visit kept, ready to send under the bearer it ran with', async () => {
+    const postMessage = worker()
+    const bearer = token('u-1', 7200)
+    const early = adoptEarlyRequests({ location: { pathname: '/c/s-1' } }, { userId: 'u-1', bearer }, READS)
+    early.take('session/list', JSON.parse(LIST))
+    early.take('session/opening', JSON.parse(OPENING))
+    early.close()
+    await vi.waitFor(() => { expect(postMessage).toHaveBeenCalledTimes(1) })
+
+    expect(postMessage.mock.calls[0]?.[0]).toEqual({
+      type: 'aeven-early-reads/kept',
+      account: 'u-1',
+      usableUntil: bearerUsableUntil(data => window.atob(data), bearer, 'u-1'),
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${bearer}`, 'x-aeven-early': '1' },
+      reads: [
+        { url: '/api/session/list', before: '{"type":"client-request","rpcId":', after: `,"method":"session/list","payload":${LIST}}` },
+        { url: '/api/session/opening', before: '{"type":"client-request","rpcId":', after: `,"method":"session/opening","payload":${OPENING}}`, path: '/c/s-1' },
+      ],
+    })
+  })
+
+  it('hands the kept reads over again under a renewed bearer', async () => {
+    const postMessage = worker()
+    signedIn()
+    const renewed = token('u-1', 9000)
+    renewEarlyReads('u-1', renewed)
+    await vi.waitFor(() => { expect(postMessage).toHaveBeenCalledTimes(1) })
+    expect(postMessage.mock.calls[0]?.[0]).toMatchObject({ headers: { Authorization: `Bearer ${renewed}` }, reads: [{ url: '/api/session/list' }, { path: '/c/s-1' }] })
+  })
+
+  it('tells the worker nothing while the tab signs a reader in to an app', async () => {
+    const postMessage = worker()
+    signedIn()
+    window.sessionStorage.setItem(APP_SIGN_IN_KEY, 'app')
+    expect(appSignInRunning()).toBe(true)
+    renewEarlyReads('u-1', token('u-1', 9000))
+    await Promise.resolve()
+    expect(postMessage).not.toHaveBeenCalled()
   })
 })
 

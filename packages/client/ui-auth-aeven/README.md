@@ -122,6 +122,8 @@ The page's HTML carries [`src/client/early-requests.ts`](src/client/early-reques
 
 Only requests are kept between visits, under `aevenEarlyReads` by account id: the endpoint, the payload, and for a read that depends on the page address, the path. No answer is stored, so everything the page draws is the Host's answer of this load. The script sends only endpoints on the list the page build gives it, and nothing while the tab signs a reader in to an app. A sign-out discards the account's kept reads.
 
+Where Aeven Web's service worker controls the page, the same reads leave when the page is requested, before its document has arrived. [`src/client/early-worker.ts`](src/client/early-worker.ts) hands the worker the kept reads ready to send, with the bearer and the time until which it is sent, after each visit's first data and after each bearer renewal; the worker keeps them in its own cache storage and drops them when the page names another account or a sign-out. The inline script marks its requests with the `x-aeven-early` header, and the worker answers a marked request with the one it sent for that page when path, headers and body are the same, under the script's request id. A browser without a service worker, a worker holding another bearer, or an answer older than the worker's limit leaves the script's request to reach the Host itself.
+
 ### Following the page's own loopback host
 
 A configured `localhost` origin is rewritten to the page's own hostname when both are loopback. `localhost` and `127.0.0.1` are different sites to a browser, so a cookie the API set under one is never returned under the other. A configured non-loopback host is a deployment's deliberate choice and is left alone.
