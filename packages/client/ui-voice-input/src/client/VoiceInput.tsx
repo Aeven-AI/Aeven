@@ -6,7 +6,7 @@ import type { TranscriptionRequest } from '@aeven/api-speech-to-text/types'
 import type { SpeechProviderId, Transcript } from '@aeven/speech-to-text/types'
 import type { RemoteResult } from '@aeven/typert-protocol'
 import type {} from '@aeven/client-ui-conversation/client'
-import { IconLucideCheck, IconLucideMic, IconLucideX, Tooltip } from '@aeven/client-ui-primitives'
+import { IconLucideCheck, IconLucideMic, IconLucideX, Modal, SettingsMeter, Tooltip } from '@aeven/client-ui-primitives'
 import { audioBase64, CaptureError, type Capture } from './capture.ts'
 import type { SpeechReadiness } from './readiness.ts'
 import { Waveform } from './Waveform.tsx'
@@ -15,10 +15,10 @@ import css from './VoiceInput.module.css'
 
 /** Host calls injected without exposing a Cordis Context to React. */
 export interface VoiceInputActions {
-  /** Open Settings on the voice section, where the local model is prepared. */
+  /** Open Settings on the voice section, where voice input is turned on. */
   openSettings: () => void
   /**
-   * Start preparing the local model the mic needs; outcome and retry stay in Settings.
+   * Start preparing the local model the mic needs; a dialog at the mic shows its progress and outcome.
    * @param providerId - recognizer to prepare.
    */
   prepareModel: (providerId: SpeechProviderId) => void
@@ -62,6 +62,8 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
   const usable = readiness.connected && (preparation === 'ready' || preparation === 'standby' || preparation === 'waking')
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState('')
+  // Whether the dialog that shows the model getting ready is open.
+  const [preparing, setPreparing] = useState(false)
   const capture = useRef<Capture>(), request = useRef<AbortController>(), generation = useRef(0)
   const expanded = phase === 'recording' || phase === 'transcribing'
   useLayoutEffect(() => { onActiveChange(expanded); return () => { onActiveChange(false) } }, [expanded, onActiveChange])
@@ -115,13 +117,13 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
       return
     }
     if (!usable) {
-      // The mic is where dictation is asked for, so it starts a missing or failed model itself;
-      // Settings keeps its explicit Download for starting one without recording.
+      // The mic is where dictation is asked for, so it starts a missing or failed model itself and shows it getting
+      // ready; Settings keeps its explicit Download for starting one without recording.
       setError(blocked)
       if (readiness.connected && catalog && (preparation === 'unprepared' || preparation === 'failed' || preparation === 'cancelled')) {
         prepareModel(catalog.selection.providerId)
       }
-      openSettings()
+      setPreparing(true)
       return
     }
     if (!catalog || locked || phase !== 'idle') return
@@ -158,17 +160,32 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
     else if (phaseRef.current === 'recording') void finish()
   }, [dictationRequest])
 
-  useEffect(() => { if (usable) setError('') }, [usable])
+  useEffect(() => { if (usable) { setError(''); setPreparing(false) } }, [usable])
+  const state = provider?.preparation
+  const refused = !readiness.connected || state?.phase === 'failed' || state?.phase === 'cancelled'
+  const percent = state?.phase === 'downloading' && state.totalBytes !== undefined
+    ? Math.floor(state.completedBytes / state.totalBytes * 100)
+    : null
+  const loader = (
+    <Modal open={preparing} onClose={() => { setPreparing(false) }} title={provider?.name ?? t('dictate')} closeLabel={t('close')}
+      description={refused ? blocked : undefined}>
+      {refused ? undefined : <SettingsMeter label={t('modelPreparing')} value={percent === null ? undefined : `${String(percent)}%`}
+        percent={percent} ariaLabel={t('downloadProgress')} />}
+    </Modal>
+  )
 
   if (!expanded && catalog?.selection.enabled === false) return null
   if (!expanded) {
-    return <Tooltip label={error === '' ? (usable ? t('dictate') : blocked) : error} side="top">
-      <button type="button" className={css.mic} data-loading={phase === 'starting' ? '' : undefined} aria-label={t('dictate')}
-        disabled={locked} onMouseDown={(event) => { event.preventDefault() }} onClick={() => { void start() }}>
-        <span className={css.micIcon}><IconLucideMic /></span>
-        <span className={css.micLoader}>{LOADER}</span>
-      </button>
-    </Tooltip>
+    return <>
+      <Tooltip label={error === '' ? (usable ? t('dictate') : blocked) : error} side="top">
+        <button type="button" className={css.mic} data-loading={phase === 'starting' ? '' : undefined} aria-label={t('dictate')}
+          disabled={locked} onMouseDown={(event) => { event.preventDefault() }} onClick={() => { void start() }}>
+          <span className={css.micIcon}><IconLucideMic /></span>
+          <span className={css.micLoader}>{LOADER}</span>
+        </button>
+      </Tooltip>
+      {loader}
+    </>
   }
   const transcribing = phase === 'transcribing'
   return <div className={css.recorder} data-voice-phase={phase}>
