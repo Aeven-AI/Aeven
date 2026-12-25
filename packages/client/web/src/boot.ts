@@ -18,6 +18,7 @@ import { fontsReady } from './fonts.ts'
 import { hidePreloader, showPreloader } from './preloader.ts'
 import { stashIncomingPrompt } from './incoming-prompt.ts'
 import { showUpdatePopupOverScreens } from './update-popup.ts'
+import { EARLY_READS } from './early-reads.ts'
 import './base.css'
 
 /** Browser operations replaced by jsdom tests: the module transport and the document load. */
@@ -206,6 +207,10 @@ export class AppWebEntry {
       this.page.fail(reason instanceof Error ? reason.message : String(reason))
       // A failed pass is not one to wait on: the failure stays on the page.
       this.sessionEnd = undefined
+    } finally {
+      // The answers to requests the page sent before this code loaded serve its first data only: a call made after
+      // the page has drawn is sent then.
+      (globalThis as { __AVN_TRANSPORT__?: { early?: auth.EarlyAnswers } }).__AVN_TRANSPORT__?.early?.close()
     }
   }
 
@@ -287,7 +292,7 @@ export class AppWebEntry {
         // whatever the transport hook holds at that moment.
         // A sign-in to an app reaches no Host, which would otherwise take its account for the browser's.
         if (auth.appSignInRunning()) auth.holdSession()
-        else auth.installAuthenticatedTransport()
+        else auth.installAuthenticatedTransport(EARLY_READS)
         // The reader is where the sign-in returns them, so an invitation is not kept for the next sign-in.
         auth.settleInvitationReturn()
         return true

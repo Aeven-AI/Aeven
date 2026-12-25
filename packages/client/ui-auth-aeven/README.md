@@ -116,6 +116,12 @@ While Aeven is unreachable the access token lapses and no renewal can replace it
 
 Every `/get-profile` answer is kept under `aevenProfile`, and a boot that cannot reach Aeven restores the reader from it, so the account menu shows their name and picture instead of a bare user. A name the reader chooses is written back into that kept entry, so the next load does not ask again. A sign-out discards it along with the bearer; an unparsable entry, or one naming nobody, is treated as absent and the reader signs in. A Host refusal — a 401 this document had no bearer to renew — also outranks it for the pass that follows, because a cookie that identified nobody cannot carry an application whose every call needs a credential.
 
+### Early requests
+
+The page's HTML carries [`src/client/early-requests.ts`](src/client/early-requests.ts) as an inline script, which runs before the application code has loaded. When the browser holds a bearer the client would send without renewing it, the script repeats the reads the account's last visit began with and leaves the requests on `window.__AVN_EARLY__`. `installAuthenticatedTransport(earlyReads)` offers their answers to the connection as the `early` transport hook, only when they were sent as the account the page restored and under the bearer it holds; a call with the same endpoint and payload takes the answer in place of sending the request. A refused, failed, or unmatched early request leaves the call to be sent as usual. The boot closes the hook once the page has drawn its first data.
+
+Only requests are kept between visits, under `aevenEarlyReads` by account id: the endpoint, the payload, and for a read that depends on the page address, the path. No answer is stored, so everything the page draws is the Host's answer of this load. The script sends only endpoints on the list the page build gives it, and nothing while the tab signs a reader in to an app. A sign-out discards the account's kept reads.
+
 ### Following the page's own loopback host
 
 A configured `localhost` origin is rewritten to the page's own hostname when both are loopback. `localhost` and `127.0.0.1` are different sites to a browser, so a cookie the API set under one is never returned under the other. A configured non-loopback host is a deployment's deliberate choice and is left alone.

@@ -13,6 +13,7 @@ import { apiUrl } from './config.ts'
 import { AevenApiError } from './errors.ts'
 import { forgetCachedProfile, session, storage, type AevenProfile, type AevenProfileMedia } from './session.ts'
 import { bearerToken, currentBearer, deleteBearerToken, setBearerToken, type SessionGrant } from './tokens.ts'
+import { forgetEarlyReads } from '../../early-answers.ts'
 import { tellFileCache } from './file-cache.ts'
 import { beginSignOut } from './watch.ts'
 
@@ -221,6 +222,7 @@ export async function signOut(): Promise<void> {
     await request<unknown>('/logout', { method: 'POST', credentials: 'include', body: '{}' })
   } finally {
     deleteBearerToken(session.userId)
+    forgetEarlyReads(session.userId)
     // The kept profile is what would restore this reader through an outage, so
     // a deliberate sign-out has to discard it too.
     forgetCachedProfile()

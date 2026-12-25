@@ -35,17 +35,60 @@ export type RpcStreamOpen = (
   signal: AbortSignal,
 ) => AsyncIterable<unknown>
 
+/** The channel whose requests a page may send before its client code has loaded. */
+const EARLY_CHANNEL = '/api'
+
+/**
+ * Answers to requests a page sent before its client code had loaded. The authority that owns the page's session
+ * provides them, so an answer is only ever one the page's own account was given.
+ */
+export interface EarlyAnswers {
+  /**
+   * Take the answer to a request the page already sent.
+   * @param endpoint - the endpoint of the call being made.
+   * @param payload - its payload.
+   * @returns the id the request was sent under and its response, or undefined when the call is to be sent now.
+   */
+  take(endpoint: string, payload: unknown): { readonly rpcId: string; readonly response: Promise<Response> } | undefined
+}
+
+/**
+ * Read an answer taken from {@link EarlyAnswers}.
+ * @param early - the id the request was sent under, and its response.
+ * @returns the call's result, or undefined when the request failed, was refused, or answered another id.
+ */
+function earlyResult(early: NonNullable<ReturnType<EarlyAnswers['take']>>): Promise<ConnectionRpcResult<unknown> | undefined> {
+  return early.response
+    .then(async (response) => {
+      if (!response.ok) return undefined
+      const full = parseConnectionResponse(await response.json())
+      return full.rpcId === early.rpcId ? full.result : undefined
+    })
+    // Any failure of the early request leaves the call to be sent now, where the transport reports it.
+    .catch(() => undefined)
+}
+
 /**
  * Create the browser-backed generic RPC caller.
  * @param doFetch - transport override; defaults to the page's global fetch.
  * @param openStream - optional worker-local Gateway stream carrier.
+ * @param early - answers to requests the page sent before this caller existed.
  * @returns caller that owns request correlation and response-envelope validation.
  */
-export function createWebConnectionRpc(doFetch?: RpcFetch, openStream?: RpcStreamOpen): ClientConnectionRpc {
+export function createWebConnectionRpc(
+  doFetch?: RpcFetch,
+  openStream?: RpcStreamOpen,
+  early?: EarlyAnswers,
+): ClientConnectionRpc {
   const send: RpcFetch = doFetch ?? ((input, init) => globalThis.fetch(input, init))
   return {
     async call(channel, endpoint, payload, signal) {
       assertTarget(channel, endpoint)
+      const taken = channel === EARLY_CHANNEL ? early?.take(endpoint, payload) : undefined
+      if (taken !== undefined) {
+        const result = await earlyResult(taken)
+        if (result !== undefined) return result
+      }
       const rpcId = RpcId(randomUuid())
       const message: ClientRequest = {
         type: 'client-request',

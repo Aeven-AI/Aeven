@@ -4,10 +4,11 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { build, defineConfig } from 'vite'
+import { build, defineConfig, transformWithEsbuild } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { clientBuildEnvironmentDefines } from '../../scripts/client-build-environment.ts'
+import { EARLY_READS } from '../../packages/client/web/src/early-reads.ts'
 
 const src = (rel: string): string => fileURLToPath(new URL(rel, import.meta.url))
 const STANDALONE_ERROR = 'apps/web is not a standalone application: bare Vite cannot inject window.__AVN_BOOT__. '
@@ -70,6 +71,26 @@ function inlinePreloaderCss(): Plugin {
         const css = readFileSync(cssPath, 'utf8')
         if (css.includes('</style')) throw new Error('vite: preloader.css cannot contain </style')
         return html.replace(sourceTag, `<style>${css}</style>`)
+      },
+    },
+  }
+}
+
+/**
+ * Inline the script that sends the page's first reads, so they leave with the document instead of after the
+ * application code has loaded. Its source imports nothing and is compiled on its own.
+ */
+function inlineEarlyRequests(): Plugin {
+  const sourcePath = src('../../packages/client/ui-auth-aeven/src/client/early-requests.ts')
+  return {
+    name: 'avn-inline-early-requests',
+    transformIndexHtml: {
+      order: 'pre',
+      async handler(html) {
+        const source = `${readFileSync(sourcePath, 'utf8')}\nstartEarlyRequests(window, ${JSON.stringify(EARLY_READS)})\n`
+        const { code } = await transformWithEsbuild(source, sourcePath, { format: 'iife', minify: true, target: 'es2022' })
+        if (code.includes('</script')) throw new Error('vite: the early-request script cannot contain </script')
+        return [{ tag: 'script', children: code.trim(), injectTo: 'head-prepend' as const }]
       },
     },
   }
@@ -369,7 +390,7 @@ export default defineConfig({
   // directory, and the served index resolves identically from the site root.
   base: './',
   plugins: [
-    rejectStandaloneServe(), clientDocumentTitle(), inlinePreloaderCss(), stripLegacyKatexFonts(), react(),
+    rejectStandaloneServe(), clientDocumentTitle(), inlinePreloaderCss(), inlineEarlyRequests(), stripLegacyKatexFonts(), react(),
     destageBuiltStylesheets(), preloadApplicationFonts(), emitPreviewPage(), emitPhoneBrowserScripts(), emitDiarizationWorker(),
   ],
   build: {

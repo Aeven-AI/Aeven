@@ -84,6 +84,7 @@ kind: "package-library"
 | [`src/boot.ts`](src/boot.ts) | `AppWebEntry`：两阶段启动、激活审计、渲染器交接 |
 | [`src/boot-page.ts`](src/boot-page.ts) | 无框架启动页：spinner、逐 entry 状态、失败渲染 |
 | [`src/preloader.ts`](src/preloader.ts) | `apps/web/index.html` 中静态预加载页的生命周期控制 |
+| [`src/early-reads.ts`](src/early-reads.ts) | 页面内联脚本可在本代码加载前发送的读取请求；启动流程把同一份列表交给提供其回答的认证方 |
 | [`src/platform.ts`](src/platform.ts) | `PLATFORM_MODULES` / `PRELOADED_CLIENT_EXTERNALS`：隐式 external 基座 |
 | [`src/seed.ts`](src/seed.ts) | 交给启动流程的即时模块表与 eager UI-primitives 请求 |
 
