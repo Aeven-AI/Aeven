@@ -1662,7 +1662,8 @@ export class ArtifactsService extends TypertRemoteService {
   }
 
   /**
-   * How to find a Session's files on this device: a path as written, a relative path of a Session with no working
+   * How to find a Session's files on this device. A deployment that confines reads asks `workspaceFiles` alone.
+   * Otherwise: a path as written, a relative path of a Session with no working
    * directory in its workspace, and a path another device of the account wrote in its Aeven folder in this device's.
    * @param header - the Session's metadata.
    * @param signal - carrier cancellation.
@@ -1699,6 +1700,10 @@ export class ArtifactsService extends TypertRemoteService {
       }
     }
     const cwdPrefix = header.cwd === undefined ? undefined : `${header.cwd.replace(/[/\\]+$/u, '')}/`
+    // Where reads are confined, a path a conversation names is found only where that conversation may read: its
+    // workspace, its account's other workspaces and its account's Aeven folder. Resolved as written, it would name
+    // any file of the Host.
+    if (workspaceFiles?.confinesReads === true) return locateInWorkspace
     return async (path: string): Promise<{ target: FsTarget; info: FsInfo } | undefined> => {
       const absolute = isAbsolute(path) || /^[A-Za-z]:[\\/]/u.test(path)
       // A relative path in a Session with no working directory resolves against the Session's workspace first,

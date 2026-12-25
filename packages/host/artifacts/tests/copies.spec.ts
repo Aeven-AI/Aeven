@@ -59,6 +59,8 @@ interface Device {
   readonly aevenFolder?: string
   /** The folder of every conversation's workspace here; a path outside it is refused as outside the workspace. */
   readonly workspace?: string
+  /** Whether the deployment confines reads to what a conversation may read. */
+  readonly confinesReads?: boolean
   /** Whether another device of the account runs a turn of every conversation now; read at each change. */
   turnElsewhere?: boolean
   /** Whether opening a conversation to change its log fails now; read at each change. */
@@ -114,6 +116,7 @@ async function device(sessions: Session | readonly Session[], options: Device) {
   if (options.workspace !== undefined) {
     const root = options.workspace
     ctx.provide('workspaceFiles', {
+      confinesReads: options.confinesReads === true,
       locateFile: async (_id: string, path: string) => {
         if (!path.startsWith(root)) throw Object.assign(new Error(`"${path}" is outside the workspace`), { code: 'workspace-file/outside-workspace' })
         const file = files.get(path)
@@ -167,6 +170,20 @@ function recorded(session: Session): Record<string, string> {
 }
 
 describe('copies of listed files', () => {
+  it('where reads are confined, copies a file only from where the conversation may read', async () => {
+    const files = new Map([[FILM, { version: 'a1', size: 900 }]])
+    const outside = await filmed()
+    const elsewhere = await device(outside, { files, workspace: '/accounts/account-1/', confinesReads: true })
+    await elsewhere.list()
+    expect(elsewhere.saved).toEqual([])
+    expect(recorded(outside)).toEqual({})
+
+    const inside = await filmed()
+    const hosted = await device(inside, { files, workspace: '/Users/me/project/', confinesReads: true })
+    await hosted.list()
+    expect(hosted.saved).toEqual([FILM])
+  })
+
   it('stores a copy of a film only a reply names, so a device without the file lists it with a copy to open', async () => {
     const session = await filmed()
     const desktop = await device(session, { files: new Map([[FILM, { version: 'a1', size: 900 }]]) })

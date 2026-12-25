@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-confined-reads-bind-the-artifacts-host.md
+2026-12-25-confined-reads-bind-the-artifacts-host.md: a4513f6c581bdbcfc10b24ff27c07983f00bc110
+2026-12-25-confined-reads-bind-the-artifacts-host.zh.md: 7343c6f8b68ada43b2f60988a6b465769c8512aa

@@ -8,8 +8,7 @@ import type {
   SaveProducedFile,
   StoredFileAttachment,
 } from '@aeven/attachment'
-import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 import { cleanDisplayName, objectDigest, objectPath, publishObject, publishStream, readObject } from './store.ts'
 
 const ID_PATTERN = /^sha256:([a-f0-9]{64})$/
@@ -89,7 +88,14 @@ export async function saveProducedFileObjects(root: string, input: SaveProducedF
   let original
   try {
     if ((await stat(input.path)).size === 0) throw new AttachmentError('File is empty.', 'FILE_EMPTY')
-    original = await publishStream(root, createReadStream(input.path) as AsyncIterable<Uint8Array>, maxBytes)
+    // Opened before the stream exists: a file this process may not read fails here, where it is caught. A stream that
+    // opens the path itself reports that failure as an `error` event before anything reads it, which ends the process.
+    const handle = await open(input.path, 'r')
+    try {
+      original = await publishStream(root, handle.createReadStream({ autoClose: false }) as AsyncIterable<Uint8Array>, maxBytes)
+    } finally {
+      await handle.close()
+    }
   } catch (error) {
     if (error instanceof AttachmentError && error.code !== 'ATTACHMENT_WRITE_FAILED') throw error
     throw new AttachmentError('Unable to read the produced file.', 'ATTACHMENT_WRITE_FAILED', { cause: error })

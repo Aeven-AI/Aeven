@@ -631,6 +631,15 @@ export class WorkspaceFiles extends TypertRemoteService {
   }
 
   /**
+   * Whether this deployment limits reads to what a Session may read ({@link Config.confineReads}). A reader of paths
+   * that conversations name then resolves them only through {@link locateFile}, never against the Host's filesystem.
+   * @returns true when reads are confined.
+   */
+  get confinesReads(): boolean {
+    return this.config.confineReads === true
+  }
+
+  /**
    * Resolve one file of a Session's workspace for a reader acting for the caller, under the same rules as the
    * `/api/workspace-file` route: the caller must reach the Session and the path resolves under the read rule
    * of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`,
