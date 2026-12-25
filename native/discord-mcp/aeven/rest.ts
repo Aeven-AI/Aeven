@@ -9,8 +9,8 @@
  * body can carry other people's text.
  */
 
-import { readFile, stat } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { basename, sep } from 'node:path'
 
 /** HTTP verbs this client issues. */
 export type DiscordMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
@@ -33,6 +33,8 @@ export interface DiscordUploadOptions {
   payload: Record<string, unknown>
   /** Largest accepted file size. A larger file is refused before any request. */
   maxBytes: number
+  /** Folders the file must resolve inside, refused before any request otherwise; empty allows any file this process can read. */
+  readRoots: readonly string[]
   /** Extra request headers, such as `X-Audit-Log-Reason`. */
   headers?: Record<string, string> | undefined
   /** Caller cancellation, combined with the client's own network budget. */
@@ -82,6 +84,8 @@ const MESSAGES = {
   tooLarge: 'Discord refused the file as larger than this server accepts.',
   /** A file that is absent, unreadable, or not a regular file. */
   absentFile: 'No readable file exists at the given path.',
+  /** A file that resolves outside every folder the connector named. */
+  outsideRoots: 'Only files in your own Æven folder can be uploaded.',
 } as const
 
 /**
@@ -256,19 +260,32 @@ export class DiscordRest {
   /**
    * Upload one file to a channel as a multipart message.
    * @param path - API path starting with `/`.
-   * @param options - the local file, its size cap, the payload beside it, and caller cancellation.
+   * @param options - the local file, its size cap, the folders it may come from, the payload beside it, and caller cancellation.
    * @returns the decoded response, normally the created message.
-   * @throws {DiscordError} when the file is unreadable, over the cap, or Discord rejects the request.
+   * @throws {DiscordError} when the file is unreadable, outside the read roots, over the cap, or Discord rejects the request.
    */
   async upload<T = unknown>(path: string, options: DiscordUploadOptions): Promise<T> {
-    const size = await fileSize(options.filePath)
+    let resolved: string
+    try {
+      resolved = await realpath(options.filePath)
+    } catch {
+      // realpath rejects only for an absent or unreadable path, which reads as any other missing file.
+      throw new DiscordError(0, MESSAGES.absentFile)
+    }
+    if (options.readRoots.length > 0) {
+      const roots = await Promise.all(options.readRoots.map(root => realpath(root).catch(() => undefined)))
+      if (!roots.some(root => root !== undefined && resolved.startsWith(root + sep))) {
+        throw new DiscordError(0, MESSAGES.outsideRoots)
+      }
+    }
+    const size = await fileSize(resolved)
     if (size === undefined) throw new DiscordError(0, MESSAGES.absentFile)
     if (size > options.maxBytes) {
       throw new DiscordError(413, `The file is ${formatFileBytes(size)}, larger than the ${formatFileBytes(options.maxBytes)} this connector may upload.`)
     }
     let bytes: Buffer
     try {
-      bytes = await readFile(options.filePath)
+      bytes = await readFile(resolved)
     } catch {
       // The file vanished or became unreadable between the size check and the read.
       throw new DiscordError(0, MESSAGES.absentFile)

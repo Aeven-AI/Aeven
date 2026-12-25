@@ -39,6 +39,7 @@ Aeven 的 Discord 连接器服务。连接器为每个已连接的服务器启�
 | `DISCORD_ADMIN_TOOLS` | 否 | 为 `1` 时注册 30 个管理工具。其他任何值都只注册精选的 13 个。 |
 | `DISCORD_MAX_SCAN_MESSAGES` | 否 | 单次 `search_messages` 扫描的消息上限，1–5000。默认 `500`。 |
 | `DISCORD_MAX_FILE_BYTES` | 否 | `send_file` 可上传的最大文件，1–536870912。默认 `10485760`。 |
+| `DISCORD_READ_ROOTS` | 否 | 以平台路径分隔符分隔的文件夹；`send_file` 上传的文件在解析符号链接后必须位于其中之一，不设置时允许进程可读的任何文件。在多账户 Host 上，连接器将其设为所有者自己的文件夹。 |
 | `DISCORD_REQUEST_TIMEOUT_MS` | 否 | 单次逻辑调用的网络预算，1–300000。默认 `20000`。 |
 | `DISCORD_API_BASE` | 否 | Discord REST 基地址。默认 `https://discord.com/api/v10`。 |
 
@@ -62,7 +63,7 @@ stdout 只承载 MCP 数据流，日志一律写入 stderr。
 | `reply_message` | `channel_id`、`message_id`、`content` | 发帖并引用该消息 |
 | `add_reaction` | `channel_id`、`message_id`、`emoji` | 添加 Bot 自己的表情回应；`emoji` 为字形或 `name:id` |
 | `remove_reaction` | `channel_id`、`message_id`、`emoji` | 移除 Bot 自己的表情回应 |
-| `send_file` | `channel_id`、`file_path`、`caption?`、`reply_to_message_id?` | 从本机上传一个文件 |
+| `send_file` | `channel_id`、`file_path`、`caption?`、`reply_to_message_id?` | 从本机上传一个文件；设置了 `DISCORD_READ_ROOTS` 时只能来自其中的文件夹 |
 | `create_thread` | `channel_id`、`message_id?`、`name`、`auto_archive_duration?`、`rate_limit_per_user?` | 创建线程：指定消息时挂载于该消息，否则创建独立线程 |
 
 ### 管理界面 —— `DISCORD_ADMIN_TOOLS=1`

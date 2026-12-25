@@ -2,7 +2,7 @@
 
 import { mkdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { delimiter, dirname, join } from 'node:path'
 import { z } from 'zod'
 import { AccountDaemon, type AccountDaemonOptions } from './account-daemon.ts'
 
@@ -46,7 +46,10 @@ export interface TelegramCredentials {
 }
 
 /** Process and network budgets for one daemon; all fields come from validated deployment configuration. */
-export interface TelegramDaemonOptions extends AccountDaemonOptions {}
+export interface TelegramDaemonOptions extends AccountDaemonOptions {
+  /** Absolute folders `send_file` may read from and `download_media` may write into; empty allows any path the Host can reach. */
+  readRoots: readonly string[]
+}
 
 /**
  * One Telegram daemon process bound to a loopback port chosen by the operating system.
@@ -62,7 +65,10 @@ export class TelegramDaemon extends AccountDaemon {
   constructor(private readonly entry: string, directory: string, private readonly credentials: TelegramCredentials,
     options: TelegramDaemonOptions) {
     super('Telegram', directory, options)
+    this.readRoots = options.readRoots
   }
+
+  private readonly readRoots: readonly string[]
 
   /** Spawn the daemon and wait for its bound loopback address. */
   async start(): Promise<void> {
@@ -70,6 +76,7 @@ export class TelegramDaemon extends AccountDaemon {
     await this.launch(process.execPath, [this.entry], {
       TELEGRAM_MCP_TOKEN: this.token, TELEGRAM_MCP_HOME: this.directory,
       TELEGRAM_API_ID: this.credentials.apiId, TELEGRAM_API_HASH: this.credentials.apiHash,
+      ...this.readRoots.length > 0 ? { TELEGRAM_MCP_READ_ROOTS: this.readRoots.join(delimiter) } : {},
     })
   }
 

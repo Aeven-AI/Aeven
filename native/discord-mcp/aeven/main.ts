@@ -8,6 +8,7 @@
  */
 
 import { existsSync, realpathSync } from 'node:fs'
+import { delimiter, isAbsolute } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -35,6 +36,8 @@ export interface DiscordConfig {
   maxScanMessages: number
   /** Largest file `send_file` may upload, in bytes. */
   maxFileBytes: number
+  /** Folders a `send_file` upload must resolve inside; empty allows any file this process can read. */
+  readRoots: readonly string[]
   /** Network budget of one logical Discord call, in milliseconds. */
   requestTimeoutMs: number
   /** Discord REST base. */
@@ -107,9 +110,11 @@ function readCount(env: DiscordEnvironment, name: string, fallback: number, max:
  * Read and validate the connector's environment.
  * @param env - the process environment the connector populated.
  * @returns the validated configuration.
- * @throws when a required value is absent or empty, or a bounded value is out of range.
+ * @throws when a required value is absent or empty, a bounded value is out of range, or a read root is not absolute.
  */
 export function readDiscordConfig(env: DiscordEnvironment): DiscordConfig {
+  const readRoots = (env['DISCORD_READ_ROOTS'] ?? '').split(delimiter).filter(root => root !== '')
+  if (!readRoots.every(root => isAbsolute(root))) throw new Error('DISCORD_READ_ROOTS must list absolute paths')
   return {
     authorization: readRequired(env, 'DISCORD_AUTHORIZATION'),
     guildId: readRequired(env, 'DISCORD_GUILD_ID'),
@@ -119,6 +124,7 @@ export function readDiscordConfig(env: DiscordEnvironment): DiscordConfig {
     adminTools: env['DISCORD_ADMIN_TOOLS'] === '1',
     maxScanMessages: readCount(env, 'DISCORD_MAX_SCAN_MESSAGES', DEFAULTS.maxScanMessages, SCAN_MESSAGES_MAX),
     maxFileBytes: readCount(env, 'DISCORD_MAX_FILE_BYTES', DEFAULTS.maxFileBytes, FILE_BYTES_MAX),
+    readRoots,
     requestTimeoutMs: readCount(env, 'DISCORD_REQUEST_TIMEOUT_MS', DEFAULTS.requestTimeoutMs, REQUEST_TIMEOUT_MS_MAX),
     apiBase: readOptional(env, 'DISCORD_API_BASE', DEFAULTS.apiBase),
   }
@@ -143,6 +149,7 @@ export function createDiscordServer(env: DiscordEnvironment): McpServer {
     lookups: new GuildLookups({ rest, guildId: config.guildId, nameHint: config.guildName }),
     maxScanMessages: config.maxScanMessages,
     maxFileBytes: config.maxFileBytes,
+    readRoots: config.readRoots,
   }
   const server = new McpServer({ ...SERVER_INFO })
   registerCuratedTools(server, ctx)

@@ -22,6 +22,7 @@ Aeven 自有守护进程入口。
 | `aeven/moderation.ts` | Aeven | 封锁、垃圾信息举报与成员管理：移出、封禁、解除封禁、列出封禁、提升、降级 |
 | `aeven/groups.ts` | Aeven | 群组与频道管理：创建、加入、退出、名称与简介、成员权限、邀请链接 |
 | `aeven/api.ts` | Aeven | 一个原始工具，可达 teleproto 提供的全部请求类，被拒绝的命名空间除外 |
+| `aeven/paths.ts` | Aeven | 在 `TELEGRAM_MCP_READ_ROOTS` 下，`send_file` 可读取哪个本地文件、`download_media` 可写入哪个文件夹 |
 | `scripts/build.ts` | Aeven | 将 `source/` 与 `aeven/` 编译到 `dist/`；连接器启动 `dist/aeven/main.js` |
 | `tests/` | Aeven | 登录步骤处理、HTTP 接口、所提供的工具清单，以及 Aeven 自有工具的辅助逻辑，均无需 Telegram 凭据 |
 | `dist/` | 构建产物，已忽略 | 生成的 JavaScript；Node 不会在 `node_modules` 下剥离类型 |
@@ -38,13 +39,19 @@ Aeven 自有守护进程入口。
 
 ## 本地修改
 
-Aeven 的全部新增内容都是 `aeven/` 下的独立文件，只有一处对 `source/` 的修改需要在同步上游时回放：对话框缓存分页。
+Aeven 的全部新增内容都是 `aeven/` 下的独立文件，只有两处对 `source/` 的修改需要在同步上游时回放：对话框缓存分页，以及两个文件工具限定在指定文件夹内。
 
 上游只加载最近的 `TELEGRAM_MCP_DIALOG_LIMIT`（400）个对话框，因此 `list_chats` 的筛选以及按 id 或标题查找聊天
 都看不到更早的聊天。`src/client.ts` 现在在完整对话框列表上保留一个游标，并导出 `findDialogs`：只有当已加载的
 对话框匹配不足时，才按每页 `TELEGRAM_MCP_DIALOG_LIMIT` 个加载更早的页。`resolveChat` 与 `aeven/refs.ts` 中的
 Aeven 人员查找只在没有已加载对话框匹配时才遍历更早的页；`list_chats`（`src/tools/chats.ts`）接受 `offset`
 参数以获取下一页。遍历加载的页在缓存有效期（`TELEGRAM_MCP_DIALOG_TTL`）内保持缓存。
+
+上游的 `send_file` 可读取任意本地路径，`download_media` 可写入任意 `dir`。`src/config.ts` 现在把
+`TELEGRAM_MCP_READ_ROOTS` 读入 `config.readRoots`，其中有非绝对路径时拒绝加载；`src/tools/media.ts`
+让这两个路径都经过 `aeven/paths.ts`。指定了根目录时，`send_file` 只发送解析符号链接后位于其中之一的文件，
+`download_media` 只写入某个根目录或守护进程自身的下载文件夹，并在创建文件夹之前拒绝。未指定时，
+两者的行为与上游相同。
 
 ## 守护进程契约
 
@@ -64,7 +71,8 @@ Aeven 人员查找只在没有已加载对话框匹配时才遍历更早的页�
 所有路由都要求 `Authorization: Bearer <TELEGRAM_MCP_TOKEN>`；该令牌由连接器按进程生成并通过环境传入。
 凭据与会话字符串不会出现在请求体或响应中。环境变量提供 `TELEGRAM_API_ID`、`TELEGRAM_API_HASH`、
 `TELEGRAM_MCP_HOME`（Aeven 自有的账户目录，存放 `session`、`identity.json` 与 `downloads/`）以及
-`TELEGRAM_MCP_TZ`。标准输入关闭后守护进程退出，因此宿主崩溃后不会遗留持有会话的进程。
+`TELEGRAM_MCP_TZ`。标准输入关闭后守护进程退出，因此宿主崩溃后不会遗留持有会话的进程。在多账户宿主上，连接器还会把
+`TELEGRAM_MCP_READ_ROOTS`（以平台路径分隔符分隔的文件夹）设为所有者自己的文件夹。
 
 验证码或两步验证密码被拒绝时，尝试会停留在同一步骤并报告 `reason`，用户可以重新输入；从未完成的尝试由连接器自身的
 超时机制放弃。

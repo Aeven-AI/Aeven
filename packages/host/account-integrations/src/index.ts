@@ -2,9 +2,9 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
-import { chmod, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, sep } from 'node:path'
 import { mkdir } from 'node:fs/promises'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -203,6 +203,12 @@ export interface Config {
   discordVerifyIntervalMs: number
   /** Largest file one Discord `send_file` call uploads, in bytes; a larger one is refused before approval is asked. */
   discordMaxUploadBytes: number
+  /**
+   * Folder holding one working folder per account (`<root>/<owner>`), such as the managed root a jailed Host files
+   * each account's sessions under. A Discord server then uploads files only from its owner's folder; absent, it uploads
+   * any file the Host can read, which suits a single-user desktop Host only.
+   */
+  discordReadRoot?: string
   /** Time allowed for a Telegram daemon to bind its loopback port. */
   telegramStartupTimeoutMs: number
   /** Time a stopping Telegram daemon gets to exit cleanly before it is killed. */
@@ -213,6 +219,13 @@ export interface Config {
   telegramRestartDelayMs: number
   /** Longest restart delay; a daemon that ran this long resets the failure count. */
   telegramMaxRestartDelayMs: number
+  /**
+   * Folder holding one working folder per account (`<root>/<owner>`), such as the managed root a jailed Host files
+   * each account's sessions under. A signed-in Telegram account then sends files only from its owner's folder and saves
+   * media only there or in its own download folder; absent, it reads and writes any path the Host can, which suits a
+   * single-user desktop Host only.
+   */
+  telegramReadRoot?: string
   /** Time allowed for a WhatsApp daemon to bind its loopback port. */
   whatsappStartupTimeoutMs: number
   /** Time a stopping WhatsApp daemon gets to exit cleanly before it is killed. */
@@ -448,16 +461,22 @@ function slackSettings(value: NonNullable<z.infer<typeof connectorSchema>['slack
 /**
  * Read the size of the file a connector upload names, so an oversized one is refused before approval is asked.
  * @param path - the tool call's file path argument, not yet validated against the tool's schema.
- * @returns the size in bytes, or `undefined` when the argument is not an absolute path to a readable regular file;
- * the connector's own server then reports that failure.
+ * @param readRoots - folders the file must resolve inside; empty allows any file the Host can read.
+ * @returns the size in bytes, or `undefined` when the argument is not an absolute path to a readable regular file
+ * inside the roots; the connector's own server then reports that failure.
  */
-async function uploadFileSize(path: unknown): Promise<number | undefined> {
+async function uploadFileSize(path: unknown, readRoots: readonly string[]): Promise<number | undefined> {
   if (typeof path !== 'string' || !isAbsolute(path)) return undefined
   try {
-    const info = await stat(path)
+    const resolved = await realpath(path)
+    if (readRoots.length > 0) {
+      const roots = await Promise.all(readRoots.map(root => realpath(root).catch(() => undefined)))
+      if (!roots.some(root => root !== undefined && resolved.startsWith(root + sep))) return undefined
+    }
+    const info = await stat(resolved)
     return info.isFile() ? info.size : undefined
   } catch {
-    // stat rejects only for an absent or unreadable path, which the connector's server reports to the model.
+    // realpath and stat reject only for an absent or unreadable path, which the connector's server reports to the model.
     return undefined
   }
 }
@@ -722,11 +741,13 @@ export default class AccountIntegrations extends TypertRemoteService {
     discordAdminTools: Schema.boolean().default(false),
     discordVerifyIntervalMs: Schema.natural().min(1).default(300_000),
     discordMaxUploadBytes: Schema.natural().min(1).max(536_870_912).default(10_485_760),
+    discordReadRoot: Schema.string(),
     telegramStartupTimeoutMs: Schema.natural().min(1).default(15_000),
     telegramStopGraceMs: Schema.natural().min(1).default(3_000),
     telegramPairingPollMs: Schema.natural().min(100).default(1_500),
     telegramRestartDelayMs: Schema.natural().min(1).default(1_000),
     telegramMaxRestartDelayMs: Schema.natural().min(1).default(60_000),
+    telegramReadRoot: Schema.string(),
     whatsappStartupTimeoutMs: Schema.natural().min(1).default(15_000),
     whatsappStopGraceMs: Schema.natural().min(1).default(3_000),
     whatsappPairingTrace: Schema.boolean().default(false),
@@ -817,6 +838,12 @@ export default class AccountIntegrations extends TypertRemoteService {
     }
     if (config.ghostReadRoot !== undefined && !isAbsolute(config.ghostReadRoot)) {
       throw new Error(`ghostReadRoot "${config.ghostReadRoot}" must be absolute`)
+    }
+    if (config.discordReadRoot !== undefined && !isAbsolute(config.discordReadRoot)) {
+      throw new Error(`discordReadRoot "${config.discordReadRoot}" must be absolute`)
+    }
+    if (config.telegramReadRoot !== undefined && !isAbsolute(config.telegramReadRoot)) {
+      throw new Error(`telegramReadRoot "${config.telegramReadRoot}" must be absolute`)
     }
     if (config.whatsappReadRoot !== undefined && !isAbsolute(config.whatsappReadRoot)) {
       throw new Error(`whatsappReadRoot "${config.whatsappReadRoot}" must be absolute`)
@@ -1068,7 +1095,9 @@ export default class AccountIntegrations extends TypertRemoteService {
           if (discordReadTools.has(tool)) return next()
           if (discordWriteTools.has(tool)) {
             if (tool === 'send_file') {
-              const size = await uploadFileSize((exec.arguments as { file_path?: unknown }).file_path)
+              const root = this.config.discordReadRoot
+              const size = await uploadFileSize((exec.arguments as { file_path?: unknown }).file_path,
+                root === undefined ? [] : [join(root, connector.owner)])
               const limit = this.config.discordMaxUploadBytes
               if (size !== undefined && size > limit) {
                 return { kind: 'deny', reason: `The file is ${megabytes(size)} MB, larger than the ${megabytes(limit)} MB this Discord connector may upload. Make it smaller, then send it again.` }
@@ -2630,9 +2659,13 @@ export default class AccountIntegrations extends TypertRemoteService {
     if (credentials === undefined) throw new Error('Telegram application credentials are unavailable until the account owner signs in')
     const entry = this.telegramEntry
     if (entry === undefined) throw new Error('Telegram sign-in is not configured for this deployment')
+    const root = this.config.telegramReadRoot
+    // An owner id that is not a plain folder name gets no daemon at all rather than one that reaches outside the root.
+    if (root !== undefined && !/^[A-Za-z0-9_-]{1,128}$/u.test(owner)) throw new Error('Telegram is not available to this account on this host')
     return new TelegramDaemon(entry, this.telegramDirectory(owner, id), credentials, {
       startupTimeoutMs: this.config.telegramStartupTimeoutMs, requestTimeoutMs: this.config.timeoutMs,
       stopGraceMs: this.config.telegramStopGraceMs,
+      readRoots: root === undefined ? [] : [join(root, owner)],
     })
   }
 
@@ -2851,6 +2884,14 @@ export default class AccountIntegrations extends TypertRemoteService {
     }
   }
 
+  /**
+   * The stdio server one Discord guild runs: the Aeven API's Discord proxy, the owner's session, the guild, the
+   * upload cap, and the owner's own folder as the only place files upload from when `discordReadRoot` is set.
+   * @param connector - the guild's row.
+   * @param session - the owner's current Aeven session.
+   * @returns the launch, or undefined when the row names no guild, the server is not installed, no Aeven API is
+   * configured, or the owner has no folder of their own.
+   */
   private discordServer(connector: z.infer<typeof connectorSchema>, session: string): {
     command: string
     args: string[]
@@ -2858,6 +2899,8 @@ export default class AccountIntegrations extends TypertRemoteService {
   } | undefined {
     const discord = connector.discord
     if (discord === undefined || this.discordEntry === undefined || this.broker === undefined) return undefined
+    // An owner id that is not a plain folder name gets no upload folder at all rather than a path outside the root.
+    if (this.config.discordReadRoot !== undefined && !/^[A-Za-z0-9_-]{1,128}$/u.test(connector.owner)) return undefined
     return {
       command: process.execPath,
       args: [this.discordEntry],
@@ -2870,6 +2913,7 @@ export default class AccountIntegrations extends TypertRemoteService {
         DISCORD_GUILD_NAME: discord.guildName,
         DISCORD_MAX_FILE_BYTES: String(this.config.discordMaxUploadBytes),
         ...this.config.discordAdminTools ? { DISCORD_ADMIN_TOOLS: '1' } : {},
+        ...this.config.discordReadRoot === undefined ? {} : { DISCORD_READ_ROOTS: join(this.config.discordReadRoot, connector.owner) },
       },
     }
   }
@@ -3428,6 +3472,7 @@ export default class AccountIntegrations extends TypertRemoteService {
           if (broker === undefined) throw new Error('Discord sign-in is not configured for this deployment')
           token = daemon?.token ?? ''
           stdio = this.discordServer(connector, await broker.session(owner))
+          if (stdio === undefined) throw new Error('the Discord server is not available to this account on this host')
         } else if (connector.provider === 'shopify') {
           // The child holds the store's short-lived token; a refreshed token changes its environment and restarts it.
           token = await this.accessToken(owner, connector)

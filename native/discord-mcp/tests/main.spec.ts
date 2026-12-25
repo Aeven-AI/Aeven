@@ -40,6 +40,10 @@ describe('bounded variables', () => {
     expect(() => readDiscordConfig({ ...TEST_ENV, DISCORD_REQUEST_TIMEOUT_MS: '600001' })).toThrow(/DISCORD_REQUEST_TIMEOUT_MS/u)
   })
 
+  it('refuses a read root that is not an absolute path', () => {
+    expect(() => readDiscordConfig({ ...TEST_ENV, DISCORD_READ_ROOTS: 'relative' })).toThrow(/DISCORD_READ_ROOTS/u)
+  })
+
   it('treats an empty optional value as absent', () => {
     const config = readDiscordConfig({ ...TEST_ENV, DISCORD_GUILD_NAME: '', DISCORD_API_BASE: '' })
     expect(config.guildName).toBeUndefined()
@@ -56,6 +60,7 @@ describe('defaults', () => {
       adminTools: false,
       maxScanMessages: 500,
       maxFileBytes: 10_485_760,
+      readRoots: [],
       requestTimeoutMs: 20_000,
       apiBase: 'https://discord.com/api/v10',
     })

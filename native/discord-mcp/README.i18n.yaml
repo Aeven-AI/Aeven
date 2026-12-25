@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write native/discord-mcp/README.md
-README.md: 37010ccd27c5afca894f72382eb38b0ffbe8d3d6
-README.zh.md: 3daf2188f15c84cca278900be82edb4e197c9200
+README.md: d9bdd5b36005284e567fccf99bf4e33ec43127b8
+README.zh.md: 80bdf88399723cdd92ddfdaf412b465651c0227e
