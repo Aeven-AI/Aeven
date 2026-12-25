@@ -44,6 +44,27 @@ if (__DEV__ || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') (globalThis as Rec
 
 if (process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') {
   console.log('AEVEN INSPECT BUILD')
+  // A simulator asks before it opens a link, and nothing can tap its answer: there an expression is also taken from the
+  // file `inspect-run.txt` in the app's documents, and its answer written to `inspect-ran.txt`.
+  if (Platform.OS === 'ios') {
+    setInterval(() => {
+      const asked = new File(Paths.document, 'inspect-run.txt')
+      if (!asked.exists) return
+      const code = asked.textSync()
+      asked.delete()
+      void (async () => {
+        let answer: string
+        try {
+          // eslint-disable-next-line no-eval -- the expression is what this aid evaluates
+          const value = await ((0, eval)(code) as unknown)
+          answer = typeof value === 'string' ? value : JSON.stringify(value) ?? 'undefined'
+        } catch (error) { answer = `threw ${String(error)}` }
+        const file = new File(Paths.document, 'inspect-ran.txt')
+        file.create({ overwrite: true })
+        file.write(answer)
+      })()
+    }, 200)
+  }
   Linking.addEventListener('url', ({ url }) => {
     const [, id = '', code = ''] = /^aeven:\/\/inspect\/(\w+)\/([\w-]+)/u.exec(url) ?? []
     if (code === '') return

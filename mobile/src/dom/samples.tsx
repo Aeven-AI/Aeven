@@ -11,6 +11,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { FilesPane } from '../../../packages/client/ui-sidebar-files/src/client/FilesPane'
 import { en as files } from '../../../packages/client/ui-sidebar-files/src/client/locales'
 import { phoneFiles } from '../native/phone-files'
+import { SendSample } from './send-sample'
 
 const Goal = GoalBar as unknown as ComponentType<object>
 const said = (words: object) => ((key: string) => (words as Record<string, string>)[key] ?? key) as never
@@ -91,4 +92,4 @@ export const SAMPLES: Readonly<Record<string, () => ReactNode>> = {
 }
 
 /** Samples that are dialogs, which stand over the app by themselves. */
-export const DIALOGS: typeof SAMPLES = { setup }
+export const DIALOGS: typeof SAMPLES = { setup, 'send-a': () => <SendSample key="a" variant="a" />, 'send-b': () => <SendSample key="b" variant="b" />, 'send-a-slow': () => <SendSample key="as" variant="a" slow />, 'send-b-slow': () => <SendSample key="bs" variant="b" slow /> }

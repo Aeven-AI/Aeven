@@ -106,7 +106,7 @@ API 每次交换都会轮换 refresh token，拒绝被替换的旧 token，并�
 
 ### 启动后的会话生命周期
 
-`installAuthenticatedTransport` 还会在 access token 过期前不久续期，并在页面重新可见或网络恢复时再次续期；每次续期都会轮换有效期一年的 refresh token，因此打开的页面保持登录。Host 返回 401 时会续期 bearer 并重试该调用一次。当 API 以 400 或 401 拒绝续期，或另一个标签页的登出移除了已存储的 bearer 时，页面丢弃持有的 bearer，并通过 `onSessionEnded` 告知拥有该页面的那一方——也就是 boot kernel：它 dispose 客户端插件树并再次运行 gate，于是读者在**当前这份文档**里回到登录界面，而不是被送进新的一份。第二次安装传输时，会替换此前的 watcher 而不是叠加。传输失败或 5xx 不影响会话，稍后重试。在页面上发起的登出（`signOut`）会在请求 API 之前先让页面脱离会话：此后该文档不再续期 bearer、不再获取 `aeven-session-refresh` 锁，也不再运行 gate，因为调用方会自己加载下一份文档，而在加载期间持有该锁的续期会让新文档的 gate 一直等待这把锁。
+`installAuthenticatedTransport` 还会在 access token 过期前不久续期，并在页面重新可见或网络恢复时再次续期；每次续期都会轮换有效期一年的 refresh token，因此打开的页面保持登录。Host 返回 401 时会续期 bearer 并重试该调用一次。当 API 以 400 或 401 拒绝续期，或另一个标签页的登出移除了已存储的 bearer 时，页面丢弃持有的 bearer，并通过 `onSessionEnded` 告知拥有该页面的那一方——也就是 boot kernel：它 dispose 客户端插件树并再次运行 gate，于是读者在**当前这份文档**里回到登录界面，而不是被送进新的一份。第二次安装传输时，会替换此前的 watcher 而不是叠加。传输失败或 5xx 不影响会话，稍后重试。在页面上发起的登出（`signOut`）会在请求 API 之前先让页面脱离会话：此后该文档不再续期 bearer、不再获取 `aeven-session-refresh` 锁，也不再运行 gate，因为调用方会自己加载下一份文档，而在加载期间持有该锁的续期会让新文档的 gate 一直等待这把锁。 `pageIsLeaving()` 告诉嵌入的外壳：文档已离开它的会话，即从这里的登出到下一次门禁运行之间；不靠浏览器绘制客户端的外壳用它在浏览器会重新加载页面的地方重新加载客户端。
 
 Aeven 无法抵达期间，access token 会过期而没有续期能替换它，因此调用会在不带 `Authorization` header 的情况下发出，Host 仅凭 refresh cookie 完成认证。请求会继续成功，Aeven 恢复后的第一次续期就会恢复 bearer。在此期间重连的 Remote stream socket 会等待续期，因为单凭 cookie 无法证明它属于本页面的账号。
 

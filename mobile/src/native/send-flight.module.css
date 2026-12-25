@@ -1,0 +1,75 @@
+/* The sending of a message: the draft keeps its lines, lifts and sweeps on an arc to the message's place, going out of
+   focus on the way; a picture of the message goes with it, takes over while both are out of focus, and is sharp at rest. */
+
+.page {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+/* The draft as it leaves: this box carries the lines across, the lines in it go up and out of focus. Driven by the
+   motion module from its first frame, so the way starts where it was put. */
+.leaving,
+.landing {
+  position: absolute;
+  transition: transform 1ms linear;
+}
+
+.words {
+  color: var(--dsw-alias-label-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  opacity: 1;
+  filter: blur(0px);
+  transition: transform 1ms linear, opacity 1ms linear, filter 1ms linear;
+}
+
+.across {
+  transition: transform 500ms cubic-bezier(0.6, 0, 0.2, 1);
+}
+
+.dissolve {
+  opacity: 0;
+  filter: blur(4px);
+  transition: transform 500ms cubic-bezier(0.3, 0, 0.1, 1.02), opacity 100ms linear 120ms, filter 160ms cubic-bezier(0.4, 0, 1, 1) 20ms;
+}
+
+.haze {
+  opacity: 0;
+  filter: blur(4px);
+  transition: transform 1ms linear, opacity 1ms linear, filter 1ms linear;
+}
+
+.condense {
+  opacity: 1;
+  filter: blur(0px);
+  transition: transform 500ms cubic-bezier(0.3, 0, 0.1, 1.02), opacity 100ms linear 100ms, filter 220ms cubic-bezier(0, 0, 0.2, 1) 200ms;
+}
+
+/* A message that breaks its lines elsewhere than the draft cannot stand word on word with it: both go further out of
+   focus, and the one takes over from the other only while neither can be read. */
+.dissolveDeep {
+  opacity: 0;
+  filter: blur(10px);
+  transition: transform 500ms cubic-bezier(0.3, 0, 0.1, 1.02), opacity 100ms linear 150ms, filter 140ms cubic-bezier(0.3, 0, 0.7, 1) 10ms;
+}
+
+.hazeDeep {
+  opacity: 0;
+  filter: blur(10px);
+  transition: transform 1ms linear, opacity 1ms linear, filter 1ms linear;
+}
+
+.condenseDeep {
+  opacity: 1;
+  filter: blur(0px);
+  transition: transform 500ms cubic-bezier(0.3, 0, 0.1, 1.02), opacity 100ms linear 150ms, filter 230ms cubic-bezier(0, 0, 0.2, 1) 250ms;
+}
+
+/* The picture of the message: the bubble's own rules, at the size the message has. */
+.picture {
+  max-width: none;
+  margin: 0;
+}

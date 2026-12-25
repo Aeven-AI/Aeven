@@ -333,6 +333,7 @@ public final class MotionModule: Module {
     mounts.start()
     if listening { return }
     listening = true
+    Soft.warm()
     Fold.ended = { [weak self] tag in self?.sendEvent("onFolded", ["tag": tag]) }
     beforeFrame.add { [weak self] in
       self?.orders.carryOut()
@@ -381,8 +382,9 @@ public final class MotionModule: Module {
 
     Events("onSheetClosed", "onSlide", "onFolded", "onSeen")
 
-    // A view's own content cannot be blurred in place here; what lies behind a box is blurred by the system's blur view.
-    Constants(["canBlur": false, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true, "canSee": true])
+    // No view's content is blurred live here: `canSoften` blurs a picture of it, and the system's blur view what lies
+    // behind a box.
+    Constants(["canBlur": false, "canSoften": true, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true, "canSee": true])
 
     View(Haze.self) {
       Prop("state") { (view: Haze, given: String) in view.take(given) }

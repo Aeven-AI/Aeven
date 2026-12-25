@@ -90,7 +90,7 @@ function drawing(node: StyleNode): readonly unknown[] {
 function drawsSame(element: DomElement, next: readonly unknown[]): boolean {
   const { drawn } = element
   return next.every((style, at) => style === drawn[at] || (style !== undefined && drawn[at] !== undefined && sameStyle(style as Computed, drawn[at] as Computed)))
-    && (element.localName !== 'svg' || !element.readsVars || (next[0] as Computed).vars === (drawn[0] as Computed | undefined)?.vars)
+    && ((element.localName !== 'svg' && element.localName !== 'iframe') || !element.readsVars || (next[0] as Computed).vars === (drawn[0] as Computed | undefined)?.vars)
 }
 
 /** Give an element the style its place and parent now call for; it renders again only when it draws something else. */
@@ -1583,7 +1583,10 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
       onLoad={(event) => {
         const { width: fileWidth, height: fileHeight } = event.nativeEvent.source
         loaded?.(fileWidth, fileHeight)
-        arrive({ width: fileWidth, height: fileHeight })
+        const reported = { width: fileWidth, height: fileHeight }
+        // iOS reports the size it decoded the picture at, which follows the view's; the file's own size is asked for.
+        if (Platform.OS !== 'ios') arrive(reported)
+        else void (headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then(arrive, () => { arrive(reported) })
       }}
       onError={() => { dispatch(element, new DomEvent('error')) }}
     />

@@ -23,7 +23,7 @@ export {
 export { appSignInRunning } from './auth/services/app-session.ts'
 export { currentBearer } from './auth/services/tokens.ts'
 export { authLocale } from './locales.ts'
-export { holdSession, onAccountLocale, onAccountNotifications, onSessionEnded } from './auth/services/watch.ts'
+export { holdSession, onAccountLocale, onAccountNotifications, onSessionEnded, pageIsLeaving } from './auth/services/watch.ts'
 export { signOut, getProfile, AevenApiError } from './auth/services/api.ts'
 export { loadSignInInvitation, settleInvitationReturn, type Invitation, type InvitationProjectKind, type OpenInvitation, type SettledInvitation } from './auth/services/invitation.ts'
 export { publishReader, publishedReader, type AevenReader } from './auth/services/reader.ts'

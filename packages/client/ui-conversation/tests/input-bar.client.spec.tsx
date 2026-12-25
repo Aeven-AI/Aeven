@@ -1017,6 +1017,33 @@ describe('running and lock semantics', () => {
     expect(empty.button.disabled).toBe(true)
   })
 
+  it('a send gives the focus back on a touch screen and keeps it with a fine pointer', () => {
+    const before = window.matchMedia
+    const pointer = (coarse: boolean): void => {
+      window.matchMedia = ((query: string) => ({
+        matches: coarse && query === '(pointer: coarse)', addEventListener: () => {}, removeEventListener: () => {},
+      })) as unknown as typeof window.matchMedia
+    }
+    try {
+      pointer(true)
+      const touch = bench({ draft: 'go' })
+      const field = touch.view.container.querySelector<HTMLDivElement>('[data-composer-input]')!
+      field.focus()
+      expect(document.activeElement).toBe(field)
+      fireEvent.click(touch.button)
+      expect(document.activeElement).not.toBe(field)
+      touch.view.unmount()
+      pointer(false)
+      const fine = bench({ draft: 'go' })
+      const kept = fine.view.container.querySelector<HTMLDivElement>('[data-composer-input]')!
+      kept.focus()
+      fireEvent.click(fine.button)
+      expect(document.activeElement).toBe(kept)
+    } finally {
+      window.matchMedia = before
+    }
+  })
+
   it('unlock refocuses the surface; mousedown on the button keeps focus', () => {
     const first = bench({ disabled: true, draft: 'x' })
     const textarea = first.view.container.querySelector<HTMLDivElement>('[data-composer-input]')!

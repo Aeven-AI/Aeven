@@ -1,0 +1,6 @@
+/* Added to the web's MarkdownText.module.css. A percentage counts against the parent's box here, and the picture's span
+   was as wide as its content, so `min(<width>, 100%)` on the picture came to nothing. As a block the span is as wide as
+   the paragraph, which is what the web's percentage counts against. */
+.markdown :global(.markdown-image-container[data-sized] .markdown-image) {
+  display: block;
+}

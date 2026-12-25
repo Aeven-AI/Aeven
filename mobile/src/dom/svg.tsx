@@ -12,7 +12,7 @@ import { tags } from './tags'
 
 const DRAWINGS = {
   path: Svg.Path, circle: Svg.Circle, rect: Svg.Rect, line: Svg.Line, polyline: Svg.Polyline, polygon: Svg.Polygon, ellipse: Svg.Ellipse, g: Svg.G,
-  defs: Svg.Defs, clipPath: Svg.ClipPath, mask: Svg.Mask, linearGradient: Svg.LinearGradient, radialGradient: Svg.RadialGradient, stop: Svg.Stop, use: Svg.Use, text: Svg.Text, tspan: Svg.TSpan, symbol: Svg.Symbol,
+  defs: Svg.Defs, clipPath: Svg.ClipPath, mask: Svg.Mask, linearGradient: Svg.LinearGradient, radialGradient: Svg.RadialGradient, stop: Svg.Stop, use: Svg.Use, text: Svg.Text, tspan: Svg.TSpan, symbol: Svg.Symbol, marker: Svg.Marker,
 } as unknown as Readonly<Record<string, ComponentType<Record<string, unknown>>>>
 export const SVG_TAGS: ReadonlySet<string> = new Set([...Object.keys(DRAWINGS), 'title', 'desc', 'filter', 'animate', 'animateTransform', 'feGaussianBlur'])
 
@@ -49,7 +49,9 @@ function draw(children: ReactNode, node: StyleNode, inherited: Computed, key = '
   const child = node.child(tag, typeof props['className'] === 'string' ? props['className'] : '', relevantAttributes(props), 0, undefined, inlineOf(props['style'], {}))
   const style = compute(child)
   readsVars ||= child.rules().properties.some(([, value]) => VARS.test(value)) || VARS.test(child.inlineKey())
-  return h(Drawing, attributes(props, style, inherited), typeof props['children'] === 'string' ? props['children'] : draw(props['children'] as ReactNode, child, style))
+  const drawn = h(Drawing, attributes(props, style, inherited), typeof props['children'] === 'string' ? props['children'] : draw(props['children'] as ReactNode, child, style))
+  // A marker is a definition wherever it stands; the native drawing draws one that stands outside `defs`.
+  return tag === 'marker' ? h(Svg.Defs, null, drawn) : drawn
 }
 
 /** One `svg` element in a native view that carries its box, motion and presses. */

@@ -19,3 +19,15 @@
     mask-position: 0% center;
   }
 }
+
+/* A message on its way from the composer (`send-flight.tsx`): its row stays clear until the picture of it has landed,
+   then shows at once. Both carry a transition, so the motion module sets the value itself. */
+.userRow[data-send-flying] {
+  animation: none;
+  opacity: 0;
+  transition: opacity 1ms linear;
+}
+
+.userRow[data-send-flying='landed'] {
+  opacity: 1;
+}

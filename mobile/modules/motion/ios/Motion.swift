@@ -104,25 +104,32 @@ struct Play {
 struct Move {
   let place: Pose
   let opacity: Double
+  /// Standard deviation of a Gaussian blur over the view's picture, in points.
+  let blur: Double
   /// Fixed point of scale and rotation: share and points across, share and points down.
   let origin: [Double]?
   let placing: Timing?
   let fading: Timing?
+  let softening: Timing?
   /// How each gets back to where it was: a tap or a finger can take the change back before the page does.
   let placingBack: Timing?
   let fadingBack: Timing?
+  let softeningBack: Timing?
   /// Whether `plays` replace the animations under way, which otherwise go on.
   let replay: Bool
   let plays: [Play]
   init(_ json: Json) {
     place = (json["place"] as? Json).map { Pose($0) } ?? .rest
     opacity = number(json["opacity"]) ?? 1
+    blur = number(json["blur"]) ?? 0
     origin = numbers(json["origin"])
     placing = Timing(json["placing"] as? Json)
     fading = Timing(json["fading"] as? Json)
+    softening = Timing(json["softening"] as? Json)
     let back = json["back"] as? Json
     placingBack = Timing(back?["placing"] as? Json)
     fadingBack = Timing(back?["fading"] as? Json)
+    softeningBack = Timing(back?["softening"] as? Json)
     replay = flag(json["replay"], false)
     plays = ((json["plays"] as? [Json]) ?? []).compactMap { Play($0) }
   }
@@ -392,12 +399,101 @@ private func canShow(_ view: UIView) -> Bool {
   return view.convert(view.bounds, to: window).intersects(window.bounds)
 }
 
-/// Transform and opacity of one view: the values CSS states, the transitions toward them and the animations over them.
-/// Both are layer properties, so no frame measures, lays out or draws a view again.
+/// A Gaussian blur over a view's own picture. The view is drawn once into a picture, which a layer beside the view shows
+/// blurred in its place while the view itself is clear; each frame of a change blurs that picture again. The picture
+/// is taken when the blur's strength is given and on the frames just after, which have the layout of that change; what
+/// the view draws later shows only once the blur has gone, and a blurred view takes no touches.
+final class Soft {
+  private static let context = CIContext(options: [.cacheIntermediates: false])
+  private weak var view: UIView?
+  private let layer = CALayer()
+  private var picture: CIImage?
+  private var size = CGSize.zero
+  private var at = CGPoint.zero
+  /// How far the picture goes on beyond the view, for the blur at its edge.
+  private var pad: CGFloat = 0
+  private var drawn = -1.0
+  /// How many more frames draw the view again: a change of content given with the strength is laid out by then.
+  private var fresh = 3
+
+  init(_ view: UIView) {
+    self.view = view
+    layer.actions = ["contents": NSNull(), "opacity": NSNull(), "transform": NSNull(), "position": NSNull(), "bounds": NSNull()]
+  }
+
+  /// Blur a small picture once, off the main thread: the first blur compiles Core Image's programs, which would
+  /// otherwise hold up the first frames of the first blurred movement.
+  static func warm() {
+    DispatchQueue.global(qos: .utility).async {
+      let picture = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))
+      _ = context.createCGImage(picture.applyingGaussianBlur(sigma: 4).cropped(to: picture.extent), from: picture.extent)
+    }
+  }
+
+  var showing: Bool { layer.superlayer != nil }
+  /// Whether a layout has moved or sized the view since its picture was placed.
+  var moved: Bool { view.map { showing && ($0.bounds.size != size || $0.layer.position != at) } ?? false }
+  /// The strength changes: the view is drawn again.
+  func renew() { fresh = 3 }
+
+  /// - Parameters:
+  ///   - sigma: the blur's deviation now, in points.
+  ///   - most: the largest it gets on this change.
+  /// - Returns: whether the picture stands in for the view; a view without a size has none and shows itself.
+  func show(_ sigma: Double, most: Double, _ matrix: CATransform3D, _ alpha: Double) -> Bool {
+    guard let view = view, let parent = view.layer.superlayer, view.bounds.width > 0, view.bounds.height > 0 else { hide(); return false }
+    if fresh > 0 || picture == nil || view.bounds.size != size || CGFloat(most * 3) > pad { take(view, most) }
+    guard let picture = picture else { hide(); return false }
+    if layer.superlayer !== parent { parent.insertSublayer(layer, above: view.layer) }
+    at = view.layer.position
+    layer.bounds = CGRect(x: 0, y: 0, width: size.width + pad * 2, height: size.height + pad * 2)
+    layer.position = at
+    layer.zPosition = view.layer.zPosition
+    layer.transform = matrix
+    layer.opacity = Float(alpha)
+    if alpha <= 0 || abs(sigma - drawn) < 0.02 { return true }
+    let scale = Double(picture.extent.width / layer.bounds.width)
+    layer.contents = Soft.context.createCGImage(picture.applyingGaussianBlur(sigma: sigma * scale).cropped(to: picture.extent), from: picture.extent)
+    drawn = sigma
+    return true
+  }
+
+  private func take(_ view: UIView, _ most: Double) {
+    fresh = max(0, fresh - 1)
+    drawn = -1
+    size = view.bounds.size
+    pad = CGFloat((most * 3).rounded(.up))
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = view.window?.screen.scale ?? UIScreen.main.scale
+    format.opaque = false
+    // The view is clear while its picture stands in for it.
+    let opacity = view.layer.opacity
+    view.layer.opacity = 1
+    let image = UIGraphicsImageRenderer(size: CGSize(width: size.width + pad * 2, height: size.height + pad * 2), format: format).image { context in
+      context.cgContext.translateBy(x: pad - view.bounds.origin.x, y: pad - view.bounds.origin.y)
+      view.layer.render(in: context.cgContext)
+    }
+    view.layer.opacity = opacity
+    picture = image.cgImage.map { CIImage(cgImage: $0) }
+  }
+
+  func hide() {
+    if !showing { return }
+    layer.removeFromSuperlayer()
+    layer.contents = nil
+    picture = nil
+  }
+}
+
+/// Transform, opacity and blur of one view: the values CSS states, the transitions toward them and the animations over
+/// them. Transform and opacity are layer properties, so no frame measures, lays out or draws a view again; a blur
+/// draws the view once, see ``Soft``.
 final class Motion: Ticking, Returning {
   private weak var view: UIView?
   private let place = Value(Pose.rest) { $0.toward($1, $2) }
   private let opacity = Value(1.0, fades: true) { $0 + ($1 - $0) * $2 }
+  private let blur = Value(0.0) { $0 + ($1 - $0) * $2 }
+  private var soft: Soft?
   private var plays: [Playing] = []
   private var origin: [Double]?
   private var held: (y: Double, spring: Spring?, stays: Bool)?
@@ -407,14 +503,17 @@ final class Motion: Ticking, Returning {
 
   init(_ view: UIView) { self.view = view }
 
-  private var moving: Bool { held?.spring != nil || place.moving || opacity.moving || !plays.isEmpty }
+  private var moving: Bool { held?.spring != nil || place.moving || opacity.moving || blur.moving || !plays.isEmpty }
 
   func take(_ move: Move) {
     let now = Ticker.shared.now
     if move.place != place.rest { lead(move.placing) }
     place.take(move.place, move.placing, back: move.placingBack, now)
     opacity.take(move.opacity, move.fading, back: move.fadingBack, now)
-    if move.placing != nil || move.fading != nil { Turned.add(self) }
+    let soft = blur.rest
+    blur.take(move.blur, move.softening, back: move.softeningBack, now)
+    if blur.rest != soft { self.soft?.renew() }
+    if move.placing != nil || move.fading != nil || move.softening != nil { Turned.add(self) }
     if move.replay { plays = move.plays.map(Playing.init) }
     origin = move.origin
     apply(now)
@@ -433,18 +532,21 @@ final class Motion: Ticking, Returning {
     if place.turnedAt == at { lead(place.timingBack) }
     let moved = place.back(at, now)
     let faded = opacity.back(at, now)
-    if moved || faded { Ticker.shared.add(self) }
-    return moved || faded
+    let softened = blur.back(at, now)
+    if softened { soft?.renew() }
+    if moved || faded || softened { Ticker.shared.add(self) }
+    return moved || faded || softened
   }
 
   func comeBack(_ until: Double) {
     let now = Ticker.shared.now
     place.comeBack(until, now)
     opacity.comeBack(until, now)
+    blur.comeBack(until, now)
     if moving { Ticker.shared.add(self) }
   }
 
-  var endless: Bool { held?.spring == nil && !place.moving && !opacity.moving && !plays.isEmpty && plays.allSatisfy { $0.endless } }
+  var endless: Bool { held?.spring == nil && !place.moving && !opacity.moving && !blur.moving && !plays.isEmpty && plays.allSatisfy { $0.endless } }
   var seen: Bool { view.map(canShow) ?? false }
 
   /// Take the view from wherever its motion has it, and stop that motion.
@@ -478,6 +580,7 @@ final class Motion: Ticking, Returning {
     let since = now - 8
     place.tick(now)
     opacity.tick(now)
+    blur.tick(now)
     for play in plays where play.since < 0 { play.since = since }
     if let hold = held, let spring = hold.spring {
       if spring.since < 0 { spring.since = since }
@@ -485,13 +588,21 @@ final class Motion: Ticking, Returning {
       held = spring.done(now) ? (hold.stays ? (y, nil, false) : nil) : (y, spring, hold.stays)
     }
     apply(now)
-    return held?.spring != nil || place.moving || opacity.moving || plays.contains { !$0.done(now) }
+    return held?.spring != nil || place.moving || opacity.moving || blur.moving || plays.contains { !$0.done(now) }
   }
 
   /// React Native or a new layout may have changed what the layer shows: put this motion's values back.
   func keep() {
     guard let layer = view?.layer else { return }
-    if !CATransform3DEqualToTransform(layer.transform, setTransform) || layer.opacity != setOpacity { apply(Ticker.shared.now) }
+    // A blurred view that had no size when its blur was given gets its picture once it has one.
+    let waits = blur.rest > 0.05 && soft?.showing != true && layer.bounds.width > 0 && layer.bounds.height > 0
+    if !CATransform3DEqualToTransform(layer.transform, setTransform) || layer.opacity != setOpacity || soft?.moved == true || waits { apply(Ticker.shared.now) }
+  }
+
+  /// Take the blurred picture away with the view it stands for.
+  func strip() {
+    soft?.hide()
+    soft = nil
   }
 
   func apply(_ now: Double) {
@@ -517,12 +628,21 @@ final class Motion: Ticking, Returning {
       matrix = CATransform3DConcat(matrix, CATransform3DMakeTranslation(CGFloat(px), CGFloat(py), 0))
     }
     matrix = CATransform3DConcat(matrix, CATransform3DMakeTranslation(CGFloat(x), CGFloat(y + Shift.of(view)), 0))
+    let sigma = blur.at(now)
     setTransform = matrix
-    setOpacity = Float(alpha)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     view.layer.transform = matrix
-    view.layer.opacity = Float(alpha)
+    var blurred = false
+    if sigma > 0.05 {
+      if soft == nil { soft = Soft(view) }
+      blurred = soft?.show(sigma, most: max(sigma, blur.rest), matrix, alpha) ?? false
+    } else {
+      soft?.hide()
+    }
+    // A blurred view is clear: its picture shows in its place.
+    setOpacity = blurred ? 0 : Float(alpha)
+    view.layer.opacity = setOpacity
     CATransaction.commit()
   }
 }
@@ -691,6 +811,7 @@ final class Worn {
     worn.sticky?.strip()
     if let motion = worn.motion {
       Ticker.shared.remove(motion)
+      motion.strip()
       // Only what this module set is taken back; a value React Native gave the next box stays.
       CATransaction.begin()
       CATransaction.setDisableActions(true)

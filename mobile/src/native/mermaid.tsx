@@ -9,7 +9,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useWindowDimensions, View } from 'react-native'
 import { WebView } from 'react-native-webview'
-import { PAGE } from './mermaid-page'
+import { PAGE, TEXT_FACE } from './mermaid-page'
 
 interface Drawing { readonly id: string; readonly chart: string; resolve(result: { readonly svg: string }): void; reject(error: Error): void }
 
@@ -28,8 +28,16 @@ async function prepare(): Promise<{ readonly page: string; readonly folder: stri
   if (!folder.exists) folder.create()
   const script = new File(folder, `${library?.hash ?? 'mermaid'}.js`)
   if (!script.exists) await new File(library?.localUri ?? '').copy(script)
+  // The page measures every label, so it measures in the face the app draws them in (`face` in `mermaid-page.ts`).
+  const faces = await Asset.loadAsync([require('../../assets/fonts/GoogleSansFlex-Regular.ttf') as number, require('../../assets/fonts/GoogleSansFlex-Medium.ttf') as number])
+  const names = ['text-400.ttf', 'text-500.ttf']
+  await Promise.all(faces.map(async (face, at) => {
+    const kept = new File(folder, names[at] ?? '')
+    if (!kept.exists) await new File(face.localUri ?? '').copy(kept)
+  }))
+  const style = `<style>@font-face{font-family:"${TEXT_FACE}";src:url(${names[0]});font-weight:400}@font-face{font-family:"${TEXT_FACE}";src:url(${names[1]});font-weight:500 900}:root{--dsw-font-family:"${TEXT_FACE}",sans-serif}</style>`
   const page = new File(folder, 'page.html')
-  await page.write(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><body><script src="${script.name}"></script><script>mermaid.initialize(${JSON.stringify(config).replaceAll('<', '\\u003c')});${PAGE}</script>`)
+  await page.write(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">${style}<body><script src="${script.name}"></script><script>mermaid.initialize(${JSON.stringify(config).replaceAll('<', '\\u003c')});${PAGE}</script>`)
   return { page: page.uri, folder: folder.uri }
 }
 

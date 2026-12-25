@@ -5,7 +5,7 @@
  * the view itself, where the GPU applies them without layout or drawing.
  */
 
-import { canBlur, type Curve, type Place, type Play, type Timing } from '../../modules/motion'
+import { canBlur, canSoften, type Curve, type Place, type Play, type Timing } from '../../modules/motion'
 import { length, split } from './values'
 
 /** The motion a box's CSS states, besides the values themselves. */
@@ -147,7 +147,7 @@ export function poseOf(style: { readonly box: Readonly<Record<string, unknown>>;
 
 /** The deviation of a `filter` that only blurs, where the module can draw it. */
 function blurOf(css: Readonly<Record<string, string>>): number | undefined {
-  const blur = canBlur ? /^blur\(([\d.]*)(?:px)?\)$/u.exec(css['filter'] ?? '') : null
+  const blur = canBlur || canSoften ? /^blur\(([\d.]*)(?:px)?\)$/u.exec(css['filter'] ?? '') : null
   return blur === null ? undefined : Number(blur[1])
 }
 
