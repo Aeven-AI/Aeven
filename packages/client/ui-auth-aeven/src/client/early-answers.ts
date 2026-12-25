@@ -4,6 +4,7 @@
  */
 import { EARLY_NOTES_KEY, type EarlyNote, type EarlyRead, type EarlyRequest, type SentEarly } from './early-requests.ts'
 import { storage } from './auth/services/session.ts'
+import { tellEarlyWorker } from './early-worker.ts'
 
 /** The answers a page's first requests may take, until the page has drawn its first data. */
 export interface EarlyAnswers {
@@ -14,12 +15,18 @@ export interface EarlyAnswers {
    * @returns the id the request was sent under and its answer, or undefined when the page sent no such request.
    */
   take(endpoint: string, payload: unknown): Pick<EarlyRequest, 'rpcId' | 'response'> | undefined
-  /** Stop taking and noting, drop the answers nobody took, and keep the noted requests for the next visit. */
+  /**
+   * Stop taking and noting, drop the answers nobody took, keep the noted requests for the next visit, and tell the
+   * page's service worker of them.
+   */
   close(): void
 }
 
-/** The kept notes of every account, as stored. */
-function keptNotes(): Record<string, EarlyNote[]> {
+/**
+ * The kept notes of every account, as stored.
+ * @returns the notes by account id; none when storage holds nothing that parses.
+ */
+export function keptNotes(): Record<string, EarlyNote[]> {
   try {
     return JSON.parse(storage.getItem(EARLY_NOTES_KEY) ?? '{}') as Record<string, EarlyNote[]>
   } catch {
@@ -36,6 +43,16 @@ export function forgetEarlyReads(userId: string | null): void {
   if (userId === null) return
   const { [userId]: removed, ...rest } = keptNotes()
   if (removed !== undefined) storage.setItem(EARLY_NOTES_KEY, JSON.stringify(rest))
+}
+
+/**
+ * Hand the page's service worker an account's kept reads under a bearer the page just received, so the worker never
+ * sends them under the one it replaced.
+ * @param userId - the account.
+ * @param bearer - its new bearer.
+ */
+export function renewEarlyReads(userId: string, bearer: string): void {
+  tellEarlyWorker(userId, bearer, keptNotes()[userId] ?? [])
 }
 
 /**
@@ -84,6 +101,7 @@ export function adoptEarlyRequests(
       if (JSON.stringify(after) !== JSON.stringify(kept[held.userId] ?? [])) {
         storage.setItem(EARLY_NOTES_KEY, JSON.stringify({ ...kept, [held.userId]: after }))
       }
+      if (held.bearer !== undefined) tellEarlyWorker(held.userId, held.bearer, after)
     },
   }
 }

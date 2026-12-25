@@ -120,6 +120,8 @@ Aeven 无法抵达期间，access token 会过期而没有续期能替换它，�
 
 两次访问之间只保留请求，按账户 id 存于 `aevenEarlyReads`：端点、payload，以及依赖页面地址的读取所对应的路径。不保存任何回答，因此页面绘制的一切都是 Host 在本次加载中的回答。脚本只发送页面构建交给它的列表中的端点，并且在标签页为某个 app 登录读者期间不发送任何请求。登出会丢弃该账户保留的读取请求。
 
+在 Aeven Web 的 service worker 控制页面时，同样的读取请求在页面被请求时就发出，早于其文档到达。[`src/client/early-worker.ts`](src/client/early-worker.ts) 在每次访问绘制出首批数据后、以及每次 bearer 续期后，把保留的读取请求连同 bearer 及其可发送的截止时间，以可直接发送的形式交给 worker；worker 把它们存在自己的 cache storage 中，并在页面告知另一个账户或登出时丢弃。内联脚本用 `x-aeven-early` 头标记自己的请求；当路径、头与 body 都相同时，worker 用它为该页面发出的那个请求来回答被标记的请求，并换成脚本的请求 id。没有 service worker 的浏览器、持有另一个 bearer 的 worker，或早于 worker 时限的回答，都让脚本的请求自己到达 Host。
+
 ### 跟随页面自身的 loopback 主机
 
 当配置的 origin 与页面都是 loopback 时，配置的 `localhost` origin 会被改写为页面自身的主机名。对浏览器而言 `localhost` 与 `127.0.0.1` 是不同站点，因此 API 在其中一个下设置的 cookie 绝不会在另一个下被送回。配置为非 loopback 的主机是部署的刻意选择，不作改动。
