@@ -15,8 +15,8 @@ import { onSeen } from '../../modules/motion'
 const MARK = 'data-arriving'
 /** How long after a press on send the conversation is watched for the message's row. */
 const WATCH_MS = 600
-/** The mark goes once the row is in focus: 240 ms in the stylesheet, and some frames to spare. */
-const FOCUS_MS = 320
+/** The mark goes once the row is in focus: 340 ms in the stylesheet, and some frames to spare. */
+const FOCUS_MS = 420
 
 let watch: { disconnect(): void } | undefined
 let timer: ReturnType<typeof setTimeout> | undefined
