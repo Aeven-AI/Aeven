@@ -1,8 +1,3 @@
-/* `keeps-hover`: a tapped row stays hovered until the next tap elsewhere, as in a phone's browser; its buttons show only then. */
-.projectRow {
-  keeps-hover: yes;
-}
-
 /* The sidebar leaves in a quarter of a second, so the marks of the chosen and the left session change within it. */
 .idleMark {
   transition-duration: 160ms;
