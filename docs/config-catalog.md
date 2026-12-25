@@ -393,6 +393,12 @@ export interface Config {
    * window that connects or reloads while it is pending still receives it.
    */
   readonly interactionRetryMs?: number
+  /**
+   * How long a turn another device of the account finished keeps showing as running while the turn's end has not
+   * arrived in this Host's copy of the log, in milliseconds. That device clears its running state at once and its
+   * events follow; past this time the turn shows as stopped.
+   */
+  readonly remoteTurnEndMs?: number
 }
 ```
 

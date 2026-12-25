@@ -58,6 +58,11 @@ export interface SessionPendingInput {
   readonly resent?: true
   /** Set when it was sent as a steer of a turn the sending device showed running, which it joins while that turn runs. */
   readonly steer?: true
+  /**
+   * Set while another device applies it and still confirms that it does. That device lists the message in its own queue
+   * when the message waits there behind a turn.
+   */
+  readonly taken?: true
 }
 
 /** Input the asking device sent elsewhere that was never applied, kept until its user has seen it. */

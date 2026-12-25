@@ -104,19 +104,31 @@ export class SessionControlController {
    * @param ctx - Host context carrying live Agent, projection, and jobs services.
    * @param remoteAnswerMs - how long a request nobody answered here waits for another device's answer.
    * @param interactionRetryMs - pause before a request no client took is offered to the clients again.
+   * @param remoteTurnEndMs - how long a turn another device finished keeps showing as running while its end has not
+   * arrived in this Host's copy of the log.
    */
   /** Messages each Session's open turn took off the queue and has not logged yet. */
   private readonly pickedUp = new Map<SessionId, Set<MessageId>>()
   /** Sessions this Host showed running on another device since it started. */
   private readonly runningElsewhere = new Set<SessionId>()
+  /** The latest turn another device published as running, by Session, while it runs. */
+  private readonly turnsElsewhere = new Map<SessionId, number>()
+  /**
+   * Turns another device finished whose end this Host's copy of the log does not hold yet. The device clears its
+   * running state at once and its events arrive later, so the turn would otherwise show as stopped in between.
+   */
+  private readonly endsAwaited = new Map<SessionId, { readonly turn: number; readonly timer: NodeJS.Timeout }>()
 
-  constructor(private readonly ctx: Context, remoteAnswerMs: number, interactionRetryMs: number) {
+  constructor(
+    private readonly ctx: Context, remoteAnswerMs: number, interactionRetryMs: number, private readonly remoteTurnEndMs: number,
+  ) {
     this.interactions = new InteractionRelay(ctx, (agent) => { this.shareLive(agent) }, remoteAnswerMs, interactionRetryMs)
     ctx.on('session/event', (session, event) => { this.onSessionEvent(session, event) })
     // A turn running here, and what waits in its queue, show on the account's other devices too.
     ctx.on('agent/status', ({ agent }) => { this.shareLive(agent) })
     ctx.on('session-handoff/live', (owner, sessionId) => { this.onRemoteLive(owner, sessionId) })
     ctx.on('session-handoff/inputs', (owner, sessionId) => { this.onInputs(owner, sessionId) })
+    ctx.on('session-handoff/imported', (_owner, sessionId) => { void this.settleEnd(sessionId) })
     ctx.on('session-handoff/jobs', (owner, sessionId) => { this.onSharedJobs(owner, sessionId) })
     ctx.sessionProjections.onChanged((session, key, value, seq) => {
       this.broadcast({
@@ -137,6 +149,8 @@ export class SessionControlController {
     ctx.effect(() => () => {
       for (const stream of this.streams) stream.end()
       this.streams.clear()
+      for (const { timer } of this.endsAwaited.values()) clearTimeout(timer)
+      this.endsAwaited.clear()
     }, 'session-controller.control')
   }
 
@@ -255,7 +269,10 @@ export class SessionControlController {
     const turnRuns = running ?? this.ctx.agents.get(sessionId)?.status === 'running'
     if (!turnRuns) return items
     const queued = new Set(items.map(item => item.rpcId))
-    return [...items, ...pending.filter(input => !queued.has(input.requestId as SessionRequestId)).map((input) => {
+    // A message the running device is applying is not waiting behind its turn as far as this device can tell: it may
+    // be the message that turn started with, and that device's own queue lists it when it does wait.
+    const waiting = pending.filter(input => input.taken !== true && !queued.has(input.requestId as SessionRequestId))
+    return [...items, ...waiting.map((input) => {
       const steering = input.steer === true
       return {
         id: input.requestId as MessageId,
@@ -298,9 +315,75 @@ export class SessionControlController {
       type: 'queue', sessionId, items: this.withPending(owner, sessionId, live.queue, live.running),
       ...live.claimed.length === 0 ? {} : { claimed: live.claimed, ...turn === undefined ? {} : { turn } },
     })
-    this.ctx.emit('api-session/status', sessionId, live.running)
+    this.followEnd(owner, sessionId, live.running, turn)
+    this.ctx.emit('api-session/status', sessionId, live.running || this.endsAwaited.has(sessionId))
     this.interactions.present(owner, sessionId, live.interactions)
     this.noticeLapse(owner, sessionId, live.running)
+  }
+
+  /**
+   * Whether a turn another device finished still shows as running here because its end has not arrived in this Host's
+   * copy of the log.
+   * @param sessionId - the session.
+   * @returns whether such an end is awaited.
+   */
+  awaitsEnd(sessionId: SessionId): boolean {
+    return this.endsAwaited.has(sessionId)
+  }
+
+  /**
+   * Keep a turn another device ran showing as running from the moment that device clears its running state until the
+   * turn's end is in this Host's copy of the log. A device that stopped confirming its turn finished nothing, so its
+   * turn is not waited for.
+   * @param owner - the account.
+   * @param sessionId - the session.
+   * @param running - whether the device publishes a running turn now.
+   * @param turn - the turn it publishes, when it names one.
+   */
+  private followEnd(owner: string, sessionId: SessionId, running: boolean, turn: number | undefined): void {
+    if (running) {
+      this.dropAwaitedEnd(sessionId)
+      if (turn !== undefined) this.turnsElsewhere.set(sessionId, Math.max(turn, this.turnsElsewhere.get(sessionId) ?? turn))
+      return
+    }
+    const shown = this.turnsElsewhere.get(sessionId)
+    this.turnsElsewhere.delete(sessionId)
+    if (shown === undefined) return
+    if (remoteRunning(this.ctx.get('sessionHandoff')?.lapsedLiveOf(owner, sessionId)?.live)) return
+    this.dropAwaitedEnd(sessionId)
+    const timer = setTimeout(() => { this.finishAwaitedEnd(sessionId) }, this.remoteTurnEndMs)
+    this.endsAwaited.set(sessionId, { turn: shown, timer })
+    void this.settleEnd(sessionId)
+  }
+
+  /** Stop waiting for a turn's end once this Host's copy of the log holds it. */
+  private async settleEnd(sessionId: SessionId): Promise<void> {
+    const awaited = this.endsAwaited.get(sessionId)
+    if (awaited === undefined) return
+    let ended: number | undefined
+    try {
+      using source = await this.ctx.sessionQuery.observeSession(sessionId, { projectionMode: 'none' })
+      ended = source.events.findLast(event => event.type === 'turn/end')?.data.turn
+    } catch (error) {
+      // The log could not be read now; the next import or the time limit settles the wait.
+      this.ctx.logger.debug(`session control: reading the log of ${sessionId} for a turn end failed: ${String(error)}`)
+      return
+    }
+    if (ended !== undefined && ended >= awaited.turn && this.endsAwaited.get(sessionId) === awaited) this.finishAwaitedEnd(sessionId)
+  }
+
+  /** Report a turn another device finished as no longer running. */
+  private finishAwaitedEnd(sessionId: SessionId): void {
+    if (!this.dropAwaitedEnd(sessionId)) return
+    this.ctx.emit('api-session/status', sessionId, false)
+  }
+
+  private dropAwaitedEnd(sessionId: SessionId): boolean {
+    const awaited = this.endsAwaited.get(sessionId)
+    if (awaited === undefined) return false
+    clearTimeout(awaited.timer)
+    this.endsAwaited.delete(sessionId)
+    return true
   }
 
   /**

@@ -134,6 +134,12 @@ export interface Config {
    * window that connects or reloads while it is pending still receives it.
    */
   readonly interactionRetryMs?: number
+  /**
+   * How long a turn another device of the account finished keeps showing as running while the turn's end has not
+   * arrived in this Host's copy of the log, in milliseconds. That device clears its running state at once and its
+   * events follow; past this time the turn shows as stopped.
+   */
+  readonly remoteTurnEndMs?: number
 }
 
 /** Host integrations replaceable by direct unit tests. */
@@ -170,6 +176,7 @@ export class SessionController extends TypertRemoteService {
     pathReads: z.boolean().default(true),
     remoteAnswerMs: z.natural().default(600_000),
     interactionRetryMs: z.natural().min(100).default(2_000),
+    remoteTurnEndMs: z.natural().default(15_000),
   })
 
   private readonly agents: ApiSessionAgentController
@@ -204,14 +211,16 @@ export class SessionController extends TypertRemoteService {
     installModelSelectionProjection(ctx)
     this.agents = new ApiSessionAgentController(ctx)
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd())
-    this.controlState = new SessionControlController(ctx, config.remoteAnswerMs ?? 600_000, config.interactionRetryMs ?? 2_000)
+    this.controlState = new SessionControlController(
+      ctx, config.remoteAnswerMs ?? 600_000, config.interactionRetryMs ?? 2_000, config.remoteTurnEndMs ?? 15_000,
+    )
     // Registered before history so reverse-order teardown closes every
     // follower before waiting for already-admitted promotions.
     ctx.effect(() => async () => {
       await Promise.allSettled([...this.promotions])
     }, 'session-controller.promotions')
     this.history = new SessionHistoryController(ctx, (observation) => { this.promote(observation) })
-    this.listState = new ApiSessionList(ctx)
+    this.listState = new ApiSessionList(ctx, sessionId => this.controlState.awaitsEnd(sessionId))
     this.openPath = internals.openPath ?? openNativePath
     this.canOpenPath = internals.canOpenPath
       ?? (() => config.nativeOpen ?? (internals.openPath !== undefined || canOpenNativePath()))

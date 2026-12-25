@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-a-turn-run-on-another-device-shows-neither-queued-nor-stopped.md
+2026-12-25-a-turn-run-on-another-device-shows-neither-queued-nor-stopped.md: c1a5841b40456111ef8995cecff59b600adb91e8
+2026-12-25-a-turn-run-on-another-device-shows-neither-queued-nor-stopped.zh.md: 4a150d2e59f15f57c59863df8b86938b84d33732

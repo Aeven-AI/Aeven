@@ -154,8 +154,12 @@ export class ApiSessionList {
    */
   private readonly readableStarts = new Map<string, { readonly revision: SessionPersistenceRevision; readonly from: number }>()
 
-  /** @param ctx - Host context carrying Session, query, persistence, and projection services. */
-  constructor(private readonly ctx: Context) {
+  /**
+   * @param ctx - Host context carrying Session, query, persistence, and projection services.
+   * @param endsElsewhere - whether a turn another device finished still shows as running because its end has not
+   * arrived in this Host's copy of the log.
+   */
+  constructor(private readonly ctx: Context, private readonly endsElsewhere: (sessionId: SessionId) => boolean) {
     // An erased chat is searched no more.
     ctx.on('session-persistence/erased', (header) => {
       for (const key of this.readableStarts.keys()) if (key.startsWith(`${header.id}\0`)) this.readableStarts.delete(key)
@@ -436,7 +440,7 @@ export class ApiSessionList {
         ids = new Set([...handoff.runElsewhere(owner)].filter(session => remoteRunning(handoff.liveOf(owner, session))))
         running.set(owner, ids)
       }
-      return ids.has(id)
+      return ids.has(id) || this.endsElsewhere(id)
     }
   }
 
