@@ -1,7 +1,7 @@
 {
   "name": "@aeven/session-next-prompt",
   "description": "Suggests the user's likely next message after a turn, for the composer of the Aeven",
-  "version": "0.3.98-alpha",
+  "version": "0.3.99-alpha",
   "publishConfig": {
     "access": "public"
   },
