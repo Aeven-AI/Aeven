@@ -7,7 +7,7 @@
  * @module
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, IconLucideTrash, Input, Modal, SettingsSelect, Spinner, Tooltip } from '@aeven/client-ui-primitives'
+import { Button, IconLucideTrash, Input, Modal, readerDisplayName, SettingsSelect, Spinner, Tooltip } from '@aeven/client-ui-primitives'
 import type { SessionId } from '@aeven/session/types'
 import { ChatChecklist, pickChats, type ChecklistChat } from './ChatChecklist.tsx'
 import type { TogetherFailure, TogetherProject, TogetherRole, TogetherTarget, WorkspaceBrowserProps, WorkTogether } from '../contract/slots.ts'
@@ -91,6 +91,7 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
   }, [together])
 
   const readerRole: TogetherRole = project?.role ?? 'owner'
+  const owner = readerDisplayName()
   const roleItems = (roles: readonly GrantedRole[]) => roles.map(id => ({ id, label: t(ROLE_KEYS[id]) }))
 
   /** Invite the typed address; it stays in the field when refused. */
@@ -176,6 +177,17 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
           disabled={inviting}
           onPick={(ids, picked) => { setShareEarlier(current => pickChats(current, ids, picked)) }}
         />
+      )}
+      {/* Not shared yet: the reader, who becomes the owner with the first invitation, is the one person there. */}
+      {project === null && owner !== undefined && (
+        <ul className={css.togetherPeople}>
+          <li className={css.togetherPerson}>
+            <span className={css.togetherWho}>
+              <span className={css.togetherName}>{owner}</span>
+              <span className={css.togetherRole}>{t(ROLE_KEYS.owner)}</span>
+            </span>
+          </li>
+        </ul>
       )}
       {project !== undefined && project !== null && (
         <ul className={css.togetherPeople}>
