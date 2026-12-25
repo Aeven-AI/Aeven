@@ -572,23 +572,6 @@ export function apply(ctx: Context): void {
           return result.ok && result.value.matched
         },
         handleRefusal: code => ctx.get('uiConversation')?.handleRefusal(code, sessionId) ?? false,
-        mentionNames: async () => {
-          const remote = ctx.get('remote.projectOffer') as {
-            chatMembers: (req: { sessionId: SessionId }) => Promise<{
-              ok: boolean
-              value?: { ok: boolean; value?: { self: string | null; members: readonly { userId: string; name: string }[] } }
-            }>
-          } | undefined
-          if (remote === undefined) return []
-          const carried = await remote.chatMembers({ sessionId })
-          if (!carried.ok || carried.value?.ok !== true || carried.value.value === undefined) return []
-          const { self, members } = carried.value.value
-          if (self === null) return []
-          return [
-            'Æven',
-            ...members.filter(member => member.userId !== self && member.name !== '').map(member => member.name),
-          ]
-        },
         hooks: {
           notices: shell.notices,
           lexicon: shell.lexicon,

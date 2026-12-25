@@ -11,6 +11,8 @@
  *
  * @module @aeven/client-ui-reference/client
  */
+// Type-only: pulls the generated Remote API and ctx.remote merge through the Client assembly boundary.
+import type { ClientRemote } from '@aeven/api-remotes/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@aeven/client-locale/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -121,6 +123,50 @@ export function apply(ctx: ClientContext): void {
   }
   const inputTriggers = ctx.get('inputTriggers') as InputTriggerServiceContract
   ctx.effect(() => inputTriggers.registerSource(source), 'ui-reference: @ source')
+  ctx.effect(() => inputTriggers.registerSource(memberSource(ctx)), 'ui-reference: @ member source')
+}
+
+/** The assistant mention inserted in shared project chats to wake the agent (`callsAeven`). */
+const AEVEN_MENTION = 'Æven'
+
+/** Whether a lowercased `@` query matches the assistant mention (`@aeven` or `@æven`). */
+function matchesAeven(typed: string): boolean {
+  return 'aeven'.includes(typed) || 'æven'.includes(typed)
+}
+
+/**
+ * The `@` source that mentions Æven and the other members of a shared project's chat. A pick writes `@` and the name
+ * as text, which the Host reads as a mention, as it reads one typed by hand; other chats list no members.
+ * @param ctx - client root context.
+ * @returns the source.
+ */
+function memberSource(ctx: ClientContext): InputTriggerSource {
+  return {
+    trigger: '@',
+    name: 'member',
+    // Above the files and sessions of the reference source.
+    order: -1,
+    showGroupTitle: false,
+    async candidates(session: ClientSessionContext, { query, quoted, signal }) {
+      // `ctx.get`: the Remote exists only where the Host mounts project offers.
+      const remote = ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
+      if (remote === undefined || quoted === true) return []
+      const carried = await remote.chatMembers({ sessionId: session.sessionId })
+      if (signal.aborted || !carried.ok || !carried.value.ok) return []
+      const { self, members } = carried.value.value
+      const typed = query.toLocaleLowerCase()
+      const aeven = self !== null && matchesAeven(typed)
+        ? [{ name: AEVEN_MENTION, value: AEVEN_MENTION }]
+        : []
+      const others = members
+        .filter(member => member.userId !== self && member.name !== '' && member.name.toLocaleLowerCase().includes(typed))
+        .map(member => ({ name: member.name, value: member.name }))
+      return [...aeven, ...others]
+    },
+    onPick({ candidate }) {
+      return candidate.value === undefined ? undefined : { text: `@${candidate.value} ` }
+    },
+  }
 }
 
 type Translate = (key: ReferenceKey, params?: Record<string, unknown>) => string

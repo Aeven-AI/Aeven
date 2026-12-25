@@ -492,8 +492,6 @@ export interface ComposerBarInjected {
   command: ((line: string) => Promise<boolean>) | undefined
   /** Hand a prompt refusal to the plugin registered for its code; false leaves it to the composer's toast. */
   handleRefusal?: ((code: string) => boolean) | undefined
-  /** Participant names (Æven first, then other members) for inline `@` autocomplete in a multi-user chat. */
-  mentionNames?: (() => Promise<readonly string[]>) | undefined
   hooks: {
     notices: ObservableSnapshot<InputNotice | null>
     lexicon: ObservableSnapshot<ReadonlyMap<'/' | '@', readonly string[]>>

@@ -31,7 +31,7 @@ kind: "package-reference"
 
 在链接到共享项目的工作区（`workspace/shared-project`）中创建的会话会在其头部记录该项目，除非创建请求设置了 `private`；创建共享会话需要调用方是该项目的成员。每条命令都通过 `IdentityUsers.mayReach` 访问会话：项目的每位成员都可读取和驱动会话（提示、编辑、模型和队列变更、取消、分叉、移动，以及每个接受 Agent 的 Remote 方法），删除、移入回收站、恢复、移除他人的消息以及历史设置需要项目所有者或管理员（`IdentityUsers.mayManage`）。其他人得到 `session/not-found`。`follow` 在发送每个事件前再次检查调用方的访问权，因此被移出项目的成员读不到之后写入的任何内容，流以 `session/not-found` 结束。`api-session/removed` 无法到达已不能访问该会话的账户，新加入的成员也收不到项目早先对话的 `api-session/added`，因此每个 `workspace/sharing` 账户都作为 `api-session/reach` 转发，网关只把它投递给该账户。当公布的账户已不再是成员时，Host 丢弃该账户在本机运行的项目对话中排队的消息，并停止它发起的轮次，其他成员排队的消息保留；某一步也不会接收发送者已不再是成员的排队消息，因此不会有任何内容以前成员的账户运行。提示、移除和历史设置在等待结束后再次检查调用方的访问权或角色，因此期间被收回的权限会使它们被拒绝。
 
-带 `shared: true` 的 `move` 把对话移入链接到共享项目的工作区，并在副本的头部记录该项目；工作区未链接任何项目时以 `not-shared` 拒绝。已属于某个项目的对话不能移动到任何地方（`shared-chat`），`list()` 把这种对话标记为 `shared`，以便 Client 不提供移动。`create` 指定的 id 若已由另一台设备发布、而本设备尚未存储，则以 `session/conflict` 返回已发布对话的 cwd，而不是在该 id 下写入第二份日志。
+带 `shared: true` 的 `move` 把对话移入链接到共享项目的工作区，并在副本的头部记录该项目；工作区未链接任何项目时以 `not-shared` 拒绝。已属于某个项目的对话不能移动到任何地方（`shared-chat`），`list()` 把这种对话标记为 `shared`，以便 Client 不提供移动。`create` 指定的 id 若已由另一台设备发布、而本设备尚未存储，则以 `session/conflict` 返回已发布对话的 cwd，而不是在该 id 下写入第二份日志。`create` 指定的 id 若已被一次移动取代（移动之前的旧地址或通知仍会指向它），则不创建任何内容，返回持有该日志的对话，并在 `movedFrom` 中给出所请求的 id；若指定的是已删除对话的 id，则返回 `session/not-found`，因为账户同步不会再在账户的其他设备上列出已擦除的 id。
 
 通过此 API 发送的用户消息会把发送它的已登录账户记录为来源的 `sender`，账户本身没有显示名或头像时附上 `IdentityUsers.profileOf` 给出的值，因此每个成员的 Chat 都能显示是谁写的。
 

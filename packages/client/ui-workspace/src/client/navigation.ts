@@ -1186,7 +1186,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     // A refused create and a refused selection both settle here: an exception left in the success callback
     // would keep initial navigation `connecting` with nothing selected, which leaves the composer disabled.
     void this.connectWorkspace(workspace, requested)
-      .then((opened) => { this.sessions.open(opened) })
+      .then((opened) => {
+        // A chat that was moved answers under its new id; the address follows it, so Back does not return to the
+        // old one and land here again.
+        if (opened !== requested) this.sessionUrl.replace(opened)
+        this.sessions.open(opened)
+      })
       .then(
         () => { this.markInitialNav('done') },
         (reason: unknown) => {

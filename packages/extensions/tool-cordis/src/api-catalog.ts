@@ -3787,6 +3787,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the session was erased.',
       },
       {
+        signature: 'movedTo(_owner: string, _sessionId: SessionId): SessionId | undefined',
+        description: 'The session that holds a moved session\'s log now, so an address, a notification or another device that still names the moved session reaches the conversation. A session moved more than once answers with its latest replacement. The default records no moves.',
+        parameters: [{ name: '_owner', description: 'the account.' }, { name: '_sessionId', description: 'the session.' }],
+        returns: 'the replacement, or undefined when no device of the account moved the session.',
+      },
+      {
         signature: 'publishesRoute(_provider: string): boolean',
         description: 'Whether this device publishes a model route to the account\'s other devices, as a desktop does for a route only it serves, such as a Claude subscription. A shared project\'s chat runs a member\'s turn on such a route on the member\'s own desktop instead of on the always-on device that takes the chat\'s other turns. The default publishes none.',
         parameters: [{ name: '_provider', description: 'the route\'s provider id, as a model selection names it.' }],
@@ -10954,7 +10960,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionCreateValue',
-    declaration: 'export interface SessionCreateValue {\n    readonly sessionId: SessionId;\n    readonly agentPreset?: string;\n}',
+    declaration: 'export interface SessionCreateValue {\n    readonly sessionId: SessionId;\n    readonly agentPreset?: string;\n    readonly movedFrom?: SessionId;\n}',
   },
   {
     name: 'SessionDeleteRequest',
