@@ -84,6 +84,7 @@ The kernel owns exactly three things: the module system, the Cordis Loader, and 
 | [`src/boot.ts`](src/boot.ts) | `AppWebEntry`: two-stage boot, activation audit, renderer handoff |
 | [`src/boot-page.ts`](src/boot-page.ts) | Framework-free boot page: spinner, per-entry status, failure rendering |
 | [`src/preloader.ts`](src/preloader.ts) | Lifecycle control for the static preloader in `apps/web/index.html` |
+| [`src/early-reads.ts`](src/early-reads.ts) | The reads the page's inline script may send before this code loads; the boot hands the same list to the authority that offers their answers |
 | [`src/platform.ts`](src/platform.ts) | `PLATFORM_MODULES` / `PRELOADED_CLIENT_EXTERNALS`: the implicit external baseline |
 | [`src/seed.ts`](src/seed.ts) | Immediate module table and eager UI-primitives request handed to boot |
 
