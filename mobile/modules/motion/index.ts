@@ -101,6 +101,7 @@ export type SlidePhase = 'gone' | 'start' | 'close' | 'open'
 
 interface Native {
   readonly canBlur: boolean
+  readonly canSoften?: boolean
   readonly canHaze?: boolean
   readonly canFold?: boolean
   readonly canSlide?: boolean
@@ -130,6 +131,11 @@ const native = requireOptionalNativeModule<Native>('AevenMotion')
 export const canMove = native?.carry !== undefined
 /** Whether a view's content can be blurred in place (Android 12 and newer). */
 export const canBlur = native?.canBlur === true
+/**
+ * Whether a view can show a blurred picture of its content (iOS). The picture is taken when the blur's strength is
+ * given: what the view draws later shows once the blur has gone, and a blurred view takes no touches.
+ */
+export const canSoften = native?.canSoften === true
 
 /** Whether {@link HazeView} is there. */
 export const canHaze = native?.canHaze === true

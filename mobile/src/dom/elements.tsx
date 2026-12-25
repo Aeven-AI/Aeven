@@ -90,7 +90,7 @@ function drawing(node: StyleNode): readonly unknown[] {
 function drawsSame(element: DomElement, next: readonly unknown[]): boolean {
   const { drawn } = element
   return next.every((style, at) => style === drawn[at] || (style !== undefined && drawn[at] !== undefined && sameStyle(style as Computed, drawn[at] as Computed)))
-    && (element.localName !== 'svg' || !element.readsVars || (next[0] as Computed).vars === (drawn[0] as Computed | undefined)?.vars)
+    && ((element.localName !== 'svg' && element.localName !== 'iframe') || !element.readsVars || (next[0] as Computed).vars === (drawn[0] as Computed | undefined)?.vars)
 }
 
 /** Give an element the style its place and parent now call for; it renders again only when it draws something else. */
