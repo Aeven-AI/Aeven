@@ -18,7 +18,7 @@ import { canonicalPath } from '@aeven/sandbox'
 import { sessionCwd, sessionResolveOptions } from './session-cwd.ts'
 
 /**
- * Refuse a read target outside the calling session's workspace, outside the
+ * Refuse a read target outside the calling session's workspace and the other workspace folders its policy lets it read, outside the
  * attachments its own messages and tool results reference, and outside the
  * resource directories of the skills it loaded: the deployment's readers must
  * not reach the Host's other files. A call without a session has
@@ -85,7 +85,10 @@ function readableRoots(
   if (session === undefined || policy === undefined) return undefined
   const configured = ctx.get('workingDirectory')?.rootOf(session)
   const workspaceRoots = [
-    ...new Set([policy.workspaceRoot, canonicalPath(policy.workspaceRoot), ...configured === undefined ? [] : [configured]]),
+    ...new Set([
+      policy.workspaceRoot, canonicalPath(policy.workspaceRoot), ...configured === undefined ? [] : [configured],
+      ...(policy.additionalReadableRoots ?? []).flatMap(root => [root, canonicalPath(root)]),
+    ]),
   ]
   const store = ctx.get('attachments')
   const known = sessionAttachments.get(session) ?? { seq: 0, files: new Set<string>() }

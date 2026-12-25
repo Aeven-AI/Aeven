@@ -47,6 +47,18 @@ describe('jailArgs', () => {
     expect(setenv(args, 'HOME')).toBe('/tmp')
   })
 
+  it('mounts the readable folders read-only before the workspace, and skips one that is gone', () => {
+    const earlier = '/accounts/a1/.aeven-projects/earlier'
+    const { args } = jailArgs(PROFILE, { ...POLICY, additionalReadableRoots: [earlier] })
+
+    const readable = args.indexOf('--ro-bind-try')
+    expect(args.slice(readable, readable + 3)).toEqual(['--ro-bind-try', earlier, earlier])
+    const workspace = args.findIndex((arg, index) => arg === '--bind' && args[index + 2] === POLICY.workspaceRoot)
+    expect(workspace).toBeGreaterThan(readable)
+    // Landlock grants writing under the workspace alone.
+    expect(args.slice(args.indexOf('--', workspace)).filter(arg => arg.includes(earlier))).toEqual([])
+  })
+
   it('sets it without an egress proxy too', () => {
     const { args } = jailArgs(PROFILE, POLICY)
 

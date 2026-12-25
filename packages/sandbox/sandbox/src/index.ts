@@ -48,6 +48,12 @@ export interface SandboxExecutionPolicy {
    */
   additionalWritableRoots?: readonly string[]
   /**
+   * Further absolute directories the execution may read and never modify: the other workspace folders of the
+   * session's owner. A backend that confines reads to the workspace root mounts them read-only; one that leaves
+   * reads unconfined ignores them. Absent in a shared project's chat.
+   */
+  additionalReadableRoots?: readonly string[]
+  /**
    * Absolute directories no mode may modify, not even `danger-full-access`: the Host's own data stores (session logs,
    * account and workspace records), which only the Host writes. Backends that express denials add them to every
    * profile; {@link SandboxProvider.protect} carries them to unconfined executions.

@@ -148,6 +148,12 @@ export interface Config {
    * logs and account and workspace records, which only the Host writes.
    */
   protectedRoots?: string[]
+  /**
+   * Whether a session may read the other workspace folders of its owner (default false). A deployment that confines
+   * reads to the session's workspace turns it on, so a conversation reaches the person's earlier projects; a shared
+   * project's chat never gets them.
+   */
+  ownerWorkspaceReads?: boolean
 }
 
 /** Inputs that select the sandbox policy for one capability call. */
@@ -189,6 +195,7 @@ export class SandboxPolicyService extends Service {
     ceiling: z.union(['read-only', 'workspace-write', 'danger-full-access'] as const).default('danger-full-access'),
     writableRoots: z.array(z.string()).default([]),
     protectedRoots: z.array(z.string()).default([]),
+    ownerWorkspaceReads: z.boolean().default(false),
   })
 
   static inject = ['sessionProjections']
@@ -203,6 +210,8 @@ export class SandboxPolicyService extends Service {
   readonly writableRoots: readonly string[]
   /** Absolute directories no call may modify in any mode. */
   readonly protectedRoots: readonly string[]
+  /** Whether a session may read the other workspace folders of its owner. */
+  readonly ownerWorkspaceReads: boolean
   constructor(ctx: Context, config: Config) {
     super(ctx, 'sandboxPolicy')
     // schemastery (static Config) already filled `mode`; the cast records that
@@ -219,6 +228,7 @@ export class SandboxPolicyService extends Service {
       if (!isAbsolute(root)) throw new Error(`sandbox-policy: protectedRoots entries must be absolute: ${root}`)
       return resolveWorkspaceRoot(root)
     })
+    this.ownerWorkspaceReads = config.ownerWorkspaceReads === true
     if (!this.allows(this.defaultMode)) {
       throw new Error(`sandbox-policy: default mode "${this.defaultMode}" is wider than the ceiling "${this.ceiling}"`)
     }
@@ -281,14 +291,36 @@ export class SandboxPolicyService extends Service {
     const gitDir = linkedWorktreeGitDir(workspaceRoot)
     const additionalWritableRoots = [...gitDir === undefined ? [] : [gitDir], ...this.writableRoots]
     const standing = override === undefined ? this.defaultMode : override
+    const additionalReadableRoots = shared || session === undefined ? [] : this.ownerWorkspaces(session, workspaceRoot)
     return {
       mode: request.mode ?? (allows(standing) ? standing : ceiling),
       workspaceRoot,
       ...additionalWritableRoots.length === 0 ? {} : { additionalWritableRoots },
+      ...additionalReadableRoots.length === 0 ? {} : { additionalReadableRoots },
       ...this.protectedRoots.length === 0 ? {} : { protectedRoots: this.protectedRoots },
       ...shared ? { readableRoots: [workspaceRoot, ...gitDir === undefined ? [] : [gitDir]] } : {},
       ...session === undefined ? {} : { sessionId: session.id },
     }
+  }
+
+  /**
+   * The other workspace folders of a session's owner on this device, where the deployment grants reading them.
+   * @param session - the session; one without an owner gets none.
+   * @param workspaceRoot - the session's own workspace root, which is left out.
+   * A workspace linked to a shared project is left out: other members write its files.
+   * @returns absolute folder paths; empty where the Host has no workspace registry.
+   */
+  private ownerWorkspaces(session: Session, workspaceRoot: string): string[] {
+    const owner = session.header.owner
+    if (!this.ownerWorkspaceReads || owner === undefined) return []
+    // Each folder as the registry names it and as it resolves, so a path through a symlinked data directory matches.
+    return [...(this.ctx.get('workspaceRegistry')?.list() ?? []).flatMap(workspace => (
+      workspace.kind === 'folder' && workspace.owner === owner && workspace.path !== undefined
+      && resolveWorkspaceRoot(workspace.path) !== workspaceRoot
+      && this.ctx.bail('workspace/shared-project', workspace.id) === undefined
+        ? [resolvePath(workspace.path), resolveWorkspaceRoot(workspace.path)]
+        : []
+    ))].filter((root, index, roots) => roots.indexOf(root) === index)
   }
 
   /**

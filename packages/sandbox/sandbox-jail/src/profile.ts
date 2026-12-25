@@ -90,7 +90,8 @@ export interface JailArgs {
 /**
  * Build the complete jail argv prefix for one call.
  * @param profile - the deployment's jail inputs.
- * @param policy - the call's confined policy; its roots are already checked to belong to one account.
+ * @param policy - the call's confined policy; its roots, the readable ones included, are already checked to belong to
+ * one account.
  * @param readOnlyFiles - further existing host files mounted read-only at the same path, such as the session's attachments
  * and the resources of the skills it loaded.
  * @param egressDir - the calling account's egress socket directory; required when `profile.egress` is set.
@@ -121,10 +122,11 @@ export function jailArgs(
   args.push('--dev', '/dev', '--proc', '/proc', '--size', size, '--tmpfs', '/tmp', '--size', size, '--tmpfs', '/dev/shm')
   const opens: JailArgs['opens'] = []
   const user = profile.sandboxUser
-  for (const root of roots) {
-    const source = user === undefined ? root : join(user.accountsPath, relative(user.accountsRoot, root))
-    args.push(writable ? '--bind' : '--ro-bind', source, root)
-  }
+  const sourceOf = (root: string): string => user === undefined ? root : join(user.accountsPath, relative(user.accountsRoot, root))
+  // Before the writable roots, so a writable folder inside a readable one stays writable. A folder that is gone by
+  // the time the command starts is left out instead of failing the command.
+  for (const root of policy.additionalReadableRoots ?? []) args.push('--ro-bind-try', sourceOf(root), root)
+  for (const root of roots) args.push(writable ? '--bind' : '--ro-bind', sourceOf(root), root)
   for (const file of readOnlyFiles) {
     if (user === undefined) {
       // A bind keeps the host file's own mode, so an executable stays executable.

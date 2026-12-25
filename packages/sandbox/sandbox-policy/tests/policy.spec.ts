@@ -15,14 +15,14 @@ import SandboxPolicyService, { SANDBOX_MODES, setSandboxMode } from '@aeven/sand
 import SessionProjectionRegistry from '@aeven/session-projection'
 import SystemPrompt, { renderContextSnapshot, renderPrompt } from '@aeven/system-prompt'
 
-async function mounted(config: { mode?: 'read-only' | 'workspace-write' | 'danger-full-access'; workspaceRoot?: string } = {}) {
+async function mounted(config: { mode?: 'read-only' | 'workspace-write' | 'danger-full-access'; workspaceRoot?: string; ownerWorkspaceReads?: boolean } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SandboxPolicyService, config)
   return ctx
 }
 
-function session(id: string, cwd?: string, project?: string): Session {
+function session(id: string, cwd?: string, project?: string, owner?: string): Session {
   const sessionId = SessionId(id)
   return Session.create(sessionId, undefined, {
     version: 0,
@@ -31,7 +31,8 @@ function session(id: string, cwd?: string, project?: string): Session {
     isSeeded: false,
     ...cwd === undefined ? {} : { cwd },
     ...project === undefined ? {} : { project },
-  })
+    ...owner === undefined ? {} : { owner },
+  } as never)
 }
 
 function agentFor(activeSession: Session): Agent {
@@ -160,6 +161,33 @@ describe('SandboxPolicyService', () => {
     const mine = ctx.sandboxPolicy.resolve({ session: session('sess-mine', '/projects/mine') })
     expect(mine.mode).toBe('danger-full-access')
     expect(mine.readableRoots).toBeUndefined()
+  })
+
+  it('grants reading the owner\'s other workspace folders where the deployment turns it on', async () => {
+    const workspaces = [
+      { id: 'ws-now', kind: 'folder', owner: 'alice', path: '/accounts/alice/now' },
+      { id: 'ws-earlier', kind: 'folder', owner: 'alice', path: '/accounts/alice/earlier' },
+      { id: 'ws-shared', kind: 'folder', owner: 'alice', path: '/accounts/alice/shared' },
+      { id: 'ws-bob', kind: 'folder', owner: 'bob', path: '/accounts/bob/site' },
+      { id: 'ws-chats', kind: 'chats', owner: 'alice', path: '/accounts/alice/chats' },
+      { id: 'ws-elsewhere', kind: 'folder', owner: 'alice' },
+    ]
+    const registry = { list: () => workspaces, sessionWorkspace: () => undefined } as never
+    const on = await mounted({ mode: 'workspace-write', workspaceRoot: '/fallback', ownerWorkspaceReads: true })
+    on.provide('workspaceRegistry', registry)
+    on.on('workspace/shared-project', id => (id === 'ws-shared' ? 'project-1' : undefined))
+
+    expect(on.sandboxPolicy.resolve({ session: session('sess-now', '/accounts/alice/now', undefined, 'alice') }).additionalReadableRoots)
+      .toEqual([resolve('/accounts/alice/earlier')])
+    // A shared project's chat runs what other members wrote, a session without an owner has no folders of its own,
+    // and an agentless call has no session.
+    expect(on.sandboxPolicy.resolve({ session: session('sess-project', '/accounts/alice/now', 'project-1', 'alice') }).additionalReadableRoots).toBeUndefined()
+    expect(on.sandboxPolicy.resolve({ session: session('sess-nobody', '/accounts/alice/now') }).additionalReadableRoots).toBeUndefined()
+    expect(on.sandboxPolicy.resolve().additionalReadableRoots).toBeUndefined()
+
+    const off = await mounted({ mode: 'workspace-write', workspaceRoot: '/fallback' })
+    off.provide('workspaceRegistry', registry)
+    expect(off.sandboxPolicy.resolve({ session: session('sess-off', '/accounts/alice/now', undefined, 'alice') }).additionalReadableRoots).toBeUndefined()
   })
 
   it('uses the configured root when a session has no cwd', async () => {
