@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-an-unreadable-produced-file-is-refused-not-fatal.md
-2026-12-25-an-unreadable-produced-file-is-refused-not-fatal.md: 8757d0f928b4b323365a9822ae684fc1d126126f
-2026-12-25-an-unreadable-produced-file-is-refused-not-fatal.zh.md: 72e5e32443d1bda5b4df7c84ee0ce7b991a74874
+2026-12-25-an-unreadable-produced-file-is-refused-not-fatal.md: f8074d7e2a294b5b4c80e6863646d0fa2139da9f
+2026-12-25-an-unreadable-produced-file-is-refused-not-fatal.zh.md: 5fb164d98815731850c5fefd7ec853072e2197d4

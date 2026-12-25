@@ -21,4 +21,4 @@ Status: implemented
 
 ## Consequences
 
-Host 进程无权读取的文件不保留副本，会话继续。artifacts Host 为什么在托管 Host 上解析出会话工作区之外的绝对路径，是另一个问题，本次改动不回答。
+Host 进程无权读取的文件不保留副本，会话继续。[受限读取同样约束 artifacts Host](2026-12-25-confined-reads-bind-the-artifacts-host.zh.md) 让限制读取的 Host 上的 artifacts Host 根本不再解析这类路径。

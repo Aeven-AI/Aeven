@@ -21,4 +21,4 @@ The hosted Host exited by itself several times within twenty minutes, each time 
 
 ## Consequences
 
-A file the Host process may not read keeps no stored copy and the conversation continues. Why the artifacts Host resolved an absolute path outside the conversation's workspace on a hosted Host is a separate question that this change does not answer.
+A file the Host process may not read keeps no stored copy and the conversation continues. [Confined reads bind the artifacts Host](2026-12-25-confined-reads-bind-the-artifacts-host.md) stops the artifacts Host from resolving such a path at all on a Host that confines reads.
