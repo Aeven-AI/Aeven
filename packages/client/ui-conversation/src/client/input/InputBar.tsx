@@ -97,6 +97,16 @@ function matchMentionGhost(draft: string, names: readonly string[]): MentionGhos
   }
 }
 
+/**
+ * Give the focus back after a send on a touch screen, where the on-screen keyboard covers the reply the send starts.
+ * A device with a fine pointer keeps the focus, so the next message can be typed at once.
+ */
+function leaveFieldOnTouch(): void {
+  if (typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches) return
+  const { activeElement } = document
+  if (activeElement instanceof HTMLElement) activeElement.blur()
+}
+
 export type InputBarProps = ComposerBarProps
 
 export const InputBar = memo(function InputBar({
@@ -533,6 +543,7 @@ export const InputBar = memo(function InputBar({
           accelerated ? 'accelerated' : 'enter',
           g.subagent === null,
         ))
+        leaveFieldOnTouch()
       },
       intakeFiles: (files) => { gate.current.intakeAttachments(files) },
       pasteText: (text) => {
@@ -629,6 +640,7 @@ export const InputBar = memo(function InputBar({
     // The button is the plain-Enter gesture: during a running turn it follows the Queue/Steer preference.
     passOver()
     keyboard.submit(resolveSubmitMode(running, 'enter', subagent === null))
+    leaveFieldOnTouch()
   }
 
   const rawHint = claimActive && input.claim.hint !== undefined
