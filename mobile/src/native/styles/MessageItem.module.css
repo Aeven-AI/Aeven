@@ -20,22 +20,26 @@
   }
 }
 
-/* A sent message comes up from below as it fades in, and into focus on the way (`message-arrival.ts` sets the mark). */
+/* A sent message comes up from below as it fades in, and into focus on the way (`message-arrival.ts` sets the mark).
+   The stops slow the rise down by hand, so that most of it is still to come when the message can be seen. */
 .enter {
-  animation: message-enter 280ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: message-enter 420ms linear both;
 }
 
 @keyframes message-enter {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0px); }
+  0% { opacity: 0; transform: translateY(30px); }
+  25% { opacity: 0.75; transform: translateY(17px); }
+  50% { opacity: 1; transform: translateY(8px); }
+  75% { opacity: 1; transform: translateY(2px); }
+  100% { opacity: 1; transform: translateY(0px); }
 }
 
 .userRow[data-arriving] .bubble {
-  filter: blur(6px);
+  filter: blur(8px);
   transition: filter 1ms linear;
 }
 
 .userRow[data-arriving='in'] .bubble {
   filter: blur(0px);
-  transition: filter 240ms cubic-bezier(0, 0, 0.2, 1);
+  transition: filter 340ms cubic-bezier(0.2, 0, 0.2, 1);
 }
