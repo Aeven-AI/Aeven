@@ -440,6 +440,15 @@
   --avn-spinner-size: 16px;
 }
 
+/* A phone's card leaves the address field no room beside the role and the button, so the three stack full-width, one
+   per row, as a Modal's stacked footer does. */
+@media screen and (max-width: 640px) {
+  .togetherInvite {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
 /* The role control reads as text, with no pill behind it at rest or under the pointer. */
 .togetherInvite button[aria-haspopup='menu'],
 .togetherInvite button[aria-haspopup='menu']:hover:enabled,

@@ -237,6 +237,9 @@ export class CodeSource {
     this.run({ selection: { anchor: word.from, head: word.to } })
   }
 
+  /** Stretch the selection from the end that stays to a place. */
+  stretch(anchor: number, head: number): void { this.run({ selection: { anchor, head } }) }
+
   replace(text: string): void { this.active = undefined; this.run({ changes: { from: 0, to: this.state.doc.length, insert: text }, userEvent: 'input' }) }
   can(): SourceEditState {
     return { editable: this.editable, undo: undoDepth(this.state) > 0, redo: redoDepth(this.state) > 0, selection: !this.state.selection.main.empty }

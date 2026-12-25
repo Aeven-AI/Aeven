@@ -512,18 +512,28 @@
 }
 
 /* The index page's name covers its address `/`, which shows under the pointer and while typing. */
+/* A block, so that a word longer than its room starts at the room's edge and ends in an ellipsis; a centring flex row
+   would cut it at both ends. As high as its line, it stands in the middle between the pill's edges. */
 .siteHome {
   position: absolute;
   inset: 0 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  height: fit-content;
+  margin: auto 0;
   overflow: hidden;
+  text-align: center;
   color: inherit;
   font-size: 0.875rem;
   white-space: nowrap;
   text-overflow: ellipsis;
   pointer-events: none;
+}
+
+/* A phone's pill is too short to hold free at its end the room the reload button takes at its start, so the word gets
+   that room and is no longer cut. */
+@media screen and (max-width: 640px) {
+  .siteHome {
+    inset: 0 8px 0 34px;
+  }
 }
 
 .sitePath[data-home]:not(:hover, :focus-within) .sitePathInput {

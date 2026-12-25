@@ -68,7 +68,11 @@ async function saveFile(url: string, name: string): Promise<void> {
   }
   const last = decodeURIComponent(address.pathname.split('/').at(-1) ?? 'file')
   let file: DiskFile
-  if (address.protocol === 'file:' || address.protocol === 'content:') await new DiskFile(url).copy(file = at(name || last))
+  // A file of a workspace the phone keeps a copy of is saved from that copy, which needs no connection.
+  const plain = new URL(address.href)
+  plain.searchParams.delete('download')
+  const kept = address.protocol === 'file:' || address.protocol === 'content:' ? url : typeof window.fileOnPhone === 'function' ? (window.fileOnPhone as (url: string) => string)(plain.href) : undefined
+  if (kept !== undefined && kept !== plain.href) await new DiskFile(kept).copy(file = at(name || decodeURIComponent(kept.split('/').at(-1) ?? 'file')))
   else {
     const response = await (window['fetch'] as typeof fetch)(address.href, { credentials: 'include' })
     if (!response.ok) throw new Error(`The file could not be loaded (${String(response.status)})`)

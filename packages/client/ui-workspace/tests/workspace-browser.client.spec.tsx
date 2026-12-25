@@ -1488,6 +1488,27 @@ describe('WorkspaceBrowser', () => {
       expect(screen.queryByRole('alert')).toBeNull()
     })
 
+    it('lists the reader as the owner while the Workspace is not shared yet', async () => {
+      const scope = globalThis as { __AVN_AEVEN_READER__?: { displayName?: string } }
+      scope.__AVN_AEVEN_READER__ = { displayName: 'Robin' }
+      try {
+        const refused = vi.fn(() => Promise.resolve('failed' as const))
+        const together = {
+          load: vi.fn(() => Promise.resolve(null)),
+          invite: refused, setRole: refused, remove: refused, cancelInvite: refused, handOver: refused,
+          shareChats: vi.fn(() => Promise.resolve(0)),
+        }
+        mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, together })
+        fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: '共同协作' }))
+        await screen.findByLabelText('邮箱地址')
+        const row = screen.getByText('Robin').closest('li')
+        expect(row?.textContent).toBe('Robin所有者')
+      } finally {
+        delete scope.__AVN_AEVEN_READER__
+      }
+    })
+
     describe('a shared Workspace', () => {
       const shared = { ...workspace('alpha', [], 'Alpha'), shared: true }
       const owned = (role: 'owner' | 'admin' | 'member' = 'owner') => ({
