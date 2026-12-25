@@ -1494,7 +1494,8 @@ describe('WorkspaceBrowser', () => {
       try {
         const refused = vi.fn(() => Promise.resolve('failed' as const))
         const together = {
-          load: vi.fn(() => Promise.resolve(null)), invite: refused, setRole: refused, remove: refused, cancelInvite: refused, handOver: refused,
+          load: vi.fn(() => Promise.resolve(null)),
+          invite: refused, setRole: refused, remove: refused, cancelInvite: refused, handOver: refused,
           shareChats: vi.fn(() => Promise.resolve(0)),
         }
         mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, together })

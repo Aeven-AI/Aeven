@@ -513,12 +513,13 @@
 
 /* The index page's name covers its address `/`, which shows under the pointer and while typing. */
 /* A block, so that a word longer than its room starts at the room's edge and ends in an ellipsis; a centring flex row
-   would cut it at both ends. */
+   would cut it at both ends. As high as its line, it stands in the middle between the pill's edges. */
 .siteHome {
   position: absolute;
   inset: 0 34px;
+  height: fit-content;
+  margin: auto 0;
   overflow: hidden;
-  line-height: 30px;
   text-align: center;
   color: inherit;
   font-size: 0.875rem;
