@@ -189,7 +189,11 @@ function reportPending(ctx: Context): void {
 
 /** Run the client until its session ends, then again from the sign-in screen. */
 async function runOnce(): Promise<void> {
-  const ended = new Promise<void>((resolve) => { const stop = auth.onSessionEnded(() => { stop(); resolve() }) })
+  const ended = new Promise<void>((resolve) => {
+    const stop = auth.onSessionEnded(() => { stop(); resolve() })
+    // A sign-out here ends no session by itself: its caller loads the page again, which is this.
+    window.reload = () => { stop(); resolve() }
+  })
   await signIn()
   const reader = auth.publishedReader()
   if (reader !== undefined) {
@@ -248,6 +252,7 @@ export async function boot(): Promise<void> {
       await levelSignIn(host)
       return response
     }
+    window.left = auth.pageIsLeaving
     installShell()
     trace('[boot] painted')
     const [page] = await Promise.all([loadPage(), loadStorage()])

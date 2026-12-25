@@ -941,7 +941,11 @@ class DomLocation {
   move(next: URL): void { this.url = next }
   assign(value: string): void {
     const next = new URL(value, this.url.href)
-    if (next.host === this.url.host) { window.history.pushState(null, '', next.href); window.dispatchEvent(new DomEvent('popstate', { state: null })) } else window.open(next.href)
+    if (next.host !== this.url.host) { window.open(next.href); return }
+    // A page that has left its session cannot go on as the same document: the address is loaded anew, as in a browser.
+    if (window.left?.() === true) { window.history.replaceState(null, '', next.href); window.reload?.(); return }
+    window.history.pushState(null, '', next.href)
+    window.dispatchEvent(new DomEvent('popstate', { state: null }))
   }
   replace(value: string): void { this.assign(value) }
   reload(): void { window.reload?.() }
@@ -1138,7 +1142,10 @@ export interface DomWindow extends DomTarget {
   readonly localStorage: DomStorage
   readonly sessionStorage: DomStorage
   open(url?: string | URL, target?: string): PendingWindow | null
+  /** Set by the app: starts the client again from its sign-in check, as a browser loads the page again. */
   reload?: () => void
+  /** Set by the app: whether the page has left its session, so that a new address is a new load and no route change. */
+  left?: () => boolean
   /** Set by the app: opens a link outside the conversation. */
   openLink?: (url: string) => void
   /** Set by the app: hands a file to the phone. */
