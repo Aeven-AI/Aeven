@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-25-a-send-on-a-touch-screen-gives-the-focus-back-and-a-sign-out-restarts-the-native-client.md
+2026-12-25-a-send-on-a-touch-screen-gives-the-focus-back-and-a-sign-out-restarts-the-native-client.md: 72efaedd5a830bb70f50b8e181c22416716028f5
+2026-12-25-a-send-on-a-touch-screen-gives-the-focus-back-and-a-sign-out-restarts-the-native-client.zh.md: fbf4827f2d92b336da677bef41214279d58d55fe
