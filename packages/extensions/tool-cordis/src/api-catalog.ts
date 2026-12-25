@@ -11220,7 +11220,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionPendingInput',
-    declaration: 'export interface SessionPendingInput {\n    readonly sessionId: SessionId;\n    readonly requestId: string;\n    readonly content: readonly unknown[];\n    readonly author: SessionInputAuthor;\n    readonly at: number;\n    readonly resent?: true;\n    readonly steer?: true;\n}',
+    declaration: 'export interface SessionPendingInput {\n    readonly sessionId: SessionId;\n    readonly requestId: string;\n    readonly content: readonly unknown[];\n    readonly author: SessionInputAuthor;\n    readonly at: number;\n    readonly resent?: true;\n    readonly steer?: true;\n    readonly taken?: true;\n}',
   },
   {
     name: 'SessionPersistenceRevision',

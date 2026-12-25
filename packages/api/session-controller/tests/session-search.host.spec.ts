@@ -103,7 +103,7 @@ function installSearchQuery(
 describe('session.search', () => {
   it('rejects search when the query service is absent', async () => {
     const ctx = await baseContext()
-    const list = new ApiSessionList(ctx)
+    const list = new ApiSessionList(ctx, () => false)
 
     await expect(list.search('query', new AbortController().signal)).rejects.toMatchObject({
       code: 'gateway/internal',
@@ -226,7 +226,7 @@ describe('session.search', () => {
       })
       installSearchQuery(ctx, searchSessions)
 
-      const result = await new ApiSessionList(ctx).search('the plan', new AbortController().signal)
+      const result = await new ApiSessionList(ctx, () => false).search('the plan', new AbortController().signal)
       expect(result).toEqual({ items: [{ sessionId: 'chat', seq: later, snippet: 'after' }], hasMore: false })
       expect(searchSessions.mock.calls.slice(1).map(([request]) => request)).toEqual([chat.id, quiet.id].map(id => ({
         query: 'the plan',
@@ -285,7 +285,7 @@ describe('session.search', () => {
       } as never))
       // The query binds the persistence service once its fiber starts.
       await new Promise(resolve => setImmediate(resolve))
-      const list = new ApiSessionList(ctx)
+      const list = new ApiSessionList(ctx, () => false)
       const expected = { items: [{ sessionId: 'stored', seq: later, snippet: 'after' }], hasMore: false }
 
       expect(await list.search('the plan', new AbortController().signal)).toEqual(expected)
@@ -331,7 +331,7 @@ describe('session.search', () => {
       })
       installSearchQuery(ctx, searchSessions)
 
-      const result = await new ApiSessionList(ctx).search('tulips', new AbortController().signal)
+      const result = await new ApiSessionList(ctx, () => false).search('tulips', new AbortController().signal)
       expect(result.items.map(item => item.sessionId)).toEqual([own.id, chat.id])
       expect(searchSessions.mock.calls[0]?.[0].sessionFilters)
         .toEqual([{ kind: 'owner-or-project', owners: ['cas'], projects: ['p-1'] }])

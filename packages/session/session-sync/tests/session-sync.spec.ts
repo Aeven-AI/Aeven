@@ -966,6 +966,9 @@ describe('session mirror', () => {
     expect(b.pendingInputs()).toMatchObject(waiting)
     expect(b.pendingInputs('other' as never)).toEqual([])
     await vi.waitFor(() => { expect(authors).toEqual([{ device: deviceB.id, name: 'phone' }]) })
+    // While the other device applies it, the sender reads it as taken; the device applying it does not.
+    await vi.waitFor(() => { expect(b.pendingInputs()).toMatchObject([{ requestId: 'r-phone', taken: true }]) })
+    expect(a.pendingInputs('shared' as never)[0]?.taken).toBeUndefined()
     changed.length = 0
     admit.resolve(undefined)
     await vi.waitFor(() => { expect(b.pendingInputs()).toEqual([]) })

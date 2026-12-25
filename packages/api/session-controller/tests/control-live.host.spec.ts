@@ -12,7 +12,7 @@ import SessionProjectionRegistry from '@aeven/session-projection'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionControlController } from '../src/control.ts'
 
-async function harness(options: { owner?: string; handoff?: boolean } = {}) {
+async function harness(options: { owner?: string; handoff?: boolean; remoteTurnEndMs?: number } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
@@ -23,16 +23,26 @@ async function harness(options: { owner?: string; handoff?: boolean } = {}) {
   ctx.agents.register(agent)
   const published: Array<[string, string, unknown]> = []
   let shared: unknown
+  let lapsed: unknown
   if (options.handoff !== false) {
     ctx.provide('sessionHandoff', {
       publishLive: (owner: string, id: string, live: unknown) => { published.push([owner, id, live]) },
       liveOf: () => shared,
-      lapsedLiveOf: () => undefined,
+      lapsedLiveOf: () => lapsed,
       pendingInputs: () => [],
     } as never)
   }
-  const control = new SessionControlController(ctx, 1_000, 100)
-  return { ctx, control, agent, inbox, published, share: (value: unknown) => { shared = value } }
+  // This Host's copy of a session another device writes, as imports have filled it so far.
+  const imported: Array<{ type: string; data: unknown }> = []
+  ctx.provide('sessionQuery', {
+    observeSession: () => Promise.resolve({ events: [...imported], [Symbol.dispose]: () => {} }),
+  } as never)
+  const control = new SessionControlController(ctx, 1_000, 100, options.remoteTurnEndMs ?? 60_000)
+  return {
+    ctx, control, agent, inbox, published, imported,
+    share: (value: unknown) => { shared = value },
+    lapse: (value: unknown) => { lapsed = value },
+  }
 }
 
 const message = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
@@ -136,6 +146,72 @@ describe('live session state across devices', () => {
   })
 })
 
+describe('a turn another device finished', () => {
+  const remote = SessionId('remote-session')
+  const running = { running: true, queue: [], interactions: [], turn: 3 }
+  const start = async (options: { remoteTurnEndMs?: number } = {}) => {
+    const bench = await harness({ owner: 'owner-1', ...options })
+    const status = vi.fn()
+    bench.ctx.on('api-session/status', status)
+    bench.imported.push({ type: 'turn/end', data: { turn: 2 } })
+    bench.share(running)
+    bench.ctx.emit('session-handoff/live', 'owner-1', remote)
+    expect(status).toHaveBeenLastCalledWith('remote-session', true)
+    return { ...bench, status }
+  }
+
+  it('keeps showing as running until its end is in this device\'s copy of the log', async () => {
+    const { ctx, control, imported, share, status } = await start()
+    // The device cleared its running state; its events have not arrived.
+    share(undefined)
+    ctx.emit('session-handoff/live', 'owner-1', remote)
+    imported.push({ type: 'turn/start', data: { turn: 3 } })
+    ctx.emit('session-handoff/imported', 'owner-1', remote)
+    await new Promise((resolve) => { setImmediate(resolve) })
+    expect(status).toHaveBeenLastCalledWith('remote-session', true)
+    expect(control.awaitsEnd(remote)).toBe(true)
+    imported.push({ type: 'turn/end', data: { turn: 3 } })
+    ctx.emit('session-handoff/imported', 'owner-1', remote)
+    await vi.waitFor(() => { expect(status).toHaveBeenLastCalledWith('remote-session', false) })
+    expect(control.awaitsEnd(remote)).toBe(false)
+  })
+
+  it('stops showing as running at once when its end arrived first', async () => {
+    const { ctx, imported, share, status } = await start()
+    imported.push({ type: 'turn/start', data: { turn: 3 } }, { type: 'turn/end', data: { turn: 3 } })
+    share(undefined)
+    ctx.emit('session-handoff/live', 'owner-1', remote)
+    await vi.waitFor(() => { expect(status).toHaveBeenLastCalledWith('remote-session', false) })
+  })
+
+  it('stops showing as running after the time limit when its end never arrives', async () => {
+    const { ctx, share, status } = await start({ remoteTurnEndMs: 20 })
+    share(undefined)
+    ctx.emit('session-handoff/live', 'owner-1', remote)
+    expect(status).toHaveBeenLastCalledWith('remote-session', true)
+    await vi.waitFor(() => { expect(status).toHaveBeenLastCalledWith('remote-session', false) })
+  })
+
+  it('is not waited for when the device stopped confirming it mid-turn', async () => {
+    const { ctx, control, share, lapse, status } = await start()
+    share(undefined)
+    lapse({ runner: { device: 'd-1', name: 'laptop' }, live: running })
+    ctx.emit('session-handoff/live', 'owner-1', remote)
+    expect(status).toHaveBeenLastCalledWith('remote-session', false)
+    expect(control.awaitsEnd(remote)).toBe(false)
+  })
+
+  it('gives way to the next turn that device starts', async () => {
+    const { ctx, control, share, status } = await start()
+    share(undefined)
+    ctx.emit('session-handoff/live', 'owner-1', remote)
+    share({ ...running, turn: 4 })
+    ctx.emit('session-handoff/live', 'owner-1', remote)
+    expect(status).toHaveBeenLastCalledWith('remote-session', true)
+    expect(control.awaitsEnd(remote)).toBe(false)
+  })
+})
+
 describe('messages no device has applied yet', () => {
   const author = { device: 'phone-id', name: 'phone' }
   const content = [{ type: 'text', text: 'from the phone' }]
@@ -164,6 +240,22 @@ describe('messages no device has applied yet', () => {
     share({ running: true, queue: [held], interactions: [] })
     ctx.emit('session-handoff/inputs', 'owner-1', 'remote' as never)
     await vi.waitFor(() => { expect(queues().at(-1)).toEqual([held]) })
+    abort.abort()
+    await reading
+  })
+
+  it('are not listed as waiting while the device running the turn applies them', async () => {
+    const { ctx, control, share } = await harness({ owner: 'owner-1' })
+    // The message that started the turn stays in the inbox, marked taken, until that device has applied it.
+    const pending = [{ sessionId: 'remote', requestId: 'r-phone', content, author, at: 1, taken: true }]
+    Object.assign(ctx.get('sessionHandoff') as object, { pendingInputs: () => pending })
+    const abort = new AbortController()
+    const frames: Array<{ type: string; items?: unknown }> = []
+    const reading = (async () => { for await (const frame of control.control(abort.signal)) frames.push(frame) })()
+    await vi.waitFor(() => { expect(frames).toHaveLength(1) })
+    share({ running: true, queue: [], interactions: [], claimed: ['m1'], turn: 1 })
+    ctx.emit('session-handoff/live', 'owner-1', 'remote' as never)
+    await vi.waitFor(() => { expect(frames.at(-1)).toMatchObject({ type: 'queue', items: [] }) })
     abort.abort()
     await reading
   })

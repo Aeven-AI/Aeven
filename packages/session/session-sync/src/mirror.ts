@@ -749,7 +749,7 @@ const ATTACHMENT_ID = /sha256:[a-f0-9]{64}/g
 const ONE_ATTACHMENT_ID = /^sha256:[a-f0-9]{64}$/
 
 /** What a waiting input shows: the content of a message, or the text replacing an edited one. */
-function pendingOf(entry: InboxEntry, name: string): SessionPendingInput | undefined {
+function pendingOf(entry: InboxEntry, name: string, taken: boolean): SessionPendingInput | undefined {
   const { operation, request } = entry.input
   if (operation !== 'prompt' && operation !== 'edit') return undefined
   const { requestId, content, text, resent, mode, turn } = request as {
@@ -767,6 +767,7 @@ function pendingOf(entry: InboxEntry, name: string): SessionPendingInput | undef
     author: { device: entry.from, name }, at: entry.at,
     ...resent === true ? { resent: true } : {},
     ...operation === 'prompt' && mode === 'steer' && typeof turn === 'number' ? { steer: true } : {},
+    ...taken ? { taken: true } : {},
   }
 }
 
@@ -2991,7 +2992,14 @@ export class SessionMirror {
     return [...this.pending().entries()]
       .filter(([, entry]) => sessionId === undefined || entry.session === sessionId)
       .sort(([left], [right]) => left.localeCompare(right))
-      .flatMap(([, entry]) => pendingOf(entry, this.devices()?.get(entry.from)?.name ?? '') ?? [])
+      .flatMap(([, entry]) => pendingOf(entry, this.devices()?.get(entry.from)?.name ?? '', this.takenElsewhere(entry)) ?? [])
+  }
+
+  /** Whether another device applies an input now and still confirms that it does. */
+  private takenElsewhere(entry: InboxEntry): boolean {
+    const { taken } = entry
+    return taken !== undefined && taken.device !== this.device() && !this.away(taken.device)
+      && accountNow() - taken.at < this.tuning.inputExpiryMs
   }
 
   /**
