@@ -226,12 +226,13 @@ export class MessageShareService extends TypertRemoteService {
     if ('ok' in located) return located
     const { owner, inspection, target } = located
     const attachments = this.ctx.get('attachments')
-    const workspaces = this.ctx.get('workspaceRegistry')
+    // A picture is embedded only from the sharing account's own workspaces, as a workspace is reachable only by its owner.
+    const own = (this.ctx.get('workspaceRegistry')?.list() ?? []).filter(workspace => workspace.owner === owner)
     const snapshot = await buildSnapshot(target, {
       cwd: inspection.meta.cwd,
-      workspaceRoots: workspaces?.list().map(workspace => workspace.path).filter((path): path is string => path !== undefined) ?? [],
+      workspaceRoots: own.map(workspace => workspace.path).filter((path): path is string => path !== undefined),
       workspaceMount: this.workspaceMount,
-      workspaceRoot: id => workspaces?.list().find(workspace => workspace.id === id)?.path,
+      workspaceRoot: id => own.find(workspace => workspace.id === id)?.path,
       readAttachment: async (ref) => {
         if (attachments === undefined) return undefined
         // The share-size copy keeps the request small; a store that cannot derive one sends the stored image.

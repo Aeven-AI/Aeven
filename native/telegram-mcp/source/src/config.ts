@@ -48,6 +48,8 @@ export interface Config {
   readOnly: boolean;
   /** Where download_media puts files by default. */
   downloadDir: string;
+  /** Folders send_file reads from and download_media writes into; empty allows any path. */
+  readRoots: readonly string[];
   /** Dialogs per page of the chat-resolution cache; older pages load on demand. */
   dialogLimit: number;
   /** Seconds before the dialog cache is refetched. */
@@ -62,12 +64,18 @@ export interface Config {
   healthInterval: number;
 }
 
+const readRoots = (process.env.TELEGRAM_MCP_READ_ROOTS ?? "").split(path.delimiter).filter((root) => root !== "");
+if (!readRoots.every((root) => path.isAbsolute(root))) {
+  throw new Error("TELEGRAM_MCP_READ_ROOTS must list absolute paths");
+}
+
 export const config: Config = {
   apiId: num(process.env.TELEGRAM_API_ID, 0),
   apiHash: process.env.TELEGRAM_API_HASH || "",
   sessionFile: process.env.TELEGRAM_SESSION_FILE || path.join(HOME_DIR, "session"),
   readOnly: bool(process.env.TELEGRAM_MCP_READ_ONLY),
   downloadDir: process.env.TELEGRAM_MCP_DOWNLOAD_DIR || path.join(HOME_DIR, "downloads"),
+  readRoots,
   dialogLimit: num(process.env.TELEGRAM_MCP_DIALOG_LIMIT, 400),
   dialogTtl: num(process.env.TELEGRAM_MCP_DIALOG_TTL, 120),
   timezone: process.env.TELEGRAM_MCP_TZ || undefined,

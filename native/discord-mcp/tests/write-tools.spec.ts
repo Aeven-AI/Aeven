@@ -1,8 +1,8 @@
 /** The writing tools: local validation before any request, and the multipart upload body. */
 
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { connectServer, json, resultText, stubFetch, TEST_AUTHORIZATION, TEST_ENV, TEST_GUILD, type FetchStub, type Session } from './harness.ts'
 
@@ -185,6 +185,26 @@ describe('send_file', () => {
     expect(result.isError).toBe(true)
     expect(resultText(result)).toMatch(/The file is 64 bytes, larger than the 8 bytes this connector may upload/u)
     expect(installed.requests).toEqual([])
+  })
+
+  it('uploads a file from the allowed folder only', async () => {
+    const inside = await scratch('inside.txt', 'mine')
+    const outside = await scratch('outside.txt', 'theirs')
+    const linked = join(dirname(inside), 'linked.txt')
+    await symlink(outside, linked)
+    const installed = stub(() => json({ id: MESSAGE, channel_id: CHANNEL }))
+    const session = await open({ ...TEST_ENV, DISCORD_READ_ROOTS: dirname(inside) })
+
+    for (const path of [outside, linked]) {
+      const refused = await session.client.callTool({ name: 'send_file', arguments: { channel_id: CHANNEL, file_path: path } })
+      expect(refused.isError).toBe(true)
+      expect(resultText(refused)).toMatch(/Only files in your own Æven folder can be uploaded/u)
+    }
+    expect(installed.requests).toEqual([])
+
+    const sent = await session.client.callTool({ name: 'send_file', arguments: { channel_id: CHANNEL, file_path: inside } })
+    expect(sent.isError).toBeFalsy()
+    expect(await ((installed.requests[0]?.body as FormData).get('files[0]') as File).text()).toBe('mine')
   })
 })
 

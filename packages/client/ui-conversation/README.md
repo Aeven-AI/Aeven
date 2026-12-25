@@ -63,6 +63,9 @@ After a completed turn the empty composer shows the `nextPrompt` projection of [
 On a phone, Æven's reply plays light taps as its text streams into the chat on screen, at most one per 90 ms, while Settings › Appearance's **Vibration** switch is on, as it is until the reader turns it off on that device. The mobile app plays the system's selection haptic through its `haptics` capability. Android browsers pulse through the Vibration API. WebKit on iPhone has no Vibration API, so a tap toggles a hidden `<input type="checkbox" switch>`, which plays the system's selection haptic. Devices with none of these routes show no row ([decision](../../../.agents/notes/implemented/feature/2026-12-10-reply-haptics.md)).
 
 <a id="temporary-composer-entries"></a>
+
+`ConversationRoot` publishes the composer seat's measured height as `--avn-composer-seat-height`. While the height moves, as in a fold of the to-dos, only the layer above the composer takes it; the root, whose value restyles the whole transcript, takes it once the seat has kept one height for 120 ms ([decision](../../../.agents/notes/implemented/bug-fix/2026-12-25-a-moving-composer-height-reaches-the-root-once-it-rests.md)).
+
 ## Temporary composer entries
 
 `conversation.composer` is a generic chain. Its complete owner currency is:

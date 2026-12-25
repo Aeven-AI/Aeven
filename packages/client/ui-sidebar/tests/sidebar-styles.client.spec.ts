@@ -97,6 +97,20 @@ describe('SidebarRoot.module.css', () => {
     }
   })
 
+  it('slides at its open width where it overlays the conversation, and empties before a tenth of the way out', () => {
+    const start = css.lastIndexOf('@media screen and (max-width: 1024px) {')
+    const overlay = css.slice(start, css.indexOf('@media', start + 1)).replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ')
+    const duration = 'var(--dsw-aeven-sidebar-transition-duration)'
+    const slide = `transform ${duration} var(--dsw-aeven-sidebar-transition-timing)`
+    // Nothing changes width on the way, so nothing is laid out: the column moves and the rows move back inside it.
+    expect(overlay).toContain(`.root .content { width: var(--dsw-aeven-sidebar-width); transform: translateX(calc(-1 * var(--dsw-aeven-sidebar-width))); transition: ${slide}; }`)
+    expect(overlay).toContain(`.root .sideContentInner { transform: translateX(var(--dsw-aeven-sidebar-width)); transition: ${slide}; }`)
+    // The slide's curve has moved the edge a tenth of its way after 4.2% of its time; the rows are gone by then.
+    expect(overlay).toContain(`.root .sideContent { width: 100%; transition: opacity calc(${duration} * 0.045) linear; }`)
+    // Folded, the header's seats stand unseen over the conversation's bar and take no press meant for it.
+    expect(overlay).toContain('.root:not(.visible) .headerLeading > *, .root:not(.visible) .headerActions > * { pointer-events: none; }')
+  })
+
   it('keeps the slotted brand row at the full artwork height', () => {
     expect(declarations('.brandIdentity')?.get('height')).toBe('24px')
     expect(declarations('.brandName')?.get('height')).toBe('24px')

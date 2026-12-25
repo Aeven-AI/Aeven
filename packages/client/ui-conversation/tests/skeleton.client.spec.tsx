@@ -1024,6 +1024,34 @@ describe('ConversationRoot resident composer', () => {
     expect(root.style.getPropertyValue('--avn-chat-user-width')).toBe('')
   })
 
+  it('publishes a moving composer height to the layer above it, and to the root once it rests', () => {
+    vi.useFakeTimers()
+    try {
+      const b = mount(sessionSnapshotOf())
+      const root = b.view.container.querySelector('[data-phase]') as HTMLElement
+      const seat = b.view.container.querySelector('[data-composer-seat]') as HTMLElement
+      const chrome = b.view.container.querySelector('[data-conversation-chrome]') as HTMLElement
+      const height = (value: number): void => {
+        seat.getBoundingClientRect = () => ({ top: 0, height: value }) as DOMRect
+        act(() => { fireResize(seat) })
+      }
+      height(200)
+      act(() => { vi.runAllTimers() })
+      expect(root.style.getPropertyValue('--avn-composer-seat-height')).toBe('200px')
+      // A fold of the to-dos reports a height per frame. Each written on the
+      // root restyled every element of the transcript, which stuttered the fold.
+      height(260)
+      height(320)
+      expect(root.style.getPropertyValue('--avn-composer-seat-height')).toBe('200px')
+      expect(chrome.style.getPropertyValue('--avn-composer-seat-height')).toBe('320px')
+      act(() => { vi.runAllTimers() })
+      expect(root.style.getPropertyValue('--avn-composer-seat-height')).toBe('320px')
+      expect(chrome.style.getPropertyValue('--avn-composer-seat-height')).toBe('')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('drag → persist → window clamp round-trip on a width handle', () => {
     const b = mount(sessionSnapshotOf())
     const root = b.view.container.querySelector('[data-phase]') as HTMLElement

@@ -481,6 +481,7 @@ export function registerCuratedTools(server: McpServer, ctx: DiscordContext): vo
       filePath: file_path,
       payload,
       maxBytes: ctx.maxFileBytes,
+      readRoots: ctx.readRoots,
     })
     return toolText(sentMessageLine(ctx.guildId, message))
   })

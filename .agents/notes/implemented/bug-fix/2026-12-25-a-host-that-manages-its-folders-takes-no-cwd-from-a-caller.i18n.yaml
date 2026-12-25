@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-a-host-that-manages-its-folders-takes-no-cwd-from-a-caller.md
+2026-12-25-a-host-that-manages-its-folders-takes-no-cwd-from-a-caller.md: 47ba5d3c98ead72e4d446ace5890bfb275f344f6
+2026-12-25-a-host-that-manages-its-folders-takes-no-cwd-from-a-caller.zh.md: 561b5600a0d160baeff4f00933ce8055eb6c0125

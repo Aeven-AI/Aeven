@@ -2088,6 +2088,12 @@ export interface Config {
   discordVerifyIntervalMs: number
   /** Largest file one Discord `send_file` call uploads, in bytes; a larger one is refused before approval is asked. */
   discordMaxUploadBytes: number
+  /**
+   * Folder holding one working folder per account (`<root>/<owner>`), such as the managed root a jailed Host files
+   * each account's sessions under. A Discord server then uploads files only from its owner's folder; absent, it uploads
+   * any file the Host can read, which suits a single-user desktop Host only.
+   */
+  discordReadRoot?: string
   /** Time allowed for a Telegram daemon to bind its loopback port. */
   telegramStartupTimeoutMs: number
   /** Time a stopping Telegram daemon gets to exit cleanly before it is killed. */
@@ -2098,6 +2104,13 @@ export interface Config {
   telegramRestartDelayMs: number
   /** Longest restart delay; a daemon that ran this long resets the failure count. */
   telegramMaxRestartDelayMs: number
+  /**
+   * Folder holding one working folder per account (`<root>/<owner>`), such as the managed root a jailed Host files
+   * each account's sessions under. A signed-in Telegram account then sends files only from its owner's folder and saves
+   * media only there or in its own download folder; absent, it reads and writes any path the Host can, which suits a
+   * single-user desktop Host only.
+   */
+  telegramReadRoot?: string
   /** Time allowed for a WhatsApp daemon to bind its loopback port. */
   whatsappStartupTimeoutMs: number
   /** Time a stopping WhatsApp daemon gets to exit cleanly before it is killed. */

@@ -22,6 +22,7 @@ daemon entry under `aeven/` that the connector spawns.
 | `aeven/moderation.ts` | Aeven | Blocking, spam reports, and member administration: kick, ban, unban, list banned, promote, demote |
 | `aeven/groups.ts` | Aeven | Group and channel administration: create, join, leave, name and description, member permissions, invite links |
 | `aeven/api.ts` | Aeven | One raw tool that reaches every request class teleproto ships, apart from the refused namespaces |
+| `aeven/paths.ts` | Aeven | Which local file `send_file` may read and which folder `download_media` may write into under `TELEGRAM_MCP_READ_ROOTS` |
 | `scripts/build.ts` | Aeven | Compiles `source/` and `aeven/` into `dist/`; the connector spawns `dist/aeven/main.js` |
 | `tests/` | Aeven | Sign-in step handling, the HTTP surface, the served tool list, and the Aeven-owned tool helpers, without Telegram credentials |
 | `dist/` | build output, git-ignored | Emitted JavaScript; Node cannot strip types under `node_modules` |
@@ -38,8 +39,8 @@ upstream sync whose `source/` stops importing that file.
 
 ## Local modifications
 
-Every Aeven addition is a separate file under `aeven/`, apart from one edit to `source/` that an
-upstream sync must replay: the dialog cache pages.
+Every Aeven addition is a separate file under `aeven/`, apart from two edits to `source/` that an
+upstream sync must replay: the dialog cache pages, and the two file tools stay inside named folders.
 
 Upstream loaded only the `TELEGRAM_MCP_DIALOG_LIMIT` (400) most recent dialogs, so `list_chats`
 filters and chat lookups by id or title never saw older chats. `src/client.ts` now keeps a cursor
@@ -48,6 +49,13 @@ over the full dialog list and exports `findDialogs`, which loads older pages, on
 and the Aeven person lookups in `aeven/refs.ts` walk older pages only when no loaded dialog matches,
 and `list_chats` (`src/tools/chats.ts`) takes an `offset` for the next page. A walk caches its
 pages for the cache lifetime (`TELEGRAM_MCP_DIALOG_TTL`).
+
+Upstream's `send_file` read any local path and `download_media` wrote into any `dir`. `src/config.ts`
+now reads `TELEGRAM_MCP_READ_ROOTS` into `config.readRoots` and refuses to load when an entry is not
+absolute, and `src/tools/media.ts` passes both paths through `aeven/paths.ts`. With roots named,
+`send_file` sends only a file that resolves inside one of them after symbolic links are followed, and
+`download_media` writes only into a root or the daemon's own download folder, refusing before it
+creates a folder. With none named, both behave as upstream's.
 
 ## Daemon contract
 
@@ -69,7 +77,8 @@ per process and passes it in the environment. Credentials and the session string
 request bodies or responses. The environment supplies `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`,
 `TELEGRAM_MCP_HOME` (the Aeven-owned per-account directory holding `session`, `identity.json`, and
 `downloads/`), and `TELEGRAM_MCP_TZ`. Closing stdin shuts the daemon down, so a crashed Host leaves
-no process holding a session.
+no process holding a session. On a multi-account Host the connector also sets `TELEGRAM_MCP_READ_ROOTS`,
+folders separated by the platform's path delimiter, to the owner's own folder.
 
 A rejected code or 2FA password leaves the attempt on the same step and reports `reason`, so the user
 can type another value; the connector's own expiry abandons an attempt that is never finished.

@@ -50,6 +50,9 @@ ui-layout 在其布局 store 中保存每个会话的表面：`shown` 外加一�
 -----
 
 <a id="further-exploration"></a>
+
+在框架标记 `data-rightbar-overlay` 的地方，面板保持展开宽度并通过 transform 从右侧滑入，途中不做任何布局。关闭时，主体在滑动时间的前 4.5% 内淡出，此时边缘已移动十分之一（[决策](../../../.agents/notes/implemented/feature/2026-12-25-overlaying-sidebars-slide-at-their-open-width-on-the-web.zh.md)）。
+
 ## 进一步探索
 
 当这一栏的行为不够用时、或你要构建的正是面板主体时，阅读以下页面。它们从这一栏所处的框架走向组装出该外壳的那些包。

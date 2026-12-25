@@ -8,6 +8,7 @@ import { config } from "../config.ts";
 import type { Message } from "../format.ts";
 import { collectMessages, fmtDate, mediaSummary, messageLink, parseTime, senderName, unix } from "../format.ts";
 import { chatArg, parseModeArg, parseModeValue, tool, z } from "./helpers.ts";
+import { confinedDirectory, confinedFile } from "../../../aeven/paths.ts";
 
 const safeName = (name: string): string => name.replace(/[/\\:*?"<>|\x00-\x1f]/g, "_").slice(0, 120);
 
@@ -87,7 +88,7 @@ export function registerMediaTools(server: McpServer): void {
 
       let target = file;
       if (!/^https?:\/\//i.test(file)) {
-        target = path.resolve(file);
+        target = confinedFile(file, config.readRoots);
         if (!fs.existsSync(target)) throw new Error(`File not found: ${target}`);
       }
 
@@ -153,7 +154,7 @@ export function registerMediaTools(server: McpServer): void {
         name = guessFilename(message);
       }
 
-      const targetDir = path.resolve(dir || config.downloadDir);
+      const targetDir = confinedDirectory(dir || config.downloadDir, config.readRoots, config.downloadDir);
       fs.mkdirSync(targetDir, { recursive: true });
       const outFile = path.join(targetDir, name);
       await client.downloadMedia(source, { outputFile: outFile });

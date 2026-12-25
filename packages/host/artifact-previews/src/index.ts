@@ -39,6 +39,7 @@ import type { AppProject, DevServerLoan } from '@aeven/host-app-preview'
 import { brandString } from '@aeven/brand'
 import { readableEvents, type SessionEvent, type SessionId } from '@aeven/session'
 import { BrowserUnavailableError, PreviewBrowser, type Screenshot, type ScreenshotSource } from './browser.ts'
+import { builtPage } from './built-page.ts'
 import { DrawingQueue, PreviewCache, previewKey, type CachedPreview } from './cache.ts'
 import { extensionOf, needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 import { embeddedThumbnail } from './office.ts'
@@ -757,17 +758,7 @@ export function apply(ctx: Context, config: Config): void {
         // An app's source page draws nothing without its server; its build beside it, when there is one, is the app.
         let file = local ? target.displayPath : undefined
         if (needsAppServer(html)) {
-          const folder = dirname(target.displayPath)
-          file = undefined
-          if (local) {
-            for (const page of config.builtPages) {
-              const candidate = join(folder, page)
-              if (await existsOnDisk(candidate)) {
-                file = candidate
-                break
-              }
-            }
-          }
+          file = local ? await builtPage(dirname(target.displayPath), config.builtPages) : undefined
           if (file === undefined) return 'none'
         }
         const shot = await browser.screenshot(file !== undefined ? { kind: 'file', path: file } : { kind: 'html', html }, picture, config.timeoutMs, signal)

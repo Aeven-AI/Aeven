@@ -42,6 +42,7 @@ servers are two processes, each limited by the Aeven API's proxy to its own guil
 | `DISCORD_ADMIN_TOOLS` | no | `1` registers the 30 administration tools. Anything else registers only the curated 13. |
 | `DISCORD_MAX_SCAN_MESSAGES` | no | Most messages one `search_messages` call scans, 1–5000. Default `500`. |
 | `DISCORD_MAX_FILE_BYTES` | no | Largest file `send_file` uploads, 1–536870912. Default `10485760`. |
+| `DISCORD_READ_ROOTS` | no | Folders, separated by the platform's path delimiter, that a `send_file` upload must resolve inside after symbolic links are followed; absent allows any file the process can read. On a multi-account Host the connector sets it to the owner's own folder. |
 | `DISCORD_REQUEST_TIMEOUT_MS` | no | Network budget of one logical call, 1–300000. Default `20000`. |
 | `DISCORD_API_BASE` | no | Discord REST base. Default `https://discord.com/api/v10`. |
 
@@ -66,7 +67,7 @@ line goes to stderr.
 | `reply_message` | `channel_id`, `message_id`, `content` | Posts a reply referencing that message |
 | `add_reaction` | `channel_id`, `message_id`, `emoji` | Adds the bot's own reaction; `emoji` is a glyph or `name:id` |
 | `remove_reaction` | `channel_id`, `message_id`, `emoji` | Removes the bot's own reaction |
-| `send_file` | `channel_id`, `file_path`, `caption?`, `reply_to_message_id?` | Uploads one file from this computer |
+| `send_file` | `channel_id`, `file_path`, `caption?`, `reply_to_message_id?` | Uploads one file from this computer, from inside `DISCORD_READ_ROOTS` when that is set |
 | `create_thread` | `channel_id`, `message_id?`, `name`, `auto_archive_duration?`, `rate_limit_per_user?` | Opens a thread, anchored on a message when one is named and standalone otherwise |
 
 ### Administration surface — `DISCORD_ADMIN_TOOLS=1`

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-25-the-mic-shows-its-model-getting-ready-in-a-dialog.md
+2026-12-25-the-mic-shows-its-model-getting-ready-in-a-dialog.md: b4c9f669cd964b1ac41ae7f42f47b92cd6c8ac4c
+2026-12-25-the-mic-shows-its-model-getting-ready-in-a-dialog.zh.md: 0149dff3bdb9b5a41cfe2410cc3e5d7c5ae018ab

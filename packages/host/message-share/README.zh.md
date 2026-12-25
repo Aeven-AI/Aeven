@@ -93,6 +93,9 @@ Markdown 用 `share-image:n` 指代第 `n` 张图片，字节以 base64 编码�
 -----
 
 <a id="model-experience"></a>
+
+消息以本地文件指向的图片，只有位于会话自己的目录或分享账户拥有的工作区内时才会被嵌入；位于其他账户工作区内的图片会被丢弃（[决策](../../../.agents/notes/implemented/bug-fix/2026-12-25-shared-pictures-and-card-builds-stay-with-their-owner.zh.md)）。
+
 ## 模型体验
 
 无；分享只读取 Session 日志而从不追加，模型收到的请求没有任何变化。

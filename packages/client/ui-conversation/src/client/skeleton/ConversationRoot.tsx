@@ -27,6 +27,9 @@ const CONTENT_MIN = 640
  * which is where the width handles sit at the widest drag. Mirrors the CSS
  * clamp's `100%`, resolved inside that inset. */
 const CONTENT_EDGE_BUDGET = 48
+/** How long the composer seat keeps one height before the root publishes it, in ms: longer than the gap between two
+ * size reports of a fold in progress, on the web and in the native client. */
+const SEAT_REST_MS = 120
 
 /**
  * Whether the composer's dock slot has rendered no entry, as state.
@@ -286,6 +289,7 @@ export function ConversationRoot({
   // gesture rather than once per frame.
   const rootEl = useRef<HTMLDivElement | null>(null)
   const seatRef = useRef<HTMLDivElement | null>(null)
+  const chromeRef = useRef<HTMLDivElement | null>(null)
   /* The seat's own top, kept from the last measured layout: the frame the hero
      hands over to the settled phase reads it to slide the card down. */
   const heroTop = useRef<number | null>(null)
@@ -475,28 +479,47 @@ export function ConversationRoot({
     if (topPage !== undefined && scrollRef.current !== null) scrollRef.current.scrollTop = 0
   }, [topPage])
 
-  // The seat's own height, published for the two rules that hold the composer on
-  // the scroller's floor (`.viewArea`'s hold and `.viewChrome`'s floor). A
-  // constant cannot track it: the seat is shorter once the hero's chip row is
-  // gone, and the difference showed as the card floating above its 24px inset.
-  // Written only when the measured height moves, so a draft that re-wraps does
-  // not invalidate the transcript's style on every frame.
+  // The seat's own height, published for the layer that ends at the composer
+  // (`.viewChrome`'s floor) and for the pages that clear it. A constant cannot
+  // track it: the seat is shorter once the hero's chip row is gone, and the
+  // difference showed as the card floating above its 24px inset. The layer
+  // takes every height the seat passes through; the root, whose every
+  // descendant restyles with it, takes one only once the seat has kept it for
+  // `SEAT_REST_MS`, so a fold of the to-dos or a draft that re-wraps restyles
+  // the transcript once instead of on every frame.
   useEffect(() => {
     const root = rootEl.current
     const seat = seatRef.current
-    if (root === null || seat === null || typeof ResizeObserver === 'undefined') return
+    const chrome = chromeRef.current
+    if (root === null || seat === null || chrome === null || typeof ResizeObserver === 'undefined') return
     let published = -1
+    let rest: ReturnType<typeof setTimeout> | undefined
+    const settle = (): void => {
+      rest = undefined
+      root.style.setProperty('--avn-composer-seat-height', `${String(published)}px`)
+      chrome.style.removeProperty('--avn-composer-seat-height')
+    }
     const publish = (): void => {
       const box = seat.getBoundingClientRect()
       heroTop.current = box.top
       if (Math.abs(box.height - published) < 0.5) return
+      const first = published === -1
       published = box.height
-      root.style.setProperty('--avn-composer-seat-height', `${String(box.height)}px`)
+      if (rest !== undefined) clearTimeout(rest)
+      if (first) {
+        settle()
+        return
+      }
+      chrome.style.setProperty('--avn-composer-seat-height', `${String(box.height)}px`)
+      rest = setTimeout(settle, SEAT_REST_MS)
     }
     publish()
     const observer = new ResizeObserver(publish)
     observer.observe(seat)
-    return () => { observer.disconnect() }
+    return () => {
+      observer.disconnect()
+      if (rest !== undefined) clearTimeout(rest)
+    }
   }, [])
 
   // An open menu, list, or dialog inside the seat lifts it over the top band
@@ -612,7 +635,7 @@ export function ConversationRoot({
           scrollable range. It spans the band above the composer; the
           seat-level layer lives inside the seat instead (see `.viewChromeTop`).
           The scroller reserves no gutter, so both keep the transcript's axis. */}
-      <div className={css.viewChrome} data-conversation-chrome="" />
+      <div ref={chromeRef} className={css.viewChrome} data-conversation-chrome="" />
       {/* Width handles whenever a Session is settled, the hero included: a new
           chat sizes the same column its composer and later transcript use.
           Outside the scroller: inside it they would extend the scrollable

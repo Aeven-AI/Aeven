@@ -15,7 +15,7 @@ const REPLACEMENT = SessionId('session-replacement')
 const DELETED = SessionId('session-deleted')
 const FRESH = SessionId('session-fresh')
 
-async function harness(options: { replacementDeleted?: boolean; signedIn?: boolean } = {}) {
+async function harness(options: { replacementDeleted?: boolean; signedIn?: boolean; folders?: boolean } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
@@ -24,6 +24,7 @@ async function harness(options: { replacementDeleted?: boolean; signedIn?: boole
     actingUser: () => (options.signedIn === false ? undefined : { id: 'owner-1' }),
     mayAccess: () => true,
   } as never)
+  if (options.folders !== undefined) ctx.provide('workingDirectory', { folders: options.folders } as never)
   const erased = new Set<SessionId>([DELETED, ...options.replacementDeleted === true ? [REPLACEMENT] : []])
   const movedTo = vi.fn((owner: string, id: SessionId) => (owner === 'owner-1' && id === MOVED ? REPLACEMENT : undefined))
   ctx.provide('sessionHandoff', { movedTo, isErased: (_owner: string, id: SessionId) => erased.has(id) } as never)
@@ -31,6 +32,18 @@ async function harness(options: { replacementDeleted?: boolean; signedIn?: boole
   const agents = { ensureSession, presetForSession: () => undefined } as unknown as ApiSessionAgentController
   return { controller: new SessionCommandController(ctx, agents, '/workspace'), ensureSession, movedTo }
 }
+
+describe('creating a chat in a directory the caller names', () => {
+  it('is refused on a Host that manages every directory itself, and creates nothing', async () => {
+    const hosted = await harness({ folders: false })
+    await expect(hosted.controller.create({ cwd: '/accounts/someone-else' })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+    await expect(hosted.controller.create({ sessionId: FRESH, cwd: '/etc' })).rejects.toMatchObject({ code: 'gateway/bad-request' })
+    expect(hosted.ensureSession).not.toHaveBeenCalled()
+
+    const desktop = await harness({ folders: true })
+    await expect(desktop.controller.create({ sessionId: FRESH, cwd: '/workspace' })).resolves.toEqual({ sessionId: FRESH })
+  })
+})
 
 describe('creating a chat under an id the account erased', () => {
   it('answers a moved id with the chat that holds its log and creates nothing', async () => {

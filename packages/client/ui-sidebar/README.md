@@ -60,6 +60,9 @@ Declaration-aware `slots.inject()` lets a replacing package activate before or a
 -----
 
 <a id="further-exploration"></a>
+
+Where the sidebar lies over the conversation, at most 1024px wide, it keeps its open width and slides: the content column translates, its rows translate back inside it, and nothing is laid out on the way. Closing, its rows, search and header icons fade within the first 4.5% of the slide's time, by when the edge has moved a tenth of its way; folded, the header's seats take no pointer input ([decision](../../../.agents/notes/implemented/feature/2026-12-25-overlaying-sidebars-slide-at-their-open-width-on-the-web.md)).
+
 ## Further Exploration
 
 These pages cover the surfaces that fill the shell's seats and the composition model.

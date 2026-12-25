@@ -55,7 +55,7 @@ Telegram 守护进程是 vendored 的 [`bstuff/telegram-mcp`](../../../native/te
 
 Discord 每个服务器各占一行连接器。所有行都由同一个 Aeven Discord 应用及其机器人支撑，服务器 id 是区分它们的依据：工具按行挂载为 `mcp__<provider>_<connector-id-prefix>__<tool>`，每个服务器运行在自己的 stdio 子进程中，且任何工具都不接受服务器参数；每行可独立启用、禁用和移除。在设置中添加服务器会打开 Discord 的机器人授权页面；回调会兑换授权码、确认机器人已在服务器中、读取服务器名称、图标与安装者，然后保存该行。向已连接的服务器再次安装会刷新该行而不会重复添加；连接器 id 由账户与服务器 id 派生，因此重新安装后工具名称保持不变；`maxDiscordGuilds` 限制一个账户可连接的服务器数量。移除服务器会在 Discord 允许的情况下将 Aeven 机器人移出该服务器，然后删除该行；服务器行本身不保存凭据记录。
 
-Discord 子进程即 [native/discord-mcp](../../../native/discord-mcp/README.zh.md) 服务：精选的十三项工具，用于读取频道、消息、主题、成员和服务器信息，以及发送、回复、回应、上传文件和创建主题；管理与审核工具——踢出、封禁、批量封禁、禁言、删除和清理消息、角色、频道与权限、邀请、审计日志、AutoMod 和服务器设置——仅在 `discordAdminTools` 开启时提供。Aeven Discord 应用的客户端密钥和机器人令牌保存在 Aeven API 上。安装授权通过 API 的连接器代理完成，并由其确认机器人已加入服务器；子进程以所有者的 Aeven 会话将每个 Discord 调用发送到 API 的 Discord 代理，代理仅对该所有者安装了机器人的服务器内的路径以机器人身份操作。所有者的会话轮换时，子进程以新会话重启。移除服务器时，只有在没有其他 Aeven 用户仍安装该机器人时，机器人才会退出该服务器。安装链接请求所提供的工具面所需的权限位域，`discordPermissions` 可替换该位域；Discord 的服务器级文本搜索仅限用户账户，因此 `search_messages` 在扫描预算内遍历消息并报告覆盖范围。
+Discord 子进程即 [native/discord-mcp](../../../native/discord-mcp/README.zh.md) 服务：精选的十三项工具，用于读取频道、消息、主题、成员和服务器信息，以及发送、回复、回应、上传文件和创建主题；管理与审核工具——踢出、封禁、批量封禁、禁言、删除和清理消息、角色、频道与权限、邀请、审计日志、AutoMod 和服务器设置——仅在 `discordAdminTools` 开启时提供。Aeven Discord 应用的客户端密钥和机器人令牌保存在 Aeven API 上。安装授权通过 API 的连接器代理完成，并由其确认机器人已加入服务器；子进程以所有者的 Aeven 会话将每个 Discord 调用发送到 API 的 Discord 代理，代理仅对该所有者安装了机器人的服务器内的路径以机器人身份操作。所有者的会话轮换时，子进程以新会话重启。设置了 `discordReadRoot` 时，`send_file` 只从所有者在其下的文件夹读取，托管 Host 始终会设置它。移除服务器时，只有在没有其他 Aeven 用户仍安装该机器人时，机器人才会退出该服务器。安装链接请求所提供的工具面所需的权限位域，`discordPermissions` 可替换该位域；Discord 的服务器级文本搜索仅限用户账户，因此 `search_messages` 在扫描预算内遍历消息并报告覆盖范围。
 
 Slack 每个工作区各占一行连接器，而且与各代理提供方不同，它不需要 Aeven API 上的应用：Slack 的 PKCE 客户端是公开客户端，因此登录在本宿主上运行，部署所配置的唯一 Slack 值就是应用的公开客户端 id。`authorize('slack')` 绑定所配置的回环端口；设置了 `slackRedirectUrl` 时，则改为在本宿主 Web 服务器的该公开路由上等待重定向，使通过网络访问宿主的浏览器（托管宿主的 `https://chat.aeven.io/connectors/slack/callback`）也能完成登录；随后返回供设置页面打开的授权 URL，并在浏览器带回授权码时完成登录：兑换只发送 `code_verifier`、不带客户端密钥，Slack 自身的令牌测试则给出该行记录的团队与账户。连接器 id 由账户与 team id 派生，因此重新连接后工具名称保持不变；`maxSlackWorkspaces` 限制行数；该行以存储的用户令牌作为 bearer，通过 Streamable HTTP 挂载 [Slack 的 MCP 服务器](https://docs.slack.dev/ai/slack-mcp-server/)。所请求的作用域是工作区界面——搜索公开与私有频道、文件与人员，读取频道、消息串、用户资料与频道成员，以及这些工具所需的写入——`slackDirectMessages` 另加私信搜索与历史，后者也必须注册在应用上。读取直接运行；名称读起来不像读取的调用先征求批准，并以读者身份而非机器人身份发布。`probeSlackToken` 最多每个 `slackVerifyIntervalMs` 就存储的令牌询问 Slack 一次，使被撤销的登录不再声称已连接；断开连接会在 Slack 侧撤销该令牌。
 
@@ -164,6 +164,7 @@ Slack 是唯一不需要在 Aeven API 上保存凭据的提供方：它的 PKCE 
 | `telegramStartupTimeoutMs`、`telegramStopGraceMs` | 15000、3000 | 绑定回环端口的时限，以及标准输入关闭后的退出时限 |
 | `telegramPairingPollMs` | 1500 | 读取登录状态的间隔 |
 | `telegramRestartDelayMs`、`telegramMaxRestartDelayMs` | 1000、60000 | 重启退避的上下限 |
+| `telegramReadRoot` | 缺省 | 存放各账户文件夹（`<root>/<owner>`）的文件夹；已登录的 Telegram 账户只从所有者的文件夹发送文件，并只在该文件夹或自身的下载文件夹中保存媒体，缺省时允许 Host 可访问的任何路径 |
 | `maxDiscordGuilds` | 25 | 一个账户可连接的 Discord 服务器数量 |
 | `discordEntryPath` | vendored 包 | Discord 连接器服务入口 |
 | `shopifyEntryPath` | `@aeven/shopify-mcp` | Shopify 连接器服务入口；缺省时 Shopify 不可用 |
@@ -183,6 +184,7 @@ Slack 是唯一不需要在 Aeven API 上保存凭据的提供方：它的 PKCE 
 | `discordAdminTools` | false | 提供管理与审核工具，并请求其所需权限 |
 | `discordVerifyIntervalMs` | 300000 | 已验证的服务器成员身份在被再次询问前可信的时长 |
 | `discordMaxUploadBytes` | 10485760 | 单次 Discord `send_file` 调用上传的最大文件；更大的文件在请求批准前即被拒绝 |
+| `discordReadRoot` | 缺省 | 存放各账户文件夹（`<root>/<owner>`）的文件夹；Discord 服务器只从所有者的文件夹上传文件，缺省时允许 Host 可读的任何文件 |
 | `maxSlackWorkspaces` | 10 | 一个账户可连接的 Slack 工作区数量 |
 | `salesforceMcpServer` | `sobject-all` | Salesforce 连接器挂载的 Salesforce 托管 MCP 服务器；组织管理员必须已启用该服务器 |
 | `slackClientId` | 无 | 部署的 Slack 应用客户端 id，它是公开的；缺失则 Slack 不可用 |

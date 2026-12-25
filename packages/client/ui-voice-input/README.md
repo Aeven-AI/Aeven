@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Dictation turns the composer's microphone into a recorder: the control row becomes a timer and waveform, the microphone is filtered and cut into frames by an AudioWorklet voice detector that keeps only speech, and the transcript is appended to the draft. Silence never leaves the browser, and what is sent is one canonical PCM16 WAV. Settings → Voice prepares and reports the recognizer's model, and the application menu's dictation command starts a recording through the same composer control. Recording needs a prepared recognizer: the control sends the reader to that section rather than starting a download in place.
+Dictation turns the composer's microphone into a recorder: the control row becomes a timer and waveform, the microphone is filtered and cut into frames by an AudioWorklet voice detector that keeps only speech, and the transcript is appended to the draft. Silence never leaves the browser, and what is sent is one canonical PCM16 WAV. Settings → Voice prepares and reports the recognizer's model, and the application menu's dictation command starts a recording through the same composer control. Recording needs a prepared recognizer: a tap on the control while the model is missing starts its download and opens a dialog at the composer with the download's progress, or with the reason when it failed or the Host is unreachable; the dialog closes once the model is ready. Only a turned-off voice input sends the reader to that section, where its switch is.
 
 ## Table of Contents
 

@@ -7,6 +7,7 @@ export const NS = 'voice-input'
 export const zh = {
   dictate: '听写',
   cancelRecording: '取消录音',
+  close: '关闭',
   transcribe: '转写录音',
   cancelTranscription: '取消转写',
   transcribing: '正在转写',
@@ -32,6 +33,7 @@ export type VoiceKey = keyof typeof zh
 export const en: Record<VoiceKey, string> = {
   dictate: 'Dictate',
   cancelRecording: 'Cancel recording',
+  close: 'Close',
   transcribe: 'Transcribe recording',
   cancelTranscription: 'Cancel transcription',
   transcribing: 'Transcription in progress',
@@ -56,6 +58,7 @@ export const en: Record<VoiceKey, string> = {
 export const es = {
   'dictate': 'Dictar',
   'cancelRecording': 'Cancelar grabación',
+  'close': 'Cerrar',
   'transcribe': 'Transcribir grabación',
   'cancelTranscription': 'Cancelar transcripción',
   'transcribing': 'Transcripción en curso',

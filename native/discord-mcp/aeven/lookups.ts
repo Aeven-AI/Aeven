@@ -42,6 +42,8 @@ export interface DiscordContext {
   maxScanMessages: number
   /** Largest file `send_file` may upload. */
   maxFileBytes: number
+  /** Folders a `send_file` upload must resolve inside; empty allows any file this process can read. */
+  readRoots: readonly string[]
 }
 
 /** Constructor values of {@link GuildLookups}. */

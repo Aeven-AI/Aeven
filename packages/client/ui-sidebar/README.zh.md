@@ -60,6 +60,9 @@ hamburger 行横跨整个面板，其前导字形在桌面端距离边缘 24px�
 -----
 
 <a id="further-exploration"></a>
+
+侧边栏覆盖对话时（宽度不超过 1024px），它保持展开宽度并滑动：内容列平移，行在其中反向平移，途中不做任何布局。关闭时，行、搜索和标题图标在滑动时间的前 4.5% 内淡出，此时边缘已移动十分之一；折叠后标题位不接收指针输入（[决策](../../../.agents/notes/implemented/feature/2026-12-25-overlaying-sidebars-slide-at-their-open-width-on-the-web.zh.md)）。
+
 ## 进一步探索
 
 以下页面覆盖填充外壳席位的各个界面与组合模型。
