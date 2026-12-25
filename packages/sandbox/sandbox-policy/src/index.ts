@@ -150,8 +150,8 @@ export interface Config {
   protectedRoots?: string[]
   /**
    * Whether a session may read the other workspace folders of its owner (default false). A deployment that confines
-   * reads to the session's workspace turns it on, so a conversation reaches the person's earlier projects; a shared
-   * project's chat never gets them.
+   * reads to the session's workspace turns it on, so a conversation reaches the person's earlier projects, the shared
+   * projects they work on included; a shared project's chat never gets them.
    */
   ownerWorkspaceReads?: boolean
 }
@@ -307,7 +307,7 @@ export class SandboxPolicyService extends Service {
    * The other workspace folders of a session's owner on this device, where the deployment grants reading them.
    * @param session - the session; one without an owner gets none.
    * @param workspaceRoot - the session's own workspace root, which is left out.
-   * A workspace linked to a shared project is left out: other members write its files.
+   * A shared project the owner works on is one of them: the owner reads its files in the project's own chats too.
    * @returns absolute folder paths; empty where the Host has no workspace registry.
    */
   private ownerWorkspaces(session: Session, workspaceRoot: string): string[] {
@@ -317,7 +317,6 @@ export class SandboxPolicyService extends Service {
     return [...(this.ctx.get('workspaceRegistry')?.list() ?? []).flatMap(workspace => (
       workspace.kind === 'folder' && workspace.owner === owner && workspace.path !== undefined
       && resolveWorkspaceRoot(workspace.path) !== workspaceRoot
-      && this.ctx.bail('workspace/shared-project', workspace.id) === undefined
         ? [resolvePath(workspace.path), resolveWorkspaceRoot(workspace.path)]
         : []
     ))].filter((root, index, roots) => roots.indexOf(root) === index)

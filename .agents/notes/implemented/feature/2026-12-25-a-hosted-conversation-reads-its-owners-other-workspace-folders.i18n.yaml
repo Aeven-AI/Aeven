@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-25-a-hosted-conversation-reads-its-owners-other-workspace-folders.md
-2026-12-25-a-hosted-conversation-reads-its-owners-other-workspace-folders.md: ebd799af4644b20e44176b112efd8f363a9a20a4
-2026-12-25-a-hosted-conversation-reads-its-owners-other-workspace-folders.zh.md: d3c74d40d1c3214bf3907a31fb9356f1977694b1
+2026-12-25-a-hosted-conversation-reads-its-owners-other-workspace-folders.md: bf40ddbd07a82a04d16cec634c37b7e7286e5a27
+2026-12-25-a-hosted-conversation-reads-its-owners-other-workspace-folders.zh.md: c6c9f1ce6552378303172d276b5560804393f6e1
