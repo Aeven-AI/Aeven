@@ -1,5 +1,6 @@
 /** Observable contiguous Session event window consumed by domain assemblers. */
 import { notifySubscribers, type ObservableSnapshot } from '@aeven/client-store'
+import { isChunkRow, packChunkRuns } from '@aeven/session/chunk-rows'
 import type { SessionEvent } from '@aeven/session/types'
 import type { ChunkRowEvent } from '../../types.ts'
 
@@ -10,6 +11,9 @@ export type SessionEventLike = SessionEvent | ChunkRowEvent
 export type SessionEventLikeEntry =
   | { readonly type: 'event'; readonly event: SessionEvent }
   | { readonly type: 'chunks'; readonly event: ChunkRowEvent }
+
+/** Packed run of Assistant stream deltas. */
+export type SessionChunkRowEntry = Extract<SessionEventLikeEntry, { readonly type: 'chunks' }>
 
 /** Scalar live entry accepted by append-only Client paths. */
 export type SessionLiveEventEntry = Extract<SessionEventLikeEntry, { readonly type: 'event' }>
@@ -76,11 +80,62 @@ function windowSnapshot(
   }
 }
 
+/**
+ * How many live `assistant/chunk` entries a window holds one by one before a finished step packs them. A reply of a
+ * few hundred tokens stays as it streamed; a turn that writes whole files step after step does not keep an entry and
+ * a window node for every token until the conversation is opened again.
+ */
+const UNPACKED_CHUNKS = 512
+
+/**
+ * Pack every run of scalar `assistant/chunk` entries into the rows a history page carries for the same events.
+ * @param entries - a contiguous window.
+ * @returns the packed window, in which every entry that did not join a row keeps its identity, and the new rows.
+ */
+function packChunkEntries(
+  entries: readonly SessionEventLikeEntry[],
+): { entries: SessionEventLikeEntry[]; rows: SessionChunkRowEntry[] } {
+  const packed: SessionEventLikeEntry[] = []
+  const rows: SessionChunkRowEntry[] = []
+  let run: SessionLiveEventEntry[] = []
+  const flush = (): void => {
+    let member = 0
+    for (const record of packChunkRuns(run.map(entry => entry.event))) {
+      if (!isChunkRow(record)) {
+        packed.push(run[member] as SessionLiveEventEntry)
+        member += 1
+        continue
+      }
+      const event = { type: `chunkrow/${record.type}`, seq: record.seq0, time: record.time0, data: record.data } as ChunkRowEvent
+      const row: SessionChunkRowEntry = { type: 'chunks', event }
+      packed.push(row)
+      rows.push(row)
+      member += record.data.dt.length + 1
+    }
+    run = []
+  }
+  for (const entry of entries) {
+    if (entry.type === 'event' && entry.event.type === 'assistant/chunk') {
+      run.push(entry)
+      continue
+    }
+    if (run.length > 0) flush()
+    packed.push(entry)
+  }
+  if (run.length > 0) flush()
+  return { entries: packed, rows }
+}
+
 /** Exact delta that produced the latest event-window revision. */
 export type SessionEventChange =
   | { readonly kind: 'replace'; readonly entries: readonly SessionEventLikeEntry[] }
   | { readonly kind: 'prepend'; readonly entries: readonly SessionEventLikeEntry[] }
   | { readonly kind: 'append'; readonly entries: readonly SessionLiveEventEntry[] }
+  /**
+   * Live stream deltas already in the window were packed into `entries`, the rows a history page carries for the same
+   * events. The window shows nothing new: a consumer swaps the members it holds for their row, or ignores the change.
+   */
+  | { readonly kind: 'pack'; readonly entries: readonly SessionChunkRowEntry[] }
 
 /**
  * Which directions of the log lie outside the window.
@@ -123,6 +178,8 @@ export class MutableSessionEventSource implements SessionEventSource {
   private readonly listeners = new Set<() => void>()
   private window: EventWindowNode = leaf([])
   private edges: SessionWindowEdges = { hasOlder: false, hasNewer: false }
+  /** Live `assistant/chunk` entries appended since the window was last replaced or packed. */
+  private unpacked = 0
   private snapshot: SessionEventWindow = windowSnapshot(
     this.window,
     this.edges,
@@ -151,6 +208,7 @@ export class MutableSessionEventSource implements SessionEventSource {
    */
   replace(entries: readonly SessionEventLikeEntry[], edges: SessionWindowEdges | boolean): void {
     this.window = leaf(entries)
+    this.unpacked = 0
     this.publish(windowEdges(edges), { kind: 'replace', entries })
   }
 
@@ -187,6 +245,10 @@ export class MutableSessionEventSource implements SessionEventSource {
    * Only the Session appends, and only while the window reaches the live tail:
    * a detached window's caller buffers instead, so this never splices a live
    * event onto history it does not adjoin.
+   *
+   * An `assistant/message` ends its step's stream. Once {@link UNPACKED_CHUNKS} chunk entries have gathered, they
+   * are then packed as a history page packs them and published as a `pack`, so a long turn's memory follows its text,
+   * not its token count.
    * @param entry - live tail entry.
    */
   append(entry: SessionLiveEventEntry): void {
@@ -196,6 +258,13 @@ export class MutableSessionEventSource implements SessionEventSource {
       kind: 'append',
       entries,
     })
+    if (entry.event.type === 'assistant/chunk') this.unpacked += 1
+    else if (entry.event.type === 'assistant/message' && this.unpacked >= UNPACKED_CHUNKS) {
+      const packed = packChunkEntries(materialize(this.window))
+      this.window = leaf(packed.entries)
+      this.unpacked = 0
+      if (packed.rows.length > 0) this.publish(this.edges, { kind: 'pack', entries: packed.rows })
+    }
   }
 
   private publish(

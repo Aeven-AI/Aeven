@@ -1,5 +1,5 @@
 import type {
-  SessionEventLikeEntry, SessionLiveEventEntry,
+  SessionChunkRowEntry, SessionEventLikeEntry, SessionLiveEventEntry,
 } from '@aeven/api-session-controller/client'
 import type {
   ConversationContextReader, ConversationLocationData, ConversationMatch,
@@ -255,6 +255,45 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     if (this.replayRevisedDependents()) publication = 'immediate'
     this.revised.clear()
     return publication
+  }
+
+  /**
+   * Swap live stream deltas for the packed rows that carry the same events. Every Context keeps its state, its nodes
+   * and its place in each view, so nothing is published; a later replay reads the rows a history page would give it.
+   * @param rows - packed runs whose members are in the window one by one.
+   */
+  pack(rows: readonly SessionChunkRowEntry[]): void {
+    for (const row of rows) {
+      const first = row.event.seq
+      const last = first + ('args' in row.event.data ? row.event.data.args : row.event.data.texts).length - 1
+      if (!this.inputs.has(last)) continue
+      const owners = new Set<InternalContext>()
+      for (let seq = first; seq <= last; seq++) {
+        this.inputs.delete(seq)
+        for (const context of this.contextsBySeq.get(seq) ?? []) owners.add(context)
+        this.contextsBySeq.delete(seq)
+      }
+      this.inputs.set(first, row)
+      this.locationIndex.pack(first, last)
+      const location = this.locationIndex.locationOf(row.event)
+      const readers = new Set<InternalContext>()
+      this.dispatchInput(row, (definition, id, role) => {
+        const context = this.contexts.get(conversationContextKey(definition.kind, id))
+        if (context !== undefined && role === 'update' && owners.has(context)) readers.add(context)
+        return 'none'
+      })
+      for (const context of owners) {
+        // A delta never starts a Context; one that did keeps its members, since a row cannot stand for a start.
+        if (context.startSeq !== undefined && context.startSeq >= first && context.startSeq <= last) continue
+        let end = context.matches.length
+        while (end > 0 && (context.matches[end - 1] as ConversationMatch).event.seq > last) end--
+        let start = end
+        while (start > 0 && (context.matches[start - 1] as ConversationMatch).event.seq >= first) start--
+        if (readers.has(context)) context.matches.splice(start, end - start, { event: row.event, role: 'update', location })
+        else context.matches.splice(start, end - start)
+      }
+      if (readers.size > 0) this.contextsBySeq.set(first, readers)
+    }
   }
 
   /**

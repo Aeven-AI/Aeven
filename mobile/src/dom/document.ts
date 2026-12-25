@@ -168,6 +168,8 @@ export class DomList extends Array<DomElement> {
 class ChildList {
   private readonly list = new DomList()
   private readonly late = new Set<DomElement>()
+  /** Children listed at the end because they had no view to compare, such as a row that has mounted nothing yet. */
+  private readonly adrift = new Set<DomElement>()
   private coming: DomElement[] = []
   private places: Map<DomElement, number> | undefined
   /** Set once the parent itself has mounted. */
@@ -196,6 +198,7 @@ class ChildList {
     if (treeObservers.size > 0) noteChild(this.parent, child, true)
   }
   delete(child: DomElement): void {
+    this.adrift.delete(child)
     if (!this.late.delete(child)) {
       const at = this.list.indexOf(child)
       if (at < 0) return
@@ -205,9 +208,17 @@ class ChildList {
     if (treeObservers.size > 0) noteChild(this.parent, child, false)
   }
   ordered(): DomList {
+    // A child that has its view now is placed by it, like one that arrives.
+    for (const child of this.adrift) {
+      if (child.placed() === undefined) continue
+      this.adrift.delete(child)
+      this.list.splice(this.list.indexOf(child), 1)
+      this.late.add(child)
+    }
     if (this.late.size > 0) {
       for (const child of this.late) {
         const own = child.placed()
+        if (own === undefined) this.adrift.add(child)
         // The list is in tree order: halving finds the place, skipping children without a view.
         let low = 0
         let high = own === undefined ? 0 : this.list.length

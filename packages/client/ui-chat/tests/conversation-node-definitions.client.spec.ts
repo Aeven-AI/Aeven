@@ -207,6 +207,59 @@ function toolResult(callId: string, text: string, isError = false) {
 }
 
 describe('built-in conversation node Definitions', () => {
+  it('packs a finished step\'s live deltas in place without changing the chat', () => {
+    const text = (index: number): string => `word${String(index)} `
+    const head = [
+      at(1, 'user/message', { message: textMessage('u1', 'hi') }),
+      at(2, 'turn/start', { turn: 1 }),
+      at(3, 'step/start', { turn: 1, step: 1 }),
+    ]
+    const reasoning = Array.from({ length: 5 }, (_, index) => at(4 + index, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'reasoning-delta', index: 0, text: text(index) },
+    }))
+    const deltas = Array.from({ length: 20 }, (_, index) => at(9 + index, 'assistant/chunk', {
+      turn: 1, step: 1, chunk: { type: 'text-delta', index: 1, text: text(index) },
+    }))
+    const message = at(30, 'assistant/message', {
+      turn: 1, step: 1, message: assistantMessage('m1', deltas.map((_, index) => text(index)).join('')),
+    })
+    const tail = [
+      at(31, 'step/end', { turn: 1, step: 1 }),
+      at(32, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    const stream = [...head, ...reasoning, ...deltas, message]
+    const rows = packedInputs(stream).filter(entry => entry.type === 'chunks')
+    expect(rows).toHaveLength(2)
+
+    const live = assembler()
+    const packed = assembler()
+    for (const entry of stream) {
+      live.append(entry)
+      packed.append(entry)
+    }
+    live.flush()
+    packed.flush()
+    const before = snapshot(packed)
+    packed.pack(rows)
+    expect(packed.flush()).toBe(false)
+    expect(snapshot(packed)).toBe(before)
+    for (const entry of tail) {
+      live.append(entry)
+      packed.append(entry)
+    }
+    live.flush()
+    packed.flush()
+    expect(comparableSnapshot(snapshot(packed))).toEqual(comparableSnapshot(snapshot(live)))
+
+    // What a later replay reads is what a history page of the same events gives.
+    packed.rebuildRegistry()
+    packed.activateTarget('chat')
+    packed.flush()
+    const reopened = assembler(packedInputs([...stream, ...tail]))
+    reopened.flush()
+    expect(comparableSnapshot(snapshot(packed))).toEqual(comparableSnapshot(snapshot(reopened)))
+  })
+
   it('hides a message removed from a shared project\'s chat, live and when the window loads again', () => {
     const removal = at(5, 'user/message', {
       id: 'removal-1', role: 'user', content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
