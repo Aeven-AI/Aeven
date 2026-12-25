@@ -168,7 +168,7 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
     : null
   const loader = (
     <Modal open={preparing} onClose={() => { setPreparing(false) }} title={provider?.name ?? t('dictate')} closeLabel={t('close')}
-      description={refused ? blocked : undefined}>
+      {...refused ? { description: blocked } : {}}>
       {refused ? undefined : <SettingsMeter label={t('modelPreparing')} value={percent === null ? undefined : `${String(percent)}%`}
         percent={percent} ariaLabel={t('downloadProgress')} />}
     </Modal>
