@@ -49,6 +49,7 @@ export type {
 export type { ISessions } from './contract/sessions.ts'
 export { MutableSessionEventSource } from './contract/events.ts'
 export type {
+  SessionChunkRowEntry,
   SessionEventChange,
   SessionEventLike,
   SessionEventLikeEntry,

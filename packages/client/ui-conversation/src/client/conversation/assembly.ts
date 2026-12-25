@@ -134,6 +134,9 @@ class BoundConversation implements ConversationBinding {
       case 'prepend':
         this.publish(this.assembler.prepend(window.change.entries, window.hasMore))
         return
+      case 'pack':
+        this.assembler.pack(window.change.entries)
+        return
       case 'append': {
         let publication: ConversationPublication = 'none'
         for (const event of window.change.entries) {

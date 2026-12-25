@@ -525,6 +525,20 @@ export class ConversationLocationIndex {
     this.locations.set(event.seq, this.resolve(event.seq))
   }
 
+  /**
+   * Forget the members of a packed run after its first, whose seq the run's row keeps.
+   * @param first - seq of the run's first member.
+   * @param last - seq of the run's last member.
+   */
+  pack(first: number, last: number): void {
+    for (let seq = first + 1; seq <= last; seq++) {
+      const turn = this.coordinates.get(seq)?.turn
+      if (turn !== undefined) this.seqsByTurn.get(turn)?.delete(seq)
+      this.coordinates.delete(seq)
+      this.locations.delete(seq)
+    }
+  }
+
   private indexTurnSeq(turn: number, seq: number): void {
     const current = this.seqsByTurn.get(turn) ?? new Set<number>()
     current.add(seq)
