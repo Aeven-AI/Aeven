@@ -1049,8 +1049,13 @@ function TopLayer({ element, inside, children }: { element: DomElement; inside: 
   const anchor = anchorOf(inside)
   if (anchor !== undefined) topLayer.add(element)
   const [frame, setFrame] = useState(() => frameOf(anchor))
+  // The box is sized by the window, so a window that changed draws it again even where the frame stayed.
+  const [, redraw] = useReducer((count: number) => count + 1, 0)
+  const sized = useRef(getEnv())
   useLayoutEffect(() => {
     const follow = (): void => {
+      const now = getEnv()
+      if (now.width !== sized.current.width || now.height !== sized.current.height) { sized.current = now; redraw() }
       const next = frameOf(anchor)
       // Between two commits a box has no view for a moment; it is still where it was.
       if (next !== undefined) setFrame(before => before !== undefined && before.left === next.left && before.top === next.top && before.width === next.width && before.height === next.height ? before : next)
@@ -1069,12 +1074,15 @@ function TopLayer({ element, inside, children }: { element: DomElement; inside: 
     </Portal>
   )
 }
-/** A box over the window whose inside, within its borders, is the frame. */
+/**
+ * A box over the window whose inside, within its borders, is the frame. Its size is stated, not stretched to the room it
+ * lies in: that room grows while the keyboard leaves, and a stretched box would move its inside along.
+ */
 function around({ left, top, width, height }: { left: number; top: number; width: number; height: number }): ViewStyle {
   const { width: across, height: down } = getEnv()
   const [right, bottom] = [across - left - width, down - top - height]
   return {
-    position: 'absolute', left: Math.min(0, left), top: Math.min(0, top), right: Math.min(0, right), bottom: Math.min(0, bottom), borderColor: 'transparent',
+    position: 'absolute', left: Math.min(0, left), top: Math.min(0, top), width: across - Math.min(0, left) - Math.min(0, right), height: down - Math.min(0, top) - Math.min(0, bottom), borderColor: 'transparent',
     borderLeftWidth: Math.max(0, left), borderTopWidth: Math.max(0, top), borderRightWidth: Math.max(0, right), borderBottomWidth: Math.max(0, bottom),
   }
 }

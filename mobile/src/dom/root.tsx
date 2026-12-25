@@ -75,7 +75,7 @@ function useTouches(): object {
       if (current.moved) return
       // As in a browser a tap takes the focus from a field, unless the page refused `mousedown`; a scroll leaves it.
       const active = document.activeElement
-      if (current.takesFocus === true && (active?.localName === 'input' || active?.localName === 'textarea') && current.element.closest('input,textarea,label') === null) active.blur()
+      if (current.takesFocus === true && active !== null && isField(active) && !within(current.element, node => isField(node) || node.localName === 'label')) active.blur()
       dispatch(current.element, new DomEvent('tap', at))
       // The pressed look goes to the screen first: the click's own work, however long, then follows what the finger saw.
       beforePaint(() => { mark(ACTIVE, current.element) })
@@ -93,6 +93,14 @@ function useTouches(): object {
       dispatch(current.element, new DomEvent('touchcancel', fields(event)))
     },
   }
+}
+
+/** Whether an element takes typed text: a field, or an editable element such as the composer's draft. */
+const isField = (element: DomElement): boolean => element.localName === 'input' || element.localName === 'textarea' || element.props['contenteditable'] === true
+/** Whether an element or one of its ancestors passes a test. */
+function within(element: DomElement, test: (node: DomElement) => boolean): boolean {
+  for (let node: DomElement | null = element; node !== null; node = node.parentElement) if (test(node)) return true
+  return false
 }
 
 /** The mount fills the window; a definite height is what the frame's `height: 100%` measures against. */
