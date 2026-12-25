@@ -3,7 +3,11 @@
  * looks to a style sheet and its labels to HTML. `draw` hands over the same picture with nothing left to work out:
  * shapes with their own colours, and every line of text at its place.
  */
+/** The name the page knows the app's text face by. */
+export const TEXT_FACE = 'Aeven Text'
+
 export const PAGE = `
+const FACE = '${TEXT_FACE}';
 const SVG = 'http://www.w3.org/2000/svg';
 const PAINT = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'fill-opacity', 'stroke-opacity', 'opacity', 'marker-start', 'marker-mid', 'marker-end', 'stop-color', 'stop-opacity'];
 const PLAIN = { fill: 'rgb(0, 0, 0)', stroke: 'none', 'stroke-width': '1px', 'stroke-dasharray': 'none', 'stroke-linecap': 'butt', 'stroke-linejoin': 'miter', 'fill-opacity': '1', 'stroke-opacity': '1', opacity: '1', 'marker-start': 'none', 'marker-mid': 'none', 'marker-end': 'none', 'stop-color': 'rgb(0, 0, 0)', 'stop-opacity': '1' };
@@ -110,5 +114,5 @@ window.draw = async (id, chart) => {
   } catch (error) { say({ id, error: String(error?.message ?? error) }); }
   finally { room.remove(); }
 };
-say({ ready: true });
+Promise.all([document.fonts.load('400 16px "' + FACE + '"'), document.fonts.load('500 16px "' + FACE + '"')]).finally(() => { say({ ready: true }); });
 `
