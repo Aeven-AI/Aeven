@@ -192,6 +192,15 @@ describe('sandbox-jail usage reports and admission', () => {
     expect(bindsOf(confine('s-alice-bob'))).toEqual(['--bind'])
     expect(admitted).toEqual(['alice', 'bob', 'bob'])
 
+    // The member who started the turn reads their own other folders beside the project, and no other member's.
+    const mine = join(accountsRoot, 'bob', '.aeven-projects', 'site')
+    const alices = join(accountsRoot, 'alice', '.aeven-projects', 'studio')
+    for (const folder of [mine, alices]) mkdirSync(folder, { recursive: true })
+    const reading = sandbox.confine(['true'], {
+      mode: 'workspace-write', workspaceRoot: project, sessionId: 's-alice-bob' as never, additionalReadableRoots: [mine, alices],
+    }).argv
+    expect(reading.flatMap((arg, i) => arg === '--ro-bind-try' ? [reading[i + 2]] : [])).toEqual([mine])
+
     expect(() => confine('s-carol')).toThrow(SandboxUnavailableError)
     expect(() => confine()).toThrow('is a shared project this session\'s account does not work on here')
 

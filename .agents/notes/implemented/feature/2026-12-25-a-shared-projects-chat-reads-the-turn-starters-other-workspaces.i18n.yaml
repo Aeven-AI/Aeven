@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-25-a-shared-projects-chat-reads-the-turn-starters-other-workspaces.md
+2026-12-25-a-shared-projects-chat-reads-the-turn-starters-other-workspaces.md: f6576760145a658c45c41796dfc7f41ebd577c6f
+2026-12-25-a-shared-projects-chat-reads-the-turn-starters-other-workspaces.zh.md: d596e6a0835e6e71c784f65e8360fe299c104b36

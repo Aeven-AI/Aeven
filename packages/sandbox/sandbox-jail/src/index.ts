@@ -640,9 +640,10 @@ export class JailSandboxProvider extends SandboxProvider {
       .filter(root => (project === undefined
         ? this.projectOf(root) === undefined && this.accountOf(root) === account
         : this.projectOf(root) === project))
-    // The owner's other workspace folders, read-only: inside the account's own folder, or a shared project's folder
-    // the account works on here. Never for a command in a shared project's folder, and never one around the workspace.
-    const readable = project !== undefined ? [] : (policy.additionalReadableRoots ?? []).map(root => canonicalPath(root))
+    // The other workspace folders of the account the command runs for, read-only: inside that account's own folder,
+    // or a shared project's folder the account works on here. In a shared project's folder that account is the member
+    // who started the turn, so no member reads another member's folders. Never one around the workspace.
+    const readable = (policy.additionalReadableRoots ?? []).map(root => canonicalPath(root))
     const additionalReadableRoots = [...new Set(readable)]
       .filter(root => !`${workspaceRoot}/`.startsWith(`${root}/`) && this.reads(account, root))
     if (this.commandExec !== undefined) this.shareFolders(folder, [workspaceRoot, ...additionalWritableRoots, ...additionalReadableRoots])
