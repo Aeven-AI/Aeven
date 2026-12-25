@@ -1969,6 +1969,27 @@ export class SessionMirror {
   }
 
   /**
+   * The session a move wrote a session's log into, following a session that was moved again to its latest
+   * replacement. Moves this device made before the index document opened count as well.
+   * @param id - a session.
+   * @returns the replacement, or undefined when the account's index records no move of the session.
+   */
+  movedTo(id: SessionId): SessionId | undefined {
+    const waiting = this.unrecordedMoves()
+    const recorded = this.docs === undefined ? undefined : this.moves()
+    const seen = new Set<string>([id])
+    let current: string = id
+    for (;;) {
+      const next = recorded?.get(current) ?? waiting[current]
+      // A move back to an earlier id would never end; the replacement reached so far is the answer.
+      if (next === undefined || seen.has(next)) break
+      seen.add(next)
+      current = next
+    }
+    return current === id ? undefined : current as SessionId
+  }
+
+  /**
    * A session of this account was erased on this device. Its sync state here is dropped; an erasure this device asked
    * for is recorded in the index document, which removes the session from every device of the account.
    * @param sessionId - the erased session.

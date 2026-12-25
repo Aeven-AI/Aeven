@@ -64,39 +64,6 @@ function useShortcutHintFits(): boolean {
   )
 }
 
-/** Active inline `@` mention autocomplete for a multi-user chat. */
-interface MentionGhost {
-  readonly suffix: string
-  readonly replacement: string
-  readonly start: number
-  readonly end: number
-}
-
-/**
- * Match a trailing `@<query>` token in a multi-user chat against participant names (Æven first).
- * @param draft - current composer draft text.
- * @param names - participant names offered in this chat.
- * @returns the light-grey ghost suffix and replacement span, or null when nothing matches.
- */
-function matchMentionGhost(draft: string, names: readonly string[]): MentionGhost | null {
-  if (names.length === 0) return null
-  const match = /(?:^|\s)@([^\s]*)$/u.exec(draft)
-  if (match === null) return null
-  const query = match[1] ?? ''
-  const typed = query.toLocaleLowerCase()
-  const found = names.find((name) => {
-    if (name === 'Æven') return 'aeven'.startsWith(typed) || 'æven'.startsWith(typed)
-    return name.toLocaleLowerCase().startsWith(typed)
-  })
-  if (found === undefined || query.length >= found.length) return null
-  return {
-    suffix: found.slice(query.length),
-    replacement: `@${found} `,
-    start: draft.length - query.length - 1,
-    end: draft.length,
-  }
-}
-
 /**
  * Give the focus back after a send on a touch screen, where the on-screen keyboard covers the reply the send starts.
  * A device with a fine pointer keeps the focus, so the next message can be typed at once.
@@ -114,7 +81,7 @@ export type InputBarProps = ComposerBarProps
 
 export const InputBar = memo(function InputBar({
   useSession, useInput, inputActions, keyboard, addImages, addFiles, removeImage, draftImages, subscribeDrafts,
-  resolveSubmitMode, invokeCommand, stop, command, handleRefusal, mentionNames, t,
+  resolveSubmitMode, invokeCommand, stop, command, handleRefusal, t,
   renderSlot, useNotices, useLexicon, useMenuLauncher, useNextPromptEnabled,
   useProjection, sessionId, variant, disabled: inert = false, blocked,
   workspacePickerOpen = false, onRequestWorkspace,
@@ -449,31 +416,11 @@ export const InputBar = memo(function InputBar({
 
   const canAcceptDrop = !locked && !machineBusy && addImages !== undefined
 
-  // Participant names (Æven + other members) for inline `@` ghost autocomplete in multi-user chats.
-  const [chatMentionNames, setChatMentionNames] = useState<readonly string[]>([])
-  useEffect(() => {
-    if (sessionId === undefined || mentionNames === undefined) {
-      setChatMentionNames([])
-      return undefined
-    }
-    let cancelled = false
-    void mentionNames().then((names) => {
-      if (!cancelled) setChatMentionNames(names)
-    }).catch(() => {
-      if (!cancelled) setChatMentionNames([])
-    })
-    return () => { cancelled = true }
-  }, [sessionId, mentionNames])
-
   // Claim ghost hint: rendered by CSS as generated content after the last
   // paragraph while the claim's args are blank (a hint implies a single-line
   // token draft). The translated per-command hint wins over the claim's own.
   const claimActive = (input?.phase === 'claimed' || input?.phase === 'submitting')
     && input.claim !== undefined && draft.startsWith(input.claim.token)
-  const mentionGhost = useMemo(
-    () => (claimActive ? null : matchMentionGhost(draft, chatMentionNames)),
-    [claimActive, draft, chatMentionNames],
-  )
 
   // The message suggested after the last turn, offered in grey while the draft is empty. One the user passed over by
   // sending something else stays hidden until the turn they started clears it, so it never shows again in between.
@@ -500,11 +447,11 @@ export const InputBar = memo(function InputBar({
   // The keymap handlers read live bar state through this ref so the editor
   // registration survives re-renders without re-arming per keystroke.
   const gate = useRef({
-    locked, machineBusy, canSteerQueue, running, subagent, resolveSubmitMode, intakeAttachments, filesBlockText, sendBlocked, mentionGhost,
+    locked, machineBusy, canSteerQueue, running, subagent, resolveSubmitMode, intakeAttachments, filesBlockText, sendBlocked,
     acceptSuggestion, passOver,
   })
   gate.current = {
-    locked, machineBusy, canSteerQueue, running, subagent, resolveSubmitMode, intakeAttachments, filesBlockText, sendBlocked, mentionGhost,
+    locked, machineBusy, canSteerQueue, running, subagent, resolveSubmitMode, intakeAttachments, filesBlockText, sendBlocked,
     acceptSuggestion, passOver,
   }
 
@@ -515,16 +462,7 @@ export const InputBar = memo(function InputBar({
       acceptGhost: () => {
         const g = gate.current
         if (g.locked || g.machineBusy) return false
-        if (g.mentionGhost === null) return g.acceptSuggestion()
-        const sel = keyboard.caretSpan()
-        if (sel.start !== sel.end || sel.end !== g.mentionGhost.end) return false
-        const applied = keyboard.insertText(g.mentionGhost.replacement, {
-          start: g.mentionGhost.start,
-          end: g.mentionGhost.end,
-          draftRev: keyboard.snapshot.draftRev,
-        })
-        if (applied) keyboard.arbitrate('escape', false)
-        return applied
+        return g.acceptSuggestion()
       },
       space: () => {
         if (gate.current.machineBusy || gate.current.locked) return false
@@ -656,7 +594,7 @@ export const InputBar = memo(function InputBar({
     ? input.claim.hint
     : null
   const hint = ((): string | null => {
-    if (rawHint === null) return mentionGhost?.suffix ?? null
+    if (rawHint === null) return null
     // Claim tokens have the `/name ` format (trailing space); trim to the bare name.
     const commandName = input?.claim?.token.slice(1).trim() ?? ''
     const hintKey = `hint.${commandName === 'goal' && hasGoal ? 'goal.active' : commandName}`

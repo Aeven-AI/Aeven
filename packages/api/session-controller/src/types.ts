@@ -423,6 +423,8 @@ export interface SessionCreateRequest {
 export interface SessionCreateValue {
   readonly sessionId: SessionId
   readonly agentPreset?: string
+  /** The requested id, when a move replaced it: `sessionId` is then the existing Session holding its log. */
+  readonly movedFrom?: SessionId
 }
 
 /** Session model-selection request. */

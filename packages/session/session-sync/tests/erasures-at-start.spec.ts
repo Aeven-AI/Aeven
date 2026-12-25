@@ -76,3 +76,23 @@ it('erases them too when the stored chats cannot be listed', async () => {
   await vi.waitFor(() => { expect(erased.map(([id]) => id).sort()).toEqual(['gone-3', 'gone-7', 'moved']) })
   expect(mirror.isErased('gone-3')).toBe(true)
 })
+
+it('names the chat that holds a moved chat\'s log, through a second move, before and after the index opens', async () => {
+  const home = new MemoryPersistence()
+  const { mirror } = await mirrorOf(home)
+  // A move this device made before the index document opened is known at once.
+  mirror.erased('early' as never, 'local', 'early-next' as never)
+  expect(mirror.movedTo('early' as never)).toBe('early-next')
+  expect(mirror.movedTo('moved' as never)).toBeUndefined()
+  await mirror.start()
+  expect(mirror.movedTo('moved' as never)).toBe('kept')
+  expect(mirror.movedTo('early' as never)).toBe('early-next')
+  mirror.erased('kept' as never, 'local', 'kept-again' as never)
+  expect(mirror.movedTo('moved' as never)).toBe('kept-again')
+  // An erased chat and one the account never moved have no replacement.
+  expect(mirror.movedTo('gone-3' as never)).toBeUndefined()
+  expect(mirror.movedTo('never-moved' as never)).toBeUndefined()
+  // A move back to an earlier id ends at the last replacement reached.
+  mirror.erased('kept-again' as never, 'local', 'moved' as never)
+  expect(mirror.movedTo('moved' as never)).toBe('kept-again')
+})

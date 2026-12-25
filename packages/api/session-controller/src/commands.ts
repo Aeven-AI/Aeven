@@ -445,14 +445,39 @@ export class SessionCommandController {
   ) {}
 
   /**
+   * The Session that answers for a requested id the caller's account erased. An address, a notification or another
+   * device can still name a Session a move replaced; creating that id again would put an empty chat beside the
+   * conversation, and account sync never lists an erased id on the account's other devices.
+   * @param sessionId - the id a creation names.
+   * @returns the Session a move wrote the log into, or undefined for an id the account never erased.
+   * @throws {RemoteError} `session/not-found` for a deleted Session, or a moved one whose replacement was deleted.
+   */
+  private replacementOf(sessionId: SessionId): SessionId | undefined {
+    const handoff = this.ctx.get('sessionHandoff')
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (handoff === undefined || owner === undefined || this.ctx.sessions.get(sessionId) !== undefined) return undefined
+    const replacement = handoff.movedTo(owner, sessionId)
+    if (replacement !== undefined ? handoff.isErased(owner, replacement) : handoff.isErased(owner, sessionId)) {
+      throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
+    }
+    return replacement
+  }
+
+  /**
    * Create or idempotently adopt one ordinary Session. A new Session joins the named workspace; an adopted one that
-   * another workspace already files stays in that workspace.
+   * another workspace already files stays in that workspace. A requested id that a move replaced answers with the
+   * replacement and creates nothing.
    * @param request - requested identity, location, and Agent preset.
    * @returns the Session identity and resolved preset when configured.
+   * @throws {RemoteError} `session/not-found` when the requested id names a Session the account deleted.
    */
   async create(request: SessionCreateRequest): Promise<SessionCreateValue> {
     if (request.workspaceId !== undefined && request.cwd !== undefined) {
       throw new RemoteError('gateway/bad-request', 'session.create accepts workspaceId or cwd, not both', {})
+    }
+    if (request.sessionId !== undefined) {
+      const replacement = this.replacementOf(request.sessionId)
+      if (replacement !== undefined) return { sessionId: replacement, movedFrom: request.sessionId }
     }
     const sessionId = request.sessionId ?? brandString<SessionId>(`session-${randomUUID()}`)
     let workspace: Workspace | undefined

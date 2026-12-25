@@ -75,7 +75,7 @@ async function bench(
     }],
   })),
   listed: Record<string, { updatedAt: number }> = {},
-): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; source: InputTriggerSource }> {
+): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; source: InputTriggerSource; members: InputTriggerSource }> {
   const ctx = new Context()
   const sources = new Map<string, InputTriggerSource>()
   ctx.provide('inputTriggers', {
@@ -99,8 +99,9 @@ async function bench(
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
   const source = sources.get('reference')
-  if (source === undefined) throw new Error('the @ source was not registered')
-  return { ctx, fiber, source }
+  const members = sources.get('member')
+  if (source === undefined || members === undefined) throw new Error('the @ sources were not registered')
+  return { ctx, fiber, source, members }
 }
 
 describe('apply', () => {
@@ -133,9 +134,46 @@ describe('apply', () => {
     const ownFiber = ctx.plugin({ inject: [...inject], apply })
     await ownFiber.await()
     expect(registered.get('reference')).toMatchObject({ trigger: '@', name: 'reference', showGroupTitle: false })
-    expect(registered.has('member')).toBe(false)
+    expect(registered.get('member')).toMatchObject({ trigger: '@', name: 'member', showGroupTitle: false })
     await ownFiber.dispose()
     expect(registered.size).toBe(0)
+    await fiber.dispose()
+  })
+
+  it('offers Æven first and the other members of a shared chat by name and writes the picked name after @', async () => {
+    const { ctx, fiber, members } = await bench()
+    const request = { query: '', position: 'inline' as const, drilled: false, signal: new AbortController().signal }
+    const session = { sessionId: sid('shared') }
+    // A Host that mounts no project offers lists no members.
+    expect(await members.candidates(session, request)).toEqual([])
+    /** What `projectOffer.chatMembers` answers: `self` is null outside a shared chat. */
+    interface ChatMembers { self: string | null; members: Array<{ userId: string; name: string }> }
+    const chatMembers = vi.fn(async (): Promise<{ ok: true; value: { ok: true; value: ChatMembers } }> => ({
+      ok: true,
+      value: { ok: true, value: { self: 'u-1', members: [{ userId: 'u-1', name: 'Ada' }, { userId: 'u-2', name: 'Elizabeth' }, { userId: 'u-3', name: 'Cas' }] } },
+    }))
+    ctx.provide('remote.projectOffer', { chatMembers })
+    expect(await members.candidates(session, request)).toEqual([
+      { name: 'Æven', value: 'Æven' },
+      { name: 'Elizabeth', value: 'Elizabeth' },
+      { name: 'Cas', value: 'Cas' },
+    ])
+    expect(chatMembers).toHaveBeenCalledWith({ sessionId: 'shared' })
+    expect(await members.candidates(session, { ...request, query: 'ae' })).toEqual([{ name: 'Æven', value: 'Æven' }])
+    expect(await members.candidates(session, { ...request, query: 'æv' })).toEqual([{ name: 'Æven', value: 'Æven' }])
+    expect(await members.candidates(session, { ...request, query: 'eli' })).toEqual([{ name: 'Elizabeth', value: 'Elizabeth' }])
+    expect(await members.candidates(session, { ...request, quoted: true })).toEqual([])
+    const aevenPick = members.onPick({
+      candidate: { name: 'Æven', value: 'Æven' }, session, position: 'inline', via: 'menu', action: 'pick', span: {} as never,
+    })
+    expect(aevenPick).toEqual({ text: '@Æven ' })
+    const pick = members.onPick({
+      candidate: { name: 'Elizabeth', value: 'Elizabeth' }, session, position: 'inline', via: 'menu', action: 'pick', span: {} as never,
+    })
+    expect(pick).toEqual({ text: '@Elizabeth ' })
+    // A non-shared chat (`self: null`) offers neither Æven nor members.
+    chatMembers.mockResolvedValueOnce({ ok: true, value: { ok: true, value: { self: null, members: [] } } })
+    expect(await members.candidates(session, request)).toEqual([])
     await fiber.dispose()
   })
 
