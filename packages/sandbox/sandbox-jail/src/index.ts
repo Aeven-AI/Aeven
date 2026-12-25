@@ -640,11 +640,11 @@ export class JailSandboxProvider extends SandboxProvider {
       .filter(root => (project === undefined
         ? this.projectOf(root) === undefined && this.accountOf(root) === account
         : this.projectOf(root) === project))
-    // The owner's other workspace folders, read-only. Never in a shared project's folder, and never one outside the
-    // account's own folder, inside a project's, or around the workspace itself.
+    // The owner's other workspace folders, read-only: inside the account's own folder, or a shared project's folder
+    // the account works on here. Never for a command in a shared project's folder, and never one around the workspace.
     const readable = project !== undefined ? [] : (policy.additionalReadableRoots ?? []).map(root => canonicalPath(root))
     const additionalReadableRoots = [...new Set(readable)]
-      .filter(root => !`${workspaceRoot}/`.startsWith(`${root}/`) && this.projectOf(root) === undefined && this.accountOf(root) === account)
+      .filter(root => !`${workspaceRoot}/`.startsWith(`${root}/`) && this.reads(account, root))
     if (this.commandExec !== undefined) this.shareFolders(folder, [workspaceRoot, ...additionalWritableRoots, ...additionalReadableRoots])
     if (this.commandExec !== undefined && policy.mode === 'workspace-write' && policy.sessionId !== undefined) {
       const roots = this.written.get(policy.sessionId) ?? new Map<string, readonly string[]>()
@@ -958,6 +958,19 @@ export class JailSandboxProvider extends SandboxProvider {
       throw new SandboxUnavailableError(policy.mode, `workspace "${join(top, project)}" is a shared project this session's account does not work on here`)
     }
     return { account: owner, top }
+  }
+
+  /**
+   * Whether an account may read a folder beside its workspace: one inside its own account folder, or the folder of a
+   * shared project it works on here.
+   * @param account - the account the command runs for.
+   * @param root - a canonical folder path.
+   * @returns false for another account's folder and for a project the account is no member of.
+   */
+  private reads(account: string, root: string): boolean {
+    const project = this.projectOf(root)
+    if (project === undefined) return this.accountOf(root) === account
+    return root === join(this.accountsRoot, SHARED_PROJECTS_FOLDER, project) && this.ctx.get('sync')?.projectMembers(project).has(account) === true
   }
 
   /** The account directory a canonical path lies inside, or undefined outside the accounts root. */

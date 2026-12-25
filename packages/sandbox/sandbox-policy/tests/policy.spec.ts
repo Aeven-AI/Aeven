@@ -178,7 +178,7 @@ describe('SandboxPolicyService', () => {
     on.on('workspace/shared-project', id => (id === 'ws-shared' ? 'project-1' : undefined))
 
     expect(on.sandboxPolicy.resolve({ session: session('sess-now', '/accounts/alice/now', undefined, 'alice') }).additionalReadableRoots)
-      .toEqual([resolve('/accounts/alice/earlier')])
+      .toEqual([resolve('/accounts/alice/earlier'), resolve('/accounts/alice/shared')])
     // A shared project's chat runs what other members wrote, a session without an owner has no folders of its own,
     // and an agentless call has no session.
     expect(on.sandboxPolicy.resolve({ session: session('sess-project', '/accounts/alice/now', 'project-1', 'alice') }).additionalReadableRoots).toBeUndefined()

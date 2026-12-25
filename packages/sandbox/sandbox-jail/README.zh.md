@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`avn-sandbox-jail` 为运行多个账户命令的 Linux Host（例如托管版 Aeven Web）提供 `ctx.sandbox` 后端。每条受限命令都在 bubblewrap 下运行，使用全新的 user、mount、PID、IPC、UTS、cgroup 和 network 命名空间。它只能看到配置的只读系统路径、调用账户自己的文件夹，以及私有的 `/tmp` 和 `/dev/shm`，并且没有自己的网络；配置 `egress` 后，命令通过一个为每个账户设限的代理访问列出的主机。Landlock launcher 再次限制同一视图，命令加入其账户的 cgroup，由它限制 CPU、内存和进程数。策略的 `additionalReadableRoots`（会话所有者的其他工作区文件夹）位于同一账户文件夹内且不在任何项目内时，会以只读方式挂载在工作区旁；命令启动时已不存在的文件夹会被略过。共享项目的文件夹 `<accountsRoot>/.projects/<项目 id>` 是会话的工作区根目录，前提是该会话的账户在本 Host 上参与该项目。工作区根目录位于账户根目录之外、跨越两个账户，或是会话账户在此未参与的项目的文件夹时，以 `SANDBOX_UNAVAILABLE` 失败关闭，因此命令绝不会在账户监狱之外运行。
+`avn-sandbox-jail` 为运行多个账户命令的 Linux Host（例如托管版 Aeven Web）提供 `ctx.sandbox` 后端。每条受限命令都在 bubblewrap 下运行，使用全新的 user、mount、PID、IPC、UTS、cgroup 和 network 命名空间。它只能看到配置的只读系统路径、调用账户自己的文件夹，以及私有的 `/tmp` 和 `/dev/shm`，并且没有自己的网络；配置 `egress` 后，命令通过一个为每个账户设限的代理访问列出的主机。Landlock launcher 再次限制同一视图，命令加入其账户的 cgroup，由它限制 CPU、内存和进程数。策略的 `additionalReadableRoots`（会话所有者的其他工作区文件夹）位于同一账户文件夹内，或是该账户在本 Host 上参与的共享项目的文件夹时，会以只读方式挂载在工作区旁；命令启动时已不存在的文件夹会被略过。共享项目的文件夹 `<accountsRoot>/.projects/<项目 id>` 是会话的工作区根目录，前提是该会话的账户在本 Host 上参与该项目。工作区根目录位于账户根目录之外、跨越两个账户，或是会话账户在此未参与的项目的文件夹时，以 `SANDBOX_UNAVAILABLE` 失败关闭，因此命令绝不会在账户监狱之外运行。
 
 ## 目录
 

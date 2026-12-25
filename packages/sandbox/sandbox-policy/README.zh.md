@@ -49,7 +49,7 @@ kind: "package-reference"
 | `ceiling` | `danger-full-access` | 任何调用可解析到的最宽模式：高于它的已批准升级会被拒绝，高于它的会话覆盖解析为它；共享项目的对话最多为 `workspace-write` |
 | `writableRoots` | `[]` | 每个 `workspace-write` 调用也可修改的绝对目录，策略文本会写出它们；桌面应用列出 Aeven 文件夹 |
 | `protectedRoots` | `[]` | 任何模式（包括 `danger-full-access`）下都不可修改的绝对目录；base bundle 列出 `$AVN_HOME` 下 Host 自己的存储（`sessions`、`storages`、`accounts`、`session-query`、`identity`、`keys`） |
-| `ownerWorkspaceReads` | `false` | 把会话所有者的其他工作区文件夹作为 `additionalReadableRoots` 交给每个会话：将读取限制在工作区内的后端会把这些只读文件夹挂载在工作区旁。共享项目的聊天、共享项目工作区中的私人聊天以及没有所有者的会话不会得到任何文件夹，关联到共享项目的工作区也不会被列入。hosted bundle 开启此项，因为其系统提示词列出了这些文件夹 |
+| `ownerWorkspaceReads` | `false` | 把会话所有者的其他工作区文件夹作为 `additionalReadableRoots` 交给每个会话：将读取限制在工作区内的后端会把这些只读文件夹挂载在工作区旁。共享项目的聊天、共享项目工作区中的私人聊天以及没有所有者的会话不会得到任何文件夹；所有者参与的共享项目属于这些文件夹之一。hosted bundle 开启此项，因为其系统提示词列出了这些文件夹 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#aevensandbox-policy)是每个受支持字段及其 JSDoc 的穷尽式真源。
 
