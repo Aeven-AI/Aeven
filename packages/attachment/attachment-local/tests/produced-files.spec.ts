@@ -3,7 +3,7 @@
  * range and moved between stores as streams, so a large video is never held in memory whole.
  */
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -75,6 +75,29 @@ describe('produced files', () => {
     expect(await attachments.hasObject(AttachmentId(`sha256:${createHash('sha256').update(FILM).digest('hex')}`))).toBe(false)
     expect(await readdir(join(home, 'attachments', 'v1', 'tmp'))).toEqual([])
   })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses a file this process may not read, without an unhandled stream error',
+    async () => {
+      const { store: attachments } = await store({ maxProducedFileBytes: 1_000_000 })
+      const dir = await folder()
+      const path = join(dir, 'secret.pem')
+      await writeFile(path, FILM)
+      await chmod(path, 0o000)
+      const uncaught: unknown[] = []
+      const note = (error: unknown): void => { uncaught.push(error) }
+      process.on('uncaughtException', note)
+      try {
+        await expect(attachments.saveProducedFile({ path, mediaType: 'application/x-pem-file', name: 'secret.pem', text: TEXT }))
+          .rejects.toMatchObject({ code: 'ATTACHMENT_WRITE_FAILED' })
+        // An unhandled stream error is thrown from a later tick.
+        await new Promise((resolve) => { setTimeout(resolve, 50) })
+      } finally {
+        process.off('uncaughtException', note)
+      }
+      expect(uncaught).toEqual([])
+    },
+  )
 })
 
 describe('stored objects as streams', () => {
