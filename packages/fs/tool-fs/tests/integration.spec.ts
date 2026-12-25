@@ -656,7 +656,7 @@ describe('a confined deployment that grants the owner\'s other workspace folders
 
   function ownerCall(args: unknown) {
     const id = SessionId('sess-owner')
-    const own = Session.create(id, undefined, { version: 0, id, createdAt: 0, isSeeded: false, cwd: dir, owner: 'alice' } as never)
+    const own = Session.create(id, undefined, { version: 0, id, createdAt: 0, isSeeded: false, cwd: dir, owner: 'alice' })
     return ctx.tools.execute({
       signal: testToolSignal, callId: ToolCallId(`call-${++callCounter}`), name: 'read', arguments: args, agent: { session: own } as never,
     })

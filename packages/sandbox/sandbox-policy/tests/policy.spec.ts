@@ -32,7 +32,7 @@ function session(id: string, cwd?: string, project?: string, owner?: string): Se
     ...cwd === undefined ? {} : { cwd },
     ...project === undefined ? {} : { project },
     ...owner === undefined ? {} : { owner },
-  } as never)
+  })
 }
 
 function agentFor(activeSession: Session): Agent {

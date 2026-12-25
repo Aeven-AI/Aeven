@@ -5118,6 +5118,12 @@ export interface Config {
    * logs and account and workspace records, which only the Host writes.
    */
   protectedRoots?: string[]
+  /**
+   * Whether a session may read the other workspace folders of its owner (default false). A deployment that confines
+   * reads to the session's workspace turns it on, so a conversation reaches the person's earlier projects; a shared
+   * project's chat never gets them.
+   */
+  ownerWorkspaceReads?: boolean
 }
 ```
 
