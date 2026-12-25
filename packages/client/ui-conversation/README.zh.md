@@ -63,6 +63,9 @@ Session 首次绑定或缓存的 Session 成为 current 时，shell 会在渲染
 在手机上，Æven 的回复文字流入屏幕上的对话时会轻触，每 90 毫秒最多一次；前提是设置 › 外观中的 **振动** 开关打开，在读者于该设备上关闭之前它一直打开。移动应用通过其 `haptics` 能力播放系统的选择触感。Android 浏览器通过 Vibration API 振动。iPhone 上的 WebKit 没有 Vibration API，因此轻触会切换一个隐藏的 `<input type="checkbox" switch>`，由它播放系统的选择触感。不具备任何这些途径的设备不显示该行（[决策](../../../.agents/notes/implemented/feature/2026-12-10-reply-haptics.zh.md)）。
 
 <a id="temporary-composer-entries"></a>
+
+`ConversationRoot` 把输入区测得的高度发布为 `--avn-composer-seat-height`。高度变化期间（例如待办折叠），只有输入区上方的图层接收它；根元素的值会让整个对话记录重新计算样式，因此它在输入区保持同一高度 120 毫秒后才接收（[决策](../../../.agents/notes/implemented/bug-fix/2026-12-25-a-moving-composer-height-reaches-the-root-once-it-rests.zh.md)）。
+
 ## 临时 composer entry
 
 `conversation.composer` 是通用 chain，其完整 owner currency 为：

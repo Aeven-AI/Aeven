@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-25-a-moving-composer-height-reaches-the-root-once-it-rests.md
+2026-12-25-a-moving-composer-height-reaches-the-root-once-it-rests.md: 77313bd7eb87e8f73d704e8e3cc2fd48c7c2d4ef
+2026-12-25-a-moving-composer-height-reaches-the-root-once-it-rests.zh.md: fd1961ec99eb523e0810b30c3c0c76aa05fb9a85

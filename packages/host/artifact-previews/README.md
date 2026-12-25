@@ -127,6 +127,9 @@ With `pdfToolPath`, `pdftocairo` draws page 1 as a PNG twice the card's width, w
 -----
 
 <a id="further-exploration"></a>
+
+The build drawn for an app's source page is the first `builtPages` candidate that resolves inside that page's folder; one reached through a link that leaves the folder is skipped ([decision](../../../.agents/notes/implemented/bug-fix/2026-12-25-shared-pictures-and-card-builds-stay-with-their-owner.md)).
+
 ## Further Exploration
 
 Read these for the file resolution this route shares, the stored copies it draws from, and the composition that mounts it.

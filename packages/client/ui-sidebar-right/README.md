@@ -50,6 +50,9 @@ ui-layout holds the per-session surface in its layout store: `shown` plus a reme
 -----
 
 <a id="further-exploration"></a>
+
+Where the frame marks `data-rightbar-overlay`, the panel keeps its open width and slides in from the right with a transform, so nothing is laid out on the way. Closing, its body fades within the first 4.5% of the slide's time, by when the edge has moved a tenth of its way ([decision](../../../.agents/notes/implemented/feature/2026-12-25-overlaying-sidebars-slide-at-their-open-width-on-the-web.md)).
+
 ## Further Exploration
 
 Read these pages when the column's behavior is not enough, or when a panel body is what you are building. They move from the frame the column sits in to the packages the shell is assembled from.

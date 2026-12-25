@@ -127,6 +127,9 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 -----
 
 <a id="further-exploration"></a>
+
+为应用源页面绘制的构建，是第一个解析到该页面文件夹之内的 `builtPages` 候选；经由离开该文件夹的链接到达的候选会被跳过（[决策](../../../.agents/notes/implemented/bug-fix/2026-12-25-shared-pictures-and-card-builds-stay-with-their-owner.zh.md)）。
+
 ## 进一步探索
 
 阅读以下内容，了解本路由共用的文件解析、它绘制所用的存储副本，以及挂载它的组合。

@@ -93,6 +93,9 @@ The Markdown names image `n` as `share-image:n`, and the bytes travel base64-enc
 -----
 
 <a id="model-experience"></a>
+
+A picture the message names from a local file is embedded only when it lies in the session's own directory or in a workspace the sharing account owns; one in another account's workspace is dropped ([decision](../../../.agents/notes/implemented/bug-fix/2026-12-25-shared-pictures-and-card-builds-stay-with-their-owner.md)).
+
 ## Model Experience
 
 None, as sharing reads the Session log and never adds to it, so no request the model receives changes.
