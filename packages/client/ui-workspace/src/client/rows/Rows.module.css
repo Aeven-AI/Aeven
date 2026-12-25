@@ -353,6 +353,14 @@
   pointer-events: auto;
 }
 
+/* A touch screen has no pointer to rest on a row, so an open folder shows both there; a closed one stays clean. */
+@media (hover: none) {
+  .projectRow[aria-expanded='true'] .rowActions > * {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* An open row menu pins the hover affordances (figma: the row keeps its
    hover fill while its dropdown is up). */
 .projectRow.menuOpen {

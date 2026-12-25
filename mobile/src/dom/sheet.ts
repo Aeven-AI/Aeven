@@ -26,8 +26,6 @@ export const ACTIVE = 1
 export const FOCUS = 2
 export const FOCUS_WITHIN = 4
 export const EMPTY = 8
-/** The last tap was inside this element, which keeps its hover (`keeps-hover`). */
-export const HOVER = 16
 
 /** Place among element siblings, known only for elements a structural rule can reach. */
 export interface Position {
@@ -601,7 +599,7 @@ function matchesPseudo(node: Matchable, [name, argument]: Pseudo): boolean {
     case 'enabled': return node.attribute('disabled') === undefined
     case 'checked': return node.attribute('checked') !== undefined
     // A finger on an element hovers it, as in a phone's browser.
-    case 'hover': return (node.state & (ACTIVE | HOVER)) !== 0
+    case 'hover': return (node.state & ACTIVE) !== 0
     case 'active': return (node.state & ACTIVE) !== 0
     case 'focus': return (node.state & FOCUS) !== 0
     // The ring answers a keyboard; a focused text field also matches it in browsers.

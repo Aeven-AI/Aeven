@@ -920,6 +920,14 @@
   top: -66px;
 }
 
+/* A window this low has less than the lift above the centred group, so the lift would push the name out of the
+   window's top. The group stays in the middle there. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .root[data-phase="hero"] .composerSeat {
+    top: 0;
+  }
+}
+
 .composerHero {
   align-self: center;
   /* The hero chrome carries its own spacing under the greeting, so the stack
