@@ -1,7 +1,7 @@
 {
   "name": "@aeven/llm-antigravity",
   "description": "Google Antigravity as an LLM route: each chat drives a managed Antigravity CLI ACP session on the user's own Google sign-in",
-  "version": "0.3.98-alpha",
+  "version": "0.3.99-alpha",
   "publishConfig": {
     "access": "public"
   },

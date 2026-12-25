@@ -1,7 +1,7 @@
 {
   "name": "@aeven/subagent-spawn-in-process",
   "description": "In-process spawn subagent backend: runs a fresh child agent on ctx.agents",
-  "version": "0.3.98-alpha",
+  "version": "0.3.99-alpha",
   "publishConfig": {
     "access": "public"
   },

@@ -1,7 +1,7 @@
 {
   "name": "@aeven/computer-use-cua-driver-mcp",
   "description": "Computer use through an installed Cua Driver MCP executable",
-  "version": "0.3.98-alpha",
+  "version": "0.3.99-alpha",
   "publishConfig": {
     "access": "public"
   },
