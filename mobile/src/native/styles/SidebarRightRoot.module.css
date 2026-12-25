@@ -1,25 +1,11 @@
-/* Added to the web's SidebarRightRoot.module.css. Where the panel overlays the conversation, the web widens it from
-   zero with its content pinned to the moving left edge; at its open width that is a slide, which needs no layout. */
+/* Added to the web's SidebarRightRoot.module.css, which slides the overlaying panel at its open width. Its column here
+   has the panel's width and lets touches through (AppFrame.module.css), so the panel takes them itself; a finger moves
+   the slide from the panel's own edge. */
 :global([data-rightbar-overlay]) .root .content {
-  width: var(--avn-frame-rightbar-open-width);
   pointer-events: auto;
-  transform: translateX(var(--avn-frame-rightbar-open-width));
-  transition: transform var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
 }
 :global([data-rightbar-overlay]) .root.visible .content {
-  transform: translateX(0px);
   slides-off: right;
-}
-:global([data-rightbar-overlay]) .root .panel {
-  width: 100%;
-  transition: opacity var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
-}
-:global([data-rightbar-overlay]) .root .sideContent {
-  width: 100%;
-  transition: opacity calc(var(--ds-transition-duration-fast) / 2) ease-out 0s;
-}
-:global([data-rightbar-overlay]) .root.visible .sideContent {
-  transition: opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-rightbar-transition-duration) * 0.4);
 }
 
 /* Every pane scrolls its own content. On the web the panel's body never does, as its content shrinks to it; a native

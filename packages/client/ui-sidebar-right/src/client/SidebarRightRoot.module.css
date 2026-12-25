@@ -164,6 +164,49 @@
   box-sizing: border-box;
 }
 
+/* Where the panel overlays the conversation it keeps its open width and
+   slides, which lays nothing out on the way. Folding, its body is gone before
+   the edge has moved a tenth of its way, which the slide's curve reaches in
+   under a twentieth of its time; showing keeps the fade above. */
+:global([data-rightbar-overlay]) .root .content {
+  width: var(--avn-frame-rightbar-open-width);
+  transform: translateX(var(--avn-frame-rightbar-open-width));
+  transition: transform var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
+}
+
+:global([data-rightbar-overlay]) .root.visible .content {
+  transform: translateX(0px);
+}
+
+:global([data-rightbar-overlay]) .root .panel {
+  width: 100%;
+  transition: opacity var(--dsw-aeven-rightbar-transition-duration) var(--dsw-aeven-rightbar-transition-timing);
+}
+
+:global([data-rightbar-overlay]) .root .sideContent {
+  width: 100%;
+  transition: opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 0.045) linear;
+}
+
+:global([data-rightbar-overlay]) .root.visible .sideContent {
+  transition: opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-rightbar-transition-duration) * 0.4);
+}
+
+:global([data-rightbar-overlay][data-switching]) .root .content,
+:global([data-rightbar-overlay][data-switching]) .root .panel,
+:global([data-rightbar-overlay][data-switching]) .root .sideContent {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-rightbar-overlay]) .root .content,
+  :global([data-rightbar-overlay]) .root .panel,
+  :global([data-rightbar-overlay]) .root .sideContent,
+  :global([data-rightbar-overlay]) .root.visible .sideContent {
+    transition: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .content,
   .panel,

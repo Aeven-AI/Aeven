@@ -475,4 +475,96 @@
   .contentBlocker {
     height: calc(100% + env(safe-area-inset-bottom, 0px));
   }
+
+  /* The overlaying sidebar keeps its open width and slides, which lays nothing
+     out on the way: the column rides its right edge, and the rows move back by
+     as much inside it, so the moving edge uncovers them where they stand. */
+  .root .content {
+    width: var(--dsw-aeven-sidebar-width);
+    transform: translateX(calc(-1 * var(--dsw-aeven-sidebar-width)));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+
+  .root .panel {
+    width: 100%;
+    transition: opacity var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+
+  /* Folding: what is on the sidebar is gone before the edge has moved a tenth
+     of its way, which the slide's curve reaches in under a twentieth of its
+     time. */
+  .root .sideContent {
+    width: 100%;
+    transition: opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 0.045) linear;
+  }
+
+  .root .sideContentInner {
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+
+  /* The search stands still at its place, as the rows do, and fades with them. */
+  .root .headerLeading {
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 0.045) linear;
+  }
+
+  /* The box that cuts the icons off stands still, as the search does, and the
+     icons move in it; the slot's own wrapper around them draws no box. */
+  .root .headerActions {
+    flex: 1 1 0;
+    transform: translateX(var(--dsw-aeven-sidebar-width));
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 0.045) linear;
+  }
+
+  .root .headerActions > * > * {
+    transform: translateX(calc(-1 * var(--dsw-aeven-sidebar-width)));
+    transition: transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing);
+  }
+
+  /* Folded, the header's seats stand over the conversation's bar unseen. */
+  .root:not(.visible) .headerLeading > *,
+  .root:not(.visible) .headerActions > * {
+    pointer-events: none;
+  }
+
+  .root.visible .content,
+  .root.visible .sideContentInner,
+  .root.visible .headerLeading,
+  .root.visible .headerActions,
+  .root.visible .headerActions > * > * {
+    transform: translateX(0px);
+  }
+
+  /* Showing, as on the right sidebar: the fade starts after 40% of the slide
+     and runs half again as long as it. */
+  .root.visible .sideContent {
+    transition: opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-sidebar-transition-duration) * 0.4);
+  }
+
+  .root.visible .headerLeading,
+  .root.visible .headerActions {
+    transition:
+      transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
+      opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-sidebar-transition-duration) * 0.4);
+  }
+}
+
+@media screen and (max-width: 1024px) and (prefers-reduced-motion: reduce) {
+  .root .content,
+  .root .panel,
+  .root .sideContent,
+  .root .sideContentInner,
+  .root .headerLeading,
+  .root .headerActions,
+  .root .headerActions > * > *,
+  .root.visible .sideContent,
+  .root.visible .headerLeading,
+  .root.visible .headerActions {
+    transition: none;
+  }
 }
