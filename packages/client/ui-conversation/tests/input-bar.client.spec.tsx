@@ -377,6 +377,41 @@ describe('suggested next message', () => {
     press()
     expect(b.shell.snapshot.draft).toBe(nextPrompt)
   })
+
+  it('after a send on a touch screen took the focus, one press fills the suggestion in; a draft focused since needs two', () => {
+    const before = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(pointer: coarse)', addEventListener: () => {}, removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia
+    try {
+      // The bench reads the suggestion at every render, so the reply to a send can bring a new one.
+      const over = { nextPrompt, draft: 'go' }
+      const b = bench(over)
+      const press = (): void => {
+        const target = placeholder(b)!
+        act(() => { fireEvent.mouseDown(target); fireEvent.click(target) })
+      }
+      const send = (next: string): void => {
+        act(() => { b.textarea.focus() })
+        over.nextPrompt = next
+        act(() => { fireEvent.click(b.button) })
+        expect(document.activeElement).not.toBe(b.textarea)
+        expect(placeholder(b)?.textContent).toBe(next)
+      }
+      send('Then test it')
+      press()
+      expect(b.shell.snapshot.draft).toBe('Then test it')
+      send('And ship it')
+      act(() => { b.textarea.focus() })
+      act(() => { b.textarea.blur() })
+      press()
+      expect(b.shell.snapshot.draft).toBe('')
+      press()
+      expect(b.shell.snapshot.draft).toBe('And ship it')
+    } finally {
+      window.matchMedia = before
+    }
+  })
 })
 
 describe('image draft rail', () => {

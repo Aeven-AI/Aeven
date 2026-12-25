@@ -15,7 +15,7 @@ import { compute } from '../dom/computed'
 import { DomEvent, dispatch, document, DomElement, trackMounted } from '../dom/document'
 import { bodySurroundings, owners, SurroundingsContext } from '../dom/elements'
 import { FOCUS, relevantAttributes, type StyleNode } from '../dom/sheet'
-import { justSent, sendDraft } from './send-flight'
+import './message-arrival'
 
 interface Props { readonly editor: LexicalEditor | null; readonly editable: boolean; readonly className?: string; readonly placeholder?: string; readonly [name: string]: unknown }
 
@@ -83,8 +83,6 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
   const latest = useRef(snapshot)
   const field = useRef<Field>(null)
   const selection = useRef({ start: 0, end: 0 })
-  /** The field's type and insets as last drawn, for a draft that leaves. */
-  const drawn = useRef<{ readonly text: Readonly<Record<string, unknown>>; readonly box: Readonly<Record<string, unknown>> }>(undefined)
   const [, rerender] = useReducer((count: number) => count + 1, 0)
   const [element] = useState(() => { const created = new DomElement('div'); created.update = rerender; return created })
   element.props = { ...props, 'data-composer-input': true, 'contenteditable': editable, 'role': 'textbox' }
@@ -102,16 +100,6 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
     const untrack = trackMounted(element)
     return () => { parent.childElements.delete(element); untrack() }
   }, [element, around.element])
-  /** A sent draft's lines travel to its message, unless the field shows only a part of them. */
-  const leave = (text: string): void => {
-    const shape = drawn.current
-    if (shape === undefined) return
-    const at = element.getBoundingClientRect()
-    const inset = (side: string): number => typeof shape.box[side] === 'number' ? shape.box[side] : 0
-    const lineHeight = typeof shape.text['lineHeight'] === 'number' ? shape.text['lineHeight'] : 0
-    if (at.width === 0 || lineHeight === 0 || (typeof shape.box['maxHeight'] === 'number' && at.height >= shape.box['maxHeight'] - 1)) return
-    sendDraft({ text, field: element, left: at.left + inset('paddingLeft'), top: at.top + inset('paddingTop'), width: at.width - inset('paddingLeft') - inset('paddingRight'), lineHeight, type: shape.text })
-  }
   useEffect(() => {
     if (editor === null) return
     const draw = (): void => {
@@ -120,7 +108,6 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
       const same = next.text === before.text && next.runs.length === before.runs.length && next.runs.every((run, index) => run.kind === before.runs[index]?.kind && run.className === before.runs[index]?.className)
       latest.current = next
       if (!same) setSnapshot(next)
-      if (next.text === '' && before.text.trim() !== '' && justSent() && before.runs.every(run => run.kind !== 'chip' && run.className === '')) leave(before.text)
     }
     draw()
     return editor.registerUpdateListener(draw)
@@ -180,7 +167,6 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
   element.node = node
   element.drawn = [style]
   const { minHeight, maxHeight, ...box } = style.box
-  drawn.current = { text: style.text as never, box: style.box as never }
   return (
     <TextInput
       ref={(native) => { field.current = native; element.native = native as never; if (native !== null) owners.set(native, element) }}

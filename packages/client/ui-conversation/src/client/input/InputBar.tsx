@@ -100,11 +100,14 @@ function matchMentionGhost(draft: string, names: readonly string[]): MentionGhos
 /**
  * Give the focus back after a send on a touch screen, where the on-screen keyboard covers the reply the send starts.
  * A device with a fine pointer keeps the focus, so the next message can be typed at once.
+ * @returns whether the focus was given back.
  */
-function leaveFieldOnTouch(): void {
-  if (typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches) return
+function leaveFieldOnTouch(): boolean {
+  if (typeof window.matchMedia !== 'function' || !window.matchMedia('(pointer: coarse)').matches) return false
   const { activeElement } = document
-  if (activeElement instanceof HTMLElement) activeElement.blur()
+  if (!(activeElement instanceof HTMLElement)) return false
+  activeElement.blur()
+  return true
 }
 
 export type InputBarProps = ComposerBarProps
@@ -479,6 +482,11 @@ export const InputBar = memo(function InputBar({
   const [passedOver, setPassedOver] = useState<string | null>(null)
   useEffect(() => { if (nextPrompt === null) setPassedOver(null) }, [nextPrompt])
   useEffect(() => { setPassedOver(null) }, [sessionId])
+  /** Whether this session's last send on a touch screen took the focus from the draft, which has not had it since. */
+  const sentAway = useRef(false)
+  /** Whether the draft holds the focus, as its own focus and blur events report it. */
+  const draftFocused = useRef(false)
+  useEffect(() => { sentAway.current = false }, [sessionId])
   const suggestion = nextPromptEnabled && nextPrompt !== passedOver && placeholder === undefined && editable && !running
     && draft === '' && attachments.length === 0 && !claimActive
     ? nextPrompt
@@ -543,7 +551,7 @@ export const InputBar = memo(function InputBar({
           accelerated ? 'accelerated' : 'enter',
           g.subagent === null,
         ))
-        leaveFieldOnTouch()
+        if (leaveFieldOnTouch()) sentAway.current = true
       },
       intakeFiles: (files) => { gate.current.intakeAttachments(files) },
       pasteText: (text) => {
@@ -640,7 +648,7 @@ export const InputBar = memo(function InputBar({
     // The button is the plain-Enter gesture: during a running turn it follows the Queue/Steer preference.
     passOver()
     keyboard.submit(resolveSubmitMode(running, 'enter', subagent === null))
-    leaveFieldOnTouch()
+    if (leaveFieldOnTouch()) sentAway.current = true
   }
 
   const rawHint = claimActive && input.claim.hint !== undefined
@@ -659,11 +667,12 @@ export const InputBar = memo(function InputBar({
   })()
 
   // A press on the grey text focuses the draft, as anywhere in it; one that begins while the draft has focus takes the
-  // suggestion. The press itself moves the focus, so where it was is read first.
+  // suggestion. The press itself moves the focus, so where it was is read first. A draft that lost the focus to its own
+  // send on a touch screen counts as focused until it is focused again: the suggestion answers that send's reply.
   const pressedFocused = useRef(false)
   const beginSuggestionPress = (e: MouseEvent<HTMLElement>): void => {
-    const root = editor?.getRootElement() ?? null
-    pressedFocused.current = root !== null && root === document.activeElement
+    pressedFocused.current = sentAway.current || draftFocused.current
+    sentAway.current = false
     keepFocus(e)
   }
   const pressSuggestion = (): void => {
@@ -761,6 +770,8 @@ export const InputBar = memo(function InputBar({
               data-phase={input?.phase ?? 'inert'}
               aria-disabled={editorDisabled || undefined}
               data-placeholder={placeholderText}
+              onFocus={() => { draftFocused.current = true; sentAway.current = false }}
+              onBlur={() => { draftFocused.current = false }}
               // The placeholder was the textarea's accessible name; a div's
               // data attribute is not, so the label restores it.
               aria-label={workspaceTrigger ? t('hero.chooseWorkspace') : placeholderText}
