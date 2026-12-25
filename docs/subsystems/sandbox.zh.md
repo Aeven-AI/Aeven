@@ -292,7 +292,8 @@ The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mo
  * resolves to the ceiling. A shared project's chat (`header.project`), and a
  * private chat filed in a workspace linked to a shared project, has the
  * ceiling `workspace-write` at most and a read limit (`readableRoots`) of its
- * workspace root.
+ * workspace root and, where the deployment grants them, the other workspace
+ * folders of the member who started the current turn.
  * @param request - optional session and approved mode override.
  * @returns the fully resolved per-call mode, absolute workspace root, and additional writable roots.
  * @throws {WorkingDirectoryUnavailableError} when the session records a directory but no folder on this device stands for its workspace.

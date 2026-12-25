@@ -151,7 +151,7 @@ export interface Config {
   /**
    * Whether a session may read the other workspace folders of its owner (default false). A deployment that confines
    * reads to the session's workspace turns it on, so a conversation reaches the person's earlier projects, the shared
-   * projects they work on included; a shared project's chat never gets them.
+   * projects they work on included. A shared project's chat gets those of the member who started its current turn.
    */
   ownerWorkspaceReads?: boolean
 }
@@ -268,7 +268,8 @@ export class SandboxPolicyService extends Service {
    * resolves to the ceiling. A shared project's chat (`header.project`), and a
    * private chat filed in a workspace linked to a shared project, has the
    * ceiling `workspace-write` at most and a read limit (`readableRoots`) of its
-   * workspace root.
+   * workspace root and, where the deployment grants them, the other workspace
+   * folders of the member who started the current turn.
    * @param request - optional session and approved mode override.
    * @returns the fully resolved per-call mode, absolute workspace root, and additional writable roots.
    * @throws {WorkingDirectoryUnavailableError} when the session records a directory but no folder on this device stands for its workspace.
@@ -291,14 +292,14 @@ export class SandboxPolicyService extends Service {
     const gitDir = linkedWorktreeGitDir(workspaceRoot)
     const additionalWritableRoots = [...gitDir === undefined ? [] : [gitDir], ...this.writableRoots]
     const standing = override === undefined ? this.defaultMode : override
-    const additionalReadableRoots = shared || session === undefined ? [] : this.ownerWorkspaces(session, workspaceRoot)
+    const additionalReadableRoots = session === undefined ? [] : this.ownerWorkspaces(session, workspaceRoot, shared)
     return {
       mode: request.mode ?? (allows(standing) ? standing : ceiling),
       workspaceRoot,
       ...additionalWritableRoots.length === 0 ? {} : { additionalWritableRoots },
       ...additionalReadableRoots.length === 0 ? {} : { additionalReadableRoots },
       ...this.protectedRoots.length === 0 ? {} : { protectedRoots: this.protectedRoots },
-      ...shared ? { readableRoots: [workspaceRoot, ...gitDir === undefined ? [] : [gitDir]] } : {},
+      ...shared ? { readableRoots: [workspaceRoot, ...gitDir === undefined ? [] : [gitDir], ...additionalReadableRoots] } : {},
       ...session === undefined ? {} : { sessionId: session.id },
     }
   }
@@ -307,11 +308,14 @@ export class SandboxPolicyService extends Service {
    * The other workspace folders of a session's owner on this device, where the deployment grants reading them.
    * @param session - the session; one without an owner gets none.
    * @param workspaceRoot - the session's own workspace root, which is left out.
+   * @param shared - whether the session is a shared project's chat or filed in a shared project's workspace. Its turns
+   * come from several members, so the folders are those of the member who started the current turn, never the chat
+   * owner's: a member reads through the chat only what that member reads elsewhere.
    * A shared project the owner works on is one of them: the owner reads its files in the project's own chats too.
    * @returns absolute folder paths; empty where the Host has no workspace registry.
    */
-  private ownerWorkspaces(session: Session, workspaceRoot: string): string[] {
-    const owner = session.header.owner
+  private ownerWorkspaces(session: Session, workspaceRoot: string, shared: boolean): string[] {
+    const owner = shared ? session.actor() : session.header.owner
     if (!this.ownerWorkspaceReads || owner === undefined) return []
     // Each folder as the registry names it and as it resolves, so a path through a symlinked data directory matches.
     return [...(this.ctx.get('workspaceRegistry')?.list() ?? []).flatMap(workspace => (

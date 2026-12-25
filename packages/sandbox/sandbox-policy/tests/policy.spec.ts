@@ -179,9 +179,15 @@ describe('SandboxPolicyService', () => {
 
     expect(on.sandboxPolicy.resolve({ session: session('sess-now', '/accounts/alice/now', undefined, 'alice') }).additionalReadableRoots)
       .toEqual([resolve('/accounts/alice/earlier'), resolve('/accounts/alice/shared')])
-    // A shared project's chat runs what other members wrote, a session without an owner has no folders of its own,
-    // and an agentless call has no session.
-    expect(on.sandboxPolicy.resolve({ session: session('sess-project', '/accounts/alice/now', 'project-1', 'alice') }).additionalReadableRoots).toBeUndefined()
+    // A shared project's chat reads the folders of the member who started its turn, never the chat owner's: bob's
+    // turn in alice's chat reads bob's folder.
+    const project = session('sess-project', '/accounts/alice/now', 'project-1', 'alice')
+    const startedBy = (actor: string): Session => Object.assign(Object.create(project) as Session, { actor: () => actor })
+    const alices = on.sandboxPolicy.resolve({ session: startedBy('alice') })
+    expect(alices.additionalReadableRoots).toEqual([resolve('/accounts/alice/earlier'), resolve('/accounts/alice/shared')])
+    expect(alices.readableRoots).toEqual([resolve('/accounts/alice/now'), resolve('/accounts/alice/earlier'), resolve('/accounts/alice/shared')])
+    expect(on.sandboxPolicy.resolve({ session: startedBy('bob') }).additionalReadableRoots).toEqual([resolve('/accounts/bob/site')])
+    // A session without an owner has no folders of its own, and an agentless call has no session.
     expect(on.sandboxPolicy.resolve({ session: session('sess-nobody', '/accounts/alice/now') }).additionalReadableRoots).toBeUndefined()
     expect(on.sandboxPolicy.resolve().additionalReadableRoots).toBeUndefined()
 

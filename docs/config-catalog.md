@@ -5125,7 +5125,7 @@ export interface Config {
   /**
    * Whether a session may read the other workspace folders of its owner (default false). A deployment that confines
    * reads to the session's workspace turns it on, so a conversation reaches the person's earlier projects, the shared
-   * projects they work on included; a shared project's chat never gets them.
+   * projects they work on included. A shared project's chat gets those of the member who started its current turn.
    */
   ownerWorkspaceReads?: boolean
 }
