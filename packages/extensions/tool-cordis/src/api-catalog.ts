@@ -3450,6 +3450,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly ownerWorkspaceReads: boolean',
+        description: 'Whether a session may read the other workspace folders of its owner.',
+        parameters: [],
+      },
+      {
         signature: 'resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy',
         description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. A session\'s workspace root is this device\'s binding for the workspace that session belongs to, and is its workspace-write boundary; a session whose workspace has no folder here is refused rather than confined to a path its log recorded on another machine. The configured root is the fallback for agentless calls and sessions that record no directory at all. A root that is a linked git worktree also grants the repository\'s shared git directory. A session override wider than ceiling resolves to the ceiling. A shared project\'s chat (`header.project`), and a private chat filed in a workspace linked to a shared project, has the ceiling `workspace-write` at most and a read limit (`readableRoots`) of its workspace root.',
         parameters: [{ name: 'request', description: 'optional session and approved mode override.' }],
@@ -10801,7 +10806,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SandboxExecutionPolicy',
-    declaration: 'export interface SandboxExecutionPolicy {\n    mode: SandboxMode;\n    workspaceRoot: string;\n    additionalWritableRoots?: readonly string[];\n    protectedRoots?: readonly string[];\n    readableRoots?: readonly string[];\n    sessionId?: SessionId;\n}',
+    declaration: 'export interface SandboxExecutionPolicy {\n    mode: SandboxMode;\n    workspaceRoot: string;\n    additionalWritableRoots?: readonly string[];\n    additionalReadableRoots?: readonly string[];\n    protectedRoots?: readonly string[];\n    readableRoots?: readonly string[];\n    sessionId?: SessionId;\n}',
   },
   {
     name: 'SandboxMode',

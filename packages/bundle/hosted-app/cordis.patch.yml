@@ -996,6 +996,8 @@
   config:
     mode: workspace-write
     ceiling: workspace-write
+    # The system prompt names the person's other project folders; here reads are confined, so they are granted.
+    ownerWorkspaceReads: true
     workspaceRoot: !!js "(process.getBuiltinModule('node:fs').mkdirSync(avnHomePath('sandbox', 'unowned'), { recursive: true }), avnHomePath('sandbox', 'unowned'))"
 
 # Command output beyond the in-memory tail stays as a tail: a spill file would

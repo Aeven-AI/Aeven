@@ -640,7 +640,12 @@ export class JailSandboxProvider extends SandboxProvider {
       .filter(root => (project === undefined
         ? this.projectOf(root) === undefined && this.accountOf(root) === account
         : this.projectOf(root) === project))
-    if (this.commandExec !== undefined) this.shareFolders(folder, [workspaceRoot, ...additionalWritableRoots])
+    // The owner's other workspace folders, read-only. Never in a shared project's folder, and never one outside the
+    // account's own folder, inside a project's, or around the workspace itself.
+    const readable = project !== undefined ? [] : (policy.additionalReadableRoots ?? []).map(root => canonicalPath(root))
+    const additionalReadableRoots = [...new Set(readable)]
+      .filter(root => !`${workspaceRoot}/`.startsWith(`${root}/`) && this.projectOf(root) === undefined && this.accountOf(root) === account)
+    if (this.commandExec !== undefined) this.shareFolders(folder, [workspaceRoot, ...additionalWritableRoots, ...additionalReadableRoots])
     if (this.commandExec !== undefined && policy.mode === 'workspace-write' && policy.sessionId !== undefined) {
       const roots = this.written.get(policy.sessionId) ?? new Map<string, readonly string[]>()
       roots.set(workspaceRoot, [...new Set([...roots.get(workspaceRoot) ?? [], ...additionalWritableRoots])])
@@ -653,7 +658,8 @@ export class JailSandboxProvider extends SandboxProvider {
     ]
     // In a shared project's folder every member's commands work, so `HOME` is the jail's own `/tmp` instead.
     const home = project === undefined ? workspaceRoot : '/tmp'
-    const jail = jailArgs(this.profile, { ...policy, workspaceRoot, additionalWritableRoots }, readOnlyFiles, egressDir, home)
+    const confined = { ...policy, workspaceRoot, additionalWritableRoots, additionalReadableRoots }
+    const jail = jailArgs(this.profile, confined, readOnlyFiles, egressDir, home)
     const egress = this.egress
     const relay = egress === undefined ? [] : relayArgs(egress.port, egress.proxy.identity(account, policy.sessionId ?? NO_SESSION))
     const jailed = [...this.commandExec === undefined ? [] : [this.commandExec], ...jail.args, '--', ...relay, ...argv]

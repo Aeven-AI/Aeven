@@ -145,6 +145,22 @@ describe('sandbox-jail usage reports and admission', () => {
     expect(confine).toThrow('credit is used up')
   })
 
+  it('mounts the owner\'s other workspace folders read-only, and none of another account, a project, or around the workspace', async () => {
+    const { accountsRoot } = await setup()
+    const now = join(accountsRoot, 'alice', '.aeven-projects', 'now')
+    const earlier = join(accountsRoot, 'alice', '.aeven-projects', 'earlier')
+    const foreign = join(accountsRoot, 'bob', 'site')
+    const project = join(accountsRoot, '.projects', '0123456789abcdef0123456789abcdef')
+    for (const folder of [now, earlier, foreign, project]) mkdirSync(folder, { recursive: true })
+    const { argv } = (ctx?.sandbox as JailSandboxProvider).confine(['true'], {
+      mode: 'workspace-write', workspaceRoot: now,
+      additionalReadableRoots: [earlier, foreign, project, join(accountsRoot, 'alice'), now],
+    })
+
+    expect(argv.flatMap((arg, i) => arg === '--ro-bind-try' ? [argv[i + 2]] : [])).toEqual([earlier])
+    expect(argv.flatMap((arg, i) => arg === '--bind' ? [argv[i + 2]] : [])).toEqual([now])
+  })
+
   it('runs a command in a shared project\'s folder for the member who started the turn', async () => {
     const { accountsRoot } = await setup()
     const projectId = '0123456789abcdef0123456789abcdef'

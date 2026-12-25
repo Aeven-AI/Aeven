@@ -17,6 +17,7 @@ import { createPortal } from 'react-dom'
  */
 type CompiledElement = ReactElement<{ children?: ReactNode[] }>
 
+import { isTag } from './element-tag.ts'
 import * as runtime from './runtime.ts'
 
 import MarkdownCode from './code/index.tsx'
@@ -1717,7 +1718,7 @@ class Renderer {
 
             // A compiled child may be a bare string or number, so narrow
             // before reading `type` rather than casting the whole array.
-            if (React.isValidElement(child) && child.type === 'section') {
+            if (React.isValidElement(child) && isTag(child.type, 'section')) {
               vm.cachedFootnotes = child
             }
           }

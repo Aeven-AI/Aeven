@@ -20,17 +20,30 @@
   }
 }
 
-/* A sent message comes up from below as it fades in, and into focus on the way (`message-arrival.ts` sets the mark).
-   The stops slow the rise down by hand, so that most of it is still to come when the message can be seen. */
+/* A sent message comes up from below as it fades in, and into focus on the way. `message-arrival.ts` marks the row
+   when the conversation gets it, `wait` until the arrival can be seen whole and `go` from then: the web's fade counts
+   from the press on send, and a row that comes later than that fade lasts would only jump in. The stops slow the rise
+   down by hand, so that most of it is still to come when the message can be seen. */
 .enter {
-  animation: message-enter 420ms linear both;
+  animation: none;
 }
 
-@keyframes message-enter {
-  0% { opacity: 0; transform: translateY(30px); }
-  25% { opacity: 0.75; transform: translateY(17px); }
-  50% { opacity: 1; transform: translateY(8px); }
-  75% { opacity: 1; transform: translateY(2px); }
+/* From the press on send the conversation carries `data-sending`, so the row is clear in the frame it comes in, before
+   it can be marked. */
+:global([data-sending]) .userRow.enter:not([data-arriving]):not([data-arrived]) > .userStack,
+.userRow[data-arriving='wait'] > .userStack {
+  opacity: 0;
+}
+
+.userRow[data-arriving='go'] > .userStack {
+  animation: message-arrive 380ms linear both;
+}
+
+@keyframes message-arrive {
+  0% { opacity: 0; transform: translateY(28px); }
+  20% { opacity: 0.6; transform: translateY(17px); }
+  45% { opacity: 1; transform: translateY(8px); }
+  70% { opacity: 1; transform: translateY(2.5px); }
   100% { opacity: 1; transform: translateY(0px); }
 }
 
@@ -39,7 +52,7 @@
   transition: filter 1ms linear;
 }
 
-.userRow[data-arriving='in'] .bubble {
+.userRow[data-arriving][data-arriving-sharp] .bubble {
   filter: blur(0px);
-  transition: filter 340ms cubic-bezier(0.2, 0, 0.2, 1);
+  transition: filter 300ms cubic-bezier(0.2, 0, 0.2, 1);
 }

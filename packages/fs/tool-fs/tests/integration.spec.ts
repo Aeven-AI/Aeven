@@ -623,3 +623,51 @@ describe('a shared project\'s chat', () => {
     expect(text(await sharedCall('read', { file_path: join(outside, 'diary.txt') }, null))).toContain('1: diary text')
   })
 })
+
+describe('a confined deployment that grants the owner\'s other workspace folders', () => {
+  let earlier: string
+  let foreign: string
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'avn-tool-fs-now-'))
+    earlier = await mkdtemp(join(tmpdir(), 'avn-tool-fs-earlier-'))
+    foreign = await mkdtemp(join(tmpdir(), 'avn-tool-fs-foreign-'))
+    ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: dir, ownerWorkspaceReads: true })
+    await ctx.plugin(LocalFileSystem, { cwd: dir })
+    ctx.provide('workspaceRegistry', {
+      list: () => [
+        { id: 'ws-now', kind: 'folder', owner: 'alice', path: dir },
+        { id: 'ws-earlier', kind: 'folder', owner: 'alice', path: earlier },
+        { id: 'ws-foreign', kind: 'folder', owner: 'bob', path: foreign },
+      ],
+      sessionWorkspace: () => undefined,
+    } as never)
+    fiber = await ctx.plugin(ToolFs, { confineToWorkspace: true })
+  })
+
+  afterEach(async () => {
+    await rm(earlier, { recursive: true, force: true })
+    await rm(foreign, { recursive: true, force: true })
+  })
+
+  function ownerCall(args: unknown) {
+    const id = SessionId('sess-owner')
+    const own = Session.create(id, undefined, { version: 0, id, createdAt: 0, isSeeded: false, cwd: dir, owner: 'alice' })
+    return ctx.tools.execute({
+      signal: testToolSignal, callId: ToolCallId(`call-${++callCounter}`), name: 'read', arguments: args, agent: { session: own } as never,
+    })
+  }
+
+  it('reads a file of the owner\'s earlier workspace and refuses another account\'s', async () => {
+    await writeFile(join(earlier, 'index.html'), 'earlier site')
+    await writeFile(join(foreign, 'index.html'), 'foreign site')
+    expect(text(await ownerCall({ file_path: join(earlier, 'index.html') }))).toContain('1: earlier site')
+    const refused = await ownerCall({ file_path: join(foreign, 'index.html') })
+    expect(refused.error).toMatchObject({ info: { code: 'FS_SANDBOX_DENIED' } })
+    expect(text(refused)).not.toContain('foreign site')
+  })
+})
