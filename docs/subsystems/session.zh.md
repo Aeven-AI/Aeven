@@ -1110,6 +1110,16 @@ turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined
 isErased(_owner: string, _sessionId: SessionId): boolean
 
 /**
+ * The session that holds a moved session's log now, so an address, a notification or another device that still
+ * names the moved session reaches the conversation. A session moved more than once answers with its latest
+ * replacement. The default records no moves.
+ * @param _owner - the account.
+ * @param _sessionId - the session.
+ * @returns the replacement, or undefined when no device of the account moved the session.
+ */
+movedTo(_owner: string, _sessionId: SessionId): SessionId | undefined
+
+/**
  * Whether this device publishes a model route to the account's other devices, as a desktop does for a route only it
  * serves, such as a Claude subscription. A shared project's chat runs a member's turn on such a route on the
  * member's own desktop instead of on the always-on device that takes the chat's other turns. The default publishes

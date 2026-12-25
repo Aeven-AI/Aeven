@@ -449,6 +449,27 @@ describe('UiWorkspaceService', () => {
     expect(b.sessionUrl.replacements).toEqual([])
   })
 
+  it('opens the chat a moved chat\'s old address now belongs to, and takes the address there', async () => {
+    // A notification or another window can still name the id a chat had before it was shared: the Host answers
+    // the creation with the chat that holds its log.
+    const existing = summary('existing')
+    const old = sid('session-old')
+    const moved = sid('session-moved')
+    const b = bench({
+      workspaces: workspaceState([workspace('home', [existing.id])]),
+      sessionUrl: new FakeSessionUrl(old),
+    })
+    b.sessions.create.mockImplementation(async () => moved)
+    b.sessions.list.update(() => sessionState([existing], existing.id))
+
+    await vi.waitFor(() => {
+      expect(b.sessions.open).toHaveBeenLastCalledWith(moved)
+    })
+    expect(b.sessions.create).toHaveBeenCalledWith({ workspaceId: wid('home'), sessionId: old })
+    // Replaced, not pushed: Back must not return to the old address and land here again.
+    expect(b.sessionUrl.replacements).toEqual([moved])
+  })
+
   it('abandons an opening address it cannot claim', async () => {
     // The lists have arrived but no Workspace exists to host the chat, so there
     // is nothing to create and the window must not present a URL naming a

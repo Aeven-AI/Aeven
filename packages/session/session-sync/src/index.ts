@@ -760,6 +760,14 @@ export default class SessionSync extends SessionHandoff {
     return this.route(owner, sessionId)?.isErased(sessionId) ?? false
   }
 
+  /** @inheritdoc */
+  override movedTo(owner: string, sessionId: SessionId): SessionId | undefined {
+    // A move made while the account's mirror had not started waits here; a shared project's chat never moves.
+    const waiting = this.waitingErasures.get(owner)?.get(sessionId)
+    if (waiting !== undefined) return this.movedTo(owner, waiting) ?? waiting
+    return this.route(owner, sessionId)?.movedTo(sessionId)
+  }
+
   override turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined {
     return this.route(owner, sessionId)?.turnElsewhere(sessionId)
   }
