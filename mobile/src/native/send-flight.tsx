@@ -8,7 +8,6 @@
 
 import * as Haptics from 'expo-haptics'
 import type { ReactNode } from 'react'
-import { Platform } from 'react-native'
 import bar from '../../../packages/client/ui-conversation/src/client/input/InputBar.module.css'
 import message from '../../../packages/client/ui-chat/src/client/chat/MessageItem.module.css'
 import { compute } from '../dom/computed'
@@ -73,8 +72,7 @@ document.addEventListener('click', (event: DomEvent) => {
  * Whether the send button was pressed just now: a draft that empties then was sent.
  * @returns whether it was.
  */
-// TODO: seen in real conversations on the iPhone only; Android runs it in inspect builds until it has been seen there.
-export function justSent(): boolean { return (Platform.OS === 'ios' || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') && Date.now() - tappedAt < 600 }
+export function justSent(): boolean { return Date.now() - tappedAt < 600 }
 
 const plain = (text: string): string => text.replace(/\s+/gu, ' ').trim()
 
