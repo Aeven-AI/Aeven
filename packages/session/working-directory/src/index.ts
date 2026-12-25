@@ -112,7 +112,11 @@ export class WorkingDirectoryService extends Service {
 
   static Config: Schema<Config> = Schema.object({ folders: Schema.boolean(), managedRoot: Schema.string() })
 
-  private readonly folders: boolean
+  /**
+   * Whether sessions on this Host work in folders people name. False where the Host manages every directory itself:
+   * a directory a caller names is then never taken as a session's place.
+   */
+  readonly folders: boolean
   private readonly managedRoot: string | undefined
   /** Managed folders this process has created. */
   private readonly created = new Set<string>()

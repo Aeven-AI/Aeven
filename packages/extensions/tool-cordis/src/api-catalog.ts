@@ -6036,6 +6036,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Directory resolution and change for one session.',
     methods: [
       {
+        signature: 'readonly folders: boolean',
+        description: 'Whether sessions on this Host work in folders people name. False where the Host manages every directory itself: a directory a caller names is then never taken as a session\'s place.',
+        parameters: [],
+      },
+      {
         signature: 'local(session: Session): LocalDirectory',
         description: 'The directory pair in force for a session on this device.',
         parameters: [{ name: 'session', description: 'the session to resolve.' }],

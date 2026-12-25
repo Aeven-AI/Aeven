@@ -475,6 +475,11 @@ export class SessionCommandController {
     if (request.workspaceId !== undefined && request.cwd !== undefined) {
       throw new RemoteError('gateway/bad-request', 'session.create accepts workspaceId or cwd, not both', {})
     }
+    // A Host that manages every directory itself takes none from a caller: the named directory would become the
+    // session's workspace, and its files, another account's included, the session's to read and change.
+    if (request.cwd !== undefined && this.ctx.get('workingDirectory')?.folders === false) {
+      throw new RemoteError('gateway/bad-request', 'session.create takes no cwd on this Host; name a workspace', {})
+    }
     if (request.sessionId !== undefined) {
       const replacement = this.replacementOf(request.sessionId)
       if (replacement !== undefined) return { sessionId: replacement, movedFrom: request.sessionId }

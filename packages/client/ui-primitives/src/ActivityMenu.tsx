@@ -15,6 +15,7 @@ import { Spinner } from './Spinner.tsx'
 import { StateDot } from './StateDot.tsx'
 import { useAnchoredPosition } from './useAnchoredPosition.ts'
 import { useDismissOnOutsidePointer } from './useDismissOnOutsidePointer.ts'
+import { usePopupMotion } from './usePopupMotion.ts'
 import css from './ActivityMenu.module.css'
 
 /** Minimum gap kept between the popup and the viewport edges (the Menu primitive's portal margin). */
@@ -42,7 +43,8 @@ export interface ActivityMenuProps {
 
 /**
  * A header pill and its anchored popup list. The list stays inside the
- * viewport horizontally and closes on an outside press or Escape.
+ * viewport horizontally, closes on an outside press or Escape, and opens and
+ * leaves with the shared popup motion.
  * @param props - see {@link ActivityMenuProps}.
  * @returns the trigger and, while open, its list.
  */
@@ -54,7 +56,9 @@ export function ActivityMenu({ open, onOpenChange, label, busy, menuLabel, holdO
   // The list is body-portaled so a clipping ancestor (the header's scrolling
   // pill strip) cannot cut it off; a press inside it is not an outside press.
   useDismissOnOutsidePointer(rootRef, open && !holdOpen, onOpenChange, menuRef)
-  const menuPosition = useAnchoredPosition({ open, anchorRef: rootRef, panelRef: menuRef, gap: 8, margin: VIEWPORT_MARGIN })
+  // The list keeps its place while it leaves.
+  const motion = usePopupMotion(open, menuRef)
+  const menuPosition = useAnchoredPosition({ open: motion.present, anchorRef: rootRef, panelRef: menuRef, gap: 8, margin: VIEWPORT_MARGIN })
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     // A dialog above the list handles its own Escape; its React events bubble here.
@@ -80,9 +84,10 @@ export function ActivityMenu({ open, onOpenChange, label, busy, menuLabel, holdO
           <IconChevronDownOutline14 size={12} />
         </span>
       </button>
-      {open
+      {motion.present
         ? createPortal(
-          <ul ref={menuRef} className={css.menu} style={menuPosition ?? { visibility: 'hidden', left: 0, top: 0 }} aria-label={menuLabel}>
+          <ul ref={menuRef} className={clsx(css.menu, motion.className)} {...motion.props}
+            style={menuPosition ?? { visibility: 'hidden', left: 0, top: 0 }} aria-label={menuLabel}>
             {children}
           </ul>,
           document.body,

@@ -89,6 +89,9 @@
   backdrop-filter: blur(4px);
   box-shadow: var(--dsw-elevation-prominent);
   color: var(--dsw-alias-label-primary);
+  /* It hangs below its pill: the shared popup motion grows it out of there, as a menu below its trigger. */
+  --avn-popup-origin: top left;
+  --avn-popup-shift: -2px;
 }
 
 /* A heading after rows opens a new group: extra air instead of a rule. */
