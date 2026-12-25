@@ -2,10 +2,12 @@
  * The Aeven Web service worker: it answers requests for generated files, card pictures, stored copies and films from
  * the signed-in account's own cache (see `file-cache.ts`), answers the shell's hashed files and the plugin bundles from
  * a code cache every account shares (see `code-cache.ts`), answers the Inspiration page's example pictures from a
- * gallery cache every account shares (see `gallery-cache.ts`), and leaves every other request to the browser. The page
- * tells it which account is signed in; a file request made while it knows none is not kept, and another account's
- * file cache is deleted when the account changes or signs out.
+ * gallery cache every account shares (see `gallery-cache.ts`), sends the reads a visit begins with when its page is
+ * requested (see `early-reads.ts`), and leaves every other request to the browser. The page tells it which account is
+ * signed in; a file request made while it knows none is not kept, and another account's file cache and early reads are
+ * deleted when the account changes or signs out.
  */
+import { EarlyReads, pageRequest, readKept, type KeptEarlyReads } from './early-reads.ts'
 import { CodeCache, codeCacheable } from './code-cache.ts'
 import { FileCache, cacheable } from './file-cache.ts'
 import { GalleryCache, galleryCacheable } from './gallery-cache.ts'
@@ -36,13 +38,21 @@ const GALLERY_CACHE = 'aeven-gallery-v1'
 const GALLERY_MAX_ENTRIES = 2000
 const GALLERY_REFRESH_MS = 24 * 60 * 60 * 1000
 
+/**
+ * Where the reads a visit begins with are kept across worker restarts, and the oldest an answer to one may be when
+ * its page takes it: a document that takes longer than this to arrive sends its own requests.
+ */
+const EARLY_KEY = '/__aeven-early-reads'
+const EARLY_FRESH_MS = 3000
+
 /** How many card pictures are fetched ahead together. */
 const WARM_AT_ONCE = 3
 
 /**
  * A message from the page, read as untrusted input: `aeven-file-cache/account` names the signed-in account's id in
  * `account`, or null when nobody is signed in, and `aeven-file-cache/warm` lists addresses to fetch ahead in `urls`,
- * such as the Created page's card pictures.
+ * such as the Created page's card pictures, and `aeven-early-reads/kept` hands over the reads the account's next visit
+ * begins with (see `readKept`).
  */
 interface PageMessage {
   readonly type?: unknown
@@ -89,7 +99,14 @@ interface WorkerScope {
   addEventListener(type: 'message', listener: (event: { data: unknown; waitUntil(work: Promise<unknown>): void }) => void): void
   addEventListener(
     type: 'fetch',
-    listener: (event: { request: Request; respondWith(answer: Promise<Response>): void; waitUntil(work: Promise<unknown>): void }) => void,
+    listener: (event: {
+      request: Request
+      /** The window the request comes from, and for a page request the window the page loads into. */
+      clientId: string
+      resultingClientId: string
+      respondWith(answer: Promise<Response>): void
+      waitUntil(work: Promise<unknown>): void
+    }) => void,
   ): void
 }
 
@@ -100,6 +117,31 @@ let account: Promise<string | null> | undefined
 /** The file cache of the account in use. */
 let files: { readonly account: string; readonly cache: Promise<FileCache> } | undefined
 
+/** The reads the page last handed over; undefined until read from the meta cache after a restart. */
+let keptEarly: Promise<KeptEarlyReads | null> | undefined
+const early = new EarlyReads({
+  origin: scope.location.origin,
+  fetch: (url, init) => fetch(url, init),
+  now: () => Date.now(),
+  // eslint-disable-next-line no-restricted-properties -- a service worker runs only in a secure context, where the browser offers it
+  randomId: () => crypto.randomUUID(),
+  freshMs: EARLY_FRESH_MS,
+})
+
+function currentEarly(): Promise<KeptEarlyReads | null> {
+  keptEarly ??= caches.open(META_CACHE)
+    .then(meta => meta.match(EARLY_KEY))
+    .then(async kept => kept === undefined ? null : readKept(await kept.json()), () => null)
+  return keptEarly
+}
+
+async function setEarly(next: KeptEarlyReads | null): Promise<void> {
+  keptEarly = Promise.resolve(next)
+  const meta = await caches.open(META_CACHE)
+  if (next === null) await meta.delete(EARLY_KEY)
+  else await meta.put(EARLY_KEY, new Response(JSON.stringify(next)))
+}
+
 function currentAccount(): Promise<string | null> {
   account ??= caches.open(META_CACHE)
     .then(meta => meta.match(ACCOUNT_KEY))
@@ -109,6 +151,8 @@ function currentAccount(): Promise<string | null> {
 
 async function setAccount(next: string | null): Promise<void> {
   account = Promise.resolve(next)
+  // The reads carry their account's bearer, so they leave with the account.
+  if ((await currentEarly())?.account !== next) await setEarly(null)
   const meta = await caches.open(META_CACHE)
   if (next === null) await meta.delete(ACCOUNT_KEY)
   else await meta.put(ACCOUNT_KEY, new Response(next))
@@ -192,6 +236,10 @@ scope.addEventListener('message', (event) => {
     event.waitUntil(setAccount(typeof message.account === 'string' && message.account !== '' ? message.account : null))
     return
   }
+  if (message.type === 'aeven-early-reads/kept') {
+    event.waitUntil(setEarly(readKept(message)))
+    return
+  }
   if (message.type !== 'aeven-file-cache/warm' || !Array.isArray(message.urls)) return
   const urls = (message.urls as unknown[]).filter((url): url is string => typeof url === 'string'
     && cacheable(new Request(url), scope.location.origin))
@@ -202,6 +250,17 @@ scope.addEventListener('message', (event) => {
 })
 
 scope.addEventListener('fetch', (event) => {
+  if (pageRequest(event.request, scope.location.origin)) {
+    // The browser fetches the page itself; the reads only leave alongside it.
+    event.waitUntil(early.begin(currentEarly(), event.resultingClientId, new URL(event.request.url).pathname))
+    return
+  }
+  if (early.pending(event.clientId) && event.request.method === 'POST') {
+    event.respondWith(early.answer(event.request, event.clientId)
+      // A request with no early answer, or one whose answer cannot be read, goes to the Host as the page sent it.
+      .then(async answer => answer ?? await fetch(event.request), async () => await fetch(event.request)))
+    return
+  }
   if (codeCacheable(event.request, scope.location.origin)) {
     event.respondWith(caches.open(CODE_CACHE)
       .then(async cache => await new CodeCache({
