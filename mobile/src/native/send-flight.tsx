@@ -72,7 +72,9 @@ document.addEventListener('click', (event: DomEvent) => {
  * Whether the send button was pressed just now: a draft that empties then was sent.
  * @returns whether it was.
  */
-export function justSent(): boolean { return Date.now() - tappedAt < 600 }
+// TODO: off outside inspect builds: with the keyboard up, a send puts the keyboard away and the layout moves under the
+// flight, which then starts and lands at the wrong places (mobile/BUGS.md).
+export function justSent(): boolean { return process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1' && Date.now() - tappedAt < 600 }
 
 const plain = (text: string): string => text.replace(/\s+/gu, ' ').trim()
 
