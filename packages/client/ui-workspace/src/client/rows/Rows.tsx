@@ -16,7 +16,7 @@ import {
   IconAlarmClockOutline16, IconBranchOutline16,
   IconChatPlusAnimated,
   IconEditOutline16, IconLucideCircleAlert, IconLucideClock, IconLucideDownload, IconLucidePause,
-  IconLucideCircle, IconLucideCircleArrow, IconLucideCircleArrowRight, IconLucideUsers, IconLucideCircleEllipsis,
+  IconLucideCircle, IconLucideCircleArrow, IconLucideCircleArrowRight, IconLucideUsers, IconLucideEllipsisVertical,
   IconLucideMessageCircleQuestionMark,
   IconLucideCopy, IconLucideFolder, IconLucideFolderOpen,
   IconTrashOutline16, Menu,
@@ -26,7 +26,6 @@ import type { MenuEntry, StateDotState } from '@aeven/client-ui-primitives'
 import { shallowEqual } from '@aeven/client-store'
 import type { ReactNode } from 'react'
 import type { WorkspaceFilesView } from '@aeven/api-workspace-controller/client'
-import type { SessionId } from '@aeven/session/types'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import { sessionPathOf } from '../session-url.ts'
 import type { GroupNode, SearchResultNode, SessionNode } from '../tree.ts'
@@ -187,8 +186,6 @@ function groupLabel(group: GroupNode, t: RowTranslate): string {
 interface ProjectRowProps {
   group: GroupNode
   onToggle: () => void
-  /** Mint the address for a browser-owned open of this row's New Session link. */
-  newSessionHref: () => { href: string; sessionId: SessionId }
   /** Start a New Session in this row's Workspace. */
   onCreate: () => void
   /** Real-Workspace actions; absent for the ungrouped bucket (no menu shown). */
@@ -212,12 +209,11 @@ interface ProjectRowProps {
 /**
  * Project (workspace) header row: folder + title, where the folder itself is
  * the fold state (open while the group is expanded, closed while it is
- * folded); row hover reveals the options and create controls, and dwelling on a real
+ * folded); row hover reveals the options control, whose menu starts with New chat, and dwelling on a real
  * Workspace shows its hover card (the ungrouped bucket has none).
  * `containsCurrent` arrives on the node (derivation fact, no renderer scan).
  * @param props.group - derived group node.
  * @param props.onToggle - expand/collapse the group.
- * @param props.newSessionHref - mint the address the row's New Session link names.
  * @param props.onCreate - start a New Session in this row's Workspace.
  * @param props.actions - real-Workspace actions; absent for the ungrouped bucket.
  * @param props.menu - the row's own menu, in place of the Workspace actions, for a Trash row.
@@ -247,22 +243,9 @@ const ProjectRow = memo(function ProjectRow({ group, actions, menu, drag, t, lat
     ? undefined
     : filesStatusEntry(row.files, t)
   const [menuOpen, setMenuOpen] = useState(false)
-  /**
-   * The chat a browser-owned open of this row's New Session link starts.
-   *
-   * Asked once and held in state, not re-asked every render: the address has to
-   * hold still while the reader looks at it, or it could not be copied or
-   * opened deliberately. A plain press runs the New Session flow instead — see
-   * the link's own comment — so this is what middle click, the context menu and
-   * a copied address produce, not what a plain press opens.
-   *
-   * The ungrouped bucket accounts for Sessions no Workspace owns, so it has no
-   * Workspace to name and mints no chat: its row carries no create control
-   * rather than one that would start a chat somewhere else.
-   */
-  const [newSession, setNewSession] = useState(() => (
-    row.workspaceId === undefined || row.managed ? undefined : latest.current.newSessionHref().href
-  ))
+  // The ungrouped bucket accounts for Sessions no Workspace owns, so it has no Workspace to start a chat in, and a
+  // managed Workspace takes none: neither row's menu offers New chat.
+  const offersNew = row.workspaceId !== undefined && !row.managed
   // Delete workspace moves it to the Trash with its sessions, from where it can
   // be restored, so the row reads like the others rather than as destructive.
   // Choosing the workspace's folder is the same action whether the workspace
@@ -285,6 +268,11 @@ const ProjectRow = memo(function ProjectRow({ group, actions, menu, drag, t, lat
     ...filesEntry === undefined ? [] : [filesEntry],
     ...needsGit(row.files) ? [{ id: 'install-git', label: t('files.installGit'), icon: <IconLucideDownload /> }] : [],
     ...row.files?.state === 'conflict' ? [{ id: 'compare', label: t('files.compare'), icon: <IconBranchOutline16 /> }] : [],
+  ]
+  // New chat leads whichever menu the row has; a row with no other entry still gets the menu for it.
+  const menuItems: readonly MenuEntry[] = [
+    ...offersNew ? [{ id: 'new-session', label: t('actions.newSession.tooltip'), icon: <IconChatPlusAnimated /> }] : [],
+    ...menu?.items ?? (actions === undefined ? [] : workspaceMenuItems),
   ]
   return (
     <div
@@ -309,14 +297,18 @@ const ProjectRow = memo(function ProjectRow({ group, actions, menu, drag, t, lat
         <span className={css.title}>{label}</span>
       </span>
       <span className={css.rowActions}>
-        {(actions !== undefined || menu !== undefined) && (
+        {menuItems.length > 0 && (
           <Menu
             open={menuOpen}
             onClose={() => { setMenuOpen(false) }}
-            items={menu?.items ?? workspaceMenuItems}
+            items={menuItems}
             onSelect={(id) => {
               setMenuOpen(false)
               const { actions, menu } = latest.current
+              if (id === 'new-session') {
+                latest.current.onCreate()
+                return
+              }
               if (menu !== undefined) {
                 menu.onSelect(id)
                 return
@@ -363,47 +355,11 @@ const ProjectRow = memo(function ProjectRow({ group, actions, menu, drag, t, lat
                   aria-label={t('actions.workspace.aria', { name: label })}
                   onClick={(e) => { e.stopPropagation(); setMenuOpen(v => !v) }}
                 >
-                  <IconLucideCircleEllipsis className={css.actionIcon} />
+                  <IconLucideEllipsisVertical className={css.actionIcon} />
                 </button>
               </Tooltip>
             )}
           />
-        )}
-        {newSession !== undefined && (
-          <Tooltip label={t('actions.newSession.tooltip')} side="top" anchor="icon">
-            {/* A real anchor, not a button with a click handler: the browser
-                then owns middle-click, "Open link in new window" and the
-                status-bar address, which no scripted `window.open` gives back.
-                A plain press runs the New Session flow, which reuses the
-                Workspace's never-prompted chat before it creates one — text
-                left unsent there comes back with it. `draggable` is off so a
-                press here starts the row's own reorder drag rather than the
-                browser's link drag. */}
-            <a
-              className={clsx(css.iconButton, css.trailingAction)}
-              href={newSession}
-              draggable={false}
-              aria-label={t('actions.newSession.aria', { name: label })}
-              onClick={(event) => {
-                // The row's own click owns the fold toggle, so this control
-                // stays separate from it whatever the activation means.
-                event.stopPropagation()
-                if (!isPlainActivation(event)) return
-                // A plain press is ours: the SPA starts the chat, and cancelling
-                // the default action is what keeps the browser from following
-                // the href out of the page. Every other activation is left to
-                // the browser, which owns the window it can open this address
-                // in.
-                event.preventDefault()
-                latest.current.onCreate()
-                setNewSession(latest.current.newSessionHref().href)
-              }}
-            >
-              {/* The New Session mark itself, so the row's add affordance and the
-                  Chat row above it read as the same action. */}
-              <IconChatPlusAnimated className={css.actionIcon} />
-            </a>
-          </Tooltip>
         )}
       </span>
     </div>

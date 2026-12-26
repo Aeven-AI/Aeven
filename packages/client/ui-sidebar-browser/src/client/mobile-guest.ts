@@ -328,6 +328,9 @@ class MobileBrowserGuest extends ElementBase {
   openDevTools(): void {}
   setZoomFactor(factor: number): void { if (this.#shell.controls) this.#shell.post({ op: 'zoom', guest: this.#id, factor }) }
   clearCache(): void { if (this.#shell.controls) this.#shell.post({ op: 'clear-cache', guest: this.#id }) }
+
+  /** Remove the cookies of visited pages, which every guest shares. */
+  clearCookies(): void { if (this.#shell.cookies) this.#shell.post({ op: 'clear-cookies', guest: this.#id }) }
   getWebContentsId(): number { return this.#id }
 
   async executeJavaScript(code: string): Promise<unknown> {
@@ -375,8 +378,9 @@ export function mobileBrowser(): DesktopBrowserBridge | undefined {
     },
     setColorScheme: () => Promise.resolve(),
     clearData: (_partition, data) => {
-      // The web views share the app's cookies, its own sign-in among them, so only the cache goes.
       if (data === 'cache') for (const guest of guests.values()) guest.clearCache()
+      // One store holds every guest's cookies; the shell keeps the app's own sign-in in it.
+      else guests.values().next().value?.clearCookies()
       return Promise.resolve()
     },
     capture: async (webContentsId) => {

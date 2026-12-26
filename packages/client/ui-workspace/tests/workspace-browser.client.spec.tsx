@@ -633,7 +633,8 @@ describe('WorkspaceBrowser', () => {
       expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
     })
     expect(screen.queryByText('alpha-s')).toBeNull()
-    fireEvent.click(screen.getByRole('link', { name: '在“alpha”中新建会话' }))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '新对话' }))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
     expect(screen.getByText('alpha-s')).toBeTruthy()
     // The press runs the New Session flow for this Workspace without naming an
@@ -652,7 +653,7 @@ describe('WorkspaceBrowser', () => {
     // The loose session's group is UNGROUPED_KEY: expanded by the effect.
     expect(screen.getByText('loose')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '工作区“未分组”的操作' })).toBeNull()
-    expect(screen.queryByRole('link', { name: '在“未分组”中新建会话' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '工作区“未分组”的操作' })).toBeNull()
     expect(startSession).not.toHaveBeenCalled()
   })
 
@@ -689,7 +690,8 @@ describe('WorkspaceBrowser', () => {
     startSession.mockImplementation(() => {
       rerender(b, { useSessions: hook(sessionState(items, { current: sid('blank') })) })
     })
-    fireEvent.click(screen.getByRole('link', { name: '在“alpha”中新建会话' }))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '新对话' }))
     expect(startSession).toHaveBeenCalledWith(wid('alpha'))
     await waitFor(() => {
       // The promoted blank leads the account it was selected in.
@@ -1075,20 +1077,23 @@ describe('WorkspaceBrowser', () => {
       startSession, startPrivateSession,
     })
     // A workspace no one shares starts its chat at once, and no menu offers a private one.
-    fireEvent.click(screen.getByRole('link', { name: '在“Beta”中新建会话' }))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Beta”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '新对话' }))
     expect(startSession).toHaveBeenCalledWith(wid('beta'))
     expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
     expect(screen.queryByRole('menuitem', { name: /私人/ })).toBeNull()
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
 
-    fireEvent.click(screen.getByRole('link', { name: '在“Alpha”中新建会话' }))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '新对话' }))
     const dialog = screen.getByRole('dialog', { name: '新建对话' })
     expect(dialog.textContent).toContain('共享对话对“Alpha”中的每个人可见。')
     fireEvent.click(within(dialog).getByRole('button', { name: '私人对话' }))
     expect(startPrivateSession).toHaveBeenCalledWith(wid('alpha'))
     expect(screen.queryByRole('dialog', { name: '新建对话' })).toBeNull()
-    fireEvent.click(screen.getByRole('link', { name: '在“Alpha”中新建会话' }))
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '新对话' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '新建对话' })).getByRole('button', { name: '共享对话' }))
     expect(startSession).toHaveBeenLastCalledWith(wid('alpha'))
     expect(startPrivateSession).toHaveBeenCalledTimes(1)

@@ -506,8 +506,8 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
   useEffect(() => () => { window.clearTimeout(suggestTimer.current) }, [])
 
   const bridge = shellBrowser()
-  // A phone web view has no DevTools, appearance override, zoom steps, or partition to clear, so its menu offers only
-  // the reload.
+  // A phone web view has no DevTools or appearance override; zoom, the cache and the cookies are offered where its
+  // shell says it takes them.
   const mobile = isMobileShell()
   const partition = browserPartition()
   const pageDisabled = state.url === ''
@@ -564,6 +564,8 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
                 writeColorScheme(sessionId, scheme)
                 applyScheme(scheme)
               },
+            }}
+            {...mobile && mobileShell()?.cookies !== true ? {} : {
               onClearCookies: () => { void bridge?.clearData(partition, 'cookies') },
             }}
             {...mobile && mobileShell()?.controls !== true ? {} : {

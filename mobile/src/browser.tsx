@@ -12,6 +12,8 @@ import { Dimensions, Linking, PixelRatio, Platform, StyleSheet, Text, View, type
 import * as Clipboard from 'expo-clipboard'
 import { captureRef } from 'react-native-view-shot'
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
+import { clearCookiesExcept } from '../modules/cookies'
+import { APP_ORIGIN } from './config'
 import { document, window, type DomElement } from './dom/document'
 
 /** A rectangle of the Æven page's viewport, in CSS pixels, which are the screen's points. */
@@ -31,7 +33,7 @@ export type BrowserMessage =
   | { readonly op: 'load'; readonly guest: number; readonly url: string }
   | { readonly op: 'back' | 'forward' | 'reload' | 'stop'; readonly guest: number }
   | { readonly op: 'zoom'; readonly guest: number; readonly factor: number }
-  | { readonly op: 'clear-cache'; readonly guest: number }
+  | { readonly op: 'clear-cache' | 'clear-cookies'; readonly guest: number }
   | { readonly op: 'eval'; readonly guest: number; readonly id: string; readonly body: string }
   | { readonly op: 'screenshot' | 'capture'; readonly guest: number; readonly id: string }
   | { readonly op: 'fetch'; readonly id: string; readonly url: string }
@@ -81,6 +83,7 @@ export function parseBrowserMessage(message: Record<string, unknown>): BrowserMe
     case 'zoom':
       return typeof message.factor === 'number' && message.factor > 0 ? { op, guest, factor: message.factor } : undefined
     case 'clear-cache':
+    case 'clear-cookies':
       return { op, guest }
     case 'eval':
       return typeof id === 'string' && typeof message.body === 'string' ? { op, guest, id, body: message.body } : undefined
@@ -370,6 +373,12 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
       case 'clear-cache':
         views.current.get(message.guest)?.clearCache?.(true)
         return
+      case 'clear-cookies': {
+        // The app's own sign-in lives in the same store: the cookies of Æven's addresses stay.
+        const apiUrl = (window['__AVN_AEVEN__'] as { apiUrl?: string } | undefined)?.apiUrl
+        void clearCookiesExcept([`${APP_ORIGIN}/`, ...apiUrl === undefined ? [] : [apiUrl]]).catch((error: unknown) => { console.warn('[browser] clear cookies', error) })
+        return
+      }
       case 'eval':
         ask(message.guest, message.id, () => { inject(message.guest, message.id, message.body) }, false)
         return
