@@ -53,6 +53,8 @@ While a reply streams, call `handle.write(chunk, false)` for each frame and `han
 
 Mermaid diagrams offer zoom controls and pointer panning by default. An ordinary wheel zooms a fullscreen diagram; inline diagrams require Ctrl, Command, or a trackpad pinch so ordinary wheel input continues scrolling the transcript. Set `controls.diagram.panZoom` to `false` to disable these interactions.
 
+A table, code block or diagram opened full screen is drawn on `document.body` and keeps the class list of its Markdown root, so host styles scoped to `className` still reach it. It stays clear of the screen's safe-area insets, which are filled with `--hm-surface`.
+
 The package imports its own stylesheet, so a consumer that renders the component needs no separate import of one. `katex/dist/katex.min.css` and `tippy.js/dist/tippy.css` stay the host's, because KaTeX and Tippy are optional peers the host installs.
 
 ## Understand the implementation
