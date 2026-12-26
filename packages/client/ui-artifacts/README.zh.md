@@ -61,7 +61,7 @@ Motion 影片是 `video`。调用存储了页面的影片以 `pending` 列出，
 | [src/client/links.ts](src/client/links.ts) | 产物链接的格式与解析 |
 | [src/client/kept.ts](src/client/kept.ts) | 按账户保存的浏览器记录 |
 | [src/client/groups.ts](src/client/groups.ts) | 日期分组与按会话更新列表 |
-| [src/client/slots.ts](src/client/slots.ts) | 同时四张的图片队列 |
+| [src/client/slots.ts](src/client/slots.ts) | 图片队列：同时四张；页面经 HTTP/2 或 HTTP/3 加载时同时八张 |
 
 </details>
 

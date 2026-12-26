@@ -165,7 +165,7 @@ const SEARCH_DELAY_MS = 150
 const SEARCH_RETRY_MS = 2000
 
 /** The longest the page's loader hides the cards once they are listed, however long their pictures take. */
-const COVER_LIMIT_MS = 3000
+const COVER_LIMIT_MS = 1000
 
 /**
  * The longest the page waits for its loader's fade-in to report its end, as in a window that is not drawn, which

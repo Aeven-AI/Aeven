@@ -61,7 +61,7 @@ The browser keeps one record per signed-in account in `localStorage` under `aeve
 | [src/client/links.ts](src/client/links.ts) | Artifact link format and parsing |
 | [src/client/kept.ts](src/client/kept.ts) | The per-account browser record |
 | [src/client/groups.ts](src/client/groups.ts) | Date groups and per-conversation list updates |
-| [src/client/slots.ts](src/client/slots.ts) | The four-at-once picture queue |
+| [src/client/slots.ts](src/client/slots.ts) | The picture queue: four at once, eight where the page came over HTTP/2 or HTTP/3 |
 
 </details>
 
