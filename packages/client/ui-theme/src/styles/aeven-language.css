@@ -17,6 +17,18 @@
 body {
   --dsw-aeven-chat-width: 1024px;
   --dsw-aeven-page-inset: 24px;
+  /* Liquid Glass for a selected item: the fill and edge of the file explorer's pills (ui-sidebar-files
+     FilesPane.module.css `--files-pill-fill`, `--files-pill-shadow`). */
+  --dsw-aeven-glass-fill:
+    radial-gradient(ellipse 70% 70% at 50% 58%, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.028) 0%, rgba(0, 0, 0, 0.012) 100%),
+    rgba(255, 255, 255, 0.55);
+  --dsw-aeven-glass-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 1px 1px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.04);
   /* The macOS window controls' gutter: their own leading inset (24px, which
      `trafficLightPosition` sets in apps/desktop main.ts) plus the 60px the
      three buttons paint over. Measured on the rendered window, where their
@@ -253,6 +265,14 @@ body:not([data-ds-dark-theme]) [data-chat-flow] {
 
 body[data-ds-dark-theme] {
   --dsw-alias-bg-base: #111111;
+  --dsw-aeven-glass-fill:
+    radial-gradient(70% 70% at 50% 58%, rgb(255 255 255 / 2%) 0%, #fff0 100%),
+    linear-gradient(#ffffff1a 0%, #ffffff0d 100%),
+    rgb(0 0 0 / 5%);
+  --dsw-aeven-glass-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 18%),
+    inset 0 -1px 0 0 rgb(255 255 255 / 18%),
+    0 2px 6px #0000004d;
   --dsw-alias-bg-layer-1: #222222;
   --dsw-aeven-disc: #222222;
   --dsw-aeven-disc-ink: #ffffff;

@@ -83,7 +83,7 @@ export function apiUrl(): string {
 
 /**
  * The page the sign-in screens' brand mark links to.
- * @returns the URL, or undefined when this deployment names none and the mark stays unlinked.
+ * @returns the URL, or undefined when this deployment names none and the mark leads to the sign-in page.
  */
 export function brandUrl(): string | undefined {
   return aevenConfig().brandUrl

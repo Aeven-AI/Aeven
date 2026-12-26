@@ -1665,16 +1665,26 @@ describe('composer chrome and control seats', () => {
     expect(invokeCommand).toHaveBeenCalledExactlyOnceWith('goal', { start: 2, end: 7 })
   })
 
-  it('offers the camera beside file, goal, plan, swarm, and megacook, and opens it on pick', async () => {
+  it('offers photos and the camera beside file, goal, plan, swarm, and megacook, and opens the camera on pick', async () => {
     const { view } = bench({ invokeCommand: vi.fn(async () => true) })
     fireEvent.click(attachOf(view))
     const labels = view.getAllByRole('menuitem').map(item => item.textContent)
-    expect(labels).toEqual(['文件', '相机', '目标', '计划', '蜂群', '超级大厨'])
+    expect(labels).toEqual(['文件', '照片', '相机', '目标', '计划', '蜂群', '超级大厨'])
     fireEvent.click(view.getByRole('menuitem', { name: '相机' }))
     await act(async () => {})
     // jsdom exposes no camera API, so the popup renders its own refusal; what
     // this bench proves is the menu path opening it.
     expect(view.getByRole('dialog', { name: '相机' })).toBeTruthy()
+  })
+
+  it('Photos opens the field that takes pictures and clips', () => {
+    const { view } = bench({ invokeCommand: vi.fn(async () => true) })
+    const field = view.container.querySelector<HTMLInputElement>('input[type="file"][accept="image/*,video/*"]')
+    expect(field).not.toBeNull()
+    const opened = vi.spyOn(field as HTMLInputElement, 'click')
+    fireEvent.click(attachOf(view))
+    fireEvent.click(view.getByRole('menuitem', { name: '照片' }))
+    expect(opened).toHaveBeenCalledOnce()
   })
 
   it('the Access chip renders the projection value and submits a non-Full-access pick directly', async () => {

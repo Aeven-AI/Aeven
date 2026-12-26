@@ -257,6 +257,8 @@ export async function boot(): Promise<void> {
     trace('[boot] painted')
     const [page] = await Promise.all([loadPage(), loadStorage()])
     for (const [name, value] of Object.entries(page)) window[name] = value
+    // The sign-in screens are the app's own first page: their mark leads to sign-in, not to the website the served page names.
+    delete (window['__AVN_AEVEN__'] as { brandUrl?: string } | undefined)?.brandUrl
     trace('[boot] page', Object.keys(page).join(' '))
     for (;;) await runOnce()
   } catch (error) {

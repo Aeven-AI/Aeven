@@ -17,7 +17,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExterna
 import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideBees, IconLucideCamera, IconLucideChefHat,
+  IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideBees, IconLucideCamera, IconLucideChefHat, IconLucideImage,
   Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, RiskConfirmation, Tooltip, holdScreenAwake,
   lastPressWasTouch,
 } from '@aeven/client-ui-primitives'
@@ -126,6 +126,7 @@ export const InputBar = memo(function InputBar({
   const [megacookConfirm, setMegacookConfirm] = useState(false)
   const [megacookAcknowledged, setMegacookAcknowledged] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const photoInputRef = useRef<HTMLInputElement | null>(null)
   const addSelection = useRef<ReturnType<NonNullable<typeof keyboard>['caretSpan']> | null>(null)
   // Composer failures (machine error notices, intake rejections, command and
   // prompt failures) open one dialog until dismissed; a newer failure replaces
@@ -517,6 +518,8 @@ export const InputBar = memo(function InputBar({
   // no row carries a trailing description — its label names the action.
   const addItems: MenuEntry[] = [
     { id: 'file', label: t('add.file'), icon: <IconPaperclipOutline16 className={css.addIcon} />, disabled: addImages === undefined && addFiles === undefined },
+    // A field for pictures and clips opens the photo library on a phone, and the file window limited to them on a computer.
+    { id: 'photos', label: t('add.photos'), icon: <IconLucideImage className={css.addIcon} />, disabled: addImages === undefined && addFiles === undefined },
     { id: 'camera', label: t('add.camera'), icon: <IconLucideCamera className={css.addIcon} />, disabled: addImages === undefined },
     { id: 'goal', label: t('add.goal'), icon: <IconGoalOutline16 className={css.addIcon} /> },
     { id: 'plan', label: t('add.plan'), icon: <IconListPenOutline16 className={css.addIcon} /> },
@@ -528,6 +531,10 @@ export const InputBar = memo(function InputBar({
     setAddOpen(false)
     if (id === 'file') {
       fileInputRef.current?.click()
+      return
+    }
+    if (id === 'photos') {
+      photoInputRef.current?.click()
       return
     }
     // The camera fills the draft itself, so it needs no command claim and no caret.
@@ -739,6 +746,17 @@ export const InputBar = memo(function InputBar({
             <input
               ref={fileInputRef}
               type="file"
+              multiple
+              className={css.fileInput}
+              onChange={(event) => {
+                intakeAttachments(Array.from(event.currentTarget.files ?? []))
+                event.currentTarget.value = ''
+              }}
+            />
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*,video/*"
               multiple
               className={css.fileInput}
               onChange={(event) => {

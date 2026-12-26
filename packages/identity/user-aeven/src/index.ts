@@ -136,7 +136,7 @@ export interface Config {
   helpCenterUrl?: string
   /**
    * Page the sign-in screens' brand mark links to, such as the Aeven website;
-   * absent leaves the mark unlinked.
+   * absent makes the mark lead to the sign-in page.
    */
   brandUrl?: string
   /**
