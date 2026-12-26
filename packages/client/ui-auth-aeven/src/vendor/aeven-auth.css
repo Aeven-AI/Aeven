@@ -6059,6 +6059,17 @@ html[data-avn-traffic-lights]
     padding-right: 16px;
     font-size: 0.875rem;
   }
+  /* The line that leads to the other form reads in the footer's size at this width. */
+  #app-root
+    .view-container
+    .authenticate.view
+    .main-content
+    .content-container
+    .form-container
+    .form
+    .subtext {
+    font-size: 0.875rem;
+  }
 }
 #app-root
   .view-container

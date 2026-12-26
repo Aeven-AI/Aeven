@@ -1944,9 +1944,17 @@ export function Authenticate(props: AuthenticateProps): React.JSX.Element {
             {backTarget === undefined
               ? (brandUrl === undefined
                 ? (
-                  <span className="auth-mark">
+                  <a
+                    className="auth-mark"
+                    href={routeService.routeConfig.signIn.path}
+                    aria-label={t('action.signIn')}
+                    onClick={(event) => {
+                      event.preventDefault()
+                      routeService.navigateRoute(utilityService.href(routeService.routeConfig.signIn.path, false))
+                    }}
+                  >
                     <AevenMark />
-                  </span>
+                  </a>
                 )
                 : (
                   <a className="auth-mark" href={brandUrl} aria-label={t('brand.home')}>

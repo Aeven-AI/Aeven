@@ -11,7 +11,6 @@
     webUrl: !!js process.env.AEVEN_WEB_URL ?? 'https://aeven.io'
     mediaUrl: !!js process.env.AEVEN_MEDIA_URL ?? 'https://aeven.io'
     helpCenterUrl: !!js process.env.AEVEN_HELP_CENTER_URL ?? 'https://helpcenter.aeven.io'
-    brandUrl: !!js process.env.AEVEN_BRAND_URL
     jwksCacheFile: !!js avnHomePath('identity', 'aeven-jwks.json')
 
 # The packaged web assets hold only each template's cover picture (apps/web `files`); the popup's other
