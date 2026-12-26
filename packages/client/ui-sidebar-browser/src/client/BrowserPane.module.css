@@ -354,6 +354,14 @@
   height: 16px;
 }
 
+/* The three-dot menu lies over a visited page, not over the app's own surface:
+   its card takes the menu's opaque fill, so neither the page nor the toolbar's
+   edge shows through it. */
+.menu.menu {
+  background: var(--dsw-specific-menu);
+  backdrop-filter: none;
+}
+
 .zoomRow {
   display: flex;
   align-items: center;

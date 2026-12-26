@@ -124,6 +124,7 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
       open={open}
       portal
       align="end"
+      listClassName={css.menu}
       items={items}
       onSelect={select}
       onClose={() => { setOpen(false) }}
