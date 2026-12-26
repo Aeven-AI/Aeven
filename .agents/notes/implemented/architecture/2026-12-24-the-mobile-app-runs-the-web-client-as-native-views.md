@@ -12,7 +12,7 @@ The mobile app was a shell around a WebView that loaded the hosted web client. M
 
 [`mobile/`](../../../../mobile/README.md) runs the web client's own TSX and CSS. Metro resolves the `@aeven/*` client packages from source; a JSX runtime of the app maps their elements to React Native views, a document of the app's own gives them `document`, `window`, events, selectors and focus, and their CSS is compiled at build time and matched at run time. The app loads the client plugins Æven Cloud composes, so a function or a rule added on the web reaches the app with the next build and needs no second implementation.
 
-Motion runs on the compositor in a native module that JavaScript only starts. Native modules stand in where a browser would do the work or cannot: terminal, Whisper, recorder, cookies. A web view remains for content that is itself a web page.
+Motion runs on the compositor in a native module that JavaScript only starts. Native modules stand in where a browser would do the work or cannot: terminal, recorder, cookies. Speech is transcribed online, as on the web: a local Whisper model took too much of a phone and was removed. A web view remains for content that is itself a web page.
 
 Shared packages changed where the phone needed a seam and the web gained from it too: a journal and the workspace list publish what a page kept from its last visit until the Host answers (`ctx.remote.$kept`), workspace files take an upload over HTTP, and several components moved state from JavaScript into CSS so the same rule serves a touch screen.
 

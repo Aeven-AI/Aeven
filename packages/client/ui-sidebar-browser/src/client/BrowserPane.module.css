@@ -49,8 +49,7 @@
   flex: none;
 }
 
-/* The 18px leading inset puts the back glyph on the tab bar's 24px line: a 30px
-   control centres its 18px glyph 6px in. The 24px trailing inset and 8px gap
+/* The Back and Forward pill starts 23px in. The 24px trailing inset and 8px gap
    stand the menu and capture controls under the frame's account and sidebar
    toggle controls, which are 30px wide at the same spacing. */
 .row {
@@ -58,7 +57,7 @@
   align-items: center;
   gap: 8px;
   height: 40px;
-  padding: 0 24px 0 18px;
+  padding: 0 24px 0 23px;
   box-sizing: border-box;
   border-bottom: 1px solid var(--dsw-alias-border-secondary);
 }
@@ -480,10 +479,10 @@
    AppFrame.module.css), so the row ends 5px further in than that inset, half the avatar's extra 10px, and the
    30px menu control stands centred under the avatar. */
 @media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
-  /* The tab bar starts at the page inset here, and its glyphs with it; the back glyph stands 6px inside its control. */
+  /* The Back and Forward pill starts at the page inset here, as the tab bar does. */
   .row {
     padding-right: calc(var(--dsw-aeven-page-inset) + 5px);
-    padding-left: calc(var(--dsw-aeven-page-inset) - 6px);
+    padding-left: var(--dsw-aeven-page-inset);
   }
 
   /* The corner's toggle and avatar are 40px wide and 8px apart; capture and menu stand under their centres. */

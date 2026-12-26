@@ -1,5 +1,5 @@
-// Recognition shared by the speech worker (worker.cpp) and the phone app's module (mobile/modules/whisper): model
-// loading, decoding, and the JSON result line described in worker.cpp.
+// Recognition of the speech worker (worker.cpp): model loading, decoding, and the JSON result line described in
+// worker.cpp.
 #pragma once
 
 #include "whisper.h"
