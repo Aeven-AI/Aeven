@@ -54,7 +54,7 @@ These limits define what the pane owns and what the Host owns.
 
 - **No invariant companion** — No invariant companion is published because the pane owns one content-kind registration and the holds it takes while a pane is mounted, both withdrawn with the plugin fiber, while the shells, their scrollback, and their lifecycle are owned and reported by the Host terminal service whose answers the pane renders unchanged.
 - **The pane keeps no terminal state** — it attaches to the shell the Host reports for its pill, and an unheld shell may be released after the configured unattended timeout.
-- **A pill with no remembered shell stops at the launch guide** — no process starts until the reader picks a command.
+- **A pill with no remembered shell stops at the launch guide** — no process starts until the reader picks a command. A pill whose shell the Host no longer holds, after a Host restart or a close from another device, stops there too.
 
 <a id="dev-note"></a>
 ### Dev Note
