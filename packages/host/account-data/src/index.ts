@@ -17,13 +17,13 @@
  * @module @aeven/host-account-data
  */
 
-import { open, readdir, rm, stat } from 'node:fs/promises'
-import { join, relative, sep } from 'node:path'
+import { readdir, rm, stat } from 'node:fs/promises'
+import { dirname, join, relative, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import yazl from 'yazl'
-import { ACCOUNTS_DIR_NAME, accountDirectoryName, accountHomePath, avnHomePath } from '@aeven/home-paths'
+import { ACCOUNTS_DIR_NAME, accountDirectoryName, accountHomePath, avnHomePath, openInside } from '@aeven/home-paths'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/client-connection'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
@@ -282,6 +282,22 @@ export class AccountData extends Service {
     const counted = (stream: Readable): Readable => stream.on('data', (chunk: Buffer) => { progress.read += chunk.byteLength })
     // Sizing runs beside the real walk: it measures every non-chat source without reading, so progress has a total.
     void this.plan(owner, signal, skipped).then((bytes) => { progress.planned = bytes }, () => undefined)
+    /** One file of a tree: `root` is the folder the opened file must lie in. */
+    const add = async (entry: string, source: string, root: string): Promise<void> => {
+      const info = await stat(source).catch(() => undefined)
+      if (info === undefined || !info.isFile()) return
+      const text = compressMax > 0 && TEXT_EXTENSIONS.has(extensionOf(source)) && info.size <= compressMax
+      // yazl refuses a compression level on a stored entry.
+      const options = text ? { compress: true, compressionLevel: level, mtime: info.mtime } : { compress: false, mtime: info.mtime }
+      zip.addReadStreamLazy(entry, options, (done) => {
+        // Opened only now, so a large tree never holds more than one descriptor; a file removed since the walk, or
+        // replaced by a link that leads out of its tree, becomes an empty entry instead of breaking the archive.
+        void openInside(root, source).then(
+          (handle) => { done(null, handle === undefined ? Readable.from([]) : counted(handle.createReadStream())) },
+          () => { done(null, Readable.from([])) },
+        )
+      })
+    }
     const writer: AccountExportWriter = {
       dry: false,
       content: (entry, produce) => new Promise<void>((reached) => {
@@ -300,26 +316,12 @@ export class AccountData extends Service {
           })
         })
       }),
-      file: async (entry, source) => {
-        const info = await stat(source).catch(() => undefined)
-        if (info === undefined || !info.isFile()) return
-        const text = compressMax > 0 && TEXT_EXTENSIONS.has(extensionOf(source)) && info.size <= compressMax
-        // yazl refuses a compression level on a stored entry.
-        const options = text ? { compress: true, compressionLevel: level, mtime: info.mtime } : { compress: false, mtime: info.mtime }
-        zip.addReadStreamLazy(entry, options, (done) => {
-          // Opened only now, so a large tree never holds more than one descriptor; a file removed since the walk
-          // becomes an empty entry instead of breaking the archive.
-          void open(source, 'r').then(
-            (handle) => { done(null, counted(handle.createReadStream())) },
-            () => { done(null, Readable.from([])) },
-          )
-        })
-      },
+      file: (entry, source) => add(entry, source, dirname(source)),
       directory: async (entry, root, skip) => {
         for (const path of await walk(root, skipped)) {
           const rel = relative(root, path).split(sep).join('/')
           if (skip?.(rel) === true) continue
-          await writer.file(`${entry}/${rel}`, path)
+          await add(`${entry}/${rel}`, path, root)
         }
       },
     }
