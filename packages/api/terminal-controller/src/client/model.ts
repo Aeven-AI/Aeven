@@ -107,6 +107,8 @@ export class TerminalView {
    * Only a new tab may allocate a shell; listed terminals cannot be silently replaced.
    * Every started shell passes the launch guide: a tab that must allocate stops at
    * `choosingShell` for the reader's pick, which {@link TerminalView.chooseShell} starts.
+   * A restored tab whose terminal the Host no longer lists stops at the same guide; where
+   * the Host lists no shell it fails with `missingTerminal`.
    * @returns after environment lookup and creation, recovery, or the shell choice settle.
    */
   refresh(): Promise<void> {
@@ -130,6 +132,9 @@ export class TerminalView {
         if (this.shellPath === undefined && shells.length > 0) { this.patch({ phase: 'idle' }); return }
         await this.create(valueOf(environment), this.shellPath)
       }
+      // The Host no longer holds a restored terminal: it restarted, or the shell was closed elsewhere.
+      // The tab starts over at the launch guide, as a new one does; no shell starts unasked.
+      else if (shells.length > 0) this.patch({ phase: 'idle', choosingShell: true })
       else throw new TerminalViewError('missingTerminal')
     })().catch((error: unknown) => { this.fail(error) }).finally(() => { this.loading = undefined })
     return this.loading

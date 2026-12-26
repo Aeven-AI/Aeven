@@ -79,3 +79,34 @@ describe('typing in a terminal', () => {
     expect(sent.map(data => data.length)).toEqual([1, 900, 1000])
   })
 })
+
+describe('a restored tab whose terminal the Host no longer holds', () => {
+  /** A view restored for a terminal the Host does not list, with the shells it may start. */
+  async function restored(shells: { path: string; name: string }[]) {
+    const created: unknown[] = []
+    const remote = {
+      environment: () => Promise.resolve({ ok: true, value: { maxInputBytes: 1000, maxCols: 500, maxRows: 500, scrollback: 0 } }),
+      list: () => Promise.resolve({ ok: true, value: [] }),
+      shells: () => Promise.resolve({ ok: true, value: shells }),
+      create: (_session: SessionId, request: unknown) => { created.push(request); return new Promise(() => {}) },
+    } as unknown as TerminalRemote
+    const view = new TerminalView('session' as SessionId, remote, {} as ConstructorParameters<typeof TerminalView>[2], 'one' as WebTerminalId, false)
+    await view.refresh()
+    return { view, created }
+  }
+
+  it('stops at the launch guide and starts the picked shell under the same identity', async () => {
+    const { view, created } = await restored([{ path: '/bin/bash', name: 'bash' }])
+    expect(view.state.getSnapshot()).toMatchObject({ phase: 'idle', choosingShell: true, issue: undefined })
+    expect(created).toEqual([])
+    view.chooseShell('/bin/bash')
+    await settle()
+    expect(created).toEqual([{ id: 'one', shellPath: '/bin/bash', cols: 80, rows: 24 }])
+  })
+
+  it('says the terminal is gone where the Host lists no shell', async () => {
+    const { view, created } = await restored([])
+    expect(view.state.getSnapshot()).toMatchObject({ issue: 'missingTerminal' })
+    expect(created).toEqual([])
+  })
+})
