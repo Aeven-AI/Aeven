@@ -41,8 +41,8 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 - [x] Content behind the left sidebar blurs
 - [x] Right sidebar: a strip stays visible at the edge after a quick close
 - [x] Right sidebar lies under the left toggle button. Seen right on 2026-12-23
-- [ ] Right sidebar: design and speed equal to web
-- [ ] Both sidebars as smooth on the phone as on web
+- [~] Right sidebar: design and speed equal to web. Its parts are the entries below, all changed; to see on a real phone
+- [~] Both sidebars as smooth on the phone as on web. Both move on the compositor on one curve and time (entries below); to see on a real phone
 - [~] iOS: left and right sidebar, showing and hiding: on web the content fades, on the iPhone simulator it did not (reported 2026-12-23; that was the build of 2026-12-22, 20:23, from before the right sidebar's fade times were read. Filmed on the build of 2026-12-23: both fade, as on Android)
 - [x] iOS: preview of every app failed: BiteCount and Salmon Run "Can't open index.html. No longer exists", ZenWax an empty page (reported 2026-12-23). A web view on iOS has no service workers, which the preview site needs; it now takes a cookie there. Needs the server half live — live since 2026-12-23, 12:11; BiteCount, Salmon Run and ZenWax seen in the simulator
 - [x] Check Salmon Run and ZenWax on iOS once the server half is live — both open. The 3D part of Salmon Run asks for WebGPU, which the simulator does not offer
@@ -83,13 +83,13 @@ Everything reported, compared with the web app. `[x]` = compared with web on the
 
 ## Whole app
 
-- [ ] Behaves like the desktop app; the web app sets the design
-- [ ] Speed: every tap answers at once, all animations on the GPU
-- [ ] Meeting recorder
+- [~] Behaves like the desktop app; the web app sets the design. The parts are the entries of this list; nothing known is open but the ones marked open
+- [~] Speed: every tap answers at once, all animations on the GPU. No animation is stepped by JavaScript; what is left is the entry on late first frames, to measure on a real phone
+- [~] Meeting recorder. Records and transcribes online on Android (emulator); a saved recording and the iPhone's microphone are not seen yet
 - [x] Spinners: all of the web's 65 named animations gone through on 2026-12-24. Everything that turns, fades, grows or slides runs natively. One did not: see the row that says a request is tried again
 - [x] Splash and light, dark and system mode (2026-12-23, 16:35, filmed in light and dark on both). In light mode the start screen was white and the app's own light grey, so the colour jumped; both are the same grey now. On Android the start screen follows the mode chosen in the app; iOS shows it before the app runs, in the system's mode
 - [x] iOS build. Builds, installs and runs signed in on the iPhone simulator (Release, five builds on 2026-12-26); every entry of that day was checked there. No iPhone was at hand
-- [ ] Workspace buttons, popups and menus: labels and positions equal to web
+- [x] Workspace buttons, popups and menus: labels and positions equal to web. Compared 2026-12-27, 00:45, iPhone simulator beside the live web: View options (7 entries) and the workspace menus (1 and 7 entries) have the same entries in the same order, 202 wide and 34 or 40 high, at the same distance from their button; the sidebar is the screen less 80 on both
 
 ## On the phone itself, as the desktop app does on a computer
 
