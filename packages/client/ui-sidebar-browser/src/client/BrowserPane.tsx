@@ -41,9 +41,6 @@ import css from './BrowserPane.module.css'
 /** Chromium's zoom levels, which the zoom controls step through. */
 const ZOOM_LEVELS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
 
-/** How long the capture control shows its check after a copied screenshot, in ms. */
-const CAPTURED_FEEDBACK_MS = 1500
-
 /**
  * How many completions the field offers. The card states its own height from
  * the rows it holds, so an engine answering with more than this is cut off
@@ -65,13 +62,14 @@ const MENU_WAIT_MS = 1500
 /** Three-dot menu rows by control, as their labels read. */
 const MENU_ROW_KEYS = {
   'hard-reload': 'menu.hardReload',
+  'capture': 'capture',
   'devtools': 'menu.devtools',
   'clear-cache': 'menu.clearCache',
   'clear-cookies': 'menu.clearCookies',
 } as const
 
 /** Where in the address field the typed address begins, from its left edge, in CSS pixels. */
-const ADDRESS_TEXT_INSET_PX = 14
+const ADDRESS_TEXT_INSET_PX = 6
 /** Reference sprite geometry anchors the cursor tip at the reported coordinate. */
 const CURSOR_TIP_OFFSET_PX = 0
 
@@ -137,8 +135,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
   const zoomRef = useRef(1)
   zoomRef.current = zoomFactor
   const [colorScheme, setColorScheme] = useState<BrowserColorScheme>(() => readColorScheme(sessionId) ?? 'system')
-  const [captured, setCaptured] = useState(false)
-  // A failed capture opens a dialog until dismissed; a successful one shows on the capture button.
+  // A failed capture opens a dialog until dismissed.
   const [captureFailed, setCaptureFailed] = useState(false)
   const closeCaptureFailure = useCallback(() => { setCaptureFailed(false) }, [])
 
@@ -330,7 +327,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
     }
     const pressControl = async (control: PaneControl, signal?: AbortSignal): Promise<void> => {
       const unavailable = (): Error => new Error(`the ${control} control is unavailable now`)
-      const direct = control === 'back' || control === 'forward' || control === 'refresh' || control === 'capture' || control === 'open-in-chrome'
+      const direct = control === 'back' || control === 'forward' || control === 'refresh' || control === 'open-in-chrome'
       if (direct) {
         const element = findControl(control)
         if (element === null || (element instanceof HTMLButtonElement && element.disabled)) throw unavailable()
@@ -440,7 +437,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
         return
       }
       const name = cursor.control ?? 'refresh'
-      if ((PANE_CONTROLS as readonly string[]).includes(name) && name !== 'back' && name !== 'forward' && name !== 'refresh' && name !== 'capture') {
+      if ((PANE_CONTROLS as readonly string[]).includes(name) && name !== 'back' && name !== 'forward' && name !== 'refresh') {
         void pressControl(name as PaneControl, chromeAction.signal).then(acknowledge, acknowledge)
         return
       }
@@ -544,19 +541,6 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
         placeholder={t(SEARCH_PLACEHOLDER_KEYS[engine])}
         onOpenInChrome={() => { openInChrome(state.url) }}
         openInLabel={browserName === undefined ? t('openInBrowser') : t('openIn', { browser: browserName })}
-        onCapture={() => {
-          const guest = guestRef.current
-          const id = guest === null ? undefined : webContentsIdOf(guest)
-          if (id === undefined || bridge === undefined) return
-          bridge.capture(id).then(() => {
-            setCaptured(true)
-            window.setTimeout(() => { setCaptured(false) }, CAPTURED_FEEDBACK_MS)
-          }, (error: unknown) => {
-            console.error('ui-sidebar-browser: capture failed', error)
-            setCaptureFailed(true)
-          })
-        }}
-        captured={captured}
         t={t}
         trailingActions={(
           <MoreMenu
@@ -564,6 +548,15 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
             zoomFactor={zoomFactor}
             colorScheme={colorScheme}
             onHardReload={() => { guestRef.current?.reloadIgnoringCache() }}
+            onCapture={() => {
+              const guest = guestRef.current
+              const id = guest === null ? undefined : webContentsIdOf(guest)
+              if (id === undefined || bridge === undefined) return
+              bridge.capture(id).catch((error: unknown) => {
+                console.error('ui-sidebar-browser: capture failed', error)
+                setCaptureFailed(true)
+              })
+            }}
             {...mobile ? {} : {
               onOpenDevTools: () => { guestRef.current?.openDevTools() },
               onColorScheme: (scheme: BrowserColorScheme) => {
