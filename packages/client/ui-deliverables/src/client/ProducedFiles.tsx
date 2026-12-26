@@ -289,7 +289,8 @@ function shownIn(shown: ReadonlySet<string> | undefined, file: ProducedFile): bo
 }
 
 /**
- * A Turn that made a site or app: the file tables' card and floating header, titled with the app's name; Preview opens
+ * A Turn that made a site or app: the file tables' card and header, titled with the app's name; the header scrolls
+ * away with the card and never pins. Preview opens
  * the app's page in the Files sidebar, Source beside it opens the app's code there, and Show in Finder at the row's
  * end opens the workspace. Changed files, at the header's end beside the name, shows and hides the Turn's file rows
  * above the buttons.
@@ -312,7 +313,7 @@ function AppCard({ name, onPreview, onSource, openWorkspace, t, children }: {
   )
   return (
     <div className={css.card} data-app-files>
-      <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} action={children === null ? null : (
+      <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} pins={false} action={children === null ? null : (
         <Tooltip label={t('app.details')} side="top" boundary={appCard}>
           <button type="button" className={`${css.iconButton} ${css.glassAction}`} aria-label={t('app.details')}
             aria-expanded={open}
@@ -355,7 +356,7 @@ const appCard = (control: Element): Element | null => control.closest('[data-app
  * A file card's sticky 50px header, as the code block's: its title pill and folder button take a backdrop only once
  * the header pins under the column's navigation band.
  */
-function FloatingHeader({ heading, openWorkspace, t, action }: {
+function FloatingHeader({ heading, openWorkspace, t, action, pins = true }: {
   heading: ReactNode
   /** Open the Session workspace; absent where the Host cannot open it. */
   openWorkspace: (() => void) | undefined
@@ -365,19 +366,21 @@ function FloatingHeader({ heading, openWorkspace, t, action }: {
    * null for none. Omitted, the header holds the folder button.
    */
   action?: ReactNode
+  /** False for a header that scrolls away with its card, as the app card's; true pins it. */
+  pins?: boolean
 }) {
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const [scrolled, setScrolled] = useState(false)
   useEffect(() => {
     const sentinel = sentinelRef.current
-    if (sentinel === null || typeof IntersectionObserver === 'undefined') return
+    if (!pins || sentinel === null || typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(
       ([entry]) => { setScrolled(entry !== undefined && !entry.isIntersecting) },
       { rootMargin: '-40px 0px 0px 0px' },
     )
     observer.observe(sentinel)
     return () => { observer.disconnect() }
-  }, [])
+  }, [pins])
   return (
     <>
       <div ref={sentinelRef} className={css.sentinel} aria-hidden="true" />

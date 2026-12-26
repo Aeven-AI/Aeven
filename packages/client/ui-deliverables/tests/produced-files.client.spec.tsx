@@ -629,6 +629,21 @@ describe('app card', () => {
     expect(rows?.hasAttribute('data-open')).toBe(false)
   })
 
+  it('never marks the header as pinned, so its title and button scroll away with the card', () => {
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private readonly report: (entries: { isIntersecting: boolean }[]) => void) {}
+      observe(): void { this.report([{ isIntersecting: false }]) }
+      disconnect(): void {}
+    })
+    try {
+      const view = render(<ProducedFiles {...props} matched={bakery} />)
+      expect(view.container.querySelector('[data-app-files]')).not.toBeNull()
+      expect(view.container.querySelector('[data-app-files] > [data-scroll]')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('names an app built into an output folder after the app\'s own folder', () => {
     for (const [path, name] of [['water-tap/dist/index.html', 'water-tap'], ['/work/zenwax/.output/public/index.html', 'zenwax']] as const) {
       const view = render(<ProducedFiles {...props} matched={[{ path, created: true }]} />)
