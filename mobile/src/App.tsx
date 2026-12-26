@@ -1,7 +1,7 @@
 /** Root of the native Æven app: fonts, safe areas and keyboard around the client the plugins draw. */
 
 import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
-import { experimental_LayoutConformance as LayoutConformance, StatusBar, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from 'react-native'
+import { experimental_LayoutConformance as LayoutConformance, Platform, StatusBar, StyleSheet, Text, useColorScheme, useWindowDimensions, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { KeyboardProvider } from 'react-native-keyboard-controller'
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context'
@@ -31,6 +31,8 @@ export function App(): ReactElement {
   const [loaded] = useFonts({
     'GoogleSansFlex-Regular': require('../assets/fonts/GoogleSansFlex-Regular.ttf') as number,
     'GoogleSansFlex-Medium': require('../assets/fonts/GoogleSansFlex-Medium.ttf') as number,
+    // iOS slants no letters itself; see `scripts/slant-fonts.py`.
+    ...Platform.OS === 'ios' ? { 'GoogleSansFlex-Italic': require('../assets/fonts/GoogleSansFlex-Italic.ttf') as number, 'GoogleSansFlex-MediumItalic': require('../assets/fonts/GoogleSansFlex-MediumItalic.ttf') as number } : {},
     'GoogleSansCode-Regular': require('../assets/fonts/GoogleSansCode-Regular.ttf') as number,
     'GoogleSansCode-Medium': require('../assets/fonts/GoogleSansCode-Medium.ttf') as number,
   })

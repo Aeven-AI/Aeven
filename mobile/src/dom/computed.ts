@@ -685,6 +685,9 @@ export function sag(paragraph: Computed): number {
 /** The platform's own fixed-width face, which `ui-monospace` and `monospace` name. */
 const MONOSPACE = Platform.OS === 'ios' ? 'Menlo' : 'monospace'
 
+/** The slanted cut of each upright cut that has one (`scripts/slant-fonts.py`). */
+const SLANTED: Readonly<Record<string, string>> = { 'GoogleSansFlex-Regular': 'GoogleSansFlex-Italic', 'GoogleSansFlex-Medium': 'GoogleSansFlex-MediumItalic' }
+
 const faces = new Map<string, readonly [regular: string, medium: string]>()
 /** Font family for a CSS stack and weight; the app bundles the two cuts of each web face it uses. */
 function fontFamily(stack: string, weight: number): string {
@@ -1072,7 +1075,12 @@ function textStyle(css: Longhands, fontSize: number, color: string): Style {
   const weight = weightText === 'bold' || weightText === 'bolder' ? 700 : weightText === 'normal' ? 400 : Number(weightText) || 400
   // Native text refuses a size of nothing, which a stylesheet states to fold a line away.
   const style: Style = { color, fontSize: Math.max(fontSize, 0.01), fontFamily: fontFamily(css['font-family'] ?? '', weight) }
-  if (css['font-style'] === 'italic') style.fontStyle = 'italic'
+  // Android slants the letters of a face without an italic cut, as a browser does; iOS draws them upright, so the app carries slanted cuts of its text face.
+  if (css['font-style'] === 'italic') {
+    const slanted = Platform.OS === 'ios' ? SLANTED[style.fontFamily as string] : undefined
+    if (slanted === undefined) style.fontStyle = 'italic'
+    else style.fontFamily = slanted
+  }
   const line = css['line-height']
   if (line !== undefined && line !== 'normal') {
     const value = length(line, { em: fontSize })
