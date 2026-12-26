@@ -40,12 +40,16 @@ final class Scrub {
     return under(timing, share * caught(now))
   }
 
-  /// How far a fade that ends at a time is. It goes as far as the finger, as the view covers most of its way in a small
-  /// part of its time; let go, it goes evenly on to its end.
+  /// How far a fade that ends at a time is. It is through when the finger has taken the view as far as the view's own
+  /// transition has it at that time: a fade as long as the slide follows the finger all the way, and what is gone in the
+  /// slide's first moments is gone after the first part of the pull. Let go, it goes evenly on to its end.
   func faded(_ now: Double, _ end: Double) -> Double {
     let time = elapsed(now)
-    if !runs { return share * caught(now) }
-    return time >= end ? 1 : share + (1 - share) * (time - left) / (end - left)
+    var reach = 1.0
+    if let timing = timing, timing.ms > 0 { reach = timing.curve(min(1, max(0, (end - timing.delayMs) / timing.ms))) }
+    let pulled = reach <= 0 ? 1 : min(1, share / reach)
+    if !runs { return pulled * caught(now) }
+    return time >= end ? 1 : pulled + (1 - pulled) * (time - left) / (end - left)
   }
 
   /// The time at which the view has covered a share of its way; never quite the end, as the finger can go back.

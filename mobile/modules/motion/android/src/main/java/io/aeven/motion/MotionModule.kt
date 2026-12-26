@@ -351,13 +351,16 @@ private class Scrub(val view: View, private val direct: Boolean = false) {
   }
 
   /**
-   * How far a fade that ends at a time is. It goes as far as the finger, as the view covers most of its way in a small
-   * part of its time; let go, it goes evenly on to its end.
+   * How far a fade that ends at a time is. It is through when the finger has taken the view as far as the view's own
+   * transition has it at that time: a fade as long as the slide follows the finger all the way, and what is gone in the
+   * slide's first moments is gone after the first part of the pull. Let go, it goes evenly on to its end.
    */
   fun faded(now: Long, end: Double): Float {
     val time = elapsed(now)
-    if (!runs) return share * caught(now)
-    return if (time >= end) 1f else share + (1 - share) * ((time - let) / (end - let)).toFloat()
+    val reach = timing?.let { if (it.ms <= 0) 1f else curve.getInterpolation(((end - it.delayMs) / it.ms).toFloat().coerceIn(0f, 1f)) } ?: 1f
+    val pulled = if (reach <= 0f) 1f else min(1f, share / reach)
+    if (!runs) return pulled * caught(now)
+    return if (time >= end) 1f else pulled + (1 - pulled) * ((time - let) / (end - let)).toFloat()
   }
 
   private fun caught(now: Long) = if (direct) 1f else min(1f, (now - begun) / CATCH_UP_MS)

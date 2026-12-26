@@ -251,6 +251,25 @@ describe('artifacts list', () => {
     expect(kept).toEqual([[stored.session.header.id, '/work/live/index.html', stored.owner, expect.stringMatching(/^v1:1:/)]])
   })
 
+  it('lists a generated picture the Session also saved as a file once, as that file', async () => {
+    const stored = await made('s1', 1000, ['/work/pictures/goal.jpg'])
+    const attachmentId = `sha256:${'d'.repeat(64)}`
+    const callId = ToolCallId(`call-${String(++calls)}`)
+    stored.session.append('tool/call', { turn: 1, step: 1, callId, name: 'generate_image', arguments: JSON.stringify({ prompt: 'a goal' }) })
+    stored.session.append('tool/result', {
+      turn: 1, step: 1, message: createToolResultMessage({
+        callId, content: [{ type: 'image', attachment: { attachmentId, mediaType: 'image/jpeg', bytes: 1 } }] as never, isError: false,
+      }),
+    }, { surfaceOp: 'append' })
+    stored.session.append('tool/result-file', {
+      turn: 1, path: '/work/pictures/goal.jpg', file: { attachmentId, mediaType: 'image/jpeg', name: 'goal.jpg', bytes: 1 },
+    } as never)
+    const { list } = await mount([stored], new Set(), new Set())
+
+    const items = (await list()).items.filter(item => item.attachmentId === attachmentId)
+    expect(items.map(item => item.path)).toEqual(['/work/pictures/goal.jpg'])
+  })
+
   it('gives a generated clip the picture id of its stored copy, and lists a film whose call stored a page without one', async () => {
     const stored = await made('s1', 1000, [])
     type Content = Parameters<typeof createToolResultMessage>[0]['content']

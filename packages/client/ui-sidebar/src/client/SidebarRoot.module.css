@@ -540,17 +540,18 @@
     transform: translateX(0px);
   }
 
-  /* Showing, as on the right sidebar: the fade starts after 40% of the slide
-     and runs half again as long as it. */
+  /* Showing, as on the right sidebar: the fade starts after 80% of the slide's
+     time, when the sidebar stands almost where it belongs, and runs nearly as
+     long as the slide. */
   .root.visible .sideContent {
-    transition: opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-sidebar-transition-duration) * 0.4);
+    transition: opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 0.9) ease-in-out calc(var(--dsw-aeven-sidebar-transition-duration) * 0.8);
   }
 
   .root.visible .headerLeading,
   .root.visible .headerActions {
     transition:
       transform var(--dsw-aeven-sidebar-transition-duration) var(--dsw-aeven-sidebar-transition-timing),
-      opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-sidebar-transition-duration) * 0.4);
+      opacity calc(var(--dsw-aeven-sidebar-transition-duration) * 0.9) ease-in-out calc(var(--dsw-aeven-sidebar-transition-duration) * 0.8);
   }
 }
 
