@@ -5356,6 +5356,13 @@ body .mermaid-render-sandbox {
     padding-left: 16px;
     padding-right: 16px;
   }
+  /* The band's circles take the 40px of the application frame's corner controls at this width. */
+  #app-root .view-container .authenticate.view .main-content .auth-header .auth-back,
+  #app-root .view-container .authenticate.view .main-content .auth-header .auth-mark {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+  }
 }
 /* The header menu at the band's far end. Over the black graphics panel on a
    wide screen its button is a white circle with a black glyph; where the form
@@ -5393,6 +5400,13 @@ body .mermaid-render-sandbox {
   }
   #app-root .view-container .authenticate.view .main-content .auth-header .auth-menu-button:focus-visible {
     outline-color: #000000;
+  }
+}
+@media screen and (max-width: 640px) {
+  #app-root .view-container .authenticate.view .main-content .auth-header .auth-menu-button {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
   }
 }
 /* The header menu's card is the account menu's popup: the same markup, and the
