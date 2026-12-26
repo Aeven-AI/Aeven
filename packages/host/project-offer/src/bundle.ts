@@ -13,6 +13,7 @@ import { mkdir, open as openFile, readdir, stat, writeFile, chmod } from 'node:f
 import { join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { conflictOriginal } from '@aeven/file-sync'
+import { openInside } from '@aeven/home-paths'
 import { open, seal } from '@aeven/sync-vault'
 import { WORKSPACE_MARKER } from '@aeven/workspace'
 
@@ -147,7 +148,7 @@ export async function buildBundle(root: string, options: BuildOptions): Promise<
     const listed = (await stat(file)).size
     if (total + listed > options.maxBytes) count(listed)
     let read: ReadFile | undefined
-    for (let attempt = 0; read === undefined && attempt < READ_ATTEMPTS; attempt++) read = await readWhole(file, options)
+    for (let attempt = 0; read === undefined && attempt < READ_ATTEMPTS; attempt++) read = await readWhole(root, file, options)
     if (read === undefined) throw new Error(`project file ${path} kept changing while the copy read it`)
     count(read.size)
     blobs.push(...read.blobs)
@@ -177,12 +178,15 @@ interface ReadFile {
 
 /**
  * Read one file into chunk blobs while its size and modification time stay the same.
+ * @param root - the project folder, which the opened file must lie in.
  * @param file - the file's path.
  * @param options - the chunk size, content key and scratch folder.
  * @returns the file's chunks, or undefined when it changed while it was read; that read's blobs are dropped.
+ * @throws when the file is gone, or was replaced by a link that leads out of the folder since the folder was listed.
  */
-async function readWhole(file: string, options: BuildOptions): Promise<ReadFile | undefined> {
-  const handle = await openFile(file, 'r')
+async function readWhole(root: string, file: string, options: BuildOptions): Promise<ReadFile | undefined> {
+  const handle = await openInside(root, file)
+  if (handle === undefined) throw new Error(`project file ${file} is no file inside the project folder`)
   try {
     const before = await handle.stat()
     const blobs: BuiltBlob[] = []

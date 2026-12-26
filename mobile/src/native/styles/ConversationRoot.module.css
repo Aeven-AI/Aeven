@@ -2,6 +2,9 @@
    the composer to the floor; here the transcript scrolls alone, on behalf of `.scrollBody`, so the composer is still. */
 .scrollBody {
   overflow: hidden !important;
+  /* `rides-keyboard`: the transcript and the composer stand on the keyboard while it moves, frame for frame and without
+     a layout; the page takes its new height once the keyboard is at rest. */
+  rides-keyboard: yes;
 }
 .scrollBody .viewArea,
 .scrollBody .startPage {

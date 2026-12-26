@@ -1,7 +1,7 @@
 /**
  * The chrome row's three-dot menu, ported from t3code's `PreviewMoreMenu`:
- * hard reload, appearance, zoom, clearing the session's browser storage, and
- * DevTools.
+ * hard reload, appearance, zoom, clearing the session's browser storage,
+ * DevTools, and last the screenshot.
  */
 import type { MouseEvent, ReactNode } from 'react'
 import { useState } from 'react'
@@ -23,6 +23,8 @@ export interface MoreMenuProps {
   zoomFactor: number
   colorScheme: BrowserColorScheme
   onHardReload: () => void
+  /** Copy a screenshot of the page to the clipboard; the menu's last row. */
+  onCapture: () => void
   /** Open DevTools; absent hides the row, as where the browser has none. */
   onOpenDevTools?: () => void
   /** Force the page's appearance; absent hides the row. */
@@ -96,6 +98,8 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
       { type: 'separator', id: 'sep-devtools' } as const,
       { id: 'devtools', label: t('menu.devtools'), disabled },
     ],
+    { type: 'separator', id: 'sep-capture' },
+    { id: 'capture', label: t('capture'), disabled },
   ]
 
   const select = (id: string): void => {
@@ -108,6 +112,7 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
     }
     switch (id) {
       case 'hard-reload': props.onHardReload(); return
+      case 'capture': props.onCapture(); return
       case 'devtools': props.onOpenDevTools?.(); return
       case 'clear-cookies': props.onClearCookies?.(); return
       case 'clear-cache': props.onClearCache?.(); return
@@ -119,6 +124,7 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
       open={open}
       portal
       align="end"
+      listClassName={css.menu}
       items={items}
       onSelect={select}
       onClose={() => { setOpen(false) }}

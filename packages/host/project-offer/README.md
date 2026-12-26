@@ -81,7 +81,7 @@ Every method answers `{ ok: true, value }` or `{ ok: false, error: { code } }`, 
 
 ### The bundle
 
-The folder is walked without following links and without the `excludes` names or the `.aeven-workspace` marker, which names the sender's workspace. Every file is cut into chunks of at most `chunkBytes`; each chunk is sealed with AES-256-GCM under the content key and named by the SHA-256 of its ciphertext, so the API can check an upload without reading it. The manifest lists each file's path, size, executable bit, and chunk names, and is itself sealed as one more blob. A path that leaves the folder or holds a segment no system accepts is refused on both sides; the recipient writes each file with exclusive creation into a folder that did not exist.
+The folder is walked without following links and without the `excludes` names or the `.aeven-workspace` marker, which names the sender's workspace. Each listed file is opened with `openInside`, so one replaced by a link out of the folder since the listing refuses the copy. Every file is cut into chunks of at most `chunkBytes`; each chunk is sealed with AES-256-GCM under the content key and named by the SHA-256 of its ciphertext, so the API can check an upload without reading it. The manifest lists each file's path, size, executable bit, and chunk names, and is itself sealed as one more blob. A path that leaves the folder or holds a segment no system accepts is refused on both sides; the recipient writes each file with exclusive creation into a folder that did not exist.
 
 ### Apps in the folder
 

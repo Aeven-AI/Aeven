@@ -69,7 +69,7 @@ export function registerRecordings(ctx: Context, dirOf: (owner: string) => strin
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-归档是 `yazl` zip（超过 4 GiB 时使用 ZIP64）。条目通过 `addReadStreamLazy` 添加，因此文件描述符只在写入其条目时才打开，遍历后被删除的文件会成为空条目。yazl 会保留每个条目直到写入中央目录，所以生成函数在其唯一一次调用之后不得持有内容。输出每次读取拉取一个数据块，因此归档只随下载消耗而推进。
+归档是 `yazl` zip（超过 4 GiB 时使用 ZIP64）。条目通过 `addReadStreamLazy` 添加，因此文件描述符只在写入其条目时才打开，遍历后被删除的文件会成为空条目。遍历后被换成指向其目录树之外的链接的文件同样如此（`openInside`）。yazl 会保留每个条目直到写入中央目录，所以生成函数在其唯一一次调用之后不得持有内容。输出每次读取拉取一个数据块，因此归档只随下载消耗而推进。
 
 此处注册的数据源：聊天（账户拥有的每份会话记录，解码为 JSON Lines，并附带其中的图片和文件）、记忆（逐页读取的每条记录）以及账户主目录（技能、自动化、连接器设置和消息存储）。主目录导出不包含凭据：`credentials.json`、Telegram 会话、WhatsApp 设备密钥、同步副本、记忆存储、连接器缓存和锁文件。录音、个性化、Aeven 文件夹、技能与已连接服务、消息反馈以及 `working-directory` 的托管聊天文件夹各自注册数据源。
 

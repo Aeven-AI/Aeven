@@ -5027,6 +5027,8 @@ export interface EgressLimits {
   deny: string[]
   /** Destination ports a connection may open, e.g. `[443]`. */
   ports: number[]
+  /** Those of {@link ports} on which a command may name a public IP address instead of a host name, e.g. `[22]`. */
+  addressPorts: number[]
   /**
    * Hosts whose Git requests the proxy forwards with the calling account's credential, e.g. `github.com`: `git`
    * inside a jail is pointed at the proxy for `https://<host>/` URLs, and a push that touches anything but a

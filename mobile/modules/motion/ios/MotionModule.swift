@@ -384,7 +384,7 @@ public final class MotionModule: Module {
 
     // No view's content is blurred live here: `canSoften` blurs a picture of it, and the system's blur view what lies
     // behind a box.
-    Constants(["canBlur": false, "canSoften": true, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true, "canSee": true])
+    Constants(["canBlur": false, "canSoften": true, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true, "canSee": true, "canRide": true])
 
     View(Haze.self) {
       Prop("state") { (view: Haze, given: String) in view.take(given) }
@@ -416,6 +416,13 @@ public final class MotionModule: Module {
           guard let value = value, let id = (value["id"] as? NSNumber)?.intValue, let ms = (value["ms"] as? NSNumber)?.doubleValue else { continue }
           let delay = (value["delay"] as? NSNumber)?.doubleValue ?? 0
           runs.append((tag, { view in Ink.fade(view, id: id, ms: ms, delay: delay) }))
+        case "ride":
+          runs.append((tag, { view in
+            let worn = Worn.of(view)
+            worn.rider?.strip()
+            worn.rider = value == nil ? nil : Rider(view)
+            worn.rider?.place()
+          }))
         case "keep":
           runs.append((tag, { [weak self] view in self?.scrolls.keep(view) }))
         case "seen":

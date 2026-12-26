@@ -30,9 +30,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsAnimation
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.InputMethodManager
+import androidx.annotation.RequiresApi
 import android.webkit.WebView
 import android.widget.EditText
 import android.widget.HorizontalScrollView
@@ -1222,6 +1225,101 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
 }
 
 /**
+ * `rides-keyboard`: holds the foot of a view, which ends above the system's bar at the window's foot, on the keyboard's upper edge while the
+ * keyboard moves. The page under it takes its new height once, at rest; whenever that layout lands, the view's own place
+ * has changed by as much and the shift is gone in the same frame.
+ */
+@RequiresApi(Build.VERSION_CODES.R)
+private class Rider(view: View) : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE), ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener, View.OnLayoutChangeListener {
+  private val held = WeakReference(view)
+  private val tag = view.id
+  private val at = IntArray(2)
+  private var watched: ViewTreeObserver? = null
+  /** The keyboard's height while it moves; at rest the window's insets state it. */
+  private var moving: Int? = null
+  private var shift = 0f
+
+  init {
+    view.setWindowInsetsAnimationCallback(this)
+    view.addOnAttachStateChangeListener(this)
+    view.addOnLayoutChangeListener(this)
+    if (view.isAttachedToWindow) onViewAttachedToWindow(view)
+  }
+
+  override fun onViewAttachedToWindow(view: View) { watched = view.viewTreeObserver.also { it.addOnPreDrawListener(this) } }
+  override fun onViewDetachedFromWindow(view: View) {
+    watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
+    watched = null
+  }
+
+  // The keyboard's motion starts among the listeners that run before a frame is drawn, and the page's new height can
+  // land there too, after this view has taken its place for that frame.
+  override fun onLayoutChange(view: View, left: Int, top: Int, right: Int, bottom: Int, oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int) {
+    if (view.id == tag) place(view)
+  }
+
+  // The window's insets state the keyboard's last height from here on, and the page may be laid out for it before the
+  // first step: until that step the keyboard is still where it was.
+  override fun onPrepare(animation: WindowInsetsAnimation) {
+    if (animation.typeMask and WindowInsets.Type.ime() == 0) return
+    moving = held.get()?.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: return
+  }
+
+  override fun onProgress(insets: WindowInsets, running: MutableList<WindowInsetsAnimation>): WindowInsets {
+    if (running.any { it.typeMask and WindowInsets.Type.ime() != 0 }) {
+      moving = insets.getInsets(WindowInsets.Type.ime()).bottom
+      held.get()?.let(::place)
+    }
+    return insets
+  }
+
+  override fun onEnd(animation: WindowInsetsAnimation) {
+    if (animation.typeMask and WindowInsets.Type.ime() == 0) return
+    moving = null
+    held.get()?.let(::place)
+  }
+
+  fun stop(view: View) {
+    view.setWindowInsetsAnimationCallback(null)
+    view.removeOnAttachStateChangeListener(this)
+    view.removeOnLayoutChangeListener(this)
+    onViewDetachedFromWindow(view)
+    view.translationY -= shift
+    shift = 0f
+    all.remove(view)
+  }
+
+  override fun onPreDraw(): Boolean {
+    val view = held.get() ?: return true
+    // React Native hands the view of an unmounted box to a new one.
+    if (view.id != tag) stop(view) else place(view)
+    return true
+  }
+
+  private fun place(view: View) {
+    val insets = view.rootWindowInsets ?: return
+    val keyboard = moving ?: insets.getInsets(WindowInsets.Type.ime()).bottom
+    // The page keeps clear of the system's bar at its foot, and so does the view until the keyboard is higher than that.
+    val line = view.rootView.height - max(keyboard, insets.getInsets(WindowInsets.Type.systemBars()).bottom)
+    view.getLocationInWindow(at)
+    val gap = line - (at[1] - shift + view.height)
+    // At rest the view lies where the layout has it, unless the keyboard still covers its foot.
+    val next = if (moving == null) min(0f, gap) else gap
+    if (next == shift) return
+    view.translationY += next - shift
+    shift = next
+  }
+
+  companion object {
+    private val all = WeakHashMap<View, Rider>()
+    fun set(view: View, rides: Boolean) {
+      all[view]?.stop(view)
+      if (rides) all[view] = Rider(view)
+    }
+  }
+}
+
+/**
  * Lets a finger pull a sidebar to its side. The sidebar and all that came with it go back the way they came, on the UI
  * thread; JavaScript hears of it when the sidebar is closed. Where that way is not known, as for a sidebar that was open
  * from the start, JavaScript orders the closing as the pull begins and the finger sets its pace.
@@ -1559,7 +1657,7 @@ class MotionModule : Module() {
       Prop("share") { view: Backdrop, part: Float -> view.setShare(part) }
     }
 
-    Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S), "canFold" to true, "canSlide" to true, "canInk" to true)
+    Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S), "canFold" to true, "canSlide" to true, "canInk" to true, "canRide" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R))
 
     Function("carry") { given: String ->
       listen()
@@ -1574,6 +1672,7 @@ class MotionModule : Module() {
           "fold" -> { val open = value!!.getBoolean("open"); val timing = Timing(value.getJSONObject("timing")); { view -> Fold.of(view).take(open, timing) } }
           "ink" -> { view -> value?.let { Ink.fade(view, it.getInt("id"), it.getDouble("ms"), it.getDouble("delay")) } }
           "keep" -> scrolls::keep
+          "ride" -> { view -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Rider.set(view, value != null) }
           "slide" -> { view -> sheets.side(tag, view, value?.getString("side")) }
           else -> value?.let(::Mask).let { mask -> { view ->
             val effects = Effects.of(view)

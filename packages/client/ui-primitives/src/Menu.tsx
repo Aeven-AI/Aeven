@@ -105,7 +105,7 @@ const SUBMENU_GAP = 10
  * by a hairline; they stay visible while the items above scroll.
  * @returns anchor wrapper with the conditional list.
  */
-export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, onClose, align = 'start', side = 'bottom', portal = false, closeOnPointerLeave = false, dense = false, compact = false, hideScrollbar = false, getAnchorRect, footer, className }: {
+export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, onClose, align = 'start', side = 'bottom', portal = false, closeOnPointerLeave = false, dense = false, compact = false, hideScrollbar = false, getAnchorRect, footer, className, listClassName }: {
   open: boolean
   anchor: ReactNode
   items: readonly MenuEntry[]
@@ -124,6 +124,8 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   hideScrollbar?: boolean
   getAnchorRect?: () => DOMRect | null
   className?: string
+  /** Class of the popup card itself, which in portal mode lies outside the root. */
+  listClassName?: string | undefined
 }) {
   const rootRef = useRef<HTMLSpanElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -392,7 +394,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   const list = listMotion.present && (
     <div
       ref={listRef}
-      className={clsx(css.list, dense && css.denseList, compact && css.compactList, scrollable && css.scrollable, hideScrollbar && css.hideScrollbar, portal && css.portal, side === 'top' && !portal && css.sideTop, align === 'end' && !portal && css.alignEnd, listMotion.className)}
+      className={clsx(css.list, dense && css.denseList, compact && css.compactList, scrollable && css.scrollable, hideScrollbar && css.hideScrollbar, portal && css.portal, side === 'top' && !portal && css.sideTop, align === 'end' && !portal && css.alignEnd, listMotion.className, listClassName)}
       style={portal ? fixedPos ?? MEASURE_STYLE : undefined}
       role="menu"
       data-side={side}

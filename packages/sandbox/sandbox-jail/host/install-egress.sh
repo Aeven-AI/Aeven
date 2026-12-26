@@ -33,6 +33,10 @@ musl-gcc -static -O2 -Wall -o "$IMAGE/shim/aeven-egress-relay.new" "$HERE/egress
 chmod 0755 "$IMAGE/shim/aeven-egress-relay.new"
 mv -f "$IMAGE/shim/aeven-egress-relay.new" "$IMAGE/shim/aeven-egress-relay"
 install -m 0644 "$HERE/egress-proxy.mjs" "$IMAGE/shim/egress-proxy.mjs"
+# The OpenSSH client settings a jail sees at /etc/ssh/ssh_config; ssh reaches the relay with OpenBSD netcat.
+install -m 0644 "$HERE/ssh_config" "$IMAGE/shim/ssh_config"
+[ -x /usr/bin/ssh ] || DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq openssh-client >/dev/null
+[ -x /usr/bin/nc.openbsd ] || DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq netcat-openbsd >/dev/null
 [ -x /usr/bin/gh ] || DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y -qq gh >/dev/null
 install -m 0755 "$HERE/gh-shim.sh" "$IMAGE/shim/gh"
 

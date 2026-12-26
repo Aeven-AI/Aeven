@@ -25,10 +25,12 @@ import { closeTop, goBack } from './back'
 import { NativeAudioContext } from './audio-context'
 import { mediaDevices, SoundRecorder, wakeLock } from './sound-streams'
 import { pickFiles } from './picking'
+import { canClearCookies } from '../../modules/cookies'
 import { answerPushRegister, tappedTarget, type PushTarget } from '../push'
 
 /** What this binary does for the client, by the names its features ask for. */
-const CAPABILITIES = ['provider-sign-in', 'open-external', 'push', 'haptics', 'browser', 'browser-in-place', 'browser-controls'] as const
+/** `browser-cookies` is listed only where the phone can clear the browser's cookies and keep the app's sign-in. */
+const CAPABILITIES = ['provider-sign-in', 'open-external', 'push', 'haptics', 'browser', 'browser-in-place', 'browser-controls', ...canClearCookies() ? ['browser-cookies'] : []]
 
 function emit(name: string, detail?: unknown): void { window.dispatchEvent(new DomEvent(name, { detail })) }
 

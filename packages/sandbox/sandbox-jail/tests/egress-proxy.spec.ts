@@ -27,8 +27,11 @@ afterEach(async () => {
   directory = undefined
 })
 
+/** The limits a case starts the proxy with. */
+type Limits = { allow: string[]; deny?: string[]; ports?: number[]; addressPorts?: number[]; connectTimeoutMs?: number }
+
 /** Start the proxy with one listening account and wait until its socket accepts connections. */
-async function start(limits: { allow: string[]; deny?: string[] }): Promise<string> {
+async function start(limits: Limits): Promise<string> {
   directory = mkdtempSync(join(tmpdir(), 'egress-'))
   mkdirSync(join(directory, ACCOUNT))
   const child = spawn(process.execPath, [PROXY], { stdio: ['pipe', 'ignore', 'pipe'] })
@@ -38,9 +41,9 @@ async function start(limits: { allow: string[]; deny?: string[] }): Promise<stri
     child.once('exit', () => { reject(new Error('the egress proxy exited before it was ready')) })
   })
   child.stdin.write(`${JSON.stringify({
-    socketDir: directory, secret: SECRET, ...limits, ports: [443], gitHosts: [],
+    socketDir: directory, secret: SECRET, ports: [443], gitHosts: [],
     accountConnections: 8, connections: 8, accountBytesPerSecond: 1_000_000, bytesPerSecond: 1_000_000,
-    accountBytesPerDay: 1_000_000, connectTimeoutMs: 5_000, idleTimeoutMs: 5_000, unlimitedAccounts: [],
+    accountBytesPerDay: 1_000_000, connectTimeoutMs: 5_000, idleTimeoutMs: 5_000, unlimitedAccounts: [], ...limits,
   })}\n${JSON.stringify({ type: 'listen', account: ACCOUNT })}\n`)
   await ready
   const path = join(directory, ACCOUNT, 'proxy.sock')
@@ -87,6 +90,20 @@ describe('egress proxy host rules', () => {
     expect(await tunnel(path, '127.0.0.1:443')).toBe(403)
     expect(await tunnel(path, '[::1]:443')).toBe(403)
     expect(await tunnel(path, '169.254.169.254:443')).toBe(403)
+  })
+
+  it('opens a public address only on a port that takes addresses', async () => {
+    const path = await start({ allow: ['*'], deny: ['localhost'], ports: [443, 22], addressPorts: [22], connectTimeoutMs: 300 })
+    // TEST-NET-3 is public by the proxy's rules and routed nowhere: an answer about the connection, in place of 403,
+    // shows the address passed them.
+    expect([502, 504]).toContain(await tunnel(path, '203.0.113.7:22'))
+    expect(await tunnel(path, '203.0.113.7:443')).toBe(403)
+    expect(await tunnel(path, 'server.invalid:22')).toBe(502)
+    expect(await tunnel(path, '127.0.0.1:22')).toBe(403)
+    expect(await tunnel(path, '10.1.2.3:22')).toBe(403)
+    expect(await tunnel(path, '169.254.169.254:22')).toBe(403)
+    expect(await tunnel(path, '[::1]:22')).toBe(403)
+    expect(await tunnel(path, '[::ffff:127.0.0.1]:22')).toBe(403)
   })
 
   it('opens only listed names without the every-host entry', async () => {

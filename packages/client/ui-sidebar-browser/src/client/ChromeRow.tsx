@@ -1,5 +1,6 @@
 /**
- * The browser's chrome row: navigation, the address field, and page actions,
+ * The browser's chrome row: Back and Forward in one pill, the address field with the refresh control at its start, and
+ * the page actions,
  * ported from t3code's `PreviewChromeRow` with its ordering and the app's lucide
  * glyphs.
  *
@@ -9,12 +10,10 @@
  * overwrite what is typed, and the completion list the pane fetched for that
  * draft hangs under the field with the keyboard selecting inside it.
  */
-import clsx from 'clsx'
 import type { FormEvent, ReactNode } from 'react'
 import { useId, useRef, useState } from 'react'
 import {
-  IconLucideArrowLeft, IconLucideArrowRight, IconLucideCamera, IconLucideCheck, IconLucideRefreshCw,
-  IconLucideSquareArrowOutUpRight, Tooltip,
+  IconLucideArrowLeft, IconLucideArrowRight, IconLucideRefreshCw, IconLucideSquareArrowOutUpRight, Tooltip,
 } from '@aeven/client-ui-primitives'
 import type { SidebarBrowserKey } from './locales.ts'
 import { SuggestionList } from './SuggestionList.tsx'
@@ -50,10 +49,6 @@ export interface ChromeRowProps {
   addressRef?: { current: HTMLInputElement | null }
   /** An address the agent is typing, shown instead of the committed one while it arrives. */
   typing?: string | undefined
-  /** Copy a screenshot of the page to the clipboard. */
-  onCapture: () => void
-  /** True briefly after a capture reached the clipboard; the control shows a check meanwhile. */
-  captured: boolean
   /** Rendered after the page actions: the three-dot menu. */
   trailingActions: ReactNode
   t: (key: SidebarBrowserKey) => string
@@ -71,6 +66,8 @@ export function ChromeRow(props: ChromeRowProps): ReactNode {
   const [focused, setFocused] = useState(false)
   const [selected, setSelected] = useState(-1)
   const [dismissed, setDismissed] = useState(false)
+  // Presses of the refresh control: its glyph makes one full turn for each.
+  const [turns, setTurns] = useState(0)
   const listId = useId()
 
   // A completion list the reader dismissed with Escape stays closed until the
@@ -104,14 +101,17 @@ export function ChromeRow(props: ChromeRowProps): ReactNode {
               <IconLucideArrowRight />
             </button>
           </Tooltip>
-          <Tooltip label={loading ? t('loading') : t('refresh')} side="bottom">
-            <button type="button" className={css.control} data-control="refresh" aria-label={loading ? t('stop') : t('refresh')} onClick={props.onRefresh}>
-              <IconLucideRefreshCw className={clsx(loading && css.spin)} />
-            </button>
-          </Tooltip>
         </div>
 
         <div className={css.address} data-addon={url !== ''}>
+          <Tooltip label={loading ? t('loading') : t('refresh')} side="bottom">
+            {/* Pressing it keeps the address focused, so a draft being typed survives the click. */}
+            <button type="button" className={css.reload} data-control="refresh" aria-label={loading ? t('stop') : t('refresh')} onMouseDown={(event) => { event.preventDefault() }} onClick={() => { setTurns(count => count + 1); props.onRefresh() }}>
+              <span className={css.reloadTurn} style={{ transform: `rotate(${String(turns * 360)}deg)` }}>
+                <IconLucideRefreshCw />
+              </span>
+            </button>
+          </Tooltip>
           <input
             ref={(node) => {
               inputRef.current = node
@@ -193,11 +193,6 @@ export function ChromeRow(props: ChromeRowProps): ReactNode {
           />
         </div>
 
-        <Tooltip label={props.captured ? t('capture.done') : t('capture')} side="bottom">
-          <button type="button" className={css.control} data-control="capture" aria-label={t('capture')} disabled={url === ''} onClick={props.onCapture}>
-            {props.captured ? <IconLucideCheck /> : <IconLucideCamera />}
-          </button>
-        </Tooltip>
         {props.trailingActions}
       </form>
       <div aria-hidden className={css.progress} data-loading={loading} />

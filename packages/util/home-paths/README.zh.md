@@ -64,6 +64,10 @@ const memory = accountHomePath(owner, 'memory')   // <home>/accounts/<sha256 of 
 
 `canonicalizeWatchPath` 为原生文件系统 watcher 提供目标路径的一种规范化写法：先通过 `realpath` 解析层级最深的现有祖先，再拼回缺失的后缀，因此文件或目录在创建之前就可以被监听。这可以防止 Windows 把普通文件祖先当作普通缺失处理，也防止 8.3 短名别名与原生 watcher 后端发出的长路径混用。
 
+### 只在文件夹内打开文件
+
+`openInside(root, file)` 以只读方式打开一个普通文件；已打开的文件位于 `root` 之外时返回 undefined：它先打开文件（不跟随路径最后一段的链接），再检查已打开的文件本身，在 Linux 上依据内核为该描述符记录的路径，在其他系统上依据解析后路径所指文件的设备和 inode。先列出文件夹、稍后再打开其中文件的读取器使用它，这样在两者之间被换成链接的文件或上级文件夹就不会被读取。
+
 -----
 
 <a id="understand-the-implementation"></a>

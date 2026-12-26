@@ -27,6 +27,8 @@ export type MobileBrowserMessage =
   | { readonly op: 'zoom'; readonly guest: number; readonly factor: number }
   /** Drop the pictures, scripts and pages the web views keep on the phone. */
   | { readonly op: 'clear-cache'; readonly guest: number }
+  /** Remove the cookies of visited pages; the app's own sign-in stays. */
+  | { readonly op: 'clear-cookies'; readonly guest: number }
   /** Run a function body in the guest's page; its return value, awaited, is the result. */
   | { readonly op: 'eval'; readonly guest: number; readonly id: string; readonly body: string }
   /** The guest's visible page as a JPEG, base64, in CSS pixels. */
@@ -63,6 +65,8 @@ export interface MobileShell {
   readonly inPlace: boolean
   /** Whether the shell takes `zoom` and `clear-cache`. */
   readonly controls: boolean
+  /** Whether the shell takes `clear-cookies`. */
+  readonly cookies: boolean
   /**
    * Send one message to the shell.
    * @param message - the message.
@@ -94,6 +98,7 @@ export function mobileShell(): MobileShell | undefined {
   return {
     inPlace: scope.avnMobile.capabilities.includes('browser-in-place'),
     controls: scope.avnMobile.capabilities.includes('browser-controls'),
+    cookies: scope.avnMobile.capabilities.includes('browser-cookies'),
     post: (message) => { native.postMessage(JSON.stringify({ type: 'browser', ...message })) },
     listen: (listener) => {
       const handle = (event: Event): void => { listener((event as CustomEvent<MobileBrowserEvent>).detail) }

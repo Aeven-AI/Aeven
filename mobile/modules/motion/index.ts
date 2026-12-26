@@ -106,6 +106,7 @@ interface Native {
   readonly canFold?: boolean
   readonly canSlide?: boolean
   readonly canInk?: boolean
+  readonly canRide?: boolean
   readonly canSee?: boolean
   /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink' | 'keep' | 'seen', value]`. */
   carry?(orders: string): void
@@ -161,6 +162,17 @@ export function maskView(tag: number, mask: Mask | null): void { order([tag, 'ma
  * @param edge - the distance in points from the scroller's top or bottom, or null to let go.
  */
 export function stickView(tag: number, edge: { readonly top?: number; readonly bottom?: number } | null): void { order([tag, 'stick', edge]) }
+
+/** Whether {@link rideView} holds a view on the keyboard, so that the page need not follow the keyboard frame by frame. */
+export const canRide = native?.canRide === true
+
+/**
+ * Hold the foot of a view on the keyboard's upper edge while the keyboard moves, on the compositor; the page takes its
+ * new height once the keyboard is at rest. The view has to end at the window's foot.
+ * @param tag - the view's native tag.
+ * @param rides - false to let it go.
+ */
+export function rideView(tag: number, rides: boolean): void { if (canRide) order([tag, 'ride', rides ? {} : null]) }
 
 /**
  * Hold the topmost visible row of a list where the reader has it, in the frame that draws any change of height above it.

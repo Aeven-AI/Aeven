@@ -15,7 +15,7 @@ import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, handedApart, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
 import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, LayoutObserver, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
-import { BackdropSource, BackdropView, canMove, foldView, HazeView, keepRows, maskView, moveView, onFolded, slideView, stickView, type Mask } from '../../modules/motion'
+import { BackdropSource, BackdropView, canMove, foldView, HazeView, keepRows, maskView, moveView, onFolded, rideView, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
 import { Check, Range, Select, type Option } from './fields'
@@ -595,6 +595,30 @@ function useSticky(element: DomElement, sticky: Computed['sticky'], side: string
   }, [element, side])
 }
 
+/** The boxes that ride the keyboard. */
+const riders = new Set<DomElement>()
+
+/**
+ * Whether a box that rides the keyboard holds the element, so that the keyboard's motion needs no layout of the page.
+ * @param element - the element the keyboard writes to.
+ * @returns false where none does.
+ */
+export function ridesKeyboard(element: DomElement | null): boolean {
+  for (let at = element; at !== null; at = at.parentElement) if (riders.has(at)) return true
+  return false
+}
+
+/** `rides-keyboard`: the native side holds the box's foot on the keyboard's upper edge while the keyboard moves. */
+function useRides(element: DomElement, rides: boolean): void {
+  useLayoutEffect(() => {
+    const tag = rides ? tagOf(element.native) : undefined
+    if (tag === undefined) return
+    riders.add(element)
+    rideView(tag, true)
+    return () => { riders.delete(element); rideView(tag, false) }
+  }, [element, rides])
+}
+
 /** `keeps-rows`: hold the row at the top edge of the scroller around a list natively, whatever changes height above it. */
 function useKeptRows(element: DomElement, keeps: boolean): void {
   useLayoutEffect(() => {
@@ -742,6 +766,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const sticks = style.sticky !== undefined
   useSticky(element, style.sticky, style.css['slides-off'])
   useKeptRows(element, style.css['keeps-rows'] !== undefined)
+  useRides(element, style.css['rides-keyboard'] !== undefined)
   useMarkedEnds(element, style.css['marks-ends'] !== undefined)
   const mover = useRef<ComponentRef<typeof View>>(null)
   // A box in a line of text is part of that text's view.
@@ -833,7 +858,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const shared = {
     ref: attach,
     ...onLayout === undefined ? {} : { onLayout },
-    ...listens || drives || sticks || style.css['folds'] !== undefined || style.css['keeps-rows'] !== undefined || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
+    ...listens || drives || sticks || style.css['folds'] !== undefined || style.css['keeps-rows'] !== undefined || style.css['rides-keyboard'] !== undefined || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
     ...clickable ? {
       accessible: true, accessibilityRole: (typeof props['role'] === 'string' ? ROLE_NAMES[props['role']] : undefined) ?? ROLES[tag] ?? 'button',
       accessibilityState: { disabled: props['disabled'] === true, ...typeof props['aria-expanded'] === 'boolean' ? { expanded: props['aria-expanded'] } : {}, ...typeof props['aria-checked'] === 'boolean' ? { checked: props['aria-checked'] } : {} },

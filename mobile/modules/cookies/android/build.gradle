@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.aeven.cookies'
+version = '0.0.0'
+
+android {
+  namespace 'io.aeven.cookies'
+  defaultConfig {
+    versionCode 1
+    versionName '0.0.0'
+  }
+}
+
+dependencies {
+  // The version the web view library builds with.
+  implementation 'androidx.webkit:webkit:1.14.0'
+}

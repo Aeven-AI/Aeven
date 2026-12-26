@@ -433,22 +433,9 @@
 }
 
 /* A row action on the row's full height, so its hit area is the whole row
-   band: the workspace row's options button beside its New Session button. */
+   band: the workspace row's options button. */
 .fullHeightAction {
   height: var(--dsw-aeven-control-size);
-}
-
-/* The row's last action (the workspace row's New Session button), on the
-   row's full height like the options button beside it. */
-.trailingAction {
-  height: var(--dsw-aeven-control-size);
-}
-
-/* No hover ink of its own: the boot gate's `body a:hover { color: #000 }` loads
-   with every document and would turn the New Session mark black under the
-   pointer in dark, where the row's ink is #fff. */
-.trailingAction:hover {
-  color: inherit;
 }
 
 /* A row action's lucide glyph: the sidebar's own 18px grapheme, drawn at the

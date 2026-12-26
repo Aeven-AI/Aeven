@@ -1,0 +1,15 @@
+# OpenSSH client settings of a jail: install-egress.sh puts this file in <image>/shim, and the sandbox-jail config
+# links /etc/ssh/ssh_config to it. A jail has no network of its own, so ssh, scp, sftp, and Git over SSH open their
+# connection as a tunnel through the egress relay, which listens on the jail's loopback at the `port` of the
+# sandbox-jail `egress` config (3128). OpenSSH takes the home folder from the password file, which names none a jail
+# can write, so the keys and known hosts are read under HOME, the workspace folder.
+Host *
+    # ssh makes the .ssh folder only in the password file's home, so the first connection makes the one under HOME,
+    # before ssh writes the server's key there.
+    ProxyCommand /bin/sh -c 'mkdir -p -m 700 "$HOME/.ssh"; exec /usr/bin/nc.openbsd -X connect -x 127.0.0.1:3128 "$0" "$1"' %h %p
+    # The proxy closes a tunnel that carried nothing for its idle time.
+    ServerAliveInterval 30
+    UserKnownHostsFile ${HOME}/.ssh/known_hosts
+    IdentityFile ${HOME}/.ssh/id_ed25519
+    IdentityFile ${HOME}/.ssh/id_ecdsa
+    IdentityFile ${HOME}/.ssh/id_rsa

@@ -208,7 +208,7 @@ function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }):
 
 type SessionTreeProps = Pick<
   WorkspaceBrowserProps,
-  'useSessions' | 'useSessionPendingInteraction' | 'startSession' | 'startPrivateSession' | 'newSessionHref' | 'open'
+  'useSessions' | 'useSessionPendingInteraction' | 'startSession' | 'startPrivateSession' | 'open'
   | 'insertWorkspaceBefore' | 'insertSessionBefore' | 'publishGroupOrder' | 't'
 > & {
   workspaces: readonly WorkspaceView[]
@@ -260,7 +260,7 @@ type SessionTreeProps = Pick<
 
 /** The session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
-  useSessions, useSessionPendingInteraction, startSession, startPrivateSession, newSessionHref, open, workspaces,
+  useSessions, useSessionPendingInteraction, startSession, startPrivateSession, open, workspaces,
   archivedSessionIds, hideManaged, archivedSection,
   workspaceReady,
   onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onTransferRequest, handOverable, onTogetherRequest,
@@ -552,7 +552,6 @@ function SessionTree({
                     setNewChatTarget({ workspaceId: group.workspaceId, title: group.label })
                   } else startSession(group.workspaceId)
                 }}
-                newSessionHref={newSessionHref}
                 drag={group.isBuiltIn ? undefined : workspaceDragProps}
                 // A built-in workspace offers no actions: it cannot be renamed,
                 // deleted, or moved, so a menu would present only choices that
@@ -801,7 +800,6 @@ function TrailingSection({
           onToggle()
         }}
         onCreate={() => {}}
-        newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
         menu={menu}
       />
       <GroupFold open={group.expanded}>
@@ -913,7 +911,6 @@ function TrashSection({
           t={t}
           onToggle={() => {}}
           onCreate={() => {}}
-          newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
           menu={{
             items: [
               { id: 'restore', label: t('trash.restore'), icon: <IconLucideRotateCcw /> },
@@ -991,7 +988,6 @@ function StatusList({
                 // A status bucket is not a Workspace: it mints no chat, so the
                 // row renders no create control and never calls this.
                 onCreate={() => {}}
-                newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
               />
               <GroupFold open={bucket.expanded}>
                 <SessionRows
@@ -1722,7 +1718,6 @@ export function WorkspaceBrowser({
               archivedSection={trailingSections}
               startSession={startSession}
               startPrivateSession={startPrivateSession}
-              newSessionHref={newSessionHref}
               open={open}
               insertWorkspaceBefore={insertWorkspaceBefore}
               insertSessionBefore={insertSessionBefore}

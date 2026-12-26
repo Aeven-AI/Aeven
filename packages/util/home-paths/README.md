@@ -64,6 +64,10 @@ For user-facing paths, render the root symbolically rather than as a machine pat
 
 `canonicalizeWatchPath` gives a native filesystem watcher one canonical spelling of its target: the deepest existing ancestor is resolved through `realpath` and any missing suffix is restored, so a file or directory can be watched before it is created. This prevents Windows from treating a regular-file ancestor as ordinary absence, and prevents 8.3 short-name aliases from mixing with the long paths the native watcher backend emits.
 
+### Opening a file only inside a folder
+
+`openInside(root, file)` opens a regular file for reading and answers undefined when the opened file lies outside `root`: it opens first, without following a link in the path's last part, and then checks the opened file itself, on Linux by the path the kernel holds for the descriptor and elsewhere by the device and inode of the file its resolved path names. A reader that lists a folder and opens its files later uses it, so a file or parent folder swapped for a link in between is not read.
+
 -----
 
 <a id="understand-the-implementation"></a>

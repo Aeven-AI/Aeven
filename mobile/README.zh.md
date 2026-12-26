@@ -26,7 +26,7 @@ npm run android    # needs Android Studio's SDK and USB debugging
 - **客户端的代码就是应用。** [src/roster.ts](src/roster.ts) 按 Web 应用的 Host 提供的顺序列出客户端插件；[metro.config.js](metro.config.js) 从 `packages/` 解析它们，并把少数需要浏览器的模块替换为 [src/native/](src/native/) 下的模块。
 - **元素。** [src/dom/](src/dom/) 是客户端代码运行其中的文档：`document`、`window`、事件、选择器、焦点和滚动（[document.ts](src/dom/document.ts)），以及元素到视图的映射（[elements.tsx](src/dom/elements.tsx)）。`src/` 下的文件从那里导入 `document` 和 `window`；没有任何全局量。
 - **CSS。** [metro/compile-css.js](metro/compile-css.js) 在构建时把每个 CSS 文件编译一次；[src/dom/sheet.ts](src/dom/sheet.ts) 和 [computed.ts](src/dom/computed.ts) 在运行时匹配并计算样式。文件 `src/native/styles/<name>.css` 会追加到同名的 Web 文件之后，用于手机另外需要的少数规则。
-- **动效。** 过渡、关键帧动画、侧边栏、弹出面板、折叠、逐词淡入和模糊在 [modules/motion](modules/motion/) 中由合成器运行；JavaScript 只启动一次运动，不参与其中。
+- **动效。** 过渡、关键帧动画、侧边栏、弹出面板、折叠、逐词淡入和模糊在 [modules/motion](modules/motion/) 中由合成器运行；JavaScript 只启动一次运动，不参与其中。带有应用专用样式 `rides-keyboard` 的盒子（对话的记录与输入框）在键盘移动时逐帧立于键盘之上，[src/native/Page.tsx](src/native/Page.tsx) 在键盘静止时一次性给页面新的高度；输入框在这类盒子之外时，页面底部每一帧都跟随键盘。
 - **本应由浏览器完成之处用原生部件。** 终端屏幕（[modules/terminal](modules/terminal/)）、使用本地 Whisper 模型的听写（[modules/whisper](modules/whisper/)）、会议录音（[modules/recorder](modules/recorder/)）、侧边栏浏览器的 cookie（[modules/cookies](modules/cookies/)）以及系统外观（[modules/app-appearance](modules/app-appearance/)）。Web 视图只显示本身就是网页的内容：侧边栏浏览器、应用预览和图表。
 - **手机上的工作区。** [src/native/phone-workspace.ts](src/native/phone-workspace.ts) 在应用的文档目录中保留当前对话的文件夹工作区的副本，并在对话打开、应用返回、回复结束或文件变更时与 Host 镜像（[workspace-mirror.ts](src/native/workspace-mirror.ts)）。文件标签页读取该副本，因此立即打开并可离线使用；副本无法回答的调用交给 Host。
 - **登录。** [src/provider-sign-in.ts](src/provider-sign-in.ts) 在系统浏览器中进行 Google、Apple、X 和通行密钥登录，因为提供方拒绝内嵌 Web 视图；它与桌面应用一样使用站点的 `/oauth/desktop/claim` 路由。

@@ -1,8 +1,8 @@
 {
-  "platforms": [
-    "apple"
-  ],
+  "platforms": ["android", "apple"],
+  "android": { "modules": ["io.aeven.cookies.AevenCookiesModule"] },
   "apple": {
+    "modules": ["AevenCookiesModule"],
     "appDelegateSubscribers": [
       "KeptCookies"
     ]
