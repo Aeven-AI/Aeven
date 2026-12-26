@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-26-the-browser-toolbar-wears-glass-pills-and-its-menu-takes-the-screenshot.md
-2026-12-26-the-browser-toolbar-wears-glass-pills-and-its-menu-takes-the-screenshot.md: e7e771cbdb42c5cd277b4a86e33ea4a4d5723aa9
-2026-12-26-the-browser-toolbar-wears-glass-pills-and-its-menu-takes-the-screenshot.zh.md: cb7825be88b51514d3411650cabd0913da1b8ee4
+2026-12-26-the-browser-toolbar-wears-glass-pills-and-its-menu-takes-the-screenshot.md: b97916dea1168f6d42f8bc1d04959b7702b84ecd
+2026-12-26-the-browser-toolbar-wears-glass-pills-and-its-menu-takes-the-screenshot.zh.md: f5c14463437e7db48256e6c5a37d0e086e47c6c9
