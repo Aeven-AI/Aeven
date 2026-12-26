@@ -50,8 +50,8 @@
 }
 
 /* Pill variant at the close button's 28px height, so the strip shares the
-   settings header line: the selected pill takes the primary fill, the others
-   the module fill. */
+   settings header line: the selected pill wears Liquid Glass and the others
+   carry no fill, so only what is selected reads as a pill. */
 .pills {
   display: flex;
   align-items: center;
@@ -66,7 +66,7 @@
   padding: 0 12px;
   border: none;
   border-radius: var(--dsw-aeven-radius-control);
-  background: var(--dsw-alias-bg-module-platform);
+  background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
   font-size: 0.875rem;
@@ -80,16 +80,8 @@
 }
 
 .pill[data-active='true'] {
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
-}
-
-/* Dark: the primary fill and the module fill are both near black, so the
-   selected pill is the raised #333 tile with white ink, as the selected theme
-   cube is. */
-:global(body[data-ds-dark-theme]) .pill[data-active='true'] {
-  background: #333333;
-  color: #ffffff;
+  background: var(--dsw-aeven-glass-fill);
+  box-shadow: var(--dsw-aeven-glass-shadow);
 }
 
 .pill:focus-visible {

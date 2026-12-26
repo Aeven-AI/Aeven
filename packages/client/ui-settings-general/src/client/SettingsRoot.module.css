@@ -152,9 +152,9 @@
 }
 
 /* Nav cell (figma .Setting-nav-cell 501:29962): 164x40, r12, pad
-   (12,9,16,9), gap 8; label 14/400 lh22. The fills use the panel's
-   interactive tokens rather than the sidebar nav tokens, which the Aeven theme
-   sets transparent; the selected cell keeps the hover fill. */
+   (12,9,16,9), gap 8; label 14/400 lh22. The hover fill is the panel's
+   interactive token rather than the sidebar nav tokens, which the Aeven theme
+   sets transparent. */
 .navCell {
   display: flex;
   align-items: center;
@@ -178,8 +178,10 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
+/* The selected cell wears Liquid Glass, as the selected section tab does (ui-primitives Tabs.module.css). */
 .navCell.active {
-  background: var(--dsw-alias-interactive-bg-hover);
+  background: var(--dsw-aeven-glass-fill);
+  box-shadow: var(--dsw-aeven-glass-shadow);
 }
 
 .navIcon {
@@ -434,6 +436,12 @@
   .groupTabs {
     grid-area: group;
     padding: 12px var(--dsw-aeven-page-inset) 0;
+  }
+
+  /* The section tabs take the nav cells' height and side padding here, so the two strips read as one set. */
+  .groupTabs [role='tab'] {
+    height: 36px;
+    padding: 0 14px;
   }
 
   .navTabs {

@@ -828,6 +828,11 @@
   .identity .actions > .pill {
     margin-left: auto;
   }
+
+  /* With the controls on their own line, the name and email stand on the disc's centre line. */
+  .identity .rowText {
+    align-self: center;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
