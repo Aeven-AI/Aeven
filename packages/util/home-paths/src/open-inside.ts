@@ -15,8 +15,8 @@ import { sep } from 'node:path'
  *   outside `root`.
  */
 export async function openInside(root: string, file: string): Promise<FileHandle | undefined> {
-  // `O_NOFOLLOW` is undefined on Windows, where the check after the open still applies.
-  const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch(() => undefined)
+  // `O_NOFOLLOW` is undefined on Windows and adds no bit there; the check after the open still applies.
+  const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => undefined)
   if (handle === undefined) return undefined
   const inside = await liesInside(root, file, handle).catch(() => false)
   if (inside) return handle

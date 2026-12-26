@@ -9,11 +9,11 @@ afterEach(cleanup)
 const t = (key: string): string => key
 
 function row(more: Partial<ChromeRowProps> = {}) {
-  const props = {
+  const props: ChromeRowProps = {
     url: 'https://example.com/', loading: false, canGoBack: true, canGoForward: true, onBack: vi.fn(), onForward: vi.fn(),
     onRefresh: vi.fn(), onSubmit: vi.fn(), onDraftChange: vi.fn(), suggestions: [], placeholder: 'Search', onOpenInChrome: vi.fn(),
     openInLabel: 'Open in Chrome', trailingActions: null, t, ...more,
-  } as ChromeRowProps
+  }
   render(<ChromeRow {...props} />)
   return props
 }
