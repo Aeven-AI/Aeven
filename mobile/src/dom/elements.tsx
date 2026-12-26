@@ -227,6 +227,19 @@ function flatten(children: ReactNode, out: ReactNode[] = []): ReactNode[] {
 }
 
 /**
+ * What a line of text that begins with a box needs before it on iOS: a character of no width. iOS takes a paragraph's
+ * line height from its first character, and a box has none, so such a line came out lower and its letters too high.
+ * @param node - the element whose line it is.
+ * @param run - the line's content.
+ * @returns the character, or null where none is needed.
+ */
+function lead(node: StyleNode, run: readonly ReactNode[]): string | null {
+  if (Platform.OS !== 'ios' || run.length === 0 || isText(run[0])) return null
+  const first = childDisplay(node, run[0])
+  return first === undefined || ((first.display === 'inline' || first.display === 'inline-block') && !hasBox(first)) ? null : '\u200B'
+}
+
+/**
  * A fragment that holds text of its own. An element reads its children through it; where a component returned it, the
  * text needs a native text view unless it already lies in one.
  */
@@ -245,7 +258,7 @@ export function TextFragment({ children }: { children?: ReactNode }): ReactNode 
     open = inline
   }
   return runs.map((run, index) => !run.some(isText) ? <Fragment key={`run-${index}`}>{run}</Fragment> : run.every(isBlank) ? null
-    : <SurroundingsContext key={`run-${index}`} value={surroundings(around.element, true)}><Text style={style.text as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{keyed(run.map(child => typeof child === 'string' ? collapse(child, style.css) : child))}</Text></SurroundingsContext>)
+    : <SurroundingsContext key={`run-${index}`} value={surroundings(around.element, true)}><Text style={style.text as never} {...style.lines === undefined ? {} : { numberOfLines: style.lines }}>{lead(around.element.node as StyleNode, run)}{keyed(run.map(child => typeof child === 'string' ? collapse(child, style.css) : child))}</Text></SurroundingsContext>)
 }
 
 const BLOCK_TAGS = new Set(['p', 'div', 'ul', 'ol', 'li', 'dl', 'pre', 'blockquote', 'table', 'hr', 'section', 'figure', 'details', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
@@ -968,7 +981,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
       open = !block
     }
     body = inner(false, runs.map((run, index) => chips.has(run) ? <View key={`run-${index}`}>{run[0]}</View> : run.some(isText) || !isBlock(childDisplay(node, run[0]))
-      ? run.every(isBlank) ? null : <SurroundingsContext key={`run-${index}`} value={surroundings(element, true)}><Text selectable={style.selectable} style={style.text as never}>{keyed(run.map((child, at) => typeof child === 'string' ? collapse(at === 0 ? child.trimStart() : child, style.css) : child))}</Text></SurroundingsContext>
+      ? run.every(isBlank) ? null : <SurroundingsContext key={`run-${index}`} value={surroundings(element, true)}><Text selectable={style.selectable} style={style.text as never}>{lead(node, run)}{keyed(run.map((child, at) => typeof child === 'string' ? collapse(at === 0 ? child.trimStart() : child, style.css) : child))}</Text></SurroundingsContext>
       : <Fragment key={`run-${index}`}>{run[0]}</Fragment>))
   } else if (textRun) {
     const Run = moving ? AnimatedText : Text
@@ -976,7 +989,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     // A button centres its text in the height it is given; a text view of that height starts at its top.
     const seated = tag === 'button' && (box.height !== undefined || box.minHeight !== undefined)
     const plain = !seated && !around.inText && style.blur === 0 && !hazes(style) && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
-    const words = inner(true, texts(keepsFeeds(style.css) ? untailed(content) : content))
+    const words = inner(true, <>{lead(node, items)}{texts(keepsFeeds(style.css) ? untailed(content) : content)}</>)
     if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, lineKept(style, list), box] as never}>{words}</Run>
     const line = <Text {...lines} selectable={style.selectable} style={[style.text, seated ? oneLine : undefined] as never}>{words}</Text>
     body = !hung(before, true) && !hung(after, true) ? line : (

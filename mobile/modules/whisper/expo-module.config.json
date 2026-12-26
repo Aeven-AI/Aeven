@@ -1,5 +1,0 @@
-{
-  "platforms": ["android", "apple"],
-  "android": { "modules": ["io.aeven.whisper.WhisperModule"] },
-  "apple": { "modules": ["WhisperModule"] }
-}
