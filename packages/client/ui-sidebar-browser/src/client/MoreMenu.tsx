@@ -1,7 +1,7 @@
 /**
  * The chrome row's three-dot menu, ported from t3code's `PreviewMoreMenu`:
- * hard reload, the screenshot, appearance, zoom, clearing the session's browser storage, and
- * DevTools.
+ * hard reload, appearance, zoom, clearing the session's browser storage,
+ * DevTools, and last the screenshot.
  */
 import type { MouseEvent, ReactNode } from 'react'
 import { useState } from 'react'
@@ -23,7 +23,7 @@ export interface MoreMenuProps {
   zoomFactor: number
   colorScheme: BrowserColorScheme
   onHardReload: () => void
-  /** Copy a screenshot of the page to the clipboard. */
+  /** Copy a screenshot of the page to the clipboard; the menu's last row. */
   onCapture: () => void
   /** Open DevTools; absent hides the row, as where the browser has none. */
   onOpenDevTools?: () => void
@@ -66,7 +66,6 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
 
   const items: MenuEntry[] = [
     { id: 'hard-reload', label: t('menu.hardReload'), disabled },
-    { id: 'capture', label: t('capture'), disabled },
     ...props.onColorScheme === undefined ? [] : [{
       id: 'appearance',
       label: t('menu.appearance'),
@@ -99,6 +98,8 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
       { type: 'separator', id: 'sep-devtools' } as const,
       { id: 'devtools', label: t('menu.devtools'), disabled },
     ],
+    { type: 'separator', id: 'sep-capture' },
+    { id: 'capture', label: t('capture'), disabled },
   ]
 
   const select = (id: string): void => {

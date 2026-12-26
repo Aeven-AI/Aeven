@@ -10,7 +10,7 @@ The browser pane's toolbar held five flat controls beside a flat address field: 
 
 ## Decision
 
-`ChromeRow` keeps Back and Forward alone in its navigation group, which is now one pill. The refresh control is the first child of the address pill and copies the file explorer's `.siteReload`: the pill's height, a 16px glyph, one eased full turn per press. A press still stops a running load. Both pills take the file explorer's glass values under the pane's own names (`--browser-pill-fill`, `--browser-pill-shadow`), with the dark palette's values beside them. The screenshot is the `capture` entry of `MoreMenu`, on the desktop and on a phone, and the agent's pointer reaches it through the menu as it reaches Hard reload.
+`ChromeRow` keeps Back and Forward alone in its navigation group, which is now one pill. The refresh control is the first child of the address pill and copies the file explorer's `.siteReload`: the pill's height, a 16px glyph, one eased full turn per press. A press still stops a running load. Both pills take the file explorer's glass values under the pane's own names (`--browser-pill-fill`, `--browser-pill-shadow`), with the dark palette's values beside them. The screenshot is the last entry of `MoreMenu`, labelled "Create screenshot", on the desktop and on a phone, and the agent's pointer reaches it through the menu as it reaches Hard reload.
 
 ## Alternatives considered
 
