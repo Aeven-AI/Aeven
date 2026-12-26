@@ -33,7 +33,7 @@
           <span data-animate-key="word-10-0" data-animate-word="true">
             #text "."
           <a aria-label="Back to reference 1" class="data-footnote-backref" data-animate-key="link-0" data-animate-word="true" data-footnote-backref="" href="//#user-content-fnref-a">
-            #text "↩"
+            #text "↩︎"
       <li data-animate-marker="true" id="user-content-fn-b">
         <p>
           <span data-animate-key="word-0-0" data-animate-word="true">
@@ -54,4 +54,4 @@
           <span data-animate-key="word-0-6" data-animate-word="true">
             #text "b."
           <a aria-label="Back to reference 2" class="data-footnote-backref" data-animate-key="link-0" data-animate-word="true" data-footnote-backref="" href="//#user-content-fnref-b">
-            #text "↩"
+            #text "↩︎"

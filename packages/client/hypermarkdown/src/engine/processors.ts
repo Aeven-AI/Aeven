@@ -29,7 +29,7 @@ import { buildSchema, resolveLinkSafety } from './sanitize.ts'
 import type { PluginConfig } from './plugin-types.ts'
 import type { AllowedTags, LinkSafetyConfig } from './sanitize.ts'
 import type { ProcessorType } from './types.ts'
-import type { Root as HastRoot, Text as HastText } from 'hast'
+import type { ElementContent, Root as HastRoot, Text as HastText } from 'hast'
 import type { Root as MdastRoot } from 'mdast'
 
 /**
@@ -86,10 +86,17 @@ interface PipelineShape {
 }
 
 /**
- * The arrow from a footnote back to its reference, with the selector that asks
- * for its text form: alone, phones draw the character as an emoji.
+ * What a footnote's link back to its reference shows: the arrow with the
+ * selector that asks for its text form (alone, phones draw the character as an
+ * emoji), and the count of the reference from the second one on, as
+ * remark-rehype's own content has it.
  */
-const FOOTNOTE_BACK = '\u21A9\uFE0E'
+function footnoteBack(_reference: number, rereference: number): ElementContent[] {
+  const arrow: ElementContent = { type: 'text', value: '\u21A9\uFE0E' }
+  return rereference > 1
+    ? [arrow, { type: 'element', tagName: 'sup', properties: {}, children: [{ type: 'text', value: String(rereference) }] }]
+    : [arrow]
+}
 
 const PIPELINES: Record<ProcessorType, PipelineShape> = {
   regular: {
@@ -340,7 +347,7 @@ export function createProcessor(
       .use(remarkRehype, {
         handlers: { html: literalHtml },
         footnoteLabel: 'References',
-        footnoteBackContent: FOOTNOTE_BACK,
+        footnoteBackContent: footnoteBack,
       })
       .use(afterRehype)
   }
@@ -351,7 +358,7 @@ export function createProcessor(
     .use(remarkRehype, {
       allowDangerousHtml: true,
       footnoteLabel: 'References',
-      footnoteBackContent: FOOTNOTE_BACK,
+      footnoteBackContent: footnoteBack,
     })
     .use(rehypeRaw)
     .use(afterRehype)
