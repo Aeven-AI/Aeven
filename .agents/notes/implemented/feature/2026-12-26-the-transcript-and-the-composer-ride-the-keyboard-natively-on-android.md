@@ -20,4 +20,4 @@ A box with the app-only style `rides-keyboard` stands on the keyboard by itself.
 
 ## Consequences
 
-On the emulator the UI thread's work per frame of the keyboard's motion fell from 1.4–2.4 ms to 0.8 ms, and no frame shows the composer off the keyboard. A riding box has to end above the system's bar at the window's foot. iPhone has no rider yet (`canRide` is false there) and keeps the per-frame padding.
+On the emulator the UI thread's work per frame of the keyboard's motion fell from 1.4–2.4 ms to 0.8 ms, and no frame shows the composer off the keyboard. A riding box has to end above the system's bar at the window's foot. On iPhone the rider (`Rider` in `Motion.swift`) sets the box's translation inside an animation with the keyboard's own duration and curve, and only when the field that raised the keyboard lies inside the box. UIKit posts the keyboard's notification inside an animation of its own, and a layout made there is moved by the system a second time; `Page.tsx` therefore gives the page its resting height one frame after the keyboard starts on iPhone.

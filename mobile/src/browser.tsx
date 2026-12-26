@@ -122,12 +122,27 @@ const PAGE_HOOKS = `(function () {
   });
   window.addEventListener('popstate', report);
   window.addEventListener('hashchange', report);
-  document.addEventListener('DOMContentLoaded', function () {
-    if (window === window.top) send({ avn: 'ready' });
+  function ready() {
+    if (window === window.top) {
+      // The colour a browser draws behind this page: dark for one that follows a dark phone, as a text file does. Such
+      // a page writes in white and leaves the background to the browser.
+      var probe = document.createElement('div');
+      probe.style.backgroundColor = 'Canvas';
+      document.documentElement.appendChild(probe);
+      var canvas = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      send({ avn: 'ready', canvas: canvas });
+    }
     var title = document.querySelector('title');
     if (title) new MutationObserver(report).observe(title, { childList: true, characterData: true, subtree: true });
-  });
+  }
+  // Android can hand this script to a small page after it has loaded.
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', ready);
+  else ready();
 })(); true;`
+
+/** An opaque colour as a page's computed style gives it. */
+const CANVAS = /^rgb\(\d+, \d+, \d+\)$/
 
 const zoomScript = (factor: number): string => `document.documentElement.style.zoom = ${String(factor)}; true;`
 
@@ -178,6 +193,8 @@ interface Guest {
   readonly again: boolean
   /** The key its answers carry. */
   readonly nonce: string
+  /** The background a browser draws behind the page, when it is not the placeholder's white. */
+  readonly canvas?: string
   /** Whether the page has a web view: from when its pane is first seen or the page is asked something, until it closes. */
   readonly live: boolean
 }
@@ -236,7 +253,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
   /** The browsers' zoom, which each new document starts without. */
   const zooms = useRef(new Map<number, number>())
   /** The browsers' latest history state, which the back button reads. */
-  const history = useRef(new Map<number, { canGoBack: boolean }>())
+  const history = useRef(new Map<number, { canGoBack: boolean; url: string }>())
   /** Function bodies the page waits on, by request id, with the guest they run in and the document they went to. */
   const pending = useRef(new Map<string, { readonly guest: number; readonly document: number }>())
   /** The address each browser last began to load. */
@@ -347,6 +364,11 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
       case 'frame': // The view sits inside its placeholder and moves with it.
         return
       case 'load':
+        // The iPhone's web view ignores a source that names the address it shows; that visit is a reload.
+        if (Platform.OS === 'ios' && failures.current.get(message.guest) === undefined && history.current.get(message.guest)?.url === message.url) {
+          views.current.get(message.guest)?.reload()
+          return
+        }
         // Through the source, so a page that ignores script still loads the address.
         setGuests(current => current.map(guest => guest.id !== message.guest ? guest : { ...guest, source: message.url, again: !guest.again }))
         return
@@ -466,6 +488,8 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     if (message.avn === 'console' && typeof message.level === 'string' && typeof message.text === 'string') {
       answer({ guest: guest.id, event: 'console', level: message.level, text: message.text.slice(0, 2000) })
     } else if (message.avn === 'ready') {
+      const canvas = typeof message.canvas === 'string' && CANVAS.test(message.canvas) && message.canvas !== 'rgb(255, 255, 255)' ? message.canvas : undefined
+      if (canvas !== guest.canvas) setGuests(current => current.map(entry => entry.id === guest.id ? { ...entry, canvas } : entry))
       const zoom = zooms.current.get(guest.id)
       if (zoom !== undefined) views.current.get(guest.id)?.injectJavaScript(zoomScript(zoom))
       answer({ guest: guest.id, event: 'dom-ready' })
@@ -495,7 +519,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
             source={guest.source === 'about:blank'
               ? { html: '' }
               : guest.again ? { uri: guest.source, method: 'GET' } : { uri: guest.source }}
-            style={styles.page}
+            style={guest.canvas === undefined ? styles.page : [styles.page, { backgroundColor: guest.canvas }]}
             originWhitelist={['http://*', 'https://*', 'about:*', 'data:*', 'blob:*']}
             injectedJavaScriptBeforeContentLoaded={PAGE_HOOKS}
             onMessage={(event) => { receive(guest, event) }}
@@ -517,7 +541,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
               answer({ guest: guest.id, event: 'load-error', url: event.nativeEvent.url, description: event.nativeEvent.description })
             }}
             onNavigationStateChange={(state) => {
-              history.current.set(guest.id, { canGoBack: state.canGoBack })
+              history.current.set(guest.id, { canGoBack: state.canGoBack, url: state.url })
               answer({ guest: guest.id, event: 'state', ...pageState(state), ...unopened(guest.id) })
             }}
             onShouldStartLoadWithRequest={(request) => {

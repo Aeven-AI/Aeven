@@ -766,6 +766,83 @@ final class Sticky {
   }
 }
 
+/// `rides-keyboard`: holds the foot of a view, which ends above the home indicator at the window's foot, on the keyboard's
+/// upper edge while the keyboard moves. The view's translation is the distance from where the layout has its foot to
+/// where the keyboard comes to rest, set at once whenever either changes; the way there is one animation with the
+/// keyboard's own duration and curve, which the system adds on top. So the page can take its new height in any frame
+/// but the one in which the keyboard starts: a layout made there would be animated by the system as well.
+final class Rider {
+  private weak var view: UIView?
+  private var watch: NSObjectProtocol?
+  /// The keyboard's upper edge at rest, in the window; the window's safe foot until a keyboard has moved.
+  private var line: CGFloat?
+  private var moving = 0
+  private var shift: CGFloat = 0
+  private var rides = false
+
+  private static func holdsFocus(_ view: UIView) -> Bool {
+    view.isFirstResponder || view.subviews.contains(where: holdsFocus)
+  }
+
+  init(_ view: UIView) {
+    self.view = view
+    watch = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in self?.follow(note) }
+  }
+
+  private func follow(_ note: Notification) {
+    guard let view = view, let window = view.window, let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+    let seconds = (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+    let curve = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
+    let rest = window.bounds.height - window.safeAreaInsets.bottom
+    let next = min(window.convert(end, from: window.screen.coordinateSpace).minY, rest)
+    // A keyboard raised for a field outside the view leaves it where the layout has it, and so does that keyboard's leaving.
+    if next < rest { rides = Rider.holdsFocus(view) }
+    guard rides else { return }
+    if seconds <= 0 { line = next; place(); return }
+    moving += 1
+    UIView.animate(withDuration: seconds, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState, .allowUserInteraction], animations: {
+      self.line = next
+      self.set(self.gap(view, window))
+    }, completion: { _ in
+      self.moving -= 1
+      self.place()
+    })
+  }
+
+  /// From where the layout has the view's foot to the keyboard's resting edge.
+  private func gap(_ view: UIView, _ window: UIWindow) -> CGFloat {
+    guard let parent = view.superview else { return 0 }
+    // A frame holds the transform; the centre and the size do not.
+    let foot = parent.convert(CGPoint(x: 0, y: view.center.y + view.bounds.height / 2), to: nil).y
+    return (line ?? window.bounds.height - window.safeAreaInsets.bottom) - foot
+  }
+
+  private func set(_ next: CGFloat) {
+    guard let view = view else { return }
+    shift = next
+    view.layer.transform = CATransform3DMakeTranslation(0, next, 0)
+  }
+
+  func place() {
+    guard let view = view, let window = view.window else { return }
+    let gap = gap(view, window)
+    // At rest the view lies where the layout has it, unless the keyboard still covers its foot.
+    let next = moving > 0 ? gap : min(0, gap)
+    if next == shift && view.layer.transform.m42 == shift { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    set(next)
+    CATransaction.commit()
+  }
+
+  func strip() {
+    if let watch = watch { NotificationCenter.default.removeObserver(watch) }
+    watch = nil
+    guard let view = view, shift != 0, view.layer.transform.m42 == shift else { return }
+    view.layer.transform = CATransform3DIdentity
+  }
+}
+
 /// What this module put on one view. React Native hands the view of an unmounted box to a new one, which must not
 /// inherit any of it.
 final class Worn {
@@ -776,6 +853,7 @@ final class Worn {
   var motion: Motion?
   var masking: Masking?
   var sticky: Sticky?
+  var rider: Rider?
 
   private init(_ view: UIView) { self.view = view; tag = view.tag }
 
@@ -809,6 +887,7 @@ final class Worn {
     views.remove(view)
     worn.masking?.strip()
     worn.sticky?.strip()
+    worn.rider?.strip()
     if let motion = worn.motion {
       Ticker.shared.remove(motion)
       motion.strip()
@@ -830,6 +909,7 @@ final class Worn {
       worn.motion?.keep()
       worn.masking?.keep()
       worn.sticky?.place()
+      worn.rider?.place()
     }
   }
 

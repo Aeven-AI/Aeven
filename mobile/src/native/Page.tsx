@@ -3,11 +3,15 @@
 import { useEffect, type ReactNode } from 'react'
 import { KeyboardEvents, useKeyboardHandler, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated'
+import { Platform } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { canRide } from '../../modules/motion'
 import { document, DomEvent, window } from '../dom/document'
 import { ridesKeyboard } from '../dom/elements'
 import { coverFoot } from '../dom/env'
+
+/** Whether the system animates a layout made as the keyboard starts to move, along with the keyboard. */
+const SYSTEM_MOVES_LAYOUT = Platform.OS === 'ios'
 
 export function Page({ children }: { children: ReactNode }): ReactNode {
   // Where the writing box stands on the keyboard by itself (`rides-keyboard`), the page takes its new height once: after
@@ -19,7 +23,13 @@ export function Page({ children }: { children: ReactNode }): ReactNode {
   const riding = useSharedValue(false)
   const rested = useSharedValue(0)
   useKeyboardHandler({
-    onStart: (event) => { 'worklet'; if (event.height === 0) rested.value = 0 },
+    onStart: (event) => {
+      'worklet'
+      if (event.height !== 0) return
+      // iOS would move a layout made here a second time, beside the box that rides; a frame later it lands at once.
+      if (SYSTEM_MOVES_LAYOUT) requestAnimationFrame(() => { rested.value = 0 })
+      else rested.value = 0
+    },
     onEnd: (event) => { 'worklet'; rested.value = event.height },
   }, [])
   const room = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, (riding.value ? rested.value : Math.abs(height.value)) - bottom) }), [bottom])

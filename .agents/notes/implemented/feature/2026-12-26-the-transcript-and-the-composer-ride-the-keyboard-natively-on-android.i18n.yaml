@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-26-the-transcript-and-the-composer-ride-the-keyboard-natively-on-android.md
-2026-12-26-the-transcript-and-the-composer-ride-the-keyboard-natively-on-android.md: 78e3ee19b71250063c574fe9f4e98879026842e2
-2026-12-26-the-transcript-and-the-composer-ride-the-keyboard-natively-on-android.zh.md: aa417f9f28ea7a4350bdcfdcc57b4735f836e691
+2026-12-26-the-transcript-and-the-composer-ride-the-keyboard-natively-on-android.md: 00b62775a02559a3e6b82a1cca31663d1a3d91ad
+2026-12-26-the-transcript-and-the-composer-ride-the-keyboard-natively-on-android.zh.md: d8ffb17bec4147c973367cd43ee99f9742ef5e30
