@@ -69,7 +69,7 @@ export function registerRecordings(ctx: Context, dirOf: (owner: string) => strin
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-The archive is a `yazl` zip (ZIP64 when it passes 4 GiB). Entries are added with `addReadStreamLazy`, so a file descriptor opens only when its entry is written, and a file removed since the walk becomes an empty entry. yazl keeps every entry until it writes the central directory, so a producer must not hold its content after its one call. The output is pulled one chunk per read, so the archive advances only as the download drains.
+The archive is a `yazl` zip (ZIP64 when it passes 4 GiB). Entries are added with `addReadStreamLazy`, so a file descriptor opens only when its entry is written, and a file removed since the walk becomes an empty entry. So does a file replaced since the walk by a link that leads out of its tree (`openInside`). yazl keeps every entry until it writes the central directory, so a producer must not hold its content after its one call. The output is pulled one chunk per read, so the archive advances only as the download drains.
 
 Sources registered here: chats (every session log the account owns, decoded to JSON Lines, with the images and files attached in them), memories (every record, read page by page), and the account home directory (skills, automations, connector settings and message stores). The home export leaves out credentials: `credentials.json`, Telegram sessions, WhatsApp device keys, the sync replica, the memory store, connector caches, and lock files. Recordings, personalization, the Aeven folder, skills and connected services, message feedback, and the managed chat folders of `working-directory` register their own sources.
 
