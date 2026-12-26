@@ -27,8 +27,11 @@ afterEach(async () => {
   directory = undefined
 })
 
+/** The limits a case starts the proxy with. */
+type Limits = { allow: string[]; deny?: string[]; ports?: number[]; addressPorts?: number[]; connectTimeoutMs?: number }
+
 /** Start the proxy with one listening account and wait until its socket accepts connections. */
-async function start(limits: { allow: string[]; deny?: string[]; ports?: number[]; addressPorts?: number[]; connectTimeoutMs?: number }): Promise<string> {
+async function start(limits: Limits): Promise<string> {
   directory = mkdtempSync(join(tmpdir(), 'egress-'))
   mkdirSync(join(directory, ACCOUNT))
   const child = spawn(process.execPath, [PROXY], { stdio: ['pipe', 'ignore', 'pipe'] })

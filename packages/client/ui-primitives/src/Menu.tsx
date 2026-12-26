@@ -125,7 +125,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   getAnchorRect?: () => DOMRect | null
   className?: string
   /** Class of the popup card itself, which in portal mode lies outside the root. */
-  listClassName?: string
+  listClassName?: string | undefined
 }) {
   const rootRef = useRef<HTMLSpanElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
