@@ -874,7 +874,8 @@ export function collectArtifacts(
       ...film.added === true ? { stored: true as const } : {},
     })
   }
-  const copies = new Set<string>()
+  // A generated picture the Session also saved as a file is that file: its copy is the file's, and is listed once.
+  const copies = new Set<string>(listed.flatMap(item => item.attachmentId === undefined ? [] : [item.attachmentId]))
   for (const copy of generated) {
     if (copy.seq < ownFrom || copies.has(copy.attachmentId)) continue
     copies.add(copy.attachmentId)

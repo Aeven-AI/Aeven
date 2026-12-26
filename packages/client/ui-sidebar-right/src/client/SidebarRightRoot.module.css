@@ -167,7 +167,9 @@
 /* Where the panel overlays the conversation it keeps its open width and
    slides, which lays nothing out on the way. Folding, its body is gone before
    the edge has moved a tenth of its way, which the slide's curve reaches in
-   under a twentieth of its time; showing keeps the fade above. */
+   under a twentieth of its time. Showing, the body waits for 80% of the
+   slide's time, when the panel stands almost where it belongs, and then fades
+   up over nearly as long as the slide. */
 :global([data-rightbar-overlay]) .root .content {
   width: var(--avn-frame-rightbar-open-width);
   transform: translateX(var(--avn-frame-rightbar-open-width));
@@ -189,7 +191,7 @@
 }
 
 :global([data-rightbar-overlay]) .root.visible .sideContent {
-  transition: opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 1.5) ease-in-out calc(var(--dsw-aeven-rightbar-transition-duration) * 0.4);
+  transition: opacity calc(var(--dsw-aeven-rightbar-transition-duration) * 0.9) ease-in-out calc(var(--dsw-aeven-rightbar-transition-duration) * 0.8);
 }
 
 :global([data-rightbar-overlay][data-switching]) .root .content,

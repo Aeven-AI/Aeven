@@ -1648,6 +1648,9 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
       {...own}
       source={{ uri, ...headers === undefined ? {} : { headers } }}
       resizeMode={fit === 'contain' || fit === 'scale-down' ? 'contain' : fit === 'cover' ? 'cover' : 'stretch'}
+      // Android decodes a served picture at its file's full size unless told to fit the view: a card-sized view of a large
+      // picture then costs the time and memory of the whole of it.
+      resizeMethod="resize"
       onLoad={(event) => {
         const { width: fileWidth, height: fileHeight } = event.nativeEvent.source
         loaded?.(fileWidth, fileHeight)

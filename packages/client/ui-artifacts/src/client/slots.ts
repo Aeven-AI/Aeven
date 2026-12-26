@@ -5,8 +5,21 @@
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
-/** Pictures loading at once; the browser holds only a few connections to the Host, and the list and text share them. */
+/**
+ * Pictures loading at once. Over HTTP/1.1 the browser holds only a few connections to the Host, and the list and text
+ * share them; a multiplexed connection carries them all at once, so more pictures load side by side there.
+ */
 const PICTURES_AT_ONCE = 4
+const PICTURES_AT_ONCE_MULTIPLEXED = 8
+
+/**
+ * How many pictures this page loads at once.
+ * @returns the larger number where the page itself came over HTTP/2 or HTTP/3, as from the hosted app.
+ */
+function picturesAtOnce(): number {
+  const [page] = typeof performance === 'undefined' || typeof performance.getEntriesByType !== 'function' ? [] : performance.getEntriesByType('navigation') as PerformanceNavigationTiming[]
+  return /^h[23]/u.test(page?.nextHopProtocol ?? '') ? PICTURES_AT_ONCE_MULTIPLEXED : PICTURES_AT_ONCE
+}
 
 /** Distance from the viewport at which a card asks for a turn. */
 const NEAR_MARGIN = '300px'
@@ -47,7 +60,7 @@ export class TurnQueue {
 }
 
 /** The page's one queue for card pictures. */
-export const pictureTurns = new TurnQueue(PICTURES_AT_ONCE)
+export const pictureTurns = new TurnQueue(picturesAtOnce())
 
 /**
  * Hold a turn for an element's picture while the element is near the page.

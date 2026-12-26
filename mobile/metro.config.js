@@ -71,6 +71,7 @@ const REPLACED = new Map([
   ['packages/client/ui-sidebar-browser/src/client/mobile-engine.ts', 'browser-engine.ts'],
   ['packages/client/ui-settings-general/src/client/sheetMotion.ts', 'sheetMotion.ts'],
   ['packages/client/hypermarkdown/src/engine/element-tag.ts', 'element-tag.ts'],
+  ['packages/client/hypermarkdown/src/engine/mermaid/pan-zoom.tsx', 'PanZoom.tsx'],
   ['packages/client/ui-deliverables/src/client/FileRows.tsx', 'FileRows.tsx'],
   ['packages/client/ui-auth-aeven/src/client/auth/com/MarkBackdrop.tsx', 'MarkBackdrop.tsx'],
   ['packages/client/ui-sidebar-files/src/client/CodeView.tsx', 'CodeView.tsx'],
