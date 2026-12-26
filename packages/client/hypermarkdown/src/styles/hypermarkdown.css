@@ -1148,6 +1148,13 @@
 
     background-color: var(--hm-background);
 
+    /* A screen's own bars and cut-outs lie over the edges of an overlay that
+       covers it; the header sticks below them, on the block's own surface. */
+    border-style: solid;
+    border-color: var(--hm-surface);
+    border-width: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+
     @media screen and (max-width: 640px) {
       padding-left: 0px;
       padding-right: 0px;
@@ -1980,6 +1987,13 @@
 
     background-color: var(--hm-background);
 
+    /* A screen's own bars and cut-outs lie over the edges of an overlay that
+       covers it; the header sticks below them, on the block's own surface. */
+    border-style: solid;
+    border-color: var(--hm-surface);
+    border-width: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+
     @media screen and (max-width: 640px) {
       padding-left: 0px;
       padding-right: 0px;
@@ -2508,6 +2522,13 @@
     overflow-y: auto;
 
     background-color: var(--hm-background);
+
+    /* A screen's own bars and cut-outs lie over the edges of an overlay that
+       covers it; the header sticks below them, on the block's own surface. */
+    border-style: solid;
+    border-color: var(--hm-surface);
+    border-width: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 
     @media screen and (max-width: 640px) {
       padding: 0px;

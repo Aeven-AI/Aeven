@@ -53,6 +53,8 @@ const plugins = {
 
 Mermaid 图表默认提供缩放控件与指针平移。普通滚轮输入会缩放全屏图表；行内图表要求按住 Ctrl 或 Command，或者使用触控板双指缩放，以便普通滚轮输入继续滚动对话记录。把 `controls.diagram.panZoom` 设为 `false` 可禁用这些交互。
 
+全屏打开的表格、代码块或图表绘制在 `document.body` 上，并保留其 Markdown 根元素的类名列表，因此限定在 `className` 下的宿主样式仍然作用于它。它会避开屏幕的安全区边距，这些边距以 `--hm-surface` 填充。
+
 本包会自行导入自己的样式表，因此渲染该组件的消费者无需另外导入。`katex/dist/katex.min.css` 与 `tippy.js/dist/tippy.css` 仍由宿主负责，因为 KaTeX 与 Tippy 是宿主安装的可选 peer。
 
 <a id="understand-the-implementation"></a>

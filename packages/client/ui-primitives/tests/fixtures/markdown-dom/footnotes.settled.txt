@@ -24,9 +24,9 @@
             #text "link"
           #text ". "
           <a aria-label="Back to reference 1" class="data-footnote-backref" data-footnote-backref="" href="//#user-content-fnref-a">
-            #text "↩"
+            #text "↩︎"
           <a aria-label="Back to reference 1-2" class="data-footnote-backref" data-footnote-backref="" href="//#user-content-fnref-a-2">
-            #text "↩"
+            #text "↩︎"
             <sup>
               #text "2"
       <li id="user-content-fn-b">
@@ -35,4 +35,4 @@
         <p>
           #text "Second paragraph of b. "
           <a aria-label="Back to reference 2" class="data-footnote-backref" data-footnote-backref="" href="//#user-content-fnref-b">
-            #text "↩"
+            #text "↩︎"
