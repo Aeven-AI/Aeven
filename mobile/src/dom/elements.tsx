@@ -307,9 +307,21 @@ function keyed(list: readonly ReactNode[]): ReactNode[] {
   return list.map((child, index) => isValidElement(child) ? <Fragment key={child.key ?? `item-${index}`}>{child}</Fragment> : child)
 }
 
+/** The content of a block without the line feed at its very end, which closes the last line and opens none, as in CSS. */
+function untailed(value: ReactNode): ReactNode {
+  if (typeof value === 'string') return value.endsWith('\n') ? value.slice(0, -1) : value
+  return Array.isArray(value) && value.length > 0 ? [...(value as ReactNode[]).slice(0, -1), untailed((value as ReactNode[]).at(-1))] : value
+}
+
 function collapse(text: string, css: Computed['css']): string {
   const space = css['white-space']
   return space === 'pre' || space === 'pre-wrap' || space === 'break-spaces' ? text : space === 'pre-line' ? text.replaceAll(/[ \t]+/gu, ' ') : text.replaceAll(/[ \t\r\n]+/gu, ' ')
+}
+
+/** Whether line feeds in the text break lines. */
+function keepsFeeds(css: Computed['css']): boolean {
+  const space = css['white-space']
+  return space === 'pre' || space === 'pre-wrap' || space === 'break-spaces' || space === 'pre-line'
 }
 
 /** A string, `attr()`, or `counter()` in `content`, and the space after it. Every counter the client keeps numbers list items. */
@@ -964,8 +976,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     // A button centres its text in the height it is given; a text view of that height starts at its top.
     const seated = tag === 'button' && (box.height !== undefined || box.minHeight !== undefined)
     const plain = !seated && !around.inText && style.blur === 0 && !hazes(style) && marker === undefined && !style.scrollX && !style.scrollY && !hasAbsolute(before, after)
-    if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, lineKept(style, list), box] as never}>{inner(true, texts(content))}</Run>
-    const line = <Text {...lines} selectable={style.selectable} style={[style.text, seated ? oneLine : undefined] as never}>{inner(true, texts(content))}</Text>
+    const words = inner(true, texts(keepsFeeds(style.css) ? untailed(content) : content))
+    if (plain) return <Run {...shared} {...lines} selectable={style.selectable} style={[style.text, lineKept(style, list), box] as never}>{words}</Run>
+    const line = <Text {...lines} selectable={style.selectable} style={[style.text, seated ? oneLine : undefined] as never}>{words}</Text>
     body = !hung(before, true) && !hung(after, true) ? line : (
       <>
         {hung(before, true) ? <PseudoElement node={before as StyleNode} element={element} inText={false} /> : null}
@@ -1302,6 +1315,15 @@ function inColumn<Box extends object>(box: Box, width: number): Box {
  */
 function useColumns(element: DomElement, tag: string): void {
   const widest = useRef<number[]>([])
+  // The room to share is the box around the table, which has no width yet when the table is first laid out.
+  const [, shareAgain] = useReducer((count: number) => count + 1, 0)
+  useLayoutEffect(() => {
+    const around = tag === 'table' ? element.parentElement : null
+    if (around === null) return
+    const observer = new LayoutObserver(shareAgain)
+    observer.observe(around)
+    return () => { observer.disconnect() }
+  }, [element, tag])
   useLayoutEffect(() => {
     if (tag !== 'table') return
     const rows = element.children.flatMap(part => part.localName === 'tr' ? [part] : part.children.filter(row => row.localName === 'tr')).map(row => row.children)

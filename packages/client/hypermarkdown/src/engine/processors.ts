@@ -85,6 +85,12 @@ interface PipelineShape {
   react: boolean
 }
 
+/**
+ * The arrow from a footnote back to its reference, with the selector that asks
+ * for its text form: alone, phones draw the character as an emoji.
+ */
+const FOOTNOTE_BACK = '\u21A9\uFE0E'
+
 const PIPELINES: Record<ProcessorType, PipelineShape> = {
   regular: {
     footnotes: false,
@@ -334,6 +340,7 @@ export function createProcessor(
       .use(remarkRehype, {
         handlers: { html: literalHtml },
         footnoteLabel: 'References',
+        footnoteBackContent: FOOTNOTE_BACK,
       })
       .use(afterRehype)
   }
@@ -344,6 +351,7 @@ export function createProcessor(
     .use(remarkRehype, {
       allowDangerousHtml: true,
       footnoteLabel: 'References',
+      footnoteBackContent: FOOTNOTE_BACK,
     })
     .use(rehypeRaw)
     .use(afterRehype)

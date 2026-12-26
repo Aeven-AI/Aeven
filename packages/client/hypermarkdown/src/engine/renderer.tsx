@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom'
 type CompiledElement = ReactElement<{ children?: ReactNode[] }>
 
 import { isTag } from './element-tag.ts'
+import { RootClassContext } from './fullscreen-portal.tsx'
 import * as runtime from './runtime.ts'
 
 import MarkdownCode from './code/index.tsx'
@@ -1742,11 +1743,13 @@ class Renderer {
     const className = vm.rootClassName()
 
     return (
-      <div className={className}>
-        {cachedData}
-        {streamData}
-        {footnoteData}
-      </div>
+      <RootClassContext.Provider value={className}>
+        <div className={className}>
+          {cachedData}
+          {streamData}
+          {footnoteData}
+        </div>
+      </RootClassContext.Provider>
     )
   }
 }

@@ -25,4 +25,12 @@ describe('HyperMarkdown footnote section of a streamed reply', () => {
     expect(markup).toContain('<section')
     expect(markup).toContain('Note')
   })
+
+  it('draws the way back as the arrow in its text form, which a phone does not replace with an emoji', () => {
+    const renderer = new Renderer({ streaming: true, animation: false, components: { section: Section } })
+
+    renderer.streamMd('Text[^1]\n\n[^1]: Note', true, false, true)
+
+    expect(renderToStaticMarkup(renderer.render())).toContain('\u21A9\uFE0E</a>')
+  })
 })

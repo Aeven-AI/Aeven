@@ -149,3 +149,18 @@ describe('fullscreen survives a block closing', () => {
     expect(after?.textContent).toContain('3')
   })
 })
+
+describe('a block opened full screen', () => {
+  it('keeps the class list of its Markdown root, which the host scopes its colours to', () => {
+    const ref = createRef<HyperMarkdownHandle>()
+    const { host } = mount(<HyperMarkdown ref={ref} streaming className="host-theme" />)
+
+    act(() => { ref.current!.write('| A | B |\n|---|---|\n| 1 | 2 |\n') })
+    act(() => { (host.querySelector('.table-icon-button.last') as HTMLElement).click() })
+
+    const lifted = document.querySelector('.table-wrapper.fullscreen')?.parentElement
+    expect(lifted?.parentElement).toBe(document.body)
+    expect(lifted?.className).toBe('hypermarkdown host-theme')
+  })
+})
+
