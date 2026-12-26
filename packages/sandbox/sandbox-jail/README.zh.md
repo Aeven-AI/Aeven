@@ -63,7 +63,7 @@ kind: "package-reference"
 | `sessionAttachments` | `false` | 以只读方式在存储路径上挂载对话的用户消息与工具结果引用的附件 |
 | `sessionSkillResources` | — | `{ maxFiles, maxBytes }`：以只读方式在原路径上挂载对话自身 `skill` 结果与技能调用所记录资源目录下的文件，所有者可执行的文件保持可执行；超出任一上限的文件不挂载。省略时不挂载 |
 | `commandUser` | 无 | 以独立沙箱用户运行被隔离命令与 zygote 的 `exec`、`group` 与 `accountsPath` |
-| `egress` | 无 | 被隔离命令的网络访问：代理的 `node`、`script`、`relay`、`socketDir`，以专用用户运行它的可选 `exec` 辅助程序，中继的 `port`，`allow` 主机列表（`*` 表示所有主机）、即便如此仍被拒绝的 `deny` 主机，以及 `ports`，其 Git 请求携带账户凭据的 `gitHosts`，可选的只读 `githubApi: { requestsPerHour }` 路由，单账户与总体的连接数和字节数上限、超时，以及代理的 cgroup `limits`；需要 `cgroup` |
+| `egress` | 无 | 被隔离命令的网络访问：代理的 `node`、`script`、`relay`、`socketDir`，以专用用户运行它的可选 `exec` 辅助程序，中继的 `port`，`allow` 主机列表（`*` 表示所有主机）、即便如此仍被拒绝的 `deny` 主机、`ports`，以及其中允许用公网 IP 地址代替主机名的 `addressPorts`（默认无），其 Git 请求携带账户凭据的 `gitHosts`，可选的只读 `githubApi: { requestsPerHour }` 路由，单账户与总体的连接数和字节数上限、超时，以及代理的 cgroup `limits`；需要 `cgroup` |
 | `pythonZygote` | 无 | 运行被隔离 `python3` 命令的预加载 Python 解释器的 `python`、`script`、`preload`、`socketDir` 与 cgroup `limits`；需要 `cgroup` 和 `seccompFilter` |
 | `usageIntervalMs` | `60000` | 两次 `sandbox-jail/usage` 报告各账户 CPU 时间之间的毫秒数；仅在配置 `cgroup` 时读取 |
 
@@ -146,7 +146,7 @@ bubblewrap 构建的根目录只包含列出的路径，因此其他账户的文
 
 监狱保留其空的 network 命名空间。配置 `egress` 后，每条命令都在 `aeven-egress-relay` 之后启动：它在监狱内监听配置的回环端口，脱离为独立进程，然后执行命令；命令环境中的代理变量指向该端口。中继把每个连接复制到其账户自己的代理套接字：每个账户在 `socketDir` 下有一个子目录，只读挂载于该账户监狱内的 `/run/aeven/egress`，提供方指明该账户后代理便在其中监听。连接到达的套接字决定其账户，每个套接字最多容纳账户连接上限两倍的连接（无论是否已表明身份），因此一个账户无法为其他账户耗尽代理；两秒内未发送任何内容的连接会被关闭。每个连接开头发送一行账户、对话及其令牌；令牌是这两者在提供方生命周期内持有的密钥下的 HMAC。命令可以读到自己的令牌，得到的只是自己账户的访问权。
 
-代理只为 `allow` 中（`*` 表示所有主机）且不在 `deny` 中的主机、`ports` 中的端口提供 `CONNECT`。主机必须是至少两段、不带末尾点号的完全限定 DNS 名称；IP 地址、单段名称或带末尾点号的名称都会被拒绝，因此无法用所列主机的另一种写法绕过 `deny`。它自行解析名称，拒绝回环、私有、链路本地及其他内部地址，并连接它检查过的地址，因此任何名称都到不了 Host 自己的服务。它限制每个账户的打开连接数、每秒字节数和每个 UTC 日的字节数，以及所有账户合计的连接数和每秒字节数。超出连接上限的请求最多等待 `connectTimeoutMs` 以获得空出的名额，因此一次大型安装只会拖慢其账户的其他命令，而不会让它们失败；拒绝是一条写明原因的 HTTP 响应。它在 `<root>/jail/egress` 中按自己的限制运行，当 `exec` 指定切换到专用用户的辅助程序时以该用户身份运行，因此逃出监狱的命令无法访问它及其携带的凭据。中继在命令运行期间占用约 0.3 MB，并随监狱结束。
+代理只为 `allow` 中（`*` 表示所有主机）且不在 `deny` 中的主机、`ports` 中的端口提供 `CONNECT`。主机必须是至少两段、不带末尾点号的完全限定 DNS 名称；IP 地址、单段名称或带末尾点号的名称都会被拒绝，因此无法用所列主机的另一种写法绕过 `deny`。在 `addressPorts` 中的端口上（例如用于 SSH 连接没有名称的服务器的 22），主机可以是公网 IP 地址；内部地址在那里同样被拒绝，`deny` 中按完整名称列出的主机当时解析到的地址也被拒绝。`deny` 的 `*.suffix` 条目以及其主机在别处应答的地址无法按地址识别，因此 HTTPS 不接受地址。[`host/ssh_config`](host/ssh_config) 由 `install-egress.sh` 安装，并由 `symlinks` 条目 `/etc/ssh/ssh_config` 指向；它让 `ssh`、`scp`、`sftp` 和基于 SSH 的 Git 经由中继，并把密钥与已知主机保存在 `HOME` 下的 `.ssh` 中。它自行解析名称，拒绝回环、私有、链路本地及其他内部地址，并连接它检查过的地址，因此任何名称都到不了 Host 自己的服务。它限制每个账户的打开连接数、每秒字节数和每个 UTC 日的字节数，以及所有账户合计的连接数和每秒字节数。超出连接上限的请求最多等待 `connectTimeoutMs` 以获得空出的名额，因此一次大型安装只会拖慢其账户的其他命令，而不会让它们失败；拒绝是一条写明原因的 HTTP 响应。它在 `<root>/jail/egress` 中按自己的限制运行，当 `exec` 指定切换到专用用户的辅助程序时以该用户身份运行，因此逃出监狱的命令无法访问它及其携带的凭据。中继在命令运行期间占用约 0.3 MB，并随监狱结束。
 
 对 `gitHosts` 中的每个主机，监狱内的 `git` 把 `https://<host>/` URL 改写到代理的 Git 路由，该路由在同样的地址检查和字节上限下通过 TLS 转发 Git 的 smart HTTP 请求。代理向提供方询问账户的凭据，提供方查询注册在 `ctx.sandboxGitCredentials` 上的来源；[`avn-host-account-integrations`](../../host/account-integrations/README.zh.md) 注册账户已连接的 GitHub 账户。凭据从提供方到代理、再到 Git 主机，绝不进入监狱；没有凭据的账户只能访问公开仓库。转发推送之前，代理读取其引用更新。以下推送会等待：提供方在发出推送命令的对话中请求批准，除非用户允许，否则以 `403` 应答——该对话对此仓库的第一次推送，或涉及 `main`、`master` 或仓库默认分支（代理从 GitHub API 读取）、`refs/heads/` 之外的引用（例如标签），或删除引用的推送。批准一次之后，同一对话向该仓库推送其他分支会直接通过。自带凭据的 URL 不会被改写，走普通隧道，只有 `allow` 列出该主机且 `deny` 未列出时才能到达；不把 Git 主机列入 `allow`，或在 `allow: ['*']` 之外把它列入 `deny`，命令就无法用自己的凭据推送。
 

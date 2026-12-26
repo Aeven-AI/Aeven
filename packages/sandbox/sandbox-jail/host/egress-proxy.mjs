@@ -14,7 +14,8 @@
  * kinds of request:
  *
  *   - `CONNECT <host>:<port>`: after `200`, bytes are copied both ways. A tunnel opens only to a host name on
- *     `allow` (where `*` stands for every name) that is not on `deny`, and a port in `ports`.
+ *     `allow` (where `*` stands for every name) that is not on `deny`, and a port in `ports`. On a port in
+ *     `addressPorts` the host may also be a public IP address that no exactly named host on `deny` resolves to.
  *   - `GET|POST /git/<host>/<owner>/<repository>/…`: Git's smart HTTP requests, forwarded to `https://<host>/` for a
  *     host in `gitHosts`. The proxy asks the provider for the account's credential for that host and sends it
  *     upstream, so the credential never enters a jail. Before forwarding a push it reads the ref updates and asks the
@@ -63,6 +64,8 @@ import { createInterface } from 'node:readline'
  *   name.
  * @property {string[]} [deny] - host names, or `*.suffix`, a tunnel never reaches, even when `allow` holds `*`.
  * @property {number[]} ports - destination ports a tunnel may open.
+ * @property {number[]} [addressPorts] - those of `ports` on which a tunnel may name a public IP address instead of a
+ *   host name, such as 22 for SSH to a server that has no name.
  * @property {string[]} gitHosts - hosts whose Git requests are forwarded with the account's credential.
  * @property {{ requestsPerHour: number }} [githubApi] - serve the read-only GitHub API route with the account's
  *   `github.com` credential, at most `requestsPerHour` requests per account in each clock hour, so a runaway loop
@@ -160,6 +163,7 @@ let suffixes
 let deniedExact
 let deniedSuffixes
 let ports
+let addressPorts
 let gitHosts
 let unlimited
 let total
@@ -222,6 +226,24 @@ function resolve(host) {
   if (resolved.size > 4096) resolved.clear()
   resolved.set(host, { expires: now + RESOLVE_TTL_MS, address })
   return address
+}
+
+/**
+ * The address a tunnel named instead of a host, when a connection may reach it: it is public, and no exactly named
+ * host on `deny` resolves to it at the moment, so the address of a refused host is refused too.
+ * @param {string} address - an IPv4 or IPv6 address without brackets.
+ */
+async function publicAddress(address) {
+  const family = net.isIP(address)
+  const kind = family === 6 ? 'ipv6' : 'ipv4'
+  if (internal.check(address, kind)) return undefined
+  const denied = new net.BlockList()
+  await Promise.all([...deniedExact].map(name => lookup(name, { all: true }).then(
+    (found) => { for (const one of found) denied.addAddress(one.address, one.family === 6 ? 'ipv6' : 'ipv4') },
+    // ENOTFOUND and resolver failures alike: a denied name that does not resolve has no address to refuse.
+    () => undefined,
+  )))
+  return denied.check(address, kind) ? undefined : { address, family }
 }
 
 /** `dns.lookup` for the upstream HTTPS agent, answering only with an address {@link resolve} accepts. */
@@ -345,9 +367,12 @@ async function tunnel(request, client, head) {
   const separator = target.lastIndexOf(':')
   const host = target.slice(0, separator).toLowerCase()
   const port = Number(target.slice(separator + 1))
-  if (net.isIP(host.replace(/^\[|\]$/gu, '')) !== 0 || !allowed(host) || !ports.has(port)) {
+  const bare = host.replace(/^\[|\]$/gu, '')
+  const literal = net.isIP(bare) !== 0
+  const named = literal ? addressPorts.has(port) ? await publicAddress(bare) : undefined : undefined
+  if (!ports.has(port) || (literal ? named === undefined : !allowed(host))) {
     log(`${name} refused ${target}`)
-    refuse(client, '403 Forbidden', `${target} is not on the sandbox's allowed list`)
+    if (!client.destroyed) refuse(client, '403 Forbidden', `${target} is not on the sandbox's allowed list`)
     return
   }
   if (overDay(name)) {
@@ -372,7 +397,7 @@ async function tunnel(request, client, head) {
   }
   client.on('close', done)
   client.on('error', done)
-  const address = await resolve(host)
+  const address = named ?? await resolve(host)
   if (client.destroyed) return
   if (address === undefined) {
     refuse(client, '502 Bad Gateway', `${host} did not resolve to a public address`)
@@ -940,6 +965,7 @@ function start() {
   deniedExact = new Set((config.deny ?? []).filter(name => !name.startsWith('*.')).map(name => name.toLowerCase()))
   deniedSuffixes = (config.deny ?? []).filter(name => name.startsWith('*.')).map(name => name.slice(1).toLowerCase())
   ports = new Set(config.ports)
+  addressPorts = new Set(config.addressPorts ?? [])
   gitHosts = new Set(config.gitHosts)
   unlimited = new Set(config.unlimitedAccounts ?? [])
   total = new Bucket(config.bytesPerSecond)
