@@ -277,6 +277,12 @@
   pointer-events: all;
 }
 
+/* The app card's title and button scroll away with the card: they never pin. */
+.card[data-app-files] > .header {
+  position: relative;
+  top: auto;
+}
+
 .sentinel {
   position: absolute;
   top: 0;
