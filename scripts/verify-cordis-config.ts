@@ -73,6 +73,7 @@ const DROPPED_CONFIG_KEYS: ReadonlyMap<string, string> = new Map([
   ['hosted-app:session-sync:publishedRoutes', 'the routes are subscriptions signed in on a person\'s own device'],
   ['apps/desktop-host/config/desktop.cordis.patch.yml:webserver:compressionLevel', 'the desktop row sets compression: none'],
   ['apps/desktop-host/config/desktop.cordis.patch.yml:webserver:compressionThresholdBytes', 'the desktop row sets compression: none'],
+  ['apps/desktop-host/config/desktop.cordis.patch.yml:identity-user-aeven:brandUrl', 'the desktop app\'s sign-in mark leads to its own sign-in page, not to a website'],
   [
     'hosted-app:memory-memos:warmOnSignIn',
     'a Host serving many accounts would hold every signed-in account\'s index in memory; the row sets openOnSync instead',
