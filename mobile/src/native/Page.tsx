@@ -6,7 +6,7 @@ import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanima
 import { Platform } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { canRide } from '../../modules/motion'
-import { document, DomEvent, window } from '../dom/document'
+import { checkVisibility, document, DomEvent, window } from '../dom/document'
 import { ridesKeyboard } from '../dom/elements'
 import { coverFoot, wholeHeight } from '../dom/env'
 
@@ -34,7 +34,8 @@ export function Page({ children }: { children: ReactNode }): ReactNode {
   }, [])
   const room = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, (riding.value ? rested.value : Math.abs(height.value)) - bottom) }), [bottom])
   useEffect(() => {
-    const cover = (points: number): void => { coverFoot(points); window.dispatchEvent(new DomEvent('resize')) }
+    // What the keyboard uncovers comes into view without a scroll or a layout of its own: those who watch for it are told.
+    const cover = (points: number): void => { coverFoot(points); window.dispatchEvent(new DomEvent('resize')); checkVisibility() }
     // The box rides for a field the keyboard would cover. For one above it, such as a search field at the head of the
     // page, nothing above the keyboard has to move, and the native side leaves the box where it is.
     const covered = (keyboard: number): boolean => (document.activeElement?.getBoundingClientRect().bottom ?? 0) > wholeHeight() - keyboard

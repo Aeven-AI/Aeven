@@ -6,6 +6,9 @@ import Authenticate from '../../../packages/client/ui-auth-aeven/src/client/auth
 import { HistoryDialog } from '../../../packages/client/ui-sidebar-files/src/client/VersionsDialog'
 import { en } from '../../../packages/client/ui-sidebar-files/src/client/locales'
 import { ReasoningRow } from '../../../packages/client/ui-chat/src/client/chat/ReasoningRow'
+import { ArtifactsPage } from '../../../packages/client/ui-artifacts/src/client/ArtifactsPage'
+import { en as createdWords } from '../../../packages/client/ui-artifacts/src/client/locales'
+import { useState } from 'react'
 import { CodeView } from '../native/CodeView'
 import { bodyPortals } from './elements'
 import { DIALOGS, SAMPLES } from './samples'
@@ -102,4 +105,45 @@ export function versions(before: string | undefined, now = '', name = 'specimen.
   }
   const t = (key: keyof typeof en, values: Readonly<Record<string, string>> = {}): string => en[key].replace(/\{(\w+)\}/gu, (_, value: string) => values[value] ?? '')
   bodyPortals.set(ID, <HistoryDialog sessionId="" path="" name={name} current={now} prefer="latest" writable remote={{ workspaceFiles } as never} t={t as never} onClose={() => { bodyPortals.delete(ID) }} onRestore={() => {}} />)
+}
+
+/** The Created page with its kind held in state, as the plugin holds it in the start address. */
+function CreatedSpecimen({ count }: { count: number }): React.ReactNode {
+  const [kind, setKind] = useState('all')
+  const [items] = useState(() => Array.from({ length: count }, (_, at) => ({
+    id: `file-${String(at)}`, sessionId: `session-${String(at % 9)}`, path: `/work/file-${String(at)}.jpg`, name: `file-${String(at)}.jpg`,
+    title: at % 4 === 0 ? `Alan picture ${String(at)}` : `Picture ${String(at)}`, kind: 'image', createdAt: Date.now() - at * 36e5 * 7,
+  })))
+  const Page = ArtifactsPage as unknown as (props: Record<string, unknown>) => React.ReactNode
+  const words = createdWords as unknown as Record<string, string>
+  return (
+    <Page
+      t={(key: string, values?: Record<string, string>) => (words[key] ?? key).replace(/\{(\w+)\}/gu, (_, name: string) => values?.[name] ?? '')}
+      kind={kind} showKind={setKind}
+      list={async () => { await new Promise((done) => { setTimeout(done, 300) }); return { items, nextCursor: null, scanned: 9, total: 9 } }}
+      search={async (query: string) => {
+        await new Promise((done) => { setTimeout(done, 400) })
+        return { ids: items.filter(item => item.title.toLowerCase().includes(query.trim().toLowerCase())).map(item => item.id), complete: true }
+      }}
+      open={() => {}} hrefOf={(item: { path: string }) => `/c/x#file=${item.path}`}
+      previewUrls={(item: { id: string }) => [`https://picsum.photos/seed/${item.id}/600/800`]}
+      prepareFilm={() => {}} pictures={{ read: () => undefined, keep: () => {} }}
+      lastList={{ read: () => undefined, keep: () => {}, watch: () => () => {} }}
+      shareLinks={() => undefined} originalUrl={() => undefined} openFile={() => undefined} readText={async () => ''}
+      lightboxLabels={() => ({})} markdownLabels={() => ({})}
+    />
+  )
+}
+
+/**
+ * Show the Created page with stand-in pictures over the whole app, or take it away.
+ * @param count - how many files it lists, or undefined for none.
+ */
+export function created(count: number | undefined): void {
+  if (count === undefined) { bodyPortals.delete(ID); return }
+  bodyPortals.set(ID, (
+    <div data-specimen="" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-alias-bg-base)', overflowY: 'auto', padding: '52px 16px 0', ['--avn-artifacts-pills-top' as string]: '0px' }}>
+      <CreatedSpecimen count={count} />
+    </div>
+  ))
 }
