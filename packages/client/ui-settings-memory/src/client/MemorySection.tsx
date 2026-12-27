@@ -1,5 +1,5 @@
 /** The Memory settings page: quiet cards, with detail and actions behind a reveal. */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import type {
   InvariantId, ManagedInvariantChange, ManagedInvariantsPage, ManagedMemory, ManagedMemoryPage, ManagedMemoryQuery, ManagedProcedure,
   ManagedProcedureDetail, ManagedProceduresPage, MemoryDomain, MemoryItemId,
@@ -209,7 +209,10 @@ function Memories({
   const [moreFailed, setMoreFailed] = useState(false)
   const [openId, setOpenId] = useState<MemoryItemId | undefined>()
   const generation = useRef(0)
-  const now = Date.now()
+  // The cards' ages are counted from the time the list last changed, so a render for anything else leaves them as they are.
+  const aged = useRef({ state, now: Date.now() })
+  if (aged.current.state !== state) aged.current = { state, now: Date.now() }
+  const { now } = aged.current
 
   useEffect(() => { reportLoading(state.status === 'loading') }, [state.status, reportLoading])
 
@@ -306,7 +309,8 @@ function Memories({
   const visible = state.status === 'ready' ? state.value.items : []
   const grouped = useMemo(() => groupProjects(visible, tab, t), [visible, tab, t])
 
-  const update = (id: MemoryItemId, next: ManagedMemory | undefined) => {
+  const toggle = useCallback((id: MemoryItemId) => { setOpenId(current => current === id ? undefined : id) }, [])
+  const update = useCallback((id: MemoryItemId, next: ManagedMemory | undefined) => {
     setState((current) => {
       if (current.status !== 'ready') return current
       if (next !== undefined) {
@@ -318,7 +322,7 @@ function Memories({
       const nextOffset = Math.max(0, current.value.next - 1)
       return { status: 'ready', value: { ...current.value, items, total, next: nextOffset, more: current.value.more && nextOffset < total } }
     })
-  }
+  }, [])
 
   return (
     <>
@@ -348,7 +352,7 @@ function Memories({
                 memory={memory}
                 now={now}
                 open={openId === memory.id}
-                onToggle={() => { setOpenId(openId === memory.id ? undefined : memory.id) }}
+                onToggle={toggle}
                 editMemory={editMemory}
                 forgetMemory={forgetMemory}
                 addInvariant={addInvariant}
@@ -393,12 +397,15 @@ function groupProjects(
   }))
 }
 
-function MemoryCard({ t, memory, now, open, onToggle, editMemory, forgetMemory, addInvariant, openConversation, close, onChange }: {
+/** One memory. It renders for its own changes only: the section showing or hiding leaves a long list as it is. */
+const MemoryCard = memo(function MemoryCard({
+  t, memory, now, open, onToggle, editMemory, forgetMemory, addInvariant, openConversation, close, onChange,
+}: {
   readonly t: Translate
   readonly memory: ManagedMemory
   readonly now: number
   readonly open: boolean
-  readonly onToggle: () => void
+  readonly onToggle: (id: MemoryItemId) => void
   readonly editMemory: MemorySectionInjected['editMemory']
   readonly forgetMemory: MemorySectionInjected['forgetMemory']
   readonly addInvariant: MemorySectionInjected['addInvariant']
@@ -447,7 +454,7 @@ function MemoryCard({ t, memory, now, open, onToggle, editMemory, forgetMemory, 
         className={css.header}
         aria-expanded={open}
         aria-label={`${t(open ? 'collapse' : 'expand')}: ${fact}`}
-        onClick={onToggle}
+        onClick={() => { onToggle(memory.id) }}
       >
         <CardHeading title={fact} subtitle={memory.summary.trim() === '' ? t('pending') : ago(memory.time, now, t)} open={open} />
       </button>
@@ -523,7 +530,7 @@ function MemoryCard({ t, memory, now, open, onToggle, editMemory, forgetMemory, 
       />
     </li>
   )
-}
+})
 
 function Facts({ t, invariants, addInvariant, editInvariant, removeInvariant, onChange, reportLoading, shown }: MemorySectionProps & {
   readonly reportLoading: (loading: boolean) => void

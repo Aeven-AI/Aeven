@@ -1038,6 +1038,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
       <ScrollView
         {...shared} style={behind ? BEHIND_FILL : latched || wrapped ? MOVED_FILL : outer} contentContainerStyle={innerStyle} horizontal={across} nestedScrollEnabled
         showsVerticalScrollIndicator={false} showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" scrollEventThrottle={16}
+        // Android would scroll to where a focused field lies in the layout, which for a field in a `position: sticky` box
+        // is not where it is drawn. The field asks for its own place instead (`Field`).
+        scrollsChildToFocus={false}
         // As a browser's inner scrollers. Android's stretch past the end crashes its renderer around a masked layer.
         overScrollMode="never"
         onLayout={(event) => {
@@ -1415,6 +1418,16 @@ const ONE_LINE = { lineHeight: undefined }
 const CLEAR_INK = { color: '#00000001' }
 const CAPITALS: Readonly<Record<string, 'none' | 'sentences' | 'words' | 'characters'>> = { none: 'none', off: 'none', sentences: 'sentences', on: 'sentences', words: 'words', characters: 'characters' }
 
+/**
+ * Whether a `position: sticky` box holds the element, which is then in view wherever its scroller stands.
+ * @param element - the element asked about.
+ * @returns true inside such a box.
+ */
+function pinned(element: DomElement): boolean {
+  for (let at: DomElement | null = element; at !== null; at = at.parentElement) if (at.node !== undefined && compute(at.node).sticky !== undefined) return true
+  return false
+}
+
 function Field({ element, style, box, props, attach, onLayout, onFocused, multiline }: {
   element: DomElement; style: Computed; box: object; props: Props; attach: (native: unknown) => void
   onLayout: ((event: LayoutChangeEvent) => void) | undefined; onFocused: (focused: boolean) => void; multiline: boolean
@@ -1471,6 +1484,7 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
         if (asked !== undefined) element.native?.setSelection?.(asked.start, asked.end)
         onFocused(true)
         mark(FOCUS_WITHIN, element)
+        if (Platform.OS === 'android' && !pinned(element)) element.scrollIntoView({ block: 'nearest' })
         send('focus')
       }}
       onBlur={() => { writing.current = false; element.rangeOnFocus = undefined; if (document.activeElement === element) document.activeElement = document.body; if (document.activeElement === document.body) mark(FOCUS_WITHIN, null); onFocused(false); rewind(); send('blur') }}
