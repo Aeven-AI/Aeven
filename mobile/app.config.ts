@@ -12,7 +12,7 @@
  */
 
 import type { ExpoConfig } from 'expo/config'
-import { AndroidConfig, withAndroidStyles, type ConfigPlugin } from 'expo/config-plugins'
+import { AndroidConfig, withAndroidStyles, withMainApplication, type ConfigPlugin } from 'expo/config-plugins'
 
 /**
  * Android draws a highlight of its own, a pale square, over the view that holds the keyboard focus once a key was
@@ -23,6 +23,27 @@ const withoutFocusHighlight: ConfigPlugin = config => withAndroidStyles(config, 
     add: true, parent: AndroidConfig.Styles.getAppThemeGroup(), name: 'android:defaultFocusHighlightEnabled', value: 'false',
   })
   return styles
+})
+
+const LOADS = '    loadReactNative(this)\n'
+const LAYS_TEXT_OUT_ONCE = `    ReactNativeFeatureFlags.dangerouslyForceOverride(object : ReactNativeNewArchitectureFeatureFlagsDefaults() {
+      override fun enablePreparedTextLayout(): Boolean = true
+    })
+`
+
+/**
+ * Android lays a text out where its size is worked out and draws it from that. Without React Native's switch for it a
+ * text view is created per text and lays it out again on the main thread in the frame it first shows, which a glide
+ * through a conversation's answers pays for.
+ */
+const withTextLaidOutOnce: ConfigPlugin = config => withMainApplication(config, (application) => {
+  const source = application.modResults.contents
+  if (source.includes('enablePreparedTextLayout')) return application
+  if (!source.includes(LOADS)) throw new Error('MainApplication no longer loads React Native where the text layout switch is set')
+  application.modResults.contents = source
+    .replace(LOADS, `${LOADS}${LAYS_TEXT_OUT_ONCE}`)
+    .replace(/^package .*$/mu, line => `${line}\n\nimport com.facebook.react.internal.featureflags.ReactNativeFeatureFlags\nimport com.facebook.react.internal.featureflags.ReactNativeNewArchitectureFeatureFlagsDefaults`)
+  return application
 })
 
 const origin = process.env['EXPO_PUBLIC_AEVEN_ORIGIN'] ?? 'https://chat.aeven.io'
@@ -89,6 +110,7 @@ const config: ExpoConfig = {
       dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
     }],
     withoutFocusHighlight as never,
+    withTextLaidOutOnce as never,
   ],
 }
 

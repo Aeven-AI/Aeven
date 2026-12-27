@@ -40,6 +40,7 @@ import android.webkit.WebView
 import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
+import android.widget.OverScroller
 import android.widget.ScrollView
 import com.facebook.drawee.drawable.ArrayDrawable
 import com.facebook.drawee.drawable.DrawableParent
@@ -1147,13 +1148,30 @@ private class Scrolls(private val find: (Int) -> View?) : UIManagerListener {
     }
   }
 
+  private val fling by lazy {
+    // The field React Native's own scroll view reads; where a maker of phones renamed it, the step below is not taken.
+    try { ScrollView::class.java.getDeclaredField("mScroller").apply { isAccessible = true } } catch (e: ReflectiveOperationException) { null }
+  }
+
+  /**
+   * How far a fling under way carries the scroller in this frame. Moving a flinging scroller starts its fling again from
+   * where it is put, at the speed it has, and the new fling takes its first step a frame later: without this one the
+   * glide stood still for a frame each time a row above the reader changed its height.
+   */
+  private fun step(view: ReactScrollView): Int {
+    val scroller = fling?.get(view) as? OverScroller ?: return 0
+    if (scroller.isFinished) return 0
+    val from = scroller.currY
+    return if (scroller.computeScrollOffset()) scroller.currY - from else 0
+  }
+
   override fun didMountItems(uiManager: UIManager) {
     for ((view, list, rows) in kept) {
       // The topmost that is still there.
       val (row, before) = rows.find { (row) -> row.parent === list && row.height > 0 && row.visibility == View.VISIBLE } ?: continue
       val by = down(row) - before
       if (by == 0) continue
-      view.scrollToPreservingMomentum(view.scrollX, (view.scrollY + by).coerceIn(0, max(0, (view.getChildAt(0)?.height ?: 0) - view.height)))
+      view.scrollToPreservingMomentum(view.scrollX, (view.scrollY + by + step(view)).coerceIn(0, max(0, (view.getChildAt(0)?.height ?: 0) - view.height)))
       Glide.shift(view, by)
     }
     kept.clear()
