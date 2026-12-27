@@ -11,7 +11,7 @@
  */
 
 import { startTransition, useLayoutEffect, useRef, useState } from 'react'
-import { reportLayout, type DomElement } from './document'
+import { reportLayout, window, type DomElement } from './document'
 import { getEnv } from './env'
 import { beforePaint } from './priority'
 
@@ -42,18 +42,76 @@ function unfolds(list: DomElement): boolean {
  * What the rows that were measured came to, by the height their style expects: rows of one kind share it, in whichever
  * list they stand. A row nobody has measured takes the average of its kind, as the lists of native feeds do.
  */
-const measured = new Map<number, { sum: number; count: number }>()
-function expected(guess: number): number {
+const measured = new Map<number, { sum: number; count: number; told: number; chars: number }>()
+/** Points a character of text adds to a row before any row that states its text was measured: about 70 to a line. */
+const PER_CHARACTER = 0.4
+/**
+ * @param guess - the height the row's style expects, which names its kind.
+ * @param chars - how much text the row says it holds, if it says.
+ * @returns the height to expect of a row nobody has measured.
+ */
+function expected(guess: number, chars: number | undefined): number {
   const kind = measured.get(guess)
-  return kind === undefined ? guess : Math.round(kind.sum / kind.count)
+  if (chars !== undefined && chars > 0) return Math.max(guess / 4, Math.round(chars * (kind === undefined || kind.chars === 0 ? PER_CHARACTER : kind.told / kind.chars)))
+  return kind === undefined || kind.count === 0 ? guess : Math.round(kind.sum / kind.count)
 }
-function learn(guess: number, height: number): void {
-  const kind = measured.get(guess)
-  if (kind === undefined) measured.set(guess, { sum: height, count: 1 })
-  else { kind.sum += height; kind.count++ }
+function learn(guess: number, chars: number | undefined, height: number): void {
+  let kind = measured.get(guess)
+  if (kind === undefined) measured.set(guess, kind = { sum: 0, count: 0, told: 0, chars: 0 })
+  if (chars !== undefined && chars > 0) { kind.told += height; kind.chars += chars } else { kind.sum += height; kind.count++ }
 }
 
-interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; guess: number; kept: boolean; readonly drop: number; show(next: boolean): void }
+/**
+ * The heights rows had, kept between visits by page and by the key a row states (`row-key`), so a conversation opened
+ * again has its real length at once. One record per page and window width in `localStorage`; the pages visited longest
+ * ago are dropped.
+ */
+const KEPT = 'aeven.rows'
+const KEPT_PAGES = 40
+const WRITE_DELAY_MS = 2000
+const pages = new Map<string, Map<string, number>>()
+const changed = new Set<string>()
+let writing: ReturnType<typeof setTimeout> | undefined
+function pageName(): string { return `${KEPT}.${String(Math.round(getEnv().width))}.${window.location.pathname}` }
+function pageOf(name: string): Map<string, number> {
+  let page = pages.get(name)
+  if (page !== undefined) return page
+  pages.set(name, page = new Map())
+  let stored: unknown
+  // Only a record another build wrote in another form fails to parse: it is replaced as rows are measured.
+  try { stored = JSON.parse(window.localStorage.getItem(name) ?? '{}') } catch {}
+  if (typeof stored === 'object' && stored !== null) for (const [key, height] of Object.entries(stored)) if (typeof height === 'number') page.set(key, height)
+  return page
+}
+function remember(name: string, key: string, height: number): void {
+  const page = pageOf(name)
+  if (page.get(key) === height) return
+  page.set(key, height)
+  changed.add(name)
+  writing ??= setTimeout(write, WRITE_DELAY_MS)
+}
+function write(): void {
+  writing = undefined
+  let index: unknown
+  // As above: an index in another form starts again.
+  try { index = JSON.parse(window.localStorage.getItem(KEPT) ?? '[]') } catch {}
+  let names = Array.isArray(index) ? index.filter(name => typeof name === 'string') : []
+  for (const name of changed) {
+    window.localStorage.setItem(name, JSON.stringify(Object.fromEntries(pages.get(name) ?? [])))
+    names = [name, ...names.filter(other => other !== name)]
+  }
+  changed.clear()
+  for (const old of names.splice(KEPT_PAGES)) { window.localStorage.removeItem(old); pages.delete(old) }
+  window.localStorage.setItem(KEPT, JSON.stringify(names))
+}
+/** The key a row is remembered by: its own, or its place in a row that has one. */
+function keyOf(element: DomElement, own: string | undefined): string | undefined {
+  if (own !== 'index') return own
+  for (let around = element.parentElement; around !== null; around = around.parentElement) if (around.rowKey !== undefined) return `${around.rowKey}>${String(element.first)}`
+  return undefined
+}
+
+interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; readonly stated: boolean; guess: number; chars: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
 
 /** The windowed rows of one scroller. */
 class Rows {
@@ -85,10 +143,11 @@ class Rows {
     for (let at = children.length - 1; at >= 0; at--) {
       const row = this.rows.get(children[at] as DomElement)
       if (row === undefined) continue
-      if (row.shown || row.height !== undefined) { if (filled === Infinity) return; continue }
+      // A height remembered from an earlier visit says how much the row fills, not that it is there.
+      if (row.shown || (row.height !== undefined && (row.stated || filled === Infinity))) { if (filled === Infinity) return; continue }
       if (filled !== Infinity && filled >= getEnv().height * 1.2) return
       this.show(row, true)
-      filled += row.guess
+      filled += row.height ?? row.guess
     }
   }
   private inRow(list: DomElement): boolean {
@@ -168,13 +227,19 @@ function rowsOf(element: DomElement): Rows | undefined {
  * @param hidden - whether the row is not displayed.
  * @param stated - the height its style states, if it does.
  * @param guess - the height its style expects before the content was ever measured.
+ * @param hint - what the row says of itself: `key` to remember its height by between visits, or `index` for its place
+ *   in a row that has a key, and `chars`, how much text it holds.
  * @returns the height to hold while the content is not mounted, or undefined while it is.
  */
-export function useRow(element: DomElement, around: DomElement, enabled: boolean, hidden: boolean, stated: number | undefined, guess: number): number | undefined {
-  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), height: stated, guess, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
+export function useRow(element: DomElement, around: DomElement, enabled: boolean, hidden: boolean, stated: number | undefined, guess: number, hint: { readonly key?: string | undefined; readonly chars?: number | undefined }): number | undefined {
+  const [name] = useState(pageName)
+  const key = enabled && stated === undefined ? keyOf(element, hint.key) : undefined
+  element.rowKey = hint.key === 'index' ? undefined : key
+  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), height: stated ?? (key === undefined ? undefined : pageOf(name).get(key)), stated: stated !== undefined, guess, chars: hint.chars, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
   const [shown, setShown] = useState(row.shown)
   row.show = setShown
   row.guess = guess
+  row.chars = hint.chars
   const [folded, setFolded] = useState(hidden)
   if (folded !== hidden) {
     setFolded(hidden)
@@ -191,8 +256,9 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     const remove = rows.add(row)
     const measure = (_width: number, height: number): void => {
       if (!row.shown) return
-      if (row.height === undefined) learn(row.guess, height)
+      if (row.height === undefined) learn(row.guess, row.chars, height)
       row.height = height
+      if (key !== undefined) remember(name, key, Math.round(height * 10) / 10)
     }
     // A row the reader touched holds state of its own, such as an opened tool call: it stays.
     const keep = (): void => { row.kept = true }
@@ -202,7 +268,7 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     // Runs once the whole list is in: a microtask still precedes the paint.
     if (list !== null) queueMicrotask(() => { beforePaint(() => { rows.open(list) }) })
     return () => { remove(); element.layoutListeners.delete(measure); element.removeEventListener('pointerdown', keep) }
-  }, [element, around, enabled, hidden, stated, row])
+  }, [element, around, enabled, hidden, stated, row, key, name])
   const counted = useRef(shown)
   useLayoutEffect(() => {
     if (counted.current === shown) return
@@ -210,5 +276,5 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     if (element.parentElement !== null) rowsOf(element)?.settle(element.parentElement)
   }, [element, shown])
   element.skipped = enabled && !shown
-  return enabled && !shown ? row.height ?? expected(guess) : undefined
+  return enabled && !shown ? row.height ?? expected(guess, hint.chars) : undefined
 }

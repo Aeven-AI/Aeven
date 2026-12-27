@@ -5,7 +5,7 @@ import type { ConversationLocationDataStore, ConversationTurnDataMap } from '@ae
 import type { ChatNodeOwnerProps, ChatViewSlotProps } from '../contract/slots.ts'
 import type { ChatNode } from '../contract/chat-nodes.ts'
 import { TURN_PROCESS_INDEPENDENT_KINDS } from '../contract/turn-process.ts'
-import { hasAssistantReplyContent } from '../contract/assistant-content.ts'
+import { assistantReplyLength, hasAssistantReplyContent } from '../contract/assistant-content.ts'
 import { storedTurnProcessEntry } from '../stores.ts'
 import { useSearchableHidden } from './searchable-hidden.ts'
 import { hasGeneratedImageCall, withConnectorCards } from '../contract/generated-images.ts'
@@ -194,6 +194,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       data-chat-flow-kind={routedNode.kind}
       data-chat-turn={turn}
       data-search-match={highlightedNodeKey === nodeKey || undefined}
+      data-chat-flow-chars={(routedNode.kind === 'assistant-step' && !processMember && assistantReplyLength(routedNode.data.blocks)) || undefined}
       data-turn-process-member={processMember || undefined}
       data-turn-process-hidden={processHidden || undefined}
       data-turn-process-answer={compactAnswer || undefined}

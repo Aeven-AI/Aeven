@@ -655,6 +655,14 @@ function useRides(element: DomElement, rides: boolean): void {
   }, [element, rides])
 }
 
+/** `row-key` and `row-chars`: what a windowed row says of itself, each as `attr(<name>)`; `row-key: index` is its place. */
+function rowHint(css: Computed['css'], props: Props): { key?: string | undefined; chars?: number | undefined } {
+  const told = (text: string | undefined): unknown => { const name = /^attr\(([\w-]+)\)$/u.exec(text ?? '')?.[1]; return name === undefined ? undefined : props[name] }
+  const key = css['row-key'] === 'index' ? 'index' : told(css['row-key'])
+  const chars = Number(told(css['row-chars']))
+  return { key: typeof key === 'string' && key !== '' ? key : undefined, chars: Number.isFinite(chars) && chars > 0 ? chars : undefined }
+}
+
 /** `keeps-rows`: hold the row at the top edge of the scroller around a list natively, whatever changes height above it. */
 function useKeptRows(element: DomElement, keeps: boolean): void {
   useLayoutEffect(() => {
@@ -741,6 +749,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   let style = compute(node)
   if (element.nodeUnder === undefined) {
     const before = around.element.childElements.expect(element)
+    element.first = before.length
     if (node.needsPosition() || style.collapses) {
       element.place = placeIn(before, before.length, tag === 'li' || node.needsCount(), node.behind())
       node = nodeUnder(around.element.node as StyleNode)
@@ -756,7 +765,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const gone = style.display === 'none'
   const wasGone = useRef(gone)
   if (wasGone.current !== gone) { wasGone.current = gone; if (style.css['eases-display'] !== undefined) LayoutAnimation.configureNext(EASED_DISPLAY) }
-  const held = useRow(element, around.element, style.css['content-visibility'] === 'auto' && given.length > 0, style.display === 'none', typeof style.box.height === 'number' ? style.box.height : undefined, parseFloat(style.css['contain-intrinsic-block-size'] ?? '') || LIKELY)
+  const held = useRow(element, around.element, style.css['content-visibility'] === 'auto' && given.length > 0, style.display === 'none', typeof style.box.height === 'number' ? style.box.height : undefined, parseFloat(style.css['contain-intrinsic-block-size'] ?? '') || LIKELY, rowHint(style.css, props))
   const children = held === undefined ? markedUp : undefined
   const items = held === undefined ? given : []
 
