@@ -25,6 +25,8 @@ const AHEAD_MS = 500
 const AHEAD_MOST = 5
 /** Rows mounted at a time around the reader, nearest first: the ones after them follow with the commit that shows these. */
 const NEAREST = 3
+/** Of how many updates one looks for rows to drop. */
+const SWEEP_EVERY = 8
 /** The height a row is expected to have when its style does not say. */
 export const LIKELY = 140
 /** The same for the rows of an opened fold, which are mostly single lines. */
@@ -136,7 +138,11 @@ class Rows {
   /** Mount the end of the list before it is painted: a conversation opens at its newest message, and grows there. */
   open(list: DomElement): void {
     // A list inside a row, as the blocks of a long answer are: the ones in reach of the reader mount, wherever that is.
-    if (this.inRow(list)) { this.update(); return }
+    // Once for all the lists a commit brought.
+    if (this.inRow(list)) {
+      if (!this.reached) { this.reached = true; queueMicrotask(() => { this.reached = false }); this.update() }
+      return
+    }
     let filled = this.opened ? Infinity : 0
     this.opened = true
     const children = list.children
@@ -154,6 +160,8 @@ class Rows {
     for (let around: DomElement | null = list; around !== null && around !== this.scroller; around = around.parentElement) if (this.rows.has(around)) return true
     return false
   }
+  private reached = false
+  private updates = 0
   private settling = false
   /** Rows changed height: whoever holds the reader's place hears of it before the new layout is drawn. */
   settle(list: DomElement): void {
@@ -180,8 +188,12 @@ class Rows {
     const lead = Math.max(-AHEAD_MOST * screen, Math.min(AHEAD_MOST * screen, this.lead()))
     const near: Row[] = []
     const far: Row[] = []
+    const sweep = this.updates++ % SWEEP_EVERY === 0
     for (const list of new Set([...this.rows.values()].map(row => row.element.parentElement))) {
       if (list === null) continue
+      const drop = [...list.children].map(child => this.rows.get(child)).find(row => row !== undefined)?.drop ?? DROP_BEYOND
+      // A list inside a row that is far from the reader has nothing to mount, and its row drops it whole.
+      if (this.inRow(list)) { const around = list.getBoundingClientRect(); if (around.bottom < frame.top - screen * drop || around.top > frame.bottom + screen * drop) continue }
       const rows = list.children.map(child => this.rows.get(child)).filter(row => row !== undefined)
       // Rows are in flow order, so the first one in reach is found by halving and the rest follow it.
       const box = (at: number): { top: number; bottom: number } => (rows[at] as Row).element.getBoundingClientRect()
@@ -194,7 +206,8 @@ class Rows {
       const from = first(frame.top - screen * MOUNT_WITHIN + Math.min(0, lead))
       const to = first(frame.bottom + screen * MOUNT_WITHIN + Math.max(0, lead))
       for (let at = from; at <= Math.min(to, rows.length - 1); at++) near.push(rows[at] as Row)
-      const drop = rows[0]?.drop ?? DROP_BEYOND
+      // Dropping what the reader left far behind can wait a few frames; finding it measures rows.
+      if (!sweep) continue
       const keepFrom = first(frame.top - screen * drop)
       const keepTo = first(frame.bottom + screen * drop)
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })

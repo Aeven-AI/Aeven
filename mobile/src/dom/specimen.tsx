@@ -9,6 +9,7 @@ import { ReasoningRow } from '../../../packages/client/ui-chat/src/client/chat/R
 import { ArtifactsPage } from '../../../packages/client/ui-artifacts/src/client/ArtifactsPage'
 import { en as createdWords } from '../../../packages/client/ui-artifacts/src/client/locales'
 import { useState } from 'react'
+import chatCss from '../../../packages/client/ui-chat/src/client/chat/ChatView.module.css'
 import { CodeView } from '../native/CodeView'
 import { bodyPortals } from './elements'
 import { DIALOGS, SAMPLES } from './samples'
@@ -144,6 +145,38 @@ export function created(count: number | undefined): void {
   bodyPortals.set(ID, (
     <div data-specimen="" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-alias-bg-base)', overflowY: 'auto', padding: '52px 16px 0', ['--avn-artifacts-pills-top' as string]: '0px' }}>
       <CreatedSpecimen count={count} />
+    </div>
+  ))
+}
+
+const LONG = ['# A heading', 'Some **bold** words and a [link](https://example.com) in a paragraph that runs over a few lines on a phone, so that it has a height worth measuring.', '- one\n- two\n- three', '```ts\nconst answer = 6 * 7\nconsole.log(answer)\n```', '| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |', 'A closing paragraph. '.repeat(12)].join('\n\n')
+const ANSWERS = ['ok', 'Basil hates cold and damp, so bring it to the brightest spot you have and water it sparingly. '.repeat(3), LONG, `${LONG}\n\n${LONG}\n\n${LONG}`]
+
+/**
+ * Show a long stand-in conversation in the chat's own column over the whole app, or take it away: turns of a message,
+ * a header, an answer of one of four lengths and a row of actions.
+ * @param turns - how many turns, or undefined for none.
+ */
+export function chat(turns: number | undefined): void {
+  if (turns === undefined) { bodyPortals.delete(ID); return }
+  bodyPortals.set(ID, (
+    <div data-specimen="" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-alias-bg-base)', overflowY: 'auto', padding: '52px 16px 0' }}>
+      <div className={chatCss.column}>
+        {Array.from({ length: turns }, (_, turn) => [
+          <div key={`m${String(turn)}`} className={chatCss.flowItem} data-chat-flow-kind="steering" data-chat-flow-key={`m${String(turn)}`}>
+            <div style={{ alignSelf: 'flex-end', padding: '12px 16px', borderRadius: 24, background: 'var(--dsw-alias-bg-layer-1)' }}>{`Message ${String(turn)}: reply with something`}</div>
+          </div>,
+          <div key={`p${String(turn)}`} className={chatCss.flowItem} data-chat-flow-kind="turn-process" data-chat-flow-key={`p${String(turn)}`}>
+            <div style={{ height: 44, borderBottom: '1px solid gray' }}>{`Took ${String(turn % 9 + 1)}s`}</div>
+          </div>,
+          <div key={`a${String(turn)}`} className={chatCss.flowItem} data-chat-flow-kind="assistant-step" data-chat-flow-key={`a${String(turn)}`} data-chat-flow-chars={(ANSWERS[turn % 4] as string).length}>
+            <MarkdownText text={ANSWERS[turn % 4] as string} labels={LABELS} />
+          </div>,
+          <div key={`t${String(turn)}`} className={chatCss.flowItem} data-chat-flow-kind="turn-tail" data-chat-flow-key={`t${String(turn)}`}>
+            <div style={{ display: 'flex', gap: 12, height: 30 }}>{['copy', 'good', 'bad', 'read', 'share', 'branch'].map(name => <button key={name} type="button" aria-label={name} style={{ width: 28, height: 28 }} />)}</div>
+          </div>,
+        ])}
+      </div>
     </div>
   ))
 }
