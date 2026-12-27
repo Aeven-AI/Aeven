@@ -1230,7 +1230,8 @@ private class Sticky(view: View, edge: JSONObject) : ViewTreeObserver.OnPreDrawL
 /**
  * `rides-keyboard`: holds the foot of a view, which ends above the system's bar at the window's foot, on the keyboard's upper edge while the
  * keyboard moves. The page under it takes its new height once, at rest; whenever that layout lands, the view's own place
- * has changed by as much and the shift is gone in the same frame.
+ * has changed by as much and the shift is gone in the same frame. A keyboard raised for a field it would not cover, such
+ * as a search field at the head of the page, leaves the view where it is: nothing above the keyboard has to move.
  */
 @RequiresApi(Build.VERSION_CODES.R)
 private class Rider(view: View) : WindowInsetsAnimation.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE), ViewTreeObserver.OnPreDrawListener, View.OnAttachStateChangeListener, View.OnLayoutChangeListener {
@@ -1241,6 +1242,8 @@ private class Rider(view: View) : WindowInsetsAnimation.Callback(DISPATCH_MODE_C
   /** The keyboard's height while it moves; at rest the window's insets state it. */
   private var moving: Int? = null
   private var shift = 0f
+  /** Whether the keyboard last raised was for a field it covers. */
+  private var rides = true
 
   init {
     view.setWindowInsetsAnimationCallback(this)
@@ -1266,6 +1269,17 @@ private class Rider(view: View) : WindowInsetsAnimation.Callback(DISPATCH_MODE_C
   override fun onPrepare(animation: WindowInsetsAnimation) {
     if (animation.typeMask and WindowInsets.Type.ime() == 0) return
     moving = held.get()?.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: return
+  }
+
+  // The window's insets state where the keyboard comes to rest from here on.
+  override fun onStart(animation: WindowInsetsAnimation, bounds: WindowInsetsAnimation.Bounds): WindowInsetsAnimation.Bounds {
+    val view = held.get()
+    if (animation.typeMask and WindowInsets.Type.ime() == 0 || view == null) return bounds
+    val rest = view.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: return bounds
+    if (rest <= (moving ?: 0)) return bounds
+    val field = view.findFocus()
+    rides = field == null || run { field.getLocationInWindow(at); at[1] + field.height > view.rootView.height - rest }
+    return bounds
   }
 
   override fun onProgress(insets: WindowInsets, running: MutableList<WindowInsetsAnimation>): WindowInsets {
@@ -1307,7 +1321,7 @@ private class Rider(view: View) : WindowInsetsAnimation.Callback(DISPATCH_MODE_C
     view.getLocationInWindow(at)
     val gap = line - (at[1] - shift + view.height)
     // At rest the view lies where the layout has it, unless the keyboard still covers its foot.
-    val next = if (moving == null) min(0f, gap) else gap
+    val next = if (!rides) 0f else if (moving == null) min(0f, gap) else gap
     if (next == shift) return
     view.translationY += next - shift
     shift = next

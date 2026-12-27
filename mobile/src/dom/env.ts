@@ -60,6 +60,9 @@ export function setRem(rem: number): void { if (rem !== env.rem) env = { ...env,
 let whole = { height: env.height, insets: env.insets }
 let keyboard = 0
 
+/** @returns the window's height in points, whether or not a keyboard covers its foot. */
+export function wholeHeight(): number { return whole.height }
+
 /**
  * End the page above the keyboard, as `interactive-widget=resizes-content` does on the web. The inset at its foot lies
  * behind the keyboard, so nothing that adds the inset to its own room moves once more when the keyboard is at rest.
