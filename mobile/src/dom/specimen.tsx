@@ -9,6 +9,7 @@ import { ReasoningRow } from '../../../packages/client/ui-chat/src/client/chat/R
 import { ArtifactsPage } from '../../../packages/client/ui-artifacts/src/client/ArtifactsPage'
 import { en as createdWords } from '../../../packages/client/ui-artifacts/src/client/locales'
 import { useState } from 'react'
+import { SessionNodeItem } from '../../../packages/client/ui-workspace/src/client/rows/Rows'
 import chatCss from '../../../packages/client/ui-chat/src/client/chat/ChatView.module.css'
 import { CodeView } from '../native/CodeView'
 import { bodyPortals } from './elements'
@@ -179,6 +180,27 @@ export function chat(turns: number | undefined, only?: number | string): void {
           </div>,
         ])}
       </div>
+    </div>
+  ))
+}
+
+function SessionsSpecimen({ count }: { count: number }): React.ReactNode {
+  const [current, setCurrent] = useState('s0')
+  return Array.from({ length: count }, (_, index) => (
+    <SessionNodeItem key={index} currentId={current} onOpen={(id) => { setCurrent(id) }} t={((key: string) => key) as never}
+      node={{ id: `s${index}`, title: `Session ${index} with a title that is long enough to be cut`, blank: false, untitled: false, running: false, runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false } as never} />
+  ))
+}
+
+/**
+ * Show a column of the left sidebar's session rows over the whole app, or take it away; a tap selects a row.
+ * @param count - how many rows, or undefined for none.
+ */
+export function sessions(count: number | undefined): void {
+  if (count === undefined) { bodyPortals.delete(ID); return }
+  bodyPortals.set(ID, (
+    <div data-specimen="" role="tree" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-specific-sidebar-fill)', overflowY: 'auto', padding: '52px 8px 0' }}>
+      <SessionsSpecimen count={count} />
     </div>
   ))
 }
