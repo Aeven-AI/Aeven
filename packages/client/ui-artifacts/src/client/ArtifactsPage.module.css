@@ -129,8 +129,12 @@
   cursor: pointer;
 }
 
-.searchToggle:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+/* Only under a pointer that hovers: a touch screen keeps `:hover` on the button after a tap, and the hover fill would
+   replace the button's own, leaving it as dark as the picture behind it. */
+@media (hover: hover) {
+  .searchToggle:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 .searchToggle:focus-visible,
@@ -197,6 +201,10 @@
 .searchInput::placeholder {
   color: rgba(0, 0, 0, 0.5);
   opacity: 1;
+}
+
+:global(body[data-ds-dark-theme]) .searchInput::placeholder {
+  color: rgba(255, 255, 255, 0.5);
 }
 
 /* The search's own small spinner while an answer is on its way; the cards stay as they are meanwhile. */
