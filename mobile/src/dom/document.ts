@@ -1064,6 +1064,8 @@ export function reportLayout(from: DomElement): void {
 }
 
 const visibilityChecks = new Set<() => void>()
+/** Watched children of one element from which the ones near the watched heights are found by halving. */
+const HALVED_FROM = 12
 let visibilityQueued = false
 /** Re-evaluate visibility observers after a scroll or layout, once per frame. */
 export function checkVisibility(): void {
@@ -1084,7 +1086,10 @@ class VisibilityObserver {
     const bottom = margin[2] ?? top
     const left = margin[3] ?? right
     const changes: unknown[] = []
+    const far = this.far(root.top - top, root.bottom + bottom)
     for (const [target, before] of this.seen) {
+      // One that was outside and stands among siblings that are outside still is.
+      if (before === false && far.has(target)) continue
       const seat = target.getBoundingClientRect()
       const rect = ahead === 0 ? seat : new DomRect(seat.x, seat.y - ahead, seat.width, seat.height)
       const height = Math.min(rect.bottom, root.bottom + bottom) - Math.max(rect.top, root.top - top)
@@ -1094,6 +1099,40 @@ class VisibilityObserver {
       changes.push({ target, isIntersecting: inside, intersectionRatio: inside ? rect.height === 0 ? 1 : Math.min(1, height / rect.height) : 0, boundingClientRect: rect, rootBounds: root, intersectionRect: rect })
     }
     if (changes.length > 0) this.callback(changes, this)
+  }
+  /**
+   * The targets that cannot be between two heights, found without measuring them: targets that are children of one
+   * element stand in its order, so halving finds the ones around those heights, and the others are above or below. A
+   * conversation watches each of its rows, and measuring them all on every frame of a scroll cost more the longer it was.
+   * A list across, or one that wraps, is measured whole.
+   */
+  private far(from: number, to: number): Set<DomElement> {
+    const far = new Set<DomElement>()
+    const lists = new Map<DomElement, number>()
+    for (const target of this.seen.keys()) if (target.parentElement !== null) lists.set(target.parentElement, (lists.get(target.parentElement) ?? 0) + 1)
+    for (const [list, count] of lists) {
+      if (count < HALVED_FROM) continue
+      const flow = list.computedCss?.()
+      if (flow === undefined || (flow['flex-direction'] ?? 'column').startsWith('row') || flow['display'] === 'grid') continue
+      const rows = list.children.filter(child => this.seen.has(child))
+      // A row without a box, as a hidden one, says nothing of where it stands: the one before it does.
+      const boxOf = (at: number, low: number): { at: number; box: DomRect | undefined } => {
+        for (let near = at; near >= low; near--) { const box = (rows[near] as DomElement).getBoundingClientRect(); if (box.height > 0) return { at: near, box } }
+        return { at, box: undefined }
+      }
+      let low = 0
+      let high = rows.length
+      while (low < high) {
+        const middle = (low + high) >>> 1
+        const { at, box } = boxOf(middle, low)
+        if (box === undefined || box.bottom < from) low = middle + 1
+        else high = at
+      }
+      let end = low
+      while (end < rows.length) { const box = (rows[end] as DomElement).getBoundingClientRect(); if (box.height > 0 && box.top > to) break; end++ }
+      for (let at = 0; at < rows.length; at++) if (at < low - 1 || at > end) far.add(rows[at] as DomElement)
+    }
+    return far
   }
   constructor(private readonly callback: (entries: unknown[], observer: VisibilityObserver) => void, private readonly options?: { root?: unknown; rootMargin?: string; threshold?: unknown }) {}
   observe(target: DomElement): void { this.seen.set(target, undefined); visibilityChecks.add(this.check); checkVisibility() }
