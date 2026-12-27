@@ -156,9 +156,11 @@ const ANSWERS = ['ok', 'Basil hates cold and damp, so bring it to the brightest 
  * Show a long stand-in conversation in the chat's own column over the whole app, or take it away: turns of a message,
  * a header, an answer of one of four lengths and a row of actions.
  * @param turns - how many turns, or undefined for none.
+ * @param only - the answer every turn has, where they should not differ: one of the four by its place, or a text.
  */
-export function chat(turns: number | undefined): void {
+export function chat(turns: number | undefined, only?: number | string): void {
   if (turns === undefined) { bodyPortals.delete(ID); return }
+  const answer = (turn: number): string => typeof only === 'string' ? only : ANSWERS[only ?? turn % 4] as string
   bodyPortals.set(ID, (
     <div data-specimen="" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-alias-bg-base)', overflowY: 'auto', padding: '52px 16px 0' }}>
       <div className={chatCss.column}>
@@ -169,8 +171,8 @@ export function chat(turns: number | undefined): void {
           <div key={`p${String(turn)}`} className={chatCss.flowItem} data-chat-flow-kind="turn-process" data-chat-flow-key={`p${String(turn)}`}>
             <div style={{ height: 44, borderBottom: '1px solid gray' }}>{`Took ${String(turn % 9 + 1)}s`}</div>
           </div>,
-          <div key={`a${String(turn)}`} className={chatCss.flowItem} data-chat-flow-kind="assistant-step" data-chat-flow-key={`a${String(turn)}`} data-chat-flow-chars={(ANSWERS[turn % 4] as string).length}>
-            <MarkdownText text={ANSWERS[turn % 4] as string} labels={LABELS} />
+          <div key={`a${String(turn)}`} className={chatCss.flowItem} data-chat-flow-kind="assistant-step" data-chat-flow-key={`a${String(turn)}`} data-chat-flow-chars={answer(turn).length}>
+            <MarkdownText text={answer(turn)} labels={LABELS} />
           </div>,
           <div key={`t${String(turn)}`} className={chatCss.flowItem} data-chat-flow-kind="turn-tail" data-chat-flow-key={`t${String(turn)}`}>
             <div style={{ display: 'flex', gap: 12, height: 30 }}>{['copy', 'good', 'bad', 'read', 'share', 'branch'].map(name => <button key={name} type="button" aria-label={name} style={{ width: 28, height: 28 }} />)}</div>

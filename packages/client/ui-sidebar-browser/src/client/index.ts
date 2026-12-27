@@ -756,6 +756,12 @@ export function apply(ctx: ClientContext): void {
       if (request.operation === 'tabs') {
         const content = ctx.get('sidebarContent')
         if (content === undefined) return next()
+        // A window that neither shows the session nor holds a tab of it, and reaches no browser of the reader's, has
+        // no list of the session's tabs: its empty list would stand for the device that holds them.
+        if (
+          (request.input.action ?? 'list') === 'list' && liveGuests.tabs(sessionId).length === 0 && desktopBrowser() === undefined
+          && scoped.sessions.list.getSnapshot().current !== sessionId
+        ) return next()
         if (typeof request.input.chromium === 'string') aevenChromeUrl = request.input.chromium
         return browserTabs(sessionId, request, content, browserLabel(), chrome) as ReturnType<typeof next>
       }
