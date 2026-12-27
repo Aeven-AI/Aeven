@@ -24,7 +24,7 @@ const DROP_LINE_BEYOND = 4
 const AHEAD_MS = 500
 const AHEAD_MOST = 5
 /** Rows mounted at a time around the reader, nearest first: the ones after them follow with the commit that shows these. */
-const NEAREST = 8
+const NEAREST = 3
 /** The height a row is expected to have when its style does not say. */
 export const LIKELY = 140
 /** The same for the rows of an opened fold, which are mostly single lines. */
@@ -39,20 +39,17 @@ function unfolds(list: DomElement): boolean {
   return true
 }
 /**
- * What the rows of a list that were measured came to, by the height their style expects: rows of one kind share it. A row
- * nobody has measured takes the average of its kind, as the lists of native feeds do.
+ * What the rows that were measured came to, by the height their style expects: rows of one kind share it, in whichever
+ * list they stand. A row nobody has measured takes the average of its kind, as the lists of native feeds do.
  */
-const measured = new WeakMap<DomElement, Map<number, { sum: number; count: number }>>()
-function expected(list: DomElement | null, guess: number): number {
-  const kind = list === null ? undefined : measured.get(list)?.get(guess)
+const measured = new Map<number, { sum: number; count: number }>()
+function expected(guess: number): number {
+  const kind = measured.get(guess)
   return kind === undefined ? guess : Math.round(kind.sum / kind.count)
 }
-function learn(list: DomElement | null, guess: number, height: number): void {
-  if (list === null) return
-  let kinds = measured.get(list)
-  if (kinds === undefined) measured.set(list, kinds = new Map())
-  const kind = kinds.get(guess)
-  if (kind === undefined) kinds.set(guess, { sum: height, count: 1 })
+function learn(guess: number, height: number): void {
+  const kind = measured.get(guess)
+  if (kind === undefined) measured.set(guess, { sum: height, count: 1 })
   else { kind.sum += height; kind.count++ }
 }
 
@@ -80,6 +77,8 @@ class Rows {
   }
   /** Mount the end of the list before it is painted: a conversation opens at its newest message, and grows there. */
   open(list: DomElement): void {
+    // A list inside a row, as the blocks of a long answer are: the ones in reach of the reader mount, wherever that is.
+    if (this.inRow(list)) { this.update(); return }
     let filled = this.opened ? Infinity : 0
     this.opened = true
     const children = list.children
@@ -91,6 +90,10 @@ class Rows {
       this.show(row, true)
       filled += row.guess
     }
+  }
+  private inRow(list: DomElement): boolean {
+    for (let around: DomElement | null = list; around !== null && around !== this.scroller; around = around.parentElement) if (this.rows.has(around)) return true
+    return false
   }
   private settling = false
   /** Rows changed height: whoever holds the reader's place hears of it before the new layout is drawn. */
@@ -140,7 +143,9 @@ class Rows {
     const missing = near.filter(row => !row.shown)
     if (missing.length === 0 && far.length === 0) return
     const away = missing.map((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return { row, away: Math.max(frame.top - bottom, top - frame.bottom, 0) } }).sort((a, b) => a.away - b.away)
+    // What the reader sees mounts at once; of what lies ahead a few rows with each frame, so that no frame waits long.
     away.forEach(({ row, away: distance }, at) => { if (distance === 0 || at < NEAREST) this.show(row, true) })
+    if (away.length > NEAREST) this.queue()
     if (far.length > 0) startTransition(() => { for (const row of far) this.show(row, false) })
   }
 }
@@ -173,6 +178,8 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
   const [folded, setFolded] = useState(hidden)
   if (folded !== hidden) {
     setFolded(hidden)
+    // A row that is hidden drops its content: nothing else would, as it has no place among the rows any more.
+    if (enabled && hidden && shown) { row.shown = false; setShown(false) }
     if (enabled && !hidden && !shown && unfolds(around)) { row.shown = true; setShown(true) }
   }
   useLayoutEffect(() => {
@@ -180,11 +187,11 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     // Rows of a stated height that come in later mount by their place: one screenful at once is all such a list needs.
     if (stated === undefined) unfolding.delete(around)
     const rows = rowsOf(element)
-    if (rows === undefined) { setShown(true); return }
+    if (rows === undefined) { row.shown = true; setShown(true); return }
     const remove = rows.add(row)
     const measure = (_width: number, height: number): void => {
       if (!row.shown) return
-      if (row.height === undefined) learn(element.parentElement, row.guess, height)
+      if (row.height === undefined) learn(row.guess, height)
       row.height = height
     }
     // A row the reader touched holds state of its own, such as an opened tool call: it stays.
@@ -203,5 +210,5 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     if (element.parentElement !== null) rowsOf(element)?.settle(element.parentElement)
   }, [element, shown])
   element.skipped = enabled && !shown
-  return enabled && !shown ? row.height ?? expected(around, guess) : undefined
+  return enabled && !shown ? row.height ?? expected(guess) : undefined
 }

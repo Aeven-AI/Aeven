@@ -6,3 +6,30 @@
   margin-left: 0;
   padding-left: 0;
 }
+
+/* The blocks of an answer are rows of their own: a long answer mounts the ones near the reader, not all of it at once.
+   Each kind states its usual height, which the measured ones of the kind then correct. */
+.hypermarkdown > * {
+  content-visibility: auto;
+  contain-intrinsic-block-size: 61px;
+}
+
+.hypermarkdown > :is(h1, h2, h3, h4, h5, h6) {
+  contain-intrinsic-block-size: 35px;
+}
+
+.hypermarkdown > :is(ul, ol) {
+  contain-intrinsic-block-size: 121px;
+}
+
+.hypermarkdown > .table-wrapper {
+  contain-intrinsic-block-size: 211px;
+}
+
+.hypermarkdown > .codeblock-wrapper {
+  contain-intrinsic-block-size: 191px;
+}
+
+.hypermarkdown > .mermaid-wrapper {
+  contain-intrinsic-block-size: 581px;
+}

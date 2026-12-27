@@ -8,7 +8,7 @@ import {
   createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
 import { Image as Drawing } from 'expo-image'
-import { findNodeHandle, Image, Platform, processColor, ScrollView, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from 'react-native'
+import { findNodeHandle, Image, LayoutAnimation, Platform, processColor, ScrollView, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from 'react-native'
 import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
@@ -751,6 +751,11 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   element.node = node
   element.drawn = drawing(node)
   // Far rows of a long list hold their height without their content.
+  // `eases-display`: a box that comes or goes with `display` does so in a native layout animation, and what stands below
+  // it slides to its place: the steps of a turn folding under their header.
+  const gone = style.display === 'none'
+  const wasGone = useRef(gone)
+  if (wasGone.current !== gone) { wasGone.current = gone; if (style.css['eases-display'] !== undefined) LayoutAnimation.configureNext(EASED_DISPLAY) }
   const held = useRow(element, around.element, style.css['content-visibility'] === 'auto' && given.length > 0, style.display === 'none', typeof style.box.height === 'number' ? style.box.height : undefined, parseFloat(style.css['contain-intrinsic-block-size'] ?? '') || LIKELY)
   const children = held === undefined ? markedUp : undefined
   const items = held === undefined ? given : []
@@ -1089,6 +1094,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
 }
 
 const HOLDS = { position: 'relative' } as const
+const EASED_DISPLAY = LayoutAnimation.create(200, 'easeInEaseOut', 'opacity')
 /** `pans: both`: a native scroller moves one way, so a box that scrolls both ways has one for its lines inside. */
 const SIDEWAYS = { flexGrow: 0 } as const
 const AS_WIDE = { minWidth: '100%', flexDirection: 'column' } as const

@@ -26,3 +26,8 @@
 .flowItem[data-turn-process-hidden] {
   display: none;
 }
+
+/* `eases-display`: the steps of a turn come and go under its header in a native layout animation. */
+.flowItem[data-turn-process-member] {
+  eases-display: yes;
+}
