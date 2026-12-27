@@ -780,8 +780,11 @@ final class Rider {
   private var shift: CGFloat = 0
   private var rides = false
 
-  private static func holdsFocus(_ view: UIView) -> Bool {
-    view.isFirstResponder || view.subviews.contains(where: holdsFocus)
+  /// The field in the view that the keyboard writes to.
+  private static func focus(_ view: UIView) -> UIView? {
+    if view.isFirstResponder { return view }
+    for inner in view.subviews { if let found = focus(inner) { return found } }
+    return nil
   }
 
   init(_ view: UIView) {
@@ -795,8 +798,9 @@ final class Rider {
     let curve = (note.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 0
     let rest = window.bounds.height - window.safeAreaInsets.bottom
     let next = min(window.convert(end, from: window.screen.coordinateSpace).minY, rest)
-    // A keyboard raised for a field outside the view leaves it where the layout has it, and so does that keyboard's leaving.
-    if next < rest { rides = Rider.holdsFocus(view) }
+    // A keyboard raised for a field outside the view, or for one it would not cover, such as a search field at the head of
+    // the page, leaves the view where the layout has it, and so does that keyboard's leaving.
+    if next < rest { rides = Rider.focus(view).map { $0.convert($0.bounds, to: nil).maxY > next } ?? false }
     guard rides else { return }
     if seconds <= 0 { line = next; place(); return }
     moving += 1

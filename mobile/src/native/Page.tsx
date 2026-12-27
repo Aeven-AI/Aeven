@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { canRide } from '../../modules/motion'
 import { document, DomEvent, window } from '../dom/document'
 import { ridesKeyboard } from '../dom/elements'
-import { coverFoot } from '../dom/env'
+import { coverFoot, wholeHeight } from '../dom/env'
 
 /** Whether the system animates a layout made as the keyboard starts to move, along with the keyboard. */
 const SYSTEM_MOVES_LAYOUT = Platform.OS === 'ios'
@@ -35,7 +35,10 @@ export function Page({ children }: { children: ReactNode }): ReactNode {
   const room = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, (riding.value ? rested.value : Math.abs(height.value)) - bottom) }), [bottom])
   useEffect(() => {
     const cover = (points: number): void => { coverFoot(points); window.dispatchEvent(new DomEvent('resize')) }
-    const rising = KeyboardEvents.addListener('keyboardWillShow', () => { riding.value = canRide && ridesKeyboard(document.activeElement) })
+    // The box rides for a field the keyboard would cover. For one above it, such as a search field at the head of the
+    // page, nothing above the keyboard has to move, and the native side leaves the box where it is.
+    const covered = (keyboard: number): boolean => (document.activeElement?.getBoundingClientRect().bottom ?? 0) > wholeHeight() - keyboard
+    const rising = KeyboardEvents.addListener('keyboardWillShow', (event) => { riding.value = canRide && ridesKeyboard(document.activeElement) && covered(event.height) })
     const up = KeyboardEvents.addListener('keyboardDidShow', (event) => { cover(event.height) })
     const down = KeyboardEvents.addListener('keyboardDidHide', () => { cover(0) })
     return () => { rising.remove(); up.remove(); down.remove() }
