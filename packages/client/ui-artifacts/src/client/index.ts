@@ -150,8 +150,9 @@ export function apply(ctx: Context): void {
     kept = undefined
     store.items = undefined
   }
+  // A changed reach lists other files. A connection that came back does not: the page reads the Host again behind the
+  // kept list each time it opens, so the list stays, and an app that starts or returns from the background shows it at once.
   ctx.remote.$on('api-session/reach', dropKept)
-  ctx.on('connection/reset', dropKept)
   // The artifact a card, an artifact link, or an `artifactLinks.open` call opened. Its fragment joins the conversation's address
   // once a Files pill shows the file and leaves it once no pill does, such as after the reader closes the file, opens another in its
   // place, or moves to another conversation; so a reload, or the address copied meanwhile, opens the file again.
