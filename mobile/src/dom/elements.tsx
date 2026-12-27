@@ -4,11 +4,11 @@
  */
 
 import {
-  cloneElement, Component, createContext, createRef, Fragment, isValidElement, use, useEffect, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
+  cloneElement, Component, createContext, createRef, Fragment, isValidElement, use, useCallback, useEffect, useImperativeHandle, useInsertionEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore,
   createElement as h, type ComponentRef, type ComponentType, type Context, type ReactElement, type ReactNode, type Ref, type RefObject,
 } from 'react'
 import { Image as Drawing } from 'expo-image'
-import { findNodeHandle, Image, Platform, processColor, ScrollView, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from 'react-native'
+import { findNodeHandle, Image, LayoutAnimation, Platform, processColor, ScrollView, Text, TextInput, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ViewStyle } from 'react-native'
 import Animated, { cubicBezier, linear, steps } from 'react-native-reanimated'
 import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
@@ -23,7 +23,7 @@ import { markup } from './html'
 import { Sound, Video } from './media'
 import { Frame } from './frame'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
-import { UNMEASURED, useRow } from './rows'
+import { LIKELY, useRow } from './rows'
 import { earlier, EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, Reach, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
 import { inlineOf } from './inline'
@@ -359,11 +359,22 @@ function PseudoElement({ node, element, inText }: { node: StyleNode; element: Do
   const drives = useMotion(() => tagOf(view.current), style, true)
   const [hidden] = useState(() => drives && startsHidden(style))
   const text = contentText(node, element)
+  const top = style.sticky?.top
+  const bottom = style.sticky?.bottom
+  const sticks = top !== undefined || bottom !== undefined
+  // `position: sticky` on a pseudo-element, as the fade over rows that pass under a pinned control: held like a box is.
+  useLayoutEffect(() => {
+    const tag = tagOf(view.current)
+    if (tag === undefined || !sticks) return
+    if (element.scrollPart === undefined && !element.solid) { element.solid = true; element.update?.() }
+    stickView(tag, { ...top === undefined ? {} : { top }, ...bottom === undefined ? {} : { bottom } })
+    return () => { stickView(tag, null) }
+  }, [element, sticks, top, bottom])
   if (text === undefined || style.display === 'none') return null
   if (inText && style.box.position !== 'absolute' && text !== '') return <Text style={style.text as never}>{text}</Text>
   if (style.blur > 0 || style.mask !== undefined) return <SeenThrough element={element} style={style} />
   const Box = style.moving ? AnimatedView : View
-  return <Box ref={view} collapsable={!drives} style={(drives ? withoutPose(style, style.box, hidden) : style.box) as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
+  return <Box ref={view} collapsable={!drives && !sticks} style={(drives ? withoutPose(style, style.box, hidden) : style.box) as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
 }
 
 /** A pseudo-element that blurs what lies behind it, seen through its mask. */
@@ -740,7 +751,12 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   element.node = node
   element.drawn = drawing(node)
   // Far rows of a long list hold their height without their content.
-  const held = useRow(element, around.element, style.css['content-visibility'] === 'auto' && given.length > 0, style.display === 'none', typeof style.box.height === 'number' ? style.box.height : undefined)
+  // `eases-display`: a box that comes or goes with `display` does so in a native layout animation, and what stands below
+  // it slides to its place: the steps of a turn folding under their header.
+  const gone = style.display === 'none'
+  const wasGone = useRef(gone)
+  if (wasGone.current !== gone) { wasGone.current = gone; if (style.css['eases-display'] !== undefined) LayoutAnimation.configureNext(EASED_DISPLAY) }
+  const held = useRow(element, around.element, style.css['content-visibility'] === 'auto' && given.length > 0, style.display === 'none', typeof style.box.height === 'number' ? style.box.height : undefined, parseFloat(style.css['contain-intrinsic-block-size'] ?? '') || LIKELY)
   const children = held === undefined ? markedUp : undefined
   const items = held === undefined ? given : []
 
@@ -838,7 +854,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const sunk = deep === 0 ? lined : { ...lined, transform: [{ translateY: deep }, ...(lined.transform as object[] | undefined) ?? []] }
   const sized = firm ? { ...sunk, flexShrink: 0 } : sunk
   const cell = element.columnWidth === undefined ? sized : inColumn(sized, element.columnWidth)
-  const box = held === undefined || held === UNMEASURED ? cell : { ...sized, height: held }
+  const box = held === undefined ? cell : { ...sized, height: held }
   useColumns(element, tag)
   const rendered = useRef(props)
   useLayoutEffect(() => { const before = rendered.current; rendered.current = props; noteProps(element, before, props) })
@@ -866,7 +882,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   // eslint-disable-next-line react-hooks/exhaustive-deps -- one end event per animation, whatever else restyles
   }, [animation, element])
 
-  const attach = (native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }
+  // One function for the element's life: a new one each render would take the view away for the length of every commit,
+  // and a sibling arriving in that commit finds its place among the others by their views.
+  const attach = useCallback((native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }, [element])
   const onLayout = element.layoutListeners.size === 0 ? undefined : (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout
     if (Math.abs(width - element.layout.width) < 0.1 && Math.abs(height - element.layout.height) < 0.1) return
@@ -894,9 +912,6 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     ...typeof props['data-testid'] === 'string' ? { testID: props['data-testid'] } : {},
   }
 
-  // The row keeps its order in the list without room. Its key makes the row that is shown a view of its own: one that was
-  // hidden could be left at the start of the list, over the first message.
-  if (held === UNMEASURED) return <View key="unmeasured" ref={attach} collapsable={false} style={UNSEEN} />
   if (tag === 'br') return around.inText ? '\n' : <Text style={style.text as never}>{'\n'}</Text>
   if (tag === 'svg') return <SvgElement element={element} style={style} props={props} attach={attach} box={plainBox} moving={moving} />
   if (tag === 'input') {
@@ -1079,7 +1094,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
 }
 
 const HOLDS = { position: 'relative' } as const
-const UNSEEN = { display: 'none' } as const
+const EASED_DISPLAY = LayoutAnimation.create(200, 'easeInEaseOut', 'opacity')
 /** `pans: both`: a native scroller moves one way, so a box that scrolls both ways has one for its lines inside. */
 const SIDEWAYS = { flexGrow: 0 } as const
 const AS_WIDE = { minWidth: '100%', flexDirection: 'column' } as const

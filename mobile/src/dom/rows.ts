@@ -2,36 +2,31 @@
  * `content-visibility: auto`: a long list mounts only the rows near the reader.
  *
  * A row's content is dropped while it is far away, and its box holds the height the content last had. A row that never
- * rendered has no known height, and many render nothing at all: it takes no room until it is mounted, from the reader
- * outward, so nothing in the list ever has a height that turns out to be another. The same holds for a row that is
- * hidden, as the steps of a folded turn are: it mounts nothing until it shows. A row whose style states its height is known
- * from the start, and only the first ones, as many as fill a screen, mount with the list.
+ * rendered holds the height its style expects (`contain-intrinsic-block-size`), or the average of the measured rows of
+ * its kind, so the list has its whole length from the
+ * start and the reader scrolls through all of it at once; the content mounts as the row comes near, and the scroller
+ * holds the reader's place when a row above turns out to have another height. A row that is hidden, as the steps of a
+ * folded turn are, mounts nothing until it shows. A row whose style states its height is known from the start, and only
+ * the first ones, as many as fill a screen, mount with the list.
  */
 
 import { startTransition, useLayoutEffect, useRef, useState } from 'react'
-import { reportLayout, window, type DomElement } from './document'
+import { reportLayout, type DomElement } from './document'
 import { getEnv } from './env'
 import { beforePaint } from './priority'
 
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
-const DROP_BEYOND = 12
+const DROP_BEYOND = 4
 /** The same for rows of a stated height: single lines, which mount again at little cost. */
 const DROP_LINE_BEYOND = 4
 /** How far ahead of a scroll rows mount, in milliseconds of its speed, and the most that adds in scrollport heights. */
 const AHEAD_MS = 500
 const AHEAD_MOST = 5
 /** Rows mounted at a time around the reader, nearest first: the ones after them follow with the commit that shows these. */
-const NEAREST = 8
-/** Screens around the reader within which rows are measured in idle time. Those further away wait until the reader comes
- * closer: measuring one costs as much as showing it. */
-const MEASURE_WITHIN = 3
-/** When rows of unknown height mount: before the reader runs out of content, or in idle time. */
-type Pace = 'now' | 'idle'
-/** Rows measured at a time: as many as the reader may need soon, or few enough that a touch does not wait for them. */
-const BATCH = { now: 8, idle: 2 }
-/** How many points of a first screen one more row is counted for, to mount about a screen before the first paint. */
-const LIKELY = 140
+const NEAREST = 3
+/** The height a row is expected to have when its style does not say. */
+export const LIKELY = 140
 /** The same for the rows of an opened fold, which are mostly single lines. */
 const LIKELY_LINE = 40
 /** Rows of each list that mounted in its render under way, which may take several turns; its commit ends the count. */
@@ -43,10 +38,22 @@ function unfolds(list: DomElement): boolean {
   unfolding.set(list, count + 1)
   return true
 }
-/** What {@link useRow} returns for a row whose height nobody knows yet. */
-export const UNMEASURED = -1
+/**
+ * What the rows that were measured came to, by the height their style expects: rows of one kind share it, in whichever
+ * list they stand. A row nobody has measured takes the average of its kind, as the lists of native feeds do.
+ */
+const measured = new Map<number, { sum: number; count: number }>()
+function expected(guess: number): number {
+  const kind = measured.get(guess)
+  return kind === undefined ? guess : Math.round(kind.sum / kind.count)
+}
+function learn(guess: number, height: number): void {
+  const kind = measured.get(guess)
+  if (kind === undefined) measured.set(guess, { sum: height, count: 1 })
+  else { kind.sum += height; kind.count++ }
+}
 
-interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
+interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; guess: number; kept: boolean; readonly drop: number; show(next: boolean): void }
 
 /** The windowed rows of one scroller. */
 class Rows {
@@ -70,6 +77,8 @@ class Rows {
   }
   /** Mount the end of the list before it is painted: a conversation opens at its newest message, and grows there. */
   open(list: DomElement): void {
+    // A list inside a row, as the blocks of a long answer are: the ones in reach of the reader mount, wherever that is.
+    if (this.inRow(list)) { this.update(); return }
     let filled = this.opened ? Infinity : 0
     this.opened = true
     const children = list.children
@@ -79,8 +88,12 @@ class Rows {
       if (row.shown || row.height !== undefined) { if (filled === Infinity) return; continue }
       if (filled !== Infinity && filled >= getEnv().height * 1.2) return
       this.show(row, true)
-      filled += LIKELY
+      filled += row.guess
     }
+  }
+  private inRow(list: DomElement): boolean {
+    for (let around: DomElement | null = list; around !== null && around !== this.scroller; around = around.parentElement) if (this.rows.has(around)) return true
+    return false
   }
   private settling = false
   /** Rows changed height: whoever holds the reader's place hears of it before the new layout is drawn. */
@@ -91,21 +104,6 @@ class Rows {
     queueMicrotask(() => { this.settling = false; reportLayout(list) })
   }
   private show(row: Row, shown: boolean): void { if (row.shown !== shown) { row.shown = shown; row.show(shown) } }
-
-  private idle = 0
-  /** Mount rows of unknown height; the commit that shows them asks for the next ones. */
-  private measure(rows: readonly Row[], pace: Pace): void {
-    (window.cancelIdleCallback as (id: number) => void)(this.idle)
-    if (pace === 'now') { for (const row of rows) this.show(row, true); return }
-    this.idle = (window.requestIdleCallback as (run: () => void) => number)(() => { startTransition(() => { for (const row of rows) this.show(row, true) }) })
-  }
-
-  /** What the rows nobody has measured may take, for whoever asks how much content there is. */
-  waiting(): number {
-    let count = 0
-    for (const row of this.rows.values()) if (!row.shown && row.height === undefined) count++
-    return count * LIKELY
-  }
 
   private seen = { top: 0, at: 0 }
   /** How many points further the scroll gets at its present speed; negative on the way up. */
@@ -123,12 +121,9 @@ class Rows {
     const lead = Math.max(-AHEAD_MOST * screen, Math.min(AHEAD_MOST * screen, this.lead()))
     const near: Row[] = []
     const far: Row[] = []
-    const next: Row[] = []
-    let pace: Pace = 'idle'
     for (const list of new Set([...this.rows.values()].map(row => row.element.parentElement))) {
       if (list === null) continue
-      const all = list.children.map(child => this.rows.get(child)).filter(row => row !== undefined)
-      const rows = all.filter(row => row.shown || row.height !== undefined)
+      const rows = list.children.map(child => this.rows.get(child)).filter(row => row !== undefined)
       // Rows are in flow order, so the first one in reach is found by halving and the rest follow it.
       const box = (at: number): { top: number; bottom: number } => (rows[at] as Row).element.getBoundingClientRect()
       const first = (limit: number): number => {
@@ -140,37 +135,22 @@ class Rows {
       const from = first(frame.top - screen * MOUNT_WITHIN + Math.min(0, lead))
       const to = first(frame.bottom + screen * MOUNT_WITHIN + Math.max(0, lead))
       for (let at = from; at <= Math.min(to, rows.length - 1); at++) near.push(rows[at] as Row)
-      const drop = all[0]?.drop ?? DROP_BEYOND
+      const drop = rows[0]?.drop ?? DROP_BEYOND
       const keepFrom = first(frame.top - screen * drop)
       const keepTo = first(frame.bottom + screen * drop)
-      if (rows.length < all.length) {
-        const reader = rows.length === 0 ? all.length : all.indexOf(rows[Math.min(first(frame.top), rows.length - 1)] as Row)
-        // Without enough measured rows around it the screen would run out of content.
-        const above = rows.length === 0 ? 0 : (frame.top - box(0).top) / screen
-        const below = rows.length === 0 ? 0 : (box(rows.length - 1).bottom - frame.bottom) / screen
-        const waiting = all.map((row, at) => ({ row, at })).filter(({ row, at }) => !row.shown && row.height === undefined && (at < reader ? above : below) < MEASURE_WITHIN)
-        if (waiting.some(({ at }) => (at < reader ? above : below) < MOUNT_WITHIN)) pace = 'now'
-        next.push(...waiting.sort((a, b) => Math.abs(a.at - reader) - Math.abs(b.at - reader)).slice(0, BATCH.now).map(({ row }) => row))
-      }
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
-    if (next.length > 0) this.measure(next.slice(0, BATCH[pace]), pace)
     const missing = near.filter(row => !row.shown)
     if (missing.length === 0 && far.length === 0) return
     const away = missing.map((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return { row, away: Math.max(frame.top - bottom, top - frame.bottom, 0) } }).sort((a, b) => a.away - b.away)
+    // What the reader sees mounts at once; of what lies ahead a few rows with each frame, so that no frame waits long.
     away.forEach(({ row, away: distance }, at) => { if (distance === 0 || at < NEAREST) this.show(row, true) })
+    if (away.length > NEAREST) this.queue()
     if (far.length > 0) startTransition(() => { for (const row of far) this.show(row, false) })
   }
 }
 
 const scrollers = new WeakMap<DomElement, Rows>()
-/**
- * What the rows of a scroller that nobody has measured yet may take: they have no height until then.
- * @param scroller - the scroller.
- * @returns their likely height in points.
- */
-export function unmeasuredHeight(scroller: DomElement): number { return scrollers.get(scroller)?.waiting() ?? 0 }
-
 function rowsOf(element: DomElement): Rows | undefined {
   let scroller = element.parentElement
   while (scroller !== null && scroller.scrollPart === undefined) scroller = scroller.parentElement
@@ -187,16 +167,19 @@ function rowsOf(element: DomElement): Rows | undefined {
  * @param enabled - whether its style asks for `content-visibility: auto`.
  * @param hidden - whether the row is not displayed.
  * @param stated - the height its style states, if it does.
- * @returns the height to hold while the content is dropped, {@link UNMEASURED} before it is known, or undefined while
- *   the content is mounted.
+ * @param guess - the height its style expects before the content was ever measured.
+ * @returns the height to hold while the content is not mounted, or undefined while it is.
  */
-export function useRow(element: DomElement, around: DomElement, enabled: boolean, hidden: boolean, stated?: number): number | undefined {
-  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), height: stated, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
+export function useRow(element: DomElement, around: DomElement, enabled: boolean, hidden: boolean, stated: number | undefined, guess: number): number | undefined {
+  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), height: stated, guess, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
   const [shown, setShown] = useState(row.shown)
   row.show = setShown
+  row.guess = guess
   const [folded, setFolded] = useState(hidden)
   if (folded !== hidden) {
     setFolded(hidden)
+    // A row that is hidden drops its content: nothing else would, as it has no place among the rows any more.
+    if (enabled && hidden && shown) { row.shown = false; setShown(false) }
     if (enabled && !hidden && !shown && unfolds(around)) { row.shown = true; setShown(true) }
   }
   useLayoutEffect(() => {
@@ -204,9 +187,13 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     // Rows of a stated height that come in later mount by their place: one screenful at once is all such a list needs.
     if (stated === undefined) unfolding.delete(around)
     const rows = rowsOf(element)
-    if (rows === undefined) { setShown(true); return }
+    if (rows === undefined) { row.shown = true; setShown(true); return }
     const remove = rows.add(row)
-    const measure = (_width: number, height: number): void => { if (row.shown) row.height = height }
+    const measure = (_width: number, height: number): void => {
+      if (!row.shown) return
+      if (row.height === undefined) learn(row.guess, height)
+      row.height = height
+    }
     // A row the reader touched holds state of its own, such as an opened tool call: it stays.
     const keep = (): void => { row.kept = true }
     element.layoutListeners.add(measure)
@@ -223,5 +210,5 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     if (element.parentElement !== null) rowsOf(element)?.settle(element.parentElement)
   }, [element, shown])
   element.skipped = enabled && !shown
-  return enabled && !shown ? row.height ?? UNMEASURED : undefined
+  return enabled && !shown ? row.height ?? expected(guess) : undefined
 }

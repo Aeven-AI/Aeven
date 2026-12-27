@@ -1,0 +1,5 @@
+/* Added to the web's TurnRail.module.css. On a phone the rail is crowded out and not displayed; as a row it also mounts
+   nothing then, where its ticks, one per message, would be drawn again each time the reader comes to another turn. */
+.slot[data-crowded] .rail {
+  content-visibility: auto;
+}
