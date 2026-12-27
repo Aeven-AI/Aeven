@@ -865,12 +865,22 @@ private class Fold(private val view: View) : Moving, ViewTreeObserver.OnPreDrawL
 }
 
 /** One frame callback for every view that moves. An endless animation nobody can see rests until the screen changes. */
+/** How many frames after a motion's start may run late without the motion skipping ahead. */
+private const val FRESH_FRAMES = 3
+
+/** The most of a motion that one of those frames shows: a frame of a 60 Hz screen. */
+private const val FRAME_MS = 17L
+
 private object Ticker : Choreographer.FrameCallback {
   private val moving = LinkedHashSet<Moving>()
   private val resting = LinkedHashSet<Moving>()
   private val watched = WeakHashMap<ViewTreeObserver, Unit>()
   private var posted = false
   private var frame = 0L
+  /** The wall's time at the last frame. */
+  private var wall = 0L
+  /** The frames still to come that may carry the work of a motion's start. */
+  private var fresh = 0
 
   /**
    * The time to place a view at. While anything moves that is the last frame's: the clock on the wall is ahead of the
@@ -879,8 +889,11 @@ private object Ticker : Choreographer.FrameCallback {
   fun now(): Long = if (moving.isEmpty()) SystemClock.uptimeMillis() else frame
 
   fun add(motion: Moving) {
-    if (moving.isEmpty()) frame = SystemClock.uptimeMillis()
-    moving.add(motion)
+    if (moving.isEmpty()) { frame = SystemClock.uptimeMillis(); wall = frame }
+    // A motion's first frames also lay out and draw what it moves, and after a pause the phone is slow to wake: they
+    // often come late. The time they lose is taken out of the motion's clock, so it starts a moment later and whole,
+    // where it would have started on time and skipped its first steps.
+    if (moving.add(motion)) fresh = FRESH_FRAMES
     post()
   }
 
@@ -910,7 +923,11 @@ private object Ticker : Choreographer.FrameCallback {
 
   override fun doFrame(nanos: Long) {
     posted = false
-    val now = max(frame, nanos / 1_000_000)
+    val real = max(wall, nanos / 1_000_000)
+    val passed = real - wall
+    wall = real
+    val now = frame + if (fresh > 0) min(passed, FRAME_MS) else passed
+    if (fresh > 0) fresh--
     frame = now
     for (motion in moving.toList()) {
       if (!motion.tick(now)) moving.remove(motion)
