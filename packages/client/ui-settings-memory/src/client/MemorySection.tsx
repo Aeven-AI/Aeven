@@ -398,7 +398,9 @@ function groupProjects(
 }
 
 /** One memory. It renders for its own changes only: the section showing or hiding leaves a long list as it is. */
-const MemoryCard = memo(function MemoryCard({ t, memory, now, open, onToggle, editMemory, forgetMemory, addInvariant, openConversation, close, onChange }: {
+const MemoryCard = memo(function MemoryCard({
+  t, memory, now, open, onToggle, editMemory, forgetMemory, addInvariant, openConversation, close, onChange,
+}: {
   readonly t: Translate
   readonly memory: ManagedMemory
   readonly now: number
