@@ -476,7 +476,10 @@
   .navList {
     grid-area: auto;
     flex-direction: row;
-    padding: 0 var(--dsw-aeven-page-inset) 12px;
+    /* A scroller cuts what its cells paint outside it: 6px of room above, taken back by the margin, keeps the selected
+       cell's ring and shadow whole. */
+    margin-top: -6px;
+    padding: 6px var(--dsw-aeven-page-inset) 12px;
     border-bottom: 1px solid var(--dsw-alias-border-l1);
     overflow-x: auto;
     scroll-padding-inline: var(--dsw-aeven-page-inset);
