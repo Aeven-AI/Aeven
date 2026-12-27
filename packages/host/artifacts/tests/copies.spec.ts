@@ -379,6 +379,30 @@ describe('copies of every file a turn produced', () => {
     expect(recorded(session)).toEqual({})
   })
 
+  it('looks for a file this device does not hold once, and again only after the conversation changed', async () => {
+    const session = await edited([SOURCE, STYLES])
+    const looked: string[] = []
+    const files = new (class extends Map<string, { version: string; size: number }> {
+      override get(path: string): { version: string; size: number } | undefined {
+        looked.push(path)
+        return super.get(path)
+      }
+    })([[STYLES, { version: 's1', size: 20 }]])
+    const cloud = await device(session, { files })
+    // The first scan records the copy of the file held here, which changes the conversation once.
+    await cloud.list()
+    await cloud.list()
+    const first = looked.filter(path => path === SOURCE).length
+    expect(first).toBeGreaterThan(0)
+    await cloud.list()
+    await cloud.list()
+    expect(looked.filter(path => path === SOURCE).length).toBe(first)
+    session.append('turn/start', { turn: 2 })
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    await cloud.list()
+    expect(looked.filter(path => path === SOURCE).length).toBeGreaterThan(first)
+  })
+
   it('stores no copy of a file in a shared project\'s folder, which the project\'s file sync carries, and claims nothing for it', async () => {
     const project = '/srv/accounts/.projects/project-1'
     const inProject = `${project}/site/index.ts`

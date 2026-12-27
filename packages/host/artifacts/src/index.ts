@@ -250,6 +250,14 @@ export class ArtifactsService extends TypertRemoteService {
   private copyBudget = 0
   /** File versions a copy was stored or refused for, by conversation, path and version, so each is tried once. */
   private readonly copyTried = new Set<string>()
+  /**
+   * The produced files of each stored conversation that a scan did not find on this device, with the list derived from
+   * the log they were looked for in. A later scan looks for them again only once the log changed: most conversations
+   * another device wrote name files this device never holds, and each failed lookup costs several file system calls.
+   */
+  private readonly producedMissing = new Map<SessionId, { readonly produced: readonly ProducedFile[]; readonly paths: Set<string> }>()
+  /** Stored conversations whose produced files wait in {@link copying} to be looked for, so each waits there once. */
+  private readonly producedQueued = new Set<SessionId>()
 
   /**
    * @param ctx - Host context carrying Session persistence and identity.
@@ -569,23 +577,30 @@ export class ArtifactsService extends TypertRemoteService {
    * @param shown - its artifacts, whose copies follow their own presence check.
    * @param header - the conversation's metadata.
    * @param signal - cancellation.
+   * @param missing - paths an earlier check of the same list did not find here, which are skipped; the paths this
+   *   check does not find are added.
    * @returns the files to consider for a copy; none when copies are off.
    */
   private async producedHere(
     produced: readonly ProducedFile[], shown: readonly Artifact[], header: SessionHeader, signal: AbortSignal,
+    missing?: Set<string>,
   ): Promise<CopyCandidate[]> {
     if (this.config.copyMaxBytes === 0 || produced.length === 0 || this.ctx.get('fs') === undefined) return []
     const listed = new Set(shown.map(item => item.path))
     const locate = this.locator(header, signal)
     const found: CopyCandidate[] = []
     for (const file of produced) {
-      if (listed.has(file.path)) continue
+      if (listed.has(file.path) || missing?.has(file.path) === true) continue
       try {
         const located = await locate(file.path)
-        if (located === undefined || located.info.type !== 'file') continue
+        if (located === undefined || located.info.type !== 'file') {
+          if (!signal.aborted) missing?.add(file.path)
+          continue
+        }
         found.push({ ...file, version: `${String(located.info.version)}:${String(located.info.size ?? '')}` })
       } catch {
         // A path this device cannot resolve or read holds nothing here to copy.
+        if (!signal.aborted) missing?.add(file.path)
       }
     }
     return found
@@ -644,14 +659,19 @@ export class ArtifactsService extends TypertRemoteService {
       return !this.copyTried.has(key(item))
     }
     const wanted = shown.filter(needsCopy)
-    const hasProduced = produced !== undefined && produced.length > 0
+    const known = this.producedMissing.get(header.id)
+    const missing = produced !== undefined && known?.produced === produced ? known.paths : new Set<string>()
+    const hasProduced = produced !== undefined && produced.length > missing.size && !this.producedQueued.has(header.id)
     if (wanted.length === 0 && !hasProduced) return
     const controller = live === undefined ? this.ctx.get('sessionController') : undefined
     if (live === undefined && (controller === undefined || this.copyBudget <= 0)) return
     for (const item of wanted) this.copyTried.add(key(item))
     const user = this.ctx.identityUsers.actingUser()
     // Files whose copies were not recorded are tried again at a later scan; a refused or skipped file is not.
-    const later = (): void => { for (const item of wanted) this.copyTried.delete(key(item)) }
+    const later = (): void => {
+      for (const item of wanted) this.copyTried.delete(key(item))
+    }
+    if (hasProduced) this.producedQueued.add(header.id)
     this.copying = this.copying.then(async () => {
       const signal = this.stopped.signal
       // The conversations queued before this one used the scan's allowance: a later scan takes this one.
@@ -662,8 +682,9 @@ export class ArtifactsService extends TypertRemoteService {
       if (hasProduced) {
         const extra = await this.ctx.identityUsers.runAs(
           user,
-          () => this.producedHere(produced, shown as readonly Artifact[], header, signal),
+          () => this.producedHere(produced, shown as readonly Artifact[], header, signal, missing),
         )
+        if (!signal.aborted) this.producedMissing.set(header.id, { produced, paths: missing })
         for (const item of extra) {
           if (!needsCopy(item)) continue
           this.copyTried.add(key(item))
@@ -733,7 +754,7 @@ export class ArtifactsService extends TypertRemoteService {
       // A failure outside the per-file and recording steps must not reject the chain, which every later copy waits on.
       later()
       this.ctx.logger('artifacts').warn('copies of %s not stored: %s', header.id, error instanceof Error ? error.message : String(error))
-    })
+    }).then(() => { if (hasProduced) this.producedQueued.delete(header.id) })
   }
 
   /** Nothing to open: the list is derived from stored logs on demand. */
@@ -994,6 +1015,7 @@ export class ArtifactsService extends TypertRemoteService {
     for (const id of this.cache.keys()) {
       if (stored.has(id)) continue
       this.cache.delete(id)
+      this.producedMissing.delete(id)
       this.dirty = true
     }
     if (cursor === undefined) this.copyBudget = this.config.copySessionsPerScan
