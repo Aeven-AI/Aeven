@@ -172,6 +172,8 @@ class ChildList {
   private readonly adrift = new Set<DomElement>()
   private coming: DomElement[] = []
   private places: Map<DomElement, number> | undefined
+  /** Whether children were placed since the list was last compared with the views. */
+  private unchecked = false
   /** Set once the parent itself has mounted. */
   settled = false
 
@@ -227,13 +229,22 @@ class ChildList {
           let near = middle
           let other = this.list[near]?.placed()
           while (other === undefined && near > low) other = this.list[--near]?.placed()
-          if (other === undefined || ((other.compareDocumentPosition?.(own as NativeHandle) ?? 4) & 4) !== 0) low = middle + 1
+          // None before the middle has one: a commit takes a view away while it swaps it. The ones after it decide then,
+          // and a child that stands before them stands before the ones without a view too, as earlier messages do.
+          if (other === undefined) {
+            near = middle
+            while (other === undefined && near < this.list.length - 1) other = this.list[++near]?.placed()
+            if (other !== undefined && ((other.compareDocumentPosition?.(own as NativeHandle) ?? 4) & 4) === 0) { high = low; continue }
+          }
+          if (other === undefined || ((other.compareDocumentPosition?.(own as NativeHandle) ?? 4) & 4) !== 0) low = Math.max(middle, near) + 1
           else high = near
         }
         this.list.splice(own === undefined ? this.list.length : low, 0, child)
       }
       this.late.clear()
       this.places = undefined
+      this.unchecked = true
+      if (this.settled) this.ask()
     }
     return this.list
   }
@@ -255,8 +266,31 @@ class ChildList {
     if (asking.size === 0) queueMicrotask(tell)
     asking.add(this)
   }
+  /**
+   * Put the list in the order of the views once the commit that brought children is over. A child placed during the
+   * commit was compared with siblings whose views the commit was still swapping, and may stand anywhere.
+   */
+  private check(): void {
+    this.ordered()
+    this.unchecked = false
+    const runs: { head: NativeHandle | undefined; run: DomElement[] }[] = []
+    let sorted = true
+    for (const child of this.list) {
+      const head = child.placed()
+      const last = runs.at(-1)
+      if (head === undefined && last !== undefined) { last.run.push(child); continue }
+      if (head !== undefined && last?.head !== undefined && ((last.head.compareDocumentPosition?.(head) ?? 4) & 4) === 0) sorted = false
+      runs.push({ head, run: [child] })
+    }
+    if (sorted) return
+    const first = runs[0]?.head === undefined ? runs.shift() : undefined
+    runs.sort((a, b) => (((a.head as NativeHandle).compareDocumentPosition?.(b.head as NativeHandle) ?? 4) & 4) === 0 ? 1 : -1)
+    this.list.splice(0, this.list.length, ...(first?.run ?? []), ...runs.flatMap(({ run }) => run))
+    this.places = undefined
+  }
   /** Children that may stand elsewhere now. */
   moved(): DomElement[] {
+    if (this.unchecked) this.check()
     const gone = this.list.length + this.late.size === 0 || (this.parent.native === null && !this.parent.isConnected)
     return gone ? [] : this.ordered().filter(child => child.takePlace?.() === true)
   }

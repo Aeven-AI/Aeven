@@ -1,6 +1,20 @@
-/* Added to the web's ChatView.module.css. Rows far from the reader keep their height and drop their views. */
+/* Added to the web's ChatView.module.css. Rows far from the reader keep their height and drop their views; one that was
+   never drawn takes the height its kind usually has, so the conversation has its whole length from the start. */
 .flowItem {
   content-visibility: auto;
+  contain-intrinsic-block-size: 240px;
+}
+
+.flowItem[data-chat-flow-kind='turn-process'] {
+  contain-intrinsic-block-size: 45px;
+}
+
+.flowItem[data-chat-flow-kind='turn-tail'] {
+  contain-intrinsic-block-size: 30px;
+}
+
+.flowItem[data-chat-flow-kind='steering'] {
+  contain-intrinsic-block-size: 120px;
 }
 /* `keeps-rows`: the native scroller holds the row at its top edge where the reader has it, whatever changes height above. */
 .column {
