@@ -359,11 +359,22 @@ function PseudoElement({ node, element, inText }: { node: StyleNode; element: Do
   const drives = useMotion(() => tagOf(view.current), style, true)
   const [hidden] = useState(() => drives && startsHidden(style))
   const text = contentText(node, element)
+  const top = style.sticky?.top
+  const bottom = style.sticky?.bottom
+  const sticks = top !== undefined || bottom !== undefined
+  // `position: sticky` on a pseudo-element, as the fade over rows that pass under a pinned control: held like a box is.
+  useLayoutEffect(() => {
+    const tag = tagOf(view.current)
+    if (tag === undefined || !sticks) return
+    if (element.scrollPart === undefined && !element.solid) { element.solid = true; element.update?.() }
+    stickView(tag, { ...top === undefined ? {} : { top }, ...bottom === undefined ? {} : { bottom } })
+    return () => { stickView(tag, null) }
+  }, [element, sticks, top, bottom])
   if (text === undefined || style.display === 'none') return null
   if (inText && style.box.position !== 'absolute' && text !== '') return <Text style={style.text as never}>{text}</Text>
   if (style.blur > 0 || style.mask !== undefined) return <SeenThrough element={element} style={style} />
   const Box = style.moving ? AnimatedView : View
-  return <Box ref={view} collapsable={!drives} style={(drives ? withoutPose(style, style.box, hidden) : style.box) as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
+  return <Box ref={view} collapsable={!drives && !sticks} style={(drives ? withoutPose(style, style.box, hidden) : style.box) as never} pointerEvents="none">{text === '' ? null : <Text style={style.text as never}>{text}</Text>}</Box>
 }
 
 /** A pseudo-element that blurs what lies behind it, seen through its mask. */

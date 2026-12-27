@@ -2,3 +2,14 @@
 .fold {
   folds: rows;
 }
+
+/* The web's track is its clip's height plus the fade. A sum of a percentage and pixels has no native height, so the track
+   is held by the clip's edges instead and reaches the fade's height past its foot. */
+.sessionOverflowFadeTrack {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: calc(-1 * var(--avn-session-overflow-fade));
+  left: 0;
+  height: auto;
+}
