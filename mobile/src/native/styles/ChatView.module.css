@@ -3,6 +3,10 @@
 .flowItem {
   content-visibility: auto;
   contain-intrinsic-block-size: 240px;
+  /* The height a row had is kept by its key between visits; one that states its text is expected as tall as that much
+     text came to in the rows measured so far. */
+  row-key: attr(data-chat-flow-key);
+  row-chars: attr(data-chat-flow-chars);
 }
 
 .flowItem[data-chat-flow-kind='turn-process'] {

@@ -361,6 +361,10 @@ export class DomElement extends DomTarget {
   solid = false
   /** Whether its content is dropped while it is far from the reader; it still counts as having some. */
   skipped = false
+  /** The key a windowed row's height is remembered by, where it states one. */
+  rowKey: string | undefined
+  /** Its index among its siblings when it first rendered. */
+  first = 0
   /** Told when the scrolling content changes size. */
   readonly contentListeners = new Set<() => void>()
   private text = ''
