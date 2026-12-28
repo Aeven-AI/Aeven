@@ -160,6 +160,22 @@ describe('preview route', () => {
 })
 
 describe('present files', () => {
+  it('leaves its record alone when a later scan lists the same files in another order', async () => {
+    const host = await mount()
+    const first = { sessionId: SESSION, path: '/work/a.md', thumb: 'a'.repeat(40) }
+    const second = { sessionId: SESSION, path: '/work/b.md', thumb: 'b'.repeat(40) }
+    await host.thumbs.publishPresent([first, second])
+    const directory = join(host.cacheDir, 'shared', OWNER, 'present')
+    const [name] = await readdir(directory)
+    const file = join(directory, String(name))
+    const written = await readFile(file, 'utf8')
+    await utimes(file, new Date(1000), new Date(1000))
+    await host.thumbs.publishPresent([second, first])
+    expect(await readFile(file, 'utf8')).toBe(written)
+    // Another device takes a record's new time as a change and scans again.
+    expect((await stat(file)).mtimeMs).toBe(1000)
+  })
+
   it('records this device\'s files in the shared folder and reads only the other devices\' records', async () => {
     const host = await mount()
     expect(await host.thumbs.presentElsewhere()).toBeUndefined()
