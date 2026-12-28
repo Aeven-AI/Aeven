@@ -369,7 +369,7 @@ export class DomElement extends DomTarget {
   scrollPart: DomElement | undefined
   /** Whether a box inside depends on this one being a view of its own. */
   solid = false
-  /** Whether a `position: sticky` box before it is held over it, so that box's blurs on Android show this one. */
+  /** Whether a blur in the `position: sticky` box before it shows this one on Android, which then draws as a layer of its own. */
   under = false
   /** Whether its content is dropped while it is far from the reader; it still counts as having some. */
   skipped = false

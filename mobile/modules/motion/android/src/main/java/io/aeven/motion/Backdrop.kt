@@ -20,24 +20,30 @@ import kotlin.math.ceil
 private val BLURS = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 /**
- * A layer of the app that a [Backdrop] over it shows blurred. It draws its children into a node of their own, which the
+ * A layer of the app that a [Backdrop] over it shows blurred. It draws itself and its children into a node of their own, which the
  * screen and the backdrops share, so nothing in it is drawn twice.
  */
 @SuppressLint("ViewConstructor")
 class BackdropSource(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   internal val node: RenderNode? = if (BLURS) RenderNode("backdrop source") else null
 
+  init {
+    // A view group without a background is otherwise not asked to draw itself, only its children.
+    setWillNotDraw(false)
+  }
+
   // React Native places the children. The layout of the `LinearLayout` this view is would stack them from its top.
   override fun onMeasure(widthSpec: Int, heightSpec: Int) = setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
 
-  override fun dispatchDraw(canvas: Canvas) {
-    if (node == null || !canvas.isHardwareAccelerated) return super.dispatchDraw(canvas)
+  // The whole view is recorded, its own background included: a backdrop over a card shows the card's colour.
+  override fun draw(canvas: Canvas) {
+    if (node == null || !canvas.isHardwareAccelerated) return super.draw(canvas)
     node.setPosition(0, 0, width, height)
     val recording = node.beginRecording()
     try {
-      super.dispatchDraw(recording)
+      super.draw(recording)
     } finally {
       node.endRecording()
     }

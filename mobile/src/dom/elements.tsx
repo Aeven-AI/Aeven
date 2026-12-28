@@ -619,9 +619,6 @@ function useSticky(element: DomElement, sticky: Computed['sticky'], side: string
     // It stays within the box around it, which therefore has to be a view of its own.
     const holder = boxParent(element)
     if (holder.scrollPart === undefined && !holder.solid) { holder.solid = true; holder.update?.() }
-    // What a box held at the top lies over is the box after it; an Android blur in the held one shows that box.
-    const under = BackdropView === undefined || top === undefined ? null : element.nextElementSibling
-    if (under !== null && !under.under) { under.under = true; under.update?.() }
     stickView(tag, { ...top === undefined ? {} : { top }, ...bottom === undefined ? {} : { bottom } })
     return () => { stickView(tag, null) }
   }, [element, top, bottom])
@@ -1205,11 +1202,15 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   const target = coveredBehind(element, conversation?.scroller) ? undefined
     : container?.contains(element) === false || inTopLayer(element) ? behindPopups
       : conversation?.scroller.contains(element) === false ? conversation.view : undefined
-  // In the conversation a blur shows the box its held box lies over, as the title of a table does the table's rows.
-  const under = android && target === undefined ? heldOver(element) : undefined
+  // A blur in a box held at the top shows the box that one lies over, as the title of a table does the table's rows.
+  // That box becomes a layer a blur can show when the first blur asks for it.
+  const under = BackdropView === undefined ? undefined : heldOver(element)
   const mounted = useSyncExternalStore(subscribeUnder, readUnder)
   const [tag, setTag] = useState<number | null>(null)
-  useLayoutEffect(() => { setTag(under !== undefined ? tagOf(under.native) ?? null : target === undefined ? null : findNodeHandle(target.current as never) ?? null) }, [target, under, mounted])
+  useLayoutEffect(() => {
+    if (under !== undefined && !under.under) { under.under = true; under.update?.() }
+    setTag(under !== undefined ? tagOf(under.native) ?? null : target === undefined ? null : findNodeHandle(target.current as never) ?? null)
+  }, [target, under, mounted])
   const radius = style.box.borderRadius ?? style.box.borderTopLeftRadius
   // The box's own paint lies over the blur, which would cover it otherwise.
   const inset = typeof style.box.boxShadow === 'string' ? style.box.boxShadow.split(/,(?![^(]*\))/u).filter(shadow => /\binset\b/u.test(shadow)).join(',') : ''
@@ -1245,12 +1246,11 @@ function noteUnder(): void {
   underMounted++
   for (const listener of [...underListeners]) listener()
 }
-/** The box after the `position: sticky` box an element lies in, once that box draws as a layer a blur can show. */
+/** The box after the `position: sticky` box an element lies in: what that box lies over while it is held at the top. */
 function heldOver(element: DomElement): DomElement | undefined {
   for (let node: DomElement | null = element; node !== null && node !== document.body; node = node.parentElement) {
     if (node.node === undefined || compute(node.node).sticky?.top === undefined) continue
-    const next = node.nextElementSibling
-    return next?.under === true ? next : undefined
+    return node.nextElementSibling ?? undefined
   }
   return undefined
 }
