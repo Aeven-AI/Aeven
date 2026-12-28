@@ -6,6 +6,10 @@
 .selectedArrow[data-leaving] {
   animation-duration: 160ms;
 }
+/* A full ring is the selected session's, with its arrow; a session that finished unopened keeps the faint one. */
+.idleMark.unread {
+  opacity: 0.1;
+}
 /* Rows far from the reader keep their height and drop their views: a workspace can hold hundreds of sessions. */
 .sessionRow {
   content-visibility: auto;

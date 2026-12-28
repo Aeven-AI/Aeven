@@ -189,7 +189,7 @@ function SessionsSpecimen({ count }: { count: number }): React.ReactNode {
   const [current, setCurrent] = useState('s0')
   return Array.from({ length: count }, (_, index) => (
     <SessionNodeItem key={index} currentId={current} onOpen={(id) => { setCurrent(id) }} t={((key: string) => key) as never}
-      node={{ id: `s${index}`, title: `Session ${index} with a title that is long enough to be cut`, blank: false, untitled: false, running: false, runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false } as never} />
+      node={{ id: `s${index}`, title: `Session ${index} with a title that is long enough to be cut`, blank: false, untitled: false, running: false, runningSubagentCount: 0, runningJobCount: 0, completed: index === 6, hasActiveSchedule: false } as never} />
   ))
 }
 
