@@ -126,6 +126,12 @@ interface CachedSession {
   readonly produced: readonly ProducedFile[]
   /** Whether the Session's latest turn had ended when its log was read, so its files' versions are copied. */
   readonly settled: boolean
+  /**
+   * The produced files a scan looked for on this device and did not find. Kept with the Session's entry in the cache
+   * file: a restart would otherwise look for the produced files of every stored conversation again, several file
+   * system calls each, most of them for files another device wrote and this one never holds.
+   */
+  readonly missing?: readonly string[]
 }
 
 /** The stored Sessions one scan reads: every one, and those it offers the acting user to check access to. */
@@ -755,7 +761,15 @@ export class ArtifactsService extends TypertRemoteService {
           user,
           () => this.producedHere(produced, shown as readonly Artifact[], header, signal, missing),
         )
-        if (!signal.aborted) this.producedMissing.set(header.id, { produced, paths: missing })
+        if (!signal.aborted) {
+          this.producedMissing.set(header.id, { produced, paths: missing })
+          const entry = this.cache.get(header.id)
+          if (entry?.produced === produced && (entry.missing?.length ?? 0) !== missing.size) {
+            this.cache.set(header.id, { ...entry, missing: [...missing] })
+            this.dirty = true
+            this.save()
+          }
+        }
         for (const item of extra) {
           if (!needsCopy(item)) continue
           this.copyTried.add(key(item))
@@ -1513,6 +1527,10 @@ export class ArtifactsService extends TypertRemoteService {
           && typeof entry.settled === 'boolean'
         if (typeof entry.revision === 'string' && complete) {
           this.cache.set(id as SessionId, entry)
+          if (Array.isArray(entry.missing)) {
+            const paths = new Set<string>(entry.missing)
+            this.producedMissing.set(id as SessionId, { produced: entry.produced, paths })
+          }
         }
       }
       for (const [account, answer] of Object.entries(parsed.answers ?? {})) {

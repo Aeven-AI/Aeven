@@ -201,6 +201,16 @@ async function presentStamp(directory: string, own: string): Promise<string> {
   return stamps.join('|')
 }
 
+/**
+ * @param left - one string.
+ * @param right - another.
+ * @returns their order by UTF-16 code units, the same on every device whatever its locale.
+ */
+function compareCodeUnits(left: string, right: string): number {
+  if (left === right) return 0
+  return left < right ? -1 : 1
+}
+
 /** Kinds a stored copy is drawn for: whole files. A page's copy lacks the folder it loads its parts from. */
 const COPY_KINDS: ReadonlySet<PreviewKind> = new Set(['image', 'pdf', 'office', 'text', 'video'])
 
@@ -1038,7 +1048,12 @@ export function apply(ctx: Context, config: Config): void {
       }
       for (const [bucket, bucketFiles] of byBucket) {
         void share(bucket)
-        const body = JSON.stringify(bucketFiles)
+        // One order for one set of files: scans list them in the order of the account they ran as, and a record
+        // rewritten in another order would send every other device scanning again, which rewrites theirs in turn.
+        const inOrder = [...bucketFiles].sort((left, right) => (
+          compareCodeUnits(left.sessionId, right.sessionId) || compareCodeUnits(left.path, right.path)
+        ))
+        const body = JSON.stringify(inOrder)
         if (published.get(bucket) === body) continue
         const file = join(folderOf(bucket), 'present', deviceRecord)
         try {

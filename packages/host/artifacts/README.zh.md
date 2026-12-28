@@ -91,7 +91,7 @@ Session 制作的应用按其文件夹的 `index.html` 列出；该文件由项�
 
 ### 推导列表与分页
 
-`collectArtifacts` 把一个 Session 日志折叠为其产物。`list` 按存储修订版本保留每个 Session 的结果，存于内存和 `cacheFile`（经临时文件名写入，每次只写一个），并忘记已从存储中消失的 Session，同时保留其他账户的条目。一页在读取 `readsPerPage` 个日志后结束，因此冷扫描在较旧日志尚未读取时就能返回最初的卡片，热扫描一次调用即可返回。每个账户最近一次完整的应答保存在内存和 `cacheFile` 中：之后的首页调用（包括重启后的第一次）立即返回它，覆盖所有页的扫描在其后重新运行，产物有变化的每个 Session 以 `artifacts/change` 通告。在别处发生的三类更改无需访问即会通告：应用的发布、重命名或取消发布（`app-preview/published`）立即通告；另一台设备写入的对话（`session-handoff/imported`）以及另一台设备持有的文件（`artifact-previews/present`）在暂停 `followDelayMs` 后通告。后台扫描与刷新扫描逐页读取，页与页之间让出事件循环，读完最后一页后记录本设备持有的文件。存在性检查与扫描并行运行，每批 25 个 Session，批与批之间让出事件循环，每个文件夹只检查一次 skill 源文件。
+`collectArtifacts` 把一个 Session 日志折叠为其产物。`list` 按存储修订版本保留每个 Session 的结果，存于内存和 `cacheFile`（经临时文件名写入，每次只写一个），其中包括扫描时在本设备上未找到的产出文件，因此只要该 Session 的日志没有变化，重启后就不会再次查找它们，并忘记已从存储中消失的 Session，同时保留其他账户的条目。一页在读取 `readsPerPage` 个日志后结束，因此冷扫描在较旧日志尚未读取时就能返回最初的卡片，热扫描一次调用即可返回。每个账户最近一次完整的应答保存在内存和 `cacheFile` 中：之后的首页调用（包括重启后的第一次）立即返回它，覆盖所有页的扫描在其后重新运行，产物有变化的每个 Session 以 `artifacts/change` 通告。在别处发生的三类更改无需访问即会通告：应用的发布、重命名或取消发布（`app-preview/published`）立即通告；另一台设备写入的对话（`session-handoff/imported`）以及另一台设备持有的文件（`artifact-previews/present`）在暂停 `followDelayMs` 后通告。后台扫描与刷新扫描逐页读取，页与页之间让出事件循环，读完最后一页后记录本设备持有的文件。存在性检查与扫描并行运行，每批 25 个 Session，批与批之间让出事件循环，每个文件夹只检查一次 skill 源文件。
 
 ### 搜索索引
 

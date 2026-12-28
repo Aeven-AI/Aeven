@@ -3,7 +3,10 @@
  * into the attachment store by the device that holds it and recorded in the conversation, so a device that never held
  * the file lists it with a copy to open.
  */
-import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createMessage, createToolResultMessage, ToolCallId } from '@aeven/llm'
 import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
@@ -401,6 +404,40 @@ describe('copies of every file a turn produced', () => {
     session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
     await cloud.list()
     expect(looked.filter(path => path === SOURCE).length).toBeGreaterThan(first)
+  })
+
+  it('does not look again after a restart for a file this device did not hold, while the conversation stands still', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'artifacts-missing-'))
+    try {
+      const cacheFile = join(folder, 'lists.json')
+      const session = await edited([SOURCE])
+      const looked: string[] = []
+      const files = new (class extends Map<string, { version: string; size: number }> {
+        override get(path: string): { version: string; size: number } | undefined {
+          looked.push(path)
+          return super.get(path)
+        }
+      })()
+      const before = await device(session, { files, config: { cacheFile } })
+      await before.list()
+      // The cache file is written a moment after the change.
+      await vi.waitFor(async () => { expect(await readFile(cacheFile, 'utf8')).toContain('"missing"') }, { timeout: 5_000 })
+      const first = looked.length
+      expect(first).toBeGreaterThan(0)
+
+      const after = await device(session, { files, config: { cacheFile } })
+      await after.list()
+      await after.list()
+      // The list itself still asks whether the file is here; the copies' own search for it is what a restart repeated.
+      const listed = looked.length - first
+      const again = await device(session, { files, config: {} })
+      const start = looked.length
+      await again.list()
+      await again.list()
+      expect(listed).toBeLessThan(looked.length - start)
+    } finally {
+      await rm(folder, { recursive: true, force: true })
+    }
   })
 
   it('stores no copy of a file in a shared project\'s folder, which the project\'s file sync carries, and claims nothing for it', async () => {
