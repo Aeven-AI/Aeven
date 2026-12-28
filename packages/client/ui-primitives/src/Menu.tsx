@@ -20,6 +20,11 @@ export interface MenuItem {
   danger?: boolean
   /** Nested card opened to the right on hover/focus. */
   submenu?: readonly MenuItem[]
+  /**
+   * Choosing the row opens something in the main area, such as a New Session: the row carries `data-opens-in-place`,
+   * which a panel laid over that area reads to get out of the way.
+   */
+  opens?: boolean
 }
 
 /** Hairline between item groups (not selectable). */
@@ -328,6 +333,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
             role="menuitem"
             className={clsx(css.item, selected && css.selected, entry.danger === true && css.danger)}
             data-has-description={entry.description === undefined ? undefined : ''}
+            data-opens-in-place={entry.opens === true ? '' : undefined}
             disabled={entry.disabled}
             aria-haspopup={hasSub ? 'menu' : undefined}
             aria-expanded={hasSub ? subOpen : undefined}

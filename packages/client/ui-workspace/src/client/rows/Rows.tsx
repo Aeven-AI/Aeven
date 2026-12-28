@@ -271,7 +271,7 @@ const ProjectRow = memo(function ProjectRow({ group, actions, menu, drag, t, lat
   ]
   // New chat leads whichever menu the row has; a row with no other entry still gets the menu for it.
   const menuItems: readonly MenuEntry[] = [
-    ...offersNew ? [{ id: 'new-session', label: t('actions.newSession.tooltip'), icon: <IconChatPlusAnimated /> }] : [],
+    ...offersNew ? [{ id: 'new-session', label: t('actions.newSession.tooltip'), icon: <IconChatPlusAnimated />, opens: true }] : [],
     ...menu?.items ?? (actions === undefined ? [] : workspaceMenuItems),
   ]
   return (
