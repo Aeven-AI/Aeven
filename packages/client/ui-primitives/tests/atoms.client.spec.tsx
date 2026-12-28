@@ -182,6 +182,20 @@ describe('Menu', () => {
     expect(onSelect).toHaveBeenCalledWith('del')
   })
 
+  it('closeOnPointerLeave stays open when a finger leaves, as it does at the end of every tap', () => {
+    vi.useFakeTimers()
+    try {
+      const onClose = vi.fn()
+      render(<Menu open closeOnPointerLeave anchor={<span>trigger</span>} items={items} onSelect={() => {}} onClose={onClose} />)
+      const wrapper = screen.getByText('trigger').parentElement as HTMLElement
+      fireEvent.pointerLeave(wrapper, { pointerType: 'touch' })
+      act(() => { vi.advanceTimersByTime(POINTER_GRACE_MS * 10) })
+      expect(onClose).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('closeOnPointerLeave closes a grace after the pointer leaves trigger and list; default never does', () => {
     vi.useFakeTimers()
     try {
