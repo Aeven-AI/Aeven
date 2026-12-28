@@ -12,11 +12,11 @@ Status: implemented
 
 `publishPresent` 在把记录与上次写入的记录比较之前，先按 Session id、再按路径（UTF-16 码元顺序）对记录中的文件排序。同一批文件在每台设备上、对每个成员都得到同一份记录，因此没有新发现的扫描不写入任何内容，其他设备也不会扫描。
 
-## 否决的方案
+## 考虑过的替代方案
 
 - 在读取方把记录作为集合比较：每个读取方都要解析每份到达的记录，而写入方仍会重写文件并由文件同步传送。
 - 在由其他设备的记录引发的扫描之间加入停顿：这种往复会以更慢的节奏继续。
 
-## 证据
+## 影响
 
-`route.spec.ts` 的 “leaves its record alone when a later scan lists the same files in another order” 在未排序的写入方上失败。
+设备在此改动后的第一次扫描会按新顺序重写一次自己的记录，其他每台设备为此扫描一次。`route.spec.ts` 的 “leaves its record alone when a later scan lists the same files in another order” 在未排序的写入方上失败。
