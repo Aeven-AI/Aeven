@@ -725,6 +725,7 @@ function madeOf(element: DomElement): ReactNode[] {
 }
 
 function HostElement({ tag, props: asked, made }: { tag: string; props: Props; made?: DomElement }): ReactNode {
+  if (process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') countRender(tag, asked)
   const around = use(SurroundingsContext) ?? bodySurroundings()
   const [, rerender] = useReducer((count: number) => count + 1, 0)
   const [element] = useState(() => made ?? new DomElement(tag))
@@ -1609,6 +1610,14 @@ function Placed({ shared, box, place, children }: { shared: object; box: object;
       {children(style, (width, height) => { setFile({ width, height }) })}
     </View>
   )
+}
+
+/** An inspect build counts renders by tag and first class while `__renders` is set, to find what renders without need. */
+function countRender(tag: string, props: Props): void {
+  const counts = (globalThis as { __renders?: Record<string, number> }).__renders
+  if (counts === undefined) return
+  const name = `${tag}.${typeof props['className'] === 'string' ? (props['className'].split(' ')[0] ?? '').replace(/_[0-9a-f]+$/u, '') : ''}`
+  counts[name] = (counts[name] ?? 0) + 1
 }
 
 /** The sizes of the files read for pictures without a stated box: one drawn again has its size, and so its row its height, at once. */

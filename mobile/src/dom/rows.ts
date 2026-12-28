@@ -13,6 +13,7 @@
  */
 
 import { startTransition, useLayoutEffect, useRef, useState } from 'react'
+import { restViews } from '../../modules/motion'
 import { reportLayout, window, type DomElement } from './document'
 import { getEnv } from './env'
 import { beforePaint } from './priority'
@@ -256,6 +257,8 @@ class Rows {
   /** A row's content came in or went. */
   landed(row: Row): void {
     row.ahead = false
+    // A row that came in far from the reader had no view to rest when it was found far.
+    if (row.element.far) { rest(row.element); flushRest() }
     if (this.ahead.delete(row) && this.ahead.size === 0) this.queue()
   }
 
@@ -300,6 +303,7 @@ class Rows {
       if (close?.from !== closeFrom || close.to !== closeTo || close.rows !== rows) {
         this.close.set(list, { from: closeFrom, to: closeTo, rows })
         rows.forEach((row, at) => { setFar(row.element, at < closeFrom || at > closeTo) })
+        flushRest()
       }
       if (still) {
         const outFrom = first(frame.top - screen * REST_WITHIN)
@@ -333,7 +337,22 @@ class Rows {
 function setFar(element: DomElement, far: boolean): void {
   if (element.far === far) return
   element.far = far
+  rest(element)
   for (const listener of [...element.farListeners]) listener()
+}
+
+const toRest: number[] = []
+const toWake: number[] = []
+
+/** Queues a row's view for the native side: one that is far comes to rest, one that is near is shown again. */
+function rest(element: DomElement): void {
+  const tag = element.native?.__nativeTag
+  if (typeof tag === 'number') (element.far ? toRest : toWake).push(tag)
+}
+
+function flushRest(): void {
+  if (toRest.length === 0 && toWake.length === 0) return
+  restViews(toRest.splice(0), toWake.splice(0))
 }
 
 /**
