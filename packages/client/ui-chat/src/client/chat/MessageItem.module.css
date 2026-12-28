@@ -39,12 +39,9 @@
   align-items: flex-end;
   gap: 8px;
   min-width: 0;
-  /* Keep short prompts compact while allowing long prompts to use most of the
-     Aeven reading column or a user-dragged width. */
-  max-width: min(
-    calc(var(--avn-chat-content-width, var(--dsw-aeven-chat-width)) * 0.72),
-    86%
-  );
+  /* A short prompt stays as wide as its text; a long one takes the whole
+     reading column, as its editor does. */
+  max-width: 100%;
 }
 .bubble {
   /* The stack owns the cap; percentage keeps narrow windows sane. */
