@@ -488,6 +488,20 @@ describe('produced images (#761)', () => {
     expect(view.container.querySelector('[data-created-files]')).toBeNull()
   })
 
+  it('opens an image drawn from its URL in the lightbox, not in the Files sidebar', () => {
+    const openFile = vi.fn()
+    const previewFile = vi.fn().mockResolvedValue('shown')
+    const labels = { dialog: 'Preview', close: 'Close', previous: 'Previous', next: 'Next', download: 'Download' }
+    const view = render(<ProducedFiles {...props} openFile={openFile} previewFile={previewFile} lightboxLabels={() => labels as never}
+      matched={[{ path: 'photo.png', created: true }]} />)
+
+    fireEvent.click(view.container.querySelector('[data-produced-images="1"] button') as HTMLElement)
+
+    expect(document.querySelector('[role="dialog"][aria-label="Preview"]')).not.toBeNull()
+    expect(openFile).not.toHaveBeenCalled()
+    expect(previewFile).not.toHaveBeenCalled()
+  })
+
   it('leaves out an image a reply of the Turn shows in its text, and keeps its row in the file table', () => {
     const renderImages = vi.fn().mockReturnValue(<span data-testid="rendered" />)
     const view = render(<ProducedFiles {...props} renderImages={renderImages} turn={turnLocation(3, undefined)}
