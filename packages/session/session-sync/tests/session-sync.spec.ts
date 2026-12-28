@@ -1908,6 +1908,27 @@ describe('attachments of synced conversations', () => {
     expect(searches()).toBeGreaterThan(first)
   })
 
+  it('searches the stored text of a conversation for a requested attachment where the backend keeps one', async () => {
+    const network = new MemorySyncNetwork()
+    const storeA = new MemoryAttachments()
+    const id = storeA.hold(new Uint8Array([5, 5, 5]))
+    const homeA = new MemoryPersistence()
+    homeA.start('cites', Date.now(), 1)
+    const stored = Object.assign(homeA, {
+      supportsRawArtifacts: true,
+      readRaw: vi.fn(async () => ({ content: `{"attachmentId":"${id}"}\n` })),
+    })
+    const a = new SessionMirror(OWNER, network.device().asSync(), stored as never, tuning, vi.fn(), storeA as never)
+    const storeB = new MemoryAttachments()
+    const b = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, tuning, vi.fn(), storeB as never)
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    // The parsed events cite nothing, so only the stored text can have answered the request.
+    await expect(b.fetchAttachment(id)).resolves.toBe(true)
+    expect(stored.readRaw).toHaveBeenCalledWith('cites')
+  })
+
   it.each(['repeated', 'interleaved'])('recovers a hash-verified attachment from %s publication chunks', async (order) => {
     const network = new MemorySyncNetwork()
     const source = new MemoryAttachments()

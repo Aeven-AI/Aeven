@@ -61,7 +61,12 @@ async function harness(options: HarnessOptions = {}) {
   const list = vi.fn(async () => listed)
   const load = vi.fn(() => { throw new Error('event bodies must not be loaded') })
   const inspect = vi.fn(() => { throw new Error('event bodies must not be inspected') })
-  ctx.provide('sessionPersistence', { list, load, inspect } as never)
+  /** One session read where it is stored, as the registry reads a header it has not seen. */
+  const snapshot = async (id: SessionId) => {
+    const header = listed.find(candidate => candidate.id === id)
+    return header === undefined ? undefined : { header, revision: 'r1' }
+  }
+  ctx.provide('sessionPersistence', { list, snapshot, load, inspect } as never)
 
   if (options.sessionStore === true) {
     await ctx.plugin(SessionStore)
@@ -715,6 +720,18 @@ describe('Workspace session ordering', () => {
     await workspace.attachSession(SessionId('s1'))
     expect(workspace.sessionIds).toEqual(['s2', 's1'])
     expect(storedRecord(result.pool, workspace.id).sessionIds).toEqual(['s2', 's1'])
+  })
+
+  it('reads a session it has not seen where it is stored, without listing every stored session', async () => {
+    const dir = await makeDir('attach-unseen')
+    const result = await harness()
+    const workspace = await result.registry.create(dir)
+    // Stored after the registry started, as a conversation another device wrote arrives.
+    result.setSessions([header('s1', dir, 1), header('s2', dir, 2)])
+    const listings = result.list.mock.calls.length
+    await workspace.attachSession(SessionId('s2'))
+    expect(workspace.sessionIds).toEqual(['s2'])
+    expect(result.list.mock.calls.length).toBe(listings)
   })
 
   it('moves one id before an anchor or to the end, durably', async () => {

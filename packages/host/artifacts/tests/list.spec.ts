@@ -64,10 +64,11 @@ async function mount(
   const header = (stored: Stored) => ({
     ...stored.session.header, createdAt: stored.createdAt, owner: stored.owner, ...stored.cwd === undefined ? {} : { cwd: stored.cwd },
   })
-  const listSnapshots = vi.fn(async () => sessions.map(stored => ({ header: header(stored), revision: `r${String(stored.session.snapshotEvents().length)}` })))
+  const storedNow = async () => sessions.map(stored => ({ header: header(stored), revision: `r${String(stored.session.snapshotEvents().length)}` }))
+  const listSnapshots = vi.fn(storedNow)
   ctx.provide('sessionPersistence', {
     listSnapshots,
-    snapshot: async (id: string) => (await listSnapshots()).find(entry => entry.header.id === id),
+    snapshot: async (id: string) => (await storedNow()).find(entry => entry.header.id === id),
     inspect: async (id: string) => {
       const stored = sessions.find(entry => entry.session.header.id === id) as Stored
       return { meta: header(stored), inheritedEventCount: SessionLogOffset(0), events: stored.session.snapshotEvents() }
@@ -146,6 +147,21 @@ describe('what another device did reaches an open page', () => {
     ctx.emit('session-handoff/imported', 'account-1', SessionId('s2'))
     await vi.waitFor(() => { expect(changes.map(([id, items]) => [id, items.map(item => item.path)])).toEqual([['s2', ['/work/b.md']]]) })
     expect((await listAs('account-1')).items.map(item => item.path)).toEqual(['/work/b.md', '/work/a.md'])
+  })
+
+  it('makes a conversation that ran elsewhere searchable without listing every stored conversation again', async () => {
+    const sessions = [await made('s1', 1000, ['/work/a.md'], 'account-1')]
+    const { ctx, listAs, searchAs, listSnapshots, changes } = await mount(sessions, new Set(['/work/a.md', '/work/b.md']), new Set(), undefined, { followDelayMs: 20 })
+    await listAs('account-1')
+    await vi.waitFor(async () => { expect((await searchAs('account-1', 'a.md')).complete).toBe(true) })
+    sessions.unshift(await made('s2', 2000, ['/work/b.md'], 'account-1'))
+    const listings = listSnapshots.mock.calls.length
+    ctx.emit('session-handoff/imported', 'account-1', SessionId('s2'))
+    await vi.waitFor(() => { expect(changes.map(([id]) => id)).toEqual(['s2']) })
+    // The index update the arrival started has had its turns by now.
+    await new Promise((resolve) => { setTimeout(resolve, 50) })
+    expect(listSnapshots.mock.calls.length).toBe(listings)
+    expect((await searchAs('account-1', 'b.md')).ids).toHaveLength(1)
   })
 
   it('announces the files another device now holds when its record arrives', async () => {

@@ -160,6 +160,17 @@ export class SearchIndex {
   }
 
   /**
+   * Read one Session's indexed revision, without reading the other Sessions' rows.
+   * @param session - a Session.
+   * @returns the revision its documents were built from, or undefined when it is not indexed.
+   */
+  async revision(session: string): Promise<string | undefined> {
+    const db = await this.open()
+    const row = db.prepare('SELECT revision FROM sessions WHERE session = ?').get(session) as { revision: string } | undefined
+    return row?.revision
+  }
+
+  /**
    * Replace one Session's documents, in one transaction.
    * @param session - the Session.
    * @param revision - the stored revision the documents were built from.

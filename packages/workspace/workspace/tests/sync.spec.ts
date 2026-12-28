@@ -49,6 +49,7 @@ async function device(
   ctx.provide('storageDomain', facility)
   ctx.provide('sessionPersistence', {
     list: () => Promise.resolve(headers),
+    snapshot: (id: string) => Promise.resolve(headers.map(header => ({ header, revision: 'r1' })).find(entry => entry.header.id === id)),
     load: () => { throw new Error('unused') },
     inspect: () => { throw new Error('unused') },
   } as never)
