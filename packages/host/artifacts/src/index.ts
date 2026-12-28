@@ -1527,7 +1527,10 @@ export class ArtifactsService extends TypertRemoteService {
           && typeof entry.settled === 'boolean'
         if (typeof entry.revision === 'string' && complete) {
           this.cache.set(id as SessionId, entry)
-          if (Array.isArray(entry.missing)) this.producedMissing.set(id as SessionId, { produced: entry.produced, paths: new Set(entry.missing) })
+          if (Array.isArray(entry.missing)) {
+            const paths = new Set<string>(entry.missing)
+            this.producedMissing.set(id as SessionId, { produced: entry.produced, paths })
+          }
         }
       }
       for (const [account, answer] of Object.entries(parsed.answers ?? {})) {
