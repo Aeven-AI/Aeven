@@ -23,6 +23,16 @@
   min-width: 0;
 }
 
+/* The web seats two images in a row with `calc(50% - 6px)`, and three with `calc(33.333% - 8px)`. A sum of a percentage
+   and pixels is no native width, so the share is stated alone, small enough to leave the gaps their room; the images
+   grow into the rest. */
+.imageFrame {
+  flex-basis: 48%;
+}
+.images[data-produced-images='3'] .imageFrame {
+  flex-basis: 30%;
+}
+
 /* Sideways a card can be as high as the room for it, where a name that stays in sight would lie on the card's buttons. */
 @media (orientation: landscape) and (max-height: 500px) {
   .header {

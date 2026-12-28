@@ -910,7 +910,9 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const shared = {
     ref: attach,
     ...onLayout === undefined ? {} : { onLayout },
-    ...listens || drives || sticks || style.css['folds'] !== undefined || style.css['keeps-rows'] !== undefined || style.css['rides-keyboard'] !== undefined || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
+    // A box that lets taps through is a view from its first render. One that becomes a view later, as the box around a
+    // `position: sticky` one does, is created without the `pointer-events` it already had and takes the taps itself.
+    ...listens || drives || sticks || style.box.pointerEvents !== undefined || style.css['folds'] !== undefined || style.css['keeps-rows'] !== undefined || style.css['rides-keyboard'] !== undefined || element.solid || mask !== undefined || typeof props['id'] === 'string' || onLayout !== undefined ? { collapsable: false } : {},
     ...clickable ? {
       accessible: true, accessibilityRole: (typeof props['role'] === 'string' ? ROLE_NAMES[props['role']] : undefined) ?? ROLES[tag] ?? 'button',
       accessibilityState: { disabled: props['disabled'] === true, ...typeof props['aria-expanded'] === 'boolean' ? { expanded: props['aria-expanded'] } : {}, ...typeof props['aria-checked'] === 'boolean' ? { checked: props['aria-checked'] } : {} },
