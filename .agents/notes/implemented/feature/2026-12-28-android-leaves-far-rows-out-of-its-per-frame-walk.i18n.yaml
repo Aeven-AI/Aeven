@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-28-android-leaves-far-rows-out-of-its-per-frame-walk.md
+2026-12-28-android-leaves-far-rows-out-of-its-per-frame-walk.md: b9743a1f566da6c59dd404407d0df2445b3f2068
+2026-12-28-android-leaves-far-rows-out-of-its-per-frame-walk.zh.md: 5edbba02b8d96b780a993d3b615aa93b4fa3ff70
