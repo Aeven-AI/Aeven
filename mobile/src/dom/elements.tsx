@@ -14,7 +14,7 @@ import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, handedApart, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
-import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, LayoutObserver, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
+import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, LayoutObserver, noteArrived, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
 import { BackdropSource, BackdropView, canMove, foldView, HazeView, keepRows, maskView, moveView, onFolded, rideView, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
@@ -893,7 +893,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
 
   // One function for the element's life: a new one each render would take the view away for the length of every commit,
   // and a sibling arriving in that commit finds its place among the others by their views.
-  const attach = useCallback((native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }, [element])
+  const attach = useCallback((native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; noteArrived(); owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }, [element])
   const onLayout = element.layoutListeners.size === 0 ? undefined : (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout
     if (Math.abs(width - element.layout.width) < 0.1 && Math.abs(height - element.layout.height) < 0.1) return

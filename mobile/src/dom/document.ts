@@ -165,6 +165,11 @@ export class DomList extends Array<DomElement> {
  * React mounts siblings in order and before their parent, so the first arrivals need no comparison. A child arriving at
  * a settled parent is placed by comparing native views, from the end, where most insertions land.
  */
+/** Counts the views that arrived: a child without a view can only have got one since the count last changed. */
+let arrived = 0
+/** A view arrived for an element. */
+export function noteArrived(): void { arrived++ }
+
 class ChildList {
   private readonly list = new DomList()
   private readonly late = new Set<DomElement>()
@@ -209,9 +214,14 @@ class ChildList {
     this.changed()
     if (treeObservers.size > 0) noteChild(this.parent, child, false)
   }
+  /** {@link arrived} when the children without a view were last looked at. */
+  private looked = -1
   ordered(): DomList {
-    // A child that has its view now is placed by it, like one that arrives.
-    for (const child of this.adrift) {
+    // A child that has its view now is placed by it, like one that arrives. A long conversation holds hundreds of rows
+    // without a view, and this is asked many times in every frame of a scroll: they are looked at when a view arrived.
+    const look = this.looked !== arrived
+    this.looked = arrived
+    if (look) for (const child of this.adrift) {
       if (child.placed() === undefined) continue
       this.adrift.delete(child)
       this.list.splice(this.list.indexOf(child), 1)
@@ -1076,6 +1086,8 @@ export function checkVisibility(): void {
 
 class VisibilityObserver {
   private readonly seen = new Map<DomElement, boolean | undefined>()
+  /** The targets not known to be outside: the ones inside, and the ones not looked at yet. */
+  private readonly open = new Set<DomElement>()
   private readonly check = (): void => {
     const scroller = this.options?.root as DomElement | null | undefined
     const root = scroller?.getBoundingClientRect() ?? new DomRect(0, 0, getEnv().width, getEnv().height)
@@ -1085,39 +1097,59 @@ class VisibilityObserver {
     const right = margin[1] ?? top
     const bottom = margin[2] ?? top
     const left = margin[3] ?? right
-    const changes: unknown[] = []
-    const far = this.far(root.top - top, root.bottom + bottom)
-    for (const [target, before] of this.seen) {
-      // One that was outside and stands among siblings that are outside still is.
-      if (before === false && far.has(target)) continue
+    const changes: { readonly boundingClientRect: DomRect }[] = []
+    // One that was outside and stands among siblings that are outside still is: only the others are measured.
+    const near = new Set(this.open)
+    this.reach(root.top - top, root.bottom + bottom, near)
+    for (const target of near) {
+      const before = this.seen.get(target)
       const seat = target.getBoundingClientRect()
       const rect = ahead === 0 ? seat : new DomRect(seat.x, seat.y - ahead, seat.width, seat.height)
       const height = Math.min(rect.bottom, root.bottom + bottom) - Math.max(rect.top, root.top - top)
       const inside = height >= 0 && rect.right >= root.left - left && rect.left <= root.right + right && target.isConnected
+      if (inside) this.open.add(target)
+      else this.open.delete(target)
       if (inside === before) continue
       this.seen.set(target, inside)
-      changes.push({ target, isIntersecting: inside, intersectionRatio: inside ? rect.height === 0 ? 1 : Math.min(1, height / rect.height) : 0, boundingClientRect: rect, rootBounds: root, intersectionRect: rect })
+      changes.push({ target, isIntersecting: inside, intersectionRatio: inside ? rect.height === 0 ? 1 : Math.min(1, height / rect.height) : 0, boundingClientRect: rect, rootBounds: root, intersectionRect: rect } as { readonly boundingClientRect: DomRect })
     }
-    if (changes.length > 0) this.callback(changes, this)
+    if (changes.length > 0) this.callback(changes.sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top), this)
   }
   /**
-   * The targets that cannot be between two heights, found without measuring them: targets that are children of one
-   * element stand in its order, so halving finds the ones around those heights, and the others are above or below. A
-   * conversation watches each of its rows, and measuring them all on every frame of a scroll cost more the longer it was.
-   * A list across, or one that wraps, is measured whole.
+   * Watched children of one element, in its order, and the targets that stand alone. Kept between frames: a conversation
+   * watches each of its rows, and going through them all on every frame of a scroll cost more the longer it was.
    */
-  private far(from: number, to: number): Set<DomElement> {
-    const far = new Set<DomElement>()
-    const lists = new Map<DomElement, number>()
-    for (const target of this.seen.keys()) if (target.parentElement !== null) lists.set(target.parentElement, (lists.get(target.parentElement) ?? 0) + 1)
-    for (const [list, count] of lists) {
+  private groups: { readonly lists: readonly { readonly list: DomElement; readonly children: DomList; readonly count: number; readonly first: DomElement | undefined; readonly last: DomElement | undefined; readonly rows: readonly DomElement[] }[]; readonly loose: readonly DomElement[] } | undefined
+  private grouped(): NonNullable<VisibilityObserver['groups']> {
+    const kept = this.groups
+    if (kept?.lists.every(({ list, children, count, first, last }) => { const now = list.children; return now === children && now.length === count && now[0] === first && now[now.length - 1] === last }) === true) return kept
+    const counts = new Map<DomElement, number>()
+    for (const target of this.seen.keys()) if (target.parentElement !== null) counts.set(target.parentElement, (counts.get(target.parentElement) ?? 0) + 1)
+    const lists: { list: DomElement; children: DomList; count: number; first: DomElement | undefined; last: DomElement | undefined; rows: DomElement[] }[] = []
+    const halved = new Set<DomElement>()
+    for (const [list, count] of counts) {
       if (count < HALVED_FROM) continue
+      // A list across, or one that wraps, is measured whole.
       const flow = list.computedCss?.()
       if (flow === undefined || (flow['flex-direction'] ?? 'column').startsWith('row') || flow['display'] === 'grid') continue
-      const rows = list.children.filter(child => this.seen.has(child))
+      const children = list.children
+      lists.push({ list, children, count: children.length, first: children[0], last: children[children.length - 1], rows: children.filter(child => this.seen.has(child)) })
+      halved.add(list)
+    }
+    const loose = [...this.seen.keys()].filter(target => target.parentElement === null || !halved.has(target.parentElement))
+    return this.groups = { lists, loose }
+  }
+  /**
+   * Add the targets that can be between two heights, found without measuring the others: targets that are children of
+   * one element stand in its order, so halving finds the ones around those heights, and the others are above or below.
+   */
+  private reach(from: number, to: number, near: Set<DomElement>): void {
+    const { lists, loose } = this.grouped()
+    for (const target of loose) near.add(target)
+    for (const { rows } of lists) {
       // A row without a box, as a hidden one, says nothing of where it stands: the one before it does.
       const boxOf = (at: number, low: number): { at: number; box: DomRect | undefined } => {
-        for (let near = at; near >= low; near--) { const box = (rows[near] as DomElement).getBoundingClientRect(); if (box.height > 0) return { at: near, box } }
+        for (let close = at; close >= low; close--) { const box = (rows[close] as DomElement).getBoundingClientRect(); if (box.height > 0) return { at: close, box } }
         return { at, box: undefined }
       }
       let low = 0
@@ -1130,14 +1162,13 @@ class VisibilityObserver {
       }
       let end = low
       while (end < rows.length) { const box = (rows[end] as DomElement).getBoundingClientRect(); if (box.height > 0 && box.top > to) break; end++ }
-      for (let at = 0; at < rows.length; at++) if (at < low - 1 || at > end) far.add(rows[at] as DomElement)
+      for (let at = Math.max(0, low - 1); at <= Math.min(end, rows.length - 1); at++) near.add(rows[at] as DomElement)
     }
-    return far
   }
   constructor(private readonly callback: (entries: unknown[], observer: VisibilityObserver) => void, private readonly options?: { root?: unknown; rootMargin?: string; threshold?: unknown }) {}
-  observe(target: DomElement): void { this.seen.set(target, undefined); visibilityChecks.add(this.check); checkVisibility() }
-  unobserve(target: DomElement): void { this.seen.delete(target) }
-  disconnect(): void { this.seen.clear(); visibilityChecks.delete(this.check) }
+  observe(target: DomElement): void { this.seen.set(target, undefined); this.open.add(target); this.groups = undefined; visibilityChecks.add(this.check); checkVisibility() }
+  unobserve(target: DomElement): void { this.seen.delete(target); this.open.delete(target); this.groups = undefined }
+  disconnect(): void { this.seen.clear(); this.open.clear(); this.groups = undefined; visibilityChecks.delete(this.check) }
   takeRecords(): never[] { return [] }
 }
 

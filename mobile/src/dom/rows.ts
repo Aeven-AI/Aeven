@@ -160,8 +160,25 @@ class Rows {
 
   add(row: Row): () => void {
     this.rows.set(row.element, row)
+    this.kept = undefined
     this.queue()
-    return () => { this.rows.delete(row.element); if (this.ahead.size > 0) this.queue() }
+    return () => { this.rows.delete(row.element); this.kept = undefined; if (this.ahead.size > 0) this.queue() }
+  }
+  /**
+   * The rows of each list in its order, kept between frames while the lists hold the same children: putting them
+   * together anew on every frame of a scroll cost more the longer the conversation was.
+   */
+  private kept: readonly { readonly list: DomElement; readonly children: readonly DomElement[]; readonly count: number; readonly first: DomElement | undefined; readonly last: DomElement | undefined; readonly rows: readonly Row[]; readonly inner: boolean; readonly drop: number }[] | undefined
+  private lists(): NonNullable<Rows['kept']> {
+    const kept = this.kept
+    if (kept?.every(({ list, children, count, first, last }) => { const now = list.children; return now === children && now.length === count && now[0] === first && now[now.length - 1] === last }) === true) return kept
+    const lists = new Set<DomElement>()
+    for (const row of this.rows.values()) if (row.element.parentElement !== null) lists.add(row.element.parentElement)
+    return this.kept = [...lists].map((list) => {
+      const children = list.children
+      const rows = children.map(child => this.rows.get(child)).filter(row => row !== undefined)
+      return { list, children, count: children.length, first: children[0], last: children[children.length - 1], rows, inner: this.inRow(list), drop: rows[0]?.drop ?? DROP_BEYOND }
+    })
   }
   private moved = 0
   private resting: ReturnType<typeof setTimeout> | undefined
@@ -255,12 +272,9 @@ class Rows {
     const far: Row[] = []
     const still = performance.now() - this.moved >= REST_MS
     const sweep = this.updates++ % SWEEP_EVERY === 0
-    for (const list of new Set([...this.rows.values()].map(row => row.element.parentElement))) {
-      if (list === null) continue
-      const drop = [...list.children].map(child => this.rows.get(child)).find(row => row !== undefined)?.drop ?? DROP_BEYOND
+    for (const { list, rows, inner, drop } of this.lists()) {
       // A list inside a row that is far from the reader has nothing to mount, and its row drops it whole.
-      if (this.inRow(list)) { const around = list.getBoundingClientRect(); if (around.bottom < frame.top - screen * drop || around.top > frame.bottom + screen * drop) continue }
-      const rows = list.children.map(child => this.rows.get(child)).filter(row => row !== undefined)
+      if (inner) { const around = list.getBoundingClientRect(); if (around.bottom < frame.top - screen * drop || around.top > frame.bottom + screen * drop) continue }
       // Rows are in flow order, so the first one in reach is found by halving and the rest follow it.
       const box = (at: number): { top: number; bottom: number } => (rows[at] as Row).element.getBoundingClientRect()
       const first = (limit: number): number => {
