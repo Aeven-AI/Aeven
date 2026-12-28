@@ -1888,7 +1888,8 @@ describe('attachments of synced conversations', () => {
     homeA.start('unrelated', Date.now(), 1)
     const a = new SessionMirror(OWNER, network.device().asSync(), homeA as never, tuning, vi.fn(), storeA as never)
     const quick = { ...tuning, attachmentWaitMs: 50 }
-    const b = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, quick, vi.fn(), new MemoryAttachments() as never)
+    const storeB = new MemoryAttachments()
+    const b = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, quick, vi.fn(), storeB as never)
     mirrors.push(a, b)
     await a.start()
     await b.start()
