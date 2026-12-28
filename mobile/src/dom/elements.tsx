@@ -23,7 +23,7 @@ import { markup } from './html'
 import { Sound, Video } from './media'
 import { Frame } from './frame'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
-import { LIKELY, useRow } from './rows'
+import { LIKELY, useFar, useRow } from './rows'
 import { earlier, EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, Reach, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
 import { inlineOf } from './inline'
@@ -1616,6 +1616,9 @@ const fileSizes = new Map<string, { readonly width: number; readonly height: num
 
 function Picture({ element, style, box, props, shared }: { element: DomElement; style: Computed; box: object; props: Props; shared: object }): ReactNode {
   const [natural, setNatural] = useState<{ readonly width: number; readonly height: number; readonly room: number; readonly follows: boolean }>()
+  // A picture far from the reader holds no bitmap once its file's size is known: its box stays as it is.
+  const far = useFar(element)
+  const [seen, setSeen] = useState(element.complete === true)
   const source = typeof props['src'] === 'string' && props['src'] !== '' ? props['src'] : undefined
   const { width: ownWidth, height: ownHeight, aspectRatio } = style.box
   const stated = (name: 'width' | 'height'): number | undefined => { const value = Number(props[name]); return style.box[name] === undefined && value > 0 ? value : undefined }
@@ -1655,6 +1658,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
     element.naturalWidth = size.width
     element.naturalHeight = size.height
     element.complete = true
+    setSeen(true)
     dispatch(element, new DomEvent('load'))
   }
   useLayoutEffect(() => {
@@ -1708,6 +1712,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
     />
   )
   const sized = [box, { width, height }, intrinsic]
+  if (far && seen) return <View {...shared} style={sized as never} />
   if (place !== undefined) return <Placed shared={shared} box={sized} place={place}>{(own, loaded) => image({ style: own }, loaded)}</Placed>
   return image({ ...shared, style: sized })
 }

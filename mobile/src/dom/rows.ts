@@ -25,6 +25,12 @@ const DROP_LINE_BEYOND = 12
 /** How far out rows mount while the scroll is at rest, in scrollport heights, and how long after its last move that is. */
 const REST_WITHIN = 8
 const REST_MS = 120
+/**
+ * How far out a row's pictures hold their bitmaps, in scrollport heights. A row stays mounted much further out than
+ * that, and a conversation with many pictures would hold more decoded pictures than a phone's graphics memory takes:
+ * past its limit the phone uploads every picture again with each frame.
+ */
+const PICTURES_WITHIN = 3
 /** How far ahead of a scroll rows mount, in milliseconds of its speed, and the most that adds in scrollport heights. */
 const AHEAD_MS = 500
 const AHEAD_MOST = 5
@@ -180,6 +186,8 @@ class Rows {
       return { list, children, count: children.length, first: children[0], last: children[children.length - 1], rows, inner: this.inRow(list), drop: rows[0]?.drop ?? DROP_BEYOND }
     })
   }
+  /** The rows of each list whose pictures hold their bitmaps, as last told to them. */
+  private readonly close = new WeakMap<DomElement, { readonly from: number; readonly to: number; readonly rows: readonly Row[] }>()
   private moved = 0
   private resting: ReturnType<typeof setTimeout> | undefined
   private readonly move = (): void => {
@@ -286,6 +294,13 @@ class Rows {
       const from = first(frame.top - screen * MOUNT_WITHIN + Math.min(0, lead))
       const to = first(frame.bottom + screen * MOUNT_WITHIN + Math.max(0, lead))
       for (let at = from; at <= Math.min(to, rows.length - 1); at++) near.push(rows[at] as Row)
+      const closeFrom = first(frame.top - screen * PICTURES_WITHIN + Math.min(0, lead))
+      const closeTo = first(frame.bottom + screen * PICTURES_WITHIN + Math.max(0, lead))
+      const close = this.close.get(list)
+      if (close?.from !== closeFrom || close.to !== closeTo || close.rows !== rows) {
+        this.close.set(list, { from: closeFrom, to: closeTo, rows })
+        rows.forEach((row, at) => { setFar(row.element, at < closeFrom || at > closeTo) })
+      }
       if (still) {
         const outFrom = first(frame.top - screen * REST_WITHIN)
         const outTo = Math.min(first(frame.bottom + screen * REST_WITHIN), rows.length - 1)
@@ -313,6 +328,34 @@ class Rows {
     }
     if (far.length > 0) startTransition(() => { for (const row of far) this.show(row, false) })
   }
+}
+
+function setFar(element: DomElement, far: boolean): void {
+  if (element.far === far) return
+  element.far = far
+  for (const listener of [...element.farListeners]) listener()
+}
+
+/**
+ * @param element - an element in a windowed list.
+ * @returns whether a row around it is far from the reader, so that a picture in it holds no bitmap.
+ */
+export function useFar(element: DomElement): boolean {
+  const [far, setIsFar] = useState(() => rowsAround(element).some(row => row.far))
+  useLayoutEffect(() => {
+    const rows = rowsAround(element)
+    // Letting go can wait; a picture that comes near loads at once.
+    const tell = (): void => { if (rows.some(row => row.far)) startTransition(() => { setIsFar(true) }); else setIsFar(false) }
+    for (const row of rows) row.farListeners.add(tell)
+    tell()
+    return () => { for (const row of rows) row.farListeners.delete(tell) }
+  }, [element])
+  return far
+}
+function rowsAround(element: DomElement): DomElement[] {
+  const rows: DomElement[] = []
+  for (let around = element.parentElement; around !== null; around = around.parentElement) if (around.isRow) rows.push(around)
+  return rows
 }
 
 const scrollers = new WeakMap<DomElement, Rows>()
@@ -384,5 +427,6 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     if (element.parentElement !== null) rows?.settle(element.parentElement)
   }, [element, shown])
   element.skipped = enabled && !shown
+  element.isRow = enabled
   return enabled && !shown ? row.height ?? expected(guess, hint.chars) : undefined
 }

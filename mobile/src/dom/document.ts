@@ -371,6 +371,11 @@ export class DomElement extends DomTarget {
   solid = false
   /** Whether its content is dropped while it is far from the reader; it still counts as having some. */
   skipped = false
+  /** A row of a windowed list that is far from the reader: its pictures let go of their bitmaps. */
+  far = false
+  /** Whether the element is a row of a windowed list. */
+  isRow = false
+  readonly farListeners = new Set<() => void>()
   /** The key a windowed row's height is remembered by, where it states one. */
   rowKey: string | undefined
   /** Its index among its siblings when it first rendered. */
