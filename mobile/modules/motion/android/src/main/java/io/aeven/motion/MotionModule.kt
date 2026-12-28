@@ -145,6 +145,8 @@ internal class Move(json: JSONObject) {
   val plays = json.list("plays", ::Play)
   /** Whether a fade may flatten the box into one picture, which cuts off what it draws outside itself. */
   val flat = json.optBoolean("flat", true)
+  /** Whether its changes are its own, and stay when a sidebar that moved at the same time is taken back. */
+  val alone = json.optBoolean("alone")
 }
 
 internal class MaskStop(json: JSONObject) {
@@ -555,6 +557,7 @@ private class Motion(private val view: View) : Moving {
   private var plays = emptyList<Playing>()
   private var origin: List<Double>? = null
   private var flat = true
+  private var alone = false
   private var layered = false
   private var clipped = false
   private var held: Held? = null
@@ -592,6 +595,7 @@ private class Motion(private val view: View) : Moving {
     if (move.replay) plays = move.plays.orEmpty().map { Playing(it, density) }
     origin = move.origin
     flat = move.flat
+    alone = move.alone
     apply(now)
     if (moving()) Ticker.add(this)
   }
@@ -604,6 +608,7 @@ private class Motion(private val view: View) : Moving {
 
   /** Go back on what changed at a time. @return whether anything did. */
   fun goBack(at: Long): Boolean {
+    if (alone) return false
     val now = Ticker.now()
     place.turnedAt?.let { if (it == at) place.timingBack()?.let(::lead) }
     val back = listOf(place.back(at, now), opacity.back(at, now), blur.back(at, now)).any { it != null }
