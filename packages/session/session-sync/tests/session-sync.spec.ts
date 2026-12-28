@@ -1880,6 +1880,33 @@ describe('attachments of synced conversations', () => {
     expect(network.streams.get(`attachments/${id}`)).toBeUndefined()
   })
 
+  it('reads a conversation once per revision for a requested attachment it does not cite', async () => {
+    const network = new MemorySyncNetwork()
+    const storeA = new MemoryAttachments()
+    const id = storeA.hold(new Uint8Array([7, 7, 7]))
+    const homeA = new MemoryPersistence()
+    homeA.start('unrelated', Date.now(), 1)
+    const a = new SessionMirror(OWNER, network.device().asSync(), homeA as never, tuning, vi.fn(), storeA as never)
+    const quick = { ...tuning, attachmentWaitMs: 50 }
+    const b = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, quick, vi.fn(), new MemoryAttachments() as never)
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    const reads = vi.spyOn(homeA, 'readFrom')
+    const searches = (): number => reads.mock.calls.filter(([session, from]) => session === 'unrelated' && from === 0).length
+    await expect(b.fetchAttachment(id)).resolves.toBe(false)
+    const first = searches()
+    expect(first).toBeGreaterThan(0)
+    // The device repeats its request for as long as the attachment is missing.
+    await expect(b.fetchAttachment(id)).resolves.toBe(false)
+    await expect(b.fetchAttachment(id)).resolves.toBe(false)
+    expect(searches()).toBe(first)
+    // A conversation that changed may cite it now, so it is read again.
+    await homeA.append('unrelated', [{ seq: homeA.logs.get('unrelated')!.events.length, type: 'note', data: { attachmentId: id } }] as never)
+    await expect(b.fetchAttachment(id)).resolves.toBe(true)
+    expect(searches()).toBeGreaterThan(first)
+  })
+
   it.each(['repeated', 'interleaved'])('recovers a hash-verified attachment from %s publication chunks', async (order) => {
     const network = new MemorySyncNetwork()
     const source = new MemoryAttachments()

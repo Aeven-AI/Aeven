@@ -32,7 +32,7 @@ import { promisify } from 'node:util'
 import { brotliCompress, brotliDecompress, constants } from 'node:zlib'
 import type { Map as YMap, YMapEvent, Transaction } from 'yjs'
 import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@aeven/session'
-import type { SessionEraseOrigin, SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
+import type { SessionEraseOrigin, SessionEventSuffix, SessionPersistence, SessionPersistenceRevision, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { accountNow, caughtUp, deviceGone, devicePresent, LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentError, AttachmentId, type AttachmentStore } from '@aeven/attachment'
 import { Slices } from '@aeven/concurrency'
@@ -1855,7 +1855,15 @@ export class SessionMirror {
   }
 
   /**
+   * The requested attachments each stored conversation was read for and does not cite, with the revision it had then.
+   * A request lives for {@link SessionSyncTuning.attachmentRequestTtlMs} and its device repeats it, so without this
+   * every repeat would read every conversation of the account again for an attachment none of them cites.
+   */
+  private readonly uncited = new Map<string, { revision: SessionPersistenceRevision; ids: Set<string> }>()
+
+  /**
    * The attachments among `ids` that a stored conversation of this account or a waiting input of its inbox cites.
+   * A conversation is read once per revision for an attachment it does not cite.
    * @param ids - content addresses.
    * @returns the cited ones.
    */
@@ -1870,19 +1878,32 @@ export class SessionMirror {
       }
     }
     take(JSON.stringify([...this.pending().values()]))
-    for (const { header } of await this.stored(0)) {
+    const stored = await this.stored(0)
+    const present = new Set(stored.map(({ header }) => header.id as string))
+    for (const id of [...this.uncited.keys()]) if (!present.has(id)) this.uncited.delete(id)
+    for (const { header, revision } of stored) {
       if (pending.size === 0 || this.isClosed()) break
       if (!this.scope.belongs(header) || this.isErased(header.id)) continue
+      const before = this.uncited.get(header.id)
+      const known = before?.revision === revision ? before.ids : new Set<string>()
+      const asked = [...pending].filter(id => !known.has(id))
+      if (asked.length === 0) continue
       const read = await this.persistence.readFrom(header.id, SessionLogOffset(0)).catch((error: unknown) => {
         this.warn(`session sync: reading ${header.id} for a requested attachment failed: ${String(error)}`)
         return undefined
       })
       // One event at a time: the text of a whole long conversation takes hundreds of milliseconds to build and search.
       const slices = new Slices()
+      let whole = read !== undefined
       for (const event of read?.events ?? []) {
         take(JSON.stringify(event))
-        if (pending.size === 0) break
+        if (pending.size === 0) { whole = false; break }
         if (slices.due) await slices.pause()
+      }
+      // Only a conversation read to its end is known not to cite what is still looked for.
+      if (whole) {
+        for (const id of asked) if (pending.has(id)) known.add(id)
+        this.uncited.set(header.id, { revision, ids: known })
       }
       await pause(this.tuning.pauseMs)
     }
