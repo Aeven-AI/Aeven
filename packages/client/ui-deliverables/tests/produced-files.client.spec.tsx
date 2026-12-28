@@ -469,7 +469,8 @@ describe('produced images (#761)', () => {
   })
 
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, lightboxLabels: () => ({}) as never, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false, sourceApp: () => {},
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {},
+    lightboxLabels: () => ({}) as never, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false, sourceApp: () => {},
     openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
@@ -571,7 +572,8 @@ describe('producedFileMentions resolver', () => {
 
 describe('a Turn whose turn/start the loaded window lacks', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, lightboxLabels: () => ({}) as never, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false, sourceApp: () => {},
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {},
+    lightboxLabels: () => ({}) as never, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false, sourceApp: () => {},
     openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
@@ -613,7 +615,8 @@ describe('a Turn whose turn/start the loaded window lacks', () => {
 
 describe('app card', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, lightboxLabels: () => ({}) as never, fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {},
+    lightboxLabels: () => ({}) as never, fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
     useProjection: noProjection, isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true),
     openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false, sourceApp: () => {},
@@ -903,7 +906,8 @@ describe('app card', () => {
 
 describe('produced-file opening', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, lightboxLabels: () => ({}) as never, previewApp: () => false, sourceApp: () => {},
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {},
+    lightboxLabels: () => ({}) as never, previewApp: () => false, sourceApp: () => {},
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
     useProjection: noProjection }

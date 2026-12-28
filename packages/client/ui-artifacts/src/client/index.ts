@@ -17,7 +17,7 @@ import type { Artifact, ArtifactCursor } from '@aeven/host-artifacts/types'
 import type { ClientRemote } from '@aeven/api-remotes/client'
 import type {} from '@aeven/api-workspace-files/remote'
 import { resolveWorkspacePath } from '@aeven/util-workspace-path'
-import { hostFetch, videoPlayerLabels } from '@aeven/client-ui-primitives'
+import { hostFetch, imageLightboxLabels } from '@aeven/client-ui-primitives'
 import { ArtifactsPage, resetQuickSearch, shareRequest, type ArtifactsPageInjected, type Pill } from './ArtifactsPage.tsx'
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
@@ -325,27 +325,7 @@ export function apply(ctx: Context): void {
       return response.ok ? response.text() : null
     },
     shareLinks: () => ctx.get('shareLinks'),
-    lightboxLabels: () => ({
-      dialog: conversation('image.preview'),
-      close: conversation('image.closePreview'),
-      previous: conversation('image.previous'),
-      next: conversation('image.next'),
-      download: conversation('image.download'),
-      previousVideo: conversation('video.previous'),
-      nextVideo: conversation('video.next'),
-      downloadVideo: conversation('video.download'),
-      dialogVideo: conversation('video.preview'),
-      closeVideo: conversation('video.closePreview'),
-      infoVideo: conversation('video.info'),
-      infoTypeVideo: conversation('video.infoType'),
-      info: conversation('image.info'),
-      infoType: conversation('image.infoType'),
-      infoSize: conversation('image.infoSize'),
-      infoName: conversation('image.infoName'),
-      unknown: conversation('image.infoUnknown'),
-      megabytes: value => conversation('image.megabytes', { value }),
-      video: videoPlayerLabels(key => conversation(key)),
-    }),
+    lightboxLabels: () => imageLightboxLabels((key, params) => conversation(key, params)),
     markdownLabels: () => ({
       code: { copyLabel: filesCopy('code.copy'), copiedLabel: filesCopy('code.copied') },
       footnotes: filesCopy('markdown.footnotes'),

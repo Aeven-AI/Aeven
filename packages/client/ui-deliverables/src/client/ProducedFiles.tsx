@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import {
-  fileKindOf, IconChevronDownOutline14, ImageLightbox, type ImageLightboxLabels, IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
+  fileKindOf, IconChevronDownOutline14, ImageLightbox, type ImageLightboxLabels,
+  IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
   IconLucideFolderSearch2, IconLucideList, IconLucidePlay, Tooltip, VideoPlayer, videoPlayerLabels,
 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@aeven/client-ui-slots'

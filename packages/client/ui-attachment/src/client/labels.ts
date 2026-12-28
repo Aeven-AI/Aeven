@@ -1,7 +1,7 @@
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type { UploadTrayLabels } from '../UploadTray.tsx'
 import type { DropOverlayLabels } from '../DropOverlay.tsx'
-import { videoPlayerLabels } from '@aeven/client-ui-primitives'
+import { imageLightboxLabels } from '@aeven/client-ui-primitives'
 import type { ImageLightboxLabels } from '@aeven/client-ui-primitives'
 import type { MessageImageLabels } from '../MessageImage.tsx'
 
@@ -11,27 +11,7 @@ import type { MessageImageLabels } from '../MessageImage.tsx'
  * @returns translated lightbox labels.
  */
 export function lightboxLabels(t: TranslateNS<'conversation'>): ImageLightboxLabels {
-  return {
-    dialog: t('image.preview'),
-    close: t('image.closePreview'),
-    previous: t('image.previous'),
-    next: t('image.next'),
-    download: t('image.download'),
-    previousVideo: t('video.previous'),
-    nextVideo: t('video.next'),
-    downloadVideo: t('video.download'),
-    dialogVideo: t('video.preview'),
-    closeVideo: t('video.closePreview'),
-    infoVideo: t('video.info'),
-    infoTypeVideo: t('video.infoType'),
-    info: t('image.info'),
-    infoType: t('image.infoType'),
-    infoSize: t('image.infoSize'),
-    infoName: t('image.infoName'),
-    unknown: t('image.infoUnknown'),
-    megabytes: value => t('image.megabytes', { value }),
-    video: videoPlayerLabels(key => t(key)),
-  }
+  return imageLightboxLabels((key, params) => t(key, params))
 }
 
 /**
