@@ -113,6 +113,7 @@ interface Native {
   scroll?(tag: number, y: number | null, by: number, content: number): void
   scrollAcross?(tag: number, x: number, content: number): void
   glide?(tag: number, y: number, floor: boolean, ms: number): void
+  rest?(hide: readonly number[], show: readonly number[]): void
   sheet?(tag: number, pulls: boolean): void
   codeField?(tag: number, columns: number): void
   flip?(left: boolean): void
@@ -209,6 +210,14 @@ export const canSettleAcross = native?.scrollAcross !== undefined
  * @param content - the content's width in points in the layout the offset was computed for.
  */
 export function scrollAcross(tag: number, x: number, content: number): void { native?.scrollAcross?.(tag, x, content) }
+
+/**
+ * Android walks every view of a scroller before each frame, also those off the screen. Rows far from the reader are left
+ * out of that walk; they keep their place and content.
+ * @param hide - the views that come to rest.
+ * @param show - the views that are near the reader again.
+ */
+export function restViews(hide: readonly number[], show: readonly number[]): void { native?.rest?.(hide, show) }
 
 /** Whether {@link glideView} works here. */
 export const canGlide = native?.glide !== undefined

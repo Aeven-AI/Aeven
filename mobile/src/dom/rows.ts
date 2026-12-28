@@ -5,25 +5,42 @@
  * rendered holds the height its style expects (`contain-intrinsic-block-size`), or the middle one of the measured rows of
  * its kind, so the list has its whole length from the
  * start and the reader scrolls through all of it at once; the content mounts as the row comes near, and the scroller
- * holds the reader's place when a row above turns out to have another height. A row that is hidden, as the steps of a
+ * holds the reader's place when a row above turns out to have another height. While the scroll is at rest the rows
+ * further out mount too, a few with each frame, so a scroll that starts finds its rows there and mounts nothing on its
+ * way. A row that is hidden, as the steps of a
  * folded turn are, mounts nothing until it shows. A row whose style states its height is known from the start, and only
  * the first ones, as many as fill a screen, mount with the list.
  */
 
 import { startTransition, useLayoutEffect, useRef, useState } from 'react'
+import { restViews } from '../../modules/motion'
 import { reportLayout, window, type DomElement } from './document'
 import { getEnv } from './env'
 import { beforePaint } from './priority'
 
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
-const DROP_BEYOND = 4
-/** The same for rows of a stated height: single lines, which mount again at little cost. */
-const DROP_LINE_BEYOND = 4
+const DROP_BEYOND = 12
+/** The same for rows of a stated height. */
+const DROP_LINE_BEYOND = 12
+/** How far out rows mount while the scroll is at rest, in scrollport heights, and how long after its last move that is. */
+const REST_WITHIN = 8
+const REST_MS = 120
+/**
+ * How far out a row's pictures hold their bitmaps, in scrollport heights. A row stays mounted much further out than
+ * that, and a conversation with many pictures would hold more decoded pictures than a phone's graphics memory takes:
+ * past its limit the phone uploads every picture again with each frame.
+ */
+const PICTURES_WITHIN = 3
+/** How long a jump waits at most for the rows it lands on. */
+const BRING_MS = 400
 /** How far ahead of a scroll rows mount, in milliseconds of its speed, and the most that adds in scrollport heights. */
 const AHEAD_MS = 500
 const AHEAD_MOST = 5
-/** Rows mounted at a time around the reader, nearest first: the ones after them follow with the commit that shows these. */
+/**
+ * Rows mounted at a time ahead of the reader, nearest first, as a transition: React renders them in slices between
+ * frames, so a tall answer holds no frame up. The next ones follow once these are in. A row in sight mounts at once.
+ */
 const NEAREST = 3
 /** Of how many updates one looks for rows to drop. */
 const SWEEP_EVERY = 8
@@ -138,7 +155,7 @@ function keyOf(element: DomElement, own: string | undefined): string | undefined
   return undefined
 }
 
-interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; readonly stated: boolean; guess: number; chars: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
+interface Row { readonly element: DomElement; shown: boolean; /** Asked to mount ahead of the reader, and not in yet. */ ahead: boolean; height: number | undefined; readonly stated: boolean; guess: number; chars: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
 
 /** The windowed rows of one scroller. */
 class Rows {
@@ -146,14 +163,79 @@ class Rows {
   private queued = false
   private opened = false
   constructor(private readonly scroller: DomElement) {
-    scroller.addEventListener('scroll', this.queue)
+    scroller.addEventListener('scroll', this.move)
     scroller.contentListeners.add(this.queue)
+    scroller.bring = this.bring
+  }
+
+  /** The rows a jump waits for, and what follows once they are in. */
+  private brought: { readonly rows: Set<Row>; readonly then: () => void } | undefined
+  private readonly arrive = (): void => {
+    const then = this.brought?.then
+    this.brought = undefined
+    then?.()
+  }
+  private readonly bring = (by: number, last: number, then: () => void): void => {
+    const frame = this.scroller.getBoundingClientRect()
+    const top = frame.top + by - Math.max(0, last)
+    const bottom = frame.bottom + by - Math.min(0, last)
+    const rows = new Set<Row>()
+    for (const { rows: listed, inner } of this.lists()) {
+      if (inner) continue
+      for (const row of listed) {
+        const box = row.element.getBoundingClientRect()
+        if (box.bottom < top || box.top > bottom) continue
+        // Its pictures are wanted before the scroll that shows them is heard of.
+        setFar(row.element, false)
+        if (!row.shown) rows.add(row)
+      }
+    }
+    flushRest()
+    this.brought?.then()
+    this.brought = undefined
+    if (rows.size === 0) { then(); return }
+    const brought = this.brought = { rows, then }
+    for (const row of rows) { row.shown = true; row.show(true) }
+    // A row that left meanwhile never comes in.
+    setTimeout(() => { if (this.brought === brought) this.arrive() }, BRING_MS)
   }
 
   add(row: Row): () => void {
     this.rows.set(row.element, row)
+    this.kept = undefined
     this.queue()
-    return () => { this.rows.delete(row.element) }
+    return () => { this.rows.delete(row.element); this.kept = undefined; if (this.ahead.size > 0) this.queue() }
+  }
+  /**
+   * The rows of each list in its order, kept between frames while the lists hold the same children: putting them
+   * together anew on every frame of a scroll cost more the longer the conversation was.
+   */
+  private kept: readonly { readonly list: DomElement; readonly children: readonly DomElement[]; readonly count: number; readonly first: DomElement | undefined; readonly last: DomElement | undefined; readonly rows: readonly Row[]; readonly inner: boolean; readonly drop: number }[] | undefined
+  private lists(): NonNullable<Rows['kept']> {
+    const kept = this.kept
+    if (kept?.every(({ list, children, count, first, last }) => { const now = list.children; return now === children && now.length === count && now[0] === first && now[now.length - 1] === last }) === true) return kept
+    const lists = new Set<DomElement>()
+    for (const row of this.rows.values()) if (row.element.parentElement !== null) lists.add(row.element.parentElement)
+    return this.kept = [...lists].map((list) => {
+      const children = list.children
+      const rows = children.map(child => this.rows.get(child)).filter(row => row !== undefined)
+      return { list, children, count: children.length, first: children[0], last: children[children.length - 1], rows, inner: this.inRow(list), drop: rows[0]?.drop ?? DROP_BEYOND }
+    })
+  }
+  /** The rows of each list whose pictures hold their bitmaps, as last told to them. */
+  private readonly close = new WeakMap<DomElement, { readonly from: number; readonly to: number; readonly rows: readonly Row[] }>()
+  private moved = 0
+  private resting: ReturnType<typeof setTimeout> | undefined
+  private readonly move = (): void => {
+    this.moved = performance.now()
+    this.resting ??= setTimeout(this.rest, REST_MS)
+    this.queue()
+  }
+  /** Look again once the scroll has stood still for {@link REST_MS}. */
+  private readonly rest = (): void => {
+    const left = REST_MS - (performance.now() - this.moved)
+    this.resting = left > 0 ? setTimeout(this.rest, left) : undefined
+    if (left <= 0) this.queue()
   }
   private readonly queue = (): void => {
     if (this.queued) return
@@ -205,6 +287,16 @@ class Rows {
     return true
   }
   private show(row: Row, shown: boolean): void { if (row.shown !== shown) { row.shown = shown; row.show(shown) } }
+  /** Rows mounting ahead of the reader that are not in yet. */
+  private readonly ahead = new Set<Row>()
+  /** A row's content came in or went. */
+  landed(row: Row): void {
+    row.ahead = false
+    if (this.brought?.rows.delete(row) === true && this.brought.rows.size === 0) this.arrive()
+    // A row that came in far from the reader had no view to rest when it was found far.
+    if (row.element.far) { rest(row.element); flushRest() }
+    if (this.ahead.delete(row) && this.ahead.size === 0) this.queue()
+  }
 
   private seen = { top: 0, at: 0 }
   /** How many points further the scroll gets at its present speed; negative on the way up. */
@@ -216,19 +308,20 @@ class Rows {
   }
 
   private update(): void {
+    // A row that left or was hidden on its way in is waited for no longer.
+    for (const row of this.ahead) if (!row.shown || !this.rows.has(row.element)) { row.ahead = false; this.ahead.delete(row) }
     const frame = this.scroller.getBoundingClientRect()
     const screen = Math.max(frame.height, 1)
     if (frame.height === 0) return
     const lead = Math.max(-AHEAD_MOST * screen, Math.min(AHEAD_MOST * screen, this.lead()))
     const near: Row[] = []
+    const out: Row[] = []
     const far: Row[] = []
+    const still = performance.now() - this.moved >= REST_MS
     const sweep = this.updates++ % SWEEP_EVERY === 0
-    for (const list of new Set([...this.rows.values()].map(row => row.element.parentElement))) {
-      if (list === null) continue
-      const drop = [...list.children].map(child => this.rows.get(child)).find(row => row !== undefined)?.drop ?? DROP_BEYOND
+    for (const { list, rows, inner, drop } of this.lists()) {
       // A list inside a row that is far from the reader has nothing to mount, and its row drops it whole.
-      if (this.inRow(list)) { const around = list.getBoundingClientRect(); if (around.bottom < frame.top - screen * drop || around.top > frame.bottom + screen * drop) continue }
-      const rows = list.children.map(child => this.rows.get(child)).filter(row => row !== undefined)
+      if (inner) { const around = list.getBoundingClientRect(); if (around.bottom < frame.top - screen * drop || around.top > frame.bottom + screen * drop) continue }
       // Rows are in flow order, so the first one in reach is found by halving and the rest follow it.
       const box = (at: number): { top: number; bottom: number } => (rows[at] as Row).element.getBoundingClientRect()
       const first = (limit: number): number => {
@@ -240,20 +333,84 @@ class Rows {
       const from = first(frame.top - screen * MOUNT_WITHIN + Math.min(0, lead))
       const to = first(frame.bottom + screen * MOUNT_WITHIN + Math.max(0, lead))
       for (let at = from; at <= Math.min(to, rows.length - 1); at++) near.push(rows[at] as Row)
+      const closeFrom = first(frame.top - screen * PICTURES_WITHIN + Math.min(0, lead))
+      const closeTo = first(frame.bottom + screen * PICTURES_WITHIN + Math.max(0, lead))
+      const close = this.close.get(list)
+      if (close?.from !== closeFrom || close.to !== closeTo || close.rows !== rows) {
+        this.close.set(list, { from: closeFrom, to: closeTo, rows })
+        rows.forEach((row, at) => { setFar(row.element, at < closeFrom || at > closeTo) })
+        flushRest()
+      }
+      if (still) {
+        const outFrom = first(frame.top - screen * REST_WITHIN)
+        const outTo = Math.min(first(frame.bottom + screen * REST_WITHIN), rows.length - 1)
+        for (let at = outFrom; at <= outTo; at++) if ((at < from || at > to) && !(rows[at] as Row).shown) out.push(rows[at] as Row)
+      }
       // Dropping what the reader left far behind can wait a few frames; finding it measures rows.
       if (!sweep) continue
       const keepFrom = first(frame.top - screen * drop)
       const keepTo = first(frame.bottom + screen * drop)
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
-    const missing = near.filter(row => !row.shown)
+    let missing = near.filter(row => !row.shown || row.ahead)
+    // With the reader's rows in, the ones further out follow while nothing moves.
+    if (missing.length === 0) missing = out
     if (missing.length === 0 && far.length === 0) return
     const away = missing.map((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return { row, away: Math.max(frame.top - bottom, top - frame.bottom, 0) } }).sort((a, b) => a.away - b.away)
-    // What the reader sees mounts at once; of what lies ahead a few rows with each frame, so that no frame waits long.
-    away.forEach(({ row, away: distance }, at) => { if (distance === 0 || at < NEAREST) this.show(row, true) })
-    if (away.length > NEAREST) this.queue()
+    const next: Row[] = []
+    for (const { row, away: distance } of away) {
+      // What the reader sees mounts at once, also a row that was on its way in.
+      if (distance === 0) { row.shown = true; row.show(true) } else if (!row.shown && this.ahead.size === 0 && next.length < NEAREST) next.push(row)
+    }
+    if (next.length > 0) {
+      for (const row of next) { row.ahead = true; this.ahead.add(row) }
+      startTransition(() => { for (const row of next) this.show(row, true) })
+    }
     if (far.length > 0) startTransition(() => { for (const row of far) this.show(row, false) })
   }
+}
+
+function setFar(element: DomElement, far: boolean): void {
+  if (element.far === far) return
+  element.far = far
+  rest(element)
+  for (const listener of [...element.farListeners]) listener()
+}
+
+const toRest: number[] = []
+const toWake: number[] = []
+
+/** Queues a row's view for the native side: one that is far comes to rest, one that is near is shown again. */
+function rest(element: DomElement): void {
+  const tag = element.native?.__nativeTag
+  if (typeof tag === 'number') (element.far ? toRest : toWake).push(tag)
+}
+
+function flushRest(): void {
+  if (toRest.length === 0 && toWake.length === 0) return
+  restViews(toRest.splice(0), toWake.splice(0))
+}
+
+/**
+ * @param element - an element in a windowed list.
+ * @returns whether a row around it is far from the reader, so that a picture in it holds no bitmap.
+ */
+export function useFar(element: DomElement): boolean {
+  const [far, setIsFar] = useState(() => rowsAround(element).some(row => row.far))
+  useLayoutEffect(() => {
+    const rows = rowsAround(element)
+    // Letting go can wait; a picture that comes near loads at once.
+    const tell = (): void => { if (rows.some(row => row.far)) startTransition(() => { setIsFar(true) }); else setIsFar(false) }
+    for (const row of rows) row.farListeners.add(tell)
+    tell()
+    return () => { for (const row of rows) row.farListeners.delete(tell) }
+  }, [element])
+  return far
+}
+function rowsAround(element: DomElement): DomElement[] {
+  const rows: DomElement[] = []
+  for (let around = element.parentElement; around !== null; around = around.parentElement) if (around.isRow) rows.push(around)
+  return rows
 }
 
 const scrollers = new WeakMap<DomElement, Rows>()
@@ -282,7 +439,7 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
   const [name] = useState(pageName)
   const key = enabled && stated === undefined ? keyOf(element, hint.key) : undefined
   element.rowKey = hint.key === 'index' ? undefined : key
-  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), height: stated ?? (key === undefined ? undefined : pageOf(name).get(key)), stated: stated !== undefined, guess, chars: hint.chars, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
+  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), ahead: false, height: stated ?? (key === undefined ? undefined : pageOf(name).get(key)), stated: stated !== undefined, guess, chars: hint.chars, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
   const [shown, setShown] = useState(row.shown)
   row.show = setShown
   row.guess = guess
@@ -320,8 +477,11 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
   useLayoutEffect(() => {
     if (counted.current === shown) return
     counted.current = shown
-    if (element.parentElement !== null) rowsOf(element)?.settle(element.parentElement)
+    const rows = rowsOf(element)
+    rows?.landed(row)
+    if (element.parentElement !== null) rows?.settle(element.parentElement)
   }, [element, shown])
   element.skipped = enabled && !shown
+  element.isRow = enabled
   return enabled && !shown ? row.height ?? expected(guess, hint.chars) : undefined
 }

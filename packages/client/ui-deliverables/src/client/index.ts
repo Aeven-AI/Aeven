@@ -19,6 +19,7 @@ import type {} from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-sidebar-files/client'
 import type {} from '@aeven/client-ui-artifacts/client'
+import { imageLightboxLabels } from '@aeven/client-ui-primitives'
 import { ProducedFiles } from './ProducedFiles.tsx'
 import { desktopFileMenus, fileMenuLabels, revealFile, showFileMenu } from './file-menu.ts'
 import { openProducedFile, producedFileLinks, type FileOpening } from './file-links.ts'
@@ -93,6 +94,7 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   // The desktop draws the file menu; the browser-served client leaves the
   // platform's own right-click menu alone, which is what its reader expects.
+  const conversation = ctx.locale.bind('conversation')
   const menus = desktopFileMenus()
   const menuFor = menus === undefined
     ? undefined
@@ -127,6 +129,7 @@ export function apply(ctx: ClientContext): void {
         ensureWorkspacePathOpen,
         openFileMenu: menuFor?.(sessionId),
         revealFile: (path: string, cwd: string | undefined) => { void revealFile(ctx.remote, path, cwd) },
+        lightboxLabels: () => imageLightboxLabels((key, params) => conversation(key, params)),
         hooks: { workspacePathOpen },
       }),
     }, ProducedFiles),

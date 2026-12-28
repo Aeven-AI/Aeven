@@ -1805,6 +1805,14 @@ class MotionModule : Module() {
       Uri.fromFile(file).toString()
     }
 
+    Function("rest") { hide: List<Int>, show: List<Int> ->
+      main.post {
+        for (tag in show) appContext.findView<View>(tag)?.let { Resting.wake(it) }
+        for (tag in hide) appContext.findView<View>(tag)?.let { Resting.rest(it, tag) }
+      }
+      Unit
+    }
+
     Function("glide") { tag: Int, y: Double, floor: Boolean, ms: Double ->
       listen()
       main.post {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
 import {
-  fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
+  fileKindOf, IconChevronDownOutline14, ImageLightbox, type ImageLightboxLabels,
+  IconChevronUpOutline14, IconLucideCode, IconLucideFolderOpen,
   IconLucideFolderSearch2, IconLucideList, IconLucidePlay, Tooltip, VideoPlayer, videoPlayerLabels,
 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@aeven/client-ui-slots'
@@ -148,6 +149,8 @@ export interface ProducedFilesInjected {
    * @param cwd - the Session workspace root, used to resolve a relative path.
    */
   revealFile(path: string, cwd: string | undefined): void
+  /** @returns the strings of the lightbox a produced image opens in, in the reader's language. */
+  lightboxLabels(): ImageLightboxLabels
   hooks: {
     /** Current generation's Session workspace opener capability. */
     workspacePathOpen: HostObservable<boolean | undefined>
@@ -194,7 +197,7 @@ export function ProducedFiles({ matched, seq, useProjection, ...row }: ProducedF
  */
 function ProducedFilesRow({
   matched, openFile, previewFile, previewApp, sourceApp, fileUrl, attachmentUrl, cwd, isLoopback, ensureWorkspacePathOpen,
-  openFileMenu, useWorkspacePathOpen, renderImages, shownImages, turn, t,
+  openFileMenu, useWorkspacePathOpen, renderImages, shownImages, turn, lightboxLabels, t,
 }: ProducedFilesRowProps) {
   useEffect(() => { ensureWorkspacePathOpen() }, [ensureWorkspacePathOpen])
   const hostCanOpenPath = useWorkspacePathOpen(available => available === true)
@@ -254,7 +257,7 @@ function ProducedFilesRow({
           src={file.attachmentId === undefined ? fileUrl(file.path) : attachmentUrl(file.attachmentId)} />
       ))}
       {drawn.length > 0 && (
-        <ProducedImages files={drawn} openFile={openFileOfRow} menu={menu} t={t}
+        <ProducedImages files={drawn} lightboxLabels={lightboxLabels} menu={menu} t={t}
           renderImages={renderImages} turn={turn?.turn}
           imageOf={file => file.image}
           src={file => file.attachmentId === undefined ? fileUrl(file.path) : attachmentUrl(file.attachmentId)}
@@ -399,24 +402,34 @@ function FloatingHeader({ heading, openWorkspace, t, action, pins = true }: {
 }
 
 /**
+ * Addresses of the images that loaded taller than wide. An image drawn again, as when its Turn comes back into reach
+ * of a long conversation, takes its portrait frame at once and the content around it stays where it is.
+ */
+const tall = new Set<string>()
+
+/**
  * A turn's produced images, drawn the way generated images are: through the conversation's image renderer in 3:2 or
  * 2:3 frames, a lone landscape image across the column and a lone portrait in two thirds of it. An image whose stored
- * reference the Turn does not carry shows from its URL instead, and a click opens it as its row would.
+ * reference the Turn does not carry shows from its URL instead, and a click opens it in the lightbox, as the others do.
  */
-function ProducedImages({ files, imageOf, renderImages, turn, src, openFile, menu, onUnavailable, t }: {
+function ProducedImages({ files, imageOf, renderImages, turn, src, lightboxLabels, menu, onUnavailable, t }: {
   files: readonly ProducedFile[]
   /** The stored image a file's copy is, when the Turn carries its full reference. */
   imageOf: (file: ProducedFile) => ImageAttachmentRef | undefined
   renderImages: TurnTailOwnerProps['renderImages']
   turn: number | undefined
   src: (file: ProducedFile) => string
-  openFile: (file: ProducedFile) => void
+  lightboxLabels: () => ImageLightboxLabels
   menu: ((path: string) => (event: MouseEvent) => void) | undefined
   /** An image that failed to load, which goes back to the file table. */
   onUnavailable: (path: string) => void
   t: Translate
 }) {
-  const [portrait, setPortrait] = useState<ReadonlySet<string>>(() => new Set())
+  const [, redraw] = useState(0)
+  /** The path of the image the lightbox shows. */
+  const [opened, setOpened] = useState<string | null>(null)
+  const byUrl = files.filter(file => imageOf(file) === undefined || renderImages === undefined)
+  const openedAt = opened === null ? -1 : byUrl.findIndex(file => file.path === opened)
   return (
     <div className={css.images} data-produced-images={files.length}>
       {files.map((file) => {
@@ -431,19 +444,26 @@ function ProducedImages({ files, imageOf, renderImages, turn, src, openFile, men
         }
         return (
           <button key={file.path} type="button" className={css.imageFrame} title={file.path}
-            data-orientation={portrait.has(file.path) ? 'portrait' : 'landscape'}
+            data-orientation={tall.has(src(file)) ? 'portrait' : 'landscape'}
             aria-label={t('produced.open', { name: file.path })}
-            onClick={() => { openFile(file) }}
+            onClick={() => { setOpened(file.path) }}
             onContextMenu={menu?.(file.path)}>
             <img className={css.image} src={src(file)} alt={basename(file.path)} loading="lazy" decoding="async" draggable={false}
               onLoad={(event) => {
                 const image = event.currentTarget
-                if (image.naturalHeight > image.naturalWidth) setPortrait(previous => new Set(previous).add(file.path))
+                if (image.naturalHeight <= image.naturalWidth || tall.has(src(file))) return
+                tall.add(src(file))
+                redraw(count => count + 1)
               }}
               onError={() => { onUnavailable(file.path) }} />
           </button>
         )
       })}
+      {openedAt >= 0 && (
+        <ImageLightbox
+          images={byUrl.map(file => ({ src: src(file), alt: basename(file.path), name: basename(file.path) }))}
+          index={openedAt} labels={lightboxLabels()} onClose={() => { setOpened(null) }} />
+      )}
     </div>
   )
 }

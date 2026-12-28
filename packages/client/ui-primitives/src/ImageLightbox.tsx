@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Tooltip } from './Tooltip.tsx'
-import { VideoPlayer } from './VideoPlayer.tsx'
+import { VideoPlayer, videoPlayerLabels } from './VideoPlayer.tsx'
 import { saveClip } from './video-playback.ts'
-import type { VideoPlayerLabels } from './VideoPlayer.tsx'
+import type { VideoPlayerLabelKey, VideoPlayerLabels } from './VideoPlayer.tsx'
 import css from './ImageLightbox.module.css'
 
 /** Lightbox strings the owner resolves from its own locale namespace. */
@@ -47,6 +47,43 @@ export interface ImageLightboxLabels {
   megabytes: (value: string) => string
   /** The video player's chrome sentences; absent plays a video entry under the browser's own controls. */
   video?: VideoPlayerLabels | undefined
+}
+
+/** The dictionary keys {@link imageLightboxLabels} reads. */
+export type ImageLightboxLabelKey =
+  | 'image.preview' | 'image.closePreview' | 'image.previous' | 'image.next' | 'image.download'
+  | 'video.previous' | 'video.next' | 'video.preview' | 'video.closePreview' | 'video.info' | 'video.infoType'
+  | 'image.info' | 'image.infoType' | 'image.infoSize' | 'image.infoName' | 'image.infoUnknown' | 'image.megabytes'
+  | VideoPlayerLabelKey
+
+/**
+ * Read the lightbox's strings, those of its video player included, from a dictionary that carries the conversation's
+ * `image.*` and `video.*` keys.
+ * @param t - the translator of that dictionary; `image.megabytes` receives `value`.
+ * @returns the labels the lightbox reads.
+ */
+export function imageLightboxLabels(t: (key: ImageLightboxLabelKey, params?: { value: string }) => string): ImageLightboxLabels {
+  return {
+    dialog: t('image.preview'),
+    close: t('image.closePreview'),
+    previous: t('image.previous'),
+    next: t('image.next'),
+    download: t('image.download'),
+    previousVideo: t('video.previous'),
+    nextVideo: t('video.next'),
+    downloadVideo: t('video.download'),
+    dialogVideo: t('video.preview'),
+    closeVideo: t('video.closePreview'),
+    infoVideo: t('video.info'),
+    infoTypeVideo: t('video.infoType'),
+    info: t('image.info'),
+    infoType: t('image.infoType'),
+    infoSize: t('image.infoSize'),
+    infoName: t('image.infoName'),
+    unknown: t('image.infoUnknown'),
+    megabytes: value => t('image.megabytes', { value }),
+    video: videoPlayerLabels(key => t(key)),
+  }
 }
 
 /** A control that acts on one image or video, for an opener showing media outside its chat: open its chat, share it. */

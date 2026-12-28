@@ -14,7 +14,7 @@ import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, handedApart, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
-import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, LayoutObserver, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
+import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, LayoutObserver, noteArrived, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
 import { BackdropSource, BackdropView, canMove, foldView, HazeView, keepRows, maskView, moveView, onFolded, rideView, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
@@ -23,7 +23,7 @@ import { markup } from './html'
 import { Sound, Video } from './media'
 import { Frame } from './frame'
 import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
-import { LIKELY, useRow } from './rows'
+import { LIKELY, useFar, useRow } from './rows'
 import { earlier, EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, Reach, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
 import { inlineOf } from './inline'
@@ -725,6 +725,8 @@ function madeOf(element: DomElement): ReactNode[] {
 }
 
 function HostElement({ tag, props: asked, made }: { tag: string; props: Props; made?: DomElement }): ReactNode {
+  const again = useRef(false)
+  if (process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') countRender(tag, asked, again)
   const around = use(SurroundingsContext) ?? bodySurroundings()
   const [, rerender] = useReducer((count: number) => count + 1, 0)
   const [element] = useState(() => made ?? new DomElement(tag))
@@ -893,7 +895,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
 
   // One function for the element's life: a new one each render would take the view away for the length of every commit,
   // and a sibling arriving in that commit finds its place among the others by their views.
-  const attach = useCallback((native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }, [element])
+  const attach = useCallback((native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; noteArrived(); owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }, [element])
   const onLayout = element.layoutListeners.size === 0 ? undefined : (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout
     if (Math.abs(width - element.layout.width) < 0.1 && Math.abs(height - element.layout.height) < 0.1) return
@@ -1611,8 +1613,23 @@ function Placed({ shared, box, place, children }: { shared: object; box: object;
   )
 }
 
+/** An inspect build counts renders by tag and first class while `__renders` is set, to find what renders without need. */
+function countRender(tag: string, props: Props, again: { current: boolean }): void {
+  const counts = (globalThis as { __renders?: Record<string, number> }).__renders
+  if (counts === undefined) return
+  const name = `${again.current ? 'again' : 'new'} ${tag}.${typeof props['className'] === 'string' ? (props['className'].split(' ')[0] ?? '').replace(/_[0-9a-f]+$/u, '') : ''}`
+  again.current = true
+  counts[name] = (counts[name] ?? 0) + 1
+}
+
+/** The sizes of the files read for pictures without a stated box: one drawn again has its size, and so its row its height, at once. */
+const fileSizes = new Map<string, { readonly width: number; readonly height: number }>()
+
 function Picture({ element, style, box, props, shared }: { element: DomElement; style: Computed; box: object; props: Props; shared: object }): ReactNode {
   const [natural, setNatural] = useState<{ readonly width: number; readonly height: number; readonly room: number; readonly follows: boolean }>()
+  // A picture far from the reader holds no bitmap once its file's size is known: its box stays as it is.
+  const far = useFar(element)
+  const [seen, setSeen] = useState(element.complete === true)
   const source = typeof props['src'] === 'string' && props['src'] !== '' ? props['src'] : undefined
   const { width: ownWidth, height: ownHeight, aspectRatio } = style.box
   const stated = (name: 'width' | 'height'): number | undefined => { const value = Number(props[name]); return style.box[name] === undefined && value > 0 ? value : undefined }
@@ -1633,8 +1650,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
     if (!unsized || uri === undefined || style.display === 'none' || (fromServer && file === undefined)) return
     let current = true
     const failed = (): void => { if (current) dispatch(element, new DomEvent('error')) }
-    void (file !== undefined ? Promise.resolve(file) : headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then((size) => {
-      if (!current) return
+    const take = (size: { readonly width: number; readonly height: number }): void => {
       // The room comes from the nearest box around it that has a width; the cap is a share of that room.
       let holder = element.parentElement
       while (holder !== null && holder.offsetWidth === 0) holder = holder.parentElement
@@ -1642,7 +1658,10 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
       const around = holder?.node === undefined || holder !== element.parentElement ? undefined : compute(holder.node)
       const follows = around !== undefined && !around.fits && (!around.flex || around.css['flex-direction']?.startsWith('column') === true)
       setNatural({ width: size.width, height: size.height, room: holder?.offsetWidth ?? getEnv().width, follows })
-    }, failed)
+    }
+    const known = file ?? fileSizes.get(uri)
+    if (known !== undefined) take(known)
+    else void (headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then((size) => { fileSizes.set(uri, size); if (current) take(size) }, failed)
     return () => { current = false }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the headers follow from the address
   }, [unsized, uri, file, element, style.display])
@@ -1650,6 +1669,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
     element.naturalWidth = size.width
     element.naturalHeight = size.height
     element.complete = true
+    setSeen(true)
     dispatch(element, new DomEvent('load'))
   }
   useLayoutEffect(() => {
@@ -1703,6 +1723,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
     />
   )
   const sized = [box, { width, height }, intrinsic]
+  if (far && seen) return <View {...shared} style={sized as never} />
   if (place !== undefined) return <Placed shared={shared} box={sized} place={place}>{(own, loaded) => image({ style: own }, loaded)}</Placed>
   return image({ ...shared, style: sized })
 }
