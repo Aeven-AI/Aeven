@@ -1,7 +1,7 @@
 /** Moves and fades mounted views on the compositor: JavaScript starts a movement and takes no part in it. */
 
 import { requireNativeView, requireOptionalNativeModule } from 'expo'
-import type { ComponentRef, ComponentType, Ref } from 'react'
+import { createElement, type ComponentRef, type ComponentType, type ReactNode, type Ref } from 'react'
 import { Platform, View, type ViewProps } from 'react-native'
 
 /** A CSS timing function: a cubic Bézier curve, evenly spaced points of `linear()`, or equal steps; none is linear. */
@@ -360,7 +360,23 @@ export function putAway(): boolean { return native?.putAway?.() === true }
 export function onSlide(listener: (phase: SlidePhase, tag: number) => void): void { native?.addListener?.('onSlide', ({ phase, tag }) => { listener(phase, tag) }) }
 
 /** A layer of the app a {@link BackdropView} can show; an ordinary view where the system blurs by itself. */
-export const BackdropSource: ComponentType<ViewProps & { readonly ref?: Ref<ComponentRef<typeof View>> }> = Platform.OS === 'android' && native !== null ? requireNativeView('AevenMotion', 'BackdropSource') : View
+export const BackdropSource: ComponentType<ViewProps & { readonly ref?: Ref<ComponentRef<typeof View>> }> = Platform.OS === 'android' && native !== null ? sourceView() : View
+
+type Host = ComponentRef<typeof View>
+/** The native source view. Its ref is the view itself, as a `View`'s is, where a module's view gives a component around it. */
+function sourceView(): ComponentType<ViewProps & { readonly ref?: Ref<Host> }> {
+  const Source = requireNativeView<ViewProps & { readonly ref?: Ref<{ readonly nativeRef?: { readonly current: Host | null } }> }>('AevenMotion', 'BackdropSource')
+  return function BackdropSource({ ref, ...props }: ViewProps & { readonly ref?: Ref<Host> }): ReactNode {
+    return createElement(Source, {
+      ...props,
+      ref: (around) => {
+        const view = around?.nativeRef?.current ?? null
+        if (typeof ref === 'function') ref(view)
+        else if (ref !== undefined && ref !== null) ref.current = view
+      },
+    })
+  }
+}
 
 /** Blurs the part of a {@link BackdropSource} behind it, on Android. It must not lie in that source. */
 export const BackdropView: ComponentType<ViewProps & {

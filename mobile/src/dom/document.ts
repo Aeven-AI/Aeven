@@ -369,6 +369,8 @@ export class DomElement extends DomTarget {
   scrollPart: DomElement | undefined
   /** Whether a box inside depends on this one being a view of its own. */
   solid = false
+  /** Whether a `position: sticky` box before it is held over it, so that box's blurs on Android show this one. */
+  under = false
   /** Whether its content is dropped while it is far from the reader; it still counts as having some. */
   skipped = false
   /** A row of a windowed list that is far from the reader: its pictures let go of their bitmaps. */

@@ -27,6 +27,11 @@ private val BLURS = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 class BackdropSource(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
   internal val node: RenderNode? = if (BLURS) RenderNode("backdrop source") else null
 
+  // React Native places the children. The layout of the `LinearLayout` this view is would stack them from its top.
+  override fun onMeasure(widthSpec: Int, heightSpec: Int) = setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
+
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+
   override fun dispatchDraw(canvas: Canvas) {
     if (node == null || !canvas.isHardwareAccelerated) return super.dispatchDraw(canvas)
     node.setPosition(0, 0, width, height)
