@@ -399,6 +399,12 @@ function FloatingHeader({ heading, openWorkspace, t, action, pins = true }: {
 }
 
 /**
+ * Addresses of the images that loaded taller than wide. An image drawn again, as when its Turn comes back into reach
+ * of a long conversation, takes its portrait frame at once and the content around it stays where it is.
+ */
+const tall = new Set<string>()
+
+/**
  * A turn's produced images, drawn the way generated images are: through the conversation's image renderer in 3:2 or
  * 2:3 frames, a lone landscape image across the column and a lone portrait in two thirds of it. An image whose stored
  * reference the Turn does not carry shows from its URL instead, and a click opens it as its row would.
@@ -416,7 +422,7 @@ function ProducedImages({ files, imageOf, renderImages, turn, src, openFile, men
   onUnavailable: (path: string) => void
   t: Translate
 }) {
-  const [portrait, setPortrait] = useState<ReadonlySet<string>>(() => new Set())
+  const [, redraw] = useState(0)
   return (
     <div className={css.images} data-produced-images={files.length}>
       {files.map((file) => {
@@ -431,14 +437,16 @@ function ProducedImages({ files, imageOf, renderImages, turn, src, openFile, men
         }
         return (
           <button key={file.path} type="button" className={css.imageFrame} title={file.path}
-            data-orientation={portrait.has(file.path) ? 'portrait' : 'landscape'}
+            data-orientation={tall.has(src(file)) ? 'portrait' : 'landscape'}
             aria-label={t('produced.open', { name: file.path })}
             onClick={() => { openFile(file) }}
             onContextMenu={menu?.(file.path)}>
             <img className={css.image} src={src(file)} alt={basename(file.path)} loading="lazy" decoding="async" draggable={false}
               onLoad={(event) => {
                 const image = event.currentTarget
-                if (image.naturalHeight > image.naturalWidth) setPortrait(previous => new Set(previous).add(file.path))
+                if (image.naturalHeight <= image.naturalWidth || tall.has(src(file))) return
+                tall.add(src(file))
+                redraw(count => count + 1)
               }}
               onError={() => { onUnavailable(file.path) }} />
           </button>

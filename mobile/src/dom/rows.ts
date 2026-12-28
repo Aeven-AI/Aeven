@@ -5,7 +5,9 @@
  * rendered holds the height its style expects (`contain-intrinsic-block-size`), or the middle one of the measured rows of
  * its kind, so the list has its whole length from the
  * start and the reader scrolls through all of it at once; the content mounts as the row comes near, and the scroller
- * holds the reader's place when a row above turns out to have another height. A row that is hidden, as the steps of a
+ * holds the reader's place when a row above turns out to have another height. While the scroll is at rest the rows
+ * further out mount too, a few with each frame, so a scroll that starts finds its rows there and mounts nothing on its
+ * way. A row that is hidden, as the steps of a
  * folded turn are, mounts nothing until it shows. A row whose style states its height is known from the start, and only
  * the first ones, as many as fill a screen, mount with the list.
  */
@@ -17,13 +19,19 @@ import { beforePaint } from './priority'
 
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
-const DROP_BEYOND = 4
-/** The same for rows of a stated height: single lines, which mount again at little cost. */
-const DROP_LINE_BEYOND = 4
+const DROP_BEYOND = 12
+/** The same for rows of a stated height. */
+const DROP_LINE_BEYOND = 12
+/** How far out rows mount while the scroll is at rest, in scrollport heights, and how long after its last move that is. */
+const REST_WITHIN = 8
+const REST_MS = 120
 /** How far ahead of a scroll rows mount, in milliseconds of its speed, and the most that adds in scrollport heights. */
 const AHEAD_MS = 500
 const AHEAD_MOST = 5
-/** Rows mounted at a time around the reader, nearest first: the ones after them follow with the commit that shows these. */
+/**
+ * Rows mounted at a time ahead of the reader, nearest first, as a transition: React renders them in slices between
+ * frames, so a tall answer holds no frame up. The next ones follow once these are in. A row in sight mounts at once.
+ */
 const NEAREST = 3
 /** Of how many updates one looks for rows to drop. */
 const SWEEP_EVERY = 8
@@ -138,7 +146,7 @@ function keyOf(element: DomElement, own: string | undefined): string | undefined
   return undefined
 }
 
-interface Row { readonly element: DomElement; shown: boolean; height: number | undefined; readonly stated: boolean; guess: number; chars: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
+interface Row { readonly element: DomElement; shown: boolean; /** Asked to mount ahead of the reader, and not in yet. */ ahead: boolean; height: number | undefined; readonly stated: boolean; guess: number; chars: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
 
 /** The windowed rows of one scroller. */
 class Rows {
@@ -146,14 +154,27 @@ class Rows {
   private queued = false
   private opened = false
   constructor(private readonly scroller: DomElement) {
-    scroller.addEventListener('scroll', this.queue)
+    scroller.addEventListener('scroll', this.move)
     scroller.contentListeners.add(this.queue)
   }
 
   add(row: Row): () => void {
     this.rows.set(row.element, row)
     this.queue()
-    return () => { this.rows.delete(row.element) }
+    return () => { this.rows.delete(row.element); if (this.ahead.size > 0) this.queue() }
+  }
+  private moved = 0
+  private resting: ReturnType<typeof setTimeout> | undefined
+  private readonly move = (): void => {
+    this.moved = performance.now()
+    this.resting ??= setTimeout(this.rest, REST_MS)
+    this.queue()
+  }
+  /** Look again once the scroll has stood still for {@link REST_MS}. */
+  private readonly rest = (): void => {
+    const left = REST_MS - (performance.now() - this.moved)
+    this.resting = left > 0 ? setTimeout(this.rest, left) : undefined
+    if (left <= 0) this.queue()
   }
   private readonly queue = (): void => {
     if (this.queued) return
@@ -205,6 +226,13 @@ class Rows {
     return true
   }
   private show(row: Row, shown: boolean): void { if (row.shown !== shown) { row.shown = shown; row.show(shown) } }
+  /** Rows mounting ahead of the reader that are not in yet. */
+  private readonly ahead = new Set<Row>()
+  /** A row's content came in or went. */
+  landed(row: Row): void {
+    row.ahead = false
+    if (this.ahead.delete(row) && this.ahead.size === 0) this.queue()
+  }
 
   private seen = { top: 0, at: 0 }
   /** How many points further the scroll gets at its present speed; negative on the way up. */
@@ -216,12 +244,16 @@ class Rows {
   }
 
   private update(): void {
+    // A row that left or was hidden on its way in is waited for no longer.
+    for (const row of this.ahead) if (!row.shown || !this.rows.has(row.element)) { row.ahead = false; this.ahead.delete(row) }
     const frame = this.scroller.getBoundingClientRect()
     const screen = Math.max(frame.height, 1)
     if (frame.height === 0) return
     const lead = Math.max(-AHEAD_MOST * screen, Math.min(AHEAD_MOST * screen, this.lead()))
     const near: Row[] = []
+    const out: Row[] = []
     const far: Row[] = []
+    const still = performance.now() - this.moved >= REST_MS
     const sweep = this.updates++ % SWEEP_EVERY === 0
     for (const list of new Set([...this.rows.values()].map(row => row.element.parentElement))) {
       if (list === null) continue
@@ -240,18 +272,31 @@ class Rows {
       const from = first(frame.top - screen * MOUNT_WITHIN + Math.min(0, lead))
       const to = first(frame.bottom + screen * MOUNT_WITHIN + Math.max(0, lead))
       for (let at = from; at <= Math.min(to, rows.length - 1); at++) near.push(rows[at] as Row)
+      if (still) {
+        const outFrom = first(frame.top - screen * REST_WITHIN)
+        const outTo = Math.min(first(frame.bottom + screen * REST_WITHIN), rows.length - 1)
+        for (let at = outFrom; at <= outTo; at++) if ((at < from || at > to) && !(rows[at] as Row).shown) out.push(rows[at] as Row)
+      }
       // Dropping what the reader left far behind can wait a few frames; finding it measures rows.
       if (!sweep) continue
       const keepFrom = first(frame.top - screen * drop)
       const keepTo = first(frame.bottom + screen * drop)
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
-    const missing = near.filter(row => !row.shown)
+    let missing = near.filter(row => !row.shown || row.ahead)
+    // With the reader's rows in, the ones further out follow while nothing moves.
+    if (missing.length === 0) missing = out
     if (missing.length === 0 && far.length === 0) return
     const away = missing.map((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return { row, away: Math.max(frame.top - bottom, top - frame.bottom, 0) } }).sort((a, b) => a.away - b.away)
-    // What the reader sees mounts at once; of what lies ahead a few rows with each frame, so that no frame waits long.
-    away.forEach(({ row, away: distance }, at) => { if (distance === 0 || at < NEAREST) this.show(row, true) })
-    if (away.length > NEAREST) this.queue()
+    const next: Row[] = []
+    for (const { row, away: distance } of away) {
+      // What the reader sees mounts at once, also a row that was on its way in.
+      if (distance === 0) { row.shown = true; row.show(true) } else if (!row.shown && this.ahead.size === 0 && next.length < NEAREST) next.push(row)
+    }
+    if (next.length > 0) {
+      for (const row of next) { row.ahead = true; this.ahead.add(row) }
+      startTransition(() => { for (const row of next) this.show(row, true) })
+    }
     if (far.length > 0) startTransition(() => { for (const row of far) this.show(row, false) })
   }
 }
@@ -282,7 +327,7 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
   const [name] = useState(pageName)
   const key = enabled && stated === undefined ? keyOf(element, hint.key) : undefined
   element.rowKey = hint.key === 'index' ? undefined : key
-  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), height: stated ?? (key === undefined ? undefined : pageOf(name).get(key)), stated: stated !== undefined, guess, chars: hint.chars, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
+  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), ahead: false, height: stated ?? (key === undefined ? undefined : pageOf(name).get(key)), stated: stated !== undefined, guess, chars: hint.chars, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
   const [shown, setShown] = useState(row.shown)
   row.show = setShown
   row.guess = guess
@@ -320,7 +365,9 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
   useLayoutEffect(() => {
     if (counted.current === shown) return
     counted.current = shown
-    if (element.parentElement !== null) rowsOf(element)?.settle(element.parentElement)
+    const rows = rowsOf(element)
+    rows?.landed(row)
+    if (element.parentElement !== null) rows?.settle(element.parentElement)
   }, [element, shown])
   element.skipped = enabled && !shown
   return enabled && !shown ? row.height ?? expected(guess, hint.chars) : undefined

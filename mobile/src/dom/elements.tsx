@@ -1611,6 +1611,9 @@ function Placed({ shared, box, place, children }: { shared: object; box: object;
   )
 }
 
+/** The sizes of the files read for pictures without a stated box: one drawn again has its size, and so its row its height, at once. */
+const fileSizes = new Map<string, { readonly width: number; readonly height: number }>()
+
 function Picture({ element, style, box, props, shared }: { element: DomElement; style: Computed; box: object; props: Props; shared: object }): ReactNode {
   const [natural, setNatural] = useState<{ readonly width: number; readonly height: number; readonly room: number; readonly follows: boolean }>()
   const source = typeof props['src'] === 'string' && props['src'] !== '' ? props['src'] : undefined
@@ -1633,8 +1636,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
     if (!unsized || uri === undefined || style.display === 'none' || (fromServer && file === undefined)) return
     let current = true
     const failed = (): void => { if (current) dispatch(element, new DomEvent('error')) }
-    void (file !== undefined ? Promise.resolve(file) : headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then((size) => {
-      if (!current) return
+    const take = (size: { readonly width: number; readonly height: number }): void => {
       // The room comes from the nearest box around it that has a width; the cap is a share of that room.
       let holder = element.parentElement
       while (holder !== null && holder.offsetWidth === 0) holder = holder.parentElement
@@ -1642,7 +1644,10 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
       const around = holder?.node === undefined || holder !== element.parentElement ? undefined : compute(holder.node)
       const follows = around !== undefined && !around.fits && (!around.flex || around.css['flex-direction']?.startsWith('column') === true)
       setNatural({ width: size.width, height: size.height, room: holder?.offsetWidth ?? getEnv().width, follows })
-    }, failed)
+    }
+    const known = file ?? fileSizes.get(uri)
+    if (known !== undefined) take(known)
+    else void (headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then((size) => { fileSizes.set(uri, size); if (current) take(size) }, failed)
     return () => { current = false }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the headers follow from the address
   }, [unsized, uri, file, element, style.display])
