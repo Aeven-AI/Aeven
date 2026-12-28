@@ -476,6 +476,12 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   the Turn holds no stored reference for opened as its file row does; it now opens the lightbox, with the group's other
   such pictures to step through (`ProducedFiles.tsx`, web and app). Seen on the iPhone simulator; not yet on a phone.
   Its spec for the click is still to write.
+- [~] pink, 2026-12-28: the Host's main thread stood at 100% for more than 15 minutes after a restart, and again every 30
+  minutes. Profile: the background scan of every account's Created files (`host/artifacts` `scanEveryAccount`), which
+  scanned every account in full at each pass whether anything changed or not, and filtered and sorted the account's
+  Sessions anew for every page of a scan. Now a pass scans only an account whose Sessions changed since its last scan
+  (kept in the cache file, so also across a restart), and a scan reads its listing once. Spec fails on the old code.
+  To see on pink: the pass after the first one stays idle.
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
 
 ## Reported 2026-12-22, 19:40 (performance session)

@@ -27,6 +27,7 @@ import type {} from '@aeven/api-session-controller'
 import type {} from '@aeven/tools/types'
 import type {} from '@aeven/working-directory'
 import type { FsInfo, FsTarget } from '@aeven/fs'
+import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -131,6 +132,16 @@ interface CachedSession {
 interface Listing {
   readonly all: readonly SessionPersistenceSnapshot[]
   readonly offered: readonly SessionPersistenceSnapshot[]
+  /**
+   * What every page of one scan reads from the listing, put together by its first page: the Sessions the acting user
+   * may reach, newest first, with their headers by id, and the ids of all that are stored. Putting these together anew
+   * for each page made a scan's cost grow with the square of the account's Sessions.
+   */
+  read?: {
+    readonly snapshots: readonly SessionPersistenceSnapshot[]
+    readonly headers: ReadonlyMap<SessionId, SessionHeader>
+    readonly stored: ReadonlySet<SessionId>
+  }
 }
 
 /**
@@ -238,6 +249,12 @@ export class ArtifactsService extends TypertRemoteService {
    * `cacheFile` too, so the first visit after a restart is answered at once instead of by a scan page after page.
    */
   private readonly answers = new Map<string, ArtifactListValue>()
+  /**
+   * What each account's kept answer was scanned from: a digest of the Sessions it may reach and their revisions. A
+   * background pass scans an account again only when this differs, so a pass costs what changed since the last one,
+   * and a restart, which reads these from the cache file, scans no account whose Sessions stood still.
+   */
+  private readonly scannedFrom = new Map<string, string>()
   /** The background scan in progress for each account, so scans of one account never overlap. */
   private readonly refreshing = new Map<string, Promise<void>>()
   /** The reads of another device's changes that wait for it to pause, by what changed. */
@@ -383,6 +400,43 @@ export class ArtifactsService extends TypertRemoteService {
     }
   }
 
+  /**
+   * @param listing - the stored Sessions offered to the acting user.
+   * @returns a digest of the Sessions the acting user may reach and their revisions.
+   */
+  private digest(listing: Listing): string {
+    const hash = createHash('sha1')
+    for (const { header, revision } of this.readOf(listing).snapshots) hash.update(`${header.id}\0${revision}\n`)
+    return hash.digest('base64')
+  }
+
+  /**
+   * A scan left work for a later one, such as copies beyond its allowance: the next background pass scans the
+   * account again though its Sessions stand still.
+   * @param header - the Session the work belongs to; a shared project's Session concerns every member.
+   */
+  private scanAgain(header: SessionHeader): void {
+    if (header.project === undefined && header.owner !== undefined) this.scannedFrom.delete(header.owner)
+    else this.scannedFrom.clear()
+    this.dirty = true
+  }
+
+  /**
+   * @param listing - the listing one scan reads.
+   * @returns what its pages share, put together at the first call and kept on the listing.
+   */
+  private readOf(listing: Listing): NonNullable<Listing['read']> {
+    const users = this.ctx.identityUsers
+    return listing.read ??= (() => {
+      const snapshots = listing.offered.filter(snapshot => users.mayReach(snapshot.header)).sort((a, b) => newestFirst(a.header, b.header))
+      return {
+        snapshots,
+        headers: new Map(snapshots.map(snapshot => [snapshot.header.id, snapshot.header])),
+        stored: new Set(listing.all.map(snapshot => snapshot.header.id)),
+      }
+    })()
+  }
+
   /** The background pass in progress, so passes never overlap. */
   private scanningAll: Promise<void> | undefined
 
@@ -418,7 +472,20 @@ export class ArtifactsService extends TypertRemoteService {
           if (this.closing()) return
           const listing: Listing = { all, offered: enforcing ? [...own, ...shared] : all }
           try {
-            this.settle(owner, await this.ctx.identityUsers.runAs({ id: owner }, () => this.scanAll(this.stopped.signal, listing)))
+            await this.ctx.identityUsers.runAs({ id: owner }, async () => {
+              const from = this.digest(listing)
+              if (this.scannedFrom.get(owner) === from && this.answers.has(owner)) return
+              // Before the scan: copies it has to leave for a later scan take this away again (`scanAgain`).
+              this.scannedFrom.set(owner, from)
+              try {
+                this.settle(owner, await this.scanAll(this.stopped.signal, listing))
+              } catch (error) {
+                this.scannedFrom.delete(owner)
+                throw error
+              }
+            })
+            // An account that was skipped held the thread for its digest only; the next one waits for the Host's other work.
+            await new Promise(resolve => setImmediate(resolve))
           } catch (error) {
             // One account's failed scan leaves the others to scan; the next pass tries it again.
             this.ctx.logger('artifacts').debug('background scan of %s failed: %s', owner, error instanceof Error ? error.message : String(error))
@@ -664,12 +731,16 @@ export class ArtifactsService extends TypertRemoteService {
     const hasProduced = produced !== undefined && produced.length > missing.size && !this.producedQueued.has(header.id)
     if (wanted.length === 0 && !hasProduced) return
     const controller = live === undefined ? this.ctx.get('sessionController') : undefined
-    if (live === undefined && (controller === undefined || this.copyBudget <= 0)) return
+    if (live === undefined && (controller === undefined || this.copyBudget <= 0)) {
+      if (controller !== undefined) this.scanAgain(header)
+      return
+    }
     for (const item of wanted) this.copyTried.add(key(item))
     const user = this.ctx.identityUsers.actingUser()
     // Files whose copies were not recorded are tried again at a later scan; a refused or skipped file is not.
     const later = (): void => {
       for (const item of wanted) this.copyTried.delete(key(item))
+      this.scanAgain(header)
     }
     if (hasProduced) this.producedQueued.add(header.id)
     this.copying = this.copying.then(async () => {
@@ -1006,17 +1077,16 @@ export class ArtifactsService extends TypertRemoteService {
    * @returns the page.
    */
   private async scan(cursor: ArtifactCursor | undefined, signal: AbortSignal, given?: Listing): Promise<ArtifactListValue> {
-    const { all, offered } = given ?? await this.listing(signal)
-    const snapshots = offered
-      .filter(snapshot => this.ctx.identityUsers.mayReach(snapshot.header))
-      .sort((a, b) => newestFirst(a.header, b.header))
-    // Sessions of other accounts stay cached; only Sessions gone from storage are forgotten.
-    const stored = new Set(all.map(snapshot => snapshot.header.id))
-    for (const id of this.cache.keys()) {
-      if (stored.has(id)) continue
-      this.cache.delete(id)
-      this.producedMissing.delete(id)
-      this.dirty = true
+    const { snapshots, headers, stored } = this.readOf(given ?? await this.listing(signal))
+    // Sessions of other accounts stay cached; only Sessions gone from storage are forgotten. A scan's first page does
+    // this for all its pages, which read the same listing.
+    if (cursor === undefined || given === undefined) {
+      for (const id of this.cache.keys()) {
+        if (stored.has(id)) continue
+        this.cache.delete(id)
+        this.producedMissing.delete(id)
+        this.dirty = true
+      }
     }
     if (cursor === undefined) this.copyBudget = this.config.copySessionsPerScan
     // A cursor whose Session was deleted since still names a position in the order.
@@ -1066,7 +1136,6 @@ export class ArtifactsService extends TypertRemoteService {
       const listed = new Set(items.map(item => `${item.sessionId}\0${item.path}`))
       const inPage = new Set(snapshots.slice(from, next).map(snapshot => snapshot.header.id as string))
       const finished = next >= snapshots.length
-      const headers = new Map(snapshots.map(snapshot => [snapshot.header.id, snapshot.header]))
       const listedComparable = new Set<string>()
       const listedRelative = new Map<string, Set<string>>()
       for (const item of items) {
@@ -1436,6 +1505,7 @@ export class ArtifactsService extends TypertRemoteService {
         version?: unknown
         sessions?: Record<string, CachedSession> | null
         answers?: Record<string, Partial<ArtifactListValue> | null> | null
+        scannedFrom?: Record<string, unknown> | null
       }
       if (parsed.version !== CACHE_VERSION || typeof parsed.sessions !== 'object' || parsed.sessions === null) return
       for (const [id, entry] of Object.entries(parsed.sessions)) {
@@ -1449,6 +1519,9 @@ export class ArtifactsService extends TypertRemoteService {
         const whole = answer !== null && Array.isArray(answer.items) && answer.nextCursor === null
           && typeof answer.scanned === 'number' && typeof answer.total === 'number'
         if (whole) this.answers.set(account, answer as ArtifactListValue)
+      }
+      for (const [account, from] of Object.entries(parsed.scannedFrom ?? {})) {
+        if (typeof from === 'string' && this.answers.has(account)) this.scannedFrom.set(account, from)
       }
     } catch {
       // No cache file yet, or one this build cannot read: every Session is derived from its log again.
@@ -1473,6 +1546,7 @@ export class ArtifactsService extends TypertRemoteService {
       version: CACHE_VERSION,
       sessions: Object.fromEntries(this.cache),
       answers: Object.fromEntries(this.answers),
+      scannedFrom: Object.fromEntries(this.scannedFrom),
     })
     this.writing = this.writing.then(async () => {
       await mkdir(dirname(file), { recursive: true })

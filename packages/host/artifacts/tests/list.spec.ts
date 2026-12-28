@@ -554,6 +554,28 @@ describe('background scans', () => {
     }
   })
 
+  it('scans in a later pass only the account whose Session changed since its last scan', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    try {
+      const alice = await made('a1', 1000, ['/work/a.md'], 'alice')
+      const sessions = [alice, await made('b1', 900, ['/work/b.md'], 'bob')]
+      const { publishedBy } = await mount(sessions, new Set(['/work/a.md', '/work/b.md']), new Set(), undefined, { backgroundScanMs: 60_000 })
+      await vi.advanceTimersByTimeAsync(6_000)
+      await vi.waitFor(() => { expect([...publishedBy].sort()).toEqual(['alice', 'bob']) })
+
+      await vi.advanceTimersByTimeAsync(60_000)
+      // The pass yields to the event loop after each account; it ends before the next one is due.
+      for (let turn = 0; turn < 4; turn++) await new Promise(resolve => setImmediate(resolve))
+      expect([...publishedBy].sort()).toEqual(['alice', 'bob'])
+
+      alice.session.append('turn/start', { turn: 2 })
+      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.waitFor(() => { expect([...publishedBy].sort()).toEqual(['alice', 'alice', 'bob']) })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reports a background pass whose listing fails instead of leaving a rejection, and scans at the next pass', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
     try {
