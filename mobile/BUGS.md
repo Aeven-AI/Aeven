@@ -463,11 +463,19 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   and content. The fix is in the shared row code, so every screen with such rows has it; Created and Inspiration still
   need their own measurement on the phone. On the phone, same flings to the top of the LeidyTrejoStudio chat: missed
   frames 3.3% and 6.9% before, 1.3% and 2.7% after; the per-frame walk 2.3 ms before, 1.0 ms after.
-- [ ] Android: the jump to the end from the top of a long chat (the round arrow) passes empty screens and empty picture
-  frames for about a second: the rows on the way are not mounted and the pictures hold no bitmap while the glide passes
-  them. Seen in a screen recording on the phone 2026-12-28.
+- [~] The jump to the end from far up a long chat (the round arrow) passed empty screens and empty picture frames for
+  about a second: the rows on the way are not mounted. A travel of more than two screens now mounts the rows it ends on
+  first, starts one and a half screens before them and glides the rest (`document.ts` `glide`, `rows.ts` `bring`).
+  iPhone simulator recording: no empty frame, no standstill. Not yet seen on the Android phone.
+- [x] Re-renders during a scroll, counted by element on the iPhone simulator (inspect build, `__renders`): a repeat pass
+  over the same seven screens renders no row, picture or composer again; only the chat's frame (8 elements, at each
+  scroll sample, which the web chat view uses to hold the reader's place).
 - [ ] Android: the two blurred header buttons cost about 1 ms each per frame while the chat scrolls (they redraw the part
   of the page behind them); with far rows resting this needs measuring again.
+- [~] Pictures in the thread open in the sidebar; they should open in the lightbox (user 2026-12-28). A produced picture
+  the Turn holds no stored reference for opened as its file row does; it now opens the lightbox, with the group's other
+  such pictures to step through (`ProducedFiles.tsx`, web and app). Seen on the iPhone simulator; not yet on a phone.
+  Its spec for the click is still to write.
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
 
 ## Reported 2026-12-22, 19:40 (performance session)

@@ -32,6 +32,8 @@ const REST_MS = 120
  * past its limit the phone uploads every picture again with each frame.
  */
 const PICTURES_WITHIN = 3
+/** How long a jump waits at most for the rows it lands on. */
+const BRING_MS = 400
 /** How far ahead of a scroll rows mount, in milliseconds of its speed, and the most that adds in scrollport heights. */
 const AHEAD_MS = 500
 const AHEAD_MOST = 5
@@ -163,6 +165,39 @@ class Rows {
   constructor(private readonly scroller: DomElement) {
     scroller.addEventListener('scroll', this.move)
     scroller.contentListeners.add(this.queue)
+    scroller.bring = this.bring
+  }
+
+  /** The rows a jump waits for, and what follows once they are in. */
+  private brought: { readonly rows: Set<Row>; readonly then: () => void } | undefined
+  private readonly arrive = (): void => {
+    const then = this.brought?.then
+    this.brought = undefined
+    then?.()
+  }
+  private readonly bring = (by: number, last: number, then: () => void): void => {
+    const frame = this.scroller.getBoundingClientRect()
+    const top = frame.top + by - Math.max(0, last)
+    const bottom = frame.bottom + by - Math.min(0, last)
+    const rows = new Set<Row>()
+    for (const { rows: listed, inner } of this.lists()) {
+      if (inner) continue
+      for (const row of listed) {
+        const box = row.element.getBoundingClientRect()
+        if (box.bottom < top || box.top > bottom) continue
+        // Its pictures are wanted before the scroll that shows them is heard of.
+        setFar(row.element, false)
+        if (!row.shown) rows.add(row)
+      }
+    }
+    flushRest()
+    this.brought?.then()
+    this.brought = undefined
+    if (rows.size === 0) { then(); return }
+    const brought = this.brought = { rows, then }
+    for (const row of rows) { row.shown = true; row.show(true) }
+    // A row that left meanwhile never comes in.
+    setTimeout(() => { if (this.brought === brought) this.arrive() }, BRING_MS)
   }
 
   add(row: Row): () => void {
@@ -257,6 +292,7 @@ class Rows {
   /** A row's content came in or went. */
   landed(row: Row): void {
     row.ahead = false
+    if (this.brought?.rows.delete(row) === true && this.brought.rows.size === 0) this.arrive()
     // A row that came in far from the reader had no view to rest when it was found far.
     if (row.element.far) { rest(row.element); flushRest() }
     if (this.ahead.delete(row) && this.ahead.size === 0) this.queue()

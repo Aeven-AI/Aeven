@@ -656,9 +656,23 @@ export class DomElement extends DomTarget {
     const floor = top >= this.scrollHeight - room - 1
     const tag = (this.scrollPart ?? this).native?.__nativeTag
     if (canGlide && tag !== undefined && left === this.scroll.x) {
-      this.owed = undefined
-      this.staysAtEnd = floor
-      glideView(tag, top, floor, by)
+      const travel = (to: number, over: number): void => {
+        this.owed = undefined
+        this.staysAtEnd = floor
+        glideView(tag, to, floor, over)
+      }
+      if (this.bring === undefined || Math.abs(by) <= 2 * room) { travel(top, by); return }
+      // Rows on a long way are not mounted and would pass as empty screens: what the travel ends on is mounted first,
+      // and the travel starts close to it.
+      const last = Math.sign(by) * 1.5 * room
+      this.bring(by, last, () => {
+        const end = floor ? this.scrollHeight - room : top
+        // At once, whatever layout is still on its way: the travel starts from here.
+        this.owed = undefined
+        this.scroll.y = end - last
+        ;(this.scrollPart ?? this).native?.scrollTo?.({ x: this.scroll.x, y: end - last, animated: false })
+        requestAnimationFrame(() => { travel(floor ? this.scrollHeight - room : end, last) })
+      })
       return
     }
     const go = (): void => { (this.scrollPart ?? this).native?.scrollTo?.({ x: left, y: floor ? this.scrollHeight - this.clientHeight : top, animated: true }) }
@@ -667,6 +681,11 @@ export class DomElement extends DomTarget {
     this.scrollTo({ top: top - Math.sign(by) * 1.5 * room })
     setTimeout(go, 48)
   }
+  /**
+   * Set by a scroller's windowed rows: mounts the rows a jump of `by` points lands on, with the `last` points before
+   * them, then calls `then`.
+   */
+  bring: ((by: number, last: number, then: () => void) => void) | undefined
   /** A scroll waiting for its layout to reach the screen: events before that state offsets without it. */
   owed: { readonly by: number; readonly content: number } | undefined
   /** Take the offset the native scroller reports. */

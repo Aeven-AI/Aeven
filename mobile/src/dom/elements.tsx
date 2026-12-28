@@ -725,7 +725,8 @@ function madeOf(element: DomElement): ReactNode[] {
 }
 
 function HostElement({ tag, props: asked, made }: { tag: string; props: Props; made?: DomElement }): ReactNode {
-  if (process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') countRender(tag, asked)
+  const again = useRef(false)
+  if (process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') countRender(tag, asked, again)
   const around = use(SurroundingsContext) ?? bodySurroundings()
   const [, rerender] = useReducer((count: number) => count + 1, 0)
   const [element] = useState(() => made ?? new DomElement(tag))
@@ -1613,10 +1614,11 @@ function Placed({ shared, box, place, children }: { shared: object; box: object;
 }
 
 /** An inspect build counts renders by tag and first class while `__renders` is set, to find what renders without need. */
-function countRender(tag: string, props: Props): void {
+function countRender(tag: string, props: Props, again: { current: boolean }): void {
   const counts = (globalThis as { __renders?: Record<string, number> }).__renders
   if (counts === undefined) return
-  const name = `${tag}.${typeof props['className'] === 'string' ? (props['className'].split(' ')[0] ?? '').replace(/_[0-9a-f]+$/u, '') : ''}`
+  const name = `${again.current ? 'again' : 'new'} ${tag}.${typeof props['className'] === 'string' ? (props['className'].split(' ')[0] ?? '').replace(/_[0-9a-f]+$/u, '') : ''}`
+  again.current = true
   counts[name] = (counts[name] ?? 0) + 1
 }
 
