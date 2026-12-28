@@ -67,6 +67,8 @@ export interface Move {
   readonly plays?: readonly Play[]
   /** Whether a fade may flatten the box into one picture, which cuts off what it draws outside itself. */
   readonly flat?: boolean
+  /** Whether its changes are its own, and stay when a sidebar that moved at the same time is taken back. */
+  readonly alone?: boolean
 }
 
 /** One stop of a mask's gradient. */

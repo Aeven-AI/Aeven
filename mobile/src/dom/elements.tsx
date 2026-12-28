@@ -427,6 +427,8 @@ function useMotion(tag: () => number | undefined, style: Computed, able: boolean
         ...pose, ...placing === undefined ? {} : { placing }, ...fading === undefined ? {} : { fading }, ...softening === undefined ? {} : { softening },
         ...before.driven === undefined ? {} : { back: { placing: before.driven.placing, fading: before.driven.fading, softening: before.driven.softening } },
         ...plays === (known?.plays ?? '') ? {} : { replay: true, plays: plays === '' ? [] : style.driven?.plays ?? [] }, flat: style.box.boxShadow === undefined,
+        // `turns-alone`: a change that only happens to fall together with a sidebar's, as a row's mark at the tap that chose it.
+        ...style.css['turns-alone'] === undefined ? {} : { alone: true },
       })
     }
     send()

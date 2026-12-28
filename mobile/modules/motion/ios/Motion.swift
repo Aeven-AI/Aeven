@@ -118,6 +118,8 @@ struct Move {
   /// Whether `plays` replace the animations under way, which otherwise go on.
   let replay: Bool
   let plays: [Play]
+  /// Whether its changes are its own, and stay when a sidebar that moved at the same time is taken back.
+  let alone: Bool
   init(_ json: Json) {
     place = (json["place"] as? Json).map { Pose($0) } ?? .rest
     opacity = number(json["opacity"]) ?? 1
@@ -131,6 +133,7 @@ struct Move {
     fadingBack = Timing(back?["fading"] as? Json)
     softeningBack = Timing(back?["softening"] as? Json)
     replay = flag(json["replay"], false)
+    alone = flag(json["alone"], false)
     plays = ((json["plays"] as? [Json]) ?? []).compactMap { Play($0) }
   }
 }
@@ -500,6 +503,7 @@ final class Motion: Ticking, Returning {
   /// What it last set, so a value React Native put there since is told from its own.
   private(set) var setTransform = CATransform3DIdentity
   private(set) var setOpacity: Float = 1
+  private var alone = false
 
   init(_ view: UIView) { self.view = view }
 
@@ -516,6 +520,7 @@ final class Motion: Ticking, Returning {
     if move.placing != nil || move.fading != nil || move.softening != nil { Turned.add(self) }
     if move.replay { plays = move.plays.map(Playing.init) }
     origin = move.origin
+    alone = move.alone
     apply(now)
     if moving { Ticker.shared.add(self) }
   }
@@ -527,7 +532,7 @@ final class Motion: Ticking, Returning {
   var movedAt: Double? { place.turnedAt }
 
   func goBack(_ at: Double) -> Bool {
-    guard view?.window != nil else { return false }
+    guard view?.window != nil, !alone else { return false }
     let now = Ticker.shared.now
     if place.turnedAt == at { lead(place.timingBack) }
     let moved = place.back(at, now)
