@@ -2,7 +2,7 @@
  * `content-visibility: auto`: a long list mounts only the rows near the reader.
  *
  * A row's content is dropped while it is far away, and its box holds the height the content last had. A row that never
- * rendered holds the height its style expects (`contain-intrinsic-block-size`), or the average of the measured rows of
+ * rendered holds the height its style expects (`contain-intrinsic-block-size`), or the middle one of the measured rows of
  * its kind, so the list has its whole length from the
  * start and the reader scrolls through all of it at once; the content mounts as the row comes near, and the scroller
  * holds the reader's place when a row above turns out to have another height. A row that is hidden, as the steps of a
@@ -42,11 +42,19 @@ function unfolds(list: DomElement): boolean {
 }
 /**
  * What the rows that were measured came to, by the height their style expects: rows of one kind share it, in whichever
- * list they stand. A row nobody has measured takes the average of its kind, as the lists of native feeds do.
+ * list they stand. A row nobody has measured takes the middle one of its kind, as the lists of native feeds do: the
+ * average would follow a single row far from the rest, as the last row of a conversation is, which fills the screen.
  */
-const measured = new Map<number, { sum: number; count: number; told: number; chars: number }>()
+interface Kind { readonly heights: number[]; readonly ratios: number[]; height: number | undefined; ratio: number | undefined }
+const measured = new Map<number, Kind>()
+/** The most rows of a kind that are kept: the latest ones. */
+const SAMPLE = 63
 /** Points a character of text adds to a row before any row that states its text was measured: about 70 to a line. */
 const PER_CHARACTER = 0.4
+function middle(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  return sorted[(sorted.length - 1) >>> 1] as number
+}
 /**
  * @param guess - the height the row's style expects, which names its kind.
  * @param chars - how much text the row says it holds, if it says.
@@ -54,13 +62,19 @@ const PER_CHARACTER = 0.4
  */
 function expected(guess: number, chars: number | undefined): number {
   const kind = measured.get(guess)
-  if (chars !== undefined && chars > 0) return Math.max(guess / 4, Math.round(chars * (kind === undefined || kind.chars === 0 ? PER_CHARACTER : kind.told / kind.chars)))
-  return kind === undefined || kind.count === 0 ? guess : Math.round(kind.sum / kind.count)
+  if (chars !== undefined && chars > 0) return Math.max(guess / 4, Math.round(chars * (kind?.ratio ?? PER_CHARACTER)))
+  return kind?.height ?? guess
 }
 function learn(guess: number, chars: number | undefined, height: number): void {
   let kind = measured.get(guess)
-  if (kind === undefined) measured.set(guess, kind = { sum: 0, count: 0, told: 0, chars: 0 })
-  if (chars !== undefined && chars > 0) { kind.told += height; kind.chars += chars } else { kind.sum += height; kind.count++ }
+  if (kind === undefined) measured.set(guess, kind = { heights: [], ratios: [], height: undefined, ratio: undefined })
+  const told = chars !== undefined && chars > 0
+  const values = told ? kind.ratios : kind.heights
+  values.push(told ? height / chars : height)
+  if (values.length > SAMPLE) values.shift()
+  // What the style expects counts as one row more: a first measured row far from the rest decides nothing alone.
+  if (told) kind.ratio = middle([PER_CHARACTER, ...values])
+  else kind.height = Math.round(middle([guess, ...values]))
 }
 
 /**
@@ -68,12 +82,23 @@ function learn(guess: number, chars: number | undefined, height: number): void {
  * again has its real length at once. One record per page and window width in `localStorage`; the pages visited longest
  * ago are dropped.
  */
-const KEPT = 'aeven.rows'
+const KEPT = 'aeven.rows.2'
 const KEPT_PAGES = 40
 const WRITE_DELAY_MS = 2000
 const pages = new Map<string, Map<string, number>>()
 const changed = new Set<string>()
 let writing: ReturnType<typeof setTimeout> | undefined
+/** Records of a build that measured rows holding guesses: their heights are wrong, so they go. */
+const KEPT_BEFORE = 'aeven.rows'
+function forget(): void {
+  let index: unknown
+  // Only an index in another form fails to parse: its pages cannot be named, and the index itself still goes.
+  try { index = JSON.parse(window.localStorage.getItem(KEPT_BEFORE) ?? 'null') } catch {}
+  if (index === null) return
+  if (Array.isArray(index)) for (const name of index) if (typeof name === 'string') window.localStorage.removeItem(name)
+  window.localStorage.removeItem(KEPT_BEFORE)
+}
+forget()
 function pageName(): string { return `${KEPT}.${String(Math.round(getEnv().width))}.${window.location.pathname}` }
 function pageOf(name: string): Map<string, number> {
   let page = pages.get(name)
@@ -169,6 +194,15 @@ class Rows {
     if (this.settling) return
     this.settling = true
     queueMicrotask(() => { this.settling = false; reportLayout(list) })
+  }
+  /**
+   * @param element - a row.
+   * @returns whether every row inside it has a height that was measured or stated. A row that holds a guess is no
+   *   measure of itself: learned from, it would raise the guesses for the rows of its kind, and those its own height again.
+   */
+  whole(element: DomElement): boolean {
+    for (const row of this.rows.values()) if (!row.shown && row.height === undefined && row.element !== element && element.contains(row.element)) return false
+    return true
   }
   private show(row: Row, shown: boolean): void { if (row.shown !== shown) { row.shown = shown; row.show(shown) } }
 
@@ -268,7 +302,7 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     if (rows === undefined) { row.shown = true; setShown(true); return }
     const remove = rows.add(row)
     const measure = (_width: number, height: number): void => {
-      if (!row.shown) return
+      if (!row.shown || !rows.whole(element)) return
       if (row.height === undefined) learn(row.guess, row.chars, height)
       row.height = height
       if (key !== undefined) remember(name, key, Math.round(height * 10) / 10)

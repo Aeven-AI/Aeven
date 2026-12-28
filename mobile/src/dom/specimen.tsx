@@ -10,6 +10,7 @@ import { ArtifactsPage } from '../../../packages/client/ui-artifacts/src/client/
 import { en as createdWords } from '../../../packages/client/ui-artifacts/src/client/locales'
 import { useState } from 'react'
 import { SessionNodeItem } from '../../../packages/client/ui-workspace/src/client/rows/Rows'
+import settingsCss from '../../../packages/client/ui-settings-general/src/client/SettingsRoot.module.css'
 import chatCss from '../../../packages/client/ui-chat/src/client/chat/ChatView.module.css'
 import { CodeView } from '../native/CodeView'
 import { bodyPortals } from './elements'
@@ -201,6 +202,36 @@ export function sessions(count: number | undefined): void {
   bodyPortals.set(ID, (
     <div data-specimen="" role="tree" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-specific-sidebar-fill)', overflowY: 'auto', padding: '52px 8px 0' }}>
       <SessionsSpecimen count={count} />
+    </div>
+  ))
+}
+
+function PanesSpecimen({ rows }: { rows: number }): React.ReactNode {
+  const [active, setActive] = useState(0)
+  const [opened, setOpened] = useState<readonly number[]>([0])
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 8, padding: '52px 8px 8px' }}>
+        {[0, 1, 2].map(index => <button key={index} type="button" data-pane={index} style={{ flex: 1, height: 44 }} onClick={() => { setActive(index); setOpened(before => before.includes(index) ? before : [...before, index]) }}>{`Pane ${String(index)}`}</button>)}
+      </div>
+      {opened.map(index => (
+        <div key={index} className={index === active ? settingsCss.paneActive : settingsCss.pane}>
+          {Array.from({ length: rows }, (_, row) => <div key={row} style={{ height: 44, padding: '0 16px', display: 'flex', alignItems: 'center', gap: 8 }}><span>{`Pane ${String(index)} row ${String(row)}`}</span><span style={{ opacity: 0.6 }}>a value</span></div>)}
+        </div>
+      ))}
+    </>
+  )
+}
+
+/**
+ * Show three sections that switch as the sections of Settings do, or take them away.
+ * @param rows - how many rows a section holds, or undefined for none.
+ */
+export function panes(rows: number | undefined): void {
+  if (rows === undefined) { bodyPortals.delete(ID); return }
+  bodyPortals.set(ID, (
+    <div data-specimen="" style={{ position: 'absolute', inset: 0, zIndex: 9999, background: 'var(--dsw-alias-bg-base)', overflow: 'hidden' }}>
+      <PanesSpecimen rows={rows} />
     </div>
   ))
 }

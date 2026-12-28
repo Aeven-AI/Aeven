@@ -40,6 +40,8 @@ if (__DEV__ || process.env.EXPO_PUBLIC_AEVEN_INSPECT === '1') (globalThis as Rec
   versions: (before?: string, now?: string, name?: string) => { (require('./specimen') as typeof import('./specimen')).versions(before, now, name); return 'ok' },
   chat: (turns?: number, only?: number | string) => { (require('./specimen') as typeof import('./specimen')).chat(turns, only); return 'ok' },
   created: (count?: number) => { (require('./specimen') as typeof import('./specimen')).created(count); return 'ok' },
+  panes: (rows?: number) => { (require('./specimen') as typeof import('./specimen')).panes(rows); return 'ok' },
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- only an inspect build that asks for it loads it
   sessions: (count?: number) => { (require('./specimen') as typeof import('./specimen')).sessions(count); return 'ok' },
   signIn: (path?: string) => { (require('./specimen') as typeof import('./specimen')).signIn(path); return 'ok' },
   click: (selector: string, index = 0) => { const found = document.querySelectorAll(selector)[index]; if (found === undefined) return 'none'; dispatch(found, new DomEvent('click', { bubbles: true, button: 0 })); return describe(found) },
