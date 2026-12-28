@@ -239,6 +239,12 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       let y = r.bottom + parseFloat(getComputedStyle(card).paddingBottom) - ch
       if (cw > 0) x = Math.min(Math.max(x, MARGIN), window.innerWidth - cw - MARGIN)
       if (ch > 0) y = Math.min(Math.max(y, MARGIN), window.innerHeight - ch - MARGIN)
+      // On a screen too narrow for the card beside the list, the card lies over the list: it then starts no higher
+      // than the list does, which keeps it below a phone's status bar and where the reader's eyes are.
+      const list = listRef.current?.getBoundingClientRect()
+      if (list !== undefined && ch > 0 && x < list.right && x + cw > list.left) {
+        y = Math.min(Math.max(y, list.top), Math.max(window.innerHeight - ch - MARGIN, MARGIN))
+      }
       // The card grows out of the row it hangs off: its foot lines up with
       // the row's, on whichever side it took.
       setSubmenuPos({ left: x, top: y, '--avn-popup-origin': flipped ? 'bottom right' : 'bottom left' } as CSSProperties)
@@ -341,8 +347,10 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
               submenuRowRef.current = event.currentTarget
               setOpenSubmenuId(hasSub ? entry.id : null)
             }}
-            onClick={() => {
+            onClick={(event) => {
               if (hasSub) {
+                // A tap brings neither a pointer entering nor focus, so the row the card hangs off is named here too.
+                submenuRowRef.current = event.currentTarget
                 setOpenSubmenuId(entry.id)
                 return
               }

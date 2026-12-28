@@ -147,6 +147,11 @@ export class PopupSelectController<TCtx = unknown> {
   /** Shell state store (the overlay component subscribes here). */
   readonly state: SnapshotStore<PopupState> = createSnapshotStore<PopupState>(CLOSED)
   private binding: OpenBinding<TCtx> | null = null
+  /**
+   * The options each command last loaded in this Session. A later opening shows them at once while the fetch runs, so
+   * the card never opens empty and then takes its rows.
+   */
+  private readonly loaded = new Map<string, readonly SelectOption[]>()
 
   /**
    * @param deps - session-wiring callbacks (token consumption + composer focus).
@@ -175,7 +180,12 @@ export class PopupSelectController<TCtx = unknown> {
     this.binding?.abort.abort()
     const binding: OpenBinding<TCtx> = { command, spec, context, segment, abort: new AbortController() }
     this.binding = binding
-    this.state.set({ ...CLOSED, open: true, command, anchor, placement })
+    const before = this.loaded.get(command)
+    const marked = before?.findIndex(option => option.active === true) ?? -1
+    this.state.set({
+      ...CLOSED, open: true, command, anchor, placement,
+      ...before === undefined ? {} : { status: 'ready' as const, options: before, active: Math.max(marked, 0) },
+    })
     this.load(binding)
   }
 
@@ -183,6 +193,7 @@ export class PopupSelectController<TCtx = unknown> {
   private load(binding: OpenBinding<TCtx>): void {
     binding.spec.options(binding.context, binding.abort.signal).then(
       (options) => {
+        this.loaded.set(binding.command, options)
         if (this.binding !== binding) return
         // Open on the caller's current selection when the rows mark one: the
         // row carries `active: true`, and starting the highlight there is what

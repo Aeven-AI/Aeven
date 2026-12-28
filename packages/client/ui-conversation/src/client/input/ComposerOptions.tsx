@@ -240,6 +240,12 @@ export function ComposerOptions({
           role="menu"
           aria-label={t('input.options')}
           {...cardMotion.props}
+          // One card hangs off the popup at a time: a row that opens its own, such as a model picker, closes the
+          // pane of another row.
+          onClickCapture={(event) => {
+            const target = event.target as Node
+            if (contextSeatRef.current?.contains(target) !== true && permissionSeatRef.current?.contains(target) !== true) setPane(null)
+          }}
         >
           {context === null ? null : (
             <div ref={contextSeatRef} className={css.rowSeat}>

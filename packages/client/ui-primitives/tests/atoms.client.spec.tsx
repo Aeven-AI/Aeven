@@ -265,6 +265,23 @@ describe('Menu', () => {
     expect(rowClick).not.toHaveBeenCalled()
   })
 
+  it('places the submenu of a row that was only tapped', () => {
+    render(
+      <Menu
+        open
+        anchor={<span>trigger</span>}
+        items={[{ id: 'move', label: 'Move', submenu: [{ id: 'there', label: 'There' }] }]}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />)
+    // A tap brings a click alone: no pointer entered the row and nothing focused it.
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move' }))
+    const card = screen.getByRole('menuitem', { name: 'There' }).closest('[role="menu"]') as HTMLElement
+    // Placed, where an unplaced card keeps the hidden style it is measured in.
+    expect(card.style.visibility).not.toBe('hidden')
+    expect(card.style.left).not.toBe('')
+  })
+
   it('opens a portaled submenu on hover and selects a nested item', () => {
     vi.useFakeTimers()
     try {

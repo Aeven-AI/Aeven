@@ -21,6 +21,8 @@ import css from './PopupSelectView.module.css'
 
 /** Design cap on the card height (same MenuDropdown family as the slash menu). */
 const MAX_HEIGHT = 320
+/** How long an opening waits for its options before the card shows its loading line. */
+const PENDING_SHOWN_MS = 300
 
 /** Step between the control that opened the card and the card's leading edge. */
 const BESIDE_GAP = 10
@@ -66,7 +68,20 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     () => popup.state.getSnapshot(),
   )
   const cardRef = useRef<HTMLDivElement>(null)
-  const motion = usePopupMotion(live.open, cardRef)
+  // A command's first opening in a Session waits for its options, up to PENDING_SHOWN_MS, so the card opens once with
+  // its rows where the options arrive in time, and with the loading line where they do not.
+  const [waited, setWaited] = useState(false)
+  const loading = live.open && live.status === 'pending'
+  useEffect(() => {
+    if (!loading) {
+      setWaited(false)
+      return
+    }
+    const timer = setTimeout(() => { setWaited(true) }, PENDING_SHOWN_MS)
+    return () => { clearTimeout(timer) }
+  }, [loading])
+  const shown = live.open && (!loading || waited)
+  const motion = usePopupMotion(shown, cardRef)
   // The store clears its fields on close, so the leaving card draws the last
   // open state: the rows, search, and placement it was showing.
   const [lastOpen, setLastOpen] = useState(live)
@@ -171,8 +186,8 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // populated). Not after a tap: on a phone that raises the on-screen keyboard
   // over the list; the user taps the search field to filter.
   useEffect(() => {
-    if (live.open && live.confirming === null && !lastPressWasTouch()) searchRef.current?.focus()
-  }, [live.open, live.confirming])
+    if (shown && live.confirming === null && !lastPressWasTouch()) searchRef.current?.focus()
+  }, [shown, live.confirming])
 
   if (!motion.present) return null
 
