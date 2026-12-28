@@ -30,6 +30,10 @@ class BackdropSource(context: Context, appContext: AppContext) : ExpoView(contex
   init {
     // A view group without a background is otherwise not asked to draw itself, only its children.
     setWillNotDraw(false)
+    // As a React Native view, it shows what its children draw outside it: a card that starts above its box.
+    clipChildren = false
+    clipToPadding = false
+    node?.setClipToBounds(false)
   }
 
   // React Native places the children. The layout of the `LinearLayout` this view is would stack them from its top.
