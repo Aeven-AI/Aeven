@@ -509,6 +509,10 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   (up to 0.3 s, then the loading line) and a later opening shows the rows of the last one at once. Also: only one
   card hangs off the options popup at a time (a pane stayed open beside a model list). Seen in the dev desktop: one
   card at every step. Not seen on web over a slow connection, where the empty card showed longest.
+- [ ] pink, 2026-12-28, after the two fixes above: with a desktop running beside it and no visitors the main thread
+  is idle for 80% of a 45 s profile, in bursts up to 56%. What is left is the listing of every stored conversation
+  (`readArtifactHeader`, `sessionDirNames`, one `stat` per conversation) each time something asks for the list, and
+  conversations arriving from the desktop. Next: find who lists and how often, and answer from a kept listing.
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
 
 ## Reported 2026-12-22, 19:40 (performance session)
