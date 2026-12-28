@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { GoalBar } from '../../../packages/client/ui-goal/src/client/GoalBar'
 import { PhoneSheet, Step, Steps } from '../../../packages/client/ui-sidebar-files/src/client/PhoneSheet'
-import { RetryNodeView } from '../../../packages/client/ui-chat/src/client/chat/MessageItem'
+import { RetryNodeView, UserMessageNodeView } from '../../../packages/client/ui-chat/src/client/chat/MessageItem'
 import { en as chat } from '../../../packages/client/ui-chat/src/client/locale'
 import { en as goal } from '../../../packages/client/ui-goal/src/client/locales'
 import { Directory, File, Paths } from 'expo-file-system'
@@ -59,6 +59,19 @@ const retryIn = (retryState: string): ReactNode => (
   <Retry key={retryState} {...{ t: filled(chat), node: { data: { current: { seq: 1, retryState, delayMs: 9000, retry: 2, mode: 'normal', maxRetries: 5, failure: { message: 'connection reset' } } } } }} />
 )
 
+const UserMessage = UserMessageNodeView as unknown as ComponentType<object>
+const PROMPT = 'Write a sampler: three levels of headings; a paragraph with bold, italic, strikethrough, inline code and a link; a task list; a blockquote of two lines; a 3-column table aligned left/center/right with 2 rows; a sentence with the inline formula $a^2+b^2=c^2$ and then a block formula for the quadratic roots; a sentence with a footnote; a horizontal rule; a js code block of 4 lines; a mermaid flowchart TD with 3 nodes and one labelled edge.'
+/** A sent message that can be edited, with the start of an answer below it. */
+const editable = (): ReactNode => (
+  <>
+    <UserMessage {...{ t: filled(chat), useSession: (pick: (state: object) => unknown) => pick({ pendingSubmissions: [] }), editMessage: done, extendedTranscript: false,
+      node: { location: { kind: 'root' }, data: { seq: 1, content: [{ type: 'text', text: PROMPT }], source: undefined } } }} />
+    <p>Took 11s</p>
+    <h1>Sampler</h1>
+    <h2>Level Two</h2>
+  </>
+)
+
 const Files = FilesPane as unknown as ComponentType<object>
 /** The Files pane over a folder of the app's own on the phone, made for the sample. */
 const ownFiles = (): ReactNode => {
@@ -85,6 +98,7 @@ const ownFiles = (): ReactNode => {
 
 /** What each sample shows. */
 export const SAMPLES: Readonly<Record<string, () => ReactNode>> = {
+  edit: editable,
   goal: () => <>{goalIn('active', 'Ship the calorie counter with all its tests')}{goalIn('paused', 'Short one')}{goalIn('blocked', 'Waits for an answer about the colours of the icon')}</>,
   growing: () => <Growing />,
   retry: () => <>{(['scheduled', 'started', 'cancelled'] as const).map(retryIn)}</>,
