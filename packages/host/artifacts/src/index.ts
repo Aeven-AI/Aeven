@@ -98,6 +98,15 @@ export interface Config {
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
 const CACHE_VERSION = 24
 
+/**
+ * @param snapshot - a stored Session.
+ * @returns the revision its search documents are indexed under: the list format's version is part of it, so a change
+ * to what a log lists reindexes every Session.
+ */
+function indexedRevision(snapshot: SessionPersistenceSnapshot): string {
+  return `${String(CACHE_VERSION)}:${snapshot.revision}`
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     artifacts: ArtifactsService
@@ -247,7 +256,13 @@ export class ArtifactsService extends TypertRemoteService {
   /** The index update in progress, so updates never overlap. */
   private indexing: Promise<void> | undefined
   /** Whether a change arrived while an update ran, so another runs after it. */
-  private indexAgain = false
+  /**
+   * What the next index update covers: every stored Session, or only the Sessions known to have changed. Undefined
+   * while nothing waits.
+   */
+  private indexWanted: 'all' | Set<SessionId> | undefined
+  /** Whether an update over every stored Session finished since the start, so single Sessions can be indexed alone. */
+  private indexedOnce = false
   /** Whether every stored Session was indexed at its current revision when the last update finished. */
   private indexed = false
   /**
@@ -632,7 +647,7 @@ export class ArtifactsService extends TypertRemoteService {
           this.announce(session.header, hidden, shown)
           this.keepLive(session.header, hidden, shown, turnsSettled(events))
           // New work is searchable once its log is stored, which the next update reads.
-          this.scheduleIndex()
+          this.scheduleIndex(session.id)
         }
       } while (again() && !this.closing())
     } catch (error) {
@@ -994,7 +1009,7 @@ export class ArtifactsService extends TypertRemoteService {
     const recorded = (this.answers.get(account)?.items ?? []).filter(item => item.sessionId === sessionId && item.missing === true
       && !paths.has(item.path) && elsewhere?.has(`${sessionId}\0${item.path}`) === true)
     this.replace(account, sessionId, withoutSourcePages([...shown, ...recorded], header.cwd).sort((a, b) => dated(b) - dated(a)))
-    this.scheduleIndex()
+    this.scheduleIndex(sessionId)
   }
 
   /**
@@ -1272,20 +1287,28 @@ export class ArtifactsService extends TypertRemoteService {
     }
   }
 
-  /** Start an index update, or run one more after the update in progress. */
-  private scheduleIndex(): void {
-    if (this.indexing !== undefined) {
-      this.indexAgain = true
-      return
+  /**
+   * Start an index update, or run one more after the update in progress. A caller that knows which Session changed
+   * names it: once every stored Session was indexed, that Session alone is read, where an update over all of them
+   * lists every stored Session.
+   * @param changed - the Session whose log changed; absent when any may have.
+   */
+  private scheduleIndex(changed?: SessionId): void {
+    if (changed === undefined || !this.indexedOnce) this.indexWanted = 'all'
+    else if (this.indexWanted !== 'all') (this.indexWanted ??= new Set()).add(changed)
+    if (this.indexing !== undefined) return
+    // Read through a call: a request made during an await sets the field again.
+    const take = (): 'all' | Set<SessionId> | undefined => {
+      const wanted = this.indexWanted
+      this.indexWanted = undefined
+      return wanted
     }
-    // Read through a call: a request made during the await sets the flag again.
-    const again = (): boolean => this.indexAgain
     this.indexing = (async () => {
       try {
-        do {
-          this.indexAgain = false
-          await this.updateIndex(this.stopped.signal)
-        } while (again() && !this.closing())
+        for (let wanted = take(); wanted !== undefined && !this.closing(); wanted = take()) {
+          if (wanted === 'all') await this.updateIndex(this.stopped.signal)
+          else for (const session of wanted) await this.indexStored(session, this.stopped.signal)
+        }
       } catch (error) {
         // A failed update costs only this round; the next search or list starts another.
         this.ctx.logger('artifacts').debug('search index not updated: %s', error instanceof Error ? error.message : String(error))
@@ -1308,25 +1331,51 @@ export class ArtifactsService extends TypertRemoteService {
     for (const session of indexed.keys()) if (!stored.has(session)) await this.index.remove(session)
     for (const snapshot of snapshots) {
       signal.throwIfAborted()
-      // The list format's version is part of the indexed revision, so a change to what a log lists reindexes it.
-      const revision = `${String(CACHE_VERSION)}:${snapshot.revision}`
-      if (indexed.get(snapshot.header.id) === revision) continue
-      try {
-        const inspection = await this.ctx.sessionPersistence.inspect(snapshot.header.id, signal)
-        const items = collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events)
-        const retrieving = { copies: false }
-        const documents = await this.documentsOf(inspection.meta, inspection.events, items, signal, retrieving)
-        // A Session indexed while a stored copy of it is still arriving is indexed again on the next round.
-        await this.index.replace(snapshot.header.id, retrieving.copies ? `${revision}:retrieving` : revision, documents)
-      } catch (error) {
-        signal.throwIfAborted()
-        // A Session that cannot be read is skipped this round and tried again on the next.
-        this.ctx.logger('artifacts').debug('session %s not indexed: %s', snapshot.header.id, error instanceof Error ? error.message : String(error))
-      }
+      // Checked here as well, without a turn of the event loop: an update that finds nothing changed ends within the
+      // search that started it, which then answers as complete.
+      if (indexed.get(snapshot.header.id) === indexedRevision(snapshot)) continue
+      await this.indexSnapshot(snapshot, undefined, signal)
       // Each Session yields the event loop, so a first build never holds the Host's other work.
       await new Promise(resolve => setImmediate(resolve))
     }
     this.indexed = !signal.aborted
+    if (this.indexed) this.indexedOnce = true
+  }
+
+  /**
+   * Index one stored Session whose log changed, or forget it when it is gone from storage, without listing the others.
+   * @param session - the Session.
+   * @param signal - stops the update when the service stops.
+   */
+  private async indexStored(session: SessionId, signal: AbortSignal): Promise<void> {
+    const snapshot = await this.ctx.sessionPersistence.snapshot(session, signal)
+    if (snapshot === undefined) await this.index.remove(session)
+    else await this.indexSnapshot(snapshot, await this.index.revision(session), signal)
+  }
+
+  /**
+   * Build one stored Session's search documents when its revision moved since it was indexed.
+   * @param snapshot - the stored Session.
+   * @param indexed - the revision its documents were last built from, if any.
+   * @param signal - stops the update when the service stops.
+   * @returns whether its log was read.
+   */
+  private async indexSnapshot(snapshot: SessionPersistenceSnapshot, indexed: string | undefined, signal: AbortSignal): Promise<boolean> {
+    const revision = indexedRevision(snapshot)
+    if (indexed === revision) return false
+    try {
+      const inspection = await this.ctx.sessionPersistence.inspect(snapshot.header.id, signal)
+      const items = collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events)
+      const retrieving = { copies: false }
+      const documents = await this.documentsOf(inspection.meta, inspection.events, items, signal, retrieving)
+      // A Session indexed while a stored copy of it is still arriving is indexed again on the next round.
+      await this.index.replace(snapshot.header.id, retrieving.copies ? `${revision}:retrieving` : revision, documents)
+    } catch (error) {
+      signal.throwIfAborted()
+      // A Session that cannot be read is skipped this round and tried again on the next.
+      this.ctx.logger('artifacts').debug('session %s not indexed: %s', snapshot.header.id, error instanceof Error ? error.message : String(error))
+    }
+    return true
   }
 
   /**

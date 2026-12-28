@@ -2239,8 +2239,10 @@ export class WorkspaceRegistry extends Service {
     const cached = this.headers.get(id)
     if (cached !== undefined) return cached
 
-    const headers = await this.ctx.sessionPersistence.list()
-    await this.indexHeaders(headers)
+    // One session is read where it is stored: a listing probes every stored session, and a session another device
+    // wrote arrives here unknown each time.
+    const stored = await this.ctx.sessionPersistence.snapshot(id)
+    if (stored !== undefined) await this.indexHeaders([stored.header])
     const header = this.headers.get(id)
     if (header === undefined) {
       throw new Error(`cannot validate session '${id}': session persistence holds no such session`)

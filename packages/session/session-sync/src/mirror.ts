@@ -1888,18 +1888,10 @@ export class SessionMirror {
       const known = before?.revision === revision ? before.ids : new Set<string>()
       const asked = [...pending].filter(id => !known.has(id))
       if (asked.length === 0) continue
-      const read = await this.persistence.readFrom(header.id, SessionLogOffset(0)).catch((error: unknown) => {
+      const whole = await this.searchStored(header.id, take, () => pending.size === 0).catch((error: unknown) => {
         this.warn(`session sync: reading ${header.id} for a requested attachment failed: ${String(error)}`)
-        return undefined
+        return false
       })
-      // One event at a time: the text of a whole long conversation takes hundreds of milliseconds to build and search.
-      const slices = new Slices()
-      let whole = read !== undefined
-      for (const event of read?.events ?? []) {
-        take(JSON.stringify(event))
-        if (pending.size === 0) { whole = false; break }
-        if (slices.due) await slices.pause()
-      }
       // Only a conversation read to its end is known not to cite what is still looked for.
       if (whole) {
         for (const id of asked) if (pending.has(id)) known.add(id)
@@ -1908,6 +1900,32 @@ export class SessionMirror {
       await pause(this.tuning.pauseMs)
     }
     return cited
+  }
+
+  /**
+   * Hand one stored conversation's text to `take`. A backend with one verbatim artifact per Session gives its stored
+   * text in one piece, which costs a file read; any other gives its events one at a time, because the text of a whole
+   * long conversation takes hundreds of milliseconds to build from parsed events.
+   * @param id - the stored conversation.
+   * @param take - receives the text, in one or more pieces.
+   * @param done - whether nothing is looked for any more, which ends the read early.
+   * @returns whether the conversation was read to its end with something still looked for.
+   */
+  private async searchStored(id: SessionId, take: (text: string) => void, done: () => boolean): Promise<boolean> {
+    if (this.persistence.supportsRawArtifacts) {
+      const raw = await this.persistence.readRaw(id)
+      if (raw === undefined) return false
+      take(raw.content)
+      return !done()
+    }
+    const read = await this.persistence.readFrom(id, SessionLogOffset(0))
+    const slices = new Slices()
+    for (const event of read.events) {
+      take(JSON.stringify(event))
+      if (done()) return false
+      if (slices.due) await slices.pause()
+    }
+    return true
   }
 
   /**
