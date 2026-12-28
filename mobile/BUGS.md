@@ -541,6 +541,13 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   emulator with a test box (the emulator is signed out, so not in a real conversation): bars under the held pill are
   blurred, the rest sharp. The diagram title is 0.875rem like the table's and code block's (was 0.75rem; web too).
   Not seen: a real table, code block and diagram on a phone.
+  User on the `-l` APK, 2026-12-28: "Like you failed again!!!", "Still not working properly. Should work like on
+  web" (screenshots: "Js" and "Table" over sharp text, no pill). Cause: the held header looked for the box after it
+  before the page had put it in order, so that box never became a layer and the pill had nothing to blur; the test
+  box hid this because it was built in order. The blur now asks for the layer when it first shows. The layer also
+  records its own background, or a pill over a white card showed the page's grey. Seen on the emulator with the
+  app's sample chat (`__dom.chat`), a real table, code block and diagram, light and dark: pill in the card's colour,
+  text under it blurred. Not seen on a phone.
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
 
 ## Reported 2026-12-22, 19:40 (performance session)
