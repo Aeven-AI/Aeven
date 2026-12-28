@@ -1294,8 +1294,10 @@ export class ArtifactsService extends TypertRemoteService {
    * @param changed - the Session whose log changed; absent when any may have.
    */
   private scheduleIndex(changed?: SessionId): void {
+    const wants = this.indexWanted
     if (changed === undefined || !this.indexedOnce) this.indexWanted = 'all'
-    else if (this.indexWanted !== 'all') (this.indexWanted ??= new Set()).add(changed)
+    else if (wants === undefined) this.indexWanted = new Set([changed])
+    else if (wants !== 'all') wants.add(changed)
     if (this.indexing !== undefined) return
     // Read through a call: a request made during an await sets the field again.
     const take = (): 'all' | Set<SessionId> | undefined => {

@@ -160,6 +160,7 @@ export class SearchIndex {
   }
 
   /**
+   * Read one Session's indexed revision, without reading the other Sessions' rows.
    * @param session - a Session.
    * @returns the revision its documents were built from, or undefined when it is not indexed.
    */
