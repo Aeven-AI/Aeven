@@ -1126,6 +1126,21 @@ describe('Move to workspace targets', () => {
     expect(targets.map(target => target.workspaceId)).toEqual([wid('chats'), wid('newer'), wid('older')])
   })
 
+  it('leaves out a Workspace in the Trash, which the sidebar does not list', () => {
+    const moving = summary('moving', { updatedAt: 5 })
+    const b = bench({
+      sessions: sessionState([moving], moving.id),
+      workspaces: workspaceState([
+        chats(),
+        workspace('home', [moving.id]),
+        workspace('kept', []),
+        { ...workspace('trashed', []), trashedAt: '2026-12-20T00:00:00.000Z' },
+      ]),
+    })
+    const targets = b.uiWorkspace.moveTargets(sid('moving')).getSnapshot()
+    expect(targets.map(target => target.workspaceId)).toEqual([wid('chats'), wid('kept')])
+  })
+
   it('follows the group order the browser reports, as in manual order', () => {
     const b = threeWorkspaces()
     const source = b.uiWorkspace.moveTargets(sid('moving'))

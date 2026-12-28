@@ -518,6 +518,9 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   away: it closed itself and the list 0.2 s later. Only a pointer that can hover closes it now. Reproduced in the dev
   desktop with touch events (open, gone after 0.4 s) and seen staying open after the fix. Not seen on a real phone
   in the browser.
+- [x] 2026-12-28: the Move to workspace list offered "Mirror test" and "Mirror test 2", which the sidebar does not
+  show: both are workspaces in the Trash, and the list (and the workspace choice for a new chat) left out only
+  managed workspaces. Seen in the dev desktop: the list equals the sidebar's workspaces.
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
 
 ## Reported 2026-12-22, 19:40 (performance session)

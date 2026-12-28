@@ -22,6 +22,15 @@ type InitialNavigation = 'waiting' | 'connecting' | 'done'
 /** The move targets of a Session that moves nowhere; one instance, so a snapshot read twice compares equal. */
 const NO_MOVE_TARGETS: readonly SessionMoveTarget[] = []
 
+/**
+ * @param item - a Workspace of the account, listed or in the Trash.
+ * @returns whether the reader may put a Session in it: not one a plugin manages, such as Automations, and not one in
+ * the Trash, which the sidebar does not list.
+ */
+function takesSessions(item: WorkspaceView): boolean {
+  return !isManagedWorkspace(item) && item.trashedAt === null
+}
+
 /** One Session dialog the browsing region has been asked to open. */
 export interface SessionDialogRequest {
   /** The dialog: the rename form, the permanent-delete confirmation, or the Share chat dialog. */
@@ -403,7 +412,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   requestWorkspaceChoice(): void {
     // Managed Workspaces such as Automations hold only the Sessions their plugin creates.
-    const choices = this.displayOrder(this.workspaces.list.getSnapshot().items.filter(item => !isManagedWorkspace(item)))
+    const choices = this.displayOrder(this.workspaces.list.getSnapshot().items.filter(takesSessions))
     if (choices.length < 2) {
       this.startSession()
       return
@@ -846,7 +855,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
           // plugin creates: none moves in, and one of its own moves nowhere (it
           // can still be archived). With a single Workspace besides those there
           // is nowhere to go, and the move row stays hidden.
-          const destinations = next.filter(item => !isManagedWorkspace(item))
+          const destinations = next.filter(takesSessions)
           const inManaged = next.some(item => isManagedWorkspace(item) && item.sessionIds.includes(sessionId))
           const shown = inManaged || destinations.length < 2
             ? []
