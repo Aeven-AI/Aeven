@@ -26,7 +26,7 @@
  * stays pinned at the bottom.
  */
 import clsx from 'clsx'
-import { memo, useCallback, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   AevenMark, IconChatPlusAnimated, Tooltip,
 } from '@aeven/client-ui-primitives'
@@ -254,6 +254,17 @@ export function SidebarRoot({
     if (getComputedStyle(blocker.current).display === 'none') return
     if (opensInPlace(event)) toggleSidebar()
   }
+
+  // A menu's card is drawn outside the column, so a row of it that opens something, such as New chat in a Workspace's
+  // options, is heard on the document: it carries `data-opens-in-place` (see `MenuItem.opens`).
+  useEffect(() => {
+    const foldAfterMenu = (event: MouseEvent): void => {
+      if (folded.current || blocker.current === null || getComputedStyle(blocker.current).display === 'none') return
+      if (event.target instanceof Element && event.target.closest('[data-opens-in-place]') !== null) toggleSidebar()
+    }
+    document.addEventListener('click', foldAfterMenu, true)
+    return () => { document.removeEventListener('click', foldAfterMenu, true) }
+  }, [toggleSidebar])
 
   return (
     <div className={clsx(css.root, !collapsed && css.visible)}>

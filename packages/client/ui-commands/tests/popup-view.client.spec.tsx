@@ -90,6 +90,28 @@ describe('PopupSelectView', () => {
     expect(rowLabels()).toEqual(['Dark', 'Light', 'Sepia'])
   })
 
+  it('draws no card while a first opening waits for its options, and the loading line once that takes long', async () => {
+    vi.useFakeTimers()
+    try {
+      const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => {} })
+      const view = render(<PopupSelectView popup={popup} t={t} />)
+      let release!: (options: readonly SelectOption[]) => void
+      act(() => { popup.open('theme', spec({ options: () => new Promise((resolve) => { release = resolve }) }), 'ctx-A', SEGMENT) })
+      // An empty card that takes its rows a moment later reads as the card opening twice.
+      expect(view.container.childElementCount).toBe(0)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(view.container.childElementCount).toBe(1)
+      expect(screen.queryAllByRole('option')).toHaveLength(0)
+      await act(async () => {
+        release(OPTIONS)
+        await Promise.resolve()
+      })
+      expect(rowLabels()).toEqual(['Dark', 'Light', 'Sepia'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('opened by a tap, leaves the search input unfocused so no on-screen keyboard rises', async () => {
     const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => {} })
     render(<PopupSelectView popup={popup} t={t} />)

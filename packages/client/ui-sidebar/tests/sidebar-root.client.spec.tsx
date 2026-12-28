@@ -172,6 +172,17 @@ describe('SidebarRoot shell', () => {
     expect(b.toggleSidebar).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('link', { name: 'Chat' }), { button: 0 })
     expect(b.toggleSidebar).toHaveBeenCalledOnce()
+    // A menu's card is drawn outside the column; its row that opens something, such as New chat in a Workspace's
+    // options, carries the mark a plain button lacks.
+    const row = document.body.appendChild(document.createElement('button'))
+    fireEvent.click(row)
+    expect(b.toggleSidebar).toHaveBeenCalledOnce()
+    row.setAttribute('data-opens-in-place', '')
+    fireEvent.click(row)
+    expect(b.toggleSidebar).toHaveBeenCalledTimes(2)
+    row.remove()
+    b.toggleSidebar.mockClear()
+    fireEvent.click(screen.getByRole('link', { name: 'Chat' }), { button: 0 })
     // Above the breakpoint the blocker is not displayed: the in-flow column stays open.
     blocker.style.display = 'none'
     fireEvent.click(screen.getByRole('link', { name: 'Chat' }), { button: 0 })

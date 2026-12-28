@@ -1629,6 +1629,24 @@ describe('composer chrome and control seats', () => {
     expect(view.queryByLabelText(/^权限/)).toBeNull()
   })
 
+  it('closes a row\'s card when another row of the Options popup opens its own', () => {
+    vi.useFakeTimers()
+    try {
+      const permissions = {
+        options: [{ value: 'workspace-write', name: 'workspace-write' }],
+        currentValue: 'workspace-write',
+      }
+      const { view } = bench({ draft: 'hello', permissions, invokeCommand: vi.fn(async () => true) })
+      fireEvent.click(openPermissionRow(view))
+      expect(view.getByLabelText(/^权限/).getAttribute('aria-expanded')).toBe('true')
+      // The image-model picker hangs off its own row: two cards beside one popup read as a broken fold-out.
+      fireEvent.click(view.getByLabelText('图像模型'))
+      expect(view.getByLabelText(/^权限/).getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('seats the Options disc after attach, and its popup stays open while a row opens its own card', () => {
     const permissions = {
       options: [{ value: 'workspace-write', name: 'workspace-write' }],

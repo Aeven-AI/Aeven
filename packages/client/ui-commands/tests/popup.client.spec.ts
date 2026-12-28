@@ -70,6 +70,19 @@ describe('open and options load', () => {
     expect(popup.state.getSnapshot()).toMatchObject({ status: 'ready', options: OPTIONS, active: 1 })
   })
 
+  it('opens a command again with the options it last loaded, then takes the fresh ones', async () => {
+    const { popup } = await readyPopup()
+    popup.dismiss()
+    const fresh: SelectOption[] = [{ id: 'dark', label: 'Dark', active: true }]
+    let release!: (options: readonly SelectOption[]) => void
+    popup.open('theme', spec({ options: () => new Promise((resolve) => { release = resolve }) }), CTX_A, SEGMENT)
+    // No empty card first: the rows of the last opening show while the fetch runs.
+    expect(popup.state.getSnapshot()).toMatchObject({ open: true, status: 'ready', options: OPTIONS, active: 1 })
+    release(fresh)
+    await Promise.resolve()
+    expect(popup.state.getSnapshot()).toMatchObject({ status: 'ready', options: fresh, active: 0 })
+  })
+
   it('opens on the row the caller marks current, and on the first row when none is marked', async () => {
     const { popup } = await readyPopup()
     // Opening on the marked row is what scrolls the current selection into
