@@ -513,6 +513,11 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   is idle for 80% of a 45 s profile, in bursts up to 56%. What is left is the listing of every stored conversation
   (`readArtifactHeader`, `sessionDirNames`, one `stat` per conversation) each time something asks for the list, and
   conversations arriving from the desktop. Next: find who lists and how often, and answer from a kept listing.
+- [~] 2026-12-28: on touch, tapping Move to workspace shows the list of workspaces and hides it again. A finger
+  leaves the menu at the end of every tap, and a menu that closes when the pointer moves away took that as moving
+  away: it closed itself and the list 0.2 s later. Only a pointer that can hover closes it now. Reproduced in the dev
+  desktop with touch events (open, gone after 0.4 s) and seen staying open after the fix. Not seen on a real phone
+  in the browser.
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
 
 ## Reported 2026-12-22, 19:40 (performance session)

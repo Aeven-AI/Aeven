@@ -439,7 +439,9 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       ref={rootRef}
       className={clsx(css.root, className)}
       onPointerEnter={closeOnPointerLeave ? cancelClose : undefined}
-      onPointerLeave={closeOnPointerLeave ? () => { if (open) armClose() } : undefined}
+      // A finger leaves with every tap it ends: only a pointer that can hover says the reader moved away. Otherwise
+      // the tap that opens a row's submenu would close the menu under it a grace later.
+      onPointerLeave={closeOnPointerLeave ? (event) => { if (open && event.pointerType !== 'touch') armClose() } : undefined}
     >
       {anchor}
       {portal ? (list !== false && createPortal(list, document.body)) : list}
