@@ -548,6 +548,11 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   records its own background, or a pill over a white card showed the page's grey. Seen on the emulator with the
   app's sample chat (`__dom.chat`), a real table, code block and diagram, light and dark: pill in the card's colour,
   text under it blurred. Not seen on a phone.
+  User on the `-m` APK, 2026-12-28: "Headers are broken now and acting weird on native" (screenshot: a code block's
+  title on the page's grey, the card starting below it with square corners). Cause: the card inside the box that
+  becomes the layer starts 50px above that box, and the layer cut off what its children draw outside it. It no
+  longer clips. Seen on the emulator, sample chat, each block before it is held, held, and after scrolling back: the
+  cards are whole, the held pills blurred. Not seen on a phone.
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
 
 ## Reported 2026-12-22, 19:40 (performance session)
