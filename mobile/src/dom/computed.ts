@@ -989,6 +989,9 @@ function cascade(node: StyleNode, set: RuleSet, parent: Computed | undefined, ou
     : (outOfFlow && css['top'] !== undefined && css['top'] !== 'auto' && css['bottom'] !== undefined && css['bottom'] !== 'auto') || stretched || box.aspectRatio !== undefined
   // A percentage of a height that depends on its content is `auto`.
   if (!outOfFlow && outer !== undefined && !outer.definite) for (const name of ['height', 'minHeight', 'maxHeight'] as const) if (typeof box[name] === 'string') delete box[name]
+  // A least size above the most wins in CSS. Yoga sizes the box by the one and the boxes around it by the other.
+  if (typeof box.minHeight === 'number' && typeof box.maxHeight === 'number' && box.minHeight > box.maxHeight) delete box.maxHeight
+  if (typeof box.minWidth === 'number' && typeof box.maxWidth === 'number' && box.minWidth > box.maxWidth) delete box.maxWidth
   // In a column, a box as high as the column gives way to what stands beside it. Yoga measures the boxes around it with
   // that full height, which then stand out of the column.
   if (!outOfFlow && outer?.flex === true && outer.css['flex-direction']?.startsWith('column') === true && box.height === '100%' && box.minHeight === 0 && box.flexShrink !== 0) {
