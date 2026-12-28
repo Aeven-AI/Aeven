@@ -1,0 +1,24 @@
+--- a/android/src/main/java/com/swmansion/reanimated/css/CSSPropertyWriter.kt
++++ b/android/src/main/java/com/swmansion/reanimated/css/CSSPropertyWriter.kt
+@@ -158,0 +159,3 @@
++    // Aeven: CSS blends colours with their alpha applied, so an endpoint without alpha, such as
++    // `transparent`, adds no colour of its own. A blend of the plain channels passes through grey
++    // between `transparent` and a light colour.
+@@ -160,5 +163,9 @@
+-        var result = 0
+-        for (shift in CHANNEL_SHIFTS) {
+-            val from = (fromColor ushr shift) and 0xFF
+-            val to = (toColor ushr shift) and 0xFF
+-            val channel = (from + ((to - from) * fraction).roundToInt()).coerceIn(0, 255)
++        val fromAlpha = (fromColor ushr 24) and 0xFF
++        val toAlpha = (toColor ushr 24) and 0xFF
++        val alpha = fromAlpha + (toAlpha - fromAlpha) * fraction
++        if (alpha <= 0f) return if (fraction < 0.5f) fromColor else toColor
++        var result = alpha.roundToInt().coerceIn(0, 255) shl 24
++        for (shift in COLOR_SHIFTS) {
++            val from = ((fromColor ushr shift) and 0xFF) * fromAlpha
++            val to = ((toColor ushr shift) and 0xFF) * toAlpha
++            val channel = ((from + (to - from) * fraction) / alpha).roundToInt().coerceIn(0, 255)
+@@ -171 +178 @@
+-        val CHANNEL_SHIFTS = intArrayOf(24, 16, 8, 0)
++        val COLOR_SHIFTS = intArrayOf(16, 8, 0)

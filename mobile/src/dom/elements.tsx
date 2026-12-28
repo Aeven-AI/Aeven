@@ -619,6 +619,9 @@ function useSticky(element: DomElement, sticky: Computed['sticky'], side: string
     // It stays within the box around it, which therefore has to be a view of its own.
     const holder = boxParent(element)
     if (holder.scrollPart === undefined && !holder.solid) { holder.solid = true; holder.update?.() }
+    // What a box held at the top lies over is the box after it; an Android blur in the held one shows that box.
+    const under = BackdropView === undefined || top === undefined ? null : element.nextElementSibling
+    if (under !== null && !under.under) { under.under = true; under.update?.() }
     stickView(tag, { ...top === undefined ? {} : { top }, ...bottom === undefined ? {} : { bottom } })
     return () => { stickView(tag, null) }
   }, [element, top, bottom])
@@ -895,7 +898,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
 
   // One function for the element's life: a new one each render would take the view away for the length of every commit,
   // and a sibling arriving in that commit finds its place among the others by their views.
-  const attach = useCallback((native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; noteArrived(); owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }, [element])
+  const attach = useCallback((native: unknown): void => { element.native = native as NativeHandle | null; if (native === null) return; noteArrived(); if (element.under) noteUnder(); owners.set(native as object, element); if (arrival.current !== undefined) queueMicrotask(() => { arrival.current?.() }) }, [element])
   const onLayout = element.layoutListeners.size === 0 ? undefined : (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout
     if (Math.abs(width - element.layout.width) < 0.1 && Math.abs(height - element.layout.height) < 0.1) return
@@ -1091,7 +1094,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     else if (latched && !behind) view = <AnimatedView style={outer as never}>{view}</AnimatedView>
     if (behind) view = <ConversationTarget scroller={element} style={outer}>{view}</ConversationTarget>
   } else {
-    const Box = latched ? AnimatedView : View
+    const Box = latched ? AnimatedView : element.under ? BackdropSource : View
     const drawn = veil === undefined ? holding : [holding, UNVEILED]
     // Only what stands above the baseline may make the line taller: the rest hangs out of a box as tall as that.
     const hangs = deep > 0
@@ -1202,8 +1205,11 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   const target = coveredBehind(element, conversation?.scroller) ? undefined
     : container?.contains(element) === false || inTopLayer(element) ? behindPopups
       : conversation?.scroller.contains(element) === false ? conversation.view : undefined
+  // In the conversation a blur shows the box its held box lies over, as the title of a table does the table's rows.
+  const under = android && target === undefined ? heldOver(element) : undefined
+  const mounted = useSyncExternalStore(subscribeUnder, readUnder)
   const [tag, setTag] = useState<number | null>(null)
-  useLayoutEffect(() => { setTag(target === undefined ? null : findNodeHandle(target.current as never) ?? null) }, [target])
+  useLayoutEffect(() => { setTag(under !== undefined ? tagOf(under.native) ?? null : target === undefined ? null : findNodeHandle(target.current as never) ?? null) }, [target, under, mounted])
   const radius = style.box.borderRadius ?? style.box.borderTopLeftRadius
   // The box's own paint lies over the blur, which would cover it otherwise.
   const inset = typeof style.box.boxShadow === 'string' ? style.box.boxShadow.split(/,(?![^(]*\))/u).filter(shadow => /\binset\b/u.test(shadow)).join(',') : ''
@@ -1230,6 +1236,24 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   )
 }
 const isOpaque = (color: unknown): color is string => typeof color === 'string' && !/^(?:transparent|rgba?\([^)]*[,/]\s*0?\.\d+\)|rgba\([^)]*,\s*0\))$/u.test(color)
+/** How many views of boxes under a held one have mounted: such a view mounts after the blur that shows it, and again when it becomes a layer. */
+let underMounted = 0
+const underListeners = new Set<() => void>()
+const readUnder = (): number => underMounted
+const subscribeUnder = (listener: () => void): (() => void) => { underListeners.add(listener); return () => { underListeners.delete(listener) } }
+function noteUnder(): void {
+  underMounted++
+  for (const listener of [...underListeners]) listener()
+}
+/** The box after the `position: sticky` box an element lies in, once that box draws as a layer a blur can show. */
+function heldOver(element: DomElement): DomElement | undefined {
+  for (let node: DomElement | null = element; node !== null && node !== document.body; node = node.parentElement) {
+    if (node.node === undefined || compute(node.node).sticky?.top === undefined) continue
+    const next = node.nextElementSibling
+    return next?.under === true ? next : undefined
+  }
+  return undefined
+}
 /** The solid colour a box is seen on: its own, or that of an empty layer beside it that fills their parent, as a sidebar draws its panel. */
 function surfaceOf(box: DomElement): string | undefined {
   const own = box.node === undefined ? undefined : compute(box.node).box.backgroundColor

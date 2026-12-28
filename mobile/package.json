@@ -9,6 +9,7 @@
     "start": "expo start --dev-client",
     "ios": "expo run:ios --device",
     "android": "expo run:android --device",
+    "postinstall": "cd node_modules/react-native-reanimated && (patch -p1 -R -s -f --dry-run -i ../../patches/react-native-reanimated-android-colour-blend.patch >/dev/null 2>&1 || patch -p1 -N -i ../../patches/react-native-reanimated-android-colour-blend.patch)",
     "typecheck": "tsc --noEmit",
     "bundle": "expo export --platform ios --platform android --output-dir .expo-export"
   },

@@ -527,6 +527,20 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [x] 2026-12-28: the Move to workspace list offered "Mirror test" and "Mirror test 2", which the sidebar does not
   show: both are workspaces in the Trash, and the list (and the workspace choice for a new chat) left out only
   managed workspaces. Seen in the dev desktop: the list equals the sidebar's workspaces.
+- [~] Android, 2026-12-28 (user: "On native. The table header flashes. Grey background?? Should only be blur like on
+  web. Do that for tables, codeblocks, diagrams etc. Also the diagram header fontsize is too small"; "Table white
+  header gets a Grey pill. Should be transparent and blurry content below it like on web"; "Diagram header fontsize
+  same as codeblock and table"; "table has a weird flash when sticky and no blurred behind it. Codeblocks do nothing.
+  Align with web!"; "And it flashes a pill"). Two causes, both Android only (the iPhone simulator shows neither).
+  (1) The flash: Reanimated's Android transition blends the plain colour channels, so a pill going from `transparent`
+  to white at 40% passed through grey for 0.4 s (measured on the emulator: 253, 226, 253). Its blend now applies the
+  alpha first, as CSS does (`patches/react-native-reanimated-android-colour-blend.patch`, applied by `postinstall`).
+  Emulator after: 253 throughout, both ways. (2) No blur: an Android blur cannot show a view it lies in, so a pill in
+  the conversation had none. The box after a held (`position: sticky`, `top`) box now draws as a layer a blur can
+  show, and a blur inside the held box shows that layer: a table's, code block's or diagram's own content. Seen on the
+  emulator with a test box (the emulator is signed out, so not in a real conversation): bars under the held pill are
+  blurred, the rest sharp. The diagram title is 0.875rem like the table's and code block's (was 0.75rem; web too).
+  Not seen: a real table, code block and diagram on a phone.
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
 
 ## Reported 2026-12-22, 19:40 (performance session)
