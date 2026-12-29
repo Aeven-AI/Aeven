@@ -12,6 +12,8 @@ Status: implemented
 
 Host 从启动到停止一直持有内核锁 `runtime/host.lock`，进程结束时内核释放该锁。因此 `liveHostLease` 只在记录的进程 id 正被使用且锁被持有时返回该记录；它通过取得并释放锁来检验。`claimOrAttachHost` 一旦持有锁就写入自己的记录，无论发现什么记录。
 
+`planDesktopBackend` 不再因为桌面启动的 Host（`lifetime` 不是 `foreground`）持有锁却不应答，或被要求为新版本停止却未停止，而拒绝启动：`waitMs` 用尽时，它以 SIGKILL 结束该进程，等待 `endWaitMs`（5 秒）让其消失，然后启动自己的 Host。用户无法按进程 id 停止 Host，因此拒绝启动会让他们没有窗口。`foreground` Host 属于终端，仍会拒绝启动。
+
 ## 考虑过的替代方案
 
 - **把 `startedAt` 与机器启动时间比较。** 它覆盖重启，但不覆盖机器持续运行时被重新分配的 id，并且依赖会被用户或时间服务器更改的系统时钟。
@@ -20,4 +22,4 @@ Host 从启动到停止一直持有内核锁 `runtime/host.lock`，进程结束�
 
 ## 后果
 
-检验锁的读取方会瞬间持有它；恰在此刻启动的 Host 在其轮询间隔后重试。无法打开锁文件的读取方会得到错误；`planDesktopBackend` 将其视为没有 Host 并启动一个，后者随后在同一文件上以自己的消息失败。`host-lease.spec.ts` 和 `attached-host.spec.ts` 各有一个 spec，写入带有存活的外部进程 id 且锁空闲的记录；两者在之前的代码上都失败。
+以这种方式结束的 Host 不执行销毁流程，因此它仍在运行的回合会丢失，其记录保留到下一个 Host 替换它为止。检验锁的读取方会瞬间持有它；恰在此刻启动的 Host 在其轮询间隔后重试。无法打开锁文件的读取方会得到错误；`planDesktopBackend` 将其视为没有 Host 并启动一个，后者随后在同一文件上以自己的消息失败。`host-lease.spec.ts` 和 `attached-host.spec.ts` 各有一个 spec，写入带有存活的外部进程 id 且锁空闲的记录；两者在之前的代码上都失败。
