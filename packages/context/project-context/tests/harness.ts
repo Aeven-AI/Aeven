@@ -48,6 +48,9 @@ export class FakeFileSystem extends FileSystem {
   /** Every listed directory key. */
   readonly listed: string[] = []
 
+  /** Resolved keys whose content the system refuses to open, as macOS does for a folder the person has not allowed. */
+  readonly refused = new Set<string>()
+
   /** Seed one target. */
   seed(key: string, target: SeededTarget): void {
     this.entries.set(key, target)
@@ -101,11 +104,13 @@ export class FakeFileSystem extends FileSystem {
 
   override async readBytes(target: FsTarget, _signal: AbortSignal | undefined, maxBytes: number): Promise<Uint8Array> {
     this.reads.push({ key: target.targetKey, maxBytes })
+    if (this.refused.has(target.targetKey)) throw Object.assign(new Error(`EPERM: operation not permitted, open '${target.targetKey}'`), { code: 'EPERM' })
     return new TextEncoder().encode(this.entries.get(target.targetKey)?.content ?? '')
   }
 
   override async listDir(target: FsTarget, _signal?: AbortSignal): Promise<FsDirEntry[]> {
     this.listed.push(target.targetKey)
+    if (this.refused.has(target.targetKey)) throw Object.assign(new Error(`EPERM: operation not permitted, scandir '${target.targetKey}'`), { code: 'EPERM' })
     return this.listings.get(target.targetKey) ?? []
   }
 

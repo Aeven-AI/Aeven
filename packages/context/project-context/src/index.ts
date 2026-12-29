@@ -183,6 +183,16 @@ async function composeOrientation(
 }
 
 /**
+ * Whether a filesystem error is the system refusing access to a path that exists.
+ * @param error - What a filesystem call rejected with.
+ * @returns True for `EPERM` and `EACCES`.
+ */
+function isRefusal(error: unknown): boolean {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined
+  return code === 'EPERM' || code === 'EACCES'
+}
+
+/**
  * Register a prepended pre-step listener for the lifetime of `ctx`.
  * @param ctx - Plugin context; the listener is disposed with it.
  * @param config - Orientation sources and budgets.
@@ -206,7 +216,12 @@ export function apply(ctx: Context, config: Config): void {
         ? [{ title: workspace.title, path: workspace.path }]
         : []
     ))
-    const orientation = await composeOrientation(fileSystem, cwd, related, config, signal)
+    const orientation = await composeOrientation(fileSystem, cwd, related, config, signal).catch((error: unknown) => {
+      // The system may refuse the Host a folder it can name, as macOS does for Documents until the person allows it.
+      // The reply goes on without the orientation, and the next step asks again.
+      if (isRefusal(error)) return undefined
+      throw error
+    })
     if (orientation === undefined) return decision
     return { ...decision, messages: [...decision.messages, orientation] }
   }, { prepend: true })
