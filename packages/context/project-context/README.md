@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-A session filed in a project folder starts knowing which project it is in: before the first step whose surface lacks it, the model receives one durable message that names the working directory as the person's own project, quotes the opening prose of its README, lists its top level, and names the person's other project folders, so a question about the project is answered from its files instead of general knowledge. The message is source-attributed, logged, and injected once per session; a later step, a resumed session, and a relayed request all reuse it. It reads through the mounted `ctx.fs` provider and stays silent when the folder is absent, when it is not a directory, or when the session has no working directory.
+A session filed in a project folder starts knowing which project it is in: before the first step whose surface lacks it, the model receives one durable message that names the working directory as the person's own project, quotes the opening prose of its README, lists its top level, and names the person's other project folders, so a question about the project is answered from its files instead of general knowledge. The message is source-attributed, logged, and injected once per session; a later step, a resumed session, and a relayed request all reuse it. It reads through the mounted `ctx.fs` provider and stays silent when the folder is absent, when it is not a directory, when the system refuses the Host the folder or its README (`EPERM`, `EACCES`), or when the session has no working directory. A refused folder is asked for again at the next step, so the message appears once the person allows the folder.
 
 ## Table of Contents
 
