@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import {
   advertiseHostUrl,
+  claimOrAttachHost,
   clearHostLease,
   HOST_LEASE_FILE,
   HOST_LEASE_VERSION,
@@ -13,6 +14,7 @@ import {
   liveHostLease,
   probeHostUrl,
   readHostLease,
+  tryAcquireFileLock,
   writeHostLease,
 } from '@aeven/home-paths'
 
@@ -92,7 +94,9 @@ it('reports a live Host and leaves replacement of a dead advertisement to its ne
     pid: process.pid,
     startedAt: '2026-09-14T00:00:00.000Z',
   })
+  const release = await tryAcquireFileLock(join(home, 'runtime', 'host.lock'))
   expect((await liveHostLease(home))?.pid).toBe(process.pid)
+  release?.()
 
   await writeHostLease(home, {
     version: HOST_LEASE_VERSION,
@@ -101,6 +105,25 @@ it('reports a live Host and leaves replacement of a dead advertisement to its ne
   })
   expect(await liveHostLease(home)).toBeUndefined()
   expect((await readHostLease(home))?.pid).toBe(DEAD_PID)
+})
+
+it('reports no live Host when the recorded process id is in use and nothing holds the Host lock', async () => {
+  const home = await makeHome()
+  // What a restart of the machine leaves: the record of the ended Host, and its process id given to another program.
+  await writeHostLease(home, {
+    version: HOST_LEASE_VERSION,
+    pid: process.pid === 1 ? 2 : process.ppid,
+    startedAt: '2026-09-14T00:00:00.000Z',
+    url: 'http://127.0.0.1:9/?token=gone',
+  })
+  expect(await liveHostLease(home)).toBeUndefined()
+
+  const startup = await claimOrAttachHost(home, { lifetime: 'leased', avnVersion: '0.0.0' }, 0)
+  expect(startup.kind).toBe('owner')
+  expect(await readHostLease(home)).toMatchObject({ pid: process.pid, lifetime: 'leased' })
+  expect((await liveHostLease(home))?.pid).toBe(process.pid)
+  if (startup.kind === 'owner') await startup.release()
+  expect(await readHostLease(home)).toBeUndefined()
 })
 
 it('never lets a loser release or rewrite the winner\'s advertisement', async () => {

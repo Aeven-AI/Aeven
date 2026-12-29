@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-29-a-host-record-counts-only-while-the-host-lock-is-held.md
+2026-12-29-a-host-record-counts-only-while-the-host-lock-is-held.md: 099608f45d3bc7cd4e58197255246542af733fb3
+2026-12-29-a-host-record-counts-only-while-the-host-lock-is-held.zh.md: 348ca1debfe58bd2369bd523b632ee0bbc5c00c8

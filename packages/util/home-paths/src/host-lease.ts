@@ -149,16 +149,29 @@ export async function clearHostLease(home: string, pid: number): Promise<void> {
 }
 
 /**
- * Read the home's lease, discarding one whose owning process has exited. Stale
- * advertisements are replaced only by the next kernel-lock owner.
+ * Read the home's lease, discarding one whose Host is gone. A Host holds the
+ * kernel lock from boot until it stops, so a record whose process id is in use
+ * while the lock is free names another program: the system gives the ids of
+ * ended processes out again, at the latest after a restart of the machine.
+ * Stale advertisements are replaced only by the next kernel-lock owner.
  * @param home - absolute Aeven home.
  * @returns the live lease, or undefined when the home is unclaimed.
  */
 export async function liveHostLease(home: string): Promise<HostLease | undefined> {
   const recorded = await readHostLease(home)
-  if (recorded === undefined) return undefined
-  if (isHostProcessAlive(recorded.pid)) return recorded
+  if (recorded === undefined || !isHostProcessAlive(recorded.pid)) return undefined
+  const free = await tryAcquireFileLock(hostLockPath(home))
+  if (free === undefined) return recorded
+  free()
   return undefined
+}
+
+/**
+ * @param home - absolute Aeven home.
+ * @returns absolute path of the kernel lock a Host holds while it boots and serves.
+ */
+function hostLockPath(home: string): string {
+  return join(home, 'runtime', 'host.lock')
 }
 
 /**
@@ -218,8 +231,8 @@ export type HostStartup =
 /**
  * Serialize GUI Host startup before any stateful plugin mounts.
  * A live incumbent that cannot serve within the deadline is an error; its
- * process is never displaced by a second Host. Legacy advertisements also
- * block startup until their owning process exits.
+ * process is never displaced by a second Host. The free kernel lock proves no
+ * Host is left, so its taker replaces whatever advertisement it finds.
  * @param home - shared Aeven home.
  * @param owner - lifetime and version recorded in the advertisement when this process wins.
  * @param waitMs - maximum wait for the incumbent's endpoint.
@@ -229,30 +242,26 @@ export type HostStartup =
 export async function claimOrAttachHost(home: string, owner: HostOwner, waitMs = 30_000, pollMs = 250): Promise<HostStartup> {
   const deadline = Date.now() + waitMs
   for (;;) {
-    const releaseLock = await tryAcquireFileLock(join(home, 'runtime', 'host.lock'))
+    const releaseLock = await tryAcquireFileLock(hostLockPath(home))
     if (releaseLock !== undefined) {
       try {
-        const existing = await liveHostLease(home)
-        if (existing === undefined || existing.pid === process.pid) {
-          await writeHostLease(home, {
-            version: HOST_LEASE_VERSION,
-            pid: process.pid,
-            startedAt: new Date().toISOString(),
-            lifetime: owner.lifetime,
-            avnVersion: owner.avnVersion,
-          })
-          let released = false
-          return { kind: 'owner', release: async () => {
-            if (released) return
-            released = true
-            try { await clearHostLease(home, process.pid) } finally { releaseLock() }
-          } }
-        }
+        await writeHostLease(home, {
+          version: HOST_LEASE_VERSION,
+          pid: process.pid,
+          startedAt: new Date().toISOString(),
+          lifetime: owner.lifetime,
+          avnVersion: owner.avnVersion,
+        })
       } catch (error: unknown) {
         releaseLock()
         throw error
       }
-      releaseLock()
+      let released = false
+      return { kind: 'owner', release: async () => {
+        if (released) return
+        released = true
+        try { await clearHostLease(home, process.pid) } finally { releaseLock() }
+      } }
     }
     const incumbent = await liveHostLease(home)
     if (incumbent?.url !== undefined && await probeHostUrl(incumbent.url)) {
