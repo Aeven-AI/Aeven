@@ -1,7 +1,7 @@
 {
   "name": "@aeven/computer-use-executor",
   "description": "Perform a resolved recipe and verify it independently",
-  "version": "0.4.0-alpha",
+  "version": "0.4.1-alpha",
   "publishConfig": {
     "access": "public"
   },

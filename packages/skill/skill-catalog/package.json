@@ -1,7 +1,7 @@
 {
   "name": "@aeven/skill-catalog",
   "description": "Vendored skill catalog: browse, search and install the shipped skills without network access",
-  "version": "0.4.0-alpha",
+  "version": "0.4.1-alpha",
   "publishConfig": {
     "access": "public"
   },

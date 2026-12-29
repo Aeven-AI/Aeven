@@ -1,7 +1,7 @@
 {
   "name": "@aeven/tool-memory",
   "description": "Model-facing tools to search and inspect long-term memory",
-  "version": "0.4.0-alpha",
+  "version": "0.4.1-alpha",
   "publishConfig": {
     "access": "public"
   },

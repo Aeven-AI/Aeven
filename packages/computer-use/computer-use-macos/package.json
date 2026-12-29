@@ -1,7 +1,7 @@
 {
   "name": "@aeven/computer-use-macos",
   "description": "macOS desktop adapter for self-contained computer use",
-  "version": "0.4.0-alpha",
+  "version": "0.4.1-alpha",
   "publishConfig": {
     "access": "public"
   },
