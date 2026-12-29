@@ -210,6 +210,7 @@ Electron-builder emits GitHub-provider channel metadata (`latest.yml`, or `alpha
 - The Web "Open In..." action is disabled in Desktop because its host plugin requires HTTP routes; Desktop does not provide a `webServer`.
 - Release signing, notarization, update hosting, and previous-version installed-artifact qualification require the production release environment.
 - On Windows, stopping a desktop-started Host from another release terminates the process without its teardown, because Windows delivers no termination signal a process can handle.
+- A desktop-started Host that neither answers nor stops within 30 seconds of a launch is ended without its teardown and replaced, so a turn it was still running is lost. A Host a terminal runs is never ended; the launch fails with its process id instead.
 - A shell that renders a Host another process launched quits without the running-work confirmation, because only the launching shell can ask its Host about running turns.
 - Desktop plugins with dependency lifecycle scripts are rejected unless their package appears in the desktop project's reviewed `allowBuilds` policy.
 - The desktop shell shares sessions, settings, credentials, workspaces, and storage under `$AVN_HOME` with CLI avn, while executable packages, plugin activation, lockfiles, and package-manager state remain separate.
