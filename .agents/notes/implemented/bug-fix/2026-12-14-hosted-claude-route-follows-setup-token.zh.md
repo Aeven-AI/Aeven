@@ -21,3 +21,5 @@ Status: implemented
 ## Consequences
 
 没有设置令牌的托管账户只能从其桌面端使用 Claude，与托管 Claude Code 出现之前相同；用设置令牌登录后，其 Claude 聊天在托管主机上运行。设置中的 Claude 卡片不受影响，因为它读取账户的状态路由，而不是 LLM 注册表。
+
+自 2026-12-30 起，托管 bundle 关闭该路由：[Claude 只在用户自己的电脑上运行](../architecture/2026-12-30-claude-runs-only-on-a-persons-own-computer.zh.md)。本决策仍描述 `accounts: true` 模式。
