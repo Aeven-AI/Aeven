@@ -10,11 +10,12 @@ import {
   type ElementNode, type LexicalEditor, type NodeKey,
 } from 'lexical'
 import { use, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
-import { Text, TextInput, type TextInput as Field } from 'react-native'
+import { Platform, Text, TextInput, type TextInput as Field } from 'react-native'
 import { compute } from '../dom/computed'
 import { DomEvent, dispatch, document, DomElement, trackMounted } from '../dom/document'
 import { bodySurroundings, owners, SurroundingsContext } from '../dom/elements'
 import { FOCUS, relevantAttributes, type StyleNode } from '../dom/sheet'
+import { followCaret } from '../../modules/motion'
 import './message-arrival'
 
 interface Props { readonly editor: LexicalEditor | null; readonly editable: boolean; readonly className?: string; readonly placeholder?: string; readonly [name: string]: unknown }
@@ -112,6 +113,24 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
     draw()
     return editor.registerUpdateListener(draw)
   }, [editor, read])
+  // iOS measures a field with the text it had before the one it is given; only what is typed into it is known in time.
+  // Text from the document gets a second measurement, which any change of the field's layout style brings about.
+  const typed = useRef<string>(undefined)
+  const [measured, measureAgain] = useReducer((count: number) => 1 - count, 0)
+  useLayoutEffect(() => {
+    const own = typed.current === snapshot.text
+    typed.current = undefined
+    if (Platform.OS === 'ios' && !own) measureAgain()
+  }, [snapshot])
+  // A browser keeps the caret inside its scroller's `scroll-padding`; here the native side does.
+  useLayoutEffect(() => {
+    const tag = (field.current as unknown as { readonly __nativeTag?: number } | null)?.__nativeTag
+    let scroller = around.element
+    while (scroller.scrollPart === undefined && scroller.parentElement !== null) scroller = scroller.parentElement
+    if (tag === undefined) return
+    followCaret(tag, Number.parseFloat(scroller.computedCss?.()['scroll-padding-bottom'] ?? '') || 0)
+    return () => { followCaret(tag, null) }
+  }, [around.element])
   // `editor.focus()` reaches a browser's root element; here it reaches the field.
   useEffect(() => {
     if (editor === null) return
@@ -124,6 +143,7 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
     if (editor === null) return
     const { runs, text } = latest.current
     if (next === text) return
+    typed.current = next
     let start = 0
     while (start < next.length && start < text.length && next[start] === text[start]) start++
     let tail = 0
@@ -173,7 +193,7 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
       multiline
       disableFullscreenUI
       editable={editable && editor !== null}
-      style={[style.text, { textAlignVertical: 'top' }, box, { minHeight: minHeight ?? style.text.lineHeight, maxHeight }] as never}
+      style={[style.text, { textAlignVertical: 'top' }, box, { minHeight: minHeight ?? style.text.lineHeight, maxHeight, maxWidth: measured === 0 ? undefined : '100%' }] as never}
       underlineColorAndroid="transparent"
       accessibilityLabel={typeof props['aria-label'] === 'string' ? props['aria-label'] : undefined}
       selection={caret}

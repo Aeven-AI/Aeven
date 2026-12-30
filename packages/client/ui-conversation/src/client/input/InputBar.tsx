@@ -18,7 +18,7 @@ import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
   IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideBees, IconLucideCamera, IconLucideChefHat, IconLucideImage,
-  Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, RiskConfirmation, Tooltip, holdScreenAwake,
+  Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, RiskConfirmation, ScrollFade, Tooltip, holdScreenAwake,
   lastPressWasTouch,
 } from '@aeven/client-ui-primitives'
 import type { MenuEntry } from '@aeven/client-ui-primitives'
@@ -34,6 +34,7 @@ import type {} from '@aeven/session-next-prompt/client'
 // api-remotes import already places it in every client program.
 import type { Translate } from '@aeven/client-ui-slots'
 import type { ComposerBarProps } from '../contract/slots.ts'
+import { caretRect } from './editor/caret-rect.ts'
 import { ComposerContentEditable } from './editor/ComposerContentEditable.tsx'
 import { DecoratorPortals } from './editor/DecoratorPortals.tsx'
 import { registerComposerKeymap } from './editor/keymap.ts'
@@ -236,29 +237,23 @@ export const InputBar = memo(function InputBar({
     }
   }, [attachments, input?.imageIds, inputActions])
 
-  // Scroll the draft scrollport the minimum that brings the selection focus
-  // into view — the browser's own behavior for typing, performed for the
-  // paths where it does not act (programmatic focus with preventScroll, and
-  // session switches that land the caret off screen). The live DOM selection
-  // is the ruler; no mirror layer exists to consult.
-  const revealSelection = (): void => {
+  // Scroll the draft scrollport the minimum that brings the caret clear of its
+  // edges — the browser's own behavior for typing, performed for the paths
+  // where it does not act: programmatic focus with preventScroll, a session
+  // switch that lands the caret off screen, and text that arrives while the
+  // box does not have the focus (dictation). The editor's own selection is the
+  // ruler, because the page has none in an unfocused box.
+  const revealCaret = (): void => {
     const scrollEl = scrollRef.current
-    if (scrollEl === null || scrollEl.scrollHeight <= scrollEl.clientHeight) return
-    const selection = window.getSelection()
-    if (selection === null || selection.rangeCount === 0) return
-    const range = selection.getRangeAt(0)
-    let rect = range.getBoundingClientRect()
-    if (rect.height === 0 && rect.width === 0) {
-      // A collapsed caret at an empty line reports a zero rect in some
-      // engines; the anchor's element box is the line the caret sits on.
-      const anchor = selection.anchorNode
-      const el = anchor instanceof HTMLElement ? anchor : anchor?.parentElement
-      if (el === undefined || el === null) return
-      rect = el.getBoundingClientRect()
-    }
+    if (scrollEl === null || editor === null || scrollEl.scrollHeight <= scrollEl.clientHeight) return
+    const rect = caretRect(editor)
+    if (rect === undefined) return
     const box = scrollEl.getBoundingClientRect()
-    if (rect.bottom > box.bottom) scrollEl.scrollTop += rect.bottom - box.bottom
-    else if (rect.top < box.top) scrollEl.scrollTop -= box.top - rect.top
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(scrollEl)
+    const top = box.top + (Number.parseFloat(scrollPaddingTop) || 0)
+    const bottom = box.bottom - (Number.parseFloat(scrollPaddingBottom) || 0)
+    if (rect.bottom > bottom) scrollEl.scrollTop += rect.bottom - bottom
+    else if (rect.top < top) scrollEl.scrollTop -= top - rect.top
   }
 
   // Unlock (mount / session switch) returns focus to the box, and owns the
@@ -274,19 +269,18 @@ export const InputBar = memo(function InputBar({
     // Lexical's focus() restores the editor selection but never calls the DOM
     // focus itself; preventScroll keeps the conversation scrollport still.
     editor.getRootElement()?.focus({ preventScroll: true })
-    editor.focus(() => { revealSelection() })
+    editor.focus(() => { revealCaret() })
   }, [locked, sessionId, editor])
 
-  // A persisted draft arrives AFTER the unlock effect: ConversationSession
-  // adopts it in its own mount effect, and a parent's mount effect runs after
-  // its children's. Reveal when the draft becomes non-empty so a restored long
-  // draft does not stay at its head with the caret at its end. This effect does
-  // not focus: send-clear, failed-send restore, and first-character transitions
-  // must not steal focus from another control the user moved to.
+  // Every change of the draft keeps its caret in view, focused or not: a
+  // persisted draft, which ConversationSession adopts after the unlock effect
+  // ran, and dictated text, which lands at the end of an unfocused box. This
+  // effect does not focus: send-clear, failed-send restore, and dictation must
+  // not steal focus from another control the user moved to.
   useEffect(() => {
     if (locked || draft === '') return
-    revealSelection()
-  }, [draft !== ''])
+    revealCaret()
+  }, [draft])
 
   // Wheel chaining on the draft scrollport, one lifetime (it is never
   // unmounted — the inert state renders the same element disabled). While the
@@ -706,7 +700,7 @@ export const InputBar = memo(function InputBar({
             thing that scrolls. Chips are decorator portals inside the same
             surface, so wrapping, caret geometry, and scrolling are the
             browser's own. */}
-        <div ref={scrollRef} className={clsx(css.scroll, 'no-scrollbar')} data-input-scroll>
+        <ScrollFade boxRef={scrollRef} className={clsx(css.scroll, 'no-scrollbar')} data-input-scroll>
           <div className={css.grow}>
             <ComposerContentEditable
               editor={workspaceTrigger ? null : editor}
@@ -740,7 +734,7 @@ export const InputBar = memo(function InputBar({
             )}
             <DecoratorPortals editor={workspaceTrigger ? null : editor} />
           </div>
-        </div>
+        </ScrollFade>
         <div className={css.row} data-activity={activity ? '' : undefined}>
           <div className={css.tools}>
             <input

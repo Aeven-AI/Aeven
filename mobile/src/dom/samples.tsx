@@ -11,6 +11,10 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { FilesPane } from '../../../packages/client/ui-sidebar-files/src/client/FilesPane'
 import { en as files } from '../../../packages/client/ui-sidebar-files/src/client/locales'
 import { phoneFiles } from '../native/phone-files'
+import { $createLineBreakNode, $createParagraphNode, $createTextNode, $getRoot, createEditor } from 'lexical'
+import { ScrollFade } from '@aeven/client-ui-primitives'
+import { ComposerContentEditable } from '../native/ComposerContentEditable'
+import bar from '../../../packages/client/ui-conversation/src/client/input/InputBar.module.css'
 import { SendSample } from './send-sample'
 
 const Goal = GoalBar as unknown as ComponentType<object>
@@ -96,8 +100,33 @@ const ownFiles = (): ReactNode => {
   )
 }
 
+/** The composer's own field, scroller and fades around a draft; a press on the row below adds words at its end, as dictation does. */
+function Draft(): ReactNode {
+  const [editor] = useState(() => createEditor({ namespace: 'composer-sample', onError: (error) => { throw error } }))
+  const add = (lines: number): void => {
+    editor.update(() => {
+      const root = $getRoot()
+      const paragraph = root.getFirstChild() ?? root.append($createParagraphNode()).getFirstChildOrThrow()
+      paragraph.selectEnd()
+      for (let line = 1; line <= lines; line++) (paragraph as ReturnType<typeof $createParagraphNode>).append($createTextNode(`Added line ${line}`), $createLineBreakNode())
+      root.selectEnd()
+    }, { discrete: true })
+  }
+  return (
+    <div className={bar.root} style={{ '--avn-composer-text-max-height': '336px' } as object}>
+      <div className={bar.card}>
+        <ScrollFade className={bar.scroll} data-input-scroll>
+          <div className={bar.grow}><ComposerContentEditable editor={editor} editable className={bar.input} /></div>
+        </ScrollFade>
+        <div className={bar.row}><button type="button" data-add="" onClick={() => { add(8) }}>Add lines</button></div>
+      </div>
+    </div>
+  )
+}
+
 /** What each sample shows. */
 export const SAMPLES: Readonly<Record<string, () => ReactNode>> = {
+  composer: () => <Draft />,
   edit: editable,
   goal: () => <>{goalIn('active', 'Ship the calorie counter with all its tests')}{goalIn('paused', 'Short one')}{goalIn('blocked', 'Waits for an answer about the colours of the icon')}</>,
   growing: () => <Growing />,
