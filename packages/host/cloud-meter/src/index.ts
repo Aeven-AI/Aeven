@@ -19,13 +19,14 @@
  *
  * Each request presents the owner's credentials in `credentialRefs` order and moves to the next one when the API answers
  * 401, so a stored refresh token keeps reports flowing after the browser's two-hour access token has expired. Reports
- * of an owner whose every credential is refused wait until the owner's credentials change.
+ * of a signed-out owner wait, across Host restarts too, until the owner's credentials or usage change or the API accepts
+ * a quote of the owner; reports refused for another reason go out again after `refusedRetryMs`.
  *
  * @module @aeven/cloud-meter
  */
 
 import { execFile } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readdir, readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -71,7 +72,10 @@ export interface Config {
    * they live in memory, and a restart loses those the API has not taken.
    */
   queueFile?: string
-  /** Milliseconds before reports go out again under credentials the API refused; changed credentials send at once. */
+  /**
+   * Milliseconds before reports go out again under credentials the API refused without calling the account signed out;
+   * changed credentials send at once.
+   */
   refusedRetryMs?: number
   /** Most owners whose reports are sent, or whose folders are measured, at once. */
   accountConcurrency?: number
@@ -173,25 +177,46 @@ function isCharge(value: unknown): value is Charge {
 }
 
 /**
- * Read the reports a previous Host left in `queueFile`.
+ * Identify what a signed-out answer was given to: the credentials presented and the usage reported under them.
+ *
+ * A storage report counts by its size alone. The folder of an account nobody uses is measured again every day at the
+ * same size, and only its day differs.
+ * @param bearers - the owner's credential values, in the order presented.
+ * @param list - the owner's waiting reports.
+ * @returns a SHA-256 digest, so `queueFile` holds no credential.
+ */
+function attemptOf(bearers: readonly string[], list: readonly Charge[]): string {
+  const usage = list.map(charge => charge.kind === 'storage' ? `storage of ${charge.quantity} bytes` : charge.id).sort()
+  return createHash('sha256').update(JSON.stringify([bearers, usage])).digest('hex')
+}
+
+/** What `queueFile` holds: the unsent reports per owner, and the {@link attemptOf} each signed-out owner was refused. */
+interface Queue { readonly owners: Map<string, Charge[]>; readonly signedOut: Map<string, string> }
+
+/**
+ * Read what a previous Host left in `queueFile`.
  * @param filename - the file.
- * @returns the reports per owner, empty when there is no file.
+ * @returns the file's content, empty when there is no file.
  * @throws when the file cannot be read or is not a document of {@link QUEUE_VERSION}.
  */
-async function readQueue(filename: string): Promise<Map<string, Charge[]>> {
+async function readQueue(filename: string): Promise<Queue> {
   let text: string
   try {
     text = await readFile(filename, 'utf8')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Map()
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { owners: new Map(), signedOut: new Map() }
     throw error
   }
-  const document = JSON.parse(text) as { version?: unknown; owners?: unknown } | null
+  const document = JSON.parse(text) as { version?: unknown; owners?: unknown; signedOut?: unknown } | null
   if (document?.version !== QUEUE_VERSION || document.owners === null || typeof document.owners !== 'object') {
     throw new Error(`not a version ${QUEUE_VERSION} report queue`)
   }
   const entries = Object.entries(document.owners as Record<string, unknown>)
-  return new Map(entries.map(([owner, list]) => [owner, (Array.isArray(list) ? list : []).filter(isCharge)]))
+  const signedOut = Object.entries((document.signedOut ?? {}) as Record<string, unknown>)
+  return {
+    owners: new Map(entries.map(([owner, list]) => [owner, (Array.isArray(list) ? list : []).filter(isCharge)])),
+    signedOut: new Map(signedOut.filter((entry): entry is [string, string] => typeof entry[1] === 'string')),
+  }
 }
 
 /**
@@ -233,8 +258,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /** The latest answer per owner: why new work is refused, if it is, and the folder limit when the API stated one. */
   const quotes = new Map<string, { refusal?: string; at: number; disk?: DiskLimit }>()
   const quoting = new Map<string, Promise<string | undefined>>()
-  /** Owners whose every credential the API refused: those credentials, and when. */
+  /** Owners whose every credential the API refused, without calling them signed out: those credentials, and when. */
   const refused = new Map<string, { bearers: string; at: number }>()
+  /** Owners the API called signed out: the {@link attemptOf} it answered, which is not sent again. */
+  const signedOut = new Map<string, string>()
   let flushing: Promise<void> | undefined
 
   const queueFile = config.queueFile
@@ -247,7 +274,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (queueFile === undefined || stopped) return Promise.resolve()
     saving = saving.then(async () => {
       const waiting = [...queued].filter(([, list]) => list.length > 0)
-      const text = JSON.stringify({ version: QUEUE_VERSION, owners: Object.fromEntries(waiting) })
+      const held = waiting.flatMap(([owner]) => {
+        const attempt = signedOut.get(owner)
+        return attempt === undefined ? [] : [[owner, attempt] as const]
+      })
+      const text = JSON.stringify({
+        version: QUEUE_VERSION, owners: Object.fromEntries(waiting), ...held.length === 0 ? {} : { signedOut: Object.fromEntries(held) },
+      })
       if (text === saved) return
       try {
         await writeFileAtomic(queueFile, text, { mode: 0o600, dirMode: 0o700 })
@@ -296,7 +329,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    */
   const callApi = async (bearers: string[], path: string, init: Pick<RequestInit, 'method' | 'body'> & { headers?: Record<string, string> }): Promise<Response> => {
     let refusal: Response | undefined
-    let signedOut = false
+    let ended = false
     for (const bearer of bearers) {
       const response = await fetch(`${apiUrl}${path}`, {
         ...init,
@@ -304,11 +337,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
       if (response.status !== 401) return response
-      signedOut ||= await reasonOf(response) === SIGNED_OUT
+      ended ||= await reasonOf(response) === SIGNED_OUT
       refusal = response
     }
     // `tokens` returned at least one value, so the loop ran. Each refusal's body was read above, so restate the reason.
-    return Response.json(signedOut ? { reason: SIGNED_OUT } : {}, { status: (refusal as Response).status })
+    return Response.json(ended ? { reason: SIGNED_OUT } : {}, { status: (refusal as Response).status })
   }
 
   /** Remember an answer of the API, keeping the folder limit of the last one that stated it. */
@@ -332,6 +365,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           answer(owner, SIGNED_OUT_MESSAGE)
           return SIGNED_OUT_MESSAGE
         }
+        // Signed in again, perhaps on another device: the waiting reports go out under the same credentials.
+        signedOut.delete(owner)
         const body = await response.json() as { funded?: unknown; storage?: unknown }
         const refusal = body.funded === false ? UNFUNDED_MESSAGE : undefined
         answer(owner, refusal, diskLimitOf(body.storage))
@@ -365,9 +400,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (bearers.length === 0) return
     const presented = bearers.join('\n')
     const refusal = refused.get(owner)
+    if (signedOut.get(owner) === attemptOf(bearers, list)) return
     if (refusal?.bearers === presented && Date.now() - refusal.at < (config.refusedRetryMs as number)) return
     while (list.length > 0) {
       const batch = list.slice(0, BATCH_LIMIT)
+      // Before the request, so usage queued while it runs is reported at the next send.
+      const attempt = attemptOf(bearers, list)
       let response: Response
       try {
         response = await callApi(bearers, '/api/cloud/meter/charges', {
@@ -385,9 +423,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         settle(list, batch)
         continue
       }
+      if (response.status === 401 && await reasonOf(response) === SIGNED_OUT) {
+        if (!signedOut.has(owner)) logger.info(`cloud usage reports of ${owner} wait: the account is signed out`)
+        signedOut.set(owner, attempt)
+        refused.delete(owner)
+        return
+      }
       if (response.status === 401 || response.status === 403) {
         // The same credentials are refused again every time, so the reports wait for others: `refused` is keyed on them.
-        if (refusal?.bearers !== presented) logger.warn(`cloud usage reports of ${owner} wait until the account signs in again: the Aeven API answered ${response.status}`)
+        if (refusal?.bearers !== presented) logger.warn(`cloud usage reports of ${owner} wait for other credentials: the Aeven API answered ${response.status}`)
         refused.set(owner, { bearers: presented, at: Date.now() })
         return
       }
@@ -396,6 +440,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return
       }
       refused.delete(owner)
+      signedOut.delete(owner)
       const body = await response.json() as { funded?: unknown; charges?: unknown }
       answer(owner, body.funded === false ? UNFUNDED_MESSAGE : undefined)
       // One result per report, in order. A `failed` one was not charged, so it stays queued under its id.
@@ -475,6 +520,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ctx.on('credentials/session-updated', (_ref, account) => {
     // A sign-in or a renewed session: ask again rather than answer from what the previous credentials were told.
     refused.delete(account)
+    signedOut.delete(account)
     if (quotes.get(account)?.refusal === SIGNED_OUT_MESSAGE) quotes.delete(account)
   })
 
@@ -498,7 +544,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   if (queueFile !== undefined) {
     try {
-      for (const [owner, list] of await readQueue(queueFile)) queued.set(owner, [...list, ...queued.get(owner) ?? []])
+      const kept = await readQueue(queueFile)
+      for (const [owner, list] of kept.owners) queued.set(owner, [...list, ...queued.get(owner) ?? []])
+      for (const [owner, attempt] of kept.signedOut) signedOut.set(owner, attempt)
     } catch (error) {
       const aside = `${queueFile}.unreadable-${Date.now()}`
       logger.error(`cannot read the unsent cloud usage reports in ${queueFile}; keeping the file as ${aside}: ${messageOf(error)}`)

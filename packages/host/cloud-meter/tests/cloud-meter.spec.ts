@@ -337,8 +337,8 @@ describe('cloud-meter shutdown', () => {
 describe('cloud-meter signed-out accounts', () => {
   const signedOut = { status: 401, body: { error: 'sign in again', code: 'authentication_error', reason: 'signed_out' } }
 
-  it('sends refused reports again only once the account signs in again, or after refusedRetryMs', async () => {
-    let answer: { status: number; body?: unknown } = signedOut
+  it('sends reports refused for another reason again after refusedRetryMs, or once the credentials change', async () => {
+    let answer: { status: number; body?: unknown } = { status: 401, body: { code: 'authentication_error' } }
     const calls = api(() => answer)
     const auth = { token: 'old' }
     const { ctx, request, signIn } = await setup({ refusedRetryMs: 600_000 }, () => Promise.resolve({ value: auth.token }))
@@ -350,7 +350,7 @@ describe('cloud-meter signed-out accounts', () => {
     expect(calls).toHaveLength(1)
     for (let minute = 0; minute < 3; minute++) await vi.advanceTimersByTimeAsync(60_000)
     expect(calls).toHaveLength(2)
-    expect(warnings.filter(line => line.includes('wait until the account signs in again'))).toHaveLength(1)
+    expect(warnings.filter(line => line.includes('wait for other credentials'))).toHaveLength(1)
 
     answer = { status: 200, body: { funded: true } }
     auth.token = 'new'
@@ -359,6 +359,56 @@ describe('cloud-meter signed-out accounts', () => {
     expect(calls.map(call => call.authorization)).toEqual(['Bearer old', 'Bearer old', 'Bearer new'])
     // The same report under the same id, so it is charged once.
     expect(charges(calls[2] as Call)).toEqual(charges(calls[0] as Call))
+  })
+
+  it('sends a signed-out account\'s report once, and again when it signs in', async () => {
+    let answer: { status: number; body?: unknown } = signedOut
+    const calls = api(() => answer)
+    const { ctx, usage, signIn } = await setup({ refusedRetryMs: 600_000 })
+    const warnings = logLines(ctx, 'warn')
+    usage('alice', 2)
+    for (let minute = 0; minute < 180; minute++) await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toHaveLength(1)
+    expect(warnings).toEqual([])
+
+    answer = { status: 200, body: { funded: true } }
+    signIn('alice')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toHaveLength(2)
+    expect(charges(calls[1] as Call)).toEqual(charges(calls[0] as Call))
+  })
+
+  it('asks again when a signed-out account has new usage, also usage queued while the refused request ran', async () => {
+    let onRequest: () => void = () => {}
+    const calls = api(() => { onRequest(); return signedOut })
+    const { usage } = await setup()
+    usage('alice', 2)
+    // Reported by the jail while the request is on its way.
+    onRequest = () => { onRequest = () => {}; usage('alice', 3) }
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(calls.map(call => charges(call).length)).toEqual([1, 2])
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(calls).toHaveLength(2)
+  })
+
+  it('sends the waiting reports once a quote finds the account signed in again on another device', async () => {
+    let answer: { status: number; body?: unknown } = signedOut
+    const calls = api(() => answer)
+    const { usage, admit } = await setup()
+    usage('alice', 2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    answer = { status: 200, body: { funded: true } }
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(calls).toHaveLength(1)
+
+    // A command of the account asks for a quote and queues no usage of its own.
+    admit('alice')
+    await vi.advanceTimersByTimeAsync(60_000)
+    const posted = calls.filter(call => call.method === 'POST')
+    expect(posted).toHaveLength(2)
+    expect(charges(posted[1] as Call)).toEqual(charges(posted[0] as Call))
   })
 
   it('starts no jailed command and no unbilled turn for a signed-out account until it signs in again', async () => {
@@ -417,6 +467,37 @@ describe('cloud-meter reports the API could not charge', () => {
 
 describe('cloud-meter queue file', () => {
   const file = () => join(mkdtempSync(join(tmpdir(), 'avn-cloud-meter-queue-')), 'cloud-meter', 'queue.json')
+
+  it('sends a signed-out account\'s report no more after a restart, nor the same storage on another day', async () => {
+    const queueFile = file()
+    const waiting = (day: string, quantity: number) => ({ id: `storage:${day}`, kind: 'storage', day, quantity })
+    mkdirSync(join(queueFile, '..'), { recursive: true })
+    writeFileSync(queueFile, JSON.stringify({ version: 1, owners: { alice: [waiting('2026-12-29', 20_480)] } }))
+    const calls = api(() => ({ status: 401, body: { reason: 'signed_out' } }))
+    const hour = async () => { for (let minute = 0; minute < 61; minute++) await vi.advanceTimersByTimeAsync(60_000) }
+    const stored = () => JSON.parse(readFileSync(queueFile, 'utf8')) as { owners: Record<string, unknown>; signedOut?: Record<string, string> }
+
+    const first = await setup({ queueFile })
+    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.waitFor(() => { expect(stored().signedOut).toEqual({ alice: expect.stringMatching(/^[0-9a-f]{64}$/u) as string }) })
+    await hour()
+    await first.fiber.dispose()
+    expect(calls).toHaveLength(1)
+    expect(readFileSync(queueFile, 'utf8')).not.toContain('token-alice')
+
+    // The next day's Host: the folder has the size the API was already told about.
+    writeFileSync(queueFile, JSON.stringify({ ...stored(), owners: { alice: [waiting('2026-12-30', 20_480)] } }))
+    const second = await setup({ queueFile })
+    await hour()
+    await second.fiber.dispose()
+    expect(calls).toHaveLength(1)
+
+    // The folder changed, so the account is in use somewhere: ask whether it is signed in.
+    writeFileSync(queueFile, JSON.stringify({ ...stored(), owners: { alice: [waiting('2026-12-31', 40_960)] } }))
+    await setup({ queueFile })
+    await hour()
+    expect(calls).toHaveLength(2)
+  })
 
   it('sends after a restart what the API had not taken, under the same ids', async () => {
     const queueFile = file()

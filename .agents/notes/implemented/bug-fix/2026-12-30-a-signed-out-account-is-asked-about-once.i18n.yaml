@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-30-a-signed-out-account-is-asked-about-once.md
+2026-12-30-a-signed-out-account-is-asked-about-once.md: 0a8d11482406978a5254ad4d958852bea3c7adbb
+2026-12-30-a-signed-out-account-is-asked-about-once.zh.md: 7595c2bd815c7d85982576331ce1d20407401633
