@@ -1,7 +1,7 @@
 {
   "name": "@aeven/client-ui-settings-integrations",
   "description": "Account-owned Skills and Connectors settings pages",
-  "version": "0.4.1-alpha",
+  "version": "0.4.2-alpha",
   "publishConfig": {
     "access": "public"
   },
