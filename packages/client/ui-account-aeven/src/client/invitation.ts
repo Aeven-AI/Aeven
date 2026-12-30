@@ -210,7 +210,8 @@ export class InvitationJoin {
 
   /** Open a project as soon as its key is here and the page lists it, reading the projects again at every change. */
   private async follow(run: number, arrival: Arrival): Promise<void> {
-    const waitingFrom = Date.now() + this.waits.keyMs
+    // Set by the timer itself: the clock may still read a moment earlier when the timer fires, and nothing checks again after it.
+    let waitedLongEnough = false
     let reading = false
     // Counts the changes told and those the last read covers, so a change during a read leads to another.
     let told = 0
@@ -224,7 +225,7 @@ export class InvitationJoin {
         const projects = await this.host.projects()
         if (run !== this.run) return
         const project = projects?.find(entry => entry.projectId === arrival.projectId)
-        if (projects === undefined && Date.now() >= waitingFrom) {
+        if (projects === undefined && waitedLongEnough) {
           this.stopFollowing?.()
           this.state.set({ kind: 'failed', failure: 'failed' })
           return
@@ -236,7 +237,7 @@ export class InvitationJoin {
             return
           }
           this.state.set({ kind: 'joining', title: project.title })
-        } else if (Date.now() >= waitingFrom) {
+        } else if (waitedLongEnough) {
           const member = project.members.find(({ name }) => name === arrival.from) ?? project.members.find(({ role }) => role === 'owner')
           const from = { name: arrival.from ?? member?.name ?? '', ...member?.imageUrl === undefined ? {} : { imageUrl: member.imageUrl } }
           this.state.set({ kind: 'waiting', projectKind: project.kind, title: project.title, from })
@@ -245,7 +246,10 @@ export class InvitationJoin {
       reading = false
     }
     const listen = this.host.follow(() => { void check() })
-    const timer = setTimeout(() => { void check() }, this.waits.keyMs)
+    const timer = setTimeout(() => {
+      waitedLongEnough = true
+      void check()
+    }, this.waits.keyMs)
     this.stopFollowing = () => {
       listen()
       clearTimeout(timer)
