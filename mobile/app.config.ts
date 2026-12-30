@@ -8,7 +8,8 @@
  * domains out, which a simulator build needs because that entitlement requires
  * a signing team. `AEVEN_ANDROID_GOOGLE_SERVICES_FILE` names the Firebase
  * `google-services.json` of the Android app; an Android build without it has
- * no push notifications.
+ * no push notifications. `AEVEN_MOBILE_BUILD` is the build number, a whole
+ * number the App Store and Google Play each accept only once per version.
  */
 
 import type { ExpoConfig } from 'expo/config'
@@ -53,10 +54,31 @@ const appId = process.env['AEVEN_MOBILE_APP_ID'] ?? 'io.aeven.app'
 const { ios: permissions } = require('./locales/en.json') as { readonly ios: Record<string, string> }
 const googleServicesFile = process.env['AEVEN_ANDROID_GOOGLE_SERVICES_FILE']
 
+// The product's own version. The stores take three numbers and refuse a suffix such as `-alpha`.
+const { version: product } = require('../apps/cli/package.json') as { readonly version: string }
+const version = product.replace(/-.*$/u, '')
+const build = process.env['AEVEN_MOBILE_BUILD'] ?? '1'
+if (!/^[1-9]\d*$/u.test(build)) throw new Error(`AEVEN_MOBILE_BUILD must be a whole number from 1, not ${JSON.stringify(build)}`)
+
+/**
+ * What the app sends to Æven, in Apple's terms; section 3 of the privacy policy
+ * (https://helpcenter.aeven.io/en/docs/privacy) and the answers in App Store Connect state the same. All of it belongs to
+ * an account and serves the app's own functions; none of it tracks the reader.
+ */
+const COLLECTED = [
+  'Name', 'EmailAddress', 'UserID', 'DeviceID', 'PurchaseHistory', 'PhotosorVideos', 'AudioData', 'OtherUserContent',
+  'CustomerSupport', 'CoarseLocation', 'OtherDiagnosticData',
+].map(type => ({
+  NSPrivacyCollectedDataType: `NSPrivacyCollectedDataType${type}`,
+  NSPrivacyCollectedDataTypeLinked: true,
+  NSPrivacyCollectedDataTypeTracking: false,
+  NSPrivacyCollectedDataTypePurposes: ['NSPrivacyCollectedDataTypePurposeAppFunctionality'],
+}))
+
 const config: ExpoConfig = {
   name: 'Æven',
   slug: 'aeven',
-  version: '0.0.0',
+  version,
   // `aeven://c/<conversation>` opens a conversation, as it does in the desktop app.
   scheme: 'aeven',
   orientation: 'default',
@@ -69,6 +91,10 @@ const config: ExpoConfig = {
   },
   ios: {
     bundleIdentifier: appId,
+    buildNumber: build,
+    // The app's only encryption is the system's HTTPS and Keychain, which US export rules exempt.
+    config: { usesNonExemptEncryption: false },
+    privacyManifests: { NSPrivacyTracking: false, NSPrivacyCollectedDataTypes: COLLECTED },
     supportsTablet: true,
     // The dark variant leaves its background transparent, so iOS paints its own dark tile behind the white mark.
     icon: { light: './assets/icon.png', dark: './assets/icon-dark.png' },
@@ -82,6 +108,7 @@ const config: ExpoConfig = {
   },
   android: {
     package: appId,
+    versionCode: Number(build),
     adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#ffffff' },
     permissions: ['android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'],
     ...(googleServicesFile === undefined ? {} : { googleServicesFile }),

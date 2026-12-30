@@ -9,6 +9,7 @@ import { externalWindow, MfaForm, useChangesWhileShown } from '@aeven/client-ui-
 import type { AevenReader } from '@aeven/client-ui-auth-aeven'
 import { Avatar } from './Avatar.tsx'
 import { feePercent, StoreDialog, StoreFailure, type StoreChange } from './StoreDialog.tsx'
+import { aiConsentShell } from './ai-consent.ts'
 import { STORE_NAME, type StoreAccess, type StoreItem } from './store.ts'
 import type { AccountReader } from './AccountMenu.tsx'
 import {
@@ -1359,6 +1360,7 @@ function YourData({
     }
   }, [exporting, exportProgress])
   const email = reader()?.email
+  const consent = aiConsentShell()
   const days = String(DELETION_GRACE_DAYS)
   const download = () => {
     const picker = (window as SavePickerWindow).showSaveFilePicker
@@ -1438,6 +1440,17 @@ function YourData({
           </span>
         )}
       </SettingsRow>
+      {consent !== undefined && (
+        <SettingsRow
+          title={t('data.ai')}
+          description={t('data.aiShort')}
+          control={(
+            <Button variant="primary" className={css.dataButton} onClick={() => { consent.withdraw() }}>
+              {t('data.aiAction')}
+            </Button>
+          )}
+        />
+      )}
       <SettingsRow
         title={t('data.delete')}
         description={t('data.deleteShort', { days })}

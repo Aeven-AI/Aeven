@@ -6216,7 +6216,7 @@ html[data-avn-traffic-lights]
  * a phone, and the light button carries an outline so it reads as a button on
  * the grey page.
  */
-#app-root .view-container .init-check .form-container:has(> .button-container) .header-text {
+#app-root .view-container .init-check .form-container.choice .header-text {
   max-width: 560px;
   padding-bottom: 16px;
   font-size: clamp(2.5rem, 7vw, 3.5rem);
@@ -6225,7 +6225,7 @@ html[data-avn-traffic-lights]
   text-align: center;
   justify-content: center;
 }
-#app-root .view-container .init-check .form-container:has(> .button-container) .content-text {
+#app-root .view-container .init-check .form-container.choice .content-text {
   max-width: 360px;
   padding-bottom: 40px;
   color: rgba(0, 0, 0, 0.6);
@@ -6695,4 +6695,49 @@ html[data-avn-traffic-lights] .popup :is(button, a, input, [role='menu'], [role=
   align-items: center;
   justify-content: center;
   text-align: center;
+}
+
+/* The AI consent step's points: a glyph in the light button's white and outline, beside a heading and its note. */
+.consent-points {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 400px;
+  padding-top: 8px;
+  padding-bottom: 24px;
+}
+.consent-point {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.consent-point-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #000000;
+}
+.consent-point-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.consent-point-title {
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+  color: #000000;
+}
+.consent-point-note {
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: rgb(80, 80, 80);
 }

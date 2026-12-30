@@ -68,7 +68,7 @@ const AEVEN_MARK_PATHS = [
  * The header's brand seat, on the screens that have no step above them.
  * @returns the monogram, drawn in the tone of the seat that holds it.
  */
-function AevenMark(): React.JSX.Element {
+export function AevenMark(): React.JSX.Element {
   return (
     <svg className="auth-mark-icon" viewBox="0 0 671 581" fill="none" aria-hidden="true">
       {AEVEN_MARK_PATHS.map(path => <path key={path} d={path} fill="currentColor" />)}
@@ -156,7 +156,7 @@ export interface AuthenticateProps {
  * The agreement line under every sign-in form, linking the help center's legal pages in the reader's language.
  * @returns the footer; the page names stay plain text when the deployment names no help center.
  */
-function LegalFooter(): React.JSX.Element {
+export function LegalFooter(): React.JSX.Element {
   const origin = config.helpCenterUrl()
   const page = (slug: 'terms' | 'privacy', label: string): React.JSX.Element => origin === undefined
     ? <span>{label}</span>

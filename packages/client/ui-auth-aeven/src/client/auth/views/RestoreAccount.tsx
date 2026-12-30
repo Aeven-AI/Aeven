@@ -63,7 +63,7 @@ export function RestoreAccount({ purgeAt, onDone }: RestoreAccountProps): React.
   return (
     <div className="init-check">
       <div className="content-container">
-        <div className="form-container">
+        <div className="form-container choice">
           <span className="header-text">{t('restore.title')}</span>
           <span className="content-text">{t('restore.body').replace('{date}', date)}</span>
           <div className="button-container">

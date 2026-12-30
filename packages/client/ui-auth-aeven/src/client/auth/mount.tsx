@@ -13,6 +13,7 @@ import { createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { Popup } from './com/Popup.tsx'
+import { AiConsent } from './views/AiConsent.tsx'
 import { AppAuthorize } from './views/AppAuthorize.tsx'
 import { Authenticate, type AuthScreenCover } from './views/Authenticate.tsx'
 import { NameCheck } from './views/NameCheck.tsx'
@@ -21,6 +22,7 @@ import { RestoreAccount } from './views/RestoreAccount.tsx'
 import { matchAuthRoute } from './route-match.ts'
 import { AUTH_EXIT_ELSEWHERE, AUTH_ROUTES, isAuthRoute } from './services/routes.ts'
 import { markSignedInThisPage } from './services/reader.ts'
+import { giveAiConsent } from './services/ai-consent.ts'
 import { storage } from './services/session.ts'
 import '../../vendor/aeven-auth.css'
 
@@ -182,6 +184,19 @@ export function mountNameScreen(container: Element, address: string): MountedAut
  */
 export function mountRestoreScreen(container: Element, purgeAt: string): MountedAuthScreen {
   return mountStep(container, settle => createElement(RestoreAccount, { purgeAt, onDone: () => { settle('here') } }))
+}
+
+/**
+ * Render the screen that asks a signed-in reader to agree to how Æven's AI uses what they send.
+ *
+ * The screen settles once the reader agreed, which is kept for the account on this device, or signed out; the gate
+ * then re-reads the session.
+ * @param container - the element to render into.
+ * @param userId - the Aeven user id of the reader.
+ * @returns the mounted screen, and how to take it down.
+ */
+export function mountAiConsentScreen(container: Element, userId: string): MountedAuthScreen {
+  return mountStep(container, settle => createElement(AiConsent, { onAgree: () => { giveAiConsent(userId) }, onDone: () => { settle('here') } }))
 }
 
 /**
