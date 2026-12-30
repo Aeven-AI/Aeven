@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-12-30-recall-reads-the-time-a-message-names.zh.md)
+
 ## Problem
 
 On 30 December 2026 a person opened a conversation with "Tell me about yesterday". Turn-start recall searches the words of a message, and no word of that one matches what the day held. The block opened with ten memories of earlier greetings, because "hello" and "Good evening" turns are the closest things to a short chatty message. The evening itself had been talked through after midnight in one conversation of some twenty turns; the recent-memory candidates take three memories from one conversation, so the block held three of them and not the one that said where the evening was spent. The model read the rest with four rounds of `memory_search`, `memory_list` and `memory_get`, and the turn took 19 seconds.

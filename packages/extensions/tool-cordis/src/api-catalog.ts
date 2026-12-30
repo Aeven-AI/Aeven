@@ -9889,7 +9889,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MemoryRecallRequest',
-    declaration: 'export interface MemoryRecallRequest {\n    readonly scope: MemoryScope;\n    readonly query: string;\n    readonly request?: string;\n    readonly context?: string;\n    readonly recent?: {\n        readonly hours: number;\n        readonly items: number;\n        readonly perSession: number;\n        readonly sharingOnly: boolean;\n    };\n    readonly purpose: \'turn-start\' | \'tool\';\n    readonly sessionOnly?: boolean;\n    readonly limits?: MemoryRecallLimits;\n    readonly shipped?: readonly ShippedProcedure[];\n    readonly timeoutMs: number;\n    readonly signal: AbortSignal;\n}',
+    declaration: 'export interface MemoryRecallRequest {\n    readonly scope: MemoryScope;\n    readonly query: string;\n    readonly request?: string;\n    readonly context?: string;\n    readonly recent?: {\n        readonly hours: number;\n        readonly items: number;\n        readonly perSession: number;\n        readonly sharingOnly: boolean;\n    };\n    readonly period?: {\n        readonly fromMs: number;\n        readonly toMs: number;\n        readonly items: number;\n    };\n    readonly purpose: \'turn-start\' | \'tool\';\n    readonly sessionOnly?: boolean;\n    readonly limits?: MemoryRecallLimits;\n    readonly shipped?: readonly ShippedProcedure[];\n    readonly timeoutMs: number;\n    readonly signal: AbortSignal;\n}',
   },
   {
     name: 'MemoryRecord',

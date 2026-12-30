@@ -871,10 +871,18 @@ export class MemosMemory implements MemoryProvider {
   private async recentPersonTraces(request: MemoryRecallRequest, deadlineAt: number): Promise<TraceDTO[]> {
     const recent = request.recent
     if (recent === undefined || recent.hours <= 0 || recent.items <= 0) return []
+    return this.personTracesIn(request, Date.now() - recent.hours * 3_600_000, Infinity, deadlineAt)
+  }
+
+  /**
+   * The person's own memories recorded from `fromMs` up to `toMs`, outside this session, newest first. Learned
+   * procedures, corrections, imports, superseded and log memories, and turns that say nothing are left out.
+   * @returns the traces, or throws {@link MemoryDeadlineError} at the deadline.
+   */
+  private async personTracesIn(request: MemoryRecallRequest, fromMs: number, toMs: number, deadlineAt: number): Promise<TraceDTO[]> {
     const { scope } = request
-    const since = Date.now() - recent.hours * 3_600_000
     const core = await this.options.cores.get(scope.owner)
-    const eligible = (trace: TraceDTO): boolean => trace.ts >= since && trace.sessionId !== scope.sessionId
+    const eligible = (trace: TraceDTO): boolean => trace.ts >= fromMs && trace.ts < toMs && trace.sessionId !== scope.sessionId
       && (trace.summary ?? '').trim() !== '' && !trace.userText.startsWith(LEARNED_PROCEDURE_PREFIX)
       && !(trace.tags ?? []).some(tag => tag === 'outcome:correction' || tag === IMPORT_TAG || tag.startsWith(SUPERSEDED_TAG))
       && !isLogMemory(trace.tags, trace.summary ?? '') && !saysNothing(trace)
@@ -888,12 +896,12 @@ export class MemosMemory implements MemoryProvider {
         includeAllNamespaces: true,
         domains: ['person'],
         // Only the window is read: older person memories are never eligible.
-        fromMs: since,
+        fromMs,
         limit: RECENT_PERSON_PAGE,
         offset: page * RECENT_PERSON_PAGE,
       }), deadlineAt, request.signal, `Memory recall exceeded ${request.timeoutMs}ms`)
       found.push(...traces.filter(eligible))
-      if (traces.length < RECENT_PERSON_PAGE || traces.every(trace => trace.ts < since)) break
+      if (traces.length < RECENT_PERSON_PAGE || traces.every(trace => trace.ts < fromMs)) break
     }
     return found.sort((a, b) => b.ts - a.ts)
   }
@@ -955,28 +963,8 @@ export class MemosMemory implements MemoryProvider {
   private async periodTraces(request: MemoryRecallRequest, deadlineAt: number): Promise<TraceDTO[]> {
     const period = request.period
     if (period === undefined || period.items <= 0 || period.toMs <= period.fromMs) return []
-    const { scope } = request
-    const core = await this.options.cores.get(scope.owner)
-    const eligible = (trace: TraceDTO): boolean => trace.ts >= period.fromMs && trace.ts < period.toMs
-      && trace.sessionId !== scope.sessionId
-      && (trace.summary ?? '').trim() !== '' && !trace.userText.startsWith(LEARNED_PROCEDURE_PREFIX)
-      && !(trace.tags ?? []).some(tag => tag === 'outcome:correction' || tag === IMPORT_TAG || tag.startsWith(SUPERSEDED_TAG))
-      && !isLogMemory(trace.tags, trace.summary ?? '') && !saysNothing(trace)
-    const found: TraceDTO[] = []
-    for (let page = 0; page < RECENT_PERSON_PAGES; page++) {
-      const traces = await withDeadline(core.listTraces({
-        ownerAgentKind: MEMOS_AGENT,
-        ownerProfileId: ownerProfile(scope.owner),
-        includeAllNamespaces: true,
-        domains: ['person'],
-        fromMs: period.fromMs,
-        limit: RECENT_PERSON_PAGE,
-        offset: page * RECENT_PERSON_PAGE,
-      }), deadlineAt, request.signal, `Memory recall exceeded ${request.timeoutMs}ms`)
-      found.push(...traces.filter(eligible))
-      if (traces.length < RECENT_PERSON_PAGE || traces.every(trace => trace.ts < period.fromMs)) break
-    }
-    return found.sort((a, b) => b.ts - a.ts).slice(0, period.items).reverse()
+    const found = await this.personTracesIn(request, period.fromMs, period.toMs, deadlineAt)
+    return found.slice(0, period.items).reverse()
   }
 
   /**
