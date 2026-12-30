@@ -165,8 +165,8 @@ describe('LlmRuntime', () => {
     // The refusal the balance ceiling now sends, whose figures changed but whose
     // terminal meaning did not.
     expect(isQuotaExceededError(
-      'insufficient balance: $1.27 of your $1.45 is already held by requests in flight, '
-      + 'leaving $0.17 free for this one. upgrade to Pro or add credit to continue',
+      'insufficient balance: 1.27 of your 1.45 credits are already held by requests in flight, '
+      + 'leaving 0.17 free for this one. upgrade to Pro or add credits to continue',
     )).toBe(true)
   })
 

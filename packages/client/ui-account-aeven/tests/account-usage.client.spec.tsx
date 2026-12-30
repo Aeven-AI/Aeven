@@ -156,11 +156,11 @@ describe('the plan cards', () => {
       ({ id, name, price: { monthlyUsdMicros: micros, currency: 'USD' }, recommended: false })
     show([], false, [offer('pro', 'Pro', 9_990_000), offer('heavy', 'Heavy', 19_990_000), offer('superheavy', 'Super Heavy', 100_000_000)])
 
-    expect(await screen.findByText('$10 monthly allowance')).toBeDefined()
+    expect(await screen.findByText('10 credits every month')).toBeDefined()
     expect(screen.getByText('$9.99')).toBeDefined()
-    expect(screen.getByText('$20 monthly allowance')).toBeDefined()
+    expect(screen.getByText('20 credits every month')).toBeDefined()
     expect(screen.getByText('$19.99')).toBeDefined()
-    expect(screen.getByText('$100 monthly allowance')).toBeDefined()
+    expect(screen.getByText('100 credits every month')).toBeDefined()
   })
 })
 

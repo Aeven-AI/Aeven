@@ -15,4 +15,4 @@
 3. Copy `$SKILL/functions/server.ts`, `free-times.ts` and `find-time.ts` to `<folder>/functions/`, and set `TIME_ZONE` in `find-time.ts`. Bundle and deploy `find-time`.
 4. On the booking page, give a signed-in client a field such as “When would you like to come?” beside the calendar, never instead of it. It calls `db.functions.invoke('find-time', { body: { words } })`; show `data.message` and a button for each of `data.times`, and book the pressed one the way the calendar does. Keep the calendar for a client who is not signed in and when the AI gives no answer.
 
-The owner pays a fraction of a cent for each question; “AI in the app” in `backend.md` says how to change the daily limit.
+The owner pays less than 0.01 credits for each question; “AI in the app” in `backend.md` says how to change the daily limit.

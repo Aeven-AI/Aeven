@@ -138,6 +138,24 @@ function money(micros: number, currency: string, whole = false): string {
   }).format(amount)
 }
 
+/** Credit as a bare number: one credit is what one US dollar buys, and no currency is shown for it. */
+function creditNumber(micros: number): string {
+  const amount = micros / MICROS_PER_USD
+  return new Intl.NumberFormat(undefined, Number.isInteger(amount)
+    ? { maximumFractionDigits: 0 }
+    : { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount)
+}
+
+/** Credit as the page names it, such as "5 credits". Prices, fees and taxes are money, see {@link money}. */
+function credits(t: Translate, micros: number): string {
+  return t(micros === MICROS_PER_USD ? 'credits.one' : 'credits.many', { n: creditNumber(micros) })
+}
+
+/** What a payment line shows: the credit an adjustment gave, or the money a payment moved. */
+function paymentAmount(t: Translate, line: CloudPayment): string {
+  return line.type === 'adjustment' ? credits(t, line.amountUsdMicros) : money(line.amountUsdMicros, line.currency)
+}
+
 function count(value: number): string {
   return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(value)
 }
@@ -804,7 +822,7 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
                       <li key={feature}>
                         <IconCheckOutline14 className={css.check} />
                         {t(feature === 'plan.feature.allowance' && weekly ? 'store.allowance' : feature, {
-                          amount: money(allowanceOf(plan, weekly), plan.price?.currency ?? 'USD', true),
+                          amount: credits(t, allowanceOf(plan, weekly)),
                           n: String(multiple ?? ''),
                           size: plan.storage === undefined ? '' : byteSize(t, plan.storage.bytes),
                         })}
@@ -966,7 +984,6 @@ function StoreCredits({ t, store, refresh }: {
   const [open, setOpen] = useState(false)
   const [added, setAdded] = useState(false)
   const selected = offer.find(item => item.productId === picked) ?? offer[1] ?? offer[0]
-  const creditOf = (item: StoreItem) => money(item.creditUsdMicros ?? 0, 'USD', true)
   if (selected === undefined) {
     return (
       <div className={css.row}>
@@ -999,12 +1016,12 @@ function StoreCredits({ t, store, refresh }: {
                 setAdded(false)
               }}
             >
-              {creditOf(item)}
+              {creditNumber(item.creditUsdMicros ?? 0)}
             </button>
           ))}
         </span>
         <Button variant="primary" className={css.addButton} onClick={() => { setOpen(true) }}>
-          {t('credits.submit', { amount: creditOf(selected) })}
+          {t('credits.submit', { amount: credits(t, selected.creditUsdMicros ?? 0) })}
         </Button>
       </span>
       {open && (
@@ -1012,7 +1029,7 @@ function StoreCredits({ t, store, refresh }: {
           t={t}
           store={store.access}
           item={selected}
-          name={t('credits.submit', { amount: creditOf(selected) })}
+          name={t('credits.submit', { amount: credits(t, selected.creditUsdMicros ?? 0) })}
           change="first"
           periodEnd=""
           legalUrl={store.legalUrl}
@@ -1089,8 +1106,8 @@ function Credits({ t, cloud, usage, options, store, refresh }: {
   switch (checkout.phase) {
     case 'idle':
       addNote = offer === undefined ? undefined : t('credits.addNote', {
-        min: money(offer.minUsdMicros, offer.currency, true),
-        max: money(offer.maxUsdMicros, offer.currency, true),
+        min: creditNumber(offer.minUsdMicros),
+        max: credits(t, offer.maxUsdMicros),
       })
       break
     case 'opening': addNote = <span className={css.pending}><Spinner /> {t('credits.opening')}</span>; break
@@ -1106,7 +1123,7 @@ function Credits({ t, cloud, usage, options, store, refresh }: {
           <span className={css.title}>{t('credits.balance')}</span>
           <span className={css.desc}>{t('credits.balanceNote')}</span>
         </span>
-        <span className={css.balance}>{money(balance.purchasedUsdMicros, balance.currency)}</span>
+        <span className={css.balance}>{credits(t, balance.purchasedUsdMicros)}</span>
       </div>
       {store !== undefined && <StoreCredits t={t} store={store} refresh={refresh} />}
       {options !== undefined && offer === undefined && store === undefined && (
@@ -1131,13 +1148,12 @@ function Credits({ t, cloud, usage, options, store, refresh }: {
                   className={css.segment}
                   onClick={() => { setPreset(item.id) }}
                 >
-                  {money(item.amountUsdMicros, offer.currency, true)}
+                  {creditNumber(item.amountUsdMicros)}
                 </button>
               ))}
               {selected === 'other'
                 ? (
                   <label className={css.customSegment} data-invalid={custom.trim() !== '' && !customValid ? 'true' : undefined}>
-                    <span aria-hidden="true">$</span>
                     <input
                       ref={customInput}
                       type="number"
@@ -1173,7 +1189,7 @@ function Credits({ t, cloud, usage, options, store, refresh }: {
               aria-busy={checkout.phase === 'opening' || undefined}
               onClick={() => { if (checkout.phase !== 'opening') topUp() }}
             >
-              {amount === undefined ? t('credits.submitEmpty') : t('credits.submit', { amount: money(amount, offer.currency, true) })}
+              {amount === undefined ? t('credits.submitEmpty') : t('credits.submit', { amount: credits(t, amount) })}
             </Button>
           </span>
         </div>
@@ -1217,12 +1233,12 @@ function PaymentDetails({ t, line, onClose }: {
         {breakdownRows(line).map(([key, micros]) => (
           <div key={key} className={css.breakdownRow}>
             <dt>{t(key)}</dt>
-            <dd>{money(micros, line.currency)}</dd>
+            <dd>{key === 'payment.credit' ? credits(t, micros) : money(micros, line.currency)}</dd>
           </div>
         ))}
         <div className={`${css.breakdownRow} ${css.breakdownTotal}`}>
           <dt>{t('payment.total')}</dt>
-          <dd>{money(line.amountUsdMicros, line.currency)}</dd>
+          <dd>{paymentAmount(t, line)}</dd>
         </div>
       </dl>
     </Modal>
@@ -1273,7 +1289,7 @@ function Usage({ t, usage, payments, retryPayments }: {
                   : answer.payments.map((line, index) => {
                     // One amount per payment: what was charged, fee and VAT included. The
                     // whole row opens the parts rather than a second column.
-                    const amount = `${line.kind === 'credit' && line.amountUsdMicros > 0 ? '+' : ''}${money(line.amountUsdMicros, line.currency)}`
+                    const amount = `${line.kind === 'credit' && line.amountUsdMicros > 0 ? '+' : ''}${paymentAmount(t, line)}`
                     return (
                       <button
                         key={`${line.createdAt}-${index}`}
@@ -1533,7 +1549,7 @@ function DeleteAccount({ t, email, mfaEnabled, subscription, usage, requestDelet
         <li>{t('delete.cloud')}</li>
         {paidPlan && <li>{subscription.provider === 'apple' ? t('store.deletePlan') : t('delete.plan', { plan: subscription.planName })}</li>}
         {balance !== undefined && balance.purchasedUsdMicros > 0 && (
-          <li>{t('delete.credit', { amount: money(balance.purchasedUsdMicros, balance.currency) })}</li>
+          <li>{t('delete.credit', { amount: credits(t, balance.purchasedUsdMicros) })}</li>
         )}
       </ul>
       <p className={css.desc}>{t('delete.restore', { date: purgeDay })}</p>
