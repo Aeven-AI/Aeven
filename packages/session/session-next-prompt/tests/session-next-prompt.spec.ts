@@ -74,6 +74,22 @@ describe('session-next-prompt', () => {
     expect(JSON.stringify(h.agent.session.deriveMessages())).not.toContain('Yes, deploy it')
   })
 
+  it('quotes what the conversation was told from memory, and asks for no answer the user alone can give', async () => {
+    const h = await mount([textResponse('noted'), textResponse('What year was that?'), textResponse('NONE')])
+    await h.say('<memory_profile>\nBorn 27 October 1977', { kind: 'plugin', plugin: 'memory-context', form: 'recall' })
+    await h.say('we had a talk once')
+    await h.calls(3)
+    await h.settle()
+    const { system, messages } = h.adapter.requests[2]!
+    expect(messages).toHaveLength(1)
+    expect(JSON.stringify(messages)).toContain('<remembered>\\n<memory_profile>\\nBorn 27 October 1977\\n</remembered>\\n\\nPredict the user\'s next message')
+    expect(system).toContain('Before it you may receive what the assistant remembers about the user, between <remembered> tags. Use it only to keep names, dates and facts right.')
+    expect(system).toContain('When the reply asks about the user\'s own life, feelings or opinions, or about a fact only the user knows, answer NONE: never state as the user something the conversation and what is remembered do not say.')
+    expect(system).toContain('while the user is telling their own story, answer NONE.')
+    expect(h.logged('session/next-prompt-request')[0]).toMatchObject({ data: { system, messages } })
+    expect(h.logged('session/next-prompt')).toHaveLength(0)
+  })
+
   it('cancels the call when the user goes on, and suggests after the later turn only', async () => {
     const h = await mount([textResponse('one'), 'hang', textResponse('two'), textResponse('go on')])
     await h.say('a')
@@ -135,8 +151,34 @@ describe('parseSuggestion', () => {
     ['/compact', undefined],
     ['x'.repeat(120), 'x'.repeat(120)],
     ['x'.repeat(121), undefined],
+    ['And I was right about him and the ward, so', undefined],
+    ['Yes, and', undefined],
+    ['Deploy it because', undefined],
+    ['好的，', undefined],
+    ['I think so', 'I think so'],
+    ['Yes, please', 'Yes, please'],
   ])('reads %j as %j', (answer, expected) => {
     expect(nextPrompt.parseSuggestion(answer, 120)).toBe(expected)
+  })
+})
+
+describe('quoteRecall', () => {
+  const told = (text: string, form: 'recall' | 'notice' = 'recall') => createUserMessage({
+    content: [{ type: 'text', text }],
+    source: form === 'recall' ? { kind: 'plugin', plugin: 'memory-context', form } : { kind: 'plugin', plugin: 'clock', form, summary: 'time' },
+  })
+  const typed = createUserMessage({ content: [{ type: 'text', text: 'typed' }], source: { kind: 'user' } })
+
+  it('keeps the earliest and the latest remembered block, oldest first', () => {
+    expect(nextPrompt.quoteRecall([told('profile'), typed, told('second'), told('now is noon', 'notice'), told('latest')], 100)).toEqual(['profile', 'latest'])
+    expect(nextPrompt.quoteRecall([typed, told('only')], 100)).toEqual(['only'])
+  })
+
+  it('keeps the head of a long block within the limit, and quotes none at 0', () => {
+    const [block] = nextPrompt.quoteRecall([told(`born 1977 ${'x'.repeat(500)}`)], 100)
+    expect(block).toHaveLength(100)
+    expect(block).toMatch(/^born 1977 x+…$/u)
+    expect(nextPrompt.quoteRecall([told('profile')], 0)).toEqual([])
   })
 })
 

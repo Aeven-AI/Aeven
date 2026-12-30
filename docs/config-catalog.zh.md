@@ -5224,6 +5224,11 @@ export interface Config {
   maxMessages: number
   /** Cap on the characters quoted from one message; its head and tail are kept. */
   maxMessageChars: number
+  /**
+   * Cap on the characters quoted from one remembered block; its head is kept. The earliest and the latest block of the
+   * conversation are quoted, and 0 quotes none.
+   */
+  maxRecallChars: number
   /** Word count the model is asked to stay within. */
   maxWords: number
   /** Longest suggestion accepted, in characters; a longer answer is dropped, never cut. */
