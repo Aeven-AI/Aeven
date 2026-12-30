@@ -710,7 +710,13 @@ export class DomElement extends DomTarget {
   }
   scrollIntoView(options?: { block?: string; inline?: string; behavior?: string } | boolean): void {
     const { block = 'start', inline = 'nearest', behavior } = typeof options === 'object' ? options : {}
-    const own = this.getBoundingClientRect()
+    // Text inside a line has no box of its own natively: the line's text box stands for it.
+    let boxed: DomElement = this
+    while (boxed.getClientRects().length === 0 && boxed.parentElement !== null) boxed = boxed.parentElement
+    const seat = boxed.getBoundingClientRect()
+    const mine = this.computedCss?.() ?? {}
+    const margin = (side: 'top' | 'right' | 'bottom' | 'left'): number => Number.parseFloat(mine[`scroll-margin-${side}`] ?? '') || 0
+    const own = { x: seat.x - margin('left'), y: seat.y - margin('top'), width: seat.width + margin('left') + margin('right'), height: seat.height + margin('top') + margin('bottom') }
     /** Where a scroller goes along one axis: where it is when `nearest` finds the element in view. */
     const goal = (how: string, now: number, from: number, size: number, start: number, room: number): number => {
       if (how === 'nearest' && from >= start && from + size <= start + room) return now
@@ -881,7 +887,8 @@ function defaultClick(target: DomElement): void {
     const href = node.localName === 'a' ? node.getAttribute('href') : null
     if (href !== null) {
       if (node.hasAttribute('download')) window.saveFile?.(node.href, node.download)
-      else if (!href.startsWith('#')) window.open(node.href)
+      else if (href.startsWith('#')) window.location.hash = href
+      else window.open(node.href)
       return
     }
     if (node.localName === 'summary') { node.closest('details')?.toggle?.(); return }
@@ -1008,6 +1015,15 @@ export class DomStorage {
   clear(): void { for (const key of [...this.values.keys()]) this.removeItem(key) }
 }
 
+/**
+ * The id a fragment names.
+ * @param fragment - The fragment without its `#`, percent-encoded as the address holds it.
+ * @returns The decoded id, or the fragment itself when it is not valid percent-encoding.
+ */
+function fragmentId(fragment: string): string {
+  try { return decodeURIComponent(fragment) } catch { /* A lone `%` is no encoding: the id is the fragment as written. */ return fragment }
+}
+
 /** The address of the view, as the web client's router keeps it in the URL. */
 class DomLocation {
   private url = new URL('https://chat.aeven.io/')
@@ -1021,7 +1037,12 @@ class DomLocation {
   get pathname(): string { return this.url.pathname }
   get search(): string { return this.url.search }
   get hash(): string { return this.url.hash }
-  set hash(value: string) { this.move(new URL(value.startsWith('#') ? value : `#${value}`, this.url.href)) }
+  /** Also scrolls to the element the fragment names, as a browser does. */
+  set hash(value: string) {
+    this.move(new URL(value.startsWith('#') ? value : `#${value}`, this.url.href))
+    const id = this.hash.slice(1)
+    if (id !== '') (document.getElementById(id) ?? document.getElementById(fragmentId(id)))?.scrollIntoView()
+  }
   /** Point the location somewhere without an event. */
   move(next: URL): void { this.url = next }
   assign(value: string): void {

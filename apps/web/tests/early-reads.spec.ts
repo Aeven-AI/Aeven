@@ -16,6 +16,8 @@ const NOTES: Note[] = [
 ]
 
 const HOUR_MS = 60 * 60 * 1000
+/** The instant every test starts at: a bearer's end and the worker's clock count from the same one. */
+const START = Date.now()
 
 /** One read under a bearer, in the parts `@aeven/client-ui-auth-aeven`'s `earlyRequestParts` states them. */
 function parts(bearer: string, note: Note) {
@@ -32,7 +34,7 @@ function kept(bearer: string, usableForMs = HOUR_MS, notes: readonly Note[] = NO
   const message = readKept(structuredClone({
     type: 'aeven-early-reads/kept',
     account: 'u-1',
-    usableUntil: Date.now() + usableForMs,
+    usableUntil: START + usableForMs,
     headers: parts(bearer, NOTES[0]!).headers,
     reads: notes.map((note) => {
       const { url, before, after } = parts(bearer, note)
@@ -52,7 +54,7 @@ function host() {
 }
 
 function mount(fetch = host(), freshMs = 3000) {
-  let now = Date.now()
+  let now = START
   let ids = 0
   const reads = new EarlyReads({ origin: ORIGIN, fetch, now: () => now, randomId: () => `worker-${ids += 1}`, freshMs })
   return { reads, fetch, pass: (ms: number) => { now += ms } }

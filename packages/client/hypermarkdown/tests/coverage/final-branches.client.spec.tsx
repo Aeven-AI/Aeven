@@ -37,6 +37,7 @@ function mount(ui: React.ReactElement) {
 }
 
 const clickEvent = {
+  currentTarget: document.createElement('a'),
   preventDefault: vi.fn(),
   stopPropagation: vi.fn(),
 } as any
@@ -62,6 +63,36 @@ describe('remaining component branches', () => {
       children: [<span key="number">9</span>, <i key="suffix">suffix</i>],
     })
     expect(matchingArray.props.children).toBe('9')
+  })
+
+  it('jumps to the footnote of its own document when several number theirs alike', () => {
+    const documents = [0, 1].map(() => {
+      const host = document.createElement('div')
+      host.className = 'hypermarkdown'
+      host.innerHTML = '<a></a><p id="user-content-fn-1"></p>'
+      document.body.appendChild(host)
+      return host
+    })
+    const jumped = documents.map(host => Object.assign(host.querySelector('p')!, { scrollIntoView: vi.fn() }).scrollIntoView)
+    const press = (host: HTMLElement) => {
+      (MarkdownLink as any).type({
+        'data-footnote-ref': '',
+        id: 'user-content-fnref-1',
+        href: '#user-content-fn-1',
+        children: '1',
+      }).props.onClick({ ...clickEvent, currentTarget: host.querySelector('a') })
+    }
+
+    press(documents[1]!)
+    expect(jumped[1]).toHaveBeenCalledOnce()
+    expect(window.location.hash).toBe('')
+
+    press(documents[0]!)
+    expect(jumped[0]).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe('#user-content-fn-1')
+
+    window.location.hash = ''
+    documents.forEach((host) => { host.remove() })
   })
 
   it('instantiates a tooltip with all defaults', () => {

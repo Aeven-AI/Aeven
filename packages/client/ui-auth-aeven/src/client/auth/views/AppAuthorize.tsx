@@ -186,7 +186,7 @@ export function AppAuthorize({ search, onShow, leave = replaceLocation }: AppAut
   return (
     <div className="init-check">
       <div className="content-container">
-        <div className="form-container">
+        <div className="form-container choice">
           <span className="header-text">{fill(t('apps.title'), { name: app.name })}</span>
           <span className="content-text">{fill(t('apps.body'), { name: app.name, origin: app.origin })}</span>
           <div className="button-container">

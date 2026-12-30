@@ -21,3 +21,5 @@ In `accounts: true` mode `@aeven/llm-claude-code` registers an account's adapter
 ## Consequences
 
 A hosted account without a setup token sees Claude only from its desktop, as before hosted Claude Code existed; after a setup-token sign-in its Claude chats run on the hosted Host. The Settings Claude card is unaffected, since it reads the account's status route, not the LLM registry.
+
+Since 2026-12-30 the hosted bundle disables the route: [Claude runs only on a person's own computer](../architecture/2026-12-30-claude-runs-only-on-a-persons-own-computer.md). The decision still describes `accounts: true`.

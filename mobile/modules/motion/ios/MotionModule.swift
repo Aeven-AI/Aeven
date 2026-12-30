@@ -339,6 +339,7 @@ public final class MotionModule: Module {
       self?.orders.carryOut()
       self?.scrolls.hold()
       self?.scrolls.settle()
+      Caret.followAll()
       Fold.placeAll()
       Worn.keepAll()
       Ink.placeAll()
@@ -384,7 +385,7 @@ public final class MotionModule: Module {
 
     // No view's content is blurred live here: `canSoften` blurs a picture of it, and the system's blur view what lies
     // behind a box.
-    Constants(["canBlur": false, "canSoften": true, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true, "canSee": true, "canRide": true])
+    Constants(["canBlur": false, "canSoften": true, "canFold": true, "canHaze": true, "canSlide": true, "canInk": true, "canSee": true, "canFollowCaret": true, "canRide": true])
 
     View(Haze.self) {
       Prop("state") { (view: Haze, given: String) in view.take(given) }
@@ -425,6 +426,9 @@ public final class MotionModule: Module {
           }))
         case "keep":
           runs.append((tag, { [weak self] view in self?.scrolls.keep(view) }))
+        case "caret":
+          let edge = (value?["edge"] as? NSNumber)?.doubleValue
+          runs.append((tag, { view in Caret.set(view, edge: edge) }))
         case "seen":
           runs.append((tag, { [weak self] view in self?.awaitScreen(view) { self?.sendEvent("onSeen", ["tag": tag]) } }))
         case "slide":

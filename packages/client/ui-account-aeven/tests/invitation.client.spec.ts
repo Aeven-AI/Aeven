@@ -92,6 +92,14 @@ describe('InvitationJoin', () => {
     expect(b.join.state.getSnapshot()).toBeNull()
   })
 
+  it('names the wait when the clock runs a moment behind the timer', async () => {
+    const b = bench({ projects: async () => [{ ...project, syncing: false }] })
+    await b.join.open(ID, false)
+    vi.setSystemTime(Date.now() - 1)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(b.join.state.getSnapshot()).toMatchObject({ kind: 'waiting' })
+  })
+
   it('opens nothing once the reader closed the wait', async () => {
     let syncing = false
     const b = bench({ projects: async () => [{ ...project, syncing }] })

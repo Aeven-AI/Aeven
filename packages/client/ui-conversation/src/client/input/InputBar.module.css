@@ -110,6 +110,21 @@
   min-height: 30px;
   max-height: var(--avn-composer-text-max-height);
   overflow-y: auto;
+  /* The caret stays clear of the faded edges below. */
+  scroll-padding: 24px 0;
+}
+
+/* An edge with draft text beyond it fades its last 24px. */
+.scroll[data-fade-top] {
+  mask-image: linear-gradient(to bottom, transparent, black 24px);
+}
+
+.scroll[data-fade-bottom] {
+  mask-image: linear-gradient(to top, transparent, black 24px);
+}
+
+.scroll[data-fade-top][data-fade-bottom] {
+  mask-image: linear-gradient(to bottom, transparent, black 24px, black calc(100% - 24px), transparent);
 }
 
 /* Auto-grow anchor: the contenteditable is in normal flow and sets the

@@ -109,8 +109,9 @@ interface Native {
   readonly canSlide?: boolean
   readonly canInk?: boolean
   readonly canRide?: boolean
+  readonly canFollowCaret?: boolean
   readonly canSee?: boolean
-  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink' | 'keep' | 'seen', value]`. */
+  /** Carry out what one task of JavaScript ordered: a JSON list of `[tag, 'move' | 'mask' | 'stick' | 'slide' | 'fold' | 'ink' | 'keep' | 'caret' | 'seen', value]`. */
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   scrollAcross?(tag: number, x: number, content: number): void
@@ -183,6 +184,14 @@ export function rideView(tag: number, rides: boolean): void { if (canRide) order
  * @param tag - the native tag of the view whose children are the rows.
  */
 export function keepRows(tag: number): void { order([tag, 'keep']) }
+
+/**
+ * Keep the caret of a field that grows inside a scroller in sight, in the frame that draws its longer text. Text that
+ * arrives while the field is not focused counts as added at its end.
+ * @param tag - the field's native tag.
+ * @param edge - how far from the scroller's edges the caret's line stays, in points; null lets the field go.
+ */
+export function followCaret(tag: number, edge: number | null): void { if (native?.canFollowCaret === true) order([tag, 'caret', edge === null ? null : { edge }]) }
 
 const orders: unknown[] = []
 /** Orders leave together as this task ends, just before React Native sends the tree they belong to. */

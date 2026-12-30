@@ -138,10 +138,12 @@ async function signIn(): Promise<void> {
   for (;;) {
     const result = await auth.restoreSession()
     if (result.state === 'disabled') return
-    if (result.state === 'authenticated') { auth.installAuthenticatedTransport(); return }
+    const asks = result.state === 'authenticated' && !auth.aiConsentGiven(result.userId)
+    if (result.state === 'authenticated' && !asks) { auth.installAuthenticatedTransport(); return }
     const native = container as never
     const { pathname, search } = window.location
-    const screen = result.state === 'pendingDeletion' ? auth.mountRestoreScreen(native, result.purgeAt)
+    const screen = result.state === 'authenticated' ? auth.mountAiConsentScreen(native, result.userId)
+      : result.state === 'pendingDeletion' ? auth.mountRestoreScreen(native, result.purgeAt)
       : result.state === 'unnamed' ? auth.mountNameScreen(native, pathname + search)
         : (auth.requireSignIn(pathname + search), auth.mountAuthScreen(native, window.location.pathname, { show: () => { setCover('shown') }, hide: () => { setCover('hidden') } }))
     if (screen === undefined) throw new Error('No sign-in screen owns the page')
@@ -199,6 +201,7 @@ async function runOnce(): Promise<void> {
   if (reader !== undefined) {
     Object.assign(window['__AVN_TRANSPORT__'] as object, { kept: keptValues(reader.userId) })
     window['avnRecordingKeep'] = recordingKeep(reader.userId)
+    window['avnAiConsent'] = { withdraw: () => { auth.withdrawAiConsent(reader.userId); window.reload?.() } }
   }
   const ctx = new Context()
   trace('[boot] session')

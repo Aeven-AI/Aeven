@@ -11,10 +11,12 @@
 export { Authenticate, type AuthenticateProps } from './auth/views/Authenticate.tsx'
 export { OauthResult, type OauthResultProps } from './auth/views/OauthResult.tsx'
 export { matchAuthRoute, type AuthRouteMatch } from './auth/route-match.ts'
-export { mountAppAuthorizeScreen, mountAuthScreen, mountNameScreen, mountRestoreScreen, type AuthScreenCover, type AuthScreenExit, type MountedAuthScreen } from './auth/mount.tsx'
+export { mountAiConsentScreen, mountAppAuthorizeScreen, mountAuthScreen, mountNameScreen, mountRestoreScreen, type AuthScreenCover, type AuthScreenExit, type MountedAuthScreen } from './auth/mount.tsx'
 export { NameCheck, type NameCheckProps } from './auth/views/NameCheck.tsx'
 export { AppAuthorize, type AppAuthorizeProps } from './auth/views/AppAuthorize.tsx'
 export { RestoreAccount, type RestoreAccountProps } from './auth/views/RestoreAccount.tsx'
+export { AiConsent, type AiConsentProps } from './auth/views/AiConsent.tsx'
+export { aiConsentGiven, withdrawAiConsent } from './auth/services/ai-consent.ts'
 export { APP_AUTHORIZE_ROUTE, AUTH_ROUTES, AUTH_ROUTE_PREFIXES, INVITE_ROUTE, invitationOf, isAppAuthorizeRoute, isAuthRoute, navigateRoute } from './auth/services/routes.ts'
 export {
   cachedProfile, forgetCachedProfile, session, storage,

@@ -1714,7 +1714,7 @@ class MotionModule : Module() {
       Prop("share") { view: Backdrop, part: Float -> view.setShare(part) }
     }
 
-    Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S), "canFold" to true, "canSlide" to true, "canInk" to true, "canRide" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R))
+    Constants("canBlur" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S), "canFold" to true, "canSlide" to true, "canInk" to true, "canFollowCaret" to true, "canRide" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R))
 
     Function("carry") { given: String ->
       listen()
@@ -1729,6 +1729,7 @@ class MotionModule : Module() {
           "fold" -> { val open = value!!.getBoolean("open"); val timing = Timing(value.getJSONObject("timing")); { view -> Fold.of(view).take(open, timing) } }
           "ink" -> { view -> value?.let { Ink.fade(view, it.getInt("id"), it.getDouble("ms"), it.getDouble("delay")) } }
           "keep" -> scrolls::keep
+          "caret" -> { view -> (view as? EditText)?.let { field -> Caret.set(field, value?.let { (it.getDouble("edge") * field.resources.displayMetrics.density).roundToInt() }) } }
           "ride" -> { view -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Rider.set(view, value != null) }
           "slide" -> { view -> sheets.side(tag, view, value?.getString("side")) }
           else -> value?.let(::Mask).let { mask -> { view ->

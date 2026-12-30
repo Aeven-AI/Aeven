@@ -48,12 +48,28 @@ function MarkdownLink(props: AnchorProps) {
       onClick={(event) => {
         event.preventDefault()
         event.stopPropagation()
-        window.location.hash = props.href ?? ''
+        jump(event.currentTarget, props.href ?? '')
       }}
     >
       {children}
     </a>
   )
+}
+
+/**
+ * Jump to a footnote or back to its reference. Every document on the page numbers
+ * its footnotes from 1, so ids repeat, and a hash reaches only the first match:
+ * a target of the link's own document that is not that one is scrolled to directly.
+ */
+function jump(link: HTMLAnchorElement, href: string): void {
+  const own = [...link.closest('.hypermarkdown')?.querySelectorAll('[id]') ?? []]
+    .find(element => `#${element.id}` === href || `#${encodeURIComponent(element.id)}` === href)
+
+  if (own === undefined || own === document.getElementById(own.id)) {
+    window.location.hash = href
+  } else {
+    own.scrollIntoView()
+  }
 }
 
 /** A footnote marker attribute is present whether it carries `''` or `true`. */

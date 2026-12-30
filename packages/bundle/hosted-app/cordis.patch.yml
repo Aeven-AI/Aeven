@@ -485,16 +485,11 @@
 - id: mcp-playwright
   disabled: true
 
-# Claude Code runs per signed-in account inside that account's sandbox jail
-# with its own isolated profile directory and a read-only Host-installed binary.
-# Without the jail (`AVN_HOSTED_SANDBOX=1`), it stays off.
+# Claude Code runs only on a person's own computer, signed in there: a Host that
+# many people share would have to keep their Claude sign-in tokens. The Claude
+# card names the account's desktop that serves it, or offers the desktop app.
 - id: llm-claude-code
-  disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
-  config:
-    accounts: true
-    accountsRoot: !!js avnHomePath('sandbox', 'accounts')
-    sandboxed: true
-    binaryPath: !!js process.env.AVN_HOSTED_CLAUDE_BIN ?? '/opt/aeven-sandbox/bin/claude'
+  disabled: true
 
 # Antigravity CLI (`agy acp`) runs per signed-in account inside that account's
 # sandbox jail, with Aeven's connectors and skills bridged over a per-account
