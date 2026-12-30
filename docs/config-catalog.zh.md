@@ -1032,7 +1032,10 @@ export interface Config {
    * they live in memory, and a restart loses those the API has not taken.
    */
   queueFile?: string
-  /** Milliseconds before reports go out again under credentials the API refused; changed credentials send at once. */
+  /**
+   * Milliseconds before reports go out again under credentials the API refused without calling the account signed out;
+   * changed credentials send at once.
+   */
   refusedRetryMs?: number
   /** Most owners whose reports are sent, or whose folders are measured, at once. */
   accountConcurrency?: number

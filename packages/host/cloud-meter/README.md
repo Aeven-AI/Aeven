@@ -45,7 +45,7 @@ The `avn-hosted-app` bundle mounts it when `AVN_CLOUD_BILLING=1`, with `apiUrl` 
 | `billedProviders` | the `@aeven/llm-aeven` provider (`aeven-cloud`) | Providers whose turns the Aeven API bills as inference; turns on any other provider are metered. The default is read from `llm-aeven`'s own constant. |
 | `maxQueuedPerOwner` | `10000` | Reports kept per owner while the API is unreachable; the oldest are dropped first. |
 | `queueFile` | none | File that keeps the unsent reports across Host restarts; the `avn-hosted-app` bundle states `cloud-meter/queue.json` in the AVN home. Omitted, they live in memory. |
-| `refusedRetryMs` | `3600000` | Milliseconds before reports go out again under credentials the API refused. Changed credentials send at the next interval. |
+| `refusedRetryMs` | `3600000` | Milliseconds before reports go out again under credentials the API refused without calling the account signed out. Changed credentials send at the next interval. |
 | `accountConcurrency` | `8` | Owners whose reports are sent, or whose folders are measured, at once, so one slow owner does not hold back the others. |
 
 ### What an unfunded or signed-out account sees
@@ -64,7 +64,7 @@ A jailed command fails with `SANDBOX_UNAVAILABLE`, and a turn on an unbilled pro
 
 CPU seconds add up per owner until the next send, which turns them into one `sandbox` report with a random id. A turn's id is `turn:<session id>:<turn>`, and a storage report names its UTC day; a day's report still waiting makes a later measurement of that day add nothing. A report keeps its id until the API accepts it, so a report resent after a failed request is charged once; the API's ledger is keyed on the account and that id, and on the day for storage. A `400` answer drops the batch, because resending it cannot succeed; a `401` moves to the owner's next credential, and any other failure keeps the batch. A report the API answers as `failed` was not charged and stays queued under its id.
 
-When the API refuses every credential of an owner, the owner's reports wait until the credentials change, which a sign-in does, or `refusedRetryMs` has passed. Waiting storage reports are replaced by the newest one, because the API reads only an account's latest measurement.
+When the API calls an owner signed out, the owner's reports wait until the credentials change, which a sign-in on this Host does, until a quote of the owner is accepted, which finds a sign-in on another device, or until the owner has other usage to report. A storage report of the same size on a later day is not other usage. `queueFile` keeps a digest of what was refused, so a restart does not ask again. Reports refused for another reason, such as an expired token, wait until the credentials change or `refusedRetryMs` has passed. Waiting storage reports are replaced by the newest one, because the API reads only an account's latest measurement.
 
 ### Stopping and restarting
 
