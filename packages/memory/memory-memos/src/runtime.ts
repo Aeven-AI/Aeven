@@ -583,6 +583,10 @@ export class MemosMemory implements MemoryProvider {
       ? timed('recent scan', this.recentPersonTraces(request, deadlineAt))
       : undefined
     recentScan?.catch(() => undefined)
+    const periodScan = turnStart && request.period !== undefined && request.period.items > 0
+      ? timed('period scan', this.periodTraces(request, deadlineAt))
+      : undefined
+    periodScan?.catch(() => undefined)
     // Read beside the search for the same reason; without a relevance judgment nothing would vet the procedures.
     const judged = this.options.relevance !== undefined && (this.options.judgeRecall?.(scope.owner) ?? true)
     const procedureScan = turnStart && this.options.relevance !== undefined && (this.options.procedureCandidates ?? 0) > 0
@@ -609,6 +613,12 @@ export class MemosMemory implements MemoryProvider {
         // A shipped procedure is written for its kind of task, so it leads: the block's character budget then never
         // drops it in favour of the retrieval hits that fill the block before the procedures.
         hits = [...offered.filter(hit => isShippedProcedureId(hit.id)), ...hits, ...offered.filter(hit => !isShippedProcedureId(hit.id))]
+      }
+      if (periodScan !== undefined) {
+        // What was recorded in the time the message names leads: no word of the message matches it.
+        const named = (await periodScan).map(trace => this.personHit(trace))
+        const ids = new Set<string>(named.map(hit => hit.id))
+        hits = [...named, ...hits.filter(hit => !ids.has(hit.id))]
       }
       if (!judged && this.options.relevance !== undefined) {
         // No judgment decides whether a later turn is personal, so recent memories join only where they always do.
@@ -867,7 +877,7 @@ export class MemosMemory implements MemoryProvider {
     const eligible = (trace: TraceDTO): boolean => trace.ts >= since && trace.sessionId !== scope.sessionId
       && (trace.summary ?? '').trim() !== '' && !trace.userText.startsWith(LEARNED_PROCEDURE_PREFIX)
       && !(trace.tags ?? []).some(tag => tag === 'outcome:correction' || tag === IMPORT_TAG || tag.startsWith(SUPERSEDED_TAG))
-      && !isLogMemory(trace.tags, trace.summary ?? '')
+      && !isLogMemory(trace.tags, trace.summary ?? '') && !saysNothing(trace)
     // Read the whole window: a bulk import or one long conversation fills the newest rows, so the newest few memories
     // can all come from one place and say nothing about the rest of the person's day.
     const found: TraceDTO[] = []
@@ -918,22 +928,55 @@ export class MemosMemory implements MemoryProvider {
         if (trace !== undefined) sampled.push(trace)
       }
     }
-    return sampled
-      .slice(0, recent.items)
-      .map((trace) => {
-        const memory: MemoryHit = {
-          kind: 'trace',
-          id: brandString<MemoryItemId>(trace.id),
-          domain: 'person',
-          tier: 2,
-          score: 0,
-          snippet: recallSnippet(trace, 'person') ?? '',
-          recordedAt: trace.ts,
-          origin: originOf(trace),
-        }
-        this.candidateKinds.set(memory, kindOfTrace(trace.tags, trace.summary ?? '', trace.userText))
-        return memory
-      })
+    return sampled.slice(0, recent.items).map(trace => this.personHit(trace))
+  }
+
+  /** A listed person trace as a candidate; listing gives it no retrieval score. */
+  private personHit(trace: TraceDTO): MemoryHit {
+    const memory: MemoryHit = {
+      kind: 'trace',
+      id: brandString<MemoryItemId>(trace.id),
+      domain: 'person',
+      tier: 2,
+      score: 0,
+      snippet: recallSnippet(trace, 'person') ?? '',
+      recordedAt: trace.ts,
+      origin: originOf(trace),
+    }
+    this.candidateKinds.set(memory, kindOfTrace(trace.tags, trace.summary ?? '', trace.userText))
+    return memory
+  }
+
+  /**
+   * The person's own memories recorded in `request.period`, outside this session: the newest `items` of them, oldest
+   * first. The same memories are left out as in {@link recentPersonTraces}, except that the window has an end.
+   * @returns the traces, or throws {@link MemoryDeadlineError} at the deadline.
+   */
+  private async periodTraces(request: MemoryRecallRequest, deadlineAt: number): Promise<TraceDTO[]> {
+    const period = request.period
+    if (period === undefined || period.items <= 0 || period.toMs <= period.fromMs) return []
+    const { scope } = request
+    const core = await this.options.cores.get(scope.owner)
+    const eligible = (trace: TraceDTO): boolean => trace.ts >= period.fromMs && trace.ts < period.toMs
+      && trace.sessionId !== scope.sessionId
+      && (trace.summary ?? '').trim() !== '' && !trace.userText.startsWith(LEARNED_PROCEDURE_PREFIX)
+      && !(trace.tags ?? []).some(tag => tag === 'outcome:correction' || tag === IMPORT_TAG || tag.startsWith(SUPERSEDED_TAG))
+      && !isLogMemory(trace.tags, trace.summary ?? '') && !saysNothing(trace)
+    const found: TraceDTO[] = []
+    for (let page = 0; page < RECENT_PERSON_PAGES; page++) {
+      const traces = await withDeadline(core.listTraces({
+        ownerAgentKind: MEMOS_AGENT,
+        ownerProfileId: ownerProfile(scope.owner),
+        includeAllNamespaces: true,
+        domains: ['person'],
+        fromMs: period.fromMs,
+        limit: RECENT_PERSON_PAGE,
+        offset: page * RECENT_PERSON_PAGE,
+      }), deadlineAt, request.signal, `Memory recall exceeded ${request.timeoutMs}ms`)
+      found.push(...traces.filter(eligible))
+      if (traces.length < RECENT_PERSON_PAGE || traces.every(trace => trace.ts < period.fromMs)) break
+    }
+    return found.sort((a, b) => b.ts - a.ts).slice(0, period.items).reverse()
   }
 
   /**
@@ -1182,11 +1225,13 @@ export class MemosMemory implements MemoryProvider {
         ...origin === undefined ? {} : { origin },
       }
       if (candidateKind !== undefined) this.candidateKinds.set(memory, candidateKind)
-      return { memory, workspaceId, correction, superseded, archived: procedureStatus === 'archived' }
+      const trace = hit.refKind === 'trace' ? traces.get(hit.refId) ?? null : null
+      const idle = trace !== null && saysNothing(trace)
+      return { memory, workspaceId, correction, superseded, archived: procedureStatus === 'archived', idle }
     })
     return classified
-      .filter(({ memory, workspaceId, correction, superseded, archived }) =>
-        (!turnStart || (!correction && !superseded && !archived))
+      .filter(({ memory, workspaceId, correction, superseded, archived, idle }) =>
+        (!turnStart || (!correction && !superseded && !archived && !idle))
         && (memory.domain !== 'project' || (workspace !== undefined && workspaceId === workspace)))
       .map(({ memory }) => memory)
   }
@@ -1945,6 +1990,28 @@ export function toAevenToolReferences(context: string): string {
 
 /** Tag of a fact that was imported rather than learned from a conversation. */
 const IMPORT_TAG = 'source:import'
+
+/** Summary MemOS writes for a turn that had neither a message nor a reply. */
+const EMPTY_TURN = '(empty turn)'
+
+/** A message that only greets, in English, Dutch, Spanish or Chinese, with or without asking how the assistant is. */
+const GREETING = new RegExp(
+  '^(?:hi|hello|hey|yo|good (?:morning|afternoon|evening|night)|hallo|hoi|goedemorgen|goedemiddag|goedenavond|hola|buenos d[ií]as|buenas(?: tardes| noches)?|你好|您好|嗨)'
+  + '(?: there| again)?[\\s,.!?¿¡，。！？]*'
+  + '(?:how are (?:you|u)(?: doing)?|how is it going|hoe gaat het|c[oó]mo est[aá]s|qu[eé] tal|你好吗)?[\\s.!?，。！？]*$',
+  'iu',
+)
+
+/**
+ * Whether a captured turn tells automatic recall nothing: its message only greeted and no tool ran, or MemOS found
+ * neither a message nor a reply. The trace stays stored and listed; an explicit search still returns it.
+ * @param trace - the captured turn.
+ * @returns true when automatic recall leaves the trace out.
+ */
+export function saysNothing(trace: Pick<TraceDTO, 'userText' | 'summary' | 'toolCalls'>): boolean {
+  return (trace.summary ?? '').trim() === EMPTY_TURN
+    || (trace.toolCalls.length === 0 && GREETING.test(trace.userText.trim()))
+}
 
 /**
  * How a trace entered the store: bulk-saved facts carry {@link IMPORT_TAG}; every other trace was captured from a
