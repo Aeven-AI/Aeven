@@ -1,6 +1,7 @@
 {
   "ios": {
     "NSCameraUsageDescription": "Æven usa la cámara cuando tomas una foto para enviarla en una conversación.",
-    "NSMicrophoneUsageDescription": "Æven usa el micrófono cuando dictas un mensaje o grabas audio."
+    "NSMicrophoneUsageDescription": "Æven usa el micrófono cuando dictas un mensaje o grabas audio.",
+    "NSPhotoLibraryUsageDescription": "Æven abre tus fotos para que puedas adjuntarlas."
   }
 }

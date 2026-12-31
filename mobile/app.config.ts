@@ -108,7 +108,8 @@ const config: ExpoConfig = {
   },
   plugins: [
     'expo-web-browser',
-    'expo-dev-client',
+    // Without the link scheme of its own that the development client adds, which a store build would carry too.
+    ['expo-dev-client', { addGeneratedScheme: false }],
     'expo-sharing',
     'expo-image',
     'expo-video',
