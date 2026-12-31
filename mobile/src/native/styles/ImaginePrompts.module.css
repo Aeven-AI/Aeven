@@ -1,0 +1,10 @@
+/* Added to the web's ImaginePrompts.module.css. The web's `calc(62.5% - 7.5px)`, in two parts: a native box takes a
+   share of its card's width or a length, not both in one value. */
+.slideCard::before {
+  margin-top: -7.5px;
+  padding-top: 62.5%;
+}
+
+.root[data-cards] .slideCard::before {
+  margin-top: 0;
+}

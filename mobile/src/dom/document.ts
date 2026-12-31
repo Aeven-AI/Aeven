@@ -638,9 +638,10 @@ export class DomElement extends DomTarget {
     // Every offset takes this one way, so a newer one replaces one that still waits.
     if (canSettle && by !== 0 && part.native?.__nativeTag !== undefined && content > 0) {
       // It belongs to a layout that is not on screen yet: it is applied with that layout, and until then a movement
-      // the reader makes adds to it.
-      const waits = Math.abs(content - this.scroll.height) > 1
-      const floor = y1 >= this.scrollHeight - this.clientHeight - 1
+      // the reader makes adds to it. The top is a place of its own, wherever the page before this one had scrolled to.
+      const waits = y1 > 0 && Math.abs(content - this.scroll.height) > 1
+      // The top of a page that has nothing to scroll yet is not its end: it stays at its top as it fills.
+      const floor = y1 > 0 && y1 >= this.scrollHeight - this.clientHeight - 1
       this.owed = waits ? { by: (this.owed?.by ?? 0) + by, content } : undefined
       this.atEnd = floor
       if (floor || !waits) this.staysAtEnd = floor
