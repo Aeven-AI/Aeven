@@ -45,7 +45,7 @@ export const Button = forwardRef<HTMLButtonElement, {
   return (
     <button ref={ref} type="button" className={clsx(css.button, text && css.text, css.busyable, css[variant], css[size], className)} {...rest} aria-busy={busy || undefined}>
       <span className={css.content}>{content}</span>
-      {busy && <Spinner className={css.busySpinner} />}
+      {busy && <span className={css.busySpinner}><Spinner /></span>}
     </button>
   )
 })

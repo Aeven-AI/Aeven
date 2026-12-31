@@ -65,11 +65,15 @@
   visibility: hidden;
 }
 
-/* The spinner takes the button's text colour: white on the primary button. */
+/* A layer over the button that centres the spinner with flex, because the native
+   app does not centre with auto margins. The spinner takes the button's text
+   colour: white on the primary button. */
 .busySpinner {
   position: absolute;
   inset: 0;
-  margin: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   --avn-spinner-color: currentColor;
 }
 
