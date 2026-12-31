@@ -57,7 +57,7 @@ export function fakeCore(traces: readonly FakeTrace[], options: FakeCoreOptions 
     getTraces: async (ids: readonly string[]) => ids.map(read),
     listTraces: async (): Promise<readonly FakeTrace[]> =>
       (options.listTraces === undefined ? options.recent ?? [] : await options.listTraces())
-        .map(trace => ({ ...trace, id: trace.refId })),
+        .map(trace => ({ toolCalls: [], ...trace, id: trace.refId })),
     logApiCall: (): void => undefined,
   }
 }

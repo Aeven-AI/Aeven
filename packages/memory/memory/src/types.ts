@@ -106,6 +106,15 @@ export interface MemoryRecallRequest {
      */
     readonly sharingOnly: boolean
   }
+  /**
+   * Turn-start only: the time the person's message names, such as yesterday. The person's own memories recorded from
+   * `fromMs` up to `toMs`, at most the newest `items`, lead the hits oldest first, ahead of what retrieval found.
+   */
+  readonly period?: {
+    readonly fromMs: number
+    readonly toMs: number
+    readonly items: number
+  }
   /** `turn-start` recalls context for a new direct-user turn; `tool` serves an explicit model lookup. */
   readonly purpose: 'turn-start' | 'tool'
   /** Restrict results to memory captured from `scope.sessionId`. */

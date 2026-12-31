@@ -18,6 +18,7 @@ import type {} from '@aeven/system-prompt'
 import { localDay, type LocalDay, PROFILE_OPEN, profileDayHeading, profileDayLine, profileHasToday, renderProfile, turnTimeZone } from './profile.ts'
 import type {} from '@aeven/settings'
 import type {} from '@aeven/workspace'
+import { namedPeriod, type NamedPeriod } from './period.ts'
 import { correctionOf, scopeOfSession, TurnTracker, userTextOf } from './turns.ts'
 
 export const name = 'memory-context'
@@ -68,6 +69,19 @@ export interface Config {
   /** Character budget of a block of unjudged candidates, in place of `contextMaxChars`. */
   unjudgedMaxChars: number
   /**
+   * Most lines from each domain in a block of unjudged candidates. Nothing checked that task experience and general
+   * knowledge fit the message, so they get few lines; memories about the person and the project are bounded by
+   * `unjudgedMaxItems` alone.
+   */
+  unjudgedDomainMaxItems: Record<MemoryDomain, number>
+  /**
+   * Most memories listed for a past time the message names, such as yesterday or last week; they lead the block,
+   * oldest first. 0 lists none.
+   */
+  periodItems: number
+  /** Hour of the next morning up to which a named day runs, so an evening recorded after midnight belongs to it. */
+  dayEndHour: number
+  /**
    * Characters of the person's earlier messages in the same session that join the turn's own text in the recall
    * query, newest first. A follow-up such as "what should I reply to her?" names nobody, so without the earlier
    * messages recall searches for the follow-up's words alone. `0` recalls on the turn's text alone.
@@ -116,6 +130,14 @@ export const Config: z<Config> = z.object({
   judgedMaxItems: z.natural().min(1).default(14),
   unjudgedMaxItems: z.natural().min(1).default(60),
   unjudgedMaxChars: z.natural().min(256).default(16_000),
+  unjudgedDomainMaxItems: z.object({
+    person: z.natural().default(60),
+    project: z.natural().default(60),
+    world: z.natural().default(1),
+    experience: z.natural().default(6),
+  }).default({ person: 60, project: 60, world: 1, experience: 6 }),
+  periodItems: z.natural().default(40),
+  dayEndHour: z.natural().max(12).default(6),
   queryContextChars: z.natural().default(1000),
   recentPersonHours: z.natural().default(168),
   recentPersonItems: z.natural().default(24),
@@ -129,6 +151,13 @@ const OPEN = '<memory_context>\n'
 /** First line of a block whose memories no relevance judgment selected. */
 export const UNJUDGED_NOTE = 'Candidates retrieved for this message; nothing checked that they are relevant. Use the ones that bear on it and ignore the rest. A short or unclear message rarely needs any of them.'
 const CLOSE = `\nUse ${MEMORY_TOOL.get} with an id to read a memory in full, before you start writing your reply.\n</memory_context>`
+/**
+ * Line of a block whose first memories about the person were recorded in the time their message names.
+ * @param label - the time in words.
+ * @returns the line.
+ */
+export const periodNote = (label: string): string => `The message names a time: ${label}. The first lines about the user are what memory recorded then, oldest first; a day counts until early the next morning.`
+
 /**
  * Guidance that follows a personal turn's recalled block. It stands outside the block because the block's content
  * is data, never instructions.
@@ -563,10 +592,15 @@ export function apply(ctx: Context, config: Config): void {
     return workspace === undefined ? undefined : ctx.bail('workspace/shared-project', workspace.id)
   }
 
+  /** The past time a turn's message names, when listing its memories is on. */
+  const periodOf = (userText: string, messages: readonly UserMessage[]): NamedPeriod | undefined =>
+    config.periodItems > 0 ? namedPeriod(userText, Date.now(), turnTimeZone(messages), config.dayEndHour) : undefined
+
   const turnRecall = (
     session: Session, scope: MemoryScope, userText: string, turn: number, signal: AbortSignal, claimed: readonly UserMessage[],
   ) => {
     const context = recallContext(session, userText, config.queryContextChars)
+    const period = periodOf(userText, claimed)
     const recall = (owner: string) => ctx.memory.recall({
       scope: { ...scope, owner },
       // Retrieval reads the conversation; the relevance judgment reads the request whole and the context apart.
@@ -584,6 +618,7 @@ export function apply(ctx: Context, config: Config): void {
           },
         }
         : {},
+      ...period === undefined ? {} : { period: { fromMs: period.fromMs, toMs: period.toMs, items: config.periodItems } },
       purpose: 'turn-start',
       timeoutMs: config.recallTimeoutMs,
       signal,
@@ -701,14 +736,23 @@ export function apply(ctx: Context, config: Config): void {
       const hits = ranked.filter(hit => !delivered.has(hit.id))
       const repeated = ranked.length - hits.length
       const judged = recall.lead !== undefined && recall.degraded !== true
+      const period = periodOf(state.userText, payload.messages)
+      // Stated only when the block holds such a memory: the provider leads with them.
+      const first = hits[0]
+      const named = period !== undefined && first?.domain === 'person' && first.recordedAt !== undefined
+        && first.recordedAt >= period.fromMs && first.recordedAt < period.toMs
+        ? periodNote(period.label)
+        : undefined
       const text = unjudged
         ? renderMemoryContext(
-          hits, config.unjudgedMaxChars, config.itemMaxChars, uncapped(config.unjudgedMaxItems), config.unjudgedMaxItems,
-          undefined, UNJUDGED_NOTE,
+          hits, config.unjudgedMaxChars, config.itemMaxChars, config.unjudgedDomainMaxItems, config.unjudgedMaxItems,
+          undefined, named === undefined ? UNJUDGED_NOTE : `${UNJUDGED_NOTE}\n${named}`,
         )
         : judged
-          ? renderMemoryContext(hits, config.contextMaxChars, config.itemMaxChars, uncapped(config.judgedMaxItems), config.judgedMaxItems)
-          : renderMemoryContext(hits, config.contextMaxChars, config.itemMaxChars, config.domainMaxItems, config.maxItems)
+          ? renderMemoryContext(
+            hits, config.contextMaxChars, config.itemMaxChars, uncapped(config.judgedMaxItems), config.judgedMaxItems, undefined, named,
+          )
+          : renderMemoryContext(hits, config.contextMaxChars, config.itemMaxChars, config.domainMaxItems, config.maxItems, undefined, named)
       logger.debug(`recall session=${payload.agent.session.id} turn=${payload.turn} hits=${recall.hits.length} repeated=${repeated} chars=${text.length} timedOut=${String(recall.timedOut)}`)
       const profile = await profiled
       if (payload.signal.aborted) return decision
