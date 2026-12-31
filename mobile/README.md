@@ -17,7 +17,7 @@ npm run ios        # needs Xcode and an Apple developer team
 npm run android    # needs Android Studio's SDK and USB debugging
 ```
 
-The iOS simulator needs no signing team: `npx expo run:ios --device <simulator id>`. The iOS app is for the iPhone; an iPad runs it as an iPhone app.
+The iOS simulator needs no signing team: `npx expo run:ios --device <simulator id>`. The iOS app runs on the iPhone and the iPad; above 1024 points wide both sidebars stand beside the conversation, as in the desktop app.
 
 `EXPO_PUBLIC_AEVEN_ORIGIN` points the app at another deployment and `AEVEN_MOBILE_APP_ID` changes the bundle identifier and Android package (default `io.aeven.app`). `EXPO_PUBLIC_AEVEN_INSPECT=1` builds in the inspector of [src/dom/inspect.ts](src/dom/inspect.ts), which evaluates JavaScript sent as an `aeven://inspect/…` link; a build for a person's phone leaves it out.
 

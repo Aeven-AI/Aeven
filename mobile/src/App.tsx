@@ -47,8 +47,8 @@ export function App(): ReactElement {
     <GestureHandlerRootView style={styles.fill}>
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <KeyboardProvider>
-          {/* A phone turned sideways has no height to spare for it. */}
-          <StatusBar hidden={isSideways(width, height)} barStyle={dark && !signingIn ? 'light-content' : 'dark-content'} />
+          {/* A phone turned sideways has no height to spare for it; beside a tablet's sign-in form it would be dark on black. */}
+          <StatusBar hidden={isSideways(width, height) || (signingIn && width > 1024)} barStyle={dark && !signingIn ? 'light-content' : 'dark-content'} />
           {/* Percentages count from the padding box, as in CSS; React Native's own default leaves the padding out. */}
           {fonts && <Recover><Page><LayoutConformance mode="strict"><DomRoot container={container}><Preloader shown={cover === 'shown'} onDrawn={hideSplash} /></DomRoot></LayoutConformance></Page></Recover>}
           <ShellLayer ready={cover === 'hidden'} />

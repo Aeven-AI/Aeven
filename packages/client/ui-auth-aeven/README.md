@@ -82,7 +82,7 @@ The screens are carried over from the Aeven client as they stand, so the service
 
 ### The mark on the black half
 
-The screens' dark column carries the Aeven website's own mark and motion: `MarkBackdrop` renders the website's layer tree into `.graphics-container` and runs the same GSAP timelines with the same values, so the two surfaces move identically. The styling lives in the vendored stylesheet, scoped to the auth view's selector chain so no rule reaches the header's own `.auth-mark`. A reader who asks for reduced motion sees the settled picture with nothing running. The values are the website's, so a change to that motion is mirrored here.
+The screens' dark column carries the Aeven website's own mark and motion: `MarkBackdrop` renders the website's layer tree into `.graphics-container` and moves it with the same values, so the two surfaces look alike. The arrival and the breathing are CSS animations, which the browser runs without redrawing the blurred layers; GSAP moves only the light that follows the pointer. The phone app replaces the module with its own (`mobile/src/native/MarkBackdrop.tsx`), drawn beside the form above 1024 points. The styling lives in the vendored stylesheet, scoped to the auth view's selector chain so no rule reaches the header's own `.auth-mark`. A reader who asks for reduced motion sees the settled picture with nothing running. The values are the website's, so a change to that motion is mirrored here.
 
 ### The header's brand link and language
 
@@ -134,7 +134,7 @@ A configured `localhost` origin is rewritten to the page's own hostname when bot
 |---|---|
 | [`src/client/index.ts`](src/client/index.ts) | The gate: `restoreSession`, `requireSignIn`, and `installAuthenticatedTransport` |
 | [`src/client/auth/mount.tsx`](src/client/auth/mount.tsx) | Mounting a screen, following in-surface navigation, and handing over on success |
-| [`src/client/auth/com/MarkBackdrop.tsx`](src/client/auth/com/MarkBackdrop.tsx) | The black half's mark, on the website's own timelines: arrival, breathing, pointer follow, and the idle walk |
+| [`src/client/auth/com/MarkBackdrop.tsx`](src/client/auth/com/MarkBackdrop.tsx) | The black half's mark: arrival and breathing in CSS, pointer follow and the idle walk in GSAP |
 | [`src/client/auth/com/Input.tsx`](src/client/auth/com/Input.tsx) | The ported field, including the password reveal control |
 | [`src/client/auth/views/NameCheck.tsx`](src/client/auth/views/NameCheck.tsx) | The naming step: the greeting, the name field, and Continue |
 | [`src/client/auth/services/tokens.ts`](src/client/auth/services/tokens.ts) | Held bearers, usability check, and the serialized refresh exchange |

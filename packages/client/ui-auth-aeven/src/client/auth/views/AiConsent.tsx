@@ -16,7 +16,6 @@ import { MarkBackdrop } from '../com/MarkBackdrop.tsx'
 import { AevenMark, LegalFooter } from './Authenticate.tsx'
 
 import * as api from '../services/api.ts'
-import { AUTH_ROUTES } from '../services/routes.ts'
 import { t } from '../../locales.ts'
 
 /** The points the screen makes, each with its Lucide glyph: `message-circle`, `key-round` and `undo-2`. */
@@ -94,20 +93,17 @@ export function AiConsent({ onAgree, onDone }: AiConsentProps): React.JSX.Elemen
                       agree()
                     }}
                   />
-                </div>
-              </div>
-              <div className="subtext">
-                <span className="txt">
-                  <a
-                    href={AUTH_ROUTES.signIn}
+                  <Button
+                    type={'loaderButton'}
+                    cssClass={'loader-button large center light'}
+                    label={t('restore.signOut')}
+                    loading={false}
                     onClick={(event) => {
                       event.preventDefault()
                       signOut()
                     }}
-                  >
-                    {t('restore.signOut')}
-                  </a>
-                </span>
+                  />
+                </div>
               </div>
             </form>
             <LegalFooter />

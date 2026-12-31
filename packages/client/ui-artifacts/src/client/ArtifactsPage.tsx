@@ -6,7 +6,7 @@
  * conversations are still being read. A picture or clip opens in the conversation's lightbox, paging through the
  * page's pictures, or its clips; any other card opens its popup, which opens the file or its conversation.
  */
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import {
   IconLucideGlobeCheck, IconLucideSearch, IconLucideShare2, IconLucideX, ImageLightbox, OutlineFileIcon, outlineFileKind, Spinner,
@@ -17,7 +17,7 @@ import type {} from '@aeven/client-ui-conversation/client'
 import type { Artifact, ArtifactCursor, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
 import type { MessageShareFileRequest, ShareLinks } from '@aeven/client-ui-message-share/client'
 import { ArtifactDialog, type MarkdownSource } from './ArtifactDialog.tsx'
-import { bySession, groupByDate, withSession, type ArtifactGroup } from './groups.ts'
+import { bySession, groupByDate, keepingSame, withSession, type ArtifactGroup } from './groups.ts'
 import { sampleGround } from './ground.ts'
 import type { PictureOutcome } from './kept.ts'
 import { usePictureTurn } from './slots.ts'
@@ -173,8 +173,11 @@ const COVER_LIMIT_MS = 1000
  */
 const FADE_LIMIT_MS = 1000
 
-/** How many more cards the page draws each time the reader nears the last one drawn. */
-const CARD_BATCH = 48
+/** Cards drawn as the page opens: the rows a tall window shows, so nothing under them holds the opening up. */
+const CARDS_AT_FIRST = 24
+
+/** Cards added at a time as the reader nears the last one drawn: few, because a phone draws a batch in one go. */
+const CARD_BATCH = 12
 
 /** How many history entries keep their drawn card count and scroll offset for a return with the back button. */
 const KEPT_ENTRIES = 50
@@ -354,7 +357,10 @@ export function ArtifactsPage({
         if (!refreshing || done) {
           const read = [...items]
           const shown = done ? read : [...changed].reduce((all, [id, next]) => withSession(all, id, next), read)
-          setLoaded({ items: shown, scanned: page.scanned, total: page.total, done })
+          setLoaded((value) => {
+            const next = keepingSame(value.items, shown)
+            return next === value.items && value.done === done ? value : { items: next, scanned: page.scanned, total: page.total, done }
+          })
         }
         if (done) return
         cursor = page.nextCursor
@@ -443,12 +449,12 @@ export function ArtifactsPage({
     const matched = new Set(found)
     return filtered.filter(item => matched.has(item.id))
   }, [loaded.items, kind, found, pending, query])
-  // The page draws the cards a batch at a time, the next batch once the reader is within a screen of the last card
+  // The page draws the cards a batch at a time, the next batch once the reader is within two screens of the last card
   // drawn. A return to this history entry with the back button draws as many as it left and scrolls back to where it
   // was.
   const [entry] = useState(entryKey)
   const [back] = useState(() => entries.get(entry))
-  const [limit, setLimit] = useState(() => back?.limit ?? CARD_BATCH)
+  const [limit, setLimit] = useState(() => back?.limit ?? CARDS_AT_FIRST)
   const onPage = useMemo(() => shown.slice(0, limit), [shown, limit])
   const groups = useMemo(() => groupByDate(onPage, Date.now()), [onPage])
   const [opened, setOpened] = useState<Opened | undefined>(undefined)
@@ -581,7 +587,7 @@ export function ArtifactsPage({
     const observer = new IntersectionObserver((seen) => {
       if (!seen.some(item => item.isIntersecting)) return
       startTransition(() => { setLimit(value => value + CARD_BATCH) })
-    }, { root: scroller, rootMargin: '0px 0px 100% 0px' })
+    }, { root: scroller, rootMargin: '0px 0px 200% 0px' })
     observer.observe(node)
     return () => { observer.disconnect() }
   }, [more, limit, listed])
@@ -660,7 +666,7 @@ export function ArtifactsPage({
                         pictures={pictures}
                         href={hrefOf(artifact)}
                         sharedUrl={shared.get(fileOf(artifact))}
-                        onOpen={(picture) => { choose(artifact, picture) }}
+                        onOpen={choose}
                       />
                     ))}
                   </div>
@@ -806,12 +812,14 @@ const grounds = new Map<string, string>()
  * picture none of whose sources load, is a paper card with the kind and the name in ink.
  * The card is a link: a plain click opens the artifact's lightbox or popup, and a modified or middle click, or the
  * browser's own link menu, opens its address in a new tab.
+ * It draws again only when what it shows changed: a batch added while the reader scrolls would otherwise draw every card
+ * above it again, longer with each batch.
  * @param props - the artifact, its candidate preview URLs, the film request, its address, its public link, the translator and the
  * open handler,
- * which receives the picture the card drew.
+ * which receives the artifact and the picture the card drew.
  * @returns the card link.
  */
-function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, sharedUrl, t, onOpen }: {
+const ArtifactCard = memo(function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, sharedUrl, t, onOpen }: {
   artifact: Artifact
   urls: readonly string[]
   prepareFilm: ArtifactsPageInjected['prepareFilm']
@@ -819,7 +827,7 @@ function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, sharedUrl, 
   href: string
   sharedUrl: string | undefined
   t: Translate
-  onOpen: (picture: string | undefined) => void
+  onOpen: (artifact: Artifact, picture: string | undefined) => void
 }) {
   const settleKey = urls.length > 0 ? urls.join('\n') : undefined
   useEffect(() => { if (artifact.pending === true) prepareFilm(artifact) }, [artifact, prepareFilm])
@@ -904,7 +912,7 @@ function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, sharedUrl, 
       onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
         event.preventDefault()
-        onOpen(ready && url !== undefined ? url : undefined)
+        onOpen(artifact, ready && url !== undefined ? url : undefined)
       }}
       onMouseEnter={() => { setHovered(true) }} onMouseLeave={() => { setHovered(false) }}
       onFocus={() => { setHovered(true) }} onBlur={() => { setHovered(false) }}
@@ -949,4 +957,4 @@ function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, sharedUrl, 
       {pictured && <span className={css.preloader} aria-hidden="true"><Spinner /></span>}
     </a>
   )
-}
+})

@@ -18,6 +18,8 @@ The mark and its motion move into the ported package as the website's own code, 
 - `prefers-reduced-motion` shows the settled picture and starts nothing: the stylesheet carries the final opacities, and the component sets the same values instead of running the arrival.
 - A password field gains a reveal control: Lucide's `eye` and `eye-off` paths in a `type="button"` button that flips the input between `password` and `text`, keeps focus in the field, and takes its label from the locale dictionary (`field.showPassword` / `field.hidePassword`, in all three dictionaries).
 
+The arrival and the breathing have since moved to CSS animations with the same values, and GSAP keeps the light: [2026-12-31](2026-12-31-ipad-sign-in-and-a-fast-created-page.md).
+
 ## Alternatives considered
 
 - **Reimplementing the motion in CSS or the Web Animations API.** Neither expresses the handover the website's script owns — an arrival timeline that starts a loop, a follow that yields to an idle walk — without rebuilding the same scheduler, and the result is a second animation that has to be kept in step with the first.

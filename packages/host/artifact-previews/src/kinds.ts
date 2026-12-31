@@ -9,7 +9,7 @@ export type PreviewKind =
   | 'page'
   /** A PDF, its first page drawn by pdf.js. */
   | 'pdf'
-  /** A picture, scaled down. */
+  /** A picture, scaled down; a vector drawing is drawn at the card's size. */
   | 'image'
   /** An Office or iWork file, by the thumbnail it carries, else the PDF of the same name beside it. */
   | 'office'
@@ -21,7 +21,7 @@ export type PreviewKind =
 const KIND_BY_EXTENSION: Readonly<Record<string, PreviewKind>> = {
   html: 'page', htm: 'page',
   pdf: 'pdf',
-  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', avif: 'image',
+  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', avif: 'image', svg: 'image',
   md: 'text', markdown: 'text', txt: 'text',
   docx: 'office', pptx: 'office', xlsx: 'office', key: 'office', pages: 'office', numbers: 'office',
   mp4: 'video', mov: 'video', webm: 'video', m4v: 'video',

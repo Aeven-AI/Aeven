@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-31-ipad-sign-in-and-a-fast-created-page.md
+2026-12-31-ipad-sign-in-and-a-fast-created-page.md: d3c480f061430c8528e1b7d6439da4126ba7cadc
+2026-12-31-ipad-sign-in-and-a-fast-created-page.zh.md: 047bbc4c059b28e9109ce281c4a4adc24eeaed31

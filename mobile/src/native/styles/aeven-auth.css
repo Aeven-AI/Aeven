@@ -13,3 +13,15 @@
     display: none;
   }
 }
+/* The page keeps clear of the screen's edges, but the picture beside the form runs to them, as it does in a browser. */
+@media screen and (min-width: 1025px) {
+  #app-root .view-container .authenticate.view .main-content {
+    overflow: visible;
+  }
+  #app-root .view-container .authenticate.view .main-content .content-container .graphics-container {
+    height: auto;
+    margin-top: calc(-1 * env(safe-area-inset-top, 0px));
+    margin-right: calc(-1 * env(safe-area-inset-right, 0px));
+    margin-bottom: calc(-1 * env(safe-area-inset-bottom, 0px));
+  }
+}

@@ -41,6 +41,7 @@ import { readableEvents, type SessionEvent, type SessionId } from '@aeven/sessio
 import { BrowserUnavailableError, PreviewBrowser, type Screenshot, type ScreenshotSource } from './browser.ts'
 import { builtPage } from './built-page.ts'
 import { DrawingQueue, PreviewCache, previewKey, type CachedPreview } from './cache.ts'
+import { drawingCard } from './drawing.ts'
 import { extensionOf, needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 import { embeddedThumbnail } from './office.ts'
 import { documentPage } from './text.ts'
@@ -601,6 +602,7 @@ export function apply(ctx: Context, config: Config): void {
   /** Scale a picture to the card, keeping its top, where a page or slide begins. */
   const scaled = async (bytes: Uint8Array): Promise<Uint8Array> => {
     const { default: sharp } = await import('sharp')
+    if ((await sharp(bytes).metadata()).format === 'svg') return await drawingCard(bytes, config)
     return new Uint8Array(await sharp(bytes).rotate().resize(config.width, config.height, { fit: 'cover', position: 'top' })
       .webp({ quality: config.quality }).toBuffer())
   }

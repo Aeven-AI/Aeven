@@ -14,6 +14,7 @@ import {
   type Config as ConfigValue,
 } from '@aeven/host-artifact-previews'
 import { drawPdf } from '@aeven/host-artifact-previews/src/pdf.ts'
+import { drawingCard } from '@aeven/host-artifact-previews/src/drawing.ts'
 import { serveFolder } from '@aeven/host-artifact-previews/src/folder-server.ts'
 import { mkdir, symlink, writeFile } from 'node:fs/promises'
 
@@ -37,6 +38,7 @@ describe('renderer choice', () => {
     expect(previewKind('readme.txt')).toBe('text')
     expect(previewKind('deck.key')).toBe('office')
     expect(previewKind('photo.jpeg')).toBe('image')
+    expect(previewKind('logo.svg')).toBe('image')
     expect(previewKind('src/main.ts')).toBeUndefined()
     expect(previewKind('clip.mp4')).toBe('video')
     expect(previewKind('take.MOV')).toBe('video')
@@ -46,6 +48,30 @@ describe('renderer choice', () => {
   it('names the PDF exported beside a deck', () => {
     expect(siblingPdf('/p/series-a/deck.pptx')).toBe('/p/series-a/deck.pdf')
     expect(siblingPdf('C:\\cv\\cv.docx')).toBe('C:\\cv\\cv.pdf')
+  })
+})
+
+describe('vector drawings', () => {
+  const card = { width: 120, height: 150, quality: 90 }
+  const draw = async (body: string): Promise<(x: number, y: number) => number[]> => {
+    const image = await drawingCard(new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${body}</svg>`), card)
+    const { data, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true })
+    expect([info.width, info.height]).toEqual([120, 150])
+    return (x, y) => [...data.subarray((y * info.width + x) * 3, (y * info.width + x) * 3 + 3)]
+  }
+
+  it('shows a dark logo whole on white and a light one on near-black', async () => {
+    const dark = await draw('<rect x="0" y="0" width="64" height="64" rx="32" fill="#102030"/>')
+    expect(Math.min(...dark(2, 75))).toBeGreaterThan(245)
+    expect(Math.max(...dark(60, 60))).toBeLessThan(70)
+    const light = await draw('<circle cx="32" cy="32" r="32" fill="#fff"/>')
+    expect(Math.max(...light(2, 75))).toBeLessThan(40)
+    expect(Math.min(...light(60, 60))).toBeGreaterThan(245)
+  })
+
+  it('fills the card with a drawing that paints its whole area', async () => {
+    const full = await draw('<rect x="-10" y="-10" width="84" height="84" fill="#c03020"/>')
+    for (const [x, y] of [[1, 1], [118, 148], [60, 75]] as const) expect(full(x, y)[0]).toBeGreaterThan(150)
   })
 })
 
