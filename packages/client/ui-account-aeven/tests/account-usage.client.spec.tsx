@@ -124,6 +124,14 @@ describe('the plans in the phone app', () => {
     expect(document.body.textContent).not.toMatch(/fee/i)
   })
 
+  it('show the free plan in the currency of the store beside the plans it sells', async () => {
+    const free = { id: 'free', name: 'free', price: { monthlyUsdMicros: 0, currency: 'USD' } }
+    show([], false, [free, ...plans], store([{ productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null, price: { productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' } }]))
+    expect(await screen.findByText('27 EUR')).toBeDefined()
+    expect(screen.getByText('€0')).toBeDefined()
+    expect(screen.queryByText('$0')).toBeNull()
+  })
+
   it('make way for a retry when the store gives no price, and return with the store price', async () => {
     const heavy = { productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null }
     const prices = vi.fn(async () => [] as readonly object[])

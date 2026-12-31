@@ -563,7 +563,8 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
   const offered = plans?.plans ?? []
   const itemOf = (plan: CloudPlan) => store?.items.find(item => item.planId === plan.id)
   /** Whether the phone's store sells plans here, by the week; until it does, the page shows the web's monthly prices. */
-  const weekly = store?.items.some(item => item.kind === 'plan') === true
+  const sold = store?.items.find(item => item.kind === 'plan')
+  const weekly = sold !== undefined
   const seller = subscription.managed ? subscription.provider ?? 'stripe' : null
   // A plan is changed where it was bought: nobody else can change what its buyer pays.
   const elsewhere = seller !== null && seller !== (store?.access.id ?? 'stripe')
@@ -814,7 +815,7 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
                   )
                   : (!weekly || priceOf(plan) === 0) && (
                     <div className={css.price}>
-                      <span className={css.priceAmount}>{money(priceOf(plan), plan.price?.currency ?? 'USD', true)}</span>
+                      <span className={css.priceAmount}>{money(priceOf(plan), sold?.price.currency ?? plan.price?.currency ?? 'USD', true)}</span>
                       <span className={css.pricePer}>{t(weekly ? 'store.perWeek' : 'plan.perMonth')}</span>
                     </div>
                   )}
