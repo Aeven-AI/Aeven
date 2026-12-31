@@ -496,7 +496,8 @@ describe('cloud-meter queue file', () => {
     writeFileSync(queueFile, JSON.stringify({ ...stored(), owners: { alice: [waiting('2026-12-31', 40_960)] } }))
     await setup({ queueFile })
     await hour()
-    expect(calls).toHaveLength(2)
+    // The report follows a read and a write of the queue file, which no fake clock moves along.
+    await vi.waitFor(() => { expect(calls).toHaveLength(2) })
   })
 
   it('sends after a restart what the API had not taken, under the same ids', async () => {
