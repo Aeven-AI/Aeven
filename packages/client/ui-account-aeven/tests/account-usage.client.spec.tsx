@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AccountSection, type AccountSectionProps } from '../src/client/AccountSection.tsx'
 import type { CloudPayment, CloudPlan } from '../src/client/cloud.ts'
 import { en } from '../src/client/locales.ts'
+import { storeAccess, type StoreShell } from '../src/client/store.ts'
 
 const period = { id: 'period-1', startsAt: '2026-10-01T00:00:00.000Z', endsAt: '2026-11-01T00:00:00.000Z' }
 
@@ -121,6 +122,30 @@ describe('the plans in the phone app', () => {
     const dialog = await screen.findByRole('dialog')
     expect(dialog.textContent).toContain(`${en['store.totalWeek']}27 EUR`)
     expect(document.body.textContent).not.toMatch(/fee/i)
+  })
+
+  it('show the free plan in the currency of the store beside the plans it sells', async () => {
+    const free = { id: 'free', name: 'free', price: { monthlyUsdMicros: 0, currency: 'USD' } }
+    show([], false, [free, ...plans], store([{ productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null, price: { productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' } }]))
+    expect(await screen.findByText('27 EUR')).toBeDefined()
+    expect(screen.getByText('€0')).toBeDefined()
+    expect(screen.queryByText('$0')).toBeNull()
+  })
+
+  it('make way for a retry when the store gives no price, and return with the store price', async () => {
+    const heavy = { productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null }
+    const prices = vi.fn(async () => [] as readonly object[])
+    const access = storeAccess({ id: 'apple', prices } as unknown as StoreShell, (async () => ({ products: [heavy] })) as Parameters<typeof storeAccess>[1])
+    show([], false, plans, access)
+    const retries = await screen.findAllByRole('button', { name: en['section.retry'] })
+    expect(retries).toHaveLength(2)
+    expect(document.body.textContent).not.toContain('$100')
+    expect(screen.queryByText(en['plan.perMonth'])).toBeNull()
+
+    prices.mockResolvedValue([{ productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' }])
+    fireEvent.click(retries[0]!)
+    expect(await screen.findByText('27 EUR')).toBeDefined()
+    expect(screen.queryByRole('button', { name: en['section.retry'] })).toBeNull()
   })
 })
 
