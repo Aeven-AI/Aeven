@@ -82,7 +82,7 @@ iPhone 或 iPad 的主屏幕网页应用（`navigator.standalone`）对每个提
 
 ### 黑色半边上的徽记
 
-界面的深色那一列带着 Aeven 官网自己的徽记与动效：`MarkBackdrop` 把官网的图层树渲染进 `.graphics-container`，并以相同数值运行同一批 GSAP 时间线，因此两个界面动得一模一样。样式写在 vendored 样式表里，限定在 auth 视图的选择器链下，任何规则都到不了页头自己的 `.auth-mark`。要求减少动效的读者看到的是静止的画面，没有任何东西在运行。数值来自官网，因此那边的动效改动要在这里同步。
+界面的深色那一列带着 Aeven 官网自己的徽记与动效：`MarkBackdrop` 把官网的图层树渲染进 `.graphics-container`，并以相同数值让它动起来，因此两个界面看起来一致。入场与呼吸是 CSS 动画，浏览器运行它们时不重绘模糊图层；GSAP 只移动跟随指针的那点光。手机应用用自己的模块替换它（`mobile/src/native/MarkBackdrop.tsx`），在宽于 1024 点时画在表单旁边。样式写在 vendored 样式表里，限定在 auth 视图的选择器链下，任何规则都到不了页头自己的 `.auth-mark`。要求减少动效的读者看到的是静止的画面，没有任何东西在运行。数值来自官网，因此那边的动效改动要在这里同步。
 
 ### 页头的品牌链接与语言
 
@@ -132,7 +132,7 @@ Aeven 无法抵达期间，access token 会过期而没有续期能替换它，�
 |---|---|
 | [`src/client/index.ts`](src/client/index.ts) | gate：`restoreSession`、`requireSignIn` 与 `installAuthenticatedTransport` |
 | [`src/client/auth/mount.tsx`](src/client/auth/mount.tsx) | 挂载界面、跟随界面内导航，以及成功后的交接 |
-| [`src/client/auth/com/MarkBackdrop.tsx`](src/client/auth/com/MarkBackdrop.tsx) | 黑色半边上的徽记，运行官网自己的时间线：入场、呼吸、指针跟随与自行游走 |
+| [`src/client/auth/com/MarkBackdrop.tsx`](src/client/auth/com/MarkBackdrop.tsx) | 黑色半边的徽记：入场与呼吸用 CSS，跟随指针与自行游走用 GSAP |
 | [`src/client/auth/com/Input.tsx`](src/client/auth/com/Input.tsx) | 移植的输入框，包括密码可见性开关 |
 | [`src/client/auth/views/NameCheck.tsx`](src/client/auth/views/NameCheck.tsx) | 命名界面：问候语、名字输入与 Continue |
 | [`src/client/auth/services/tokens.ts`](src/client/auth/services/tokens.ts) | 持有的 bearer、可用性检查与串行化的刷新交换 |

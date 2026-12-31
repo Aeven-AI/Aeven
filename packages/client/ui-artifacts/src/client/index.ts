@@ -71,11 +71,12 @@ const warmed = new Set<string>()
 /**
  * Hand the page's service worker, where Aeven Web registered one, the card pictures it has not been handed yet, so
  * it fetches them in the background and a card scrolled into view paints from its cache.
- * @param urls - card picture addresses.
+ * @param addresses - builds the card picture addresses; not called where no service worker could take them, because
+ * building the addresses of a thousand files holds a phone for half a second.
  */
-function warmPictures(urls: readonly string[]): void {
+function warmPictures(addresses: () => readonly string[]): void {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
-  const fresh = urls.filter(url => !warmed.has(url))
+  const fresh = addresses().filter(url => !warmed.has(url))
   if (fresh.length === 0) return
   for (const url of fresh) warmed.add(url)
   void navigator.serviceWorker.getRegistration().then((registration) => {
@@ -126,12 +127,23 @@ export function apply(ctx: Context): void {
     return listed.byPath.get(`${artifact.sessionId}\0${artifact.path.replace(EXPORTED_AS_PDF, '.pdf')}`)
   }
 
+  /** Each artifact's addresses with what they were built from: a card asked again gets the same list and is not drawn again. */
+  const addresses = new WeakMap<Artifact, {
+    readonly files: unknown
+    readonly beside: Artifact | undefined
+    readonly urls: readonly string[]
+  }>()
   const previewUrls = (artifact: Artifact): readonly string[] => {
     const files = ctx.get('sidebarFiles')
-    return pictureSources(artifact, {
-      pdfBeside,
+    const beside = pdfBeside(artifact)
+    const built = addresses.get(artifact)
+    if (built !== undefined && built.files === files && built.beside === beside) return built.urls
+    const urls = pictureSources(artifact, {
+      pdfBeside: () => beside,
       fileUrl: files === undefined ? undefined : (sessionId, path) => files.fileUrl(sessionId, path),
     })
+    addresses.set(artifact, { files, beside, urls })
+    return urls
   }
   // The last complete list, kept across reloads and kept current by the Host's change notices.
   let kept: readonly Artifact[] | undefined = store.items
@@ -139,7 +151,7 @@ export function apply(ctx: Context): void {
     kept = items
     store.items = items
     writeKeptSoon(store)
-    warmPictures(items.flatMap(item => previewUrls(item).filter(url => new URL(url).pathname.endsWith('/api/artifact-preview'))))
+    warmPictures(() => items.flatMap(item => previewUrls(item).filter(url => new URL(url).pathname.endsWith('/api/artifact-preview'))))
   }
   const watchers = new Set<(sessionId: Artifact['sessionId'], items: readonly Artifact[]) => void>()
   ctx.remote.$on('artifacts/change', (sessionId, items) => {

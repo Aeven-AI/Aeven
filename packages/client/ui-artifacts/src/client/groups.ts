@@ -69,6 +69,22 @@ export function withSession(items: readonly Artifact[], sessionId: Artifact['ses
 }
 
 /**
+ * A freshly read list that keeps what is already shown: an artifact that did not change stays the same object, and a
+ * list that did not change stays the same list, so the page draws nothing again for it.
+ * @param shown - the list on screen.
+ * @param read - the list just read.
+ * @returns `shown` when both hold the same artifacts in the same order, else `read` with unchanged artifacts from `shown`.
+ */
+export function keepingSame(shown: readonly Artifact[], read: readonly Artifact[]): readonly Artifact[] {
+  const known = new Map(shown.map(item => [item.id, item]))
+  const items = read.map((item) => {
+    const before = known.get(item.id)
+    return before !== undefined && JSON.stringify(before) === JSON.stringify(item) ? before : item
+  })
+  return items.length === shown.length && items.every((item, index) => item === shown[index]) ? shown : items
+}
+
+/**
  * A list's artifacts by conversation, each conversation's in the list's order.
  * @param items - the list.
  * @returns each conversation's artifacts.

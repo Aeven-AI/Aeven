@@ -1397,6 +1397,13 @@ export const window = new Proxy(own, {
 }) as unknown as DomWindow
 own['history'] = new DomHistory()
 
+// The client asks how its page was carried, to know how many pictures may load side by side. The app has no page load to
+// report; its requests to Æven Cloud share one HTTP/2 connection, as a page from there does.
+const entriesByType = performance.getEntriesByType.bind(performance)
+performance.getEntriesByType = ((type: Parameters<typeof entriesByType>[0] | 'navigation') => (
+  type === 'navigation' ? [{ nextHopProtocol: (own['location'] as DomLocation).protocol === 'https:' ? 'h2' : 'http/1.1' }] : entriesByType(type)
+)) as typeof performance.getEntriesByType
+
 /** What a browser reports for properties no rule states, where the client reads them. */
 const INITIAL: Record<string, string> = { 'overflow-x': 'visible', 'overflow-y': 'visible', 'position': 'static' }
 function computedStyle(element: DomElement): object {

@@ -14,3 +14,8 @@
 .bar > .tabs[data-fade="both"] {
   mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
 }
+
+/* The page lifts its loader once the loader's fade-in has ended; natively the loader stands there at once. */
+.cover {
+  entered: opacity;
+}

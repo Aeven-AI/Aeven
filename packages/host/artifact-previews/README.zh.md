@@ -68,7 +68,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 ### 哪些文件有图片
 
-扩展名决定渲染器：`html` 与 `htm` 是页面；`pdf` 是 PDF；`png`、`jpg`、`jpeg`、`gif`、`webp` 与 `avif` 是图片；`md`、`markdown` 与 `txt` 是文本；`docx`、`pptx`、`xlsx`、`key`、`pages` 与 `numbers` 是 Office 或 iWork 文件；`mp4`、`mov`、`webm` 与 `m4v` 是视频。其他扩展名不读取文件，直接回答 204。图片按 EXIF 方向旋转，并从顶部裁切到卡片尺寸。Markdown 文件去掉 YAML front matter 后，以 GitHub 风格 Markdown 渲染在白色文档页上；其中的原始 HTML 显示为文本，图片被隐藏，因此页面不加载任何内容，排版完成即截图，不经过网页所需的等待。`.txt` 文件保留其分行。Office 或 iWork 文件显示旁边同名 PDF 的第一页，slides 与 CV skill 会导出这个 PDF，并使用该 PDF 自己的图片 id，因此两张卡片共用一次绘制；没有同名 PDF 时，显示其 zip 容器中 `preview.jpg`、`QuickLook/Thumbnail.jpg`、`preview-web.jpg`、`preview-micro.jpg` 或 `docProps/thumbnail.{jpeg,jpg,png}` 中第一个存在的条目。
+扩展名决定渲染器：`html` 与 `htm` 是页面；`pdf` 是 PDF；`png`、`jpg`、`jpeg`、`gif`、`webp`、`avif` 与 `svg` 是图片；`md`、`markdown` 与 `txt` 是文本；`docx`、`pptx`、`xlsx`、`key`、`pages` 与 `numbers` 是 Office 或 iWork 文件；`mp4`、`mov`、`webm` 与 `m4v` 是视频。其他扩展名不读取文件，直接回答 204。图片按 EXIF 方向旋转，并从顶部裁切到卡片尺寸。画满整个区域的 SVG 以同样方式填满卡片；其他 SVG（例如徽标）完整显示在白底上，本身偏亮时显示在近黑底上（`src/drawing.ts`）。Markdown 文件去掉 YAML front matter 后，以 GitHub 风格 Markdown 渲染在白色文档页上；其中的原始 HTML 显示为文本，图片被隐藏，因此页面不加载任何内容，排版完成即截图，不经过网页所需的等待。`.txt` 文件保留其分行。Office 或 iWork 文件显示旁边同名 PDF 的第一页，slides 与 CV skill 会导出这个 PDF，并使用该 PDF 自己的图片 id，因此两张卡片共用一次绘制；没有同名 PDF 时，显示其 zip 容器中 `preview.jpg`、`QuickLook/Thumbnail.jpg`、`preview-web.jpg`、`preview-micro.jpg` 或 `docProps/thumbnail.{jpeg,jpg,png}` 中第一个存在的条目。
 
 ### 路由
 
@@ -113,6 +113,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 配置、路由、修订号与缓存头、存储副本访问、按种类绘制 |
+| [`src/drawing.ts`](src/drawing.ts) | SVG 的卡片图 |
 | [`src/kinds.ts`](src/kinds.ts) | 扩展名表、同名 PDF 路径、应用源页面检测 |
 | [`src/cache.ts`](src/cache.ts) | `previewKey`、磁盘缓存、`DrawingQueue` |
 | [`src/browser.ts`](src/browser.ts) | 共享无头浏览器与截图 |

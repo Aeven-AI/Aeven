@@ -6349,6 +6349,7 @@ html[data-avn-traffic-lights]
   /* No filter here: the gradient is already soft, and a blur over it is what
      turns its long ramp into visible bands. */
   opacity: 0;
+  animation: auth-corner-in 2.6s cubic-bezier(0.445, 0.05, 0.55, 0.95) both;
   pointer-events: none;
 }
 
@@ -6374,8 +6375,15 @@ html[data-avn-traffic-lights]
   /* A quarter of the mark stays under the paper beside it, its height centred
      on the half it is drawn in. */
   translate: -25% -50%;
+  transform-origin: 62% 38%;
   opacity: 0;
-  will-change: transform, opacity;
+  /* It arrives from under the paper, and from 2.8 s on it breathes in size. The browser runs these off the page's
+     thread, so work on the page does not hold them up. */
+  animation:
+    auth-graphic-move 1.9s cubic-bezier(0.165, 0.84, 0.44, 1) 0.12s both,
+    auth-in 1.7s cubic-bezier(0.455, 0.03, 0.515, 0.955) 0.12s both,
+    auth-breathe 17s cubic-bezier(0.445, 0.05, 0.55, 0.95) 2.8s infinite alternate;
+  will-change: transform, scale, opacity;
 }
 
 /* The air the mark throws around itself: the mark's own shape, blurred, so the
@@ -6393,6 +6401,8 @@ html[data-avn-traffic-lights]
   position: absolute;
   inset: 0;
   opacity: 0;
+  /* A layer of its own: the blur inside is drawn once and only faded, not blurred again in every frame of the fade. */
+  will-change: opacity;
   pointer-events: none;
 }
 #app-root
@@ -6402,6 +6412,19 @@ html[data-avn-traffic-lights]
   .content-container
   .graphics-container
   .auth-glow
+  > span {
+  display: block;
+  position: absolute;
+  inset: 0;
+}
+#app-root
+  .view-container
+  .authenticate.view
+  .main-content
+  .content-container
+  .graphics-container
+  .auth-glow
+  > span
   > span {
   display: block;
   position: absolute;
@@ -6429,6 +6452,16 @@ html[data-avn-traffic-lights]
   .content-container
   .graphics-container
   .auth-glow.tight {
+  animation: auth-glow-tight-in 2s cubic-bezier(0.455, 0.03, 0.515, 0.955) 0.6s both;
+}
+#app-root
+  .view-container
+  .authenticate.view
+  .main-content
+  .content-container
+  .graphics-container
+  .auth-glow.tight
+  > span {
   filter: blur(22px);
 }
 #app-root
@@ -6438,6 +6471,16 @@ html[data-avn-traffic-lights]
   .content-container
   .graphics-container
   .auth-glow.wide {
+  animation: auth-glow-wide-in 2.2s cubic-bezier(0.455, 0.03, 0.515, 0.955) 0.7s both;
+}
+#app-root
+  .view-container
+  .authenticate.view
+  .main-content
+  .content-container
+  .graphics-container
+  .auth-glow.wide
+  > span {
   filter: blur(86px);
 }
 
@@ -6466,6 +6509,8 @@ html[data-avn-traffic-lights]
   /* What the shadow leaves of it: the mark is there, only just. */
   background-color: rgba(255, 255, 255, 0.03);
   opacity: 0;
+  will-change: opacity;
+  animation: auth-in 1.5s cubic-bezier(0.455, 0.03, 0.515, 0.955) 0.55s both;
 }
 #app-root
   .view-container
@@ -6503,7 +6548,6 @@ html[data-avn-traffic-lights]
   display: block;
   position: absolute;
   inset: 0;
-  opacity: 0;
   pointer-events: none;
 }
 #app-root
@@ -6533,8 +6577,32 @@ html[data-avn-traffic-lights]
   will-change: transform;
 }
 
-/* The mark's motion is held in `MarkBackdrop.tsx`, so the floor it leaves
-   without it still has to be the settled picture. */
+@keyframes auth-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes auth-corner-in {
+  from { opacity: 0; }
+  to { opacity: 0.9; }
+}
+@keyframes auth-glow-tight-in {
+  from { opacity: 0; }
+  to { opacity: 0.62; }
+}
+@keyframes auth-glow-wide-in {
+  from { opacity: 0; }
+  to { opacity: 0.4; }
+}
+@keyframes auth-graphic-move {
+  from { transform: translate3d(-92%, 0, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes auth-breathe {
+  from { scale: 1; }
+  to { scale: 1.014; }
+}
+
+/* Without motion the mark stands as it settles. */
 @media (prefers-reduced-motion: reduce) {
   #app-root
     .view-container
@@ -6543,6 +6611,7 @@ html[data-avn-traffic-lights]
     .content-container
     .graphics-container
     .auth-corner {
+    animation: none;
     opacity: 0.9;
   }
   #app-root
@@ -6552,6 +6621,7 @@ html[data-avn-traffic-lights]
     .content-container
     .graphics-container
     .auth-graphic {
+    animation: none;
     opacity: 1;
   }
   #app-root
@@ -6561,6 +6631,7 @@ html[data-avn-traffic-lights]
     .content-container
     .graphics-container
     .auth-glow {
+    animation: none;
     opacity: 0.62;
   }
   #app-root
@@ -6570,6 +6641,7 @@ html[data-avn-traffic-lights]
     .content-container
     .graphics-container
     .auth-glow.wide {
+    animation: none;
     opacity: 0.4;
   }
   #app-root
@@ -6580,6 +6652,7 @@ html[data-avn-traffic-lights]
     .graphics-container
     .auth-graphic
     .auth-mark {
+    animation: none;
     opacity: 1;
   }
 }
@@ -6697,7 +6770,7 @@ html[data-avn-traffic-lights] .popup :is(button, a, input, [role='menu'], [role=
   text-align: center;
 }
 
-/* The AI consent step's points: a glyph in the light button's white and outline, beside a heading and its note. */
+/* The AI consent step's points: a glyph in the light button's white and outline, over a heading and its note, centred like the title. */
 .consent-points {
   display: flex;
   flex-direction: column;
@@ -6709,8 +6782,10 @@ html[data-avn-traffic-lights] .popup :is(button, a, input, [role='menu'], [role=
 }
 .consent-point {
   display: flex;
-  align-items: flex-start;
-  gap: 16px;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
 }
 .consent-point-icon {
   display: flex;
@@ -6725,9 +6800,9 @@ html[data-avn-traffic-lights] .popup :is(button, a, input, [role='menu'], [role=
 }
 .consent-point-text {
   display: flex;
-  flex: 1;
   flex-direction: column;
-  min-width: 0;
+  align-items: center;
+  max-width: 100%;
   gap: 2px;
 }
 .consent-point-title {
@@ -6737,7 +6812,27 @@ html[data-avn-traffic-lights] .popup :is(button, a, input, [role='menu'], [role=
   color: #000000;
 }
 .consent-point-note {
+  max-width: 340px;
   font-size: 0.875rem;
   line-height: 1.25rem;
   color: rgb(80, 80, 80);
+  text-wrap: balance;
+}
+/* On a phone the points stand closer, so Sign out stays on the screen. */
+@media screen and (max-width: 640px) {
+  .consent-points {
+    gap: 14px;
+    padding-top: 0;
+    padding-bottom: 14px;
+  }
+  .consent-point {
+    gap: 6px;
+  }
+  .consent-point-icon {
+    width: 36px;
+    height: 36px;
+  }
+  .consent-point-text {
+    gap: 0;
+  }
 }

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-02-auth-screens-carry-the-mark.md
-2026-11-02-auth-screens-carry-the-mark.md: 55c1da1e7fb137a8551148caecffcc06774c275f
-2026-11-02-auth-screens-carry-the-mark.zh.md: d69e78111aa08762e0836ec326b2f0d6e41bc10b
+2026-11-02-auth-screens-carry-the-mark.md: 01d91c6c7ac07def0a1be631d3bb70024f8e8353
+2026-11-02-auth-screens-carry-the-mark.zh.md: fba46e57ff3f37f18d1b153024c3a3060f81e983

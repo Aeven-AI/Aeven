@@ -91,8 +91,7 @@ const config: ExpoConfig = {
     // The app's only encryption is the system's HTTPS and Keychain, which US export rules exempt.
     config: { usesNonExemptEncryption: false },
     privacyManifests: { NSPrivacyTracking: false, NSPrivacyCollectedDataTypes: COLLECTED },
-    // iPhone only until the layout has been seen on an iPad; an iPad runs the iPhone app in its own window.
-    supportsTablet: false,
+    supportsTablet: true,
     // The dark variant leaves its background transparent, so iOS paints its own dark tile behind the white mark.
     icon: { light: './assets/icon.png', dark: './assets/icon-dark.png' },
     infoPlist: {

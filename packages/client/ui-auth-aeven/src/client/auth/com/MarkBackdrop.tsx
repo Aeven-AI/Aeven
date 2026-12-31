@@ -1,15 +1,15 @@
 /**
  * The Æven mark on the black half of the authentication screens.
  *
- * The picture and its motion are the Aeven website's sign-in graphic, carried
- * over as it stands: the mark drawn out of the dark it sits on, arriving from
- * under the paper beside it and left standing in its own light, with a light
- * inside it that answers the pointer and walks on its own whenever the pointer
- * rests. The timelines, offsets and curves below are that screen's, run on the
- * same GSAP, so the two surfaces move identically.
+ * The picture and its motion are the Aeven website's sign-in graphic: the mark
+ * drawn out of the dark it sits on, arriving from under the paper beside it and
+ * left standing in its own light, with a light inside it that answers the
+ * pointer and walks on its own whenever the pointer rests.
  *
- * The stylesheet holds the settled picture for `prefers-reduced-motion`; this
- * component then sets the same picture and starts nothing.
+ * The arrival and the breathing after it are animations of the stylesheet, which
+ * the browser runs apart from the page's scripts: this screen is up while the
+ * page still loads. The stylesheet also holds the settled picture for
+ * `prefers-reduced-motion`. This component moves the light only.
  * @module
  */
 
@@ -24,27 +24,17 @@ const IDLE_AFTER_MS = 2600
  * @returns the mark's layers, in the order they catch the light.
  */
 export function MarkBackdrop(): React.JSX.Element {
-  const corner: RefObject<HTMLSpanElement> = useRef(null)
   const graphic: RefObject<HTMLSpanElement> = useRef(null)
-  const wide: RefObject<HTMLSpanElement> = useRef(null)
-  const tight: RefObject<HTMLSpanElement> = useRef(null)
-  const mark: RefObject<HTMLSpanElement> = useRef(null)
-  const torch: RefObject<HTMLSpanElement> = useRef(null)
   const core: RefObject<HTMLElement> = useRef(null)
 
   useEffect(() => {
-    const cornerEl = corner.current
     const graphicEl = graphic.current
-    const wideEl = wide.current
-    const tightEl = tight.current
-    const markEl = mark.current
-    const torchEl = torch.current
     const coreEl = core.current
-    if (cornerEl === null || graphicEl === null || wideEl === null || tightEl === null
-      || markEl === null || torchEl === null || coreEl === null) return
+    if (graphicEl === null || coreEl === null) return
 
-    /** The breathing the arrival hands over to. */
-    let life: gsap.core.Tween[] | undefined
+    // A reader who asks for reduced motion gets a light that moves with the pointer only.
+    const reduceMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     /** The walk the light takes while no pointer is moving. */
     let idle: gsap.core.Timeline | undefined
     /** When the resting pointer's walk is due to start. */
@@ -78,7 +68,7 @@ export function MarkBackdrop(): React.JSX.Element {
       const width = graphicEl.offsetWidth
       const height = graphicEl.offsetHeight
 
-      if (width < 1 || height < 1 || idle !== undefined) return
+      if (reduceMotion || width < 1 || height < 1 || idle !== undefined) return
 
       idle = gsap
         .timeline({
@@ -128,75 +118,16 @@ export function MarkBackdrop(): React.JSX.Element {
       move.y(y)
     }
 
-    gsap.set(graphicEl, { xPercent: -92, opacity: 0 })
-    gsap.set([markEl, tightEl, wideEl, cornerEl], { opacity: 0 })
-
-    // The pointer's light is there from the first frame, waiting where the mark's own
-    // light comes from, and it answers the pointer anywhere on the page rather than only
-    // over the black half.
-    gsap.set(torchEl, { opacity: 1 })
-
+    // The pointer's light is there from the first frame, waiting where the mark's own light comes from, and it answers
+    // the pointer anywhere on the page rather than only over the black half.
     parkTorch()
     armIdle()
 
     window.addEventListener('pointermove', follow)
 
-    // A host without the query — jsdom in this package's specs — starts nothing, the same
-    // settled picture a reader who asks for reduced motion sees.
-    const reduceMotion = typeof window.matchMedia === 'function'
-      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-    if (reduceMotion) {
-      gsap.set(graphicEl, { xPercent: 0, opacity: 1 })
-      gsap.set(markEl, { opacity: 1 })
-      gsap.set(tightEl, { opacity: 0.62 })
-      gsap.set(wideEl, { opacity: 0.4 })
-      gsap.set(cornerEl, { opacity: 0.9 })
-
-      return () => { window.removeEventListener('pointermove', follow) }
-    }
-
-    /**
-     * What is left after the arrival only breathes in scale: the glow layers hold the
-     * opacity they reached, because a slow change of opacity on a wide gradient is exactly
-     * what shows the bands that sit inside it.
-     */
-    const startLife = (): void => {
-      life = [
-        gsap.to(graphicEl, {
-          scale: 1.014,
-          duration: 17,
-          yoyo: true,
-          repeat: -1,
-          ease: 'sine.inOut',
-          transformOrigin: '62% 38%',
-        }),
-      ]
-
-      armIdle()
-    }
-
-    /** The arrival timeline, from under the paper to the mark standing in its light. */
-    const arrival = gsap.timeline({ defaults: { ease: 'power3.out' } })
-
-    arrival
-      // The light in the far corner first, so the black is never quite empty.
-      .to(cornerEl, { opacity: 0.9, duration: 2.6, ease: 'sine.inOut' }, 0)
-      // The mark itself, carried out of the white while it is still barely there.
-      .to(graphicEl, { xPercent: 0, duration: 1.9, ease: 'power3.out' }, 0.12)
-      .to(graphicEl, { opacity: 1, duration: 1.7, ease: 'power1.inOut' }, 0.12)
-      // Its own light, and the air around it, come up with it and then stay put: moving a
-      // long soft gradient over black is what makes it break into bands.
-      .to(markEl, { opacity: 1, duration: 1.5, ease: 'power1.inOut' }, 0.55)
-      .to(tightEl, { opacity: 0.62, duration: 2, ease: 'power1.inOut' }, 0.6)
-      .to(wideEl, { opacity: 0.4, duration: 2.2, ease: 'power1.inOut' }, 0.7)
-      .add(() => { startLife() }, 2.8)
-
     return () => {
       window.removeEventListener('pointermove', follow)
 
-      arrival.kill()
-      for (const tween of life ?? []) tween.kill()
       idle?.kill()
 
       if (idleTimer !== undefined) clearTimeout(idleTimer)
@@ -205,12 +136,12 @@ export function MarkBackdrop(): React.JSX.Element {
 
   return (
     <>
-      <span className="auth-corner" ref={corner} aria-hidden="true" />
+      <span className="auth-corner" aria-hidden="true" />
       <span className="auth-graphic" ref={graphic} aria-hidden="true">
-        <span className="auth-glow wide" ref={wide}><span /></span>
-        <span className="auth-glow tight" ref={tight}><span /></span>
-        <span className="auth-mark" ref={mark}>
-          <span className="auth-torch" ref={torch}><i ref={core} /></span>
+        <span className="auth-glow wide"><span><span /></span></span>
+        <span className="auth-glow tight"><span><span /></span></span>
+        <span className="auth-mark">
+          <span className="auth-torch"><i ref={core} /></span>
         </span>
       </span>
     </>

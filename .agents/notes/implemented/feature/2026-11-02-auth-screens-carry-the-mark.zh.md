@@ -18,6 +18,8 @@ Status: implemented
 - `prefers-reduced-motion` 显示静止的画面并什么都不启动：样式表带有最终透明度，组件则直接设置同样的值，而不播放入场。
 - 密码输入框获得一个可见性开关：用 Lucide 的 `eye` 与 `eye-off` 路径做成 `type="button"` 按钮，在 `password` 与 `text` 之间切换，焦点留在输入框内，标签取自语言词典（`field.showPassword` / `field.hidePassword`，三份词典齐全）。
 
+入场与呼吸此后改为数值相同的 CSS 动画，GSAP 继续移动那点光：[2026-12-31](2026-12-31-ipad-sign-in-and-a-fast-created-page.zh.md)。
+
 ## Alternatives considered
 
 - **用 CSS 或 Web Animations API 重写动效。** 两者都无法表达官网脚本所拥有的交接——入场时间线启动一个循环，跟随让位给自行游走——除非重建同一套调度，而那会得到第二份必须与第一份保持同步的动画。

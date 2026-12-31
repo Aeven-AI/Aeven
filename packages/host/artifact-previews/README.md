@@ -68,7 +68,7 @@ Compose this plugin in a Host that serves the Artifacts page. It injects `connec
 
 ### Which files get a picture
 
-The extension picks the renderer: `html` and `htm` are pages; `pdf` is a PDF; `png`, `jpg`, `jpeg`, `gif`, `webp`, and `avif` are pictures; `md`, `markdown`, and `txt` are text; `docx`, `pptx`, `xlsx`, `key`, `pages`, and `numbers` are Office or iWork files; `mp4`, `mov`, `webm`, and `m4v` are videos. Every other extension answers 204 without reading the file. A picture is rotated by its EXIF orientation and cut to the card from its top. A Markdown file is rendered with GitHub-flavoured Markdown on a white document page, without its YAML front matter; raw HTML in it is shown as text and images are hidden, so the page loads nothing and is shot as soon as it is laid out, without the waits a web page gets. A `.txt` file keeps its lines. An Office or iWork file shows the first page of the sibling PDF, which the slides and CV skills export, under that PDF's own picture id, so the two cards share one drawing; without a sibling PDF it shows the first of `preview.jpg`, `QuickLook/Thumbnail.jpg`, `preview-web.jpg`, `preview-micro.jpg`, or `docProps/thumbnail.{jpeg,jpg,png}` in its zip container.
+The extension picks the renderer: `html` and `htm` are pages; `pdf` is a PDF; `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, and `svg` are pictures; `md`, `markdown`, and `txt` are text; `docx`, `pptx`, `xlsx`, `key`, `pages`, and `numbers` are Office or iWork files; `mp4`, `mov`, `webm`, and `m4v` are videos. Every other extension answers 204 without reading the file. A picture is rotated by its EXIF orientation and cut to the card from its top. An SVG that paints its whole area fills the card the same way; any other, such as a logo, is shown whole on white, or on near-black when it is itself light (`src/drawing.ts`). A Markdown file is rendered with GitHub-flavoured Markdown on a white document page, without its YAML front matter; raw HTML in it is shown as text and images are hidden, so the page loads nothing and is shot as soon as it is laid out, without the waits a web page gets. A `.txt` file keeps its lines. An Office or iWork file shows the first page of the sibling PDF, which the slides and CV skills export, under that PDF's own picture id, so the two cards share one drawing; without a sibling PDF it shows the first of `preview.jpg`, `QuickLook/Thumbnail.jpg`, `preview-web.jpg`, `preview-micro.jpg`, or `docProps/thumbnail.{jpeg,jpg,png}` in its zip container.
 
 ### The route
 
@@ -113,6 +113,7 @@ With `pdfToolPath`, `pdftocairo` draws page 1 as a PNG twice the card's width, w
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Config, route, revision and cache headers, stored-copy access, per-kind drawing |
+| [`src/drawing.ts`](src/drawing.ts) | An SVG's card picture |
 | [`src/kinds.ts`](src/kinds.ts) | Extension table, sibling PDF path, app-source-page detection |
 | [`src/cache.ts`](src/cache.ts) | `previewKey`, disk cache, `DrawingQueue` |
 | [`src/browser.ts`](src/browser.ts) | Shared headless browser and screenshots |

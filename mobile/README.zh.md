@@ -17,7 +17,7 @@ npm run ios        # needs Xcode and an Apple developer team
 npm run android    # needs Android Studio's SDK and USB debugging
 ```
 
-iOS 模拟器不需要签名团队：`npx expo run:ios --device <simulator id>`。iOS 应用面向 iPhone；iPad 以 iPhone 应用的方式运行它。
+iOS 模拟器不需要签名团队：`npx expo run:ios --device <simulator id>`。iOS 应用可在 iPhone 和 iPad 上运行；宽度超过 1024 点时，两个侧边栏都排在对话旁边，与桌面应用一致。
 
 `EXPO_PUBLIC_AEVEN_ORIGIN` 让应用指向另一个部署，`AEVEN_MOBILE_APP_ID` 更改 bundle identifier 和 Android 包名（默认 `io.aeven.app`）。`EXPO_PUBLIC_AEVEN_INSPECT=1` 会把 [src/dom/inspect.ts](src/dom/inspect.ts) 的检查器构建进去，它执行以 `aeven://inspect/…` 链接发来的 JavaScript；给个人手机的构建不包含它。
 

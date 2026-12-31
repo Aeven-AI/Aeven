@@ -883,6 +883,14 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const timer = setTimeout(() => { for (const row of rows) dispatch(element, new DomEvent('transitionend', { bubbles: true, propertyName: row.property })) }, after)
     return () => { clearTimeout(timer) }
   }, [style, element])
+  // `@starting-style` has no native equivalent: a box whose entry fades on the web stands there at once, and its entry's
+  // end is told to a page that waits for it. The native stylesheet names the property as `entered`.
+  useLayoutEffect(() => {
+    const property = previousBox.current.css['entered']
+    if (property === undefined) return
+    const timer = setTimeout(() => { dispatch(element, new DomEvent('transitionend', { bubbles: true, propertyName: property })) }, 0)
+    return () => { clearTimeout(timer) }
+  }, [element])
   const animation = style.css['animation'] ?? style.css['animation-name']
   useLayoutEffect(() => {
     if (animation === undefined || animation === 'none' || animation.includes('infinite')) return
@@ -1094,7 +1102,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     if (behind) view = <ConversationTarget scroller={element} style={outer}>{view}</ConversationTarget>
   } else {
     const Box = latched ? AnimatedView : element.under ? BackdropSource : View
-    const drawn = veil === undefined ? holding : [holding, UNVEILED]
+    const ground = tintsHaze(style) ? [holding, CLEAR] : holding
+    const drawn = veil === undefined ? ground : [ground, UNVEILED]
     // Only what stands above the baseline may make the line taller: the rest hangs out of a box as tall as that.
     const hangs = deep > 0
     view = <Box {...shared} style={(hangs ? [drawn, { transform: lined.transform, marginBottom: (typeof lined.marginBottom === 'number' ? lined.marginBottom : 0) - deep }] : drawn) as never}>{blurred}{marker}{body}</Box>
@@ -1195,6 +1204,13 @@ export const behindPopups = createRef<ComponentRef<typeof View>>()
 /** Whether a box's blur of what lies behind it fades in and out, and so stays there without strength. */
 const hazes = (style: Computed): boolean => HazeView !== undefined && style.driven?.hazing !== undefined
 
+/**
+ * Whether a box's own colour is painted over such a blur instead of behind it, as a browser paints it. Behind it, the blur
+ * would smear the colour into what lies around the box's rounded ends. A colour that moves stays with the box, which moves it.
+ */
+const tintsHaze = (style: Computed): boolean => style.blur > 0 && !style.moving && hazes(style)
+const CLEAR = { backgroundColor: 'transparent' } as const
+
 /** `backdrop-filter: blur()`. */
 function Backdrop({ element, style }: { element: DomElement; style: Computed }): ReactNode {
   const android = Platform.OS === 'android'
@@ -1231,7 +1247,13 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
   if (android) return null
   const dark = document.body.hasAttribute('data-ds-dark-theme')
   const strength = Math.min(1, style.blur / 25)
-  if (HazeView !== undefined && hazes(style)) return <HazeView state={JSON.stringify({ strength, dark, timing: style.driven?.hazing })} style={BLUR_FILL} pointerEvents="none" />
+  // The haze fills its whole frame, so the view around it cuts it to the box's corners.
+  if (HazeView !== undefined && hazes(style)) return (
+    <View pointerEvents="none" style={[BLUR_FILL, { borderRadius: radius, overflow: 'hidden' }] as never}>
+      <HazeView state={JSON.stringify({ strength, dark, timing: style.driven?.hazing })} style={BLUR_FILL} pointerEvents="none" />
+      {tintsHaze(style) ? tint : null}
+    </View>
+  )
   return (
     <BlurView intensity={strength * 100} tint={dark ? 'dark' : 'light'} pointerEvents="none"
       style={[BLUR_FILL, { borderRadius: radius, overflow: 'hidden' }] as never}
@@ -1603,6 +1625,7 @@ function useServed(uri: string | undefined, headers: Record<string, string> | un
     void fetch(uri, headers === undefined ? {} : { headers }).then(async (response) => {
       if (!response.ok) throw new Error(`The server answered ${String(response.status)}`)
       const text = await response.text()
+      if (!/<svg[\s>]/iu.test(text)) throw new Error('The server answered with no drawing')
       const read = { uri: `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(text)))}`, ...drawnSize(text) }
       served.set(uri, read)
       if (current) setFile(read)
@@ -1669,13 +1692,17 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
   // A picture of a workspace that is kept on the phone is read from the phone.
   const uri = served === undefined || carried || typeof window.fileOnPhone !== 'function' ? served : (window.fileOnPhone as (url: string) => string)(served)
   const headers = uri === served && source !== undefined && typeof window.imageHeaders === 'function' ? (window.imageHeaders as (url: string) => Record<string, string>)(source) : undefined
-  const drawing = uri !== undefined && (carried ? uri.startsWith('data:image/svg+xml') : /\.svg(?:[?#&]|$)/u.test(uri))
-  const fromServer = drawing && uri.startsWith(`${window.location.origin}/`)
+  // A stored copy's address does not say what it holds: one the system cannot draw as a picture is read as a drawing.
+  const [unread, setUnread] = useState<string>()
+  const ours = uri?.startsWith(`${window.location.origin}/`) === true
+  const drawing = uri !== undefined && (carried ? uri.startsWith('data:image/svg+xml') : unread === uri || /\.svg(?:[?#&]|$)/u.test(uri))
+  const fromServer = drawing && ours
+  const refused = (): void => { if (ours && !drawing && !carried) setUnread(uri); else dispatch(element, new DomEvent('error')) }
   const file = useServed(fromServer ? uri : undefined, headers, () => { dispatch(element, new DomEvent('error')) })
   useLayoutEffect(() => {
     if (!unsized || uri === undefined || style.display === 'none' || (fromServer && file === undefined)) return
     let current = true
-    const failed = (): void => { if (current) dispatch(element, new DomEvent('error')) }
+    const failed = (): void => { if (current) refused() }
     const take = (size: { readonly width: number; readonly height: number }): void => {
       // The room comes from the nearest box around it that has a width; the cap is a share of that room.
       let holder = element.parentElement
@@ -1708,7 +1735,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
     if (!hidden || uri === undefined) return
     let current = true
     void (headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then(
-      (size) => { if (current) arrive(size) }, () => { if (current) dispatch(element, new DomEvent('error')) })
+      (size) => { if (current) arrive(size) }, () => { if (current) refused() })
     return () => { current = false }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the headers follow from the address
   }, [hidden, uri, element])
@@ -1741,11 +1768,12 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
         const { width: fileWidth, height: fileHeight } = event.nativeEvent.source
         loaded?.(fileWidth, fileHeight)
         const reported = { width: fileWidth, height: fileHeight }
-        // iOS reports the size it decoded the picture at, which follows the view's; the file's own size is asked for.
-        if (Platform.OS !== 'ios') arrive(reported)
+        // iOS reports the size it decoded the picture at, which follows the view's; the file's own size is asked for,
+        // which reads the file again. A picture that covers a box of stated size has the file's proportions either way.
+        if (Platform.OS !== 'ios' || (fit === 'cover' && natural === undefined)) arrive(reported)
         else void (headers === undefined ? Image.getSize(uri) : Image.getSizeWithHeaders(uri, headers)).then(arrive, () => { arrive(reported) })
       }}
-      onError={() => { dispatch(element, new DomEvent('error')) }}
+      onError={refused}
     />
   )
   const sized = [box, { width, height }, intrinsic]
