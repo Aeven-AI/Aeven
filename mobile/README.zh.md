@@ -13,11 +13,11 @@
 ```sh
 cd mobile
 npm install
-npm run ios        # needs Xcode and an Apple developer team that allows associated domains
+npm run ios        # needs Xcode and an Apple developer team
 npm run android    # needs Android Studio's SDK and USB debugging
 ```
 
-在 iOS 模拟器上，去掉关联域即可不带签名团队构建：`AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`。
+iOS 模拟器不需要签名团队：`npx expo run:ios --device <simulator id>`。iOS 应用面向 iPhone；iPad 以 iPhone 应用的方式运行它。
 
 `EXPO_PUBLIC_AEVEN_ORIGIN` 让应用指向另一个部署，`AEVEN_MOBILE_APP_ID` 更改 bundle identifier 和 Android 包名（默认 `io.aeven.app`）。`EXPO_PUBLIC_AEVEN_INSPECT=1` 会把 [src/dom/inspect.ts](src/dom/inspect.ts) 的检查器构建进去，它执行以 `aeven://inspect/…` 链接发来的 JavaScript；给个人手机的构建不包含它。
 

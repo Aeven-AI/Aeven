@@ -4083,6 +4083,19 @@ export interface Config {
   /** Character budget of a block of unjudged candidates, in place of `contextMaxChars`. */
   unjudgedMaxChars: number
   /**
+   * Most lines from each domain in a block of unjudged candidates. Nothing checked that task experience and general
+   * knowledge fit the message, so they get few lines; memories about the person and the project are bounded by
+   * `unjudgedMaxItems` alone.
+   */
+  unjudgedDomainMaxItems: Record<MemoryDomain, number>
+  /**
+   * Most memories listed for a past time the message names, such as yesterday or last week; they lead the block,
+   * oldest first. 0 lists none.
+   */
+  periodItems: number
+  /** Hour of the next morning up to which a named day runs, so an evening recorded after midnight belongs to it. */
+  dayEndHour: number
+  /**
    * Characters of the person's earlier messages in the same session that join the turn's own text in the recall
    * query, newest first. A follow-up such as "what should I reply to her?" names nobody, so without the earlier
    * messages recall searches for the follow-up's words alone. `0` recalls on the turn's text alone.
