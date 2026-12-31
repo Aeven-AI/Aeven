@@ -13,11 +13,11 @@ The app needs a development build; Expo Go lacks its native modules. With the ph
 ```sh
 cd mobile
 npm install
-npm run ios        # needs Xcode and an Apple developer team that allows associated domains
+npm run ios        # needs Xcode and an Apple developer team
 npm run android    # needs Android Studio's SDK and USB debugging
 ```
 
-For the iOS simulator, build without a signing team by leaving out the associated domains: `AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`.
+The iOS simulator needs no signing team: `npx expo run:ios --device <simulator id>`. The iOS app is for the iPhone; an iPad runs it as an iPhone app.
 
 `EXPO_PUBLIC_AEVEN_ORIGIN` points the app at another deployment and `AEVEN_MOBILE_APP_ID` changes the bundle identifier and Android package (default `io.aeven.app`). `EXPO_PUBLIC_AEVEN_INSPECT=1` builds in the inspector of [src/dom/inspect.ts](src/dom/inspect.ts), which evaluates JavaScript sent as an `aeven://inspect/…` link; a build for a person's phone leaves it out.
 

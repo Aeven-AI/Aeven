@@ -4,9 +4,7 @@
  *
  * `EXPO_PUBLIC_AEVEN_ORIGIN` names the web deployment the shell presents and
  * `AEVEN_MOBILE_APP_ID` the bundle identifier and Android package; both are
- * read at build time. `AEVEN_IOS_ASSOCIATED_DOMAINS=0` leaves the associated
- * domains out, which a simulator build needs because that entitlement requires
- * a signing team. `AEVEN_ANDROID_GOOGLE_SERVICES_FILE` names the Firebase
+ * read at build time. `AEVEN_ANDROID_GOOGLE_SERVICES_FILE` names the Firebase
  * `google-services.json` of the Android app; an Android build without it has
  * no push notifications. `AEVEN_MOBILE_BUILD` is the build number, a whole
  * number the App Store and Google Play each accept only once per version.
@@ -47,8 +45,6 @@ const withTextLaidOutOnce: ConfigPlugin = config => withMainApplication(config, 
   return application
 })
 
-const origin = process.env['EXPO_PUBLIC_AEVEN_ORIGIN'] ?? 'https://chat.aeven.io'
-const host = new URL(origin).host
 const appId = process.env['AEVEN_MOBILE_APP_ID'] ?? 'io.aeven.app'
 // The iPhone's permission texts. The locale files keep them under `ios`, or Expo writes them into the Android app too.
 const { ios: permissions } = require('./locales/en.json') as { readonly ios: Record<string, string> }
@@ -95,12 +91,10 @@ const config: ExpoConfig = {
     // The app's only encryption is the system's HTTPS and Keychain, which US export rules exempt.
     config: { usesNonExemptEncryption: false },
     privacyManifests: { NSPrivacyTracking: false, NSPrivacyCollectedDataTypes: COLLECTED },
-    supportsTablet: true,
+    // iPhone only until the layout has been seen on an iPad; an iPad runs the iPhone app in its own window.
+    supportsTablet: false,
     // The dark variant leaves its background transparent, so iOS paints its own dark tile behind the white mark.
     icon: { light: './assets/icon.png', dark: './assets/icon-dark.png' },
-    // `webcredentials` lets the page's passkeys work inside the WebView; `applinks` opens site links in the app.
-    // Both take effect once the site serves an apple-app-site-association file naming this app.
-    ...(process.env['AEVEN_IOS_ASSOCIATED_DOMAINS'] === '0' ? {} : { associatedDomains: [`webcredentials:${host}`, `applinks:${host}`] }),
     infoPlist: {
       ...permissions,
       CFBundleAllowMixedLocalizations: true,
