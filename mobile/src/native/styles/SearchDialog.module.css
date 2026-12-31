@@ -5,3 +5,10 @@
     --dsw-aeven-page-inset: 10px;
   }
 }
+
+/* Under a tablet's keyboard, as in Modal.module.css. */
+@media (min-width: 600px) {
+  .mask {
+    bottom: -800px;
+  }
+}

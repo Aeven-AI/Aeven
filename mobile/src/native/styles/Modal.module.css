@@ -11,6 +11,14 @@
   max-width: 100%;
 }
 
+/* The page ends above the keyboard. A tablet's can be a narrow bar at the foot of the screen, beside and below which the
+   window shows, so the mask goes on under it. */
+@media (min-width: 600px) {
+  .mask {
+    bottom: -800px;
+  }
+}
+
 /* No system bar lies above or below a card there, so it takes the web's own room. */
 @media (orientation: landscape) and (max-height: 500px) {
   .root {

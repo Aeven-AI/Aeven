@@ -57,3 +57,10 @@
     height: min(800px, calc(100dvh - 2 * var(--dsw-aeven-page-inset)));
   }
 }
+
+/* Under a tablet's keyboard, as in Modal.module.css. */
+@media (min-width: 600px) {
+  .mask {
+    bottom: -800px;
+  }
+}
