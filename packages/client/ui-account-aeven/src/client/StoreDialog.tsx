@@ -50,20 +50,11 @@ export function StoreFailure({ t, store, error, onClose }: {
 }
 
 /**
- * The store's fee as a percentage, without needless decimals.
- * @param item - the product.
- * @returns the percentage.
- */
-export function feePercent(item: StoreItem): string {
-  return String(item.feeBasisPoints / 100)
-}
-
-/**
  * The dialog that starts a purchase and stays until it is settled.
  * @param props - the item, what it is called, and what buying it changes.
  * @returns the dialog.
  */
-export function StoreDialog({ t, store, item, name, change, periodEnd, legalUrl, money, onBought, onClose }: {
+export function StoreDialog({ t, store, item, name, change, periodEnd, legalUrl, onBought, onClose }: {
   readonly t: AccountSectionProps['t']
   readonly store: StoreAccess
   readonly item: StoreItem
@@ -74,7 +65,6 @@ export function StoreDialog({ t, store, item, name, change, periodEnd, legalUrl,
   readonly periodEnd: string
   /** Address of the pages with the terms and the privacy policy; absent where the deployment names none. */
   readonly legalUrl: string | undefined
-  readonly money: (micros: number, currency: string) => string
   readonly onBought: () => void
   readonly onClose: () => void
 }): ReactNode {
@@ -86,11 +76,6 @@ export function StoreDialog({ t, store, item, name, change, periodEnd, legalUrl,
   }, [])
   const seller = STORE_NAME[store.id]
   const plan = item.kind === 'plan'
-  const { price } = item
-  const fee = Math.round(price.amountMicros * item.feeBasisPoints / 10_000)
-  // US prices carry no tax, so the store's part is an exact amount. Elsewhere the price can include tax the store
-  // does not take its part of, so only the percentage is certain.
-  const exact = price.currency === 'USD'
   const busy = phase === 'buying'
 
   const buy = () => {
@@ -144,19 +129,9 @@ export function StoreDialog({ t, store, item, name, change, periodEnd, legalUrl,
       )}
     >
       <dl className={css.breakdown}>
-        {exact && (
-          <div className={css.breakdownRow}>
-            <dt>{t(plan ? 'payment.plan' : 'payment.credit')}</dt>
-            <dd>{money(price.amountMicros - fee, price.currency)}</dd>
-          </div>
-        )}
-        <div className={css.breakdownRow}>
-          <dt>{t('store.fee', { store: seller })}</dt>
-          <dd>{exact ? `${money(fee, price.currency)} (${feePercent(item)}%)` : `${feePercent(item)}%`}</dd>
-        </div>
         <div className={`${css.breakdownRow} ${css.breakdownTotal}`}>
           <dt>{t(plan ? 'store.totalWeek' : 'store.total')}</dt>
-          <dd>{price.display}</dd>
+          <dd>{item.price.display}</dd>
         </div>
       </dl>
       {plan && legalUrl !== undefined && (

@@ -113,10 +113,14 @@ describe('the plans in the phone app', () => {
   })
 
   it('carry the store price and a button once it does', async () => {
-    show([], false, plans, store([{ productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null, feeBasisPoints: 1500, price: { productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' } }]))
+    show([], false, plans, store([{ productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null, price: { productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' } }]))
     expect(await screen.findByText('27 EUR')).toBeDefined()
     expect(screen.queryByText('$100')).toBeNull()
-    expect(screen.getByRole('button', { name: en['plan.upgrade'] })).toBeDefined()
+    // The store's price is all a buyer reads, on the plan and in the dialog that starts the purchase.
+    fireEvent.click(screen.getByRole('button', { name: en['plan.upgrade'] }))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain(`${en['store.totalWeek']}27 EUR`)
+    expect(document.body.textContent).not.toMatch(/fee/i)
   })
 })
 

@@ -25,8 +25,6 @@ export interface StoreProduct {
   readonly planId: string | null
   /** The credit it adds; null for a plan. */
   readonly creditUsdMicros: number | null
-  /** What the store keeps of the price before tax, in hundredths of a percent. */
-  readonly feeBasisPoints: number
 }
 
 /** What the store charges for a product where the reader is. */

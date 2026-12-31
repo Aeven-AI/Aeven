@@ -8,7 +8,7 @@ import type { InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime } from '@a
 import { externalWindow, MfaForm, useChangesWhileShown } from '@aeven/client-ui-primitives'
 import type { AevenReader } from '@aeven/client-ui-auth-aeven'
 import { Avatar } from './Avatar.tsx'
-import { feePercent, StoreDialog, StoreFailure, type StoreChange } from './StoreDialog.tsx'
+import { StoreDialog, StoreFailure, type StoreChange } from './StoreDialog.tsx'
 import { aiConsentShell } from './ai-consent.ts'
 import { STORE_NAME, type StoreAccess, type StoreItem } from './store.ts'
 import type { AccountReader } from './AccountMenu.tsx'
@@ -801,12 +801,9 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
                 {/* What the phone's store sells carries the store's price, since the store charges it. */}
                 {item !== undefined && store !== undefined
                   ? (
-                    <div>
-                      <div className={css.price}>
-                        <span className={css.priceAmount}>{item.price.display}</span>
-                        <span className={css.pricePer}>{t('store.perWeek')}</span>
-                      </div>
-                      <span className={css.pricePer}>{t('store.includesFee', { percent: feePercent(item), store: STORE_NAME[store.access.id] })}</span>
+                    <div className={css.price}>
+                      <span className={css.priceAmount}>{item.price.display}</span>
+                      <span className={css.pricePer}>{t('store.perWeek')}</span>
                     </div>
                   )
                   : (!weekly || priceOf(plan) === 0) && (
@@ -861,7 +858,6 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
             change={flow.change}
             periodEnd={periodEnd}
             legalUrl={store.legalUrl}
-            money={money}
             onBought={() => {
               const { plan, change } = flow
               // A smaller plan starts at the renewal, so the reader is not on it yet.
@@ -991,7 +987,6 @@ function StoreCredits({ t, store, refresh }: {
       </div>
     )
   }
-  const seller = STORE_NAME[store.access.id]
   return (
     <div className={`${css.row} ${css.wrapRow}`}>
       <span className={css.rowText}>
@@ -999,7 +994,7 @@ function StoreCredits({ t, store, refresh }: {
         <span className={css.desc} role="status">
           {added
             ? <span className={css.success}><IconCheckOutline14 /> {t('credits.added')}</span>
-            : `${selected.price.display}. ${t('store.includesFee', { percent: feePercent(selected), store: seller })}`}
+            : selected.price.display}
         </span>
       </span>
       <span className={css.actions}>
@@ -1033,7 +1028,6 @@ function StoreCredits({ t, store, refresh }: {
           change="first"
           periodEnd=""
           legalUrl={store.legalUrl}
-          money={money}
           onBought={() => {
             void refresh()
             setOpen(false)
