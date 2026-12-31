@@ -88,9 +88,15 @@ private final class Glide: Ticking {
 private final class Scrolls {
   private struct Wanted { let view: UIScrollView; let y: Double?; let by: Double; let content: Double; let since: Double }
   private var waiting: Wanted?
-  /// Scrollers last sent to their end, where each stays as its content or it itself changes height.
-  private let ends = NSHashTable<UIScrollView>.weakObjects()
+  /// Scrollers last sent to their end, where each stays as its content or it itself changes height, by the element each
+  /// was for: React Native hands a view on once its element has gone, and the next page starts at its own top.
+  private let ends = NSMapTable<UIScrollView, NSNumber>.weakToStrongObjects()
   private static var watchKey: UInt8 = 0
+
+  private func staysAtEnd(_ view: UIScrollView) -> Bool { ends.object(forKey: view).map { $0.intValue == view.superview?.tag } ?? false }
+  private func stayAtEnd(_ view: UIScrollView, _ stays: Bool) {
+    if stays, let tag = view.superview?.tag { ends.setObject(NSNumber(value: tag), forKey: view) } else { ends.removeObject(forKey: view) }
+  }
 
   private func end(_ view: UIScrollView, content: Double? = nil) -> Double {
     max(0, (content ?? Double(view.contentSize.height)) + Double(view.adjustedContentInset.bottom) - Double(view.bounds.height))
@@ -115,7 +121,7 @@ private final class Scrolls {
   /// Keep a reader who was at the end there, in the frame that draws the new height.
   private func stay(_ view: UIScrollView, contentBefore: Double, heightBefore: Double, offsetBefore: Double? = nil) {
     // A finger holds the content where it is.
-    if !ends.contains(view) || contentBefore == 0 || heightBefore == 0 || view.isTracking { return }
+    if !staysAtEnd(view) || contentBefore == 0 || heightBefore == 0 || view.isTracking { return }
     let was = offsetBefore ?? Double(view.contentOffset.y)
     if was < contentBefore + Double(view.adjustedContentInset.bottom) - heightBefore - 2 { return }
     let to = end(view)
@@ -131,7 +137,7 @@ private final class Scrolls {
     let sum = y == nil && before != nil && before?.y == nil ? by + (before?.by ?? 0) : by
     let place = y == nil ? before?.y.map { $0 + by } : y
     if let y = y {
-      if y >= content - Double(view.bounds.height) - 2 { ends.add(view) } else { ends.remove(view) }
+      stayAtEnd(view, y > 0 && y >= content - Double(view.bounds.height) - 2)
       follow(view)
     }
     waiting = Wanted(view: view, y: place, by: sum, content: content, since: nowMs())
@@ -142,7 +148,7 @@ private final class Scrolls {
   private var gliding: Glide?
   /// Travel to an offset, or to the end and stay there.
   func glide(_ view: UIScrollView, y: Double, floor: Bool, ms: Double) {
-    if floor { ends.add(view) } else { ends.remove(view) }
+    stayAtEnd(view, floor)
     follow(view)
     if let before = gliding { Ticker.shared.remove(before) }
     let made = Glide(view, to: y, floor: floor, ms: ms)
@@ -152,11 +158,12 @@ private final class Scrolls {
 
   /// The rows in sight of a list, topmost first, and how far down the scroller's content each stood in the last frame.
   private struct Row { weak var view: UIView?; let tag: Int; let y: Double }
-  private final class Kept { var rows: [Row] = [] }
+  /// `tag`: the element the view stood for when it was given. React Native hands a view on once its element has gone.
+  private final class Kept { let tag: Int; var rows: [Row] = []; init(_ tag: Int) { self.tag = tag } }
   private let lists = NSMapTable<UIView, Kept>.weakToStrongObjects()
 
   /// Hold the topmost visible row of a list where the reader has it, whatever a mount changes above it.
-  func keep(_ list: UIView) { lists.setObject(Kept(), forKey: list) }
+  func keep(_ list: UIView) { lists.setObject(Kept(list.tag), forKey: list) }
 
   /// How far down its scroller's content a view stands, without what only moves it on the screen.
   private func down(_ view: UIView) -> (y: Double, scroller: UIScrollView)? {
@@ -173,12 +180,12 @@ private final class Scrolls {
   /// Runs before each frame: moves the scroller along with the row it held in the last one.
   func hold() {
     for case let list as UIView in lists.keyEnumerator() {
-      guard let kept = lists.object(forKey: list), let (top, scroller) = down(list) else { continue }
+      guard let kept = lists.object(forKey: list), kept.tag == list.tag, let (top, scroller) = down(list) else { continue }
       let y = { (row: UIView) in top + Double(row.center.y - row.bounds.height * row.layer.anchorPoint.y) }
       let shows = { (row: UIView) in !row.isHidden && row.bounds.height > 0 }
       let offset = Double(scroller.contentOffset.y)
       // At its end it stays there.
-      if ends.contains(scroller) && offset >= end(scroller) - 2 { kept.rows = []; continue }
+      if staysAtEnd(scroller) && offset >= end(scroller) - 2 { kept.rows = []; continue }
       if let row = kept.rows.first(where: { $0.view?.superview === list && $0.view?.tag == $0.tag && $0.view.map(shows) == true }), let view = row.view {
         let by = y(view) - row.y
         if abs(by) > 0.1 {
@@ -231,7 +238,7 @@ private final class Scrolls {
     waiting = nil
     let last = end(wanted.view)
     // The end is that of the layout on screen, also when the one it was computed for has not come in time.
-    let y = wanted.y != nil && ends.contains(wanted.view) ? last : min(max(wanted.y ?? Double(wanted.view.contentOffset.y) + wanted.by, 0), last)
+    let y = wanted.y != nil && staysAtEnd(wanted.view) ? last : min(max(wanted.y ?? Double(wanted.view.contentOffset.y) + wanted.by, 0), last)
     if CGFloat(y) != wanted.view.contentOffset.y { wanted.view.contentOffset = CGPoint(x: wanted.view.contentOffset.x, y: CGFloat(y)) }
   }
 }

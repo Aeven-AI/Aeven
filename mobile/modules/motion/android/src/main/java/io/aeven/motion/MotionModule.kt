@@ -1062,7 +1062,7 @@ private class Scrolls(private val find: (Int) -> View?) : UIManagerListener {
     val sum = if (y < 0 && before != null) (if (before.y < 0) by + before.by else by) else by
     val place = if (y < 0 && before != null && before.y >= 0) before.y + by else y
     if (y >= 0) {
-      ends[view] = y >= content - view.height - 2
+      ends[view] = y > 0 && y >= content - view.height - 2
       follow(view)
     }
     waiting = Wanted(view, place, sum, content, SystemClock.uptimeMillis())
