@@ -42,6 +42,11 @@ export interface Config {
   maxMessages: number
   /** Cap on the characters quoted from one message; its head and tail are kept. */
   maxMessageChars: number
+  /**
+   * Cap on the characters quoted from one remembered block; its head is kept. The earliest and the latest block of the
+   * conversation are quoted, and 0 quotes none.
+   */
+  maxRecallChars: number
   /** Word count the model is asked to stay within. */
   maxWords: number
   /** Longest suggestion accepted, in characters; a longer answer is dropped, never cut. */
@@ -58,6 +63,7 @@ export interface Config {
 export const Config: z<Config> = z.object({
   maxMessages: z.natural().min(2).default(4),
   maxMessageChars: z.natural().min(100).default(2000),
+  maxRecallChars: z.natural().default(3000),
   maxWords: z.natural().min(1).default(12),
   maxSuggestionChars: z.natural().min(1).default(120),
   maxOutputTokens: z.natural().min(16).default(512),
@@ -67,6 +73,12 @@ export const Config: z<Config> = z.object({
 
 /** The model's answer when no next message is obvious. */
 const NOTHING = 'NONE'
+
+/** Tag around what the conversation's requests were told from memory. */
+const REMEMBERED = 'remembered'
+
+/** The end of a line that stops before its sentence does: a separator, or an English conjunction with nothing after it. */
+const UNFINISHED = /(?:[,;:，、；：]|\b(?:and|but|or|because)|,\s*so)$/iu
 
 const viewSchema = zod.string().min(1).nullable()
 
@@ -96,9 +108,12 @@ function systemPrompt(config: Config): string {
   return [
     'You predict the next message a user will send in their conversation with an AI assistant.',
     'You receive the end of the conversation as a JSON array; the last entry is the assistant\'s latest reply.',
+    `Before it you may receive what the assistant remembers about the user, between <${REMEMBERED}> tags. Use it only to keep names, dates and facts right.`,
     'Write that next message exactly as the user would type it: from the user to the assistant, in the language and tone of the user\'s own messages.',
-    'When the reply asks a question or offers a choice, answer it the way the user most likely would. Otherwise write the most useful next step that follows from the reply.',
-    `Use at most ${String(config.maxWords)} words on one line of plain text, with no quotes, Markdown, or explanation.`,
+    'When the reply offers a choice or asks whether to go ahead, answer it the way the user most likely would.',
+    `When the reply asks about the user's own life, feelings or opinions, or about a fact only the user knows, answer ${NOTHING}: never state as the user something the conversation and what is remembered do not say.`,
+    `When the reply asks nothing, write the most useful next step that follows from it; while the user is telling their own story, answer ${NOTHING}.`,
+    `Write a complete message of at most ${String(config.maxWords)} words on one line of plain text, with no quotes, Markdown, or explanation.`,
     `When no next message is clearly likely, such as after a goodbye or a finished request, answer ${NOTHING}.`,
   ].join('\n')
 }
@@ -113,6 +128,23 @@ function clip(text: string, max: number): string {
   if (text.length <= max) return text
   const half = Math.floor((max - 3) / 2)
   return `${text.slice(0, half)}\n…\n${text.slice(-half)}`
+}
+
+/**
+ * Quote what the conversation's requests were told from memory: the earliest block, which states who the user is, and
+ * the latest, retrieved for the last message.
+ * @param messages - the conversation as the model sees it.
+ * @param maxChars - the characters kept from the head of each block; 0 quotes none.
+ * @returns the quoted blocks, oldest first.
+ */
+export function quoteRecall(messages: readonly Message[], maxChars: number): string[] {
+  if (maxChars === 0) return []
+  const blocks = messages
+    .filter(message => message.role === 'user' && message.source.kind === 'plugin' && message.source.form === 'recall')
+    .map(message => textOf(message.content))
+    .filter(text => text !== '')
+  const chosen = blocks.length > 2 ? [blocks[0], blocks.at(-1)] : blocks
+  return chosen.flatMap(text => text === undefined ? [] : [text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`])
 }
 
 /** One quoted message. */
@@ -143,7 +175,8 @@ export function quoteConversation(messages: readonly Message[], config: Pick<Con
  * Read the model's answer as one line a composer can hold.
  * @param answer - the model's text.
  * @param maxChars - the longest suggestion accepted.
- * @returns the suggestion, or undefined for no suggestion, one that is too long, or one that would run a command.
+ * @returns the suggestion, or undefined for no suggestion, one that is too long, one that stops before its sentence
+ * does, or one that would run a command.
  */
 export function parseSuggestion(answer: string, maxChars: number): string | undefined {
   const line = answer
@@ -153,7 +186,7 @@ export function parseSuggestion(answer: string, maxChars: number): string | unde
     .replace(/^(["'`“«「])(.*)["'`”»」]$/u, '$2')
     .trim()
   if (line === '' || line.replace(/\W+$/u, '').toUpperCase() === NOTHING) return undefined
-  return line.length > maxChars || line.startsWith('/') ? undefined : line
+  return line.length > maxChars || line.startsWith('/') || UNFINISHED.test(line) ? undefined : line
 }
 
 /**
@@ -220,13 +253,15 @@ export function apply(ctx: Context, config: Config): void {
     const turn = suggestibleTurn(session.snapshotEvents())
     const header = session.requestHeader()?.config
     if (turn === undefined || header === undefined || !await wanted(session)) return
-    const quoted = quoteConversation(session.deriveMessages(), config)
+    const derived = session.deriveMessages()
+    const quoted = quoteConversation(derived, config)
     if (quoted === undefined) return
+    const remembered = quoteRecall(derived, config.maxRecallChars).map(text => `<${REMEMBERED}>\n${text}\n</${REMEMBERED}>\n\n`).join('')
     const route = { provider: header.provider, model: header.model }
     const effort = await effortOf(route)
     signal.throwIfAborted()
     const messages: Message[] = [createUserMessage({
-      content: [{ type: 'text', text: `Predict the user's next message after this conversation:\n${JSON.stringify(quoted)}` }],
+      content: [{ type: 'text', text: `${remembered}Predict the user's next message after this conversation:\n${JSON.stringify(quoted)}` }],
       source: { kind: 'plugin', plugin: name },
     })]
     using callDeadline = deadline(signal, config.timeoutMs, NEXT_PROMPT_TIMEOUT_CODE)
