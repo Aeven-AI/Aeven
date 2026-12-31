@@ -192,6 +192,8 @@ function allowanceOf(plan: CloudPlan, weekly: boolean): number {
 interface StoreOffer {
   readonly access: StoreAccess
   readonly items: readonly StoreItem[]
+  /** Reads the prices again; present only while they could not be read. */
+  readonly retry: (() => void) | undefined
   /** Address of the pages with the terms and the privacy policy; absent where the deployment names none. */
   readonly legalUrl: string | undefined
 }
@@ -314,6 +316,7 @@ export function AccountSection(props: AccountSectionProps) {
     : {
       access,
       items: storeItems.state.status === 'ready' ? storeItems.state.value : [],
+      retry: storeItems.state.status === 'error' ? storeItems.reload : undefined,
       legalUrl: helpCenterUrl === undefined ? undefined : `${helpCenterUrl}/${t('helpCenter.locale')}/docs`,
     }
   const refreshPlan = useCallback(async () => {
@@ -428,15 +431,17 @@ function Loaded<T>({ t, load, retry, children }: {
   readonly children: (value: T) => ReactNode
 }) {
   if (load.status === 'loading') return <LoadingBlock label={t('section.loading')} />
-  if (load.status === 'error') {
-    return (
-      <div className={css.row}>
-        <span className={css.rowText}><span className={css.error}>{t('section.failed')}</span></span>
-        <button type="button" className={css.pill} onClick={retry}>{t('section.retry')}</button>
-      </div>
-    )
-  }
+  if (load.status === 'error') return <FailedRow t={t} retry={retry} />
   return <>{children(load.value)}</>
+}
+
+function FailedRow({ t, retry }: { readonly t: Translate; readonly retry: () => void }) {
+  return (
+    <div className={css.row}>
+      <span className={css.rowText}><span className={css.error}>{t('section.failed')}</span></span>
+      <button type="button" className={css.pill} onClick={retry}>{t('section.retry')}</button>
+    </div>
+  )
 }
 
 function Identity({ t, reader, signOut, setImage, removeImage }: AccountSectionProps) {
@@ -747,7 +752,8 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
           </div>
         )}
 
-        <div className={css.plans}>
+        {store?.retry !== undefined && <FailedRow t={t} retry={store.retry} />}
+        {store?.retry === undefined && <div className={css.plans}>
           {offered.map((plan, index) => {
             const isCurrent = index === currentIndex
             const isRecommended = plan === recommended
@@ -830,7 +836,7 @@ function Plans({ t, cloud, subscription, plans, usage, store, refresh }: {
               </div>
             )
           })}
-        </div>
+        </div>}
 
         <PlanNotice
           t={t}
@@ -980,6 +986,7 @@ function StoreCredits({ t, store, refresh }: {
   const [open, setOpen] = useState(false)
   const [added, setAdded] = useState(false)
   const selected = offer.find(item => item.productId === picked) ?? offer[1] ?? offer[0]
+  if (store.retry !== undefined) return <FailedRow t={t} retry={store.retry} />
   if (selected === undefined) {
     return (
       <div className={css.row}>

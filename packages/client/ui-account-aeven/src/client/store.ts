@@ -80,7 +80,7 @@ export interface StoreShell {
 /** The store as the Account page uses it. */
 export interface StoreAccess {
   readonly id: StoreId
-  /** What is on sale, with its prices; empty when nothing is. */
+  /** What is on sale, with its prices; empty when nothing is. Rejects when the store gave no price for any of it. */
   readonly items: () => Promise<readonly StoreItem[]>
   /** The items read last, or undefined before the first read. */
   readonly cached: () => readonly StoreItem[] | undefined
@@ -120,6 +120,11 @@ export function storeAccess(shell: StoreShell, cloud: AccountSectionInjected['cl
         const price = prices.find(each => each.productId === product.productId)
         return price === undefined ? [] : [{ ...product, price }]
       })
+      // Products without one price between them were not read: nobody can buy them, and no other price is theirs.
+      if (products.length > 0 && known.length === 0) {
+        known = undefined
+        throw new Error('store_unavailable')
+      }
       return known
     },
     buy: async (item) => {
