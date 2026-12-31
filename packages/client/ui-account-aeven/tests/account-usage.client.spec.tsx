@@ -124,6 +124,17 @@ describe('the plans in the phone app', () => {
     expect(document.body.textContent).not.toMatch(/fee/i)
   })
 
+  it('keep the label of the purchase button in place, under a spinner in its own colour, while the store answers', async () => {
+    const heavy = { productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null, price: { productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' } }
+    show([], false, plans, { ...store([heavy]), buy: () => new Promise(() => {}) })
+    fireEvent.click(await screen.findByRole('button', { name: en['plan.upgrade'] }))
+    const buy = (await screen.findByText(en['store.continue'])).closest('button')!
+    fireEvent.click(buy)
+    expect(buy.getAttribute('aria-busy')).toBe('true')
+    expect(buy.textContent).toBe(en['store.continue'])
+    expect(buy.querySelector('[class*="busySpinner"]')).not.toBeNull()
+  })
+
   it('show the free plan in the currency of the store beside the plans it sells', async () => {
     const free = { id: 'free', name: 'free', price: { monthlyUsdMicros: 0, currency: 'USD' } }
     show([], false, [free, ...plans], store([{ productId: 'heavy.week', kind: 'plan', planId: 'heavy', creditUsdMicros: null, price: { productId: 'heavy.week', amountMicros: 27_000_000, currency: 'EUR', display: '27 EUR' } }]))

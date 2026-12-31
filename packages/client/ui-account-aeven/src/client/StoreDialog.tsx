@@ -1,6 +1,6 @@
 /** What the reader sees before the store's payment sheet: the price, the store's part of it, and how it renews. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Modal, Spinner } from '@aeven/client-ui-primitives'
+import { Button, Modal } from '@aeven/client-ui-primitives'
 import type { AccountSectionProps } from './AccountSection.tsx'
 import type { AccountAevenKey } from './locales.ts'
 import { STORE_NAME, type StoreAccess, type StoreItem } from './store.ts'
@@ -122,9 +122,7 @@ export function StoreDialog({ t, store, item, name, change, periodEnd, legalUrl,
       footer={(
         <span className={css.confirmActions}>
           <Button variant="ghost" onClick={() => { if (!busy) onClose() }}>{t('plan.back')}</Button>
-          <Button variant="primary" aria-busy={busy || undefined} onClick={() => { if (!busy) buy() }}>
-            {busy ? <Spinner /> : t('store.continue')}
-          </Button>
+          <Button variant="primary" busy={busy} onClick={() => { if (!busy) buy() }}>{t('store.continue')}</Button>
         </span>
       )}
     >
