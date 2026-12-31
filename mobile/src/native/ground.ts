@@ -9,6 +9,7 @@ import type { DomElement } from '../dom/document'
  * @param found - called later with the CSS colour; never called when the picture cannot be read.
  */
 export function sampleGround(source: HTMLElement, found: (colour: string) => void): void {
-  const tag = (source as unknown as DomElement).native?.__nativeTag
+  const { picture, native } = source as unknown as DomElement
+  const tag = (picture ?? native)?.__nativeTag
   if (tag !== undefined) lowerColour(tag, found)
 }
