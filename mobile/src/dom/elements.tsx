@@ -28,7 +28,7 @@ import { earlier, EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, Reach, relevantAttribut
 import { SVG_TAGS, SvgElement } from './svg'
 import { inlineOf } from './inline'
 import { tags } from './tags'
-import { split } from './values'
+import { inkOf, split } from './values'
 import { milliseconds, poseOf, withoutPose } from './motion'
 
 easing.cubic = cubicBezier
@@ -769,7 +769,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const gone = style.display === 'none'
   const wasGone = useRef(gone)
   if (wasGone.current !== gone) { wasGone.current = gone; if (style.css['eases-display'] !== undefined) LayoutAnimation.configureNext(EASED_DISPLAY) }
-  const held = useRow(element, around.element, style.css['content-visibility'] === 'auto' && given.length > 0, style.display === 'none', typeof style.box.height === 'number' ? style.box.height : undefined, parseFloat(style.css['contain-intrinsic-block-size'] ?? '') || LIKELY, rowHint(style.css, props))
+  const held = useRow(element, around.element, (style.css['content-visibility'] === 'auto' || style.css['rests'] !== undefined) && given.length > 0, style.css['rests'] !== undefined, style.display === 'none', typeof style.box.height === 'number' ? style.box.height : undefined, parseFloat(style.css['contain-intrinsic-block-size'] ?? '') || LIKELY, rowHint(style.css, props))
   const children = held === undefined ? markedUp : undefined
   const items = held === undefined ? given : []
 
@@ -837,7 +837,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     else shifted.set(element, at)
   }, [at, element])
   useInsertionEffect(() => () => { shifted.delete(element) }, [element])
-  const mask = style.mask
+  // A picture wears its own mask, or draws the same fade without one.
+  const mask = tag === 'img' ? undefined : style.mask
   useMask(own, mask)
   const { fold } = style
   useLayoutEffect(() => {
@@ -1662,6 +1663,31 @@ function Placed({ shared, box, place, children }: { shared: object; box: object;
   )
 }
 
+/** The CSS gradient that hides a picture in the colour it lies on, as its mask shows that colour through it. */
+function fadeInto(mask: Mask, ground: string): string | undefined {
+  const [red, green, blue, alpha] = inkOf(ground) ?? []
+  if (alpha !== 1 || mask.size !== undefined || mask.stops.some(stop => stop.points !== 0)) return undefined
+  return `linear-gradient(${String(mask.angle)}deg, ${mask.stops.map(stop => `rgba(${String(red)}, ${String(green)}, ${String(blue)}, ${String(1 - stop.alpha)}) ${String(stop.part * 100)}%`).join(', ')})`
+}
+
+/**
+ * A picture with a mask. On a solid colour the mask looks the same as that colour laid over the picture, which costs
+ * nothing: a masked view holds a layer of its own size in graphics memory, and a page of such pictures more than a phone
+ * has, which then uploads every picture again with each frame. A mask that has to stay goes while the picture is far.
+ */
+function MaskedPicture({ element, mask, far, shared, box, children }: { element: DomElement; mask: Mask; far: boolean; shared: object; box: object; children: ReactNode }): ReactNode {
+  const around = element.parentElement
+  const ground = around?.node === undefined ? undefined : compute(around.node).box.backgroundColor
+  const fade = typeof ground === 'string' ? fadeInto(mask, ground) : undefined
+  useMask(() => tagOf(element.native), far || fade !== undefined ? undefined : mask)
+  return (
+    <View {...shared} collapsable={false} style={[box, { overflow: 'hidden' }] as never}>
+      {children}
+      {far || fade === undefined ? null : <View pointerEvents="none" style={[VEIL, { experimental_backgroundImage: fade }] as never} />}
+    </View>
+  )
+}
+
 /** An inspect build counts renders by tag and first class while `__renders` is set, to find what renders without need. */
 function countRender(tag: string, props: Props, again: { current: boolean }): void {
   const counts = (globalThis as { __renders?: Record<string, number> }).__renders
@@ -1671,6 +1697,7 @@ function countRender(tag: string, props: Props, again: { current: boolean }): vo
   counts[name] = (counts[name] ?? 0) + 1
 }
 
+const PICTURE_FILL = { width: '100%', height: '100%' } as const
 /** The sizes of the files read for pictures without a stated box: one drawn again has its size, and so its row its height, at once. */
 const fileSizes = new Map<string, { readonly width: number; readonly height: number }>()
 
@@ -1679,6 +1706,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
   // A picture far from the reader holds no bitmap once its file's size is known: its box stays as it is.
   const far = useFar(element)
   const [seen, setSeen] = useState(element.complete === true)
+  const hold = useCallback((view: unknown): void => { element.picture = view as NativeHandle | null }, [element])
   const source = typeof props['src'] === 'string' && props['src'] !== '' ? props['src'] : undefined
   const { width: ownWidth, height: ownHeight, aspectRatio } = style.box
   const stated = (name: 'width' | 'height'): number | undefined => { const value = Number(props[name]); return style.box[name] === undefined && value > 0 ? value : undefined }
@@ -1777,6 +1805,11 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
     />
   )
   const sized = [box, { width, height }, intrinsic]
+  if (style.mask !== undefined && place === undefined) return (
+    <MaskedPicture element={element} mask={style.mask} far={far && seen} shared={shared} box={sized}>
+      {far && seen ? null : image({ ref: hold, style: PICTURE_FILL })}
+    </MaskedPicture>
+  )
   if (far && seen) return <View {...shared} style={sized as never} />
   if (place !== undefined) return <Placed shared={shared} box={sized} place={place}>{(own, loaded) => image({ style: own }, loaded)}</Placed>
   return image({ ...shared, style: sized })

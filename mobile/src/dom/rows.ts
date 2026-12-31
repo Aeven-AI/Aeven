@@ -428,6 +428,8 @@ function rowsOf(element: DomElement): Rows | undefined {
  * @param element - the row.
  * @param around - the element that holds it.
  * @param enabled - whether its style asks for `content-visibility: auto`.
+ * @param keeps - whether its content always stays mounted, as a card's that loads by itself: far from the reader such a
+ *   row only rests, and its pictures let go of their bitmaps.
  * @param hidden - whether the row is not displayed.
  * @param stated - the height its style states, if it does.
  * @param guess - the height its style expects before the content was ever measured.
@@ -435,11 +437,11 @@ function rowsOf(element: DomElement): Rows | undefined {
  *   in a row that has a key, and `chars`, how much text it holds.
  * @returns the height to hold while the content is not mounted, or undefined while it is.
  */
-export function useRow(element: DomElement, around: DomElement, enabled: boolean, hidden: boolean, stated: number | undefined, guess: number, hint: { readonly key?: string | undefined; readonly chars?: number | undefined }): number | undefined {
+export function useRow(element: DomElement, around: DomElement, enabled: boolean, keeps: boolean, hidden: boolean, stated: number | undefined, guess: number, hint: { readonly key?: string | undefined; readonly chars?: number | undefined }): number | undefined {
   const [name] = useState(pageName)
   const key = enabled && stated === undefined ? keyOf(element, hint.key) : undefined
   element.rowKey = hint.key === 'index' ? undefined : key
-  const [row] = useState<Row>(() => ({ element, shown: !enabled || (stated !== undefined && !hidden && unfolds(around)), ahead: false, height: stated ?? (key === undefined ? undefined : pageOf(name).get(key)), stated: stated !== undefined, guess, chars: hint.chars, kept: false, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
+  const [row] = useState<Row>(() => ({ element, shown: !enabled || keeps || (stated !== undefined && !hidden && unfolds(around)), ahead: false, height: stated ?? (key === undefined ? undefined : pageOf(name).get(key)), stated: stated !== undefined, guess, chars: hint.chars, kept: keeps, drop: stated === undefined ? DROP_BEYOND : DROP_LINE_BEYOND, show: () => {} }))
   const [shown, setShown] = useState(row.shown)
   row.show = setShown
   row.guess = guess
@@ -448,7 +450,7 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
   if (folded !== hidden) {
     setFolded(hidden)
     // A row that is hidden drops its content: nothing else would, as it has no place among the rows any more.
-    if (enabled && hidden && shown) { row.shown = false; setShown(false) }
+    if (enabled && !keeps && hidden && shown) { row.shown = false; setShown(false) }
     if (enabled && !hidden && !shown && unfolds(around)) { row.shown = true; setShown(true) }
   }
   useLayoutEffect(() => {
@@ -459,7 +461,7 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     if (rows === undefined) { row.shown = true; setShown(true); return }
     const remove = rows.add(row)
     const measure = (_width: number, height: number): void => {
-      if (!row.shown || !rows.whole(element)) return
+      if (keeps || !row.shown || !rows.whole(element)) return
       if (row.height === undefined) learn(row.guess, row.chars, height)
       row.height = height
       if (key !== undefined) remember(name, key, Math.round(height * 10) / 10)
@@ -472,7 +474,7 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
     // Runs once the whole list is in: a microtask still precedes the paint.
     if (list !== null) queueMicrotask(() => { beforePaint(() => { rows.open(list) }) })
     return () => { remove(); element.layoutListeners.delete(measure); element.removeEventListener('pointerdown', keep) }
-  }, [element, around, enabled, hidden, stated, row, key, name])
+  }, [element, around, enabled, keeps, hidden, stated, row, key, name])
   const counted = useRef(shown)
   useLayoutEffect(() => {
     if (counted.current === shown) return

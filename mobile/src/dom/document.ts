@@ -332,6 +332,8 @@ export class DomElement extends DomTarget {
   /** Current React props of a mounted element, read when an event reaches it. */
   props: Record<string, unknown> = {}
   native: NativeHandle | null = null
+  /** The view that draws the picture of an `img` whose own view is a box around it. */
+  picture: NativeHandle | null = null
   /** Its style node as last set, which may lie under a style its parent had before; {@link node} is the current one. */
   held: StyleNode | undefined
   /** The style node the elements inside were last told of; another than {@link held} from its render until its effects ran. */

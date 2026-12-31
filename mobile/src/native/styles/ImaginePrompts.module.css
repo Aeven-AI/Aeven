@@ -8,3 +8,9 @@
 .root[data-cards] .slideCard::before {
   margin-top: 0;
 }
+
+/* A card far from the reader rests: the phone leaves it out of each frame, and its picture lets go of its bitmap. All the
+   pictures of a long page together are more than a phone's graphics memory takes. */
+.card {
+  rests: yes;
+}
