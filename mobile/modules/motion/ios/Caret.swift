@@ -15,6 +15,8 @@ final class Caret {
   private var last: Place?
   /// Whether the text changed since the field lost the focus: only then is its end followed.
   private var arrived = false
+  /// Where the scroller stood after the last look; anywhere else now, and the reader has scrolled it.
+  private var stood: CGFloat?
 
   private init(tag: Int, edge: CGFloat) { self.tag = tag; self.edge = edge }
 
@@ -41,12 +43,16 @@ final class Caret {
     let at = focused ? min(NSMaxRange(text.selectedRange), length) : length
     let place = Place(at: at, length: length, height: text.bounds.height, content: scroller.contentSize.height, room: scroller.bounds.height, inner: text.contentOffset.y, focused: focused)
     let before = last
-    if place == before { return }
+    if let stood = stood, stood != scroller.contentOffset.y { arrived = false }
+    stood = scroller.contentOffset.y
+    // A finger on the scroller holds it: moving it then would be undone with the finger's next step.
+    if place == before || scroller.isTracking { return }
     last = place
     arrived = !focused && (arrived || before == nil || before?.length != length)
     if !focused && !arrived { return }
     let end = scroller.contentSize.height + scroller.adjustedContentInset.bottom - scroller.bounds.height
-    if end <= 0 { return }
+    let start = -scroller.adjustedContentInset.top
+    if end <= start { return }
     guard let position = text.position(from: text.beginningOfDocument, offset: at) else { return }
     let line = text.convert(text.caretRect(for: position), to: scroller)
     if line.isNull || line.isInfinite { return }
@@ -55,8 +61,9 @@ final class Caret {
     var next = now
     if line.maxY + clear > now + scroller.bounds.height { next = line.maxY + clear - scroller.bounds.height }
     else if line.minY - clear < now { next = line.minY - clear }
-    next = min(max(next, 0), end)
+    next = min(max(next, start), end)
     if abs(next - now) > 0.1 { scroller.contentOffset = CGPoint(x: scroller.contentOffset.x, y: next) }
+    stood = scroller.contentOffset.y
   }
 
   private static func textView(in view: UIView) -> UITextView? {

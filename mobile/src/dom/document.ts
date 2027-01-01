@@ -5,7 +5,7 @@
  * records whose attributes and variables feed the cascade, which is how the theme plugin restyles the app.
  */
 
-import { canGlide, canSettle, canSettleAcross, glideView, scrollAcross, scrollView, type Place } from '../../modules/motion'
+import { canGlide, canSettle, canSettleAcross, glidePast, glideView, scrollAcross, scrollView, type Place } from '../../modules/motion'
 import { invalidateStyles, matchesMedia, subscribeStyles, getEnv } from './env'
 import { classesOf, matches, registerSheet, relevantAttributes, type Position, type StyleNode } from './sheet'
 import { selectorOf } from './selector'
@@ -49,7 +49,7 @@ export class DomEvent {
 
 /** Listener registry shared by elements, the document and the window. */
 export class DomTarget {
-  private readonly listeners = new Map<string, { listener: Listener; capture: boolean; once: boolean }[]>()
+  private readonly listeners = new Map<string, { listener: Listener; capture: boolean; once: boolean; forget?: () => void }[]>()
   addEventListener(type: string, listener: Listener | null, options?: ListenerOptions): void {
     if (listener === null) return
     const capture = typeof options === 'boolean' ? options : options?.capture === true
@@ -57,15 +57,19 @@ export class DomTarget {
     if (signal?.aborted === true) return
     const list = this.listeners.get(type) ?? []
     if (list.some(entry => entry.listener === listener && entry.capture === capture)) return
-    list.push({ listener, capture, once: typeof options === 'object' && options.once === true })
+    const abort = (): void => { this.removeEventListener(type, listener, capture) }
+    list.push({ listener, capture, once: typeof options === 'object' && options.once === true, ...signal === undefined ? {} : { forget: () => { signal.removeEventListener('abort', abort) } } })
     this.listeners.set(type, list)
-    signal?.addEventListener('abort', () => { this.removeEventListener(type, listener, capture) })
+    signal?.addEventListener('abort', abort)
     this.listening(type)
   }
   removeEventListener(type: string, listener: Listener | null, options?: ListenerOptions): void {
     const capture = typeof options === 'boolean' ? options : options?.capture === true
     const list = this.listeners.get(type)
-    if (list !== undefined) this.listeners.set(type, list.filter(entry => entry.listener !== listener || entry.capture !== capture))
+    const gone = list?.find(entry => entry.listener === listener && entry.capture === capture)
+    if (list === undefined || gone === undefined) return
+    gone.forget?.()
+    this.listeners.set(type, list.filter(entry => entry !== gone))
   }
   /** Called when a listener arrives; elements use it to subscribe to native sources. */
   protected listening(_type: string): void {}
@@ -379,6 +383,8 @@ export class DomElement extends DomTarget {
   far = false
   /** Whether the element is a row of a windowed list. */
   isRow = false
+  /** `stands-aside`: a panel that is beside the window while it is closed. */
+  isAside = false
   readonly farListeners = new Set<() => void>()
   /** The key a windowed row's height is remembered by, where it states one. */
   rowKey: string | undefined
@@ -661,14 +667,20 @@ export class DomElement extends DomTarget {
     const floor = top >= this.scrollHeight - room - 1
     const tag = (this.scrollPart ?? this).native?.__nativeTag
     if (canGlide && tag !== undefined && left === this.scroll.x) {
-      const travel = (to: number, over: number): void => {
+      const travel = (to: number, over: number, holes?: readonly number[], longer?: number): void => {
         this.owed = undefined
         this.staysAtEnd = floor
-        glideView(tag, to, floor, over)
+        glideView(tag, to, floor, over, holes, longer)
+      }
+      // To the end it goes through every screen: the rows on the way mount while it travels.
+      if (floor && by > 0 && this.fill !== undefined) {
+        const { holes, ms } = this.fill((now) => { glidePast(tag, now) })
+        travel(top, by, holes, ms)
+        return
       }
       if (this.bring === undefined || Math.abs(by) <= 2 * room) { travel(top, by); return }
-      // Rows on a long way are not mounted and would pass as empty screens: what the travel ends on is mounted first,
-      // and the travel starts close to it.
+      // Rows on a long way are not mounted and would pass as empty screens, and mounting them moves the place it goes to:
+      // what the travel ends on is mounted first, and the travel starts close to it.
       const last = Math.sign(by) * 1.5 * room
       this.bring(by, last, () => {
         const end = floor ? this.scrollHeight - room : top
@@ -691,6 +703,13 @@ export class DomElement extends DomTarget {
    * them, then calls `then`.
    */
   bring: ((by: number, last: number, then: () => void) => void) | undefined
+  /**
+   * Set by a scroller's windowed rows: mounts the rows between here and the content's end while a travel to it is under
+   * way, those it ends on first.
+   * @returns the stretches without rows yet, as the top and bottom of each in the content, and in how many milliseconds
+   *   they are expected to have them; `tell` is given the stretches again whenever they change.
+   */
+  fill: ((tell: (holes: readonly number[]) => void) => { readonly holes: readonly number[]; readonly ms: number }) | undefined
   /** A scroll waiting for its layout to reach the screen: events before that state offsets without it. */
   owed: { readonly by: number; readonly content: number } | undefined
   /** Take the offset the native scroller reports. */
@@ -747,8 +766,19 @@ export class DomElement extends DomTarget {
   }
 
   focus(): void {
+    const before = document.activeElement
     if (this.native?.focus !== undefined && (this.localName === 'input' || this.localName === 'textarea')) this.native.focus()
-    if (document.activeElement !== this) { document.activeElement = this }
+    else if (this.props['contenteditable'] !== true) {
+      if (!this.takesFocus()) return
+      // The keyboard leaves with the focus. Between two text fields the system moves it itself.
+      if (before !== this) before?.native?.blur?.()
+    }
+    document.activeElement = this
+  }
+  /** Whether a browser gives this element the focus when asked. */
+  private takesFocus(): boolean {
+    if (this.disabled) return false
+    return /^(?:button|input|select|textarea|summary|iframe)$/u.test(this.localName) || (this.localName === 'a' && this.hasAttribute('href')) || this.hasAttribute('tabindex') || this.props['tabIndex'] !== undefined
   }
   blur(): void { this.native?.blur?.(); if (document.activeElement === this) document.activeElement = document.body }
   click(): void { dispatch(this, new DomEvent('click', { bubbles: true, detail: 0, button: 0 })) }
@@ -785,7 +815,7 @@ export class DomElement extends DomTarget {
     if (this.props['checked'] !== undefined) this.ticked = undefined
     this.update?.()
   }
-  get href(): string { const own = this.getAttribute('href'); return own === null ? '' : new URL(own, window.location.href).href }
+  get href(): string { const own = this.getAttribute('href'); return own === null ? '' : addressOf(own) }
   set href(value: string) { this.setAttribute('href', value) }
   get download(): string { return this.getAttribute('download') ?? '' }
   set download(value: string) { this.setAttribute('download', value) }
@@ -862,14 +892,15 @@ export function dispatch(target: DomElement, event: DomEvent): boolean {
   window.emit(event, true)
   document.emit(event, true)
   for (const element of [...path].reverse()) {
-    if (event.stopped) return !event.defaultPrevented
+    if (event.stopped) break
     element.emit(event, true)
     if (handler !== undefined) call(element, `${handler}Capture`)
   }
   for (const element of path) {
     if (event.stopped) break
     element.emit(event, false)
-    if (handler !== undefined) call(element, handler)
+    // React listens at the page's root, which an event a listener of the element stopped does not reach.
+    if (handler !== undefined && !event.stopped) call(element, handler)
     if (!event.bubbles) break
   }
   if (!event.stopped && event.bubbles) { document.emit(event, false); window.emit(event, false) }
@@ -1016,6 +1047,17 @@ export class DomStorage {
   setItem(key: string, value: string): void { this.values.set(key, String(value)); this.write?.(key, String(value)) }
   removeItem(key: string): void { this.values.delete(key); this.write?.(key, null) }
   clear(): void { for (const key of [...this.values.keys()]) this.removeItem(key) }
+}
+
+/** An address that loads nothing. */
+const NOWHERE = 'data:,'
+/**
+ * The whole address an `href` or `src` names.
+ * @param text - The address as written, relative to the page's or whole.
+ * @returns The whole address, or one whose loading fails when the text is no address, as in a browser.
+ */
+export function addressOf(text: string): string {
+  try { return new URL(text, window.location.href).href } catch { /* Only a malformed address is refused. */ return NOWHERE }
 }
 
 /**
@@ -1217,7 +1259,7 @@ class VisibilityObserver {
   }
   constructor(private readonly callback: (entries: unknown[], observer: VisibilityObserver) => void, private readonly options?: { root?: unknown; rootMargin?: string; threshold?: unknown }) {}
   observe(target: DomElement): void { this.seen.set(target, undefined); this.open.add(target); this.groups = undefined; visibilityChecks.add(this.check); checkVisibility() }
-  unobserve(target: DomElement): void { this.seen.delete(target); this.open.delete(target); this.groups = undefined }
+  unobserve(target: DomElement): void { this.seen.delete(target); this.open.delete(target); this.groups = undefined; if (this.seen.size === 0) visibilityChecks.delete(this.check) }
   disconnect(): void { this.seen.clear(); this.open.clear(); this.groups = undefined; visibilityChecks.delete(this.check) }
   takeRecords(): never[] { return [] }
 }
@@ -1264,9 +1306,12 @@ function noteAttribute(target: DomElement, attributeName: string): void {
  */
 export function noteProps(element: DomElement, before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>): void {
   if (attributeObservers === 0 || before === after) return
-  for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+  const compare = (name: string): void => {
     if (before[name] !== after[name] && name !== 'children' && typeof (after[name] ?? before[name]) !== 'function' && typeof (after[name] ?? before[name]) !== 'object') noteAttribute(element, name === 'className' ? 'class' : name)
   }
+  // Runs for every render while anything watches attributes: nothing is put together for it.
+  for (const name in after) compare(name)
+  for (const name in before) if (!(name in after)) compare(name)
 }
 
 function mediaList(query: string): object {
@@ -1281,13 +1326,14 @@ function mediaList(query: string): object {
       target.dispatchEvent(new DomEvent('change', { matches: next, media: query }))
     })
   }
+  const leave = (type: string, listener: Listener): void => { target.removeEventListener(type, listener); if (!target.hasListener('change')) { stop?.(); stop = undefined } }
   return {
     media: query,
     get matches() { return matchesMedia(query) },
     addEventListener: (type: string, listener: Listener) => { follow(); target.addEventListener(type, listener) },
-    removeEventListener: (type: string, listener: Listener) => { target.removeEventListener(type, listener); if (!target.hasListener('change')) { stop?.(); stop = undefined } },
+    removeEventListener: leave,
     addListener: (listener: Listener) => { follow(); target.addEventListener('change', listener) },
-    removeListener: (listener: Listener) => { target.removeEventListener('change', listener) },
+    removeListener: (listener: Listener) => { leave('change', listener) },
   }
 }
 

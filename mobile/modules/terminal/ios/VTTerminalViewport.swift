@@ -510,11 +510,12 @@ final class VTTerminalViewport: UIView {
 
   private func glyph(_ codepoint: UInt32, font index: Int) -> CGGlyph {
     if let cached = glyphCache[index][codepoint] { return cached }
-    guard codepoint != 0x20, let scalar = Unicode.Scalar(codepoint) else { return 0 }
+    guard let scalar = Unicode.Scalar(codepoint) else { return 0 }
     var glyphs: [CGGlyph] = [0, 0]
     var units = Array(String(Character(scalar)).utf16)
     let found = CTFontGetGlyphsForCharacters(styledFonts[index] as CTFont, &units, &glyphs, units.count)
     let glyph = found && units.count == 1 ? glyphs[0] : 0
+    if glyphCache[index].count > 4096 { glyphCache[index].removeAll() }
     glyphCache[index][codepoint] = glyph
     return glyph
   }

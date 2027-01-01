@@ -2,12 +2,11 @@
 
 import * as DocumentPicker from 'expo-document-picker'
 import * as ImagePicker from 'expo-image-picker'
-import { fileAt, type NativeFile } from '../dom/blob'
+import { fileAt, typeOf, type NativeFile } from '../dom/blob'
 
-/** MIME types of an `accept` list; an extension names its type. */
+/** MIME types of an `accept` list; an extension names its type, and one without a known type admits every file. */
 function acceptedTypes(accept: string): string[] {
-  const EXTENSIONS: Readonly<Record<string, string>> = { '.md': 'text/markdown', '.zip': 'application/zip', '.json': 'application/json', '.txt': 'text/plain', '.csv': 'text/csv', '.p8': '*/*', '.skill': '*/*', '.aab': '*/*' }
-  const types = accept.split(',').map(entry => entry.trim()).filter(entry => entry !== '').map(entry => entry.startsWith('.') ? EXTENSIONS[entry] ?? '*/*' : entry)
+  const types = accept.split(',').map(entry => entry.trim()).filter(entry => entry !== '').map(entry => entry.startsWith('.') ? typeOf(entry) || '*/*' : entry)
   return types.length === 0 || types.includes('*/*') ? ['*/*'] : types
 }
 

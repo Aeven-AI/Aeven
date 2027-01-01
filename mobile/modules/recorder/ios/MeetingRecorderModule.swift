@@ -22,6 +22,8 @@ private func finish(_ sound: URL) throws -> [String: Any]? {
   try check(AudioFileCreateWithURL(url as CFURL, kAudioFileM4AType, &format, .eraseFile, &made))
   guard let to = made else { return nil }
   var frames = Int64(0)
+  // Without sound or cut off by an error, there is no M4A file.
+  defer { if frames == 0 { try? FileManager.default.removeItem(at: url) } }
   do {
     defer { AudioFileClose(to) }
     var cookieSize = UInt32(0)
@@ -38,11 +40,11 @@ private func finish(_ sound: URL) throws -> [String: Any]? {
       let status = AudioFileReadPacketData(from, false, &size, &packets, frames, &count, &bytes)
       // The end of the file, or a frame cut short there.
       if count == 0 || (status != noErr && status != kAudioFileEndOfFileError) { break }
-      try check(AudioFileWritePackets(to, false, size, packets, frames, &count, bytes))
+      do { try check(AudioFileWritePackets(to, false, size, packets, frames, &count, bytes)) } catch { frames = 0; throw error }
       frames += Int64(count)
     }
   }
-  if frames == 0 { try? FileManager.default.removeItem(at: url); return nil }
+  if frames == 0 { return nil }
   let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber
   return ["uri": url.absoluteString, "size": size?.doubleValue ?? 0, "seconds": Double(frames) * Double(format.mFramesPerPacket) / format.mSampleRate]
 }
@@ -64,7 +66,14 @@ public final class MeetingRecorderModule: Module {
 
     /// Record the microphone, whose permission must be granted.
     AsyncFunction("openMicrophone") {
-      if self.engine != nil { return }
+      if let engine = self.engine {
+        if engine.isRunning { return }
+        // It stopped and did not come back by itself.
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        try self.listen()
+        return
+      }
       try self.listen()
       self.watch()
     }.runOnQueue(queue)
@@ -129,7 +138,8 @@ public final class MeetingRecorderModule: Module {
     let center = NotificationCenter.default
     func on(_ name: Notification.Name, _ when: @escaping (Notification) -> Bool = { _ in true }) {
       watches.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] note in
-        if when(note) { self?.queue.async { self?.resume(tries: 5) } }
+        // The engine is read where it is written.
+        self?.queue.async { if when(note) { self?.resume(tries: 5) } }
       })
     }
     on(AVAudioSession.interruptionNotification) { note in

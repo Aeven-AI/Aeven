@@ -1,7 +1,6 @@
 package io.aeven.motion
 
 import android.animation.TimeInterpolator
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -185,7 +184,7 @@ private class Effects {
   var sigma = 0f
   var mask: Mask? = null
   var position = 0.0
-  var sweep: ValueAnimator? = null
+  var sweep: Sweep? = null
 
   fun apply(view: View) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
@@ -238,26 +237,17 @@ private class Effects {
   }
 
   fun run(view: View) {
-    sweep?.cancel()
-    sweep = null
+    stop()
     val mask = mask ?: return
     position = mask.from
     if (mask.sweepMs <= 0 || !view.isAttachedToWindow) return
-    val curve = curveOf(mask.curve)
-    sweep = ValueAnimator.ofFloat(0f, 1f).apply {
-      duration = mask.sweepMs.toLong()
-      repeatCount = ValueAnimator.INFINITE
-      interpolator = LinearInterpolator()
-      addUpdateListener {
-        val share = curve.getInterpolation(min(1f, it.animatedFraction / mask.until.toFloat()))
-        val next = mask.from + (mask.to - mask.from) * share
-        if (next != position) {
-          position = next
-          apply(view)
-        }
-      }
-      start()
-    }
+    sweep = Sweep(view, this, mask).also(Ticker::add)
+  }
+
+  /** The sweep holds its view, so it goes whenever the view leaves the window. */
+  fun stop() {
+    sweep?.let(Ticker::remove)
+    sweep = null
   }
 
   companion object {
@@ -281,13 +271,33 @@ private class Effects {
           }
           override fun onViewDetachedFromWindow(view: View) {
             effects.unwatch(listener)
-            effects.sweep?.cancel()
-            effects.sweep = null
+            effects.stop()
           }
         })
       }
     }
   }
+}
+
+/** A mask that goes over its view again and again, for as long as the view can be seen. */
+private class Sweep(private val view: View, private val effects: Effects, private val mask: Mask) : Moving {
+  private val curve = curveOf(mask.curve)
+  private var since = -1L
+
+  override fun tick(now: Long): Boolean {
+    if (since < 0) since = now
+    val run = ((now - since) / mask.sweepMs) % 1
+    val next = mask.from + (mask.to - mask.from) * curve.getInterpolation(min(1.0, run / mask.until).toFloat())
+    if (next != effects.position) {
+      effects.position = next
+      effects.apply(view)
+    }
+    return true
+  }
+
+  override fun endless() = true
+  override fun seen() = canShow(view)
+  override val drawing: ViewTreeObserver get() = view.viewTreeObserver
 }
 
 private fun curveOf(curve: Curve?): TimeInterpolator {
@@ -341,6 +351,8 @@ private class Scrub(val view: View, private val direct: Boolean = false) {
     this.timing = timing
     curve = curveOf(timing.curve)
     begun = Ticker.now()
+    // What moves with the view is ordered together with it. Anything ordered later in the pull keeps its own time.
+    view.postDelayed({ if (current === this) current = null }, CATCH_UP_MS.toLong())
   }
 
   fun elapsed(now: Long): Double {
@@ -417,8 +429,16 @@ private class Spring(private val from: Float, private val to: Float, speed: Floa
     return (-1 + (pace - omega) * seconds) * exp(-omega * seconds)
   }
 
+  /** Its speed, in ways per second. */
+  private fun rate(now: Long): Double {
+    val seconds = if (since < 0) 0.0 else (now - since) / 1000.0
+    return (pace - omega * (pace - omega) * seconds) * exp(-omega * seconds)
+  }
+
   fun at(now: Long): Float = if (done(now)) to else (from + (to - from) * (1 + left(now))).toFloat()
-  fun done(now: Long) = since >= 0 && now > since && (abs(left(now)) * span < 0.5 || now - since > 1000)
+
+  /** At its end and slow: a fast flick takes it past its end and back, and a frame can fall right on the end meanwhile. */
+  fun done(now: Long) = since >= 0 && now > since && ((abs(left(now)) * span < 0.5 && abs(rate(now)) * span < 30) || now - since > 1000)
 }
 
 /** One change of a value: where it came from and went, how, when, and how it goes back. */
@@ -597,7 +617,8 @@ private class Motion(private val view: View) : Moving {
     flat = move.flat
     alone = move.alone
     apply(now)
-    if (moving()) Ticker.add(this)
+    // React Native makes views ahead of putting them in the window: one that never gets there must not move for ever.
+    if (moving() && view.isAttachedToWindow) Ticker.add(this)
   }
 
   /** The view a finger pulls says by its own transition when it is where. */
@@ -636,23 +657,7 @@ private class Motion(private val view: View) : Moving {
   /** @return whether all that moves the view repeats for ever. */
   override fun endless() = held?.spring == null && !place.moving && !opacity.moving && !blur.moving && plays.isNotEmpty() && plays.all { it.endless }
 
-  /** @return whether any of the view can show: it and its parents are drawn, and it is not moved off the screen. */
-  override fun seen(): Boolean {
-    var x = 0f
-    var y = 0f
-    var at: View = view
-    while (true) {
-      // The animation itself may be at the point where the view is clear.
-      if (at.visibility != View.VISIBLE || (at !== view && at.alpha == 0f)) return false
-      x += at.left + at.translationX
-      y += at.top + at.translationY
-      val parent = at.parent as? View ?: break
-      x -= parent.scrollX
-      y -= parent.scrollY
-      at = parent
-    }
-    return x + view.width > 0 && y + view.height > 0 && x < at.width && y < at.height
-  }
+  override fun seen(): Boolean = canShow(view)
 
   /** Take the view from wherever its motion has it, and stop that motion. @return how far down it is. */
   fun grab(): Float {
@@ -760,6 +765,25 @@ private class Motion(private val view: View) : Moving {
   }
 }
 
+/** @return whether any of a view can show: the app is on the screen, the view and its parents are drawn, and it is not moved off the screen. */
+private fun canShow(view: View): Boolean {
+  if (view.windowVisibility != View.VISIBLE) return false
+  var x = 0f
+  var y = 0f
+  var at: View = view
+  while (true) {
+    // The animation itself may be at the point where the view is clear.
+    if (at.visibility != View.VISIBLE || (at !== view && at.alpha == 0f)) return false
+    x += at.left + at.translationX
+    y += at.top + at.translationY
+    val parent = at.parent as? View ?: break
+    x -= parent.scrollX
+    y -= parent.scrollY
+    at = parent
+  }
+  return x + view.width > 0 && y + view.height > 0 && x < at.width && y < at.height
+}
+
 /** What [Ticker] calls every frame. */
 private interface Moving {
   /** @return whether it still moves. */
@@ -859,14 +883,15 @@ private class Fold(private val view: View) : Moving, ViewTreeObserver.OnPreDrawL
     view.removeOnAttachStateChangeListener(this)
     watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(this)
     watched = null
-    all.remove(view)
+    view.setTag(KEY, null)
   }
 
   companion object {
-    private val all = HashMap<View, Fold>()
+    /** The view itself holds its fold, so both go together. */
+    private const val KEY = 0x7e41564f
     /** Told the tag of a box that has come to the end of its folding. */
     var ended: (Int) -> Unit = {}
-    fun of(view: View) = all.getOrPut(view) { Fold(view) }
+    fun of(view: View): Fold = view.getTag(KEY) as? Fold ?: Fold(view).also { view.setTag(KEY, it) }
   }
 }
 
@@ -943,19 +968,62 @@ private object Ticker : Choreographer.FrameCallback {
   }
 }
 
-/** A scroll in the time and on the curve browsers give `behavior: 'smooth'`. A finger, or any other scroll, ends it. */
+/** How far down its scroller's content a view stands. */
+private fun down(view: View): Int {
+  var y = 0
+  var box: View? = view
+  while (box != null && box.parent !is ReactScrollView) {
+    y += box.top
+    box = box.parent as? View
+  }
+  return y
+}
+
+/**
+ * A scroll in the time and on the curve browsers give `behavior: 'smooth'`. A finger, or any other scroll, ends it.
+ * Stretches on its way without rows yet are passed over: the screen before them is followed by the one after them.
+ */
 private class Glide(private val view: ReactScrollView, private var to: Int, private val floor: Boolean, private val ms: Double) : Moving {
-  private var from = view.scrollY
-  private var at = from
+  /** Where it stands between two pixels. */
+  private var place = view.scrollY.toDouble()
+  private var at = view.scrollY
   private var since = -1L
+  /** How much of the curve has passed. */
+  private var gone = 0.0
+  /** The stretches of content without rows yet, topmost first, as JavaScript last told them. */
+  private var holes: List<Hole> = emptyList()
+  class Hole(val top: Int, val bottom: Int)
+  private var waits = false
+
+  private fun step(goal: Int, passed: Double): Double {
+    // Each step is its part of the way that is left, so a way that grows or shrinks meanwhile changes the speed and not the place.
+    val room = view.height
+    val ahead = if (goal <= place) emptyList() else holes.filter { it.bottom > place && it.top < goal + room }
+    // A row above that changed its height can have moved an empty one into the screen: it is left at once.
+    val over = ahead.sumOf { if (it.bottom <= goal) it.bottom - max((it.top - room).toDouble(), place) else 0.0 }
+    var next = place + max(0.0, abs(goal - place) - over) * (passed - gone) / (1 - gone) * (if (goal < place) -1 else 1)
+    for (hole in ahead) {
+      val edge = (hole.top - room).toDouble()
+      if (next <= edge) continue
+      // What it ends on is not in yet: it waits before the empty rows.
+      if (hole.bottom > goal) return max(place, edge)
+      next = min(goal.toDouble(), hole.bottom + next - max(place, edge))
+    }
+    return next
+  }
 
   override fun tick(now: Long): Boolean {
     if (all[view] !== this || view.scrollY != at) return false
     if (since < 0) since = now - 8
     val end = max(0, (view.getChildAt(0)?.height ?: 0) - view.height)
     val share = ((now - since) / ms).coerceIn(0.0, 1.0).toFloat()
-    at = (from + ((if (floor) end else min(to, end)) - from) * CURVE.getInterpolation(share)).roundToInt()
+    val goal = if (floor) end else min(to, end)
+    val passed = (if (waits) GENTLE else CURVE).getInterpolation(share).toDouble()
+    place = if (share >= 1 || passed >= 1) goal.toDouble() else step(goal, passed)
+    gone = passed
+    at = place.roundToInt()
     view.scrollTo(view.scrollX, at)
+    if (share >= 1) all.remove(view)
     return share < 1
   }
 
@@ -963,13 +1031,25 @@ private class Glide(private val view: ReactScrollView, private var to: Int, priv
 
   companion object {
     private val CURVE = PathInterpolator(0.4f, 0f, 0f, 1f)
+    /** For a way whose rows are still coming in: it gathers speed more slowly, so that they are there when it arrives. */
+    private val GENTLE = PathInterpolator(0.6f, 0f, 0.2f, 1f)
     private val all = WeakHashMap<ReactScrollView, Glide>()
 
-    fun start(view: ReactScrollView, to: Int, floor: Boolean, ms: Double) = Glide(view, to, floor, ms).let { all[view] = it; Ticker.add(it) }
+    /** @param holes the stretches on the way without rows yet. */
+    fun start(view: ReactScrollView, to: Int, floor: Boolean, ms: Double, holes: List<Hole>) {
+      // A fling still under way would move the scroller beside the glide, which ends at any other scroll.
+      view.abortAnimation()
+      Glide(view, to, floor, ms).let { it.waits = holes.isNotEmpty(); all[view] = it; Ticker.add(it) }
+      pass(view, holes)
+    }
+    /** The stretches without rows on the way of the travel under way are these now. */
+    fun pass(view: ReactScrollView, holes: List<Hole>) { all[view]?.holes = holes }
+    /** The stretches in a flat list of their tops and bottoms in points. */
+    fun holesOf(edges: List<Double>, density: Float) = edges.chunked(2) { (top, bottom) -> Hole((top * density).roundToInt(), (bottom * density).roundToInt()) }
     fun stop() = all.clear()
 
     /** The scroller has moved along with its rows. */
-    fun shift(view: ReactScrollView, by: Int) { all[view]?.run { from += by; to += by; at = view.scrollY } }
+    fun shift(view: ReactScrollView, by: Int) { all[view]?.run { place += by; to += by; at = view.scrollY } }
   }
 }
 
@@ -1113,10 +1193,10 @@ private class Scrolls(private val find: (Int) -> View?) : UIManagerListener {
   private val kept = ArrayList<Kept>()
 
   /** Travel to an offset, or to the end and stay there. */
-  fun glide(view: ReactScrollView, y: Int, floor: Boolean, ms: Double) {
+  fun glide(view: ReactScrollView, y: Int, floor: Boolean, ms: Double, holes: List<Glide.Hole>) {
     ends[view] = floor
     follow(view)
-    Glide.start(view, y, floor, ms)
+    Glide.start(view, y, floor, ms, holes)
   }
 
   /** Hold the topmost visible row of a list where the reader has it, whatever a mount changes above it. */
@@ -1126,17 +1206,6 @@ private class Scrolls(private val find: (Int) -> View?) : UIManagerListener {
     var box = view.parent
     while (box is View && box !is ReactScrollView) box = box.parent
     return box as? ReactScrollView
-  }
-
-  /** How far down its scroller's content a view stands. */
-  private fun down(view: View): Int {
-    var y = 0
-    var box: View? = view
-    while (box != null && box.parent !is ReactScrollView) {
-      y += box.top
-      box = box.parent as? View
-    }
-    return y
   }
 
   override fun willMountItems(uiManager: UIManager) {
@@ -1318,7 +1387,7 @@ private class Rider(view: View) : WindowInsetsAnimation.Callback(DISPATCH_MODE_C
     val rest = view.rootWindowInsets?.getInsets(WindowInsets.Type.ime())?.bottom ?: return bounds
     if (rest <= (moving ?: 0)) return bounds
     val field = view.findFocus()
-    rides = field == null || run { field.getLocationInWindow(at); at[1] + field.height > view.rootView.height - rest }
+    rides = field != null && run { field.getLocationInWindow(at); at[1] + field.height > view.rootView.height - rest }
     return bounds
   }
 
@@ -1391,6 +1460,7 @@ private class Slide(val view: View, private val left: Boolean, private val x: Fl
     private set
 
   private fun travel(event: MotionEvent) = (event.x - origin) * if (left) -1 else 1
+  private val width get() = max(1, view.width)
 
   private fun begin() {
     val direct = Scrub(view, direct = true)
@@ -1439,14 +1509,14 @@ private class Slide(val view: View, private val left: Boolean, private val x: Fl
           cancel()
           begin()
         }
-        scrub.share = (travel(event) / view.width).coerceIn(0f, 1f)
+        scrub.share = (travel(event) / width).coerceIn(0f, 1f)
         last = event.eventTime
       }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         if (!dragging) return false
         velocity.computeCurrentVelocity(1)
         val speed = if (event.eventTime - last < STALE_MS) velocity.xVelocity * if (left) -1 else 1 else 0f
-        end(event.actionMasked == MotionEvent.ACTION_UP && travel(event) + speed * COAST_MS > view.width / 2)
+        end(event.actionMasked == MotionEvent.ACTION_UP && travel(event) + speed * COAST_MS > width / 2)
         dragging = false
         return false
       }
@@ -1489,7 +1559,10 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
   private val sides = LinkedHashMap<Int, Pair<View, Boolean>>()
   /** What lies beside an open sidebar, from where a finger can pull it as well. */
   private val beside = LinkedHashMap<Int, View>()
-  private var slide: Slide? = null
+  /** The sidebars the finger can still pull; the one it pulls is the only one. */
+  private var slides = emptyList<Slide>()
+  /** Whether the finger that pulled is gone and another is still down: what it does is nobody's until all are up. */
+  private var over = false
   /** The sidebar last closed on the left and on the right. */
   private val shut = HashMap<Boolean, WeakReference<View>>()
 
@@ -1499,7 +1572,7 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
    */
   fun flip(left: Boolean) {
     val view = sides.values.lastOrNull { it.second == left }?.first ?: shut[left]?.get() ?: return
-    if (!view.isAttachedToWindow || slide?.dragging == true) return
+    if (!view.isAttachedToWindow || slides.any { it.dragging }) return
     val moved = Motion.back(view) ?: return
     val now = Ticker.now()
     view.postDelayed({ for (motion in moved) motion.comeBack(now) }, 2000)
@@ -1521,7 +1594,9 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
   /** Hear of touches in a view's window before the view does. */
   fun watch(view: View) {
     val window = (view.context as? ReactContext)?.currentActivity?.window ?: return
-    if (window.callback !is Taps) window.callback = Taps(window.callback)
+    val now = window.callback
+    // After a reload the window still has the one of the module before.
+    if (now !is Taps) window.callback = Taps(now) else if (now.sheets !== this) window.callback = Taps(now.inner)
   }
 
   fun clear(tag: Int) {
@@ -1533,8 +1608,8 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
   private fun drop() {
     pull?.velocity?.recycle()
     pull = null
-    slide?.drop()
-    slide = null
+    for (slide in slides) slide.drop()
+    slides = emptyList()
   }
 
   private fun start(event: MotionEvent) {
@@ -1545,15 +1620,19 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
     val root = (sheet ?: sides.values.lastOrNull()?.first)?.rootView as? ViewGroup ?: return
     val inside = ArrayList<View>()
     if (!pathTo(root, event.x, event.y, inside)) return
-    (sides.entries.find { it.value.first in inside } ?: sides.entries.lastOrNull().takeIf { beside.values.any(inside::contains) })?.let { (tag, side) ->
-      val (view, left) = side
-      // What scrolls sideways itself keeps the finger, and a page decides about its own touches.
-      if (inside.drop(inside.indexOf(view) + 1).any { it is WebView || it.canScrollHorizontally(if (left) 1 else -1) }) return
-      slide = Slide(view, left, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) }) { slid(tag, it) }
+    // Between two open sidebars, the finger's direction says which of them it pulls.
+    val open = sides.entries.find { it.value.first in inside }?.let(::listOf) ?: if (beside.values.any(inside::contains)) sides.entries.toList() else emptyList()
+    if (open.isNotEmpty()) {
+      slides = open.mapNotNull { (tag, side) ->
+        val (view, left) = side
+        // What scrolls sideways itself keeps the finger, and a page decides about its own touches.
+        if (inside.drop(inside.indexOf(view) + 1).any { it is WebView || it.canScrollHorizontally(if (left) 1 else -1) }) null
+        else Slide(view, left, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) }) { slid(tag, it) }
+      }
       return
     }
     val at = if (sheet == null) -1 else inside.indexOf(sheet)
-    if (sheet == null || at < 0 || inside.drop(at + 1).any { it is ScrollView && it.canScrollVertically(-1) }) return
+    if (sheet == null || at < 0 || inside.drop(at + 1).any { it.canScrollVertically(-1) }) return
     pull = Pull(sheet, event.x, event.y, VelocityTracker.obtain().apply { addMovement(event) })
   }
 
@@ -1581,12 +1660,27 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
 
   /** @return whether the touch belongs to the sheet rather than to its content. */
   fun touch(event: MotionEvent, cancel: () -> Unit): Boolean {
-    if (event.actionMasked == MotionEvent.ACTION_DOWN) { start(event); return false }
-    slide?.let { slide ->
-      val going = slide.touch(event, cancel)
-      val mine = slide.dragging
-      if (!going) drop()
-      return mine
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) { over = false; start(event); return false }
+    if (over) return true
+    // The first finger is the one that pulls: with it gone the pull is over, and the next one's place means nothing.
+    if (event.actionMasked == MotionEvent.ACTION_POINTER_UP && event.actionIndex == 0 && (slides.any { it.dragging } || pull?.dragging == true)) {
+      val up = MotionEvent.obtain(event.downTime, event.eventTime, MotionEvent.ACTION_UP, event.x, event.y, event.metaState)
+      touch(up, cancel)
+      up.recycle()
+      over = true
+      return true
+    }
+    if (slides.isNotEmpty()) {
+      for (slide in slides) {
+        val going = slide.touch(event, cancel)
+        if (slide.dragging) {
+          for (other in slides) if (other !== slide) other.drop()
+          slides = listOf(slide)
+          return true
+        }
+        if (!going) { slides = slides - slide; slide.drop() }
+      }
+      return false
     }
     val pull = pull ?: return false
     pull.velocity.addMovement(event)
@@ -1628,7 +1722,8 @@ private class Sheets(private val released: (Int) -> Unit, private val slid: (Int
   }
 
   /** The window's callback with the sheet's gesture before it. */
-  private inner class Taps(private val inner: Window.Callback) : Window.Callback by inner {
+  private inner class Taps(val inner: Window.Callback) : Window.Callback by inner {
+    val sheets get() = this@Sheets
     override fun dispatchTouchEvent(event: MotionEvent): Boolean = touch(event) {
       val cancel = MotionEvent.obtain(event)
       cancel.action = MotionEvent.ACTION_CANCEL
@@ -1793,7 +1888,7 @@ class MotionModule : Module() {
       pictureIn(appContext.findView<ImageView>(tag)?.drawable)?.let { lowerColour(it) }
     }.runOnQueue(Queues.MAIN)
 
-    // The middle square of a picture on white, as a PNG without transparency; the next one overwrites it.
+    // The middle square of a picture on white, as a PNG without transparency, in a file of its own.
     AsyncFunction("square") { address: String, side: Int ->
       val context = appContext.reactContext ?: throw IllegalStateException("The app is closing.")
       val picture = pictureAt(context, Uri.parse(address), side)
@@ -1806,7 +1901,7 @@ class MotionModule : Module() {
         drawBitmap(picture, Rect(left, top, left + edge, top + edge), Rect(0, 0, side, side), Paint(Paint.FILTER_BITMAP_FLAG))
       }
       icon.setHasAlpha(false)
-      val file = File(context.cacheDir, "square.png")
+      val file = File.createTempFile("square-", ".png", context.cacheDir)
       file.outputStream().use { icon.compress(Bitmap.CompressFormat.PNG, 100, it) }
       Uri.fromFile(file).toString()
     }
@@ -1819,12 +1914,21 @@ class MotionModule : Module() {
       Unit
     }
 
-    Function("glide") { tag: Int, y: Double, floor: Boolean, ms: Double ->
+    Function("glide") { tag: Int, y: Double, floor: Boolean, ms: Double, holes: List<Double> ->
       listen()
       main.post {
         val view = appContext.findView<View>(tag) as? ReactScrollView ?: return@post
         sheets.watch(view)
-        scrolls.glide(view, (y * view.resources.displayMetrics.density).roundToInt(), floor, ms)
+        val density = view.resources.displayMetrics.density
+        scrolls.glide(view, (y * density).roundToInt(), floor, ms, Glide.holesOf(holes, density))
+      }
+      Unit
+    }
+
+    Function("glidePast") { tag: Int, holes: List<Double> ->
+      main.post {
+        val view = appContext.findView<View>(tag) as? ReactScrollView ?: return@post
+        Glide.pass(view, Glide.holesOf(holes, view.resources.displayMetrics.density))
       }
       Unit
     }

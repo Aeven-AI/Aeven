@@ -21,7 +21,7 @@ export class NativeAudioContext {
     const address = createObjectURL(new NativeBlob([data], { type: kindOf(new Uint8Array(data)) }))
     const player = createAudioPlayer({ uri: address }, { updateInterval: 100 })
     if (!player.isLoaded) await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { listener.remove(); reject(new Error('The sound could not be decoded')) }, 10_000)
+      const timer = setTimeout(() => { listener.remove(); player.remove(); revokeObjectURL(address); reject(new Error('The sound could not be decoded')) }, 10_000)
       const listener = player.addListener('playbackStatusUpdate', (status) => { if (!status.isLoaded) return; clearTimeout(timer); listener.remove(); resolve() })
     })
     return new Sound(player, player.duration, address)

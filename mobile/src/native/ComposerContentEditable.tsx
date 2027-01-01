@@ -9,8 +9,8 @@ import {
   $createPoint, $createRangeSelection, $getRoot, $isDecoratorNode, $isElementNode, $isLineBreakNode, $isTextNode, $setSelection, KEY_SPACE_COMMAND,
   type ElementNode, type LexicalEditor, type NodeKey,
 } from 'lexical'
-import { use, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react'
-import { Platform, Text, TextInput, type TextInput as Field } from 'react-native'
+import { use, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentRef, type ReactNode } from 'react'
+import { Platform, Text, TextInput } from 'react-native'
 import { compute } from '../dom/computed'
 import { DomEvent, dispatch, document, DomElement, trackMounted } from '../dom/document'
 import { bodySurroundings, owners, SurroundingsContext } from '../dom/elements'
@@ -82,7 +82,7 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
   const [focused, setFocused] = useState(false)
   const [caret, setCaret] = useState<{ start: number; end: number }>()
   const latest = useRef(snapshot)
-  const field = useRef<Field>(null)
+  const field = useRef<ComponentRef<typeof TextInput>>(null)
   const selection = useRef({ start: 0, end: 0 })
   const [, rerender] = useReducer((count: number) => count + 1, 0)
   const [element] = useState(() => { const created = new DomElement('div'); created.update = rerender; return created })
@@ -131,6 +131,8 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
     followCaret(tag, Number.parseFloat(scroller.computedCss?.()['scroll-padding-bottom'] ?? '') || 0)
     return () => { followCaret(tag, null) }
   }, [around.element])
+  // A caret is set once and then the field's own again. iOS reports no selection that was set from here.
+  useEffect(() => { if (caret !== undefined) setCaret(undefined) }, [caret])
   // `editor.focus()` reaches a browser's root element; here it reaches the field.
   useEffect(() => {
     if (editor === null) return
@@ -161,7 +163,7 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
     selection.current = { start: landed, end: landed }
     if (inserted === ' ' && start === end) {
       editor.update(() => { $select(runs, start, start) }, { discrete: true })
-      if (editor.dispatchCommand(KEY_SPACE_COMMAND, keyEvent(' ') as never)) { redraw(); return }
+      if (editor.dispatchCommand(KEY_SPACE_COMMAND, keyEvent(' ') as never)) { redraw(text.length - end); return }
     }
     editor.update(() => {
       const range = $select(runs, start, end)
@@ -169,14 +171,16 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
       else if (inserted.includes('\n')) range.insertRawText(inserted)
       else range.insertText(inserted)
     }, { discrete: true })
-    if (latest.current.text !== next) redraw()
+    if (latest.current.text !== next) redraw(text.length - end)
   }
-  /** Draw a document that differs from what was typed, with the caret at its end of the change. */
-  const redraw = (): void => {
+  /** Draw a document that differs from what was typed, with the caret at the end of the change: before the `after` characters that follow it. */
+  const redraw = (after: number): void => {
     const next = read()
     latest.current = next
     setSnapshot({ ...next })
-    setCaret({ start: next.text.length, end: next.text.length })
+    const at = Math.max(0, next.text.length - after)
+    selection.current = { start: at, end: at }
+    setCaret({ start: at, end: at })
   }
 
   const attributes = { ...relevantAttributes(element.props), contenteditable: String(editable) }
@@ -200,7 +204,6 @@ export function ComposerContentEditable({ editor, editable, ...props }: Props): 
       onChangeText={change}
       onSelectionChange={(event) => {
         const next = event.nativeEvent.selection
-        if (caret !== undefined) setCaret(undefined)
         if (editor === null || (selection.current.start === next.start && selection.current.end === next.end)) return
         selection.current = { ...next }
         const { runs, text } = latest.current

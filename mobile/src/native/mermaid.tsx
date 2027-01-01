@@ -47,9 +47,12 @@ export function DiagramPage(): ReactNode {
   const { width, height } = useWindowDimensions()
   const [place, setPlace] = useState<{ readonly page: string; readonly folder: string }>()
   const view = useRef<WebView<object>>(null)
+  const preparing = useRef(false)
   const ready = useRef(false)
   const sent = useRef(new Set<string>())
   const fail = (error: unknown): void => { for (const [id, drawing] of drawings) { drawings.delete(id); drawing.reject(error instanceof Error ? error : new Error(String(error))) } }
+  /** The system ended the page's process. */
+  const gone = (): void => { ready.current = false; sent.current.clear(); setPlace(undefined); fail('the diagram page stopped') }
   const send = (): void => {
     if (!ready.current) return
     for (const { id, chart } of drawings.values()) {
@@ -60,7 +63,12 @@ export function DiagramPage(): ReactNode {
   }
   useEffect(() => {
     if (count === 0) return
-    if (place === undefined) { if (drawings.size > 0) prepare().then(setPlace, fail) } else send()
+    if (place !== undefined) send()
+    // Once for all diagrams asked for meanwhile: two at a time would copy the same files.
+    else if (drawings.size > 0 && !preparing.current) {
+      preparing.current = true
+      void prepare().then(setPlace, fail).finally(() => { preparing.current = false })
+    }
     const leave = setTimeout(() => { if (drawings.size === 0) { ready.current = false; sent.current.clear(); setPlace(undefined) } }, LINGER_MS)
     return () => { clearTimeout(leave) }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- runs for each diagram asked for, not for each render
@@ -80,7 +88,8 @@ export function DiagramPage(): ReactNode {
           if (message.svg === undefined) drawing.reject(new Error(message.error)); else drawing.resolve({ svg: message.svg })
         }}
         onError={({ nativeEvent }) => { fail(nativeEvent.description) }}
-        onRenderProcessGone={() => { ready.current = false; sent.current.clear(); setPlace(undefined); fail('the diagram page stopped') }}
+        onRenderProcessGone={gone}
+        onContentProcessDidTerminate={gone}
       />
     </View>
   )

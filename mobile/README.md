@@ -21,6 +21,8 @@ The iOS simulator needs no signing team: `npx expo run:ios --device <simulator i
 
 `EXPO_PUBLIC_AEVEN_ORIGIN` points the app at another deployment and `AEVEN_MOBILE_APP_ID` changes the bundle identifier and Android package (default `io.aeven.app`). `EXPO_PUBLIC_AEVEN_INSPECT=1` builds in the inspector of [src/dom/inspect.ts](src/dom/inspect.ts), which evaluates JavaScript sent as an `aeven://inspect/…` link; a build for a person's phone leaves it out.
 
+An Android build to hand out is signed with Æven's own key. `AEVEN_ANDROID_SIGNING_FILE` is the absolute path of a properties file with `storeFile` (beside it), `storePassword`, `keyAlias` and `keyPassword`; set it when Gradle builds the release. Without it the release build carries React Native's public debug key, which is for measuring on one's own device only. Android installs an update only over an app signed with the same key, so the key must never be lost.
+
 ## How it works
 
 - **The client's code is the app.** [src/roster.ts](src/roster.ts) lists the client plugins in the order the web app's Host serves them; [metro.config.js](metro.config.js) resolves them from `packages/` and replaces the few modules that need a browser with ones under [src/native/](src/native/).

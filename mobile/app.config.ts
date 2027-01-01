@@ -8,10 +8,11 @@
  * `google-services.json` of the Android app; an Android build without it has
  * no push notifications. `AEVEN_MOBILE_BUILD` is the build number, a whole
  * number the App Store and Google Play each accept only once per version.
+ * `AEVEN_ANDROID_SIGNING_FILE` is read when Gradle builds, by the code `withOwnSigningKey` adds.
  */
 
 import type { ExpoConfig } from 'expo/config'
-import { AndroidConfig, withAndroidStyles, withMainApplication, type ConfigPlugin } from 'expo/config-plugins'
+import { AndroidConfig, withAndroidStyles, withAppBuildGradle, withGradleProperties, withMainApplication, type ConfigPlugin } from 'expo/config-plugins'
 
 /**
  * Android draws a highlight of its own, a pale square, over the view that holds the keyboard focus once a key was
@@ -43,6 +44,48 @@ const withTextLaidOutOnce: ConfigPlugin = config => withMainApplication(config, 
     .replace(LOADS, `${LOADS}${LAYS_TEXT_OUT_ONCE}`)
     .replace(/^package .*$/mu, line => `${line}\n\nimport com.facebook.react.internal.featureflags.ReactNativeFeatureFlags\nimport com.facebook.react.internal.featureflags.ReactNativeNewArchitectureFeatureFlagsDefaults`)
   return application
+})
+
+/** Android release builds leave out the resources of the libraries that nothing in the app uses. */
+const withoutUnusedResources: ConfigPlugin = config => withGradleProperties(config, (properties) => {
+  const key = 'android.enableShrinkResourcesInReleaseBuilds'
+  properties.modResults = [...properties.modResults.filter(item => item.type !== 'property' || item.key !== key), { type: 'property', key, value: 'true' }]
+  return properties
+})
+
+const SIGNS_WITH = '    signingConfigs {\n'
+const RELEASE_SIGNED_WITH_DEBUG = /(\n {8}release \{(?:\n {12}\/\/.*)*\n {12}signingConfig (?:= )?)signingConfigs\.debug\n/u
+const OWN_KEY = `    def aevenSigningPath = System.getenv('AEVEN_ANDROID_SIGNING_FILE')
+    def aevenSigningFile = aevenSigningPath ? new File(aevenSigningPath) : null
+    if (aevenSigningFile != null && !(aevenSigningFile.absolute && aevenSigningFile.file)) {
+        throw new GradleException("AEVEN_ANDROID_SIGNING_FILE must be the absolute path of a file, not \${aevenSigningPath}")
+    }
+`
+const OWN_CONFIG = `        if (aevenSigningFile != null) {
+            def own = new Properties()
+            aevenSigningFile.withInputStream { own.load(it) }
+            release {
+                storeFile new File(aevenSigningFile.parentFile, own.getProperty('storeFile'))
+                storePassword own.getProperty('storePassword')
+                keyAlias own.getProperty('keyAlias')
+                keyPassword own.getProperty('keyPassword')
+            }
+        }
+`
+
+/**
+ * Signs Android release builds with the key that the properties file `AEVEN_ANDROID_SIGNING_FILE` describes:
+ * `storeFile` (beside that file), `storePassword`, `keyAlias`, `keyPassword`. Without it a release build carries React
+ * Native's debug key, which is public: for measuring on one's own device only, never to hand out.
+ */
+const withOwnSigningKey: ConfigPlugin = config => withAppBuildGradle(config, (gradle) => {
+  const source = gradle.modResults.contents
+  if (source.includes('AEVEN_ANDROID_SIGNING_FILE')) return gradle
+  if (!source.includes(SIGNS_WITH) || !RELEASE_SIGNED_WITH_DEBUG.test(source)) throw new Error('app/build.gradle no longer names its signing keys where the release key is set')
+  gradle.modResults.contents = source
+    .replace(SIGNS_WITH, () => `${OWN_KEY}${SIGNS_WITH}${OWN_CONFIG}`)
+    .replace(RELEASE_SIGNED_WITH_DEBUG, (_, before: string) => `${before}aevenSigningFile != null ? signingConfigs.release : signingConfigs.debug\n`)
+  return gradle
 })
 
 const appId = process.env['AEVEN_MOBILE_APP_ID'] ?? 'io.aeven.app'
@@ -103,6 +146,10 @@ const config: ExpoConfig = {
     package: appId,
     versionCode: Number(build),
     adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#ffffff' },
+    // The sign-in, in the web views' cookies and the app's storage, stays on its phone, as on the iPhone.
+    allowBackup: false,
+    // React Native's developer menu draws over other apps; its debug build states the permission itself.
+    blockedPermissions: ['android.permission.SYSTEM_ALERT_WINDOW'],
     permissions: ['android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'],
     ...(googleServicesFile === undefined ? {} : { googleServicesFile }),
   },
@@ -132,6 +179,8 @@ const config: ExpoConfig = {
     }],
     withoutFocusHighlight as never,
     withTextLaidOutOnce as never,
+    withoutUnusedResources as never,
+    withOwnSigningKey as never,
   ],
 }
 

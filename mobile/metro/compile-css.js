@@ -13,25 +13,19 @@ const postcss = require('postcss')
 /** Marks a class written inside `:global(...)`, which keeps its own name. */
 const GLOBAL_MARK = '__global__'
 
+/** Comments and strings, which are passed over whole, then what {@link markGlobals} looks for. */
+const TOKEN = /\/\*[^]*?\*\/|"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'|:global\(|[()]|\.(-?[A-Za-z_][\w-]*)/gu
+
 /** Unwrap `:global(...)`, marking the class names inside it. */
 function markGlobals(css) {
-  let out = ''
-  let at = 0
-  for (;;) {
-    const start = css.indexOf(':global(', at)
-    if (start === -1) return out + css.slice(at)
-    out += css.slice(at, start)
-    let depth = 1
-    let end = start + ':global('.length
-    while (end < css.length && depth > 0) {
-      if (css[end] === '(') depth++
-      else if (css[end] === ')') depth--
-      end++
-    }
-    const inner = css.slice(start + ':global('.length, end - 1)
-    out += inner.replaceAll(/\.(-?[A-Za-z_][\w-]*)/gu, `.${GLOBAL_MARK}$1`)
-    at = end
-  }
+  /** Brackets open inside the `:global(` being read, itself included; 0 outside one. */
+  let depth = 0
+  return css.replaceAll(TOKEN, (text, name) => {
+    if (depth === 0) { if (text === ':global(') depth = 1; return depth === 1 ? '' : text }
+    if (text.endsWith('(')) depth++
+    else if (text === ')' && --depth === 0) return ''
+    return name === undefined ? text : `.${GLOBAL_MARK}${name}`
+  })
 }
 
 /** Write nested rules out with their parents' selectors; a sheet without any stays as it is. */
@@ -72,6 +66,7 @@ function selectorCompiler(scopeClass) {
     const parts = [compound()]
     const combinators = []
     let pseudoElement
+    let ids = 0
     for (const part of node.children) {
       const current = parts[parts.length - 1]
       switch (part.type) {
@@ -87,6 +82,7 @@ function selectorCompiler(scopeClass) {
           break
         case 'IdSelector':
           current.a.push(['id', '=', part.name])
+          ids++
           break
         case 'AttributeSelector': {
           const value = part.value === null ? undefined : part.value.type === 'String' ? part.value.value : part.value.name
@@ -113,7 +109,7 @@ function selectorCompiler(scopeClass) {
     }
     const chain = parts.reverse()
     const links = combinators.reverse()
-    const compiled = { m: chain[0], s: specificity(chain) }
+    const compiled = { m: chain[0], s: specificity(chain, ids) }
     if (chain.length > 1) compiled.u = chain.slice(1).map((entry, index) => [links[index], entry])
     if (pseudoElement !== undefined) compiled.e = pseudoElement
     return compiled
@@ -121,8 +117,10 @@ function selectorCompiler(scopeClass) {
   return complex
 }
 
-function specificity(chain) {
-  let classes = 0
+/** The weight of a selector: 10000 for an id, 100 for a class, an attribute or a pseudo-class, 1 for a tag. */
+function specificity(chain, ids) {
+  // An id stands in its compound as an attribute, which counts one class of its weight.
+  let classes = ids * 99
   let types = 0
   for (const entry of chain) {
     if (entry.t !== undefined) types++

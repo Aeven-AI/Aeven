@@ -6,7 +6,7 @@
  * below it, but every match below it stands.
  */
 
-import { getEnv, invalidateMatches, matchesMedia, matchVersion } from './env'
+import { getEnv, invalidateMatches, matchVersion, ruleApplies } from './env'
 
 type AttributeTest = readonly [name: string, operator?: string, value?: string]
 type Pseudo = readonly [name: string, argument?: string | readonly Selector[]]
@@ -110,7 +110,7 @@ const names = new Map<string, Names>()
 function namesOf(className: string): Names {
   let known = names.get(className)
   if (known === undefined) {
-    const list = className.split(/\s+/u).filter(Boolean)
+    const list = [...new Set(className.split(/\s+/u))].filter(Boolean)
     const [low, high] = filterOf(list)
     names.set(className, known = { list, low, high })
   }
@@ -218,7 +218,7 @@ let mediaVersion = -1
 export function media(query: string): boolean {
   if (mediaVersion !== matchVersion()) { mediaCache.clear(); mediaVersion = matchVersion() }
   let result = mediaCache.get(query)
-  if (result === undefined) mediaCache.set(query, result = matchesMedia(query))
+  if (result === undefined) mediaCache.set(query, result = ruleApplies(query))
   return result
 }
 
@@ -556,9 +556,12 @@ function climb(node: Matchable, up: NonNullable<Selector['u']>, at: number): boo
   const [combinator, compound] = step
   if (combinator === '+' || combinator === '~') {
     // Siblings share what stands above them.
-    if (combinator === '~' && ((node.position?.behind ?? 0) & behindBit(compound)) !== 0) return climb(node, up, at + 1)
-    const previous = node.position?.previous
-    return previous !== undefined && matchesCompound(previous, compound) && climb(previous, up, at + 1)
+    if (combinator === '~' && ((node.position?.behind ?? 0) & (behindBits.get(compound) ?? 0)) !== 0) return climb(node, up, at + 1)
+    for (let previous = node.position?.previous; previous !== undefined; previous = previous.position?.previous) {
+      if (matchesCompound(previous, compound) && climb(previous, up, at + 1)) return true
+      if (combinator === '+') return false
+    }
+    return false
   }
   for (let ancestor: Matchable | undefined = node.parent; ancestor !== undefined; ancestor = ancestor.parent) {
     if (matchesCompound(ancestor, compound) && climb(ancestor, up, at + 1)) return true

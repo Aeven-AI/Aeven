@@ -6,6 +6,7 @@ import androidx.webkit.WebViewFeature
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlin.concurrent.thread
 
 /**
  * Clears the cookies of the pages visited in the app's browser. The app's own requests keep their sign-in in the same
@@ -25,8 +26,8 @@ class AevenCookiesModule : Module() {
       val kept = urls.associateWith { CookieManagerCompat.getCookieInfo(manager, it) }
       manager.removeAllCookies {
         for ((url, cookies) in kept) for (cookie in cookies) manager.setCookie(url, cookie)
-        manager.flush()
-        promise.resolve(null)
+        // Writes to the disk, which the main thread does not wait for.
+        thread(name = "cookies") { manager.flush(); promise.resolve(null) }
       }
     }.runOnQueue(expo.modules.kotlin.functions.Queues.MAIN)
   }

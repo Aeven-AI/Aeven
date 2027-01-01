@@ -40,6 +40,25 @@ function decodeText(bytes: Uint8Array): string | undefined {
   }
 }
 
+/** How long a walk through folders holds the app before other work runs: half a frame. */
+const WALK_MS = 8
+
+/**
+ * Lets other work run during a walk through folders, each of whose listings holds the app until it is read.
+ * @param signal - ends the walk.
+ * @returns what the walk awaits before each folder; it rejects once the walk is ended.
+ */
+export function breather(signal?: AbortSignal): () => Promise<void> {
+  let since = Date.now()
+  return async () => {
+    signal?.throwIfAborted()
+    if (Date.now() - since < WALK_MS) return
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0) })
+    signal?.throwIfAborted()
+    since = Date.now()
+  }
+}
+
 /** The path a `file://` address names. */
 const pathOf = (uri: string): string => decodeURIComponent(uri.replace(/^file:\/\//u, '')).replace(/\/+$/u, '')
 
@@ -88,15 +107,20 @@ export function phoneFiles(folder: Directory) {
     return { text, bytes: bytes.length, version: await found.digest('SHA-256') }
   }
 
-  /** A name a new entry may take in a folder, refusing separators and the two dot names. */
-  const named = (parent: string, name: string): string => {
+  /**
+   * A name an entry may take in a folder, refusing separators and the two dot names. `from` is the entry a rename gives
+   * it to: storage that takes two letter cases for one name, as the iOS simulator's does, finds that entry under the
+   * new name, so its folder's listing decides.
+   */
+  const named = (parent: string, name: string, from?: string): string => {
     const trimmed = name.trim()
     if (trimmed === '' || trimmed === '.' || trimmed === '..' || /[/\\\0]/u.test(trimmed)) {
       throw new Refusal('workspace-file/invalid-name', `"${name}" is not a name an entry can take`, { name })
     }
     if (kindOf(parent) !== 'directory') throw new Refusal('workspace-file/not-directory', `"${parent}" is not a folder`, { path: parent })
     const path = parent === '' ? trimmed : `${parent}/${trimmed}`
-    if (kindOf(path) !== undefined) throw new Refusal('workspace-file/exists', `"${path}" exists already`, { path })
+    const recased = from !== undefined && path.toLowerCase() === from.toLowerCase() && !directory(parent).list().some(child => child.name === trimmed)
+    if (!recased && kindOf(path) !== undefined) throw new Refusal('workspace-file/exists', `"${path}" exists already`, { path })
     return path
   }
   const parentOf = (path: string): string => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
@@ -162,14 +186,16 @@ export function phoneFiles(folder: Directory) {
     changes: async function* (): AsyncGenerator<{ readonly changes: readonly never[] }> {
       throw Object.assign(new Error('a folder on the phone reports no changes'), { code: 'workspace-file/unsupported' })
     },
-    count: (_session: string, asked: string) => answer(() => {
+    count: (_session: string, asked: string, signal?: AbortSignal) => answer(async () => {
       const path = relative(asked)
       const kind = kindOf(path)
       if (kind === undefined) throw missing(path)
       if (kind !== 'directory') return { items: 0, capped: false }
       let items = 0
       const queue = [directory(path)]
+      const breathe = breather(signal)
       for (let head = 0; head < queue.length; head++) {
+        await breathe()
         for (const child of (queue[head] as Directory).list()) {
           items += 1
           if (items >= COUNT_MAX_ITEMS) return { items, capped: true }
@@ -192,7 +218,8 @@ export function phoneFiles(folder: Directory) {
       const from = relative(asked)
       const kind = kindOf(from)
       if (kind === undefined || from === '') throw missing(from)
-      const to = named(parentOf(from), name)
+      if (name.trim() === nameOf(from)) return { path: from }
+      const to = named(parentOf(from), name, from)
       if (kind === 'directory') await directory(from).move(directory(to))
       else await file(from).move(file(to))
       return { path: to }
@@ -222,15 +249,17 @@ export function phoneFiles(folder: Directory) {
       else file(path).delete()
       return { trashed: false }
     }),
-    search: (_session: string, query: string, asked: string) => answer(() => {
+    search: (_session: string, query: string, asked: string, signal?: AbortSignal) => answer(async () => {
       const needle = query.trim().toLowerCase()
       if (needle.length === 0) return { hits: [], truncated: false }
       const start = relative(asked)
       const byPath = needle.includes('/')
       const hits: Array<{ path: string; type: 'file' | 'directory' }> = []
       const queue = [{ at: directory(start), path: '' }]
+      const breathe = breather(signal)
       for (let head = 0; head < queue.length; head++) {
         if (head >= SEARCH_MAX_DIRECTORIES) return { hits, truncated: true }
+        await breathe()
         const next = queue[head] as { at: Directory; path: string }
         let children: Array<Directory | File> = []
         try {

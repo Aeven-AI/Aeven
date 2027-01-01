@@ -22,7 +22,7 @@ const SHARP = 'data-arriving-sharp'
 const SENDING = 'data-sending'
 /** On the rows the conversation had at the press, which that rule must leave alone. */
 const ARRIVED = 'data-arrived'
-/** How long after a press on send the conversation is watched for the message's row. */
+/** How long after a press on send the conversation is watched for the message's row, and the row for its place on the screen. */
 const WATCH_MS = 3000
 /** The longest a row waits for the keyboard to have gone, counted from the press on send. */
 const KEYBOARD_MS = 250
@@ -79,13 +79,15 @@ function take(): void {
   })
 }
 
-/** Settles once the row's bubble is on the screen, clear and out of focus. */
+/** Settles once the row's bubble is on the screen, clear and out of focus, or has had {@link WATCH_MS} for it: a row can leave before. */
 function seen(row: DomElement, tries: number): Promise<void> {
   return new Promise((done) => {
     requestAnimationFrame(() => {
       const tag = (row.querySelector(`.${message.bubble as string}`)?.native as { readonly __nativeTag?: number } | undefined)?.__nativeTag
       if (tag === undefined && tries < 12) { void seen(row, tries + 1).then(done); return }
-      onSeen(tag, done)
+      const forget = onSeen(tag, () => { end() })
+      const late = setTimeout(() => { end() }, WATCH_MS)
+      const end = (): void => { forget(); clearTimeout(late); done() }
     })
   })
 }

@@ -272,6 +272,8 @@ interface TransitionRow { readonly property: string; readonly duration: string; 
  */
 export function transitionRows(css: Longhands): readonly TransitionRow[] {
   const text = css['transition']
+  // Most styles state none.
+  if ((text === undefined || text === 'none' || text === 'inherit') && css['transition-property'] === undefined) return []
   const stated = text === undefined || text === 'none' || text === 'inherit' ? [] : split(text, ',').map((row) => {
     const parts = split(row)
     const times = parts.filter(part => /^(?:[\d.]+m?s$|calc\()/u.test(part))
@@ -462,6 +464,12 @@ function restValue(property: string, box: Style, other: Style | undefined): unkn
   return 0
 }
 
+/** A factor of `scale`, written as a number or a percentage; one that cannot be read scales nothing. */
+function factor(text: string | undefined, context: { em: number }): number {
+  const value = text === undefined ? undefined : length(text, context)
+  return value === undefined ? 1 : value.pct !== 0 ? value.pct / 100 : value.px
+}
+
 function native(value: Length): number | `${number}%` { return value.pct !== 0 ? `${value.pct}%` : value.px }
 
 function transforms(css: Longhands, context: { em: number }): Record<string, unknown>[] {
@@ -475,7 +483,7 @@ function transforms(css: Longhands, context: { em: number }): Record<string, unk
   const { translate, rotate, scale, transform } = css
   if (translate !== undefined && translate !== 'none') { const [x, y] = split(translate); move('translateX', x); move('translateY', y) }
   if (rotate !== undefined && rotate !== 'none') out.push({ rotate })
-  if (scale !== undefined && scale !== 'none') out.push({ scale: Number(split(scale)[0]) })
+  if (scale !== undefined && scale !== 'none') out.push({ scale: factor(split(scale)[0], context) })
   if (transform !== undefined && transform !== 'none') {
     for (const [, name = '', raw = ''] of transform.matchAll(/([a-zA-Z0-9]+)\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)/gu)) {
       const args = split(raw, ',')
@@ -483,9 +491,9 @@ function transforms(css: Longhands, context: { em: number }): Record<string, unk
         case 'translate': case 'translate3d': move('translateX', args[0]); move('translateY', args[1]); break
         case 'translateX': move('translateX', args[0]); break
         case 'translateY': move('translateY', args[0]); break
-        case 'scale': case 'scale3d': if (args[1] === undefined) out.push({ scale: Number(args[0]) }); else out.push({ scaleX: Number(args[0]) }, { scaleY: Number(args[1]) }); break
-        case 'scaleX': out.push({ scaleX: Number(args[0]) }); break
-        case 'scaleY': out.push({ scaleY: Number(args[0]) }); break
+        case 'scale': case 'scale3d': if (args[1] === undefined) out.push({ scale: factor(args[0], context) }); else out.push({ scaleX: factor(args[0], context) }, { scaleY: factor(args[1], context) }); break
+        case 'scaleX': out.push({ scaleX: factor(args[0], context) }); break
+        case 'scaleY': out.push({ scaleY: factor(args[0], context) }); break
         case 'rotate': case 'rotateZ': out.push({ rotate: args[0] === '0' ? '0deg' : args[0] }); break
         case 'rotateX': out.push({ rotateX: args[0] }); break
         case 'rotateY': out.push({ rotateY: args[0] }); break
@@ -618,14 +626,17 @@ function size(css: Longhands, box: Style, context: { em: number }): void {
  * that fills it is held by both edges instead.
  */
 function fill(css: Longhands, box: Style, outer: Computed): void {
-  const pads = (one: string, other: string): boolean => [outer.box[one], outer.box[other]].some(value => value !== undefined && value !== 0)
   const free = (side: string): boolean => (css[side] ?? 'auto') === 'auto'
-  if (box.width === '100%' && pads('paddingLeft', 'paddingRight')) {
-    const centred = outer.flex && (outer.css['flex-direction']?.startsWith('column') === true ? outer.css['align-items'] : outer.css['justify-content']) === 'center'
-    if (free('left') && free('right') ? centred : box.left === 0 || (free('left') && box.right === 0)) { delete box.width; box.left = 0; box.right = 0 }
+  if (box.width === '100%' && pads(outer, 'paddingLeft', 'paddingRight')) {
+    if (free('left') && free('right') ? centres(outer) : box.left === 0 || (free('left') && box.right === 0)) { delete box.width; box.left = 0; box.right = 0 }
   }
-  if (box.height === '100%' && pads('paddingTop', 'paddingBottom') && (box.top === 0 || (free('top') && box.bottom === 0))) { delete box.height; box.top = 0; box.bottom = 0 }
+  if (box.height === '100%' && pads(outer, 'paddingTop', 'paddingBottom') && (box.top === 0 || (free('top') && box.bottom === 0))) { delete box.height; box.top = 0; box.bottom = 0 }
 }
+const pads = ({ box }: Computed, one: string, other: string): boolean => [box[one], box[other]].some(value => value !== undefined && value !== 0)
+/** Whether a box seats in the middle of its width what states no side of its own. */
+const centres = ({ flex, css }: Computed): boolean => flex && (css['flex-direction']?.startsWith('column') === true ? css['align-items'] : css['justify-content']) === 'center'
+/** What {@link fill} reads of the box around, as a key. */
+const fills = (outer: Computed): string => outer.box.position === 'static' ? '' : `${pads(outer, 'paddingLeft', 'paddingRight')}/${pads(outer, 'paddingTop', 'paddingBottom')}/${centres(outer)}`
 const OFFSETS: Readonly<Record<string, string>> = { top: 'Top', right: 'Right', bottom: 'Bottom', left: 'Left' }
 
 // Baselines are aligned in `elements.tsx`: the native layout's own baseline alignment aborts debug builds.
@@ -733,7 +744,7 @@ function handsOn(style: Computed): string {
   let key = handed.get(style)
   if (key !== undefined) return key
   const { css } = style
-  key = `${style.fontSize}|${style.display}|${style.definite}|${style.fits}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}|${style.columns}`
+  key = `${style.fontSize}|${style.display}|${style.definite}|${style.fits}|${style.margin}|${passesMargin(style)}|${css['flex-direction']}|${css['align-items']}|${css['pointer-events']}|${style.columns}|${css['grid-template-rows']}|${fills(style)}`
   for (const name of INHERITED) key += `|${css[name]}`
   handed.set(style, key)
   return key
@@ -776,7 +787,9 @@ export function compute(node: StyleNode): Computed {
   const set = node.rules()
   const borrowed = set.borrows || (node.inline !== undefined && Object.entries(node.inline).some(([name, value]) => borrows(name, value)))
   let key = `${node.pseudoOf === undefined ? node.tag : ':'}|${set.id}|${parent === undefined ? '' : borrowed ? `=${idOf(parent)}` : legacy(parent)}|${outer === undefined ? '' : outer === parent ? '^' : legacy(outer)}|${node.inlineKey()}`
-  if (node.position !== undefined) key += `|${node.position.index === 0}|${node.position.above}`
+  // Only the rows of a grid that share its height tell places after the first apart.
+  if (node.position !== undefined) key += `|${outer?.css['grid-template-rows']?.includes('fr') === true ? node.position.index : node.position.index === 0}|${node.position.above}`
+  if (node.match.attributes['data-leaving'] !== undefined) key += '|leaving'
   let style = shared.get(key)
   if (style === undefined) shared.set(key, style = cascade(node, set, parent, outer, version))
   node.computed = style

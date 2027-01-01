@@ -10,10 +10,10 @@ import { CameraView } from 'expo-camera'
 import { useVideoPlayer, VideoView } from 'expo-video'
 import type { CameraStream } from '../native/camera-capture'
 import type { Computed } from './computed'
-import { dispatch, DomEvent, window, type DomElement } from './document'
+import { addressOf, dispatch, DomEvent, window, type DomElement } from './document'
 
 export const absolute = (source: string): string => {
-  const served = new URL(source, window.location.href).href
+  const served = addressOf(source)
   // A film or a sound of a workspace that is kept on the phone plays from the phone.
   return typeof window.fileOnPhone === 'function' ? (window.fileOnPhone as (url: string) => string)(served) : served
 }

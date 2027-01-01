@@ -1,8 +1,7 @@
 /** `Image` and `DOMParser`: constructors the client uses apart from the mounted tree. */
 
 import { Image as NativeImage } from 'react-native'
-import { DOMParser as PageParser } from 'linkedom'
-import { DomEvent, DomTarget, window } from './document'
+import { addressOf, DomEvent, DomTarget, window } from './document'
 
 /** `new Image()`: loads a picture ahead of its use, into the cache mounted images read. */
 export class PictureLoader extends DomTarget {
@@ -17,7 +16,7 @@ export class PictureLoader extends DomTarget {
   constructor(public width = 0, public height = 0) { super() }
   get src(): string { return this.address }
   set src(value: string) {
-    this.address = new URL(value, window.location.href).href
+    this.address = addressOf(value)
     this.complete = false
     this.work = this.load(this.address)
     // `decode()` reports the failure to whoever asks; the events tell everyone else.
@@ -43,4 +42,11 @@ export class PictureLoader extends DomTarget {
   }
 }
 
-export { PageParser }
+/** `DOMParser`. The library behind it is loaded by the first page that is read, not as the app starts. */
+export class PageParser {
+  parseFromString(text: string, type: string): unknown {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- an import would load it with the app
+    const { DOMParser } = require('linkedom') as typeof import('linkedom')
+    return new DOMParser().parseFromString(text, type as 'text/html')
+  }
+}

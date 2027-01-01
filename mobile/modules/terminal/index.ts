@@ -30,6 +30,8 @@ export interface TerminalViewProps extends ViewProps {
   /** `[columns, rows]` of the shell, or empty to draw as many as fit. */
   readonly sharedGrid: readonly number[]
   readonly onInput: (event: NativeSyntheticEvent<{ readonly data: string }>) => void
+  /** Text from the clipboard, which a program can be told apart from typing. */
+  readonly onPaste: (event: NativeSyntheticEvent<{ readonly text: string }>) => void
   /** Told the grid that fits the view. */
   readonly onResize: (event: NativeSyntheticEvent<{ readonly cols: number; readonly rows: number }>) => void
   readonly onFocused: (event: NativeSyntheticEvent<{ readonly focused: boolean }>) => void

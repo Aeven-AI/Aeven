@@ -290,6 +290,8 @@ function Lines({ element }: { readonly element: DomElement }): ReactNode {
   const [lift] = useState(() => new Animated.Value(0))
   const scrolled = useRef<(event: NativeSyntheticEvent<NativeScrollEvent>) => void>(() => {})
   const lifted = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { y: lift } } }], { useNativeDriver: true, listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => { scrolled.current(event) } }), [lift])
+  const slid = useRef<(event: NativeSyntheticEvent<NativeScrollEvent>) => void>(() => {})
+  const sideslip = useMemo(() => Animated.event([{ nativeEvent: { contentOffset: { x: slide } } }], { useNativeDriver: true, listener: (event: NativeSyntheticEvent<NativeScrollEvent>) => { slid.current(event) } }), [slide])
   const list = useRef<InstanceType<typeof VirtualizedList>>(null)
   const sideways = useRef<ComponentRef<typeof Animated.ScrollView>>(null)
   const view = useRef<Window>({ top: 0, left: 0, height: 0, width: 0 })
@@ -353,6 +355,7 @@ function Lines({ element }: { readonly element: DomElement }): ReactNode {
   )
   if (wrapped) return rows
   const across = gutter + longest * letter + Number(look.line.box.paddingRight ?? 0)
+  slid.current = ({ nativeEvent: { contentOffset: { x }, layoutMeasurement } }) => { view.current.left = x; onEdges(x > 0, x + layoutMeasurement.width < across - 1, gutter) }
   const width: ViewStyle = { minWidth: '100%', width: across }
   const scroll = (down: number, right: number): void => {
     const top = Math.min(Math.max(view.current.top + down, 0), Math.max(0, look.top + doc.lines * height + look.bottom - view.current.height))
@@ -363,7 +366,7 @@ function Lines({ element }: { readonly element: DomElement }): ReactNode {
   return (
     <View style={FILL}>
     <Animated.ScrollView ref={sideways} horizontal showsHorizontalScrollIndicator={false} overScrollMode="never" keyboardShouldPersistTaps="always" style={FILL} contentContainerStyle={width} nestedScrollEnabled
-      scrollEventThrottle={16} onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: slide } } }], { useNativeDriver: true, listener: ({ nativeEvent: { contentOffset: { x }, layoutMeasurement } }: NativeSyntheticEvent<NativeScrollEvent>) => { view.current.left = x; onEdges(x > 0, x + layoutMeasurement.width < across - 1, gutter) } })}
+      scrollEventThrottle={16} onScroll={sideslip}
       onLayout={({ nativeEvent: { layout } }) => { view.current.width = layout.width; onEdges(false, layout.width < across - 1, gutter) }}>
       {rows}
     </Animated.ScrollView>

@@ -45,8 +45,9 @@ export function invalidateMatches(): void { matchEpoch++; invalidateStyles() }
 /** Restyle everything: the window, a theme attribute on the document, or the sheet set changed. */
 export function invalidateStyles(): void {
   version++
-  for (const listener of [...listeners]) listener()
+  tell()
 }
+function tell(): void { for (const listener of [...listeners]) listener() }
 
 export function subscribeStyles(listener: () => void): () => void {
   listeners.add(listener)
@@ -75,21 +76,37 @@ export function coverFoot(points: number): void {
 
 /** Replace the changed window facts; an unchanged set is ignored. */
 export function updateEnv(next: Partial<StyleEnv>): void {
+  const before = { env, whole: whole.height }
   whole = { height: next.height ?? whole.height, insets: next.insets ?? whole.insets }
   const merged = { ...env, ...next, height: whole.height - Math.max(0, keyboard - whole.insets.bottom), insets: whole.insets, lowered: lowered() }
-  const same = (Object.keys(merged) as (keyof StyleEnv)[]).every(key => key === 'insets'
+  const turnsDark = merged.dark !== env.dark
+  const same = (Object.keys(merged) as (keyof StyleEnv)[]).every(key => key === 'dark' || (key === 'insets'
     ? (['top', 'right', 'bottom', 'left'] as const).every(side => merged.insets[side] === env.insets[side])
-    : merged[key] === env[key])
-  if (same) return
-  if (merged.width !== env.width || merged.height !== env.height || merged.dark !== env.dark || merged.reducedMotion !== env.reducedMotion) matchEpoch++
+    : merged[key] === env[key]))
+  if (same && !turnsDark) return
   env = merged
+  // The phone's own mode is a matter for the rules that ask about it: where none does, only a page's own question
+  // about it, as the theme's, is answered anew.
+  const turned = turnsDark && rulesTurned('prefers-color-scheme')
+  if (same && !turned) { tell(); return }
+  // A keyboard changes the page's height alone, which hardly any rule asks about: the others need no matching again.
+  const moved = env.width !== before.env.width || whole.height !== before.whole || turned || env.reducedMotion !== before.env.reducedMotion
+  if (moved || (env.height !== before.env.height && rulesTurned('-height'))) matchEpoch++
   invalidateStyles()
 }
 
 /** Evaluate a media query list against the current window of a touch device. */
-export function matchesMedia(query: string): boolean {
-  return splitTop(query.toLowerCase(), /^,/u).some(part => evaluate(part.trim()))
+export function matchesMedia(query: string): boolean { return splitTop(query.toLowerCase(), /^,/u).some(part => evaluate(part.trim())) }
+/** The same for a rule of a style sheet: its answer is remembered where it can turn without the window's width. */
+export function ruleApplies(query: string): boolean {
+  const result = matchesMedia(query)
+  if (query.includes('-height') || query.includes('prefers-color-scheme')) ruleAnswers.set(query, result)
+  return result
 }
+/** The queries of rules about the page's height and the phone's mode asked so far, with their last answers. */
+const ruleAnswers = new Map<string, boolean>()
+/** @returns whether any of them that names a feature has another answer now. Asks them all, so that each answer kept is of this window. */
+function rulesTurned(feature: string): boolean { return [...ruleAnswers].filter(([query, before]) => query.includes(feature) && ruleApplies(query) !== before).length > 0 }
 
 function splitTop(text: string, separator: RegExp): string[] {
   const out: string[] = []

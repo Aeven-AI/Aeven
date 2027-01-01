@@ -1,13 +1,13 @@
 /** The native view the whole client draws in: window facts, touches turned into web events, and body-level popups. */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react'
-import { AccessibilityInfo, AppState, Dimensions, useColorScheme, View, type GestureResponderEvent } from 'react-native'
+import { AccessibilityInfo, Appearance, AppState, Dimensions, View, type GestureResponderEvent } from 'react-native'
 import { BackdropSource } from '../../modules/motion'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { setBackgroundColorAsync } from 'expo-system-ui'
 import { compute } from './computed'
 import { busyFor, dispatch, document, DomEvent, window, type DomElement } from './document'
-import { behindPopups, BodyPortals, mark, owners, QUIET_MS, restyleInside, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
+import { behindPopups, BodyPortals, mark, owners, QUIET_MS, restylePage, setContainer, stylePage, SurroundingsContext, useStyleVersion } from './elements'
 import { getEnv, updateEnv } from './env'
 import { beforePaint } from './priority'
 import { mounted } from './react-dom'
@@ -130,7 +130,6 @@ export function DomRoot({ container, children }: { container: DomElement; childr
   const version = useStyleVersion()
   const contents = useMemo(() => ({ element: container, inText: false }), [container])
   const insets = useSafeAreaInsets()
-  const scheme = useColorScheme()
   const content = useSyncExternalStore(subscribe, () => mounted.content)
   const touches = useTouches()
 
@@ -145,12 +144,14 @@ export function DomRoot({ container, children }: { container: DomElement; childr
     })
     const motion = AccessibilityInfo.addEventListener('reduceMotionChanged', (reducedMotion) => { updateEnv({ reducedMotion }) })
     void AccessibilityInfo.isReduceMotionEnabled().then((reducedMotion) => { updateEnv({ reducedMotion }) })
-    return () => { size.remove(); app.remove(); motion.remove() }
+    // At once: "system" has the page's theme wait for this answer.
+    const mode = Appearance.addChangeListener(({ colorScheme }) => { updateEnv({ dark: colorScheme === 'dark' }) })
+    return () => { size.remove(); app.remove(); motion.remove(); mode.remove() }
   }, [])
   useEffect(() => {
     const { width, height } = Dimensions.get('window')
-    updateEnv({ width, height, insets: { top: insets.top, right: insets.right, bottom: insets.bottom, left: insets.left }, dark: scheme === 'dark' })
-  }, [insets.top, insets.right, insets.bottom, insets.left, scheme])
+    updateEnv({ width, height, insets: { top: insets.top, right: insets.right, bottom: insets.bottom, left: insets.left }, dark: Appearance.getColorScheme() === 'dark' })
+  }, [insets.top, insets.right, insets.bottom, insets.left])
 
   stylePage()
   const body = document.body.node as StyleNode
@@ -164,7 +165,7 @@ export function DomRoot({ container, children }: { container: DomElement; childr
   // The window shows wherever the page is not, such as behind a leaving keyboard.
   useEffect(() => { if (typeof ground === 'string') void setBackgroundColorAsync(ground) }, [ground])
   // The window, the theme or the sheets changed: what is mounted follows without rendering the application again.
-  useLayoutEffect(() => { restyleInside(document.body) }, [version])
+  useLayoutEffect(restylePage, [version])
   return (
     <View style={{ flex: 1, backgroundColor: ground }} {...touches}>
       <BackdropSource ref={seat(behindPopups, 'current')} style={FILL}>

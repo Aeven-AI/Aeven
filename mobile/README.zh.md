@@ -21,6 +21,8 @@ iOS 模拟器不需要签名团队：`npx expo run:ios --device <simulator id>`�
 
 `EXPO_PUBLIC_AEVEN_ORIGIN` 让应用指向另一个部署，`AEVEN_MOBILE_APP_ID` 更改 bundle identifier 和 Android 包名（默认 `io.aeven.app`）。`EXPO_PUBLIC_AEVEN_INSPECT=1` 会把 [src/dom/inspect.ts](src/dom/inspect.ts) 的检查器构建进去，它执行以 `aeven://inspect/…` 链接发来的 JavaScript；给个人手机的构建不包含它。
 
+要分发的 Android 构建使用 Æven 自己的密钥签名。`AEVEN_ANDROID_SIGNING_FILE` 是一个属性文件的绝对路径，文件中包含 `storeFile`（与它位于同一目录）、`storePassword`、`keyAlias` 和 `keyPassword`；用 Gradle 构建发布版时设置它。不设置时，发布版使用 React Native 公开的调试密钥签名，只能用于在自己的设备上测量。Android 只允许用同一密钥签名的更新覆盖已安装的应用，因此绝不能丢失该密钥。
+
 ## 工作方式
 
 - **客户端的代码就是应用。** [src/roster.ts](src/roster.ts) 按 Web 应用的 Host 提供的顺序列出客户端插件；[metro.config.js](metro.config.js) 从 `packages/` 解析它们，并把少数需要浏览器的模块替换为 [src/native/](src/native/) 下的模块。

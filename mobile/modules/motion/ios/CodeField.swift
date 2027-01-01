@@ -43,7 +43,8 @@ final class CodeField: NSObject, NSLayoutManagerDelegate {
     _ layoutManager: NSLayoutManager, boundingBoxForControlGlyphAt glyphIndex: Int, for textContainer: NSTextContainer,
     proposedLineFragment proposedRect: CGRect, glyphPosition: CGPoint, characterIndex: Int
   ) -> CGRect {
-    let font = layoutManager.textStorage?.attribute(.font, at: characterIndex, effectiveRange: nil) as? UIFont
+    let text = layoutManager.textStorage.flatMap { characterIndex < $0.length ? $0 : nil }
+    let font = text?.attribute(.font, at: characterIndex, effectiveRange: nil) as? UIFont
     let blank = (" " as NSString).size(withAttributes: font.map { [.font: $0] } ?? [:]).width
     let step = max(blank * columns, 1)
     let x = glyphPosition.x - textContainer.lineFragmentPadding

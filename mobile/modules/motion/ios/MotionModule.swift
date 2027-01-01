@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import ImageIO
 import ObjectiveC
 import UIKit
 
@@ -18,6 +19,8 @@ private final class BeforeFrame {
     CFRunLoopAddObserver(CFRunLoopGetMain(), made, .commonModes)
     observer = made
   }
+
+  deinit { if let observer = observer { CFRunLoopObserverInvalidate(observer) } }
 }
 
 /// Commands to views, kept until React Native has mounted the view they name: a movement then starts in the frame that
@@ -42,40 +45,106 @@ private final class Orders {
   }
 }
 
+/// How far down its scroller's content a view stands, without what only moves it on the screen.
+private func down(_ view: UIView) -> (y: Double, scroller: UIScrollView)? {
+  var y = 0.0
+  var box = view
+  while let parent = box.superview {
+    if let scroller = parent as? UIScrollView { return (y, scroller) }
+    y += Double(box.center.y - box.bounds.height * box.layer.anchorPoint.y)
+    box = parent
+  }
+  return nil
+}
+
 /// A scroll in the time and on the curve browsers give `behavior: 'smooth'`. A finger, or any other scroll, ends it.
+/// Stretches on its way without rows yet are passed over: the screen before them is followed by the one after them.
 private final class Glide: Ticking {
   private weak var view: UIScrollView?
-  private var from: Double
+  /// Where it stands between two pixels.
+  private var place: Double
   private var to: Double
   private var at: Double
+  /// How much of the curve has passed.
+  private var gone = 0.0
+  /// The stretches of content without rows yet, topmost first, as JavaScript last told them.
+  private var holes: [Hole] = []
+  struct Hole { let top: Double; let bottom: Double }
   private let floor: Bool
   private let ms: Double
   private var since = -1.0
   private static let curve = curveOf(["bezier": [0.4, 0, 0, 1]])
+  /// For a way whose rows are still coming in: it gathers speed more slowly, so that they are there when it arrives.
+  private static let gentle = curveOf(["bezier": [0.6, 0, 0.2, 1]])
+  private var waits = false
+  private var ended = false
+  /// Runs when it has passed over rows: what is in sight now is new.
+  var passed: () -> Void = {}
 
   init(_ view: UIScrollView, to: Double, floor: Bool, ms: Double) {
     self.view = view
     self.to = to
     self.floor = floor
     self.ms = ms
-    from = Double(view.contentOffset.y)
-    at = from
+    place = Double(view.contentOffset.y)
+    at = place
+  }
+
+  func pass(_ holes: [Hole]) {
+    if since < 0 { waits = !holes.isEmpty }
+    self.holes = holes
   }
 
   func tick(_ now: Double) -> Bool {
-    guard let view = view, !view.isTracking, abs(Double(view.contentOffset.y) - at) < 1 else { return false }
+    guard let view = view, !view.isTracking, abs(Double(view.contentOffset.y) - at) < 1 else { ended = true; return false }
     if since < 0 { since = now - 8 }
+    var over = false
     let end = max(0, Double(view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height))
     let share = min(max((now - since) / ms, 0), 1)
-    view.contentOffset.y = CGFloat(from + ((floor ? end : min(to, end)) - from) * Glide.curve(share))
+    let goal = floor ? end : min(to, end)
+    let part = (waits ? Glide.gentle : Glide.curve)(share)
+    if share >= 1 || part >= 1 {
+      place = goal
+    } else {
+      // Each step is its part of the way that is left, so a way that grows or shrinks meanwhile changes the speed and not the place.
+      let room = Double(view.bounds.height)
+      let ahead = goal <= place ? [] : holes.filter { $0.bottom > place && $0.top < goal + room }
+      // A row above that changed its height can have moved an empty one into the screen: it is left at once.
+      let left = ahead.reduce(0.0) { $1.bottom <= goal ? $0 + $1.bottom - max($1.top - room, place) : $0 }
+      var next = place + max(0, abs(goal - place) - left) * (part - gone) / (1 - gone) * (goal < place ? -1 : 1)
+      for hole in ahead where next > hole.top - room {
+        // What it ends on is not in yet: it waits before the empty rows.
+        if hole.bottom > goal { next = max(place, hole.top - room); break }
+        next = min(goal, hole.bottom + next - max(place, hole.top - room))
+        over = true
+      }
+      place = next
+    }
+    gone = part
+    view.contentOffset.y = CGFloat(place)
     at = Double(view.contentOffset.y)
+    if over { passed() }
+    ended = share >= 1
     return share < 1
+  }
+
+  /// A mount after the last step can have moved an empty row into the screen: it is passed over before the frame is drawn.
+  func leave(_ view: UIScrollView) {
+    if ended || holes.isEmpty || since < 0 || view !== self.view || view.isTracking { return }
+    let room = Double(view.bounds.height)
+    let end = max(0, Double(view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height))
+    let goal = floor ? end : min(to, end)
+    guard let hole = holes.first(where: { $0.bottom > place + 0.5 && $0.top < place + room - 0.5 }), hole.bottom <= goal else { return }
+    place = hole.bottom
+    view.contentOffset.y = CGFloat(place)
+    at = Double(view.contentOffset.y)
+    passed()
   }
 
   /// The scroller has moved along with its rows.
   func shift(_ view: UIScrollView, _ by: Double) {
     if view !== self.view { return }
-    from += by
+    place += by
     to += by
     at = Double(view.contentOffset.y)
   }
@@ -83,6 +152,9 @@ private final class Glide: Ticking {
   var endless: Bool { false }
   var seen: Bool { true }
 }
+
+/// The stretches in a flat list of their tops and bottoms.
+private func holesOf(_ edges: [Double]) -> [Glide.Hole] { stride(from: 0, to: edges.count - 1, by: 2).map { Glide.Hole(top: edges[$0], bottom: edges[$0 + 1]) } }
 
 /// Scrolls that belong to a layout the main thread has not mounted yet, and scrollers that stay at their end.
 private final class Scrolls {
@@ -147,14 +219,21 @@ private final class Scrolls {
 
   private var gliding: Glide?
   /// Travel to an offset, or to the end and stay there.
-  func glide(_ view: UIScrollView, y: Double, floor: Bool, ms: Double) {
+  /// - Parameter holes: the stretches on the way without rows yet.
+  func glide(_ view: UIScrollView, y: Double, floor: Bool, ms: Double, holes: [Glide.Hole]) {
     stayAtEnd(view, floor)
     follow(view)
     if let before = gliding { Ticker.shared.remove(before) }
+    // A fling still under way would move the scroller beside the glide, which ends at any other scroll.
+    if view.isDecelerating { view.setContentOffset(view.contentOffset, animated: false) }
     let made = Glide(view, to: y, floor: floor, ms: ms)
+    made.pass(holes)
+    made.passed = { [weak self, weak view] in if let view = view { self?.noteAll(view) } }
     gliding = made
     Ticker.shared.add(made)
   }
+  /// The stretches without rows on the way of the travel under way are these now.
+  func pass(_ holes: [Glide.Hole]) { gliding?.pass(holes) }
 
   /// The rows in sight of a list, topmost first, and how far down the scroller's content each stood in the last frame.
   private struct Row { weak var view: UIView?; let tag: Int; let y: Double }
@@ -164,18 +243,6 @@ private final class Scrolls {
 
   /// Hold the topmost visible row of a list where the reader has it, whatever a mount changes above it.
   func keep(_ list: UIView) { lists.setObject(Kept(list.tag), forKey: list) }
-
-  /// How far down its scroller's content a view stands, without what only moves it on the screen.
-  private func down(_ view: UIView) -> (y: Double, scroller: UIScrollView)? {
-    var y = 0.0
-    var box = view
-    while let parent = box.superview {
-      if let scroller = parent as? UIScrollView { return (y, scroller) }
-      y += Double(box.center.y - box.bounds.height * box.layer.anchorPoint.y)
-      box = parent
-    }
-    return nil
-  }
 
   /// Runs before each frame: moves the scroller along with the row it held in the last one.
   func hold() {
@@ -193,8 +260,19 @@ private final class Scrolls {
           gliding?.shift(scroller, by)
         }
       }
-      let from = Double(scroller.contentOffset.y)
-      kept.rows = list.subviews.lazy.filter { shows($0) && y($0) + Double($0.bounds.height) > from }.prefix(4).map { Row(view: $0, tag: $0.tag, y: y($0)) }
+      note(kept, of: list, top, scroller)
+      gliding?.leave(scroller)
+    }
+  }
+  /// Remember which rows are in sight, and where.
+  private func note(_ kept: Kept, of list: UIView, _ top: Double, _ scroller: UIScrollView) {
+    let y = { (row: UIView) in top + Double(row.center.y - row.bounds.height * row.layer.anchorPoint.y) }
+    let from = Double(scroller.contentOffset.y)
+    kept.rows = list.subviews.lazy.filter { !$0.isHidden && $0.bounds.height > 0 && y($0) + Double($0.bounds.height) > from }.prefix(4).map { Row(view: $0, tag: $0.tag, y: y($0)) }
+  }
+  private func noteAll(_ view: UIScrollView) {
+    for case let list as UIView in lists.keyEnumerator() {
+      if let kept = lists.object(forKey: list), let (top, scroller) = down(list), scroller === view { note(kept, of: list, top, scroller) }
     }
   }
 
@@ -505,9 +583,16 @@ public final class MotionModule: Module {
       }
     }.runOnQueue(.main)
 
-    // The middle square of a picture on white, as a PNG without transparency; the next one overwrites it.
+    // The middle square of a picture on white, as a PNG without transparency, in a file of its own.
     AsyncFunction("square") { (address: URL, side: Double) -> String in
-      guard let picture = UIImage(data: try Data(contentsOf: address)) else { throw Exception(name: "NoPicture", description: "This file is no picture.") }
+      // Read no larger than its use needs: a photo of 48 megapixels takes 190 MB in full.
+      guard let source = CGImageSourceCreateWithURL(address as CFURL, nil), let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+            let across = (about[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue, let down = (about[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, min(across, down) > 0,
+            let read = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+              kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+              kCGImageSourceThumbnailMaxPixelSize: (side * max(across, down) / min(across, down)).rounded(.up),
+            ] as CFDictionary) else { throw Exception(name: "NoPicture", description: "This file is no picture.") }
+      let picture = UIImage(cgImage: read)
       let format = UIGraphicsImageRendererFormat()
       format.scale = 1
       format.opaque = true
@@ -518,16 +603,23 @@ public final class MotionModule: Module {
         drawing.fill(CGRect(x: 0, y: 0, width: side, height: side))
         picture.draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
       }
-      let file = FileManager.default.temporaryDirectory.appendingPathComponent("square.png")
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent("square-\(UUID().uuidString).png")
       try icon.write(to: file)
       return file.absoluteString
     }
 
-    Function("glide") { (tag: Int, y: Double, floor: Bool, ms: Double) in
+    Function("glide") { (tag: Int, y: Double, floor: Bool, ms: Double, holes: [Double]) in
       DispatchQueue.main.async { [weak self] in
         guard let self = self, let view = self.scroller(tag) else { return }
         self.listen()
-        self.scrolls.glide(view, y: y, floor: floor, ms: ms)
+        self.scrolls.glide(view, y: y, floor: floor, ms: ms, holes: holesOf(holes))
+      }
+    }
+
+    Function("glidePast") { (_: Int, holes: [Double]) in
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else { return }
+        self.scrolls.pass(holesOf(holes))
       }
     }
 

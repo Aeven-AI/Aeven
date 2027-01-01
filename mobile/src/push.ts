@@ -94,6 +94,16 @@ export function targetPath(target: PushTarget): string {
   return 'invitationId' in target ? `/invite/${target.invitationId}?review` : `/c/${target.sessionId}`
 }
 
+/**
+ * What a link of the app's own scheme opens: `aeven://c/<conversation>`, as the web's hand-off writes it.
+ * @param url - the address another app or the system opened the app with.
+ * @returns the chat, or undefined for any other address.
+ */
+export function linkedTarget(url: string): PushTarget | undefined {
+  const sessionId = /^aeven:\/\/c\/([^/?#]+)$/u.exec(url)?.[1]
+  return sessionId !== undefined && SESSION_ID.test(sessionId) ? { sessionId } : undefined
+}
+
 /** The ids the Aeven API puts in a notification. */
 interface PushIds {
   readonly sessionId?: unknown
