@@ -3,7 +3,7 @@
  * holds it, whether this device syncs, document updates keyed by opaque id, the outbox of sealed frames, and replay counters. Every
  * write that must survive a crash together runs in one transaction.
  */
-import { mkdirSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 import Database from 'better-sqlite3'
 import type { SyncKeyMode } from '@aeven/sync'
@@ -14,8 +14,6 @@ const SCHEMA_VERSION = 3
 
 /** Longest a write waits for another connection's, in milliseconds. */
 const BUSY_MS = 5_000
-/** Longest a write waits while the file is rewritten, in milliseconds; a rewrite takes seconds per 100 MB kept. */
-const REWRITE_MS = 600_000
 
 /**
  * The statements that bring a store from the version they are listed under to the next one in place, keeping
@@ -60,6 +58,18 @@ export interface OutboxFrame {
   covers?: number
 }
 
+/** Make a rename in a directory durable before the store logs writes that belong to the renamed file. */
+function syncDirectory(path: string): void {
+  // Windows cannot flush a directory handle; NTFS journals the rename itself.
+  if (process.platform === 'win32') return
+  const directory = openSync(path, 'r')
+  try {
+    fsyncSync(directory)
+  } finally {
+    closeSync(directory)
+  }
+}
+
 /** Durable state of one account's vault on this device. */
 export class SyncStore {
   private db: Database.Database
@@ -80,13 +90,7 @@ export class SyncStore {
    */
   constructor(readonly path: string, owner: string) {
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-    this.db = new Database(path)
-    this.db.pragma('journal_mode = WAL')
-    // The sync worker writes compactions and snapshots through its own connection.
-    this.db.pragma(`busy_timeout = ${String(BUSY_MS)}`)
-    // In WAL mode NORMAL keeps every commit atomic; a crash loses at most the last commits, and the relay cursor
-    // commits with the frames it covers, so catch-up resumes from there.
-    this.db.pragma('synchronous = NORMAL')
+    this.db = this.connect()
     const version = this.db.pragma('user_version', { simple: true }) as number
     if (version !== 0 && version !== SCHEMA_VERSION) this.upgrade(version)
     this.db.exec(TABLES)
@@ -97,6 +101,17 @@ export class SyncStore {
       this.db.close()
       throw new Error(`sync store ${path} belongs to another account`)
     }
+  }
+
+  private connect(): Database.Database {
+    const db = new Database(this.path)
+    db.pragma('journal_mode = WAL')
+    // The sync worker writes compactions and snapshots through its own connection.
+    db.pragma(`busy_timeout = ${String(BUSY_MS)}`)
+    // In WAL mode NORMAL keeps every commit atomic; a crash loses at most the last commits, and the relay cursor
+    // commits with the frames it covers, so catch-up resumes from there.
+    db.pragma('synchronous = NORMAL')
+    return db
   }
 
   /**
@@ -153,11 +168,37 @@ export class SyncStore {
   }
 
   /**
-   * Let writes wait for another connection that rewrites the file instead of failing after {@link BUSY_MS}.
-   * @param rewriting - whether a rewrite is about to start, or ended.
+   * A mark that differs once any connection wrote to the store: SQLite counts this connection's changes in
+   * `total_changes()` and reports the commits of the others through `data_version`.
+   * @returns the mark, comparable only with others this object returned since it last opened the file.
    */
-  expectRewrite(rewriting: boolean): void {
-    this.db.pragma(`busy_timeout = ${String(rewriting ? REWRITE_MS : BUSY_MS)}`)
+  writeMark(): string {
+    const { own } = this.db.prepare('SELECT total_changes() AS own').get() as { own: number }
+    return `${String(own)}:${String(this.db.pragma('data_version', { simple: true }))}`
+  }
+
+  /**
+   * Put a compact copy of the store in place of its file, unless the store was written since the copy began. No
+   * connection of another thread may open the store during this call; one that is already open leaves the file as it
+   * is. A process that ends half-way leaves either file, each of them complete.
+   * @param copy - path of the copy, durable and in the store's directory; it is gone once it took the file's place.
+   * @param mark - {@link writeMark} from before the copy began.
+   * @returns whether the copy took the file's place.
+   */
+  replaceFile(copy: string, mark: string): boolean {
+    if (this.writeMark() !== mark) return false
+    this.statements.clear()
+    this.db.close()
+    try {
+      // The last connection that closes moves the log into the file and deletes it. A log left behind means another
+      // connection is open, which would go on writing to the file the copy replaces.
+      if (existsSync(`${this.path}-wal`)) return false
+      renameSync(copy, this.path)
+      syncDirectory(dirname(this.path))
+      return true
+    } finally {
+      this.db = this.connect()
+    }
   }
 
   /** Close the database. */

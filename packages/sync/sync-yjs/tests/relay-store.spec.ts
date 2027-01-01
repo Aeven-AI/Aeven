@@ -2,7 +2,7 @@
  * The relay client's request, push, and close behavior against an in-process relay, and the local store's
  * durable state: ownership, the account key and device id, document updates, outbox order, and replay counters.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { brandString } from '@aeven/brand'
 import { generateVaultKey, type DeviceId, type OpaqueId } from '@aeven/sync-vault'
 import { WebSocketServer } from 'ws'
+import * as Y from 'yjs'
 import { SyncOffload } from '../src/offload.ts'
 import { RelayConnection, RelayError, type RelayHandlers } from '../src/relay.ts'
 import { SyncStore } from '../src/store.ts'
@@ -189,18 +190,78 @@ describe('SyncStore', () => {
     const worker = new SyncOffload()
     try {
       expect(store.reclaimable(0.5)).toBe(false)
-      expect(await worker.reclaim(store.path, 0.5)).toBe(false)
       for (let index = 0; index < 64; index++) store.appendDocUpdate(grown, new Uint8Array(65_536).fill(index))
       store.retireDocument(grown)
       expect(store.reclaimable(0.5)).toBe(true)
-      store.expectRewrite(true)
-      const rewriting = worker.reclaim(store.path, 0.5)
+      const copy = `${store.path}.compact`
+      const version = store.documentVersion(kept)
+
+      // A write while the copy is made, by this connection or another one, makes the copy outdated.
+      let mark = store.writeMark()
+      const copying = worker.copy(store.path, copy)
       store.appendDocUpdate(kept, Uint8Array.of(8))
-      expect(await rewriting).toBe(true)
-      store.expectRewrite(false)
+      await copying
+      expect(store.replaceFile(copy, mark)).toBe(false)
+      mark = store.writeMark()
+      await worker.copy(store.path, copy)
+      const other = new Database(store.path)
+      other.prepare("INSERT INTO meta (key, value) VALUES ('probe', '1')").run()
+      expect(store.replaceFile(copy, mark)).toBe(false)
+
+      // An open connection would go on writing to the file the copy replaces.
+      mark = store.writeMark()
+      await worker.copy(store.path, copy)
+      expect(store.replaceFile(copy, mark)).toBe(false)
+      expect(store.docUpdates(kept)).toEqual([Uint8Array.of(7), Uint8Array.of(8)])
+      other.close()
+
+      mark = store.writeMark()
+      await worker.copy(store.path, copy)
+      expect(store.replaceFile(copy, mark)).toBe(true)
+      expect(existsSync(copy)).toBe(false)
       expect(store.reclaimable(0.5)).toBe(false)
       expect(store.docUpdates(kept)).toEqual([Uint8Array.of(7), Uint8Array.of(8)])
+      // Sequence numbers continue, so no version of a document repeats.
+      const before = store.documentVersion(kept)
+      store.appendDocUpdate(kept, Uint8Array.of(9))
+      expect(new Set([version, before, store.documentVersion(kept)]).size).toBe(3)
     } finally {
+      await worker.dispose()
+    }
+    store.close()
+  })
+
+  it('lets a worker that used the store before the copy took its place write to the new file after it', async () => {
+    const key = generateVaultKey()
+    const store = new SyncStore(tempPath(), owner)
+    store.setAccountKey(key, 'server')
+    const id = brandString<OpaqueId>('doc')
+    const append = (name: string): void => {
+      const doc = new Y.Doc()
+      doc.getMap('m').set(name, 1)
+      store.appendDocUpdate(id, Y.encodeStateAsUpdate(doc))
+      doc.destroy()
+    }
+    append('a')
+    append('b')
+    const shared = new SyncOffload()
+    const worker = new SyncOffload()
+    const copy = `${store.path}.compact`
+    try {
+      const reading = shared.entries(store.path, id, ['m'])
+      expect(shared.serves(store.path)).toBe(true)
+      await reading
+      expect(shared.serves(store.path)).toBe(false)
+      const mark = store.writeMark()
+      await worker.copy(store.path, copy)
+      await shared.release(store.path)
+      expect(store.replaceFile(copy, mark)).toBe(true)
+      append('c')
+      await shared.maintain({ path: store.path, doc: id, compact: true, accountKey: key })
+      expect(store.docUpdateCount(id)).toBe(1)
+      expect(Object.keys((await shared.entries(store.path, id, ['m']))['m']!).sort()).toEqual(['a', 'b', 'c'])
+    } finally {
+      await shared.dispose()
       await worker.dispose()
     }
     store.close()

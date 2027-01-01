@@ -13,6 +13,7 @@ import { credentialRef } from '@aeven/credentials'
 import { accountNow, stateServerTime, type Sync } from '@aeven/sync'
 import { keyIdOf, type OpaqueId } from '@aeven/sync-vault'
 import YjsSync from '../src/index.ts'
+import { SyncOffload } from '../src/offload.ts'
 import { SyncStore } from '../src/store.ts'
 import { FakeRelay } from './fake-relay.ts'
 
@@ -348,7 +349,7 @@ describe('the Yjs sync provider', () => {
     await online(again, account)
   })
 
-  it('rewrites a store without its free pages only once the account is idle, and keeps taking writes meanwhile', async () => {
+  it('rewrites a store without its free pages once nothing writes to it, and no write waits for the rewrite', async () => {
     const first = await host()
     const account = owner()
     first.signIn(account)
@@ -370,21 +371,35 @@ describe('the Yjs sync provider', () => {
     expect(statSync(path).size).toBe(grown)
     await waiting.fiber.dispose()
 
+    const copying = vi.spyOn(SyncOffload.prototype, 'copy')
+    const replaced = vi.spyOn(SyncStore.prototype, 'replaceFile')
+    cleanups.push(() => { copying.mockRestore(); replaced.mockRestore() })
+    const writable = Promise.withResolvers<(name: string) => void>()
+    let written = false
+    // The first copy starts, and a write lands while it is made.
+    copying.mockImplementationOnce(async function (this: SyncOffload, from, into) {
+      const write = await writable.promise
+      // This stand-in serves one call, so the next one reaches the real copy.
+      const running = this.copy(from, into).then(() => { expect(written).toBe(true) })
+      write('meanwhile')
+      written = true
+      await running
+    })
     const second = await host({ home: first.home, reclaimDelayMs: 1 })
     const again = await second.sync.openDocument(account, 'kept')
-    let writes = 0
-    await vi.waitFor(() => {
-      again.doc.getMap('m').set('writes', ++writes)
-      expect(statSync(path).size).toBeLessThan(grown / 4)
-    }, { interval: 5, timeout: 10_000 })
+    writable.resolve((name) => { again.doc.getMap('m').set(name, true) })
+    await vi.waitFor(() => { expect(statSync(path).size).toBeLessThan(grown / 4) }, { timeout: 10_000 })
+    expect(replaced.mock.results.at(0)?.value).toBe(false)
+    expect(replaced.mock.results.at(-1)?.value).toBe(true)
+    expect(existsSync(`${path}.compact`)).toBe(false)
     again.doc.getMap('m').set('after', true)
     again.close()
     await second.fiber.dispose()
     const third = await host({ home: first.home })
     const kept = await third.sync.openDocument(account, 'kept')
-    expect(kept.doc.getMap('m').toJSON()).toEqual({ k: 1, writes, after: true })
+    expect(kept.doc.getMap('m').toJSON()).toEqual({ k: 1, meanwhile: true, after: true })
     kept.close()
-  })
+  }, 20_000)
 
   it('starts with every other account when one account\'s store cannot be opened', async () => {
     const account = owner()

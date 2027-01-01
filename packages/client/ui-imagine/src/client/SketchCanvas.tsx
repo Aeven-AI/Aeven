@@ -18,7 +18,7 @@ const INKS = ['#000000', '#ff5a5f', '#ff9500', '#ffd60a', '#30d158', '#00c7be', 
 interface Stroke {
   readonly ink: string
   readonly width: number
-  readonly points: readonly (readonly [number, number])[]
+  readonly points: (readonly [number, number])[]
 }
 
 /** The pen width a new stroke takes, in canvas pixels. */
@@ -37,33 +37,34 @@ export function SketchCanvas({ inputActions, t, onClose }: {
   onClose: () => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  // The stroke in progress has a canvas of its own above the sheet, so a move redraws that stroke and not the drawing.
+  const pen = useRef<HTMLCanvasElement>(null)
   const strokes = useRef<Stroke[]>([])
   const current = useRef<Stroke | null>(null)
   const [ink, setInk] = useState<string>(INKS[0])
   const [drawn, setDrawn] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
-  /** Paint every committed stroke, then the one in progress, onto a blank sheet. */
-  const repaint = (): void => {
-    const element = canvas.current
-    const context = element?.getContext('2d')
-    if (element === null || context === null || context === undefined) return
-    context.clearRect(0, 0, element.width, element.height)
-    for (const stroke of [...strokes.current, ...current.current === null ? [] : [current.current]]) {
-      paintStroke(context, stroke)
-    }
-  }
+  /** Paint every committed stroke onto a blank sheet. */
+  const repaint = (): void => { paint(canvas.current, strokes.current) }
 
-  /** Size the backing store to the sheet's box on screen, in device pixels. */
+  /** Paint the stroke in progress alone. */
+  const repaintPen = (): void => { paint(pen.current, current.current === null ? [] : [current.current]) }
+
+  /** Size both backing stores to the sheet's box on screen, in device pixels. */
   useEffect(() => {
     const element = canvas.current
-    if (element === null) return
+    const top = pen.current
+    if (element === null || top === null) return
     const fit = (): void => {
       // Layout size: the dialog's opening zoom still scales the client rect here.
       const ratio = window.devicePixelRatio || 1
       element.width = Math.max(1, Math.round(element.offsetWidth * ratio))
       element.height = Math.max(1, Math.round(element.offsetHeight * ratio))
+      top.width = element.width
+      top.height = element.height
       repaint()
+      repaintPen()
     }
     fit()
     const observer = new ResizeObserver(fit)
@@ -87,7 +88,7 @@ export function SketchCanvas({ inputActions, t, onClose }: {
 
   /** Start a stroke at the press point. */
   const begin = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
-    const element = canvas.current
+    const element = pen.current
     if (element === null) return
     element.setPointerCapture(event.pointerId)
     const ratio = element.width / element.getBoundingClientRect().width
@@ -97,11 +98,11 @@ export function SketchCanvas({ inputActions, t, onClose }: {
 
   /** Extend the stroke to the pointer's current point. */
   const extend = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
-    const element = canvas.current
+    const element = pen.current
     const stroke = current.current
     if (element === null || stroke === null) return
-    current.current = { ...stroke, points: [...stroke.points, pointOf(event, element)] }
-    repaint()
+    stroke.points.push(pointOf(event, element))
+    repaintPen()
   }
 
   /** Commit the stroke, or drop a tap that never moved. */
@@ -111,6 +112,9 @@ export function SketchCanvas({ inputActions, t, onClose }: {
     if (stroke === null) return
     if (stroke.points.length < 2) return
     strokes.current = [...strokes.current, stroke]
+    const context = canvas.current?.getContext('2d')
+    if (context !== null && context !== undefined) paintStroke(context, stroke)
+    repaintPen()
     setDrawn(true)
   }
 
@@ -127,6 +131,7 @@ export function SketchCanvas({ inputActions, t, onClose }: {
     current.current = null
     setDrawn(false)
     repaint()
+    repaintPen()
   }
 
   /** Hand the drawing to the composer as a PNG with the Sketch prompt as the draft, or say why it cannot go. */
@@ -162,9 +167,10 @@ export function SketchCanvas({ inputActions, t, onClose }: {
         </span>
       </div>
       <div className={css.sheet}>
+        <canvas ref={canvas} className={css.canvas} />
         <canvas
-          ref={canvas}
-          className={css.canvas}
+          ref={pen}
+          className={css.pen}
           data-sketch-canvas=""
           onPointerDown={begin}
           onPointerMove={extend}
@@ -191,6 +197,18 @@ export function SketchCanvas({ inputActions, t, onClose }: {
       </div>
     </Modal>
   )
+}
+
+/**
+ * Clear a canvas and paint strokes onto it.
+ * @param element - the canvas, or null while it is not mounted.
+ * @param strokes - the strokes, oldest first.
+ */
+function paint(element: HTMLCanvasElement | null, strokes: readonly Stroke[]): void {
+  const context = element?.getContext('2d')
+  if (element === null || context === null || context === undefined) return
+  context.clearRect(0, 0, element.width, element.height)
+  for (const stroke of strokes) paintStroke(context, stroke)
 }
 
 /**

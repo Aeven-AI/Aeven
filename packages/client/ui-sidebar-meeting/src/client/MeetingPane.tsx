@@ -105,13 +105,13 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
     void recorder.start()
   }
 
-  const rootRef = useRef<HTMLDivElement>(null)
-  useLevels(rootRef, recorder, recording && visible)
+  const metersRef = useRef<HTMLDivElement>(null)
+  useLevels(metersRef, recorder, recording && visible)
   const idle = state.phase === 'idle' || state.phase === 'starting'
   const transcript = (): string => transcriptText(t, state.startedAt ?? Date.now(), elapsed, linesOf(state))
 
   return (
-    <div ref={rootRef} className={css.root} data-meeting-phase={state.phase}>
+    <div className={css.root} data-meeting-phase={state.phase}>
       <SpeechProgress t={t} state={preparation} onRetry={prepareVoice} />
       <DiarizerProgress t={t} state={diarizer} onRetry={prepareDiarization} />
       {idle
@@ -140,7 +140,7 @@ export function MeetingPane(props: MeetingPaneProps): ReactNode {
                 </span>
               </div>
               {recording && (
-                <div className={css.meters}>
+                <div ref={metersRef} className={css.meters}>
                   <Meter label={t('speaker.me')} speaker="me" />
                   {state.system === 'on' && <Meter label={t('speaker.them')} speaker="them" />}
                 </div>
@@ -432,13 +432,13 @@ function Meter({ label, speaker }: { label: string; speaker: Speaker }): ReactNo
 }
 
 /**
- * Drive the level meters and the stop control's halo from the live analysers by writing
- * CSS variables, so levels never re-render React.
- * @param rootRef - the pane root receiving `--level-me`, `--level-them`, `--level`.
+ * Drive the level meters from the live analysers by writing CSS variables, so levels never re-render React. They are
+ * written on the meters alone: an inherited variable restyles everything below the element that carries it.
+ * @param metersRef - the meters' row, which receives `--level-me` and `--level-them`.
  * @param recorder - the recorder whose analysers are read.
  * @param running - whether to sample (recording and on screen).
  */
-function useLevels(rootRef: { readonly current: HTMLDivElement | null }, recorder: MeetingRecorder, running: boolean): void {
+function useLevels(metersRef: { readonly current: HTMLDivElement | null }, recorder: MeetingRecorder, running: boolean): void {
   useEffect(() => {
     if (!running) return undefined
     const buffer = new Float32Array(512)
@@ -454,18 +454,16 @@ function useLevels(rootRef: { readonly current: HTMLDivElement | null }, recorde
       return Math.min(1, Math.sqrt(Math.sqrt(sum / samples.length) * 6))
     }
     const tick = (): void => {
-      const root = rootRef.current
-      if (root !== null) {
-        const me = levelOf('me'), them = levelOf('them')
-        root.style.setProperty('--level-me', me.toFixed(3))
-        root.style.setProperty('--level-them', them.toFixed(3))
-        root.style.setProperty('--level', Math.max(me, them).toFixed(3))
+      const meters = metersRef.current
+      if (meters !== null) {
+        meters.style.setProperty('--level-me', levelOf('me').toFixed(3))
+        meters.style.setProperty('--level-them', levelOf('them').toFixed(3))
       }
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
     return () => { cancelAnimationFrame(frame) }
-  }, [recorder, rootRef, running])
+  }, [recorder, metersRef, running])
 }
 
 /**

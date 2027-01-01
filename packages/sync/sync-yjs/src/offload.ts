@@ -31,7 +31,8 @@ export type WorkerRequest =
   | { readonly id: number; readonly method: 'entries'; readonly path: string; readonly doc: string; readonly maps: readonly string[] }
   | { readonly id: number; readonly method: 'prepare'; readonly frame: Uint8Array; readonly accountKey: Uint8Array; readonly maxBytes: number }
   | ({ readonly id: number; readonly method: 'reconcile' } & ReconcileRequest)
-  | { readonly id: number; readonly method: 'reclaim'; readonly path: string; readonly freeRatio: number }
+  | { readonly id: number; readonly method: 'copy'; readonly path: string; readonly into: string }
+  | { readonly id: number; readonly method: 'release'; readonly path: string }
 
 /** Queue what this device's copy of a document holds and the relay's copy lacks; the worker reads and writes the store. */
 export interface ReconcileRequest {
@@ -75,7 +76,7 @@ export type WorkerReply =
 /** A request before the client numbers it. */
 type Unnumbered<T> = T extends { readonly id: number } ? Omit<T, 'id'> : never
 
-type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; path: string | undefined }
 
 /** Where the worker's code is: the built CommonJS bundle, or the TypeScript source loaded through tsx. */
 function workerEntry(): string | URL {
@@ -122,7 +123,7 @@ export class SyncOffload {
     const worker = this.start()
     const id = this.nextId++
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
+      this.pending.set(id, { resolve, reject, path: 'path' in message ? message.path : undefined })
       worker.postMessage({ ...message, id })
     })
   }
@@ -179,15 +180,31 @@ export class SyncOffload {
   }
 
   /**
-   * Rewrite a store's file without its free pages when they exceed a share of it. Other connections read meanwhile
-   * and their writes wait. A process that ends half-way leaves the file as it was. Nothing else the worker serves is
-   * answered until it ends, so it takes a worker of its own.
+   * Write a store without its free pages to another file. Other connections read and write meanwhile; the copy holds
+   * what was committed when it began. Nothing else the worker serves is answered until it ends, so it takes a worker
+   * of its own.
    * @param path - the store's database path.
-   * @param freeRatio - the share of free pages.
-   * @returns whether the file was rewritten.
+   * @param into - where the copy goes; a file already there is replaced.
    */
-  async reclaim(path: string, freeRatio: number): Promise<boolean> {
-    return await this.request({ method: 'reclaim', path, freeRatio }) as boolean
+  async copy(path: string, into: string): Promise<void> {
+    await this.request({ method: 'copy', path, into })
+  }
+
+  /**
+   * Close the worker's connection to a store. A later request for the store opens another.
+   * @param path - the store's database path.
+   */
+  async release(path: string): Promise<void> {
+    if (this.worker !== undefined) await this.request({ method: 'release', path })
+  }
+
+  /**
+   * Whether a request that reads or writes a store is unanswered.
+   * @param path - the store's database path.
+   * @returns true while one is.
+   */
+  serves(path: string): boolean {
+    return [...this.pending.values()].some(pending => pending.path === path)
   }
 
   /** Stop the worker; requests it held fail. */

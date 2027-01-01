@@ -73,6 +73,7 @@
 
 /* The sheet itself: white paper, rounded, with plenty of room around it. */
 .sheet {
+  position: relative;
   flex: 1;
   min-height: 320px;
   margin: 0 var(--sk-pad);
@@ -81,10 +82,17 @@
   background: var(--dsw-static-neutral-00);
 }
 
-.canvas {
-  display: block;
+/* The drawing and, over it, the stroke being drawn. Out of flow, because a canvas in flow takes its height from its own
+   width and height attributes where the sheet's height is not fixed. */
+.canvas,
+.pen {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+}
+
+.pen {
   touch-action: none;
   cursor: crosshair;
 }

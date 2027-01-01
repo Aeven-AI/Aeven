@@ -64,10 +64,12 @@ export function PromptDialog({ prompt, inputActions, t, onClose }: {
   const draft = promptDraft(prompt, ratio, t, variationAt(roll, 0))
 
   // Preview URLs are this popup's own: revoke every one still staged when it
-  // closes, whatever it closes through.
+  // closes, whatever it closes through, and none while its tile still shows.
+  const staged = useRef(photos)
+  staged.current = photos
   useEffect(() => () => {
-    for (const photo of photos) URL.revokeObjectURL(photo.url)
-  }, [photos])
+    for (const photo of staged.current) URL.revokeObjectURL(photo.url)
+  }, [])
 
   /**
    * Stage the chosen files and preview each one.
