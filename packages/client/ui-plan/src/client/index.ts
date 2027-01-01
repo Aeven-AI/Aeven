@@ -8,6 +8,7 @@
  * plan state.
  */
 import type {} from '@aeven/api-remotes/client'
+import { clientAppField } from '@aeven/client-store'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@aeven/session/types'
 // Type-only: pulls the ui-conversation SlotMap merge (the input.plan seat).
@@ -58,7 +59,7 @@ export function apply(ctx: ClientContext): void {
     inject: (sessionId: SessionId): PlanChipInjected => ({
       // Failure strings stay English (error-surface policy: not localized).
       exitPlanMode: async () => {
-        const result = await ctx.remote.session.command({ sessionId, line: '/plan off', images: [] })
+        const result = await ctx.remote.session.command({ sessionId, line: '/plan off', images: [], ...clientAppField() })
         if (!result.ok) return `${result.error.message} (${result.error.code})`
         if (result.value.outcome.kind === 'unmatched') return 'unknown command: /plan off'
         return null

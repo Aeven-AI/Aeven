@@ -6,7 +6,8 @@ import type { PropsLocale } from '@aeven/client-ui-slots'
 // Type-only: pulls the session-scoped standard props (`sessionId`).
 import type {} from '@aeven/client-ui-session/client'
 import type {} from './locales.ts'
-import { ImagePromptControl } from './ImageToolView.tsx'
+import { failureMessage } from './blocked-media.ts'
+import { attachmentAddress, ImagePromptControl, ReportPictureControl } from './ImageToolView.tsx'
 import { ErrorDetailControl } from './ErrorDetailControl.tsx'
 import { VideoPlayer, videoPlayerLabels } from '@aeven/client-ui-primitives'
 import css from './ImageToolView.module.css'
@@ -80,14 +81,10 @@ export function VideoToolView({ block, sessionId, laterFile, t, film = false, pr
   const file = settled && !failed
     ? block.content.flatMap(content => content.type === 'file' ? [content.attachment] : [])[0] ?? laterFile
     : undefined
-  const error = failed ? block.content.find(content => content.type === 'text') : undefined
   let src: string | undefined
   let poster: string | undefined
   if (file !== undefined) {
-    const url = new URL('api/attachment-file', document.baseURI)
-    url.searchParams.set('sessionId', String(sessionId))
-    url.searchParams.set('id', String(file.attachmentId))
-    src = url.href
+    src = attachmentAddress(String(sessionId), String(file.attachmentId))
     // The Host's frame of the stored clip, shown at once while the clip itself loads.
     const still = new URL('api/artifact-preview', document.baseURI)
     still.searchParams.set('sessionId', String(sessionId))
@@ -107,7 +104,7 @@ export function VideoToolView({ block, sessionId, laterFile, t, film = false, pr
           style={{ aspectRatio: String(ratio) }}
         >
           {failed ? (
-            <ErrorDetailControl title={t(film ? 'motion.failed' : 'video.failed')} message={error?.type === 'text' ? error.text : ''} t={t} />
+            <ErrorDetailControl title={t(film ? 'motion.failed' : 'video.failed')} message={failureMessage(block, t)} t={t} />
           ) : src !== undefined ? (
             <VideoPlayer
               src={src}
@@ -121,6 +118,9 @@ export function VideoToolView({ block, sessionId, laterFile, t, film = false, pr
             <span className={css.status}>{t('video.unavailable')}</span>
           ) : null}
           {prompt !== '' && <ImagePromptControl prompt={prompt} t={t} />}
+          {file !== undefined && poster !== undefined && (
+            <ReportPictureControl sessionId={String(sessionId)} attachmentId={String(file.attachmentId)} prompt={prompt} picture={poster} />
+          )}
           {(!settled || (preparing && !failed && src === undefined)) && (
             <span className={css.loader} role="status" aria-label={t(film ? 'motion.pending' : 'video.generating')}>
               <Spinner />

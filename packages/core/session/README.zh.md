@@ -108,6 +108,10 @@ session.deriveMessages()         // the derived model history
 
 `deriveMessages()` 把每个 surface 节点的投影缓存一次，每次调用都返回共享、深度冻结消息之上的新数组；三种 surface 事件类型（`user/message`、`assistant/message`、`tool/result`）各自投影自己的消息种类——user 内容原样、带提供方与模型的组装 assistant 消息，或 user 角色的工具结果。surface 重写会重建投影——不存在原始日志回退，因此 surface 是派生历史的唯一来源。
 
+### 轮次来自哪个应用
+
+由 iPhone 或 iPad 应用发送的提示在其消息来源上携带 `clientApp: 'ios'`；该应用中不带消息而启动轮次的操作会追加 `client/app`，不认识它的构建会跳过。`turnClientApp()` 针对进行中的轮次作答：其中任一输入带有标记，整个轮次就带有标记。`inputClientApp()` 针对最新的输入作答，重试或编辑会沿用它。两个值都不会进入模型请求。没有该标记的来源来自其他客户端。
+
 ### 请求头
 
 循环在每个循环实例边界及变更时记录完整规范 `request/header` 快照（调用配置、适配器默认值、渲染后的系统提示词、组装后的工具 schema）；`foldRequestHeader(events)` 通过选择最新快照来重建它，使每个对话请求都成为日志的纯函数。路由元数据（`request/context`）是独立的已记录状态，仅在提供方、模型或容量变化时追加。

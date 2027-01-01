@@ -215,7 +215,7 @@ export class FakeApiClient {
         new RemoteStream(AVAILABLE_STREAM_CONNECTION, options)
       ),
       session: {
-        command: () => Promise.resolve(ok({ outcome: { kind: 'unmatched' as const } })),
+        command: payload => this.record('session.command', payload, Promise.resolve(ok({ outcome: { kind: 'unmatched' as const } }))),
         dismissInput: payload => this.record('session.dismissInput', payload, Promise.resolve(ok({ accepted: true as const }))),
         goal: () => Promise.resolve(ok({ delivery: 'forwarded' as const })),
         canOpenWorkspacePath: () => Promise.resolve(ok(true)),

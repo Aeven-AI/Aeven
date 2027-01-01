@@ -29,6 +29,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'assistant/message',
   'cache-warm/result',
   'cache-warm/start',
+  'client/app',
   'command/done',
   'command/run',
   'compaction/end',

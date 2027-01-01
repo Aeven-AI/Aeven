@@ -30,6 +30,7 @@
     "@aeven/agent": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/identity-user": "workspace:^",
+    "@aeven/llm": "workspace:^",
     "@aeven/media": "workspace:^",
     "@aeven/session": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
@@ -41,6 +42,7 @@
     "@aeven/agent": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/identity-user": "workspace:^",
+    "@aeven/llm": "workspace:^",
     "@aeven/media": "workspace:^",
     "@aeven/session": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"

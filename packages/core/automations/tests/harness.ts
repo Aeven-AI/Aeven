@@ -72,6 +72,8 @@ class RunSession {
 
   append(type: string, data: unknown): void { this.appended.push({ type, data }) }
 
+  turnClientApp(): undefined { return undefined }
+
   eventAt(): undefined { return undefined }
 
   /** One completed turn, so the service records the run as succeeded. */
@@ -291,7 +293,7 @@ export async function mountAutomations(overrides: Partial<Config> = {}): Promise
  * @returns disposer removing every tool the call registered.
  */
 export function installManagementTools(harness: AutomationHarness): () => void {
-  const agent = { ctx: harness.ctx, session: { id: SessionId('automation-tools-root'), header: {} } }
+  const agent = { ctx: harness.ctx, session: { id: SessionId('automation-tools-root'), header: {}, turnClientApp: () => undefined } }
   return registerAutomationTools(harness.automations, agent as never, harness.ctx.identityUsers)
 }
 

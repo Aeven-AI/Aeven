@@ -28,6 +28,7 @@
   "license": "Apache-2.0",
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
+    "@aeven/agent": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/llm": "workspace:^"
@@ -35,8 +36,17 @@
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^"
   },
+  "optionalDependencies": {
+    "@aeven/ffmpeg-darwin-arm64": "workspace:^",
+    "@aeven/ffmpeg-darwin-x64": "workspace:^",
+    "@aeven/ffmpeg-linux-arm64": "workspace:^",
+    "@aeven/ffmpeg-linux-x64": "workspace:^",
+    "@aeven/ffmpeg-win32-arm64": "workspace:^",
+    "@aeven/ffmpeg-win32-x64": "workspace:^"
+  },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
+    "@aeven/agent": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/llm": "workspace:^"

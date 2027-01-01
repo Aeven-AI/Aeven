@@ -99,7 +99,7 @@ describe('the Host', () => {
     const read = vi.fn(async (_owner: string, _account: string, since: string) =>
       await Promise.resolve(inbox.filter(sent => Date.parse(sent.at) >= Date.parse(since))))
     harness.automations.registerWhatsAppSource({ accounts: owner => owner === OWNER ? [ACCOUNT] : [], messages: read })
-    const agent = { ctx: harness.ctx, session: { id: SessionId('whatsapp-root'), header: { owner: OWNER } } }
+    const agent = { ctx: harness.ctx, session: { id: SessionId('whatsapp-root'), header: { owner: OWNER }, turnClientApp: () => undefined } }
     const create = async (overrides: Partial<AutomationInput> = {}) => await harness.automations.create({
       name: 'Answer clients', prompt: 'Answer what the client asks.', permission: 'read-only', connectors: ['whatsapp'],
       triggers: [{ kind: 'event', source: 'whatsapp', filter: {} }], ...overrides,
@@ -151,7 +151,7 @@ describe('the Host', () => {
   it('refuses a bot that waits for messages where no number is linked', async () => {
     const harness = await mountAutomations()
     harnesses.push(harness)
-    const agent = { ctx: harness.ctx, session: { id: SessionId('whatsapp-root'), header: { owner: OWNER } } }
+    const agent = { ctx: harness.ctx, session: { id: SessionId('whatsapp-root'), header: { owner: OWNER }, turnClientApp: () => undefined } }
     await expect(harness.automations.create({
       name: 'Answer clients', prompt: 'Answer.', permission: 'read-only', triggers: [{ kind: 'event', source: 'whatsapp', filter: {} }],
     }, agent as never)).rejects.toThrow('No WhatsApp number is linked here')

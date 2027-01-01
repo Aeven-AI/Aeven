@@ -3,7 +3,7 @@
  * device, and why an invitation could not be taken up.
  */
 import type { ReactNode } from 'react'
-import { Button, Modal, Spinner } from '@aeven/client-ui-primitives'
+import { Button, Modal, PersonSafetyMenu, Spinner } from '@aeven/client-ui-primitives'
 import type { ObservableSnapshot } from '@aeven/client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import type {} from '@aeven/client-ui-layout/client'
@@ -42,6 +42,8 @@ interface Content {
   readonly description?: string
   /** Who invited the reader, drawn beside the description. */
   readonly from?: InvitationSender
+  /** The invitation to report or block its sender by, while the reader decides on it. */
+  readonly offerId?: string
   readonly body?: ReactNode
   readonly footer?: ReactNode
 }
@@ -62,10 +64,11 @@ export function InvitationDialog({ useInvitation, accept, decline, retry, switch
           body: <span className={css.invitationProgress}><Spinner /></span>,
         }
       case 'review': {
-        const { from, title, projectKind } = shown.invitation
+        const { from, offerId, title, projectKind } = shown.invitation
         return {
           title: t('invitation.review', { title }),
           from,
+          offerId,
           description: t(projectKind === 'chat' ? 'notifications.chatInvite.offer' : 'notifications.invite.offer', { name: from.name, title }),
           footer: (
             <>
@@ -132,6 +135,9 @@ export function InvitationDialog({ useInvitation, accept, decline, retry, switch
           <div className={css.invitation}>
             <Avatar name={from.name} {...from.imageUrl === undefined ? {} : { imageUrl: from.imageUrl }} alt="" />
             <p className={css.invitationText}>{content?.description}</p>
+            {content?.offerId !== undefined && (
+              <PersonSafetyMenu person={{ offerId: content.offerId, name: from.name }} onBlocked={close} />
+            )}
           </div>
         )}
     </Modal>

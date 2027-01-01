@@ -7,7 +7,7 @@
  * @module
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, IconLucideTrash, Input, Modal, readerDisplayName, SettingsSelect, Spinner, Tooltip } from '@aeven/client-ui-primitives'
+import { Button, IconLucideTrash, Input, Modal, PersonSafetyMenu, readerDisplayName, SettingsSelect, Spinner, Tooltip, useSafetyActions } from '@aeven/client-ui-primitives'
 import type { SessionId } from '@aeven/session/types'
 import { ChatChecklist, pickChats, type ChecklistChat } from './ChatChecklist.tsx'
 import type { TogetherFailure, TogetherProject, TogetherRole, TogetherTarget, WorkspaceBrowserProps, WorkTogether } from '../contract/slots.ts'
@@ -90,6 +90,7 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
     // The target is read once: sharing a chat gives it a new id while the dialog stays on the same project.
   }, [together])
 
+  const safety = useSafetyActions()
   const readerRole: TogetherRole = project?.role ?? 'owner'
   const owner = readerDisplayName()
   const roleItems = (roles: readonly GrantedRole[]) => roles.map(id => ({ id, label: t(ROLE_KEYS[id]) }))
@@ -201,6 +202,7 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
                 <span className={css.togetherWho}>
                   <span className={css.togetherName}>{member.name}</span>
                   {!managed && <span className={css.togetherRole}>{t(ROLE_KEYS[member.role])}</span>}
+                  {safety?.blocked.has(member.userId) === true && <span className={css.togetherRole}>{safety.labels.blocked}</span>}
                 </span>
                 {managed && (
                   <SettingsSelect
@@ -226,6 +228,7 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
                     </button>
                   </Tooltip>
                 )}
+                {!self && <PersonSafetyMenu person={{ userId: member.userId, name: member.name, projectId: project.projectId }} />}
               </li>
             )
           })}

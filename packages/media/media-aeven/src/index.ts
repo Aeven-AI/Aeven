@@ -11,6 +11,12 @@
  * answers with what one account's plan may use, which is the wrong input for a
  * menu every account reads; both models are always offered, and a refusal from
  * the gateway names what the account lacks.
+ *
+ * A call made for Æven's iPhone and iPad app says so in `x-aeven-app`; the
+ * gateway then checks what these two routes are asked for and what they made.
+ * For every other provider on this Host, this package registers the content
+ * check `ctx.media` runs for that app: `POST /v1/safety/check`, under the same
+ * session. Every other call carries no such header and is not checked.
  * @module @aeven/media-aeven
  */
 
@@ -20,6 +26,7 @@ import type {} from '@aeven/agent'
 import { credentialRef } from '@aeven/credentials'
 import type {} from '@aeven/credentials'
 import type {} from '@aeven/identity-user'
+import type { ClientApp } from '@aeven/llm'
 import { imageMediaType, MediaError, readCappedVideo } from '@aeven/media'
 import type {
   GeneratedImage,
@@ -29,6 +36,9 @@ import type {
   MediaImageProvider,
   MediaImageRequest,
   MediaImageResult,
+  MediaReview,
+  MediaReviewer,
+  MediaVerdict,
   MediaVideoJob,
   MediaVideoProvider,
   MediaVideoRequest,
@@ -156,6 +166,27 @@ export const AEVEN_VIDEO_MODELS: readonly AevenVideoModel[] = [
 /** Default {@link Config.maxVideoBytes}: the local attachment store's default file ceiling. */
 export const DEFAULT_MAX_VIDEO_BYTES = 50 * 1024 * 1024
 
+/** Default {@link Config.checkTimeoutMs}: the gateway gives its own model 20 seconds and may ask it twice. */
+export const DEFAULT_CHECK_TIMEOUT_MS = 60_000
+
+/** Pictures one `/v1/safety/check` call takes; the gateway refuses more. */
+export const CHECK_IMAGES_PER_CALL = 8
+
+/** Picture bytes one check call carries; a larger picture goes alone. Encoded they stay under the gateway's 100 MiB body ceiling. */
+export const CHECK_BYTES_PER_CALL = 48 * 1024 * 1024
+
+/** Names the client app a gateway call is made for; the gateway checks content only where it is present. */
+export const APP_HEADER = 'x-aeven-app'
+
+/**
+ * The {@link APP_HEADER} of one gateway call.
+ * @param clientApp - the app the call is made for.
+ * @returns the header, or no header where the call names no app.
+ */
+export function appHeader(clientApp: ClientApp | undefined): Record<string, string> {
+  return clientApp === undefined ? {} : { [APP_HEADER]: clientApp }
+}
+
 /** Config for the Aeven media providers. */
 export interface Config {
   /** Registry key under `ctx.media`. Defaults to `aeven`. */
@@ -166,6 +197,8 @@ export interface Config {
   apiKeyEnv?: string
   /** Largest finished clip one download accepts, in bytes. */
   maxVideoBytes?: number
+  /** Wall-clock limit for one content check, in milliseconds; past it nothing is made. */
+  checkTimeoutMs?: number
 }
 
 export const Config: z<Config> = z.object({
@@ -173,6 +206,7 @@ export const Config: z<Config> = z.object({
   apiUrl: z.string().default(DEFAULT_API_URL),
   apiKeyEnv: z.string().role('credential-ref').default(DEFAULT_API_KEY_ENV),
   maxVideoBytes: z.number().step(1).min(1).default(DEFAULT_MAX_VIDEO_BYTES),
+  checkTimeoutMs: z.number().step(1).min(1).default(DEFAULT_CHECK_TIMEOUT_MS),
 })
 
 /** One provider's fully resolved connection facts. */
@@ -187,6 +221,10 @@ export interface ResolvedConfig {
   readonly apiKeyEnv: string
   /** Largest finished clip one download accepts, in bytes. */
   readonly maxVideoBytes: number
+  /** The content check endpoint. */
+  readonly checkEndpoint: string
+  /** Wall-clock limit for one content check, in milliseconds. */
+  readonly checkTimeoutMs: number
 }
 
 /**
@@ -202,6 +240,8 @@ export function resolveConfig(config: Config): ResolvedConfig {
     videoEndpoint: `${origin}/v1/videos`,
     apiKeyEnv: config.apiKeyEnv ?? DEFAULT_API_KEY_ENV,
     maxVideoBytes: config.maxVideoBytes ?? DEFAULT_MAX_VIDEO_BYTES,
+    checkEndpoint: `${origin}/v1/safety/check`,
+    checkTimeoutMs: config.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS,
   }
 }
 
@@ -359,11 +399,12 @@ const VIDEO_STATUS: Readonly<Record<string, MediaVideoStatus>> = {
  * Read one gateway job document as the seam's job.
  * @param provider - the registry key that owns the job.
  * @param payload - the decoded `video.generation.job` body.
+ * @param clientApp - the app the job was started for; a refusal has a code of its own only there.
  * @returns the job's state.
  */
-export function videoJob(provider: string, payload: unknown): MediaVideoJob {
+export function videoJob(provider: string, payload: unknown, clientApp?: ClientApp): MediaVideoJob {
   const body = typeof payload === 'object' && payload !== null
-    ? payload as { id?: unknown; status?: unknown; error?: { message?: unknown } | null }
+    ? payload as { id?: unknown; status?: unknown; error?: { message?: unknown; code?: unknown } | null }
     : {}
   if (typeof body.id !== 'string' || body.id === '') {
     throw new MediaError('Aeven video job carried no id', 'MEDIA_UPSTREAM')
@@ -378,7 +419,46 @@ export function videoJob(provider: string, payload: unknown): MediaVideoJob {
     return { provider, id: body.id, status, ...cost === undefined ? {} : { costUsdMicros: cost } }
   }
   const message = typeof body.error?.message === 'string' ? body.error.message : 'the gateway reported no reason'
-  return { provider, id: body.id, status, error: message }
+  const errorCode = clientApp === undefined ? undefined : refusalCode(body.error?.code)
+  return { provider, id: body.id, status, error: message, ...errorCode === undefined ? {} : { errorCode } }
+}
+
+/**
+ * The seam's code for a refusal the gateway names itself: refused content, or an account that may not generate.
+ * @param code - the `error.code` of a gateway answer or failed job.
+ * @returns the code, or undefined for every other failure.
+ */
+export function refusalCode(code: unknown): MediaErrorCode | undefined {
+  switch (code) {
+    case 'content_blocked': return 'MEDIA_BLOCKED'
+    case 'safety_unavailable': return 'MEDIA_CHECK_UNAVAILABLE'
+    case 'media_paused': return 'MEDIA_ACCOUNT_PAUSED'
+    case 'account_suspended': return 'MEDIA_ACCOUNT_SUSPENDED'
+    default: return undefined
+  }
+}
+
+/**
+ * Split what one review looks at into the calls the gateway takes: at most {@link CHECK_IMAGES_PER_CALL} pictures and
+ * {@link CHECK_BYTES_PER_CALL} bytes each. Every call carries the prompt.
+ * @param images - the pictures.
+ * @returns the pictures of each call; one empty call where there are none.
+ */
+export function checkCalls(images: readonly GeneratedMedia[]): readonly (readonly GeneratedMedia[])[] {
+  let current: GeneratedMedia[] = []
+  const calls = [current]
+  let bytes = 0
+  for (const image of images) {
+    if (current.length > 0 && (current.length === CHECK_IMAGES_PER_CALL || bytes + image.data.byteLength > CHECK_BYTES_PER_CALL)) {
+      current = [image]
+      calls.push(current)
+      bytes = image.data.byteLength
+    } else {
+      current.push(image)
+      bytes += image.data.byteLength
+    }
+  }
+  return calls
 }
 
 /**
@@ -422,21 +502,26 @@ export function videoSource(payload: unknown): { url: string } | GeneratedMedia 
  * @param status - the HTTP status.
  * @param text - the response body.
  * @param kind - what was requested, named in the message.
+ * @param clientApp - the app the request was made for; a refusal has a code of its own only there.
  * @returns the error naming the gateway's own message.
  */
-export function gatewayError(status: number, text: string, kind: 'image' | 'video' = 'image'): MediaError {
+export function gatewayError(
+  status: number, text: string, kind: 'image' | 'video' | 'check' = 'image', clientApp?: ClientApp,
+): MediaError {
   let message = text
+  let refusal: MediaErrorCode | undefined
   try {
-    const parsed = JSON.parse(text) as { error?: { message?: unknown } }
-    if (typeof parsed.error?.message === 'string') message = parsed.error.message
+    const parsed = JSON.parse(text) as { error?: { message?: unknown; code?: unknown } } | null
+    if (typeof parsed?.error?.message === 'string') message = parsed.error.message
+    if (clientApp !== undefined) refusal = refusalCode(parsed?.error?.code)
   } catch {
     // A body that is not JSON (a proxy's HTML page) is reported as it came.
   }
-  const code: MediaErrorCode = status === 401
+  const code: MediaErrorCode = refusal ?? (status === 401
     ? 'MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE'
     : status === 400 || status === 404 || status === 413 || status === 422
       ? 'MEDIA_INVALID_REQUEST'
-      : 'MEDIA_UPSTREAM'
+      : 'MEDIA_UPSTREAM')
   return new MediaError(
     `Aeven ${kind} request failed with HTTP ${String(status)}${message === '' ? '' : `: ${message}`}`,
     code,
@@ -472,7 +557,7 @@ export function decodeImages(payload: unknown): GeneratedImage[] {
  * @param config - registry key, Aeven origin, credential reference, and download ceiling.
  */
 export function apply(ctx: Context, config: Config): void {
-  const { id, endpoint, videoEndpoint, apiKeyEnv, maxVideoBytes } = resolveConfig(config)
+  const { id, endpoint, videoEndpoint, apiKeyEnv, maxVideoBytes, checkEndpoint, checkTimeoutMs } = resolveConfig(config)
 
   /**
    * The bearer for one generation: the signed-in session of the account whose
@@ -498,8 +583,40 @@ export function apply(ctx: Context, config: Config): void {
     )
   }
 
+  // The seam asks only for a turn of the iPhone and iPad app.
+  const reviewer: MediaReviewer = {
+    async review(review: MediaReview, signal?: AbortSignal): Promise<MediaVerdict> {
+      const bearer = await token()
+      const limit = AbortSignal.timeout(checkTimeoutMs)
+      const verdicts = await Promise.all(checkCalls(review.images ?? []).map(async (pictures): Promise<MediaVerdict> => {
+        const response = await fetch(checkEndpoint, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${bearer}`, 'Content-Type': 'application/json', 'Accept': 'application/json', ...appHeader('ios') },
+          body: JSON.stringify({
+            stage: review.stage,
+            ...review.prompt === undefined ? {} : { prompt: review.prompt },
+            ...pictures.length === 0 ? {} : {
+              images: pictures.map(picture => `data:${picture.mediaType};base64,${Buffer.from(picture.data).toString('base64')}`),
+            },
+          }),
+          redirect: 'error',
+          signal: signal === undefined ? limit : AbortSignal.any([signal, limit]),
+        })
+        const text = await response.text()
+        if (!response.ok) throw gatewayError(response.status, text, 'check', 'ios')
+        const answer = JSON.parse(text) as { allowed?: unknown; category?: unknown } | null
+        // Only the word `true` lets content through; an answer of another form is no answer.
+        if (typeof answer?.allowed !== 'boolean') throw new MediaError('Aeven content check gave no verdict', 'MEDIA_CHECK_UNAVAILABLE')
+        return { allowed: answer.allowed, category: typeof answer.category === 'string' ? answer.category : null }
+      }))
+      return verdicts.find(verdict => !verdict.allowed) ?? { allowed: true, category: null }
+    },
+  }
+  ctx.effect(() => ctx.media.registerReviewer(reviewer), 'media-aeven: content check')
+
   const images: MediaImageProvider = {
     id,
+    checkedUpstream: true,
     // Always offered: a missing sign-in is reported by the call itself, naming
     // the remedy, rather than hiding the models from every menu.
     available: () => true,
@@ -511,7 +628,7 @@ export function apply(ctx: Context, config: Config): void {
         description: model.description,
       })),
     ),
-    async generateImage(request: MediaImageRequest, signal?: AbortSignal): Promise<MediaImageResult> {
+    async generateImage(request: MediaImageRequest, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaImageResult> {
       const body = requestBody(request)
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -519,13 +636,14 @@ export function apply(ctx: Context, config: Config): void {
           'Authorization': `Bearer ${await token()}`,
           'Content-Type': 'application/json',
           'Accept': 'application/json',
+          ...appHeader(clientApp),
         },
         body: JSON.stringify(body),
         redirect: 'error',
         ...signal === undefined ? {} : { signal },
       })
       const text = await response.text()
-      if (!response.ok) throw gatewayError(response.status, text)
+      if (!response.ok) throw gatewayError(response.status, text, 'image', clientApp)
       let payload: unknown
       try {
         payload = JSON.parse(text)
@@ -549,12 +667,14 @@ export function apply(ctx: Context, config: Config): void {
    * @param url - the gateway route.
    * @param init - method, extra headers, and body.
    * @param signal - cancellation forwarded from the caller.
+   * @param clientApp - the app the request is made for.
    * @returns the decoded body.
    */
   const gatewayJson = async (
     url: string,
     init: { method: 'GET' | 'POST'; headers?: Record<string, string>; body?: string },
     signal: AbortSignal | undefined,
+    clientApp: ClientApp | undefined,
   ): Promise<unknown> => {
     const response = await fetch(url, {
       method: init.method,
@@ -563,13 +683,14 @@ export function apply(ctx: Context, config: Config): void {
         'Accept': 'application/json',
         ...init.body === undefined ? {} : { 'Content-Type': 'application/json' },
         ...init.headers,
+        ...appHeader(clientApp),
       },
       ...init.body === undefined ? {} : { body: init.body },
       redirect: 'error',
       ...signal === undefined ? {} : { signal },
     })
     const text = await response.text()
-    if (!response.ok) throw gatewayError(response.status, text, 'video')
+    if (!response.ok) throw gatewayError(response.status, text, 'video', clientApp)
     try {
       return JSON.parse(text) as unknown
     } catch (error) {
@@ -581,23 +702,24 @@ export function apply(ctx: Context, config: Config): void {
 
   const videos: MediaVideoProvider = {
     id,
+    checkedUpstream: true,
     available: () => true,
-    async startVideo(request: MediaVideoRequest, signal?: AbortSignal): Promise<MediaVideoJob> {
+    async startVideo(request: MediaVideoRequest, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaVideoJob> {
       // The gateway holds the generation as its own job, so a dropped
       // connection never loses or re-bills a paid render.
       const payload = await gatewayJson(videoEndpoint, {
         method: 'POST',
         headers: { Prefer: 'respond-async' },
         body: JSON.stringify(videoRequestBody(request)),
-      }, signal)
-      return videoJob(id, payload)
+      }, signal, clientApp)
+      return videoJob(id, payload, clientApp)
     },
-    async videoStatus(jobId: string, signal?: AbortSignal): Promise<MediaVideoJob> {
-      return videoJob(id, await gatewayJson(jobUrl(jobId), { method: 'GET' }, signal))
+    async videoStatus(jobId: string, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaVideoJob> {
+      return videoJob(id, await gatewayJson(jobUrl(jobId), { method: 'GET' }, signal, clientApp), clientApp)
     },
-    async fetchVideo(jobId: string, signal?: AbortSignal): Promise<GeneratedMedia> {
-      const payload = await gatewayJson(jobUrl(jobId), { method: 'GET' }, signal)
-      const job = videoJob(id, payload)
+    async fetchVideo(jobId: string, signal?: AbortSignal, clientApp?: ClientApp): Promise<GeneratedMedia> {
+      const payload = await gatewayJson(jobUrl(jobId), { method: 'GET' }, signal, clientApp)
+      const job = videoJob(id, payload, clientApp)
       if (job.status !== 'succeeded') {
         throw new MediaError(`Aeven video job ${jobId} is ${job.status}, not finished`, 'MEDIA_UPSTREAM')
       }

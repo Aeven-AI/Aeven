@@ -36,6 +36,8 @@ Instagram 原创每次打开都会自创画面。弹窗从十六个场景中抽�
 
 `VideoToolView` 也播放 `render_motion` 附加的 MP4。`FilmToolView` 注册给 `show_motion`：影片是已存储视频的调用（在元数据中以 `film` 指明，或由之后的 `tool/result-file` 事件添加并作为 `laterFile` 到达卡片），以及仍在运行或已失败的调用，显示为同一张视频卡片，按结果记录的宽高定框，并使用影片的文案。影片仍只是页面的已结束调用停留在卡片的加载状态，并向 `/api/motion/film-video` 提交一次请求，由它渲染视频并把视频加入对话；Host 拒绝时，卡片显示视频卡片的不可用状态。
 
+在 iPhone 与 iPad 应用中，每张图片、每段视频与影片还带有一个圆形举报按钮；被内容检查阻止的生成以应用自己的措辞说明原因（`blocked-media.ts`），代替调用的文本。
+
 ## 目录
 
 - [模型体验](#model-experience)

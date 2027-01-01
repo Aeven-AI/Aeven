@@ -41,7 +41,7 @@ async function device(_network: MemorySyncNetwork, sync: MemorySyncDevice, cloud
 
 /** Create one automation as the account's signed-in user on this device. */
 function create(harness: AutomationHarness, overrides: Partial<AutomationInput> = {}) {
-  const agent = { ctx: harness.ctx, session: { id: SessionId('definitions-sync-root'), header: { owner: OWNER } } }
+  const agent = { ctx: harness.ctx, session: { id: SessionId('definitions-sync-root'), header: { owner: OWNER }, turnClientApp: () => undefined } }
   return harness.automations.create({
     name: 'Nightly report',
     prompt: 'Write the nightly report and verify its numbers.',

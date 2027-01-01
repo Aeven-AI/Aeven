@@ -620,7 +620,7 @@ describe('session mirror', () => {
     await b.holdRunner('split' as never, true)
     const prompt = [{ type: 'text', text: 'the runbook is almost done' }]
     homeB.logs.get('split')!.events.push(
-      { type: 'user/message', seq: 3, time: 0, data: { id: 'm-b', role: 'user', content: prompt, source: { kind: 'user', rpcId: 'r-b', clientTimeZone: 'Europe/Amsterdam' } } } as unknown as SessionEvent,
+      { type: 'user/message', seq: 3, time: 0, data: { id: 'm-b', role: 'user', content: prompt, source: { kind: 'user', rpcId: 'r-b', clientTimeZone: 'Europe/Amsterdam', clientApp: 'ios' } } } as unknown as SessionEvent,
       { type: 'tool/call', seq: 4, time: 0, data: { name: 'bash' } } as unknown as SessionEvent,
       { type: 'assistant/message', seq: 5, time: 0, data: { text: 'noted' } } as unknown as SessionEvent,
     )
@@ -636,7 +636,7 @@ describe('session mirror', () => {
     await vi.waitFor(() => { expect(delivered).toHaveLength(1) })
     expect(delivered[0]).toEqual({
       operation: 'prompt',
-      request: { requestId: 'r-b', mode: 'queue', resent: true, content: prompt, ran: ['bash'], clientTimeZone: 'Europe/Amsterdam' },
+      request: { requestId: 'r-b', mode: 'queue', resent: true, content: prompt, ran: ['bash'], clientTimeZone: 'Europe/Amsterdam', clientApp: 'ios' },
       author: { device: deviceB.id, name: '' },
     })
   })
@@ -918,7 +918,7 @@ describe('session mirror', () => {
       event('session/rewind', 3, { seq: 2 }),
       event('user/message', 4, typed('second try')),
       event('session/rewind', 5, { seq: 0 }),
-      event('user/message', 6, typed('rewritten')),
+      event('user/message', 6, { ...typed('rewritten') as object, source: { kind: 'user', rpcId: 'rewritten', clientApp: 'ios' } }),
     )
     homeB.logs.get('edited')!.revision++
     expect(await a.claim('edited' as never)).toEqual({ claimed: true })
@@ -930,7 +930,7 @@ describe('session mirror', () => {
     await vi.waitFor(() => {
       expect(delivered).toEqual([{
         operation: 'edit',
-        request: { requestId: 'rewritten', messageSeq: 0, original: 'm-original', text: 'rewritten', seen: ['m-original'] },
+        request: { requestId: 'rewritten', messageSeq: 0, original: 'm-original', text: 'rewritten', seen: ['m-original'], clientApp: 'ios' },
         author: { device: deviceB.id, name: '' },
       }])
     })

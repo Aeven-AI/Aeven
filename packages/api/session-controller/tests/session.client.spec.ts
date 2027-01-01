@@ -601,6 +601,36 @@ describe('prompt and cancel errors', () => {
     expect(session.getSnapshot().promptError).toBeNull()
   })
 
+  it('names the iPhone and iPad app on everything that starts work, and no other client on anything', async () => {
+    const send = async (userAgent: string) => {
+      vi.stubGlobal('navigator', { userAgent })
+      const api = new FakeApiClient()
+      const own = new Session(SID, fakeRemote(api))
+      await own.open()
+      await own.prompt([{ type: 'text', text: 'draw' }], 'queue')
+      await own.prompt([{ type: 'text', text: 'bluer' }], 'steer')
+      await own.edit(1 as never, 'reworded')
+      await own.retry()
+      await own.command('/compact')
+      const child = new Session(SID, fakeRemote(api), { address: { parentSessionId: PARENT, childSessionId: SID, mode: 'continuable' }, parentAvailable: true })
+      await child.open()
+      await child.prompt([{ type: 'text', text: 'more' }], 'queue')
+      return ['session.prompt', 'session.edit', 'session.retry', 'session.command', 'subagents.prompt'].flatMap(name => api.callsOf(name)) as Record<string, unknown>[]
+    }
+    try {
+      const app = await send('AevenNative (iPhone)')
+      expect(app).toHaveLength(6)
+      expect(app.map(call => call['clientApp'])).toEqual(Array.from({ length: 6 }, () => 'ios'))
+      for (const other of ['AevenNative (Android)', 'Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X) AppleWebKit/605.1.15', 'Mozilla/5.0 (Macintosh) Aeven/0.4.3 Electron/44']) {
+        const calls = await send(other)
+        expect(calls).toHaveLength(6)
+        expect(calls.some(call => 'clientApp' in call)).toBe(false)
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('lands an interrupt business failure in promptError with op=stop', async () => {
     const api = new FakeApiClient()
     api.onSubagentInterrupt = () => Promise.resolve(err(new RemoteError('subagent/unauthorized', 'nope', { childSessionId: SID })))

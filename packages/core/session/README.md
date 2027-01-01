@@ -108,6 +108,10 @@ Every append uses the shared iterative `snapshotJsonValue()` pass, which reads, 
 
 `deriveMessages()` caches each surface node's projection once and returns a fresh array per call over shared, deep-frozen messages; each of the three surface event types (`user/message`, `assistant/message`, `tool/result`) projects its own message kind — user content verbatim, the assembled assistant message with its provider and model, or a user-role tool result. A surface rewrite rebuilds the projection — there is no raw-log fallback, so the surface is the single source of derived history.
 
+### The app a turn came from
+
+A prompt the iPhone or iPad app sent carries `clientApp: 'ios'` on its message source; an action of that app that starts a turn without a message appends `client/app`, which builds that do not know it skip. `turnClientApp()` answers for the open turn: the mark of any input it holds keeps the whole turn marked. `inputClientApp()` answers for the newest input, which a retry or an edit repeats. Neither value reaches a model request. A source without it came from any other client.
+
 ### The request header
 
 The loop logs a full canonical `request/header` snapshot (call config, adapter defaults, rendered system prompt, assembled tool schemas) at each loop-instance boundary and on change; `foldRequestHeader(events)` reconstructs it by selecting the latest snapshot, making every conversation request a pure function of the log. Route metadata (`request/context`) is separate logged state appended only when the provider, model, or capacity differs.

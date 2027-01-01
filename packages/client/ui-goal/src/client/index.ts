@@ -14,6 +14,7 @@ import type { SessionId } from '@aeven/session/types'
 import type {} from '@aeven/api-remotes/client'
 // Type-only: pulls the Session Controller service used for projected goal state.
 import type {} from '@aeven/api-session-controller/client'
+import { clientAppField } from '@aeven/client-store'
 // Type-only: pulls the Chat node slot and its keyed data map.
 import type {} from '@aeven/client-ui-chat/client'
 // Type-only: pulls the Conversation service and input-dock slot.
@@ -87,22 +88,22 @@ export function apply(ctx: ClientContext): void {
       onEdit: async (objective) => {
         const ref = refOf(sessionId)
         if (ref === undefined) return noCurrentGoal
-        return await ctx.remote.session.goal({ sessionId, change: { kind: 'edit', ref, request: { objective } } })
+        return await ctx.remote.session.goal({ sessionId, change: { kind: 'edit', ref, request: { objective } }, ...clientAppField() })
       },
       onPause: async () => {
         const ref = refOf(sessionId)
         if (ref === undefined) return noCurrentGoal
-        return await ctx.remote.session.goal({ sessionId, change: { kind: 'pause', ref } })
+        return await ctx.remote.session.goal({ sessionId, change: { kind: 'pause', ref }, ...clientAppField() })
       },
       onResume: async () => {
         const ref = refOf(sessionId)
         if (ref === undefined) return noCurrentGoal
-        return await ctx.remote.session.goal({ sessionId, change: { kind: 'resume', ref } })
+        return await ctx.remote.session.goal({ sessionId, change: { kind: 'resume', ref }, ...clientAppField() })
       },
       onClear: async () => {
         const ref = refOf(sessionId)
         if (ref === undefined) return noCurrentGoal
-        return await ctx.remote.session.goal({ sessionId, change: { kind: 'clear', ref } })
+        return await ctx.remote.session.goal({ sessionId, change: { kind: 'clear', ref }, ...clientAppField() })
       },
     }),
   }, GoalDock))

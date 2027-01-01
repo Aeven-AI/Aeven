@@ -74,6 +74,10 @@ Pro 的透明背景需要恰好一张带 alpha 通道的参考图；该规则由
 
 `videoRequestBody` 在任务启动之前拒绝：Aeven 不提供的模型、`size`、上表中该模型一栏未列出的 `duration`、分辨率或宽高比，以及超过一张的参考图。起始图片作为 `first_frame_image` 发送，以内联 `data:` URL 传递；`seed` 与 `generateAudio` 映射为 `seed` 与 `generate_audio`。任务以 `Prefer: respond-async` 启动，因此渲染由网关持有，连接中断既不会丢失也不会重复计费。其 `in_progress`、`completed`、`failed` 状态映射为 seam 的 `running`、`succeeded`、`failed`。`fetchVideo` 读取已完成的任务，并从其结果中取得视频：结果带有 `b64_json` 时直接使用这些字节（视频上游的链接未预签名，所以由网关用自己的密钥下载），否则下载其指明的 HTTPS URL，且不携带凭据。两种情况下，超过 `maxVideoBytes` 的一律拒绝。
 
+### iPhone 与 iPad 应用的内容检查
+
+由 iPhone 或 iPad 应用发起的轮次，其生成会在图片调用、视频任务的启动以及每次读取时发送 `x-aeven-app: ios`；网关随后自行检查请求与结果。本包还注册 `ctx.media` 就其他所有 provider 询问的审查方：以相同请求头和当前账户的会话调用 `POST /v1/safety/check`。网关的 `content_blocked`、`safety_unavailable`、`media_paused` 与 `account_suspended` 分别成为 `MEDIA_BLOCKED`、`MEDIA_CHECK_UNAVAILABLE`、`MEDIA_ACCOUNT_PAUSED` 与 `MEDIA_ACCOUNT_SUSPENDED`。其他任何客户端的调用都不带该请求头，并保留网关自己的错误代码。
+
 ### 以登录代替持有密钥
 
 bearer 按每次生成解析：先取凭据 seam 中属于发起生成的 Session 的轮次所代表账户（`Session.actor`）的值，否则取当前调用方的值，再否则取启动环境。登录到不同账号的多个客户端共享一个 Host，因此一次生成绝不会出示其他用户的会话。任何地方都没有会话时，调用以 `MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE` 失败，并指明补救办法——登录。

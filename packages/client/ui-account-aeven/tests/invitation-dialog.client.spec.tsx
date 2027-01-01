@@ -2,6 +2,7 @@
 /** What the invitation dialog says and offers in each state, in every language the app ships. */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { publishSafetyActions, type SafetyActions } from '@aeven/client-ui-primitives'
 import { InvitationDialog, type InvitationDialogProps } from '../src/client/InvitationDialog.tsx'
 import type { InvitationState } from '../src/client/invitation.ts'
 import { en, es, zh, type AccountAevenKey } from '../src/client/locales.ts'
@@ -23,7 +24,10 @@ function show(state: InvitationState | null, dictionary: Readonly<Record<Account
 const press = (name: string): void => { fireEvent.click(screen.getByRole('button', { name })) }
 const picture = (): string | undefined => document.querySelector<HTMLImageElement>('[role="dialog"] img')?.src
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  publishSafetyActions(undefined)
+})
 
 describe('the invitation dialog', () => {
   it('shows nothing while no invitation is followed', () => {
@@ -37,6 +41,28 @@ describe('the invitation dialog', () => {
     cleanup()
     show({ kind: 'joining', title: 'Plan' })
     expect(screen.getByRole('dialog', { name: 'Joining “Plan”' })).toBeTruthy()
+  })
+
+  it('offers Report and Block on the sender in the iPhone and iPad app only, and closes once they are blocked', () => {
+    show({ kind: 'review', invitation })
+    expect(screen.queryByRole('button', { name: 'More for Sam' })).toBeNull()
+    cleanup()
+    const actions: SafetyActions = {
+      labels: { report: 'Report', block: 'Block', blocked: 'Blocked', more: name => `More for ${name}` },
+      blocked: new Set(), report: vi.fn(), block: vi.fn(),
+    }
+    publishSafetyActions(actions)
+    const calls = show({ kind: 'review', invitation })
+    press('More for Sam')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Report' }))
+    expect(actions.report).toHaveBeenCalledWith({ kind: 'person', subject: { offerId: invitation.offerId } })
+    press('More for Sam')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Block' }))
+    expect(actions.block).toHaveBeenCalledWith({ offerId: invitation.offerId, name: 'Sam' }, calls.close)
+    cleanup()
+    // An invitation for another address is not this account's to block by.
+    show({ kind: 'other-account', invitation })
+    expect(screen.queryByRole('button', { name: 'More for Sam' })).toBeNull()
   })
 
   it('shows who invites the reader to what, and accepts or declines', () => {

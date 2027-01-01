@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { brandString } from '@aeven/brand'
 import { domainTable, defineDomain } from '@aeven/storage-domain'
 import type { SessionId } from '@aeven/session'
-import { ReasoningEffortId } from '@aeven/llm'
+import { ReasoningEffortId, type ClientApp } from '@aeven/llm'
 import type { AutomationBoard, AutomationDefinition, AutomationId, AutomationRun, AutomationRunId, AutomationRunnerId, AutomationWebhook, BoardId, Handoff, HandoffId, HostDevice } from './types.ts'
 import { assertValidSchedule } from './recurrence.ts'
 
@@ -202,4 +202,11 @@ export const webhookDomain = defineDomain({ name: 'automation_webhooks', version
   webhooks: domainTable<AutomationId, AutomationWebhook>(z.object({
     secret: text, keyId: text, createdAt: instant, lastDeliveredAt: instant.nullable(),
   }).strict()),
+} })
+/**
+ * Bots made in Æven's iPhone and iPad app, kept by the Host that made them, so their unattended runs get
+ * that app's content check. It stays out of the definition, which devices on earlier builds read.
+ */
+export const originDomain = defineDomain({ name: 'automation_origins', version: 1, tables: {
+  origins: domainTable<AutomationId, { clientApp: ClientApp }>(z.object({ clientApp: z.literal('ios') }).strict()),
 } })

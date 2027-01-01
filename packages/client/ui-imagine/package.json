@@ -59,6 +59,7 @@
     "@aeven/api-remotes": "workspace:^",
     "@aeven/api-session-controller": "workspace:^",
     "@aeven/client-locale": "workspace:^",
+    "@aeven/client-store": "workspace:^",
     "@aeven/client-test-runtime": "workspace:^",
     "@aeven/client-ui-chat": "workspace:^",
     "@aeven/client-ui-commands": "workspace:^",

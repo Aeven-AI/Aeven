@@ -1,9 +1,10 @@
 /** In-place generated images backed by the existing atomic tool-call node. @module */
 import { useState } from 'react'
-import { CopyIconButton, IconCloseOutline16, IconLucideTerminal, Modal, Spinner, Tooltip } from '@aeven/client-ui-primitives'
+import { CopyIconButton, IconCloseOutline16, IconLucideFlag, IconLucideTerminal, Modal, Spinner, Tooltip, useSafetyActions } from '@aeven/client-ui-primitives'
 import type { ToolCallViewProps } from '@aeven/client-ui-tool/client'
 import type { PropsLocale } from '@aeven/client-ui-slots'
 import type {} from './locales.ts'
+import { failureMessage } from './blocked-media.ts'
 import { ErrorDetailControl } from './ErrorDetailControl.tsx'
 import css from './ImageToolView.module.css'
 
@@ -51,6 +52,41 @@ export function ImagePromptControl({ prompt, t }: { prompt: string; t: PropsLoca
 }
 
 /**
+ * The report control of one generated image or video: the prompt control's disc in the frame's opposite corner. Only the
+ * iPhone and iPad app offers it.
+ * @param props.sessionId - the conversation.
+ * @param props.attachmentId - the stored image or video.
+ * @param props.prompt - the words it was made from.
+ * @param props.picture - the address of the image, or of the video's still.
+ * @returns the control, or null outside that app.
+ */
+export function ReportPictureControl({ sessionId, attachmentId, prompt, picture }: {
+  sessionId: string
+  attachmentId: string
+  prompt: string
+  picture: string
+}) {
+  const safety = useSafetyActions()
+  if (safety === undefined) return null
+  return (
+    <Tooltip label={safety.labels.report} side="top">
+      <button
+        type="button"
+        className={`${css.promptTrigger} ${css.reportTrigger}`}
+        data-report-picture=""
+        aria-label={safety.labels.report}
+        aria-haspopup="dialog"
+        onClick={() => {
+          safety.report({ kind: 'picture', subject: { sessionId, messageId: attachmentId }, excerpt: prompt, pictures: [picture] })
+        }}
+      >
+        <IconLucideFlag />
+      </button>
+    </Tooltip>
+  )
+}
+
+/**
  * The frame orientation a call's own request names: a `WIDTHxHEIGHT` size or a
  * `W:H` aspect ratio, whichever the call carries.
  * @param args - the call's parsed tool arguments.
@@ -69,11 +105,24 @@ function requestedOrientation(args: object): 'portrait' | 'landscape' | undefine
 }
 
 /**
+ * The address the Host serves one stored attachment at.
+ * @param sessionId - the conversation.
+ * @param attachmentId - the attachment.
+ * @returns the absolute URL.
+ */
+export function attachmentAddress(sessionId: string, attachmentId: string): string {
+  const url = new URL('api/attachment-file', document.baseURI)
+  url.searchParams.set('sessionId', sessionId)
+  url.searchParams.set('id', attachmentId)
+  return url.href
+}
+
+/**
  * Render a generation placeholder, its durable gallery, or the call's failure.
  * @param props - atomic call, shared image renderer and Imagine translator.
  * @returns the image lane retained at this call's transcript position.
  */
-export function ImageToolView({ block, renderImages, t }: ToolCallViewProps & PropsLocale<'imagine'>) {
+export function ImageToolView({ block, sessionId, renderImages, t }: ToolCallViewProps & PropsLocale<'imagine'>) {
   const settled = 'kind' in block
   const argsRaw = settled ? block.call?.argsRaw : block.argsRaw
   let prompt = ''
@@ -91,7 +140,6 @@ export function ImageToolView({ block, renderImages, t }: ToolCallViewProps & Pr
   }
   const failed = settled && block.isError
   const images = settled && !failed ? block.content.flatMap(content => content.type === 'image' ? [{ attachment: content.attachment }] : []) : []
-  const error = failed ? block.content.find(content => content.type === 'text') : undefined
   // One placeholder per image the call asks for, and never fewer than it
   // delivered: a two-image generation reserves two frames, each showing its own.
   const frames = Math.max(count, images.length)
@@ -110,7 +158,7 @@ export function ImageToolView({ block, renderImages, t }: ToolCallViewProps & Pr
       <div className={css.frames} data-frames={frames}>
         {failed ? (
           <div className={css.frame}>
-            <ErrorDetailControl title={t('image.failed')} message={error?.type === 'text' ? error.text : ''} t={t} />
+            <ErrorDetailControl title={t('image.failed')} message={failureMessage(block, t)} t={t} />
             {prompt !== '' && <ImagePromptControl prompt={prompt} t={t} />}
           </div>
         ) : Array.from({ length: frames }, (_, index) => (
@@ -124,6 +172,14 @@ export function ImageToolView({ block, renderImages, t }: ToolCallViewProps & Pr
               ? renderImages({ images: [images[index]], align: 'start', layout: 'fill' })
               : <span className={css.status}>{t('image.unavailable')}</span>}
             {prompt !== '' && <ImagePromptControl prompt={prompt} t={t} />}
+            {images[index] !== undefined && (
+              <ReportPictureControl
+                sessionId={String(sessionId)}
+                attachmentId={String(images[index].attachment.attachmentId)}
+                prompt={prompt}
+                picture={attachmentAddress(String(sessionId), String(images[index].attachment.attachmentId))}
+              />
+            )}
             {!settled && (
               <span className={css.loader} role="status" aria-label={t('image.generating')}>
                 <Spinner />

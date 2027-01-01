@@ -67,6 +67,8 @@ History pages in as the reader approaches it: reaching within four scrollport he
 
 Generated-image calls remain visible independently of the Turn process disclosure. Imagine publishes the Turn’s call-id, attachment-id and recorded-path indexes; tool nodes retain image ownership. Chat suppresses assistant image blocks and authored image sources that repeat these generated attachments, while preserving other authored images. Nested image calls remain visible without exposing their ordinary parent or sibling rows. Connector card calls, such as a WhatsApp message read, stay visible the same way: the Connectors plugin publishes their call ids as the Turn's `connector-cards` index, which Chat adds to the generated-image call ids.
 
+In the iPhone and iPad app, a shared chat leaves out the sent, queued and steering messages of people the reader blocked, and the turn rail drops their words. The rail's outline does not name a writer, so while another member's message is loaded it drops the words of every turn outside the window too. Æven's replies to those messages stay.
+
 <a id="model-experience"></a>
 ## Model Experience
 

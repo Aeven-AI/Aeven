@@ -35,7 +35,7 @@ import { admitPromptContent } from '@aeven/attachment'
 import { scopeTarget } from '@aeven/scope'
 import type { Scoped } from '@aeven/scope'
 import { assertObjectJsonSchema } from '@aeven/tools'
-import type { ContentBlock, MessageId, MessageSource } from '@aeven/llm'
+import type { ClientApp, ContentBlock, MessageId, MessageSource } from '@aeven/llm'
 import type { Agent } from '@aeven/agent'
 import type { SessionId } from '@aeven/session'
 import type {} from '@aeven/identity-user'
@@ -191,6 +191,7 @@ interface BrowserPromptSource {
   readonly kind: 'user'
   readonly rpcId: SubagentPromptRequestId
   readonly clientTimeZone?: string
+  readonly clientApp?: ClientApp
 }
 
 /** Deployment limit shared by active child executions in each subagent tree. */
@@ -511,6 +512,7 @@ export class SubagentRuntime extends TypertRemoteService {
       kind: 'user',
       rpcId: request.requestId,
       ...(canonicalTimeZone === undefined ? {} : { clientTimeZone: canonicalTimeZone }),
+      ...request.clientApp === undefined ? {} : { clientApp: request.clientApp },
     }
     try {
       // Admission precedes delivery: image parts become durable references

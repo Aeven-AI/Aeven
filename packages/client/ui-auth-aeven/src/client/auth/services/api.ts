@@ -356,6 +356,20 @@ export async function account<T>(path: string, init: RequestInit = {}): Promise<
   return bearerRoute<T>(`/api/account${path}`, init)
 }
 
+/** The routes a report goes to and the people an account blocked are kept at. */
+export type SafetyRoute = '/reports' | '/blocks' | `/blocks/${string}`
+
+/**
+ * One call to Aeven's `/api/reports` and `/api/blocks` routes as the signed-in reader.
+ * @param route - the route below `/api`, starting with `/`.
+ * @param init - method and body; the bearer and content type are supplied.
+ * @returns the decoded response body.
+ * @throws {AevenApiError} carrying the route's error code, such as `report-limit` or `block-limit`.
+ */
+export async function safety<T>(route: SafetyRoute, init: RequestInit = {}): Promise<T> {
+  return bearerRoute<T>(`/api${route}`, init)
+}
+
 /**
  * One call to Aeven's `/api/app-sign-in` routes, which sign the reader in to an app site with their account.
  * @param path - the route below `/api/app-sign-in`, starting with `/`.

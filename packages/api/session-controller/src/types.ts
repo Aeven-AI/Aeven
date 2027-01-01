@@ -5,7 +5,7 @@ import type {
 } from '@aeven/attachment'
 import type { Branded } from '@aeven/brand'
 import type { MessageId } from '@aeven/llm/brand'
-import type { MessageSender, UserMessage } from '@aeven/llm/message'
+import type { ClientApp, MessageSender, UserMessage } from '@aeven/llm/message'
 import type { ContentBlock } from '@aeven/llm/types'
 import type { EncodedImageAttachment } from '@aeven/attachment/types'
 import type { CommandExecution } from '@aeven/commands/types'
@@ -558,6 +558,8 @@ export interface SessionPromptRequest {
   readonly clientTimeZone?: string
   /** Display name from the browser's restored account profile. */
   readonly clientDisplayName?: string
+  /** The app this is sent from, where it names itself; only the iPhone and iPad app does. */
+  readonly clientApp?: ClientApp
 }
 
 /** Receipt after one prompt enters the target Agent inbox. */
@@ -582,6 +584,8 @@ export interface SessionEditRequest {
   readonly clientTimeZone?: string
   /** Display name from the browser's restored account profile. */
   readonly clientDisplayName?: string
+  /** The app this is sent from, where it names itself; only the iPhone and iPad app does. */
+  readonly clientApp?: ClientApp
 }
 
 /** Request to remove one person's message from a shared project's chat, as its owner or an admin. */
@@ -637,6 +641,8 @@ export interface SessionEditValue {
 /** Request to continue a Session whose latest turn ended in a failure. */
 export interface SessionRetryRequest {
   readonly sessionId: SessionId
+  /** The app this is sent from, where it names itself; only the iPhone and iPad app does. */
+  readonly clientApp?: ClientApp
 }
 
 /** Receipt after the continuation notice enters the Agent inbox as the next turn. */
@@ -657,6 +663,8 @@ export type SessionGoalChange =
 export interface SessionGoalRequest {
   readonly sessionId: SessionId
   readonly change: SessionGoalChange
+  /** The app this is sent from, where it names itself; only the iPhone and iPad app does. */
+  readonly clientApp?: ClientApp
 }
 
 /**
@@ -675,6 +683,8 @@ export interface SessionCommandRequest {
   readonly line: string
   /** Base64 composer images in submission order; empty for a plain invocation. */
   readonly images: readonly EncodedImageAttachment[]
+  /** The app this is sent from, where it names itself; only the iPhone and iPad app does. */
+  readonly clientApp?: ClientApp
 }
 
 /**
@@ -757,6 +767,8 @@ declare module '@aeven/llm' {
       rpcId: SessionRequestId
       clientTimeZone?: string
       clientDisplayName?: string
+      /** The app it was sent from, where the client named one. */
+      clientApp?: ClientApp
       resent?: true
       ranThere?: readonly string[]
       /** The account device it was sent from; absent without account sync. */

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { publishSafetyActions, type SafetyActions } from '@aeven/client-ui-primitives'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import {
@@ -44,6 +45,7 @@ function props(overrides: Partial<AccountMenuProps> = {}): AccountMenuProps {
 
 afterEach(() => {
   cleanup()
+  publishSafetyActions(undefined)
 })
 
 describe('Aeven account menu', () => {
@@ -340,6 +342,27 @@ describe('Aeven account menu', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'notifications.accept' }))
       await waitFor(() => { expect(ops.joined).toHaveBeenCalledWith('p1', 'Project a', 'Sam') })
       expect(ops.open).not.toHaveBeenCalled()
+    })
+
+    it('offers Report and Block on a received offer in the iPhone and iPad app only', async () => {
+      const ops = operations({ items: [notice('a', 'offer', true, 'invite'), notice('b', 'accepted', true)], unread: 0 })
+      render(<AccountMenu {...props({ notifications: () => ops })} />)
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      fireEvent.click(screen.getByText('notifications'))
+      await screen.findByRole('button', { name: 'notifications.accept' })
+      const before = screen.getByRole('dialog').innerHTML
+      const actions: SafetyActions = {
+        labels: { report: 'Report', block: 'Block', blocked: 'Blocked', more: name => `More for ${name}` },
+        blocked: new Set(), report: vi.fn(), block: vi.fn(),
+      }
+      act(() => { publishSafetyActions(actions) })
+      // The received offer alone: an answer to the reader's own offer has no sender to block.
+      fireEvent.click(screen.getByRole('button', { name: 'More for Sam' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Block' }))
+      expect(actions.block).toHaveBeenCalledWith({ offerId: 'a', name: 'Sam' }, undefined)
+      act(() => { publishSafetyActions(undefined) })
+      expect(screen.getByRole('dialog').innerHTML).toBe(before)
     })
 
     it('reads the list again each time it changes elsewhere, and stops following when it unmounts', async () => {

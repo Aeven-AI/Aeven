@@ -653,7 +653,7 @@ export async function awaitVideo(
     current = await read(current)
   }
   if (current.status === 'failed') {
-    throw new MediaError(`video generation failed: ${current.error ?? 'the provider reported no reason'}`, 'MEDIA_UPSTREAM')
+    throw new MediaError(`video generation failed: ${current.error ?? 'the provider reported no reason'}`, current.errorCode ?? 'MEDIA_UPSTREAM')
   }
   return current
 }

@@ -67,6 +67,8 @@ export type FileLinkOwnerProps = Pick<TurnTailOwnerProps, 'cwd' | 'openFile'> & 
 /** Owner currency of finalized-assistant actions. */
 export interface AssistantActionOwnerProps {
   messageId: MessageId
+  /** The reply's text, as its copy action writes it. */
+  text: string
 }
 
 /** Durable user prompt identity and its typed text, as `conversation.chat.user-actions` entries receive them. */
@@ -75,6 +77,8 @@ export interface UserActionOwnerProps {
   seq: number
   /** The prompt's typed text without its attachments; empty for a prompt with no prose. */
   text: string
+  /** Who wrote it when that is another member of a shared project; absent on the reader's own message. */
+  sender?: { readonly account: string; readonly name: string | undefined } | undefined
 }
 
 /** Optional prose file-mention provider consumed by Chat. */

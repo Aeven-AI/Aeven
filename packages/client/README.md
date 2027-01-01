@@ -73,6 +73,7 @@ The kernel packages boot and serve the page; the UI feature packages present it.
 | [`ui-deliverables/`](ui-deliverables/README.md) | Produces the produced-files turn tail and clickable final-response file references | — |
 | [`ui-message-feedback/`](ui-message-feedback/README.md) | Contributes per-message feedback controls to the assistant-message action strip | — |
 | [`ui-message-share/`](ui-message-share/README.md) | Contributes the share action, share dialog, and shared-link manager to the assistant-message action strip | — |
+| [`ui-safety/`](ui-safety/README.md) | Adds Report, Block and the blocked-people list in the iPhone and iPad app; no other client mounts it with effect | — |
 | [`ui-directory-picker-browse/`](ui-directory-picker-browse/README.md) | In-app directory browsing surface for the workspace directory flow | — |
 | [`ui-directory-picker-native/`](ui-directory-picker-native/README.md) | Native directory-picker surface driving the host's OS chooser | — |
 

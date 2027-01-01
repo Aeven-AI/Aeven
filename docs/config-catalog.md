@@ -3950,6 +3950,18 @@ export interface MediaRuntimeConfig {
   readonly imageProvider?: string
   /** Explicit video provider id. Omitted = auto-select when exactly one usable. */
   readonly videoProvider?: string
+  /**
+   * ffmpeg executable, a path or a name on PATH, that takes the frames a clip is checked by. Omitted = the bundled
+   * `@aeven/ffmpeg-<platform>-<arch>` copy. A deployment with neither makes no video for a turn that is checked,
+   * through a provider that does not check its own. Looked for only when such a turn asks for a video.
+   */
+  readonly ffmpegPath?: string
+  /** How many frames, spread over the clip, one clip is checked by. */
+  readonly checkFrames?: number
+  /** Width of a checked frame in pixels. */
+  readonly checkFrameWidth?: number
+  /** Wall-clock limit for taking one clip's frames, in milliseconds. */
+  readonly checkFramesTimeoutMs?: number
 }
 ```
 
@@ -3972,6 +3984,8 @@ export interface Config {
   apiKeyEnv?: string
   /** Largest finished clip one download accepts, in bytes. */
   maxVideoBytes?: number
+  /** Wall-clock limit for one content check, in milliseconds; past it nothing is made. */
+  checkTimeoutMs?: number
 }
 ```
 
@@ -8223,6 +8237,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@aeven/client-ui-push` ([`packages/client/ui-push/src/index.ts`](../packages/client/ui-push/src/index.ts))
 - `@aeven/client-ui-reference` ([`packages/client/ui-reference/src/index.ts`](../packages/client/ui-reference/src/index.ts))
 - `@aeven/client-ui-renderer` ([`packages/client/ui-renderer/src/index.ts`](../packages/client/ui-renderer/src/index.ts))
+- `@aeven/client-ui-safety` ([`packages/client/ui-safety/src/index.ts`](../packages/client/ui-safety/src/index.ts))
 - `@aeven/client-ui-session` ([`packages/client/ui-session/src/index.ts`](../packages/client/ui-session/src/index.ts))
 - `@aeven/client-ui-settings` ([`packages/client/ui-settings/src/index.ts`](../packages/client/ui-settings/src/index.ts))
 - `@aeven/client-ui-settings-general` ([`packages/client/ui-settings-general/src/index.ts`](../packages/client/ui-settings-general/src/index.ts))

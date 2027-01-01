@@ -52,6 +52,7 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
     'RetryPolicySchema',
     'assertUsableApiKey',
     'callConfigEquals',
+    'clientAppOf',
     'messageSender',
     'resolveImageAttachmentAccess',
     'resolveRetryPolicy',

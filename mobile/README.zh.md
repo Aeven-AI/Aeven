@@ -33,6 +33,7 @@ iOS 模拟器不需要签名团队：`npx expo run:ios --device <simulator id>`�
 - **启动。** [src/native/kept.ts](src/native/kept.ts) 保留上次访问的对话列表、工作区和打开的对话，因此应用立即以它们打开，并在 Host 回答后更新。
 - **推送。** [src/push.ts](src/push.ts) 请求通知权限，读取设备的 APNs 或 Firebase Cloud Messaging 令牌并向 Aeven API 注册。点按通知会打开其对话；`aeven://c/<conversation>` 也一样。
 - **商店。** [src/native/store.ts](src/native/store.ts) 通过 App Store 和 Google Play 用 `expo-iap` 出售套餐和额度，并向账户页面宣告商店。购买只有在 Aeven API 授予之后才完成。没有 `ExpoIap` 模块的二进制不宣告任何商店。
+- **举报与屏蔽。** [`ui-safety`](../packages/client/ui-safety/README.zh.md) 只在本应用的名单中，并且只在 iOS 上起作用，依据是 [src/native/shell.tsx](src/native/shell.tsx) 声明的用户代理。同一名称也让每条提示说明自己来自 iPhone 或 iPad 应用，由此开启对生成的图片与视频的内容检查。
 - [assets/](assets/) 存放应用图标和启动标记，由 Web 客户端的标记（`apps/web/public/favicon.svg`）渲染而来。
 
 ## 检查

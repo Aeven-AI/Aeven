@@ -86,7 +86,7 @@ interface Message {
  */
 interface MessageSourceMap {
   /** A human message; `sender` names the account that sent it, in a shared project's Session among others. */
-  user: { kind: 'user'; sender?: MessageSender }
+  user: { kind: 'user'; sender?: MessageSender; clientApp?: ClientApp }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource

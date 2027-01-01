@@ -1603,6 +1603,22 @@ export const IconLucideShare2 = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** lucide `flag`: report something. */
+export const IconLucideFlag = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+    <line x1="4" x2="4" y1="22" y2="15" />
+  </LucideSvg>
+)
+
+/** lucide `ban`: block a person. */
+export const IconLucideBan = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="m4.9 4.9 14.2 14.2" />
+  </LucideSvg>
+)
+
 /** lucide `link`: two chain links (create or copy a link). */
 export const IconLucideLink = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>

@@ -143,6 +143,12 @@ interface SessionEventMap {
    * events stay in the log; an edited user message is the next turn's input.
    */
   'session/rewind': { seq: SessionSeq }
+  /**
+   * The client app that asked for the work that follows without writing a message: a command, a goal change or a retry.
+   * `null` is every client that names no app. Log-only, and appended only where it differs from what the log already
+   * says, so a Session no named app ever wrote to has none. See `Session.turnClientApp`.
+   */
+  'client/app': { app: ClientApp | null }
 }
 ```
 
@@ -517,6 +523,19 @@ declare class Session {
      * @returns the account id, or undefined for a Session nobody owns.
      */
   actor(claimed: readonly Message[] = []): string | undefined;
+  /**
+     * The client app the running turn answers: the one a person's message of this turn was sent from, its opening message
+     * or one sent into it. A turn with no person's message, such as a goal round, a retry or a wake-up, keeps
+     * {@link inputClientApp} as it stood when the turn opened.
+     * @returns the app, or undefined when none is named.
+     */
+  turnClientApp(): ClientApp | undefined;
+  /**
+     * The client app of the latest input before `end`: a `client/app` record, or the last turn a person wrote into.
+     * @param end - how much of the log to read; the whole log by default.
+     * @returns the app, or undefined when none is named.
+     */
+  inputClientApp(end: number = this.log.length): ClientApp | undefined;
   /**
      * Whether one existing event position is outside the fork-inherited prefix.
      * @param seq - event position in this Session.

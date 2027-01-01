@@ -33,6 +33,7 @@ The iOS simulator needs no signing team: `npx expo run:ios --device <simulator i
 - **Start.** [src/native/kept.ts](src/native/kept.ts) keeps the chat list, the workspaces and the open conversation of the last visit, so the app opens on them at once and brings them up to date when the Host answers.
 - **Push.** [src/push.ts](src/push.ts) asks for notification permission, reads the device's APNs or Firebase Cloud Messaging token and registers it with the Aeven API. Tapping a notification opens its conversation; `aeven://c/<conversation>` does the same.
 - **Store.** [src/native/store.ts](src/native/store.ts) sells plans and credit through the App Store and Google Play with `expo-iap` and announces the store to the Account page. A purchase is finished only after the Aeven API granted it. A binary without the `ExpoIap` module announces no store.
+- **Report and block.** [`ui-safety`](../packages/client/ui-safety/README.md) is in this app's roster only and acts on iOS only, recognised by the user agent [src/native/shell.tsx](src/native/shell.tsx) states. The same name makes each prompt say it comes from the iPhone or iPad app, which turns on the content check of generated pictures and videos.
 - [assets/](assets/) holds the app icon and the splash mark, rendered from the web client's mark (`apps/web/public/favicon.svg`).
 
 ## Checks

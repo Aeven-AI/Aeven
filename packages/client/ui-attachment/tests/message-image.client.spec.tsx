@@ -1,15 +1,19 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { AttachmentId } from '@aeven/attachment'
 import { EMPTY_CHAT_SNAPSHOT, type MessageImagesProps } from '@aeven/client-ui-chat/client'
 import { EMPTY_CONVERSATION_SNAPSHOT } from '@aeven/client-ui-conversation/client'
+import { publishSafetyActions } from '@aeven/client-ui-primitives'
 import { ImageGallery, MessageImage } from '../src/MessageImage.tsx'
 import type { MessageImageLabels } from '../src/MessageImage.tsx'
 import { MessageImages } from '../src/client/MessageImages.tsx'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  publishSafetyActions(undefined)
+})
 
 /** A tile's open action, which the gallery group owns in production. */
 const noopOpen = (): void => {}
@@ -243,6 +247,27 @@ describe('ImageGallery', () => {
     // Previous/next exist only because the preview holds more than one image.
     fireEvent.click(view.getByRole('button', { name: '下一张图片' }))
     await waitFor(() => { expect(selectedSrc()).toContain('bbbb') })
+  })
+
+  it('offers Report on the picture on show in the iPhone and iPad app only', async () => {
+    const load = vi.fn().mockResolvedValue('blob:alone')
+    const view = render(<ImageGallery images={[{ attachment }]} load={load} align="start" labels={labels} sessionId="s-1" />)
+    await waitFor(() => { expect(view.getByAltText('history.png')).toBeTruthy() })
+    fireEvent.click(view.getByRole('button', { name: 'history.png，点击查看原图' }))
+    const dialog = view.getByRole('dialog', { name: '原图预览' })
+    const names = (): (string | null)[] => [...dialog.querySelectorAll('button')].map(button => button.getAttribute('aria-label'))
+    const before = names()
+    const report = vi.fn()
+    act(() => {
+      publishSafetyActions({
+        labels: { report: 'Report', block: '', blocked: '', more: name => name }, blocked: new Set(), report, block: () => {},
+      })
+    })
+    expect(names()).toHaveLength(before.length + 1)
+    fireEvent.click(view.getByRole('button', { name: 'Report' }))
+    expect(report).toHaveBeenCalledWith({ kind: 'picture', subject: { sessionId: 's-1' }, pictures: ['blob:alone'] })
+    act(() => { publishSafetyActions(undefined) })
+    expect(names()).toEqual(before)
   })
 
   it('keeps the preview on this record when the Turn scope is absent', async () => {

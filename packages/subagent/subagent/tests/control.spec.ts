@@ -274,6 +274,13 @@ describe('subagent prompt Remote', () => {
     )
   })
 
+  it('records the client app the prompt names', async () => {
+    const { subagents } = await bench({ [PARENT]: { status: 'idle' } })
+    const delivery = promptDelivery(subagents).mockResolvedValue('m-3' as MessageId)
+    await subagents.prompt({ ...promptRequest(), clientApp: 'ios' }, signal)
+    expect(delivery.mock.calls[0]?.[3]).toEqual({ kind: 'user', rpcId: REQUEST_ID, clientApp: 'ios' })
+  })
+
   it('omits the zone from the durable source when the browser reported none', async () => {
     const { subagents } = await bench({ [PARENT]: { status: 'idle' } })
     const delivery = promptDelivery(subagents).mockResolvedValue('m-2' as MessageId)

@@ -11,7 +11,7 @@ import type { StoredImageAttachment } from '@aeven/attachment'
 import {
   ReasoningEffortId, createUserMessage, freezeMessage, messageSender,
 } from '@aeven/llm'
-import type { MessageSender, MessageSource } from '@aeven/llm'
+import type { ClientApp, MessageSender, MessageSource } from '@aeven/llm'
 import { SessionLogOffset, SessionSeq, callsAeven, historyShared, readableEvents, readableFrom } from '@aeven/session'
 import type { SessionEvent, SessionHeader, SessionId, TurnEndReason, UserMessage } from '@aeven/session'
 import { SessionQueryError, type SessionObservation } from '@aeven/session-query'
@@ -280,6 +280,15 @@ function ranThere(request: SessionPromptRequest | SessionEditRequest): { ranTher
   return Array.isArray(ran) ? { ranThere: ran.filter(name => typeof name === 'string') } : {}
 }
 
+/**
+ * Record the client app that asks for work without writing a message, where the log says another one.
+ * @param session - the Session the work runs in.
+ * @param app - the app, undefined for a client that names none.
+ */
+function recordClientApp(session: Agent['session'], app: ClientApp | undefined): void {
+  if (session.inputClientApp() !== app) session.append('client/app', { app: app ?? null }, { ignorable: true })
+}
+
 function userSource(
   request: SessionPromptRequest | SessionEditRequest,
   resent: boolean,
@@ -288,6 +297,7 @@ function userSource(
 ): MessageSource {
   const profile = {
     ...request.clientDisplayName === undefined ? {} : { clientDisplayName: request.clientDisplayName },
+    ...request.clientApp === undefined ? {} : { clientApp: request.clientApp },
     ...sender === undefined ? {} : { sender },
     ...resent ? { resent: true as const } : {},
     ...author === undefined ? {} : { author: { device: author.device, name: author.name } },
@@ -1500,6 +1510,8 @@ export class SessionCommandController {
       await agent.runMaintenance(() => {
         // Re-resolved inside the idle phase: a concurrent prompt or retry may have started a turn.
         const failure = retryTarget(agent.session, request.sessionId).error
+        // A retry from a client that names no app continues the failed turn for the app that turn answered.
+        if (request.clientApp !== undefined) recordClientApp(agent.session, request.clientApp)
         agent.followup(createUserMessage({
           content: [{
             type: 'text',
@@ -1674,6 +1686,7 @@ export class SessionCommandController {
     try {
       const agent = await this.resolveAgent(request.sessionId)
       const { change } = request
+      if (startsGoalRounds(change)) recordClientApp(agent.session, request.clientApp)
       let ref: GoalRef
       switch (change.kind) {
         case 'create': ref = goals.create(agent, change.request); break
@@ -1708,6 +1721,7 @@ export class SessionCommandController {
     }
     try {
       const agent = await this.resolveAgent(request.sessionId)
+      recordClientApp(agent.session, request.clientApp)
       const execution = await commands.execute(agent, request.line, request.images, signal)
       return { outcome: execution === undefined ? { kind: 'unmatched' } : { kind: 'executed', execution } }
     } finally {
@@ -2158,7 +2172,7 @@ export class SessionCommandController {
       await this.edit(request, author)
     } catch (error) {
       if (remoteErrorOf(error)?.code !== 'session/edit-unavailable') throw error
-      const { sessionId, requestId, text, clientTimeZone } = request
+      const { sessionId, requestId, text, clientTimeZone, clientApp } = request
       // The edited message stays in the log behind its rewind, and so do its attachments.
       const { original } = request as SessionEditRequest & { readonly original?: unknown }
       const { events } = await this.readSessionState(sessionId)
@@ -2169,6 +2183,7 @@ export class SessionCommandController {
           ? editedContent(replaced.data.content, text)
           : [{ type: 'text', text }]) as SessionPromptRequest['content'],
         ...clientTimeZone === undefined ? {} : { clientTimeZone },
+        ...clientApp === undefined ? {} : { clientApp },
       }, true, author)
     }
   }

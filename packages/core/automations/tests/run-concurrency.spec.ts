@@ -16,7 +16,7 @@ afterEach(async () => {
 
 /** Create one bot owned by an account and run it now as that account. */
 async function runFor(harness: AutomationHarness, owner: string, name: string) {
-  const agent = { ctx: harness.ctx, session: { id: SessionId(`root-${owner}`), header: { owner } } }
+  const agent = { ctx: harness.ctx, session: { id: SessionId(`root-${owner}`), header: { owner }, turnClientApp: () => undefined } }
   return harness.ctx.identityUsers.runAs({ id: owner }, async () => {
     const created = await harness.automations.create({
       name, prompt: `Run ${name}.`, triggers: [{ kind: 'schedule', schedule: QUIET_SCHEDULE }], permission: 'read-only',

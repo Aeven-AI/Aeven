@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Spinner } from '@aeven/client-ui-primitives'
 import type { ImageAttachmentRef } from '@aeven/attachment'
-import { ImageLightbox, type ImageLightboxLabels, type LightboxImage } from '@aeven/client-ui-primitives'
+import { ImageLightbox, useSafetyActions, type ImageLightboxLabels, type LightboxImage } from '@aeven/client-ui-primitives'
 import { resolvedUrl, useImageResolutions } from './image-resolutions.ts'
 import { messageImageEntry } from './message-image-entry.ts'
 import css from './MessageImage.module.css'
@@ -193,16 +193,19 @@ export function MessageImage({ image, load, variant, labels, onOpen }: {
  * resolved, so previous/next reach an image in another row of the same Turn
  * instead of stopping at this row's edge.
  */
-export function ImageGallery({ images, turnImages, load, align, labels, variant: filled }: {
+export function ImageGallery({ images, turnImages, load, align, labels, sessionId, variant: filled }: {
   images: readonly MessageImageSpec[]
   /** Every image the Turn shows, in log order; absent keeps the preview on `images`. */
   turnImages?: readonly MessageImageSpec[] | undefined
   load: ImageLoader
   align: 'start' | 'end'
   labels: MessageImageLabels
+  /** The conversation the images belong to, which a report names; absent offers no report. */
+  sessionId?: string | undefined
   /** `fill` when the owner owns the box; absent sizes images by count. */
   variant?: 'fill' | undefined
 }) {
+  const safety = useSafetyActions()
   const scope = turnImages === undefined || turnImages.length === 0 ? images : turnImages
   const { resolutions } = useImageResolutions(scope, load)
   const [openSrc, setOpenSrc] = useState<string | null>(null)
@@ -233,6 +236,13 @@ export function ImageGallery({ images, turnImages, load, align, labels, variant:
           images={entries}
           index={openIndex}
           labels={labels.lightbox}
+          report={safety === undefined || sessionId === undefined ? undefined : {
+            label: safety.labels.report,
+            open: (index) => {
+              const entry = entries[index]
+              if (entry !== undefined) safety.report({ kind: 'picture', subject: { sessionId }, pictures: [entry.src] })
+            },
+          }}
           onClose={() => { setOpenSrc(null) }}
         />
       )}

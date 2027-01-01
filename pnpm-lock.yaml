@@ -4002,6 +4002,9 @@ importers:
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
       '@aeven/client-test-runtime':
         specifier: workspace:^
         version: link:../../test-support/client-runtime
@@ -4069,6 +4072,9 @@ importers:
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
       '@aeven/client-test-runtime':
         specifier: workspace:^
         version: link:../../test-support/client-runtime
@@ -4572,6 +4578,9 @@ importers:
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
       '@aeven/client-test-runtime':
         specifier: workspace:^
         version: link:../../test-support/client-runtime
@@ -4796,6 +4805,60 @@ importers:
       '@types/use-sync-external-store':
         specifier: ^1.5.0
         version: 1.7.0
+      react:
+        specifier: ^18.2.0
+        version: 18.3.1
+      react-dom:
+        specifier: ^18.2.0
+        version: 18.3.1(react@18.3.1)
+
+  packages/client/ui-safety:
+    devDependencies:
+      '@aeven/client-locale':
+        specifier: workspace:^
+        version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
+      '@aeven/client-test-runtime':
+        specifier: workspace:^
+        version: link:../../test-support/client-runtime
+      '@aeven/client-ui-auth-aeven':
+        specifier: workspace:^
+        version: link:../ui-auth-aeven
+      '@aeven/client-ui-chat':
+        specifier: workspace:^
+        version: link:../ui-chat
+      '@aeven/client-ui-layout':
+        specifier: workspace:^
+        version: link:../ui-layout
+      '@aeven/client-ui-primitives':
+        specifier: workspace:^
+        version: link:../ui-primitives
+      '@aeven/client-ui-renderer':
+        specifier: workspace:^
+        version: link:../ui-renderer
+      '@aeven/client-ui-session':
+        specifier: workspace:^
+        version: link:../ui-session
+      '@aeven/client-ui-settings':
+        specifier: workspace:^
+        version: link:../ui-settings
+      '@aeven/client-ui-slots':
+        specifier: workspace:^
+        version: link:../ui-slots
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@testing-library/react':
+        specifier: ^16.1.0
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@18.3.7(@types/react@18.3.32))(@types/react@18.3.32)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@types/react':
+        specifier: ~18.3.1
+        version: 18.3.32
+      '@types/react-dom':
+        specifier: ~18.3.0
+        version: 18.3.7(@types/react@18.3.32)
       react:
         specifier: ^18.2.0
         version: 18.3.1
@@ -10804,6 +10867,9 @@ importers:
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
     devDependencies:
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
@@ -10816,6 +10882,25 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+    optionalDependencies:
+      '@aeven/ffmpeg-darwin-arm64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/darwin-arm64
+      '@aeven/ffmpeg-darwin-x64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/darwin-x64
+      '@aeven/ffmpeg-linux-arm64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/linux-arm64
+      '@aeven/ffmpeg-linux-x64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/linux-x64
+      '@aeven/ffmpeg-win32-arm64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/win32-arm64
+      '@aeven/ffmpeg-win32-x64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/win32-x64
 
   packages/media/media-aeven:
     dependencies:
@@ -10832,6 +10917,9 @@ importers:
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
+      '@aeven/llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
       '@aeven/media':
         specifier: workspace:^
         version: link:../media

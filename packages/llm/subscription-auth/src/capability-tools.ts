@@ -50,6 +50,7 @@ import {
   parseVideoRequestId,
   type StartImagineVideoInput,
 } from './grok-imagine.ts'
+import type { MediaCheck } from './media-check.ts'
 import { imagineMediaPath, type MediaArtifactMeta } from './media-store.ts'
 
 /** Tool name for codex image generate. */
@@ -213,7 +214,10 @@ export interface CapabilityToolsOptions {
   current(): CapabilitySettings
   readonly auth: CodexAuthSession
   readonly attachments: CodexImageAttachmentStore
+  /** The Imagine client, already wrapped in the content check; see `checkedImagine`. */
   readonly imagine: CapabilityImagineClient
+  /** The content check the Codex tools run in a turn it names a client app for; absent in a composition that checks nothing. */
+  readonly check?: Pick<MediaCheck, 'clientApp' | 'review'>
   readonly createCodexController?: CreateCodexImageController
   readonly resolveCodexImageRoute?: ResolveCodexImageRoute
   /** Omitted when no workspace is mounted; results then carry no `workspacePath`. */
@@ -593,6 +597,7 @@ export function createCapabilityTools(options: CapabilityToolsOptions): readonly
 		    auth: options.auth,
 		    attachments: options.attachments,
 		    session,
+		    ...options.check === undefined ? {} : { check: options.check },
 		    routePolicy,
 		  }))
 

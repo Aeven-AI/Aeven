@@ -109,12 +109,18 @@ export interface MessageSender {
 }
 
 /**
+ * The client app a person's input came from, where it says so: `ios` is Æven's iPhone and iPad app. Every other client
+ * names none. It is recorded with the input and never sent to a model.
+ */
+export type ClientApp = 'ios'
+
+/**
  * Where a message (or injected content) came from.
  * Merge-extensible sum type — plugins add their own `kind`s.
  */
 export interface MessageSourceMap {
   /** A human message; `sender` names the account that sent it, in a shared project's Session among others. */
-  user: { kind: 'user'; sender?: MessageSender }
+  user: { kind: 'user'; sender?: MessageSender; clientApp?: ClientApp }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource
@@ -150,6 +156,15 @@ export function messageSender(source: MessageSource): MessageSender | undefined 
   // Plugin kinds declare `sender` through MessageSourceMap merging, which this package cannot see.
   const { sender } = source as { sender?: MessageSender }
   return sender
+}
+
+/**
+ * Read the client app a message source names.
+ * @param source - any message source; only a person's input names one.
+ * @returns the app, or undefined when the source names none, or one this build does not know.
+ */
+export function clientAppOf(source: MessageSource): ClientApp | undefined {
+  return source.kind === 'user' && (source as { clientApp?: unknown }).clientApp === 'ios' ? 'ios' : undefined
 }
 
 /** One immutable message representation shared by delivery, durable history, and model requests. */

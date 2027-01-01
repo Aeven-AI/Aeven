@@ -105,6 +105,27 @@ describe('published Aeven reader', () => {
     expect(publishedReader()?.onNotifications).toBe(onAccountNotifications)
   })
 
+  it('calls the report and block routes with the account\'s token, and carries their refusal', async () => {
+    scope.__AVN_AEVEN__ = { apiUrl: 'http://api.aeven.test' }
+    session.adoptProfile({ userId: 'u-5' })
+    window.localStorage.setItem('userId', 'u-5')
+    const token = `header.${btoa(JSON.stringify({ userId: 'u-5', exp: 9999999999 }))}.sig`
+    setBearerToken('u-5', token)
+    const calls: { url: unknown; authorization: string | null }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: input, authorization: new Headers(init?.headers).get('authorization') })
+      return calls.length === 1 ? Response.json({ blocks: [] }) : Response.json({ error: 'report-limit' }, { status: 429 })
+    }))
+    publishReader()
+
+    await expect(publishedReader()?.safety('/blocks')).resolves.toEqual({ blocks: [] })
+    await expect(publishedReader()?.safety('/reports', { method: 'POST', body: '{}' })).rejects.toMatchObject({ message: 'report-limit' })
+    expect(calls).toEqual([
+      { url: 'http://api.aeven.test/api/blocks', authorization: `Bearer ${token}` },
+      { url: 'http://api.aeven.test/api/reports', authorization: `Bearer ${token}` },
+    ])
+  })
+
   it('carries a sign-out the caller can await', () => {
     session.adoptProfile({ userId: 'u-4' })
     publishReader()

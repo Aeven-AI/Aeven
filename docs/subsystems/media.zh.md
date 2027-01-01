@@ -20,6 +20,8 @@ provider 注册的是**能力**（`MediaImageProvider` 或 `MediaVideoProvider`�
 
 所调研的每家 provider 都把视频当作异步工作，seam 也如此。`startVideo()` 返回一个 `MediaVideoJob`；调用方轮询 `videoStatus()` 直到任务报告 `succeeded`，再调用 `fetchVideo()` 取回字节。seam 自身不运行任何轮询循环——调用方拥有自己的节奏，因此工具可以呈现进度而不是阻塞在服务内部。
 
+`ClientApp` 为 `ios`（即 iPhone 与 iPad 应用）的轮次，其媒体会被检查：由插件注册的唯一 `MediaReviewer` 就请求与结果各回答一次 `MediaReview`，除非 provider 声明 `checkedUpstream`。其他所有轮次直接到达 provider（[包](../../packages/media/media/README.zh.md#content-check)）。
+
 `MediaVideoStatus` 为 `running | succeeded | failed`。它描述调用方接下来能做什么，而不是上游选择了什么称呼。该词汇沿用唯一枚举了自身状态的那家 provider；其余的映射到它。这种映射是承重的：某家 provider 对正在渲染的任务报告排队状态，且根本不发布任何运行中状态，其排队状态被映射为 `running`。把该状态读作"尚未开始"将误报每一个任务。
 
 ## 取回字节
@@ -55,6 +57,47 @@ The generated-media service, registered as `ctx.media`.
 Selection precedence, resolved at execution time: the request's own `provider`, then the configured id, then the single usable provider. Every other case is a MediaError rather than a silent pick, so adding a second provider never quietly redirects existing calls.
 
 ```ts cordis-catalog
+/**
+ * Register the content check. One deployment has one; a second is a configuration mistake.
+ * @param reviewer - the check.
+ * @returns the disposer that unregisters it, disposed with the calling fiber.
+ */
+registerReviewer(reviewer: MediaReviewer): () => void
+
+/**
+ * The client app the running turn answers, which decides whether what it makes is checked. The one place media code
+ * asks this, so the seam, its providers and the tools beside it cannot disagree.
+ * @returns the app, or undefined for a web, desktop or Android turn, a bot, and a call outside any turn.
+ */
+clientApp(): ClientApp | undefined
+
+/**
+ * Check a prompt with its references, or pictures that were made. A tool that generates without going through
+ * {@link generateImage} calls this before and after its own request, where {@link clientApp} names an app.
+ * @param review - what to check.
+ * @param signal - cancellation forwarded to the check.
+ * @throws {@link MediaError} `MEDIA_BLOCKED` when the content is refused, `MEDIA_CHECK_UNAVAILABLE` when no check is
+ * registered or it gave no answer.
+ */
+async review(review: MediaReview, signal?: AbortSignal): Promise<void>
+
+/**
+ * Check a finished clip by frames spread over its whole length. Its sound is not checked.
+ * @param clip - the clip.
+ * @param prompt - the prompt it was made from, where the caller still has it.
+ * @param signal - cancellation.
+ * @throws as {@link review} does; `MEDIA_CHECK_UNAVAILABLE` also when no frame could be taken.
+ */
+async reviewVideo(clip: GeneratedMedia, prompt?: string, signal?: AbortSignal): Promise<void>
+
+/**
+ * The ffmpeg that takes a clip's frames. Asked before a job starts, so a deployment without one refuses before the
+ * account pays for a clip nobody could check.
+ * @returns the executable.
+ * @throws {@link MediaError} `MEDIA_CHECK_UNAVAILABLE` when the deployment has none.
+ */
+requireFrames(): string
+
 /**
  * Register an image provider.
  * @param provider - the provider; its `id` is the registry key.
@@ -117,12 +160,16 @@ async videoStatus(job: MediaVideoJob, signal?: AbortSignal): Promise<MediaVideoJ
 /**
  * Retrieve a succeeded job's bytes. An MP4 clip comes back with its `moov` index ahead of its media data, so a
  * browser plays it from its first bytes; every provider's clip gets this, whatever layout the upstream wrote.
+ * The clip of a job started for a named client app, or read in such a turn, is checked by its frames first where the
+ * provider does not check its own.
  * @param job - the succeeded job.
  * @param signal - cancellation forwarded to the provider.
  * @returns the finished clip.
  */
 async fetchVideo(job: MediaVideoJob, signal?: AbortSignal): Promise<GeneratedMedia>
 ```
+
+Types: [ClientApp](session.zh.md)
 
 Source: [`packages/media/media/src/index.ts`](../../packages/media/media/src/index.ts)
 <!-- END GENERATED cordis-surface -->

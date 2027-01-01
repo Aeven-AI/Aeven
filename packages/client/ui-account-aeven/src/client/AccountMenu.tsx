@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Button, Menu, Modal, useDismissOnOutsidePointer, usePopupMotion } from '@aeven/client-ui-primitives'
+import { Button, Menu, Modal, PersonSafetyMenu, useDismissOnOutsidePointer, usePopupMotion } from '@aeven/client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import type { InstallOffer, InstallOutcome } from '@aeven/client-ui-auth-aeven'
 // Type-only: pulls the ui-layout SlotMap merge (the frame's corner seat).
@@ -616,6 +616,7 @@ export function AccountMenu({
                 )}
                 {item.kind === 'offer' && (
                   <span className={css.noticeActions}>
+                    <PersonSafetyMenu person={{ offerId: item.offerId, name: item.from }} />
                     <Button variant="outline" size="sm" disabled={answering !== undefined} onClick={() => { answer(item, false) }}>
                       {t('notifications.decline')}
                     </Button>
