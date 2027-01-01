@@ -23,6 +23,8 @@ export type {
   StoreHandle, StoreInstance, StoreSpec,
 } from './contract.ts'
 
+export { clientApp, clientAppField } from './client-app.ts'
+export type { NamedClientApp } from './client-app.ts'
 export { createReadCache } from './read-cache.ts'
 export type { ReadCache } from './read-cache.ts'
 

@@ -16,6 +16,7 @@ import type {
   StoredImageAttachment,
 } from '@aeven/attachment'
 import { LlmError } from '@aeven/llm'
+import type { MediaCheck } from './media-check.ts'
 import {
   type CodexAuthSession,
   type CodexFetch,
@@ -132,6 +133,11 @@ export interface CodexImageControllerOptions {
   readonly auth: CodexAuthSession
   readonly attachments: CodexImageAttachmentStore
   readonly session: CodexImageSessionContext
+  /**
+   * Checks the prompt and references before the request, and the pictures before they are stored, in a turn it names a
+   * client app for. Absent in a composition that checks nothing.
+   */
+  readonly check?: Pick<MediaCheck, 'clientApp' | 'review'>
   /** Route gate; defaults to `codex-capable`. Set `any` to allow non-Codex routes. */
   readonly routePolicy?: CodexImageRoutePolicy
   readonly http?: CodexHttpClient
@@ -425,23 +431,32 @@ async function prepareRequest(
   }
 }
 
+/** The prompt `prepareRequest` put in the body, trimmed and bounded. */
+function promptOf(prepared: PreparedImageRequest): string {
+  return String(prepared.body['prompt'])
+}
+
 async function persistEnvelope(
   options: CodexImageControllerOptions,
   prepared: PreparedImageRequest,
   payload: unknown,
   createdAt: number,
+  check: Pick<MediaCheck, 'review'> | undefined,
+  signal: AbortSignal | undefined,
 ): Promise<CodexImageResult> {
   if (!isRecord(payload) || !Array.isArray(payload['data'])) {
     throw new LlmError('Codex image response was missing a data array', 'SERVER')
   }
   const warnings: CodexImageWarning[] = []
   const images: ImageAttachmentRef[] = []
+  /** Pictures of a checked turn, stored only once the check allowed them. */
+  const unchecked: { readonly index: number; readonly input: SaveImageAttachment }[] = []
   const limits = options.attachments.imageLimits
   const referenceBytes = prepared.storedReferences.reduce((sum, item) => sum + item.data.byteLength, 0)
   let acceptedBytes = referenceBytes
   const maxGenerated = Math.max(0, limits.maxImagesPerMessage - prepared.references.length)
   for (const [index, item] of payload['data'].entries()) {
-    if (images.length >= maxGenerated) {
+    if (images.length + unchecked.length >= maxGenerated) {
       warnings.push({
         index,
         code: 'IMAGE_POLICY_REJECTED',
@@ -498,7 +513,8 @@ async function persistEnvelope(
     }
     try {
       await options.attachments.validateImage(input)
-      images.push(await options.attachments.saveImage(input))
+      if (check === undefined) images.push(await options.attachments.saveImage(input))
+      else unchecked.push({ index, input })
       acceptedBytes += data.byteLength
     } catch {
       warnings.push({
@@ -506,6 +522,16 @@ async function persistEnvelope(
         code: 'IMAGE_POLICY_REJECTED',
         message: 'The decoded image failed the deployment media policy.',
       })
+    }
+  }
+  if (check !== undefined && unchecked.length > 0) {
+    await check.review({ stage: 'result', prompt: promptOf(prepared), images: unchecked.map(item => item.input) }, signal)
+  }
+  for (const { index, input } of unchecked) {
+    try {
+      images.push(await options.attachments.saveImage(input))
+    } catch {
+      warnings.push({ index, code: 'IMAGE_POLICY_REJECTED', message: 'The decoded image failed the deployment media policy.' })
     }
   }
   if (images.length === 0) {
@@ -536,6 +562,14 @@ export function createCodexImageController(options: CodexImageControllerOptions)
   ): Promise<CodexImageResult> => {
     await assertSignedIn(options.auth)
     const prepared = await prepareRequest(options, input, imageIds, signal)
+    const check = options.check?.clientApp() === undefined ? undefined : options.check
+    await check?.review({
+      stage: 'request',
+      prompt: promptOf(prepared),
+      ...prepared.storedReferences.length === 0 ? {} : {
+        images: prepared.storedReferences.map(stored => ({ mediaType: stored.ref.mediaType, data: stored.data })),
+      },
+    }, signal)
     const payload = await http.requestJson({
       url: prepared.operation === 'generate' ? CODEX_IMAGE_GENERATION_URL : CODEX_IMAGE_EDIT_URL,
       method: 'POST',
@@ -543,7 +577,7 @@ export function createCodexImageController(options: CodexImageControllerOptions)
       maxBytes: imageEnvelopeLimit(options.attachments.imageLimits.maxImageBytes, prepared.n),
       ...(signal === undefined ? {} : { signal }),
     })
-    return persistEnvelope(options, prepared, payload, now())
+    return persistEnvelope(options, prepared, payload, now(), check, signal)
   }
 
   return {

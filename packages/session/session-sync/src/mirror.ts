@@ -832,6 +832,7 @@ interface LoggedMessage {
     rpcId?: unknown
     clientTimeZone?: unknown
     clientDisplayName?: unknown
+    clientApp?: unknown
     /** The member who sent it, in a shared project's chat. */
     sender?: { account?: unknown }
   }
@@ -892,6 +893,8 @@ function resentPrompt(message: LoggedMessage, ran: readonly string[] = []): Sess
       ...ran.length === 0 ? {} : { ran },
       ...typeof source?.clientTimeZone === 'string' ? { clientTimeZone: source.clientTimeZone } : {},
       ...typeof source?.clientDisplayName === 'string' ? { clientDisplayName: source.clientDisplayName } : {},
+      // A message another device sends a second time still belongs to the app it was written in.
+      ...source?.clientApp === 'ios' ? { clientApp: source.clientApp } : {},
     },
   }
 }
@@ -1049,7 +1052,8 @@ function isTypedMessage(event: SessionEvent): boolean {
 function resentEdit(
   message: LoggedMessage, original: SessionEvent, kept: readonly SessionEvent[], ran: readonly string[],
 ): SessionHandoffInput {
-  const { requestId, clientTimeZone } = resentPrompt(message).request as { requestId: string; clientTimeZone?: string }
+  const { requestId, clientTimeZone, clientApp } = resentPrompt(message).request as
+    { requestId: string; clientTimeZone?: string; clientApp?: string }
   const replaced = (original.data as unknown as LoggedMessage).id
   const text = (message.content as readonly { type?: unknown; text?: unknown }[])
     .flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
@@ -1064,6 +1068,7 @@ function resentEdit(
       text,
       seen: kept.slice(original.seq).filter(isTypedMessage).map(event => (event.data as unknown as LoggedMessage).id),
       ...clientTimeZone === undefined ? {} : { clientTimeZone },
+      ...clientApp === undefined ? {} : { clientApp },
       ...ran.length === 0 ? {} : { ran },
     },
   }

@@ -64,6 +64,87 @@ describe('Session', () => {
     })
   })
 
+  describe('the client app a turn answers', () => {
+    const open = () => Session.create(SessionId('apps'))
+    const say = (session: Session, clientApp?: 'ios') => session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'hi' }], source: { kind: 'user', ...clientApp === undefined ? {} : { clientApp } },
+    }), { surfaceOp: 'append' })
+    const start = (session: Session, turn: number) => session.append('turn/start', { turn })
+    const end = (session: Session, turn: number) => session.append('turn/end', { turn, reason: { kind: 'completed' } })
+
+    it('is none for a Session no named app wrote to', () => {
+      const session = open()
+      expect(session.turnClientApp()).toBeUndefined()
+      start(session, 1)
+      say(session)
+      expect(session.turnClientApp()).toBeUndefined()
+      end(session, 1)
+      expect(session.turnClientApp()).toBeUndefined()
+      expect(session.inputClientApp()).toBeUndefined()
+    })
+
+    it('is the one its message was sent from, and the next turn\'s own', () => {
+      const session = open()
+      start(session, 1)
+      say(session, 'ios')
+      expect(session.turnClientApp()).toBe('ios')
+      end(session, 1)
+      // Work still running after the turn belongs to it.
+      expect(session.turnClientApp()).toBe('ios')
+      start(session, 2)
+      say(session)
+      expect(session.turnClientApp()).toBeUndefined()
+    })
+
+    it('covers the whole turn once one message of it came from the app, whichever message that is', () => {
+      const session = open()
+      start(session, 1)
+      say(session)
+      expect(session.turnClientApp()).toBeUndefined()
+      say(session, 'ios')
+      expect(session.turnClientApp()).toBe('ios')
+      say(session)
+      expect(session.turnClientApp()).toBe('ios')
+      end(session, 1)
+      start(session, 2)
+      expect(session.turnClientApp()).toBe('ios')
+    })
+
+    it('stays for a turn no person opened, such as a retry, a goal round or a settled subagent', () => {
+      const session = open()
+      start(session, 1)
+      say(session, 'ios')
+      end(session, 1)
+      start(session, 2)
+      session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'go on' }], source: { kind: 'plugin', plugin: 'p' } }), { surfaceOp: 'append' })
+      expect(session.turnClientApp()).toBe('ios')
+    })
+
+    it('follows a record written for input without a message, until a person writes again', () => {
+      const session = open()
+      start(session, 1)
+      say(session)
+      end(session, 1)
+      session.append('client/app', { app: 'ios' }, { ignorable: true })
+      start(session, 2)
+      expect(session.turnClientApp()).toBe('ios')
+      end(session, 2)
+      session.append('client/app', { app: null }, { ignorable: true })
+      start(session, 3)
+      expect(session.turnClientApp()).toBeUndefined()
+      say(session, 'ios')
+      expect(session.turnClientApp()).toBe('ios')
+    })
+
+    it('never reaches what a model is sent', () => {
+      const session = open()
+      start(session, 1)
+      const before = JSON.stringify(session.deriveMessages())
+      session.append('client/app', { app: 'ios' }, { ignorable: true })
+      expect(JSON.stringify(session.deriveMessages())).toBe(before)
+    })
+  })
+
   it('exposes one stable readonly surface view', () => {
     const session = Session.create(SessionId('surface-view'))
     const surface = session.surface

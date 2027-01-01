@@ -4002,6 +4002,9 @@ importers:
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
       '@aeven/client-test-runtime':
         specifier: workspace:^
         version: link:../../test-support/client-runtime
@@ -4572,6 +4575,9 @@ importers:
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
       '@aeven/client-test-runtime':
         specifier: workspace:^
         version: link:../../test-support/client-runtime
@@ -10804,6 +10810,9 @@ importers:
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
     devDependencies:
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
@@ -10816,6 +10825,25 @@ importers:
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
+    optionalDependencies:
+      '@aeven/ffmpeg-darwin-arm64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/darwin-arm64
+      '@aeven/ffmpeg-darwin-x64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/darwin-x64
+      '@aeven/ffmpeg-linux-arm64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/linux-arm64
+      '@aeven/ffmpeg-linux-x64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/linux-x64
+      '@aeven/ffmpeg-win32-arm64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/win32-arm64
+      '@aeven/ffmpeg-win32-x64':
+        specifier: workspace:^
+        version: link:../../../native/ffmpeg/packages/win32-x64
 
   packages/media/media-aeven:
     dependencies:
@@ -10832,6 +10860,9 @@ importers:
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
+      '@aeven/llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
       '@aeven/media':
         specifier: workspace:^
         version: link:../media

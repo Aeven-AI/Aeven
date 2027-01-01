@@ -9,6 +9,7 @@
 import type { PromptContentPart } from '@aeven/attachment/types'
 import type { Branded } from '@aeven/brand'
 import type { MessageId } from '@aeven/llm/brand'
+import type { ClientApp } from '@aeven/llm/message'
 import type { SessionId } from '@aeven/session/types'
 
 /**
@@ -110,6 +111,8 @@ export interface SubagentPromptRequest {
   readonly content: readonly PromptContentPart[]
   /** Optional browser zone sampled for this exact human prompt. */
   readonly clientTimeZone?: string
+  /** The app this is sent from, where it names itself; only the iPhone and iPad app does. */
+  readonly clientApp?: ClientApp
 }
 
 /**

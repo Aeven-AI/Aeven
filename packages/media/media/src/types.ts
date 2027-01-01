@@ -8,7 +8,7 @@
 
 import type { ImageAttachmentRef } from '@aeven/attachment'
 
-import { HarnessError } from '@aeven/llm'
+import { HarnessError, type ClientApp } from '@aeven/llm'
 
 /** Failure codes callers may branch on. */
 export type MediaErrorCode =
@@ -26,6 +26,14 @@ export type MediaErrorCode =
   | 'MEDIA_INVALID_REQUEST'
   /** The provider or its upstream failed the generation. */
   | 'MEDIA_UPSTREAM'
+  /** The content check refused the prompt, a reference, or what was made; nothing is returned. */
+  | 'MEDIA_BLOCKED'
+  /** The content check could not answer, so nothing is made or returned. */
+  | 'MEDIA_CHECK_UNAVAILABLE'
+  /** The account may not make pictures or videos for now. */
+  | 'MEDIA_ACCOUNT_PAUSED'
+  /** The account is suspended and makes nothing. */
+  | 'MEDIA_ACCOUNT_SUSPENDED'
 
 /** One media capability failure, carrying a code consumers may branch on. */
 export class MediaError extends HarnessError {
@@ -175,6 +183,10 @@ export interface MediaVideoJob {
   readonly status: MediaVideoStatus
   /** Present only on `failed`; already free of credentials. */
   readonly error?: string
+  /** Present only on `failed`, where the failure has a code of its own, such as a refused result. */
+  readonly errorCode?: MediaErrorCode
+  /** The app the job was started for; the seam sets it, and every later call for the job keeps it. Absent where none is named. */
+  readonly clientApp?: ClientApp
   /**
    * What the caller's account was charged for the job, in millionths of a US
    * dollar. Present only on `succeeded`, and only where the provider reports it.
@@ -188,6 +200,41 @@ export interface MediaProvider {
   readonly id: string
   /** Whether this provider can serve a call right now, e.g. holds a credential. */
   available(): boolean
+  /**
+   * For a call that names a {@link ClientApp}, the provider's own service checks prompt, references and results, before
+   * and after generating, so the seam does not check them a second time. Every provider without this mark is checked by
+   * the registered {@link MediaReviewer}. A call that names no app is checked by neither.
+   */
+  readonly checkedUpstream?: true
+}
+
+/** What one content check looks at. */
+export interface MediaReview {
+  /** `request` before anything is made, `result` for what was made. */
+  readonly stage: 'request' | 'result'
+  /** The prompt the media is made from. */
+  readonly prompt?: string
+  /** The reference images of a request; the pictures, or the frames of a clip, of a result. */
+  readonly images?: readonly GeneratedMedia[]
+}
+
+/** A content check's answer. */
+export interface MediaVerdict {
+  readonly allowed: boolean
+  /** What the refused content showed, in the check's own vocabulary; null where nothing was refused. */
+  readonly category: string | null
+}
+
+/** The check a generation made for a named {@link ClientApp} passes before and after, unless its provider is `checkedUpstream`. */
+export interface MediaReviewer {
+  /**
+   * Judge one prompt with its references, or one result.
+   * @param review - what to judge.
+   * @param signal - cancellation forwarded from the caller.
+   * @returns the answer.
+   * @throws {@link MediaError} when no answer could be had; the seam then refuses the generation.
+   */
+  review(review: MediaReview, signal?: AbortSignal): Promise<MediaVerdict>
 }
 
 /** One image model a provider can serve, as its own catalog reports it. */
@@ -220,9 +267,10 @@ export interface MediaImageProvider extends MediaProvider {
    * Generate images and return their bytes.
    * @param request - the prompt and generation controls.
    * @param signal - cancellation forwarded from the caller.
+   * @param clientApp - the app the images are made for; passed only where the turn names one.
    * @returns the generated images.
    */
-  generateImage(request: MediaImageRequest, signal?: AbortSignal): Promise<MediaImageResult>
+  generateImage(request: MediaImageRequest, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaImageResult>
   /**
    * Every image model this provider serves.
    *
@@ -248,23 +296,26 @@ export interface MediaVideoProvider extends MediaProvider {
    * Start one video job.
    * @param request - the prompt and generation controls.
    * @param signal - cancellation forwarded from the caller.
+   * @param clientApp - the app the clip is made for; passed only where the turn names one.
    * @returns the accepted job, normally `running`.
    */
-  startVideo(request: MediaVideoRequest, signal?: AbortSignal): Promise<MediaVideoJob>
+  startVideo(request: MediaVideoRequest, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaVideoJob>
   /**
    * Read one job's current state.
    * @param jobId - the id this provider issued.
    * @param signal - cancellation forwarded from the caller.
+   * @param clientApp - the app the job was started for, where there is one.
    * @returns the job's state now.
    */
-  videoStatus(jobId: string, signal?: AbortSignal): Promise<MediaVideoJob>
+  videoStatus(jobId: string, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaVideoJob>
   /**
    * Retrieve a succeeded job's bytes from the provider's own content route.
    * @param jobId - the id this provider issued.
    * @param signal - cancellation forwarded from the caller.
+   * @param clientApp - the app the job was started for, where there is one.
    * @returns the finished clip.
    */
-  fetchVideo(jobId: string, signal?: AbortSignal): Promise<GeneratedMedia>
+  fetchVideo(jobId: string, signal?: AbortSignal, clientApp?: ClientApp): Promise<GeneratedMedia>
   /**
    * Every video model this provider serves.
    *

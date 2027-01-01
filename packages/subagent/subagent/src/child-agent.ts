@@ -165,13 +165,15 @@ export function childSessionMeta(
 
 /**
  * The source of a child's task message. In a shared project's Session it names the member who started the parent's
- * turn, so the child's turns act for that member as the parent's do.
+ * turn, so the child's turns act for that member as the parent's do. It also names the client app the parent's turn
+ * answers, so what the child makes is made for that app.
  * @param parent - the delegating parent agent.
- * @returns a human source carrying the parent turn's sender, when there is one.
+ * @returns a human source carrying the parent turn's sender and client app, when there are any.
  */
 export function childTaskSource(parent: Agent): MessageSourceMap['user'] {
   const sender = parent.session.turnSender()
-  return sender === undefined ? { kind: 'user' } : { kind: 'user', sender }
+  const clientApp = parent.session.turnClientApp()
+  return { kind: 'user', ...sender === undefined ? {} : { sender }, ...clientApp === undefined ? {} : { clientApp } }
 }
 
 /** The scoped composition a child agent's creation window applies. */

@@ -1,6 +1,7 @@
 import { brandNumber, brandString, type Branded, type BrandedNumber } from '@aeven/brand'
 import type {
   AssistantMessage,
+  ClientApp,
   ToolCallId,
   LlmCallConfig,
   LlmCallConfigAdapterDefaults,
@@ -406,6 +407,12 @@ export interface SessionEventMap {
    * events stay in the log; an edited user message is the next turn's input.
    */
   'session/rewind': { seq: SessionSeq }
+  /**
+   * The client app that asked for the work that follows without writing a message: a command, a goal change or a retry.
+   * `null` is every client that names no app. Log-only, and appended only where it differs from what the log already
+   * says, so a Session no named app ever wrote to has none. See `Session.turnClientApp`.
+   */
+  'client/app': { app: ClientApp | null }
 }
 
 /** The appendable event-type keys of {@link SessionEventMap}, plugin-merged extensions included. */

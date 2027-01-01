@@ -37,6 +37,7 @@ import { RemoteError } from '@aeven/typert-protocol'
 import type { SessionRemotes } from './remotes.ts'
 import { ProjectionValueStore } from './projection-store.ts'
 import type { ProjectionsBaseline } from './projection-store.ts'
+import { clientAppField } from '@aeven/client-store'
 import { resolvedClientTimeZone } from '../time-zone.ts'
 import { SessionQueueMirror } from './queue-mirror.ts'
 
@@ -294,6 +295,7 @@ export class Session implements SessionFace {
         content,
         clientTimeZone,
         ...displayName === undefined ? {} : { clientDisplayName: displayName },
+        ...clientAppField(),
       }
       // The Host admits one prompt per request id, so a send whose connection failed, as while the Host restarts, is
       // resent with the same id and lands once.
@@ -308,6 +310,7 @@ export class Session implements SessionFace {
         mode: 'continuable',
         content,
         clientTimeZone: resolvedClientTimeZone(),
+        ...clientAppField(),
       }, signal)
       result = routed.ok ? { ok: true, value: { accepted: true } } : routed
     }
@@ -382,6 +385,7 @@ export class Session implements SessionFace {
       text,
       ...displayName === undefined ? {} : { clientDisplayName: displayName },
       clientTimeZone: resolvedClientTimeZone(),
+      ...clientAppField(),
     })
     if (!result.ok) {
       this.promptError = { op: 'send', error: result.error }
@@ -447,7 +451,7 @@ export class Session implements SessionFace {
     this.lastAgentError = null
     if (this.hasNewer) void this.returnToLive()
     this.notifier.markDirty()
-    const result = await this.remote.session.retry({ sessionId: this.sessionId })
+    const result = await this.remote.session.retry({ sessionId: this.sessionId, ...clientAppField() })
     if (!result.ok) {
       this.promptError = { op: 'send', error: result.error }
       this.notifier.markDirty()
@@ -503,7 +507,7 @@ export class Session implements SessionFace {
    * @returns the admission result.
    */
   async command(line: string): Promise<RemoteResult<{ matched: boolean }>> {
-    const result = await this.remote.session.command({ sessionId: this.sessionId, line, images: [] })
+    const result = await this.remote.session.command({ sessionId: this.sessionId, line, images: [], ...clientAppField() })
     if (!result.ok) return result
     return { ok: true, value: { matched: result.value.outcome.kind !== 'unmatched' } }
   }

@@ -597,6 +597,61 @@ describe('input for a session another device writes', () => {
     expect(withSenderNotes([anonymous])).toEqual([anonymous])
   })
 
+  it('keeps the client app an input was sent from, queued, steered, edited, retried and forwarded', async () => {
+    const { controller, agent, followup, steer, forward, promptSeq } = await harness({ live: { running: true, turn: 1 } })
+    const content = [{ type: 'text' as const, text: 'draw' }]
+    const named = (requestId: string) => ({ requestId: requestId as SessionRequestId, clientApp: 'ios' as const })
+    await controller.prompt({ sessionId: LOCAL, mode: 'queue', content, ...named('queued') })
+    await controller.prompt({ sessionId: LOCAL, mode: 'steer', content, ...named('steered') })
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { mode: 'queue', content, ...named('from another device') } })
+    await controller.applyForwarded(LOCAL, { operation: 'edit', request: { messageSeq: 99, text: 'of a message that is gone', ...named('edit') } })
+    const sent = [...followup.mock.calls, ...steer.mock.calls].map(([message]) => (message as { source: unknown }).source)
+    expect(sent).toHaveLength(4)
+    for (const source of sent) expect(source).toMatchObject({ kind: 'user', clientApp: 'ios' })
+
+    // Input for a session another device runs crosses whole.
+    await controller.prompt({ sessionId: REMOTE, mode: 'queue', content, ...named('there') })
+    await controller.edit({ sessionId: REMOTE, messageSeq: promptSeq, text: 'reworded', ...named('edit there') })
+    await controller.retry({ sessionId: REMOTE, clientApp: 'ios' })
+    expect(forward.mock.calls.map(([, , input]) => (input as { request: { clientApp?: string } }).request.clientApp)).toEqual(['ios', 'ios', 'ios'])
+
+    const fail = (turn: number, clientApp?: 'ios') => {
+      agent.session.append('turn/start', { turn })
+      agent.session.append('user/message', createUserMessage({ content, source: { kind: 'user', ...clientApp === undefined ? {} : { clientApp } } }), { surfaceOp: 'append' })
+      agent.session.append('turn/end', { turn, reason: { kind: 'error', error: { code: 'provider_unavailable', message: 'down' } } } as never)
+    }
+    const records = () => agent.session.ownEvents().filter(event => event.type === 'client/app').map(event => event.data)
+    fail(1)
+    await controller.retry({ sessionId: LOCAL })
+    expect(records()).toEqual([])
+    await controller.retry({ sessionId: LOCAL, clientApp: 'ios' })
+    expect(records()).toEqual([{ app: 'ios' }])
+    expect(agent.session.inputClientApp()).toBe('ios')
+    // Another client that retries the app's turn continues it for the app.
+    fail(2, 'ios')
+    await controller.retry({ sessionId: LOCAL })
+    expect(agent.session.inputClientApp()).toBe('ios')
+  })
+
+  it('records nothing about the client of an input that names no app', async () => {
+    const { controller, agent, followup } = await harness()
+    await controller.prompt({ sessionId: LOCAL, requestId: 'plain' as SessionRequestId, mode: 'queue', content: [{ type: 'text', text: 'draw' }] })
+    expect((followup.mock.calls[0]![0] as { source: object }).source).not.toHaveProperty('clientApp')
+    expect(agent.session.ownEvents().some(event => event.type === 'client/app')).toBe(false)
+  })
+
+  it('records the client app of a command and of a goal that starts rounds', async () => {
+    const { ctx, controller, agent } = await harness()
+    ctx.provide('commands', { execute: () => Promise.resolve(undefined) } as never)
+    await controller.command({ sessionId: LOCAL, line: '/draw', images: [] }, new AbortController().signal)
+    expect(agent.session.ownEvents().some(event => event.type === 'client/app')).toBe(false)
+    await controller.command({ sessionId: LOCAL, line: '/draw', images: [], clientApp: 'ios' }, new AbortController().signal)
+    expect(agent.session.inputClientApp()).toBe('ios')
+    ctx.provide('goals', { create: () => ({ id: 'g', revision: 1 }), resume: () => ({ id: 'g', revision: 1 }), get: () => undefined } as never)
+    await controller.goal({ sessionId: LOCAL, change: { kind: 'create', request: { objective: 'x' } } as never }).catch(() => undefined)
+    expect(agent.session.inputClientApp()).toBeUndefined()
+  })
+
   it('lets only its author edit a message in a shared project\'s chat', async () => {
     const { controller, agent, followup } = await harness({ project: 'project-1' })
     const said = (account: string) => createUserMessage({ content: [{ type: 'text', text: account }], source: { kind: 'user', sender: { account } } })

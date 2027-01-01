@@ -105,6 +105,8 @@ describe('resolveConfig', () => {
       id: 'aeven',
       endpoint: 'http://localhost:9000/v1/images/generations',
       videoEndpoint: 'http://localhost:9000/v1/videos',
+      checkEndpoint: 'http://localhost:9000/v1/safety/check',
+      checkTimeoutMs: 60_000,
       apiKeyEnv: 'AEVEN_TOKEN',
       maxVideoBytes: DEFAULT_MAX_VIDEO_BYTES,
     })

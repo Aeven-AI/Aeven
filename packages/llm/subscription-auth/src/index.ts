@@ -40,6 +40,7 @@ import {
 import {
   CODEX_IMAGE_EDIT_TOOL,
   CODEX_IMAGE_GENERATE_TOOL,
+  type CapabilityImagineClient,
   createCapabilityTools,
   type ResolveCodexImageRoute,
   resolveCodexImageRouteFromLlm,
@@ -67,6 +68,7 @@ import {
   XAI_PI_PROVIDER,
 } from './ids.ts'
 import { registerImagineRoutes } from './imagine-routes.ts'
+import { checkedImagine, mediaCheck } from './media-check.ts'
 import { createTrustedImagineAuthz, MediaStore, migrateLegacyMediaStoreDir } from './media-store.ts'
 import { createCodexMediaProvider, createGrokMediaProvider, type SubscriptionMediaGate } from './media-providers.ts'
 import { ModelSelection } from './model-selection.ts'
@@ -888,33 +890,37 @@ function applyOwned(ctx: Context, config: Config): void {
       media,
       ...(config.imagineApiTimeoutMs === undefined ? {} : { apiTimeoutMs: config.imagineApiTimeoutMs }),
     })
-    const routedImagine = {
-      async generateImage(input: Parameters<typeof imagine.generateImage>[0], signal?: AbortSignal) {
-        const result = await imagine.generateImage(input, signal)
+    /** Serves what a client made on this plugin's own routes, once the client returned it. */
+    const routed = (client: CapabilityImagineClient): CapabilityImagineClient => ({
+      async generateImage(input, signal) {
+        const result = await client.generateImage(input, signal)
         routeRegistry.rememberImages(result.images.map(image => image.attachment))
         return result
       },
-      startVideo: (input: Parameters<typeof imagine.startVideo>[0], signal?: AbortSignal) =>
-        imagine.startVideo(input, signal),
-      async videoStatus(requestId: string, options?: Parameters<typeof imagine.videoStatus>[1]) {
-        const result = await imagine.videoStatus(requestId, options)
+      startVideo: (input, signal) => client.startVideo(input, signal),
+      async videoStatus(requestId, options) {
+        const result = await client.videoStatus(requestId, options)
         /* v8 ignore next -- pending/failed video status has no artifact to remember */
         if (result.artifact !== undefined) routeRegistry.rememberArtifact(result.artifact)
         return result
       },
-    }
+    })
     toolCtx.inject(['media'], (mediaCtx) => {
       mediaCtx.effect(
-        () => mediaCtx.media.registerImageProvider(createGrokMediaProvider(routedImagine, mediaGate('grok'), attachments)),
+        () => mediaCtx.media.registerImageProvider(createGrokMediaProvider(routed(imagine), mediaGate('grok'), attachments)),
         'avn-subscription-auth: Grok Imagine media provider',
       )
     })
     const saveToWorkspace = createWorkspaceArtifactWriter(toolCtx, attachments, media)
+    // The tools call xAI themselves, so they run the content check that `ctx.media` runs for a media provider.
+    const check = mediaCheck(toolCtx)
+    const checked = checkedImagine(imagine, check, attachments, media)
     const definitions = createCapabilityTools({
       current: () => runtime.current(),
       auth: codexAuth,
       attachments,
-      imagine: routedImagine,
+      imagine: routed(checked),
+      check,
       ...optionalWorkspaceWriter(saveToWorkspace),
     }).filter(definition => IMAGINE_TOOL_NAMES.has(definition.name))
     const releaseRetention = runtime.subscribe((settings) => {
@@ -1002,6 +1008,7 @@ function applyOwnedLlm(ctx: Context, config: Config, owner: OwnedLlmDependencies
       auth: owner.codexAuth,
       attachments,
       imagine: unavailableImagineClient(),
+      check: mediaCheck(toolCtx),
       resolveCodexImageRoute,
       ...optionalWorkspaceWriter(saveToWorkspace),
     }).filter(definition => CODEX_TOOL_NAMES.has(definition.name))

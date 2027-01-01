@@ -12,7 +12,7 @@ import { brandString } from '@aeven/brand'
 import { deepFreeze, snapshotJsonValue } from '@aeven/util-values'
 import { scopeOf, scopeTarget } from '@aeven/scope'
 import type { Scoped } from '@aeven/scope'
-import { messageSender, type Message, type MessageSender } from '@aeven/llm'
+import { clientAppOf, messageSender, type ClientApp, type Message, type MessageSender } from '@aeven/llm'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from './types.ts'
 import type { TypertLookup } from '@aeven/typert-protocol'
 import type { CreateSessionOptions, EpochHeader, InformationalIntent, PrepareSessionOptions, RequestContext, RestoredSessionOptions, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SurfaceIntent, SurfaceEventType } from './types.ts'
@@ -733,6 +733,47 @@ export class Session {
    */
   actor(claimed: readonly Message[] = []): string | undefined {
     return this.turnSender(claimed)?.account ?? this.header.owner
+  }
+
+  /**
+   * The client app the running turn answers: the one a person's message of this turn was sent from, its opening message
+   * or one sent into it. A turn with no person's message, such as a goal round, a retry or a wake-up, keeps
+   * {@link inputClientApp} as it stood when the turn opened.
+   * @returns the app, or undefined when none is named.
+   */
+  turnClientApp(): ClientApp | undefined {
+    let named = false
+    let person = false
+    for (let seq = this.log.length - 1; seq >= 0; seq--) {
+      const event = this.log[seq]
+      if (event === undefined) continue
+      if (event.type === 'turn/end') return this.inputClientApp(this.log.length)
+      if (event.type === 'turn/start') return person ? named ? 'ios' : undefined : this.inputClientApp(seq)
+      if (event.type !== 'user/message' || event.data.source.kind !== 'user') continue
+      person = true
+      if (clientAppOf(event.data.source) !== undefined) named = true
+    }
+    return named ? 'ios' : undefined
+  }
+
+  /**
+   * The client app of the latest input before `end`: a `client/app` record, or the last turn a person wrote into.
+   * @param end - how much of the log to read; the whole log by default.
+   * @returns the app, or undefined when none is named.
+   */
+  inputClientApp(end: number = this.log.length): ClientApp | undefined {
+    let person = false
+    for (let seq = end - 1; seq >= 0; seq--) {
+      const event = this.log[seq]
+      if (event === undefined) continue
+      if (event.type === 'client/app' && !person) return event.data.app ?? undefined
+      if (event.type === 'turn/start' && person) return undefined
+      if (event.type !== 'user/message' || event.data.source.kind !== 'user') continue
+      const app = clientAppOf(event.data.source)
+      if (app !== undefined) return app
+      person = true
+    }
+    return undefined
   }
 
   /**

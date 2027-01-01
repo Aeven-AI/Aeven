@@ -76,14 +76,14 @@ describe('child Agent options', () => {
 })
 
 describe('a child\'s task source', () => {
-  const parent = (project?: string): Agent => {
+  const parent = (project?: string, clientApp?: 'ios'): Agent => {
     const id = SessionId('parent')
     const session = Session.create(id, undefined, {
       version: SESSION_FORMAT_VERSION, id, createdAt: 1, isSeeded: false, owner: 'alice', ...project === undefined ? {} : { project },
     })
     session.append('turn/start', { turn: 1 })
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: 'go' }], source: { kind: 'user', sender: { account: 'bob', name: 'Bob' } },
+      content: [{ type: 'text', text: 'go' }], source: { kind: 'user', sender: { account: 'bob', name: 'Bob' }, ...clientApp === undefined ? {} : { clientApp } },
     }), { surfaceOp: 'append' })
     return { id, session } as unknown as Agent
   }
@@ -94,5 +94,9 @@ describe('a child\'s task source', () => {
 
   it('names nobody outside a shared project', () => {
     expect(childTaskSource(parent())).toEqual({ kind: 'user' })
+  })
+
+  it('names the client app the parent\'s turn answers, so what the child makes is made for that app', () => {
+    expect(childTaskSource(parent(undefined, 'ios'))).toEqual({ kind: 'user', clientApp: 'ios' })
   })
 })

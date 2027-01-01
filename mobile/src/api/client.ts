@@ -8,6 +8,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as Crypto from 'expo-crypto'
 import * as Haptics from 'expo-haptics'
+import { clientAppField } from '@aeven/client-store'
 import { trace } from '../trace'
 import type { AuthManager } from './auth'
 import { callRpc } from './rpc'
@@ -481,6 +482,7 @@ export class AevenClient {
           content: [{ type: 'text', text: trimmed }],
           ...timeZone === undefined ? {} : { clientTimeZone: timeZone },
           ...displayName === undefined ? {} : { clientDisplayName: displayName },
+          ...clientAppField(),
         },
       })
     } catch (error) {

@@ -183,6 +183,14 @@
 - id: media-openrouter
   disabled: true
 
+# A clip another provider renders for the iPhone and iPad app is checked by its frames; this machine's own ffmpeg takes
+# them. The row restates the keys web-app gives it.
+- id: media
+  config:
+    imageProvider: aeven
+    videoProvider: aeven
+    ffmpegPath: !!js "process.getBuiltinModule('node:fs').existsSync('/usr/bin/ffmpeg') ? '/usr/bin/ffmpeg' : undefined"
+
 # An image response carries the whole picture in one JSON body. Sent to the
 # gateway's public name, it left this machine through Cloudflare and stopped
 # after about 75 KB until the connection was cut, so this Host reaches the

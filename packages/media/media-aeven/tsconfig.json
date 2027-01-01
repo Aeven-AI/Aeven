@@ -10,6 +10,7 @@
     { "path": "../../core/agent" },
     { "path": "../../core/session" },
     { "path": "../../credentials/credentials" },
-    { "path": "../../identity/user" }
+    { "path": "../../identity/user" },
+    { "path": "../../llm/llm" }
   ]
 }
