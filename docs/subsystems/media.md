@@ -20,6 +20,8 @@ Providers register **capabilities** (a `MediaImageProvider` or `MediaVideoProvid
 
 Every surveyed provider treats video as asynchronous work, so the seam does too. `startVideo()` returns a `MediaVideoJob`; a caller polls `videoStatus()` until the job reports `succeeded`, then calls `fetchVideo()` for the bytes. The seam runs no polling loop of its own — a caller owns its cadence so a tool can surface progress rather than block inside the service.
 
+A turn whose `ClientApp` is `ios`, the iPhone and iPad app, has its media checked: the one `MediaReviewer` a plugin registers answers a `MediaReview` of the request and of the result, unless the provider states `checkedUpstream`. Every other turn reaches the provider directly ([package](../../packages/media/media/README.md#content-check)).
+
 `MediaVideoStatus` is `running | succeeded | failed`. It describes what a caller can do next, not what an upstream chose to call it. The vocabulary follows the one provider that enumerates its own; others map onto it. The mapping carries weight: a provider that reports a queued state for a job that is actively rendering, and publishes no running value at all, maps its queued state to `running`. Reading that state as "not yet started" would mis-report every job.
 
 ## Retrieving bytes
@@ -55,6 +57,47 @@ The generated-media service, registered as `ctx.media`.
 Selection precedence, resolved at execution time: the request's own `provider`, then the configured id, then the single usable provider. Every other case is a MediaError rather than a silent pick, so adding a second provider never quietly redirects existing calls.
 
 ```ts cordis-catalog
+/**
+ * Register the content check. One deployment has one; a second is a configuration mistake.
+ * @param reviewer - the check.
+ * @returns the disposer that unregisters it, disposed with the calling fiber.
+ */
+registerReviewer(reviewer: MediaReviewer): () => void
+
+/**
+ * The client app the running turn answers, which decides whether what it makes is checked. The one place media code
+ * asks this, so the seam, its providers and the tools beside it cannot disagree.
+ * @returns the app, or undefined for a web, desktop or Android turn, a bot, and a call outside any turn.
+ */
+clientApp(): ClientApp | undefined
+
+/**
+ * Check a prompt with its references, or pictures that were made. A tool that generates without going through
+ * {@link generateImage} calls this before and after its own request, where {@link clientApp} names an app.
+ * @param review - what to check.
+ * @param signal - cancellation forwarded to the check.
+ * @throws {@link MediaError} `MEDIA_BLOCKED` when the content is refused, `MEDIA_CHECK_UNAVAILABLE` when no check is
+ * registered or it gave no answer.
+ */
+async review(review: MediaReview, signal?: AbortSignal): Promise<void>
+
+/**
+ * Check a finished clip by frames spread over its whole length. Its sound is not checked.
+ * @param clip - the clip.
+ * @param prompt - the prompt it was made from, where the caller still has it.
+ * @param signal - cancellation.
+ * @throws as {@link review} does; `MEDIA_CHECK_UNAVAILABLE` also when no frame could be taken.
+ */
+async reviewVideo(clip: GeneratedMedia, prompt?: string, signal?: AbortSignal): Promise<void>
+
+/**
+ * The ffmpeg that takes a clip's frames. Asked before a job starts, so a deployment without one refuses before the
+ * account pays for a clip nobody could check.
+ * @returns the executable.
+ * @throws {@link MediaError} `MEDIA_CHECK_UNAVAILABLE` when the deployment has none.
+ */
+requireFrames(): string
+
 /**
  * Register an image provider.
  * @param provider - the provider; its `id` is the registry key.
@@ -117,12 +160,16 @@ async videoStatus(job: MediaVideoJob, signal?: AbortSignal): Promise<MediaVideoJ
 /**
  * Retrieve a succeeded job's bytes. An MP4 clip comes back with its `moov` index ahead of its media data, so a
  * browser plays it from its first bytes; every provider's clip gets this, whatever layout the upstream wrote.
+ * The clip of a job started for a named client app, or read in such a turn, is checked by its frames first where the
+ * provider does not check its own.
  * @param job - the succeeded job.
  * @param signal - cancellation forwarded to the provider.
  * @returns the finished clip.
  */
 async fetchVideo(job: MediaVideoJob, signal?: AbortSignal): Promise<GeneratedMedia>
 ```
+
+Types: [ClientApp](session.md)
 
 Source: [`packages/media/media/src/index.ts`](../../packages/media/media/src/index.ts)
 <!-- END GENERATED cordis-surface -->

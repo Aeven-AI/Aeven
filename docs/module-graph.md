@@ -190,6 +190,7 @@ flowchart TD
     pkg_client_ui_push["client-ui-push"]
     pkg_client_ui_reference["client-ui-reference"]
     pkg_client_ui_renderer["client-ui-renderer"]
+    pkg_client_ui_safety["client-ui-safety"]
     pkg_client_ui_session["client-ui-session"]
     pkg_client_ui_settings["client-ui-settings"]
     pkg_client_ui_settings_general["client-ui-settings-general"]
@@ -584,9 +585,6 @@ flowchart TD
   pkg_subprocess_e2b --> pkg_subprocess
   pkg_subprocess_e2b --> pkg_timeout
   pkg_identity_user --> pkg_credentials
-  pkg_media --> pkg_attachment
-  pkg_media --> pkg_credentials
-  pkg_media --> pkg_llm
   pkg_subprocess_local --> pkg_subprocess
   pkg_subprocess_local --> pkg_timeout
   pkg_sync_yjs --> pkg_credentials
@@ -613,12 +611,6 @@ flowchart TD
   pkg_identity_user_aeven --> pkg_credentials
   pkg_identity_user_aeven --> pkg_host_webserver
   pkg_identity_user_aeven --> pkg_identity_user
-  pkg_media_deepinfra --> pkg_credentials
-  pkg_media_deepinfra --> pkg_media
-  pkg_media_openrouter --> pkg_credentials
-  pkg_media_openrouter --> pkg_media
-  pkg_media_pi_ai --> pkg_credentials
-  pkg_media_pi_ai --> pkg_media
   pkg_persona --> pkg_system_prompt
   pkg_sandbox --> pkg_llm
   pkg_sandbox --> pkg_session
@@ -806,11 +798,10 @@ flowchart TD
   pkg_lsp_stdio --> pkg_lsp
   pkg_lsp_stdio --> pkg_subprocess
   pkg_lsp_stdio --> pkg_timeout
-  pkg_media_aeven --> pkg_agent
-  pkg_media_aeven --> pkg_credentials
-  pkg_media_aeven --> pkg_identity_user
-  pkg_media_aeven --> pkg_media
-  pkg_media_aeven --> pkg_session
+  pkg_media --> pkg_agent
+  pkg_media --> pkg_attachment
+  pkg_media --> pkg_credentials
+  pkg_media --> pkg_llm
   pkg_memory --> pkg_agent
   pkg_memory --> pkg_session
   pkg_motion_hyperframes --> pkg_motion
@@ -906,6 +897,18 @@ flowchart TD
   pkg_jobs_local --> pkg_jobs
   pkg_jobs_local --> pkg_scope
   pkg_jobs_local --> pkg_timeout
+  pkg_media_aeven --> pkg_agent
+  pkg_media_aeven --> pkg_credentials
+  pkg_media_aeven --> pkg_identity_user
+  pkg_media_aeven --> pkg_llm
+  pkg_media_aeven --> pkg_media
+  pkg_media_aeven --> pkg_session
+  pkg_media_deepinfra --> pkg_credentials
+  pkg_media_deepinfra --> pkg_media
+  pkg_media_openrouter --> pkg_credentials
+  pkg_media_openrouter --> pkg_media
+  pkg_media_pi_ai --> pkg_credentials
+  pkg_media_pi_ai --> pkg_media
   pkg_memory_memos --> pkg_credentials
   pkg_memory_memos --> pkg_llm
   pkg_memory_memos --> pkg_memory
@@ -1932,6 +1935,7 @@ flowchart TD
 | [`client-ui-push`](../packages/client/ui-push) | `client` | — |
 | [`client-ui-reference`](../packages/client/ui-reference) | `client` | — |
 | [`client-ui-renderer`](../packages/client/ui-renderer) | `client` | — |
+| [`client-ui-safety`](../packages/client/ui-safety) | `client` | — |
 | [`client-ui-session`](../packages/client/ui-session) | `client` | — |
 | [`client-ui-settings`](../packages/client/ui-settings) | `client` | — |
 | [`client-ui-settings-general`](../packages/client/ui-settings-general) | `client` | — |
@@ -2040,7 +2044,6 @@ flowchart TD
 | [`credentials-local`](../packages/credentials/credentials-local) | `credentials` | [`atomic-write`](../packages/util/atomic-write), [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`launch-environment`](../packages/util/launch-environment) |
 | [`subprocess-e2b`](../packages/e2b/subprocess-e2b) | `e2b` | [`e2b`](../packages/e2b/e2b), [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout) |
 | [`identity-user`](../packages/identity/user) | `identity` | [`credentials`](../packages/credentials/credentials) |
-| [`media`](../packages/media/media) | `media` | [`attachment`](../packages/attachment/attachment), [`credentials`](../packages/credentials/credentials), [`llm`](../packages/llm/llm) |
 | [`subprocess-local`](../packages/subprocess/subprocess-local) | `subprocess` | [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout) |
 | [`sync-yjs`](../packages/sync/sync-yjs) | `sync` | [`credentials`](../packages/credentials/credentials), [`sync`](../packages/sync/sync) |
 | [`vcs-git`](../packages/vcs/vcs-git) | `vcs` | [`llm`](../packages/llm/llm), [`subprocess`](../packages/subprocess/subprocess), [`vcs`](../packages/vcs/vcs) |
@@ -2051,9 +2054,6 @@ flowchart TD
 | [`code-runtime-worker-thread`](../packages/code-runtime/code-runtime-worker-thread) | `code-runtime` | [`code-runtime`](../packages/code-runtime/code-runtime), [`session`](../packages/core/session), [`timeout`](../packages/util/timeout) |
 | [`device`](../packages/device/device) | `device` | [`identity-user`](../packages/identity/user), [`typert-protocol`](../packages/typert/protocol) |
 | [`identity-user-aeven`](../packages/identity/user-aeven) | `identity` | [`credentials`](../packages/credentials/credentials), [`host-webserver`](../packages/host/webserver), [`identity-user`](../packages/identity/user) |
-| [`media-deepinfra`](../packages/media/media-deepinfra) | `media` | [`credentials`](../packages/credentials/credentials), [`media`](../packages/media/media) |
-| [`media-openrouter`](../packages/media/media-openrouter) | `media` | [`credentials`](../packages/credentials/credentials), [`media`](../packages/media/media) |
-| [`media-pi-ai`](../packages/media/media-pi-ai) | `media` | [`credentials`](../packages/credentials/credentials), [`media`](../packages/media/media) |
 | [`persona`](../packages/preset/persona) | `preset` | [`system-prompt`](../packages/core/system-prompt) |
 | [`sandbox`](../packages/sandbox/sandbox) | `sandbox` | [`llm`](../packages/llm/llm), [`session`](../packages/core/session) |
 | [`session-handoff`](../packages/session/session-handoff) | `session` | [`session`](../packages/core/session) |
@@ -2104,7 +2104,7 @@ flowchart TD
 | [`user-questions`](../packages/interaction/user-questions) | `interaction` | [`agent`](../packages/core/agent), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope) |
 | [`jobs`](../packages/jobs/jobs) | `jobs` | [`agent`](../packages/core/agent), [`brand`](../packages/util/brand), [`invariants`](../packages/runtime-diagnostics/invariants), [`session`](../packages/core/session) |
 | [`lsp-stdio`](../packages/lsp/lsp-stdio) | `lsp` | [`brand`](../packages/util/brand), [`fs`](../packages/fs/fs), [`llm`](../packages/llm/llm), [`lsp`](../packages/lsp/lsp), [`subprocess`](../packages/subprocess/subprocess), [`timeout`](../packages/util/timeout) |
-| [`media-aeven`](../packages/media/media-aeven) | `media` | [`agent`](../packages/core/agent), [`credentials`](../packages/credentials/credentials), [`identity-user`](../packages/identity/user), [`media`](../packages/media/media), [`session`](../packages/core/session) |
+| [`media`](../packages/media/media) | `media` | [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`credentials`](../packages/credentials/credentials), [`llm`](../packages/llm/llm) |
 | [`memory`](../packages/memory/memory) | `memory` | [`agent`](../packages/core/agent), [`session`](../packages/core/session) |
 | [`motion-hyperframes`](../packages/motion/motion-hyperframes) | `motion` | [`motion`](../packages/motion/motion) |
 | [`motion-sandbox`](../packages/motion/motion-sandbox) | `motion` | [`fs`](../packages/fs/fs), [`motion`](../packages/motion/motion), [`shell`](../packages/shell/shell) |
@@ -2125,6 +2125,10 @@ flowchart TD
 | [`headless`](../packages/bundle/headless) | `bundle` | [`agent`](../packages/core/agent), [`agent-default-model`](../packages/core/agent-default-model), [`llm`](../packages/llm/llm), [`session`](../packages/core/session) |
 | [`host-account-data`](../packages/host/account-data) | `host` | [`attachment`](../packages/attachment/attachment), [`client-connection`](../packages/client/connection), [`credentials`](../packages/credentials/credentials), [`memory`](../packages/memory/memory), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence) |
 | [`jobs-local`](../packages/jobs/jobs-local) | `jobs` | [`agent`](../packages/core/agent), [`jobs`](../packages/jobs/jobs), [`scope`](../packages/core/scope), [`timeout`](../packages/util/timeout) |
+| [`media-aeven`](../packages/media/media-aeven) | `media` | [`agent`](../packages/core/agent), [`credentials`](../packages/credentials/credentials), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`media`](../packages/media/media), [`session`](../packages/core/session) |
+| [`media-deepinfra`](../packages/media/media-deepinfra) | `media` | [`credentials`](../packages/credentials/credentials), [`media`](../packages/media/media) |
+| [`media-openrouter`](../packages/media/media-openrouter) | `media` | [`credentials`](../packages/credentials/credentials), [`media`](../packages/media/media) |
+| [`media-pi-ai`](../packages/media/media-pi-ai) | `media` | [`credentials`](../packages/credentials/credentials), [`media`](../packages/media/media) |
 | [`memory-memos`](../packages/memory/memory-memos) | `memory` | [`credentials`](../packages/credentials/credentials), [`llm`](../packages/llm/llm), [`memory`](../packages/memory/memory), [`session`](../packages/core/session), [`settings`](../packages/settings/settings), [`sync`](../packages/sync/sync), [`workspace`](../packages/workspace/workspace) |
 | [`session-title-llm`](../packages/session/session-title-llm) | `session` | [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`session-title`](../packages/session/session-title), [`timeout`](../packages/util/timeout) |
 | [`llm-cache-warm`](../packages/llm/llm-cache-warm) | `llm` | [`llm`](../packages/llm/llm), [`session`](../packages/core/session), [`timeout`](../packages/util/timeout), [`tools`](../packages/core/tools) |

@@ -204,7 +204,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/** Owner currency of finalized-assistant actions. */\nexport interface AssistantActionOwnerProps {\n  messageId: MessageId\n}',
+      '/** Owner currency of finalized-assistant actions. */\nexport interface AssistantActionOwnerProps {\n  messageId: MessageId\n  /** The reply\'s text, as its copy action writes it. */\n  text: string\n}',
     ],
     ownerPropsReferences: [
       'MessageId',
@@ -230,11 +230,12 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-message-feedback MessageFeedbackActions id \'feedback\'',
       'client-ui-message-share ShareAction id \'share\'',
+      'client-ui-safety ReportReply id \'report\'',
       'client-ui-tts MessageReadAloud id \'read-aloud-message\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.assistant-actions\', () => ctx.slots.register(\n      { name: \'conversation.chat.assistant-actions\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:394',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:398',
   },
   {
     key: 'conversation.chat.commandview',
@@ -279,7 +280,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.commandview\', () => ctx.slots.register(\n      { name: \'conversation.chat.commandview\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:382',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:386',
   },
   {
     key: 'conversation.chat.node',
@@ -352,7 +353,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.node\', () => ctx.slots.register(\n      { name: \'conversation.chat.node\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:363',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:367',
   },
   {
     key: 'conversation.chat.turnTail',
@@ -399,7 +400,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.turnTail\', () => ctx.slots.register(\n      { name: \'conversation.chat.turnTail\', select: owner => null },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:388',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:392',
   },
   {
     key: 'conversation.chat.user-actions',
@@ -428,7 +429,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/** Durable user prompt identity and its typed text, as `conversation.chat.user-actions` entries receive them. */\nexport interface UserActionOwnerProps {\n  /** Session sequence of the prompt\'s event. */\n  seq: number\n  /** The prompt\'s typed text without its attachments; empty for a prompt with no prose. */\n  text: string\n}',
+      '/** Durable user prompt identity and its typed text, as `conversation.chat.user-actions` entries receive them. */\nexport interface UserActionOwnerProps {\n  /** Session sequence of the prompt\'s event. */\n  seq: number\n  /** The prompt\'s typed text without its attachments; empty for a prompt with no prose. */\n  text: string\n  /** Who wrote it when that is another member of a shared project; absent on the reader\'s own message. */\n  sender?: { readonly account: string; readonly name: string | undefined } | undefined\n}',
     ],
     ownerPropsReferences: [],
     standardProps: [
@@ -450,11 +451,12 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     slotInject: '',
     declaredBy: 'an entry in \'conversation.view\' (client-ui-chat), so it exists while that entry is mounted',
     occupants: [
+      'client-ui-safety ReportMessage id \'report\'',
       'client-ui-tts UserReadAloud id \'read-aloud-prompt\'',
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.user-actions\', () => ctx.slots.register(\n      { name: \'conversation.chat.user-actions\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:401',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:405',
   },
   {
     key: 'conversation.composer',
@@ -625,7 +627,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.details.tool\', () => ctx.slots.register(\n      { name: \'conversation.details.tool\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:407',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:411',
   },
   {
     key: 'conversation.hero.agentPreset',
@@ -1176,7 +1178,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.message.images\', () => ctx.slots.register(\n      { name: \'conversation.message.images\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:376',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:380',
   },
   {
     key: 'conversation.navigation.utilities',
@@ -1798,6 +1800,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-message-share IncludePromptRow id \'share-include-prompt\'',
       'client-ui-permission-presets PermissionRow id \'permission\'',
       'client-ui-push NotificationsRow id \'notifications\'',
+      'client-ui-safety BlockedPeopleRow id \'blocked-people\'',
       'client-ui-settings-general RecallPreferenceRow id \'recall-judge\'',
       'client-ui-settings-general RecallPreferenceRow id \'shared-memory\'',
       'client-ui-settings-general BackgroundModeRow id \'background-mode\'',
@@ -2305,6 +2308,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-desktop-handoff HandoffModal id \'desktop-handoff\'',
       'client-ui-model-selection ModelSwitchNotice id \'model-switch\'',
       'client-ui-push NotificationsPrompt id \'notifications\'',
+      'client-ui-safety SafetyDialogs id \'safety\'',
       'client-ui-settings-sync SyncPasskeyPopup id \'sync-passkey\'',
       'client-ui-sidebar-browser ExtensionPromptModal id \'browser-extension-prompt\'',
       'client-ui-sidebar-files MissingFileDialog id \'missing-file\'',

@@ -38,6 +38,15 @@ Selection resolves per call, in one order: the request's own `provider`, then th
 
 Every failure is a `MediaError` carrying a `MediaErrorCode`. Selection failures distinguish a pinned provider that is absent (`MEDIA_PROVIDER_CONFIGURED_MISSING`) from one that is present but unusable (`MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE`), and an empty registry (`MEDIA_PROVIDER_UNAVAILABLE`) from an ambiguous one (`MEDIA_PROVIDER_AMBIGUOUS`), so a caller can tell a misconfiguration from a missing credential.
 
+<a id="content-check"></a>
+### Content check
+
+A turn the iPhone or iPad app started (`Session.turnClientApp()` is `ios`) has its generations checked. The service asks the one reviewer registered with `registerReviewer()` about the prompt and the reference images before the provider is called, and about the result before the caller gets it. A provider that states `checkedUpstream` checks on its own server and is not asked about twice. A refused request or result fails with `MEDIA_BLOCKED`; no reviewer, no answer, or a clip no frames can be taken from fails with `MEDIA_CHECK_UNAVAILABLE`, so nothing unchecked is returned. A video job keeps the mark of the turn that started it, so its clip is checked when a later turn fetches it.
+
+A clip is checked by frames: `src/frames.ts` samples it twice a second with ffmpeg and sends eight frames spread evenly over the clip, at most 640 pixels wide. `ffmpegPath` names the program; unset, the service uses the one the installed `@aeven/ffmpeg-<platform>-<arch>` package holds. A deployment with neither refuses such a turn's video before the job starts. The clip's sound is not checked.
+
+A turn of any other client reaches the provider with the same arguments and without a reviewer, a frame or a wait.
+
 Image requests carry provider-specific `guidanceScale`, `outputFormat` and `optimizePromptMode` controls; supported values depend on the selected model. Seed is a provider input, not a reproducibility guarantee.
 
 -----
@@ -62,6 +71,7 @@ The seam owns selection, vocabulary, and the job contract; providers own protoco
 - `src/types.ts` — request, result, job, and provider vocabulary, plus `MediaError`.
 - `src/index.ts` — the `MediaRuntime` service: registries, selection, and job routing.
 - `src/bytes.ts` — the signature sniffing that labels generated image bytes.
+- `src/frames.ts` — the frames a clip is checked by.
 - `src/vendor-route.ts` — the plumbing vendor adapters share: credential resolution, the JSON call and byte retrieval against one pinned origin, job-body translation, and the video provider assembled from a vendor's paths and request body.
 
 <a id="model-experience"></a>

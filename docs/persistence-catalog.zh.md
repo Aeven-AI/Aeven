@@ -273,6 +273,23 @@ Types: [TokenUsage](subsystems/llm-streaming.zh.md)
 
 来源：[`packages/llm/llm-cache-warm/src/index.ts`](../packages/llm/llm-cache-warm/src/index.ts)
 
+### `client/*`
+
+<a id="clientapp--log-only"></a>
+
+#### `client/app` — log-only
+
+```ts persistence-catalog
+/**
+ * The client app that asked for the work that follows without writing a message: a command, a goal change or a retry.
+ * `null` is every client that names no app. Log-only, and appended only where it differs from what the log already
+ * says, so a Session no named app ever wrote to has none. See `Session.turnClientApp`.
+ */
+'client/app': { app: ClientApp | null }
+```
+
+来源：[`packages/core/session/src/types.ts`](../packages/core/session/src/types.ts)
+
 ### `command/*`
 
 <a id="commanddone--log-only"></a>

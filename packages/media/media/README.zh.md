@@ -38,6 +38,15 @@ kind: "package-reference"
 
 每个失败都是携带 `MediaErrorCode` 的 `MediaError`。选择类失败区分被指定但不存在的 provider（`MEDIA_PROVIDER_CONFIGURED_MISSING`）与存在但不可用的 provider（`MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE`），也区分空注册表（`MEDIA_PROVIDER_UNAVAILABLE`）与有歧义的注册表（`MEDIA_PROVIDER_AMBIGUOUS`），因此调用方能分辨配置错误与缺失凭据。
 
+<a id="content-check"></a>
+### 内容检查
+
+由 iPhone 或 iPad 应用发起的轮次（`Session.turnClientApp()` 为 `ios`）的生成会被检查。服务在调用 provider 之前，就提示词与参考图询问通过 `registerReviewer()` 注册的唯一审查方；在调用方取得结果之前，再就结果询问一次。声明 `checkedUpstream` 的 provider 在自己的服务器上检查，不会被重复询问。被拒绝的请求或结果以 `MEDIA_BLOCKED` 失败；没有审查方、没有答复，或无法从视频中取得画面帧时，以 `MEDIA_CHECK_UNAVAILABLE` 失败，因此不会返回任何未检查的内容。视频任务保留发起它的轮次的标记，所以由之后的轮次取回时，成片仍会被检查。
+
+视频按画面帧检查：`src/frames.ts` 用 ffmpeg 每秒取两帧，并发送均匀分布于整段视频的八帧，宽度至多 640 像素。`ffmpegPath` 指定该程序；未设置时使用已安装的 `@aeven/ffmpeg-<platform>-<arch>` 包中的程序。两者都没有的部署，会在任务启动之前拒绝这类轮次的视频。视频的声音不检查。
+
+其他任何客户端的轮次都以相同参数到达 provider，没有审查、取帧或等待。
+
 图片请求携带提供方专用的 `guidanceScale`、`outputFormat` 与 `optimizePromptMode` 控制项；支持的值取决于所选模型。种子是提供方输入，不保证可复现。
 
 -----
@@ -62,6 +71,7 @@ seam 拥有选择、词汇与任务约定；provider 拥有协议与凭据。图
 - `src/types.ts`——请求、结果、任务与 provider 词汇，以及 `MediaError`。
 - `src/index.ts`——`MediaRuntime` 服务：注册表、选择与任务路由。
 - `src/bytes.ts`——为生成的图像字节打上媒体类型标签的签名嗅探。
+- `src/frames.ts`——检查视频所用的画面帧。
 - `src/vendor-route.ts`——厂商适配器共享的管道：凭据解析、对同一固定 origin 的 JSON 调用与字节取回、作业体翻译，以及由厂商的路径与请求体组装出的视频 provider。
 
 <a id="model-experience"></a>

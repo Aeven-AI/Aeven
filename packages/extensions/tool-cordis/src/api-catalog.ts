@@ -2742,6 +2742,37 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The generated-media service, registered as `ctx.media`.\n\nSelection precedence, resolved at execution time: the request\'s own `provider`, then the configured id, then the single usable provider. Every other case is a MediaError rather than a silent pick, so adding a second provider never quietly redirects existing calls.',
     methods: [
       {
+        signature: 'registerReviewer(reviewer: MediaReviewer): () => void',
+        description: 'Register the content check. One deployment has one; a second is a configuration mistake.',
+        parameters: [{ name: 'reviewer', description: 'the check.' }],
+        returns: 'the disposer that unregisters it, disposed with the calling fiber.',
+      },
+      {
+        signature: 'clientApp(): ClientApp | undefined',
+        description: 'The client app the running turn answers, which decides whether what it makes is checked. The one place media code asks this, so the seam, its providers and the tools beside it cannot disagree.',
+        parameters: [],
+        returns: 'the app, or undefined for a web, desktop or Android turn, a bot, and a call outside any turn.',
+      },
+      {
+        signature: 'async review(review: MediaReview, signal?: AbortSignal): Promise<void>',
+        description: 'Check a prompt with its references, or pictures that were made. A tool that generates without going through generateImage calls this before and after its own request, where clientApp names an app.',
+        parameters: [{ name: 'review', description: 'what to check.' }, { name: 'signal', description: 'cancellation forwarded to the check.' }],
+        throws: ['{@link MediaError} `MEDIA_BLOCKED` when the content is refused, `MEDIA_CHECK_UNAVAILABLE` when no check is registered or it gave no answer.'],
+      },
+      {
+        signature: 'async reviewVideo(clip: GeneratedMedia, prompt?: string, signal?: AbortSignal): Promise<void>',
+        description: 'Check a finished clip by frames spread over its whole length. Its sound is not checked.',
+        parameters: [{ name: 'clip', description: 'the clip.' }, { name: 'prompt', description: 'the prompt it was made from, where the caller still has it.' }, { name: 'signal', description: 'cancellation.' }],
+        throws: ['as {@link review} does; `MEDIA_CHECK_UNAVAILABLE` also when no frame could be taken.'],
+      },
+      {
+        signature: 'requireFrames(): string',
+        description: 'The ffmpeg that takes a clip\'s frames. Asked before a job starts, so a deployment without one refuses before the account pays for a clip nobody could check.',
+        parameters: [],
+        returns: 'the executable.',
+        throws: ['{@link MediaError} `MEDIA_CHECK_UNAVAILABLE` when the deployment has none.'],
+      },
+      {
         signature: 'registerImageProvider(provider: MediaImageProvider): () => void',
         description: 'Register an image provider.',
         parameters: [{ name: 'provider', description: 'the provider; its `id` is the registry key.' }],
@@ -2785,7 +2816,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async fetchVideo(job: MediaVideoJob, signal?: AbortSignal): Promise<GeneratedMedia>',
-        description: 'Retrieve a succeeded job\'s bytes. An MP4 clip comes back with its `moov` index ahead of its media data, so a browser plays it from its first bytes; every provider\'s clip gets this, whatever layout the upstream wrote.',
+        description: 'Retrieve a succeeded job\'s bytes. An MP4 clip comes back with its `moov` index ahead of its media data, so a browser plays it from its first bytes; every provider\'s clip gets this, whatever layout the upstream wrote. The clip of a job started for a named client app, or read in such a turn, is checked by its frames first where the provider does not check its own.',
         parameters: [{ name: 'job', description: 'the succeeded job.' }, { name: 'signal', description: 'cancellation forwarded to the provider.' }],
         returns: 'the finished clip.',
       },
@@ -8240,6 +8271,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ClickAction {\n    kind: \'click\';\n    target: ActionTarget;\n    button?: \'left\' | \'right\' | \'middle\';\n    count?: number;\n}',
   },
   {
+    name: 'ClientApp',
+    declaration: 'export type ClientApp = \'ios\';',
+  },
+  {
     name: 'ClientArtifactBaseline',
     declaration: 'export interface ClientArtifactBaseline {\n    readonly path: string;\n    readonly mtimeMs: number;\n    readonly size: number;\n}',
   },
@@ -9772,6 +9807,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MechanismResult {\n    observed?: string;\n    notes?: readonly string[];\n}',
   },
   {
+    name: 'MediaErrorCode',
+    declaration: 'export type MediaErrorCode = \'MEDIA_DUPLICATE_PROVIDER\' | \'MEDIA_PROVIDER_CONFIGURED_MISSING\' | \'MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE\' | \'MEDIA_PROVIDER_AMBIGUOUS\' | \'MEDIA_PROVIDER_UNAVAILABLE\' | \'MEDIA_INVALID_REQUEST\' | \'MEDIA_UPSTREAM\' | \'MEDIA_BLOCKED\' | \'MEDIA_CHECK_UNAVAILABLE\' | \'MEDIA_ACCOUNT_PAUSED\' | \'MEDIA_ACCOUNT_SUSPENDED\';',
+  },
+  {
     name: 'MediaImageBackground',
     declaration: 'export type MediaImageBackground = \'transparent\' | \'opaque\';',
   },
@@ -9781,7 +9820,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MediaImageProvider',
-    declaration: 'export interface MediaImageProvider extends MediaProvider {\n    generateImage(request: MediaImageRequest, signal?: AbortSignal): Promise<MediaImageResult>;\n    listImageModels?(signal?: AbortSignal): Promise<readonly MediaImageModel[]>;\n}',
+    declaration: 'export interface MediaImageProvider extends MediaProvider {\n    generateImage(request: MediaImageRequest, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaImageResult>;\n    listImageModels?(signal?: AbortSignal): Promise<readonly MediaImageModel[]>;\n}',
   },
   {
     name: 'MediaImageReference',
@@ -9797,11 +9836,23 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MediaProvider',
-    declaration: 'export interface MediaProvider {\n    readonly id: string;\n    available(): boolean;\n}',
+    declaration: 'export interface MediaProvider {\n    readonly id: string;\n    available(): boolean;\n    readonly checkedUpstream?: true;\n}',
+  },
+  {
+    name: 'MediaReview',
+    declaration: 'export interface MediaReview {\n    readonly stage: \'request\' | \'result\';\n    readonly prompt?: string;\n    readonly images?: readonly GeneratedMedia[];\n}',
+  },
+  {
+    name: 'MediaReviewer',
+    declaration: 'export interface MediaReviewer {\n    review(review: MediaReview, signal?: AbortSignal): Promise<MediaVerdict>;\n}',
+  },
+  {
+    name: 'MediaVerdict',
+    declaration: 'export interface MediaVerdict {\n    readonly allowed: boolean;\n    readonly category: string | null;\n}',
   },
   {
     name: 'MediaVideoJob',
-    declaration: 'export interface MediaVideoJob {\n    readonly provider: string;\n    readonly id: string;\n    readonly status: MediaVideoStatus;\n    readonly error?: string;\n    readonly costUsdMicros?: number;\n}',
+    declaration: 'export interface MediaVideoJob {\n    readonly provider: string;\n    readonly id: string;\n    readonly status: MediaVideoStatus;\n    readonly error?: string;\n    readonly errorCode?: MediaErrorCode;\n    readonly clientApp?: ClientApp;\n    readonly costUsdMicros?: number;\n}',
   },
   {
     name: 'MediaVideoModel',
@@ -9809,7 +9860,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MediaVideoProvider',
-    declaration: 'export interface MediaVideoProvider extends MediaProvider {\n    startVideo(request: MediaVideoRequest, signal?: AbortSignal): Promise<MediaVideoJob>;\n    videoStatus(jobId: string, signal?: AbortSignal): Promise<MediaVideoJob>;\n    fetchVideo(jobId: string, signal?: AbortSignal): Promise<GeneratedMedia>;\n    listVideoModels?(signal?: AbortSignal): Promise<readonly MediaVideoModel[]>;\n}',
+    declaration: 'export interface MediaVideoProvider extends MediaProvider {\n    startVideo(request: MediaVideoRequest, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaVideoJob>;\n    videoStatus(jobId: string, signal?: AbortSignal, clientApp?: ClientApp): Promise<MediaVideoJob>;\n    fetchVideo(jobId: string, signal?: AbortSignal, clientApp?: ClientApp): Promise<GeneratedMedia>;\n    listVideoModels?(signal?: AbortSignal): Promise<readonly MediaVideoModel[]>;\n}',
   },
   {
     name: 'MediaVideoRequest',
@@ -10101,7 +10152,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MessageSourceMap',
-    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        sender?: MessageSender;\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
+    declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n        sender?: MessageSender;\n        clientApp?: ClientApp;\n    };\n    plugin: {\n        kind: \'plugin\';\n        plugin: string;\n    } & ContextFormed;\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n}',
   },
   {
     name: 'MicrosoftConnectorSettings',
@@ -10889,7 +10940,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Session',
-    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Session;\n    static *restoring(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Generator<undefined, Session, undefined>;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    turnSender(claimed: readonly Message[] = []): MessageSender | undefined;\n    actor(claimed: readonly Message[] = []): string | undefined;\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n        opts?: InformationalIntent\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    requestContext(): RequestContext | undefined;\n    deriveMessages(): Message[];\n    deriveEventMessage(event: SessionE /* …truncated — full shape in source */',
+    declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Session;\n    static *restoring(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Generator<undefined, Session, undefined>;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    turnSender(claimed: readonly Message[] = []): MessageSender | undefined;\n    actor(claimed: readonly Message[] = []): string | undefined;\n    turnClientApp(): ClientApp | undefined;\n    inputClientApp(end: number = this.log.length): ClientApp | undefined;\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n        opts?: InformationalIntent\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    /* …truncated — full shape in source */',
   },
   {
     name: 'SessionAccessRequest',
@@ -10937,7 +10988,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionCommandRequest',
-    declaration: 'export interface SessionCommandRequest {\n    readonly sessionId: SessionId;\n    readonly line: string;\n    readonly images: readonly EncodedImageAttachment[];\n}',
+    declaration: 'export interface SessionCommandRequest {\n    readonly sessionId: SessionId;\n    readonly line: string;\n    readonly images: readonly EncodedImageAttachment[];\n    readonly clientApp?: ClientApp;\n}',
   },
   {
     name: 'SessionCommandValue',
@@ -10985,7 +11036,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEditRequest',
-    declaration: 'export interface SessionEditRequest {\n    readonly requestId: SessionRequestId;\n    readonly sessionId: SessionId;\n    readonly messageSeq: number;\n    readonly text: string;\n    readonly clientTimeZone?: string;\n    readonly clientDisplayName?: string;\n}',
+    declaration: 'export interface SessionEditRequest {\n    readonly requestId: SessionRequestId;\n    readonly sessionId: SessionId;\n    readonly messageSeq: number;\n    readonly text: string;\n    readonly clientTimeZone?: string;\n    readonly clientDisplayName?: string;\n    readonly clientApp?: ClientApp;\n}',
   },
   {
     name: 'SessionEditValue',
@@ -11005,7 +11056,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventMap',
-    declaration: 'export interface SessionEventMap {\n    \'group/history\': GroupHistorySetting;\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: ToolCallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n        startsSeries?: true;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': Record<string, never>;\n    \'session/rewind\': {\n        seq: SessionSeq;\n    };\n}',
+    declaration: 'export interface SessionEventMap {\n    \'group/history\': GroupHistorySetting;\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: ToolCallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n        startsSeries?: true;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': Record<string, never>;\n    \'session/rewind\': {\n        seq: SessionSeq;\n    };\n    \'client/app\': {\n        app: ClientApp | null;\n    };\n}',
   },
   {
     name: 'SessionEventMetadataFilter',
@@ -11097,7 +11148,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionGoalRequest',
-    declaration: 'export interface SessionGoalRequest {\n    readonly sessionId: SessionId;\n    readonly change: SessionGoalChange;\n}',
+    declaration: 'export interface SessionGoalRequest {\n    readonly sessionId: SessionId;\n    readonly change: SessionGoalChange;\n    readonly clientApp?: ClientApp;\n}',
   },
   {
     name: 'SessionGoalValue',
@@ -11285,7 +11336,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionPromptRequest',
-    declaration: 'export interface SessionPromptRequest {\n    readonly requestId: SessionRequestId;\n    readonly sessionId: SessionId;\n    readonly mode: \'queue\' | \'steer\';\n    readonly content: readonly PromptContentPart[];\n    readonly clientTimeZone?: string;\n    readonly clientDisplayName?: string;\n}',
+    declaration: 'export interface SessionPromptRequest {\n    readonly requestId: SessionRequestId;\n    readonly sessionId: SessionId;\n    readonly mode: \'queue\' | \'steer\';\n    readonly content: readonly PromptContentPart[];\n    readonly clientTimeZone?: string;\n    readonly clientDisplayName?: string;\n    readonly clientApp?: ClientApp;\n}',
   },
   {
     name: 'SessionPromptValue',
@@ -11353,7 +11404,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionRetryRequest',
-    declaration: 'export interface SessionRetryRequest {\n    readonly sessionId: SessionId;\n}',
+    declaration: 'export interface SessionRetryRequest {\n    readonly sessionId: SessionId;\n    readonly clientApp?: ClientApp;\n}',
   },
   {
     name: 'SessionRetryValue',
@@ -11901,7 +11952,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentPromptRequest',
-    declaration: 'export interface SubagentPromptRequest {\n    readonly requestId: SubagentPromptRequestId;\n    readonly parentSessionId: SessionId;\n    readonly childSessionId: SessionId;\n    readonly mode: \'continuable\';\n    readonly content: readonly PromptContentPart[];\n    readonly clientTimeZone?: string;\n}',
+    declaration: 'export interface SubagentPromptRequest {\n    readonly requestId: SubagentPromptRequestId;\n    readonly parentSessionId: SessionId;\n    readonly childSessionId: SessionId;\n    readonly mode: \'continuable\';\n    readonly content: readonly PromptContentPart[];\n    readonly clientTimeZone?: string;\n    readonly clientApp?: ClientApp;\n}',
   },
   {
     name: 'SubagentPromptRequestId',

@@ -71,6 +71,8 @@ Codex 与 Copilot 各是一个基于其凭据文件的 `OAuthProviderSession`，
 
 媒体生成通过这个包自己的 Imagine 与 Codex 工具到达模型，同时每个订阅的图像模型也以 `grok-subscription` 与 `codex-subscription` 注册进 harness 的 media seam（`src/media-providers.ts`），因此会出现在 harness 列出图像模型的任何地方。两者都以凭据就绪状态与模型的选择为准，而不是以某个设置为准——后端没有可用凭据、或其图像模型已被用户关闭的工具或媒体 provider 会被撤下，而不是先提供再失败。
 
+在由 iPhone 或 iPad 应用发起的轮次中，Imagine 与 Codex 工具会在调用供应商之前以及返回结果之前询问 `ctx.media` 的审查方（`src/media-check.ts`），被拒绝或没有答复时失败。这类轮次启动的 Grok 视频任务会在内存中保留标记，直到 Host 重启。其他所有轮次直接调用供应商。
+
 **运行时不变量：** 不发布 companion。OAuth 会话与凭据文件没有可供比较的、由本包独立持有的观察值；能力、路由和工具贡献则由各自的 registry 持有，并由生命周期测试覆盖。
 
 -----

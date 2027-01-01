@@ -71,6 +71,8 @@ Usage reporting normalizes three unrelated vendor payloads into one projection (
 
 Media generation reaches the model through this package's own Imagine and Codex tools, and each subscription's image model is also registered into the harness media seam (`src/media-providers.ts`) as `grok-subscription` and `codex-subscription`, so it appears wherever the harness lists image models. Both are gated on credential readiness and on the model's selection rather than on a setting — a tool or media provider whose backend holds no usable credential, or whose image model the user switched off, is withdrawn rather than offered and failed.
 
+In a turn the iPhone or iPad app started, the Imagine and Codex tools ask the reviewer of `ctx.media` before the vendor is called and before the result is returned (`src/media-check.ts`), and fail when it refuses or does not answer. A Grok video job such a turn started stays marked in memory until the Host restarts. Every other turn calls the vendor directly.
+
 **Runtime invariant:** No companion is published. OAuth sessions and credential files have no independent package-owned observation to compare, while capability, route, and tool contributions are owned by their registries and covered by lifecycle tests.
 
 -----
