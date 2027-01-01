@@ -162,7 +162,7 @@ async function setAccount(next: string | null): Promise<void> {
   }
 }
 
-function cacheOf(owner: string, background: (work: Promise<unknown>) => void): Promise<FileCache> {
+function cacheOf(owner: string): Promise<FileCache> {
   if (files?.account !== owner) {
     files = {
       account: owner,
@@ -176,7 +176,6 @@ function cacheOf(owner: string, background: (work: Promise<unknown>) => void): P
         now: () => Date.now(),
         maxBytes: MAX_BYTES,
         maxEntryBytes: MAX_ENTRY_BYTES,
-        background,
       })),
     }
   }
@@ -245,7 +244,7 @@ scope.addEventListener('message', (event) => {
     && cacheable(new Request(url), scope.location.origin))
   event.waitUntil(currentAccount().then(async (owner) => {
     if (owner === null) return
-    await (await cacheOf(owner, (work) => { event.waitUntil(work) })).warm(urls, WARM_AT_ONCE)
+    await (await cacheOf(owner)).warm(urls, WARM_AT_ONCE)
   }))
 })
 
@@ -292,7 +291,7 @@ scope.addEventListener('fetch', (event) => {
     // Nobody signed in, as far as this worker knows: the Host answers, and nothing is kept.
     if (owner === null) return await fetch(event.request)
     try {
-      return await (await cacheOf(owner, (work) => { event.waitUntil(work) })).respond(event.request)
+      return await (await cacheOf(owner)).respond(event.request, (work) => { event.waitUntil(work) })
     } catch {
       // A cache that cannot be read or written, such as a full disk, must never cost the reader the file.
       return await fetch(event.request)

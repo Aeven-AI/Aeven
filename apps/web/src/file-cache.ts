@@ -58,9 +58,13 @@ export interface FileCacheOptions {
   readonly maxBytes: number
   /** Largest single answer kept; a larger one is always read from the Host. */
   readonly maxEntryBytes: number
-  /** Keeps the worker alive for work that outlives the answer, such as storing a copy. */
-  readonly background: (work: Promise<unknown>) => void
 }
+
+/**
+ * Keeps the worker alive for work that outlives one request's answer, such as storing a copy. It belongs to that
+ * request's event and throws once the event is over, so each request brings its own.
+ */
+export type Background = (work: Promise<unknown>) => void
 
 /**
  * Whether a request is one the cache answers: a same-origin `GET` of a kept route.
@@ -117,14 +121,15 @@ export class FileCache {
   /**
    * Answer one request of a kept route.
    * @param request - the request, which {@link cacheable} accepted.
+   * @param background - holds the request's event open for the copy being kept.
    * @returns the kept copy or the Host's answer.
    */
-  async respond(request: Request): Promise<Response> {
+  async respond(request: Request, background: Background): Promise<Response> {
     const { cache } = this.options
     const key = request.url
     const range = request.headers.get('range')
     const kept = await cache.match(key)
-    if (kept === undefined) return await this.first(request, key, range)
+    if (kept === undefined) return await this.first(request, key, range, background)
     if ((kept.headers.get('cache-control') ?? '').includes('immutable')) {
       await this.touch(key)
       return await ranged(kept, range)
@@ -166,10 +171,10 @@ export class FileCache {
   }
 
   /** Answer a request nothing is kept for, and keep the Host's answer when it is whole. */
-  private async first(request: Request, key: string, range: string | null): Promise<Response> {
+  private async first(request: Request, key: string, range: string | null, background: Background): Promise<Response> {
     if (range === null) {
       const fresh = await this.options.fetch(request)
-      return fresh.status === 200 ? this.through(key, fresh, false) : own(fresh)
+      return fresh.status === 200 ? this.through(key, fresh, false, background) : own(fresh)
     }
     // A player asks from the start: it gets the whole body as it arrives, and that one download is the copy.
     if (/^bytes=0-$/u.test(range.trim()) && !this.filling.has(key)) {
@@ -181,12 +186,12 @@ export class FileCache {
         this.filling.delete(key)
         throw error
       }
-      if (fresh.status === 200) return this.through(key, fresh, true, () => { this.filling.delete(key) })
+      if (fresh.status === 200) return this.through(key, fresh, true, background, () => { this.filling.delete(key) })
       this.filling.delete(key)
       return own(fresh)
     }
     // Any other part is the Host's now, and the whole body is fetched behind it.
-    this.options.background(this.fill(key))
+    background(this.fill(key))
     return own(await this.options.fetch(request))
   }
 
@@ -195,10 +200,11 @@ export class FileCache {
    * @param key - the address the answer is kept under.
    * @param fresh - the Host's whole answer.
    * @param part - whether the reader asked for the body from its first byte on, which is answered as that part.
+   * @param background - holds the request's event open for the copy being kept.
    * @param done - called once the copy is kept or given up.
    * @returns the response to send.
    */
-  private through(key: string, fresh: Response, part: boolean, done: () => void = () => undefined): Response {
+  private through(key: string, fresh: Response, part: boolean, background: Background, done: () => void = () => undefined): Response {
     // A compressed answer declares the length of its compressed bytes, which says nothing about the body read here.
     const declared = fresh.headers.has('content-encoding') ? Number.NaN : Number(fresh.headers.get('content-length') ?? Number.NaN)
     const size = Number.isInteger(declared) && declared > 0 ? declared : undefined
@@ -211,7 +217,7 @@ export class FileCache {
     }
     // Each reader has its own branch: a player that stops reading, or leaves, does not stop the copy.
     const [sent, kept] = fresh.body.tee()
-    this.options.background(
+    background(
       this.keep(key, new Response(kept, { status: 200, headers: fresh.headers }))
         // A copy that cannot be kept, such as on a full disk, costs the reader nothing: the answer is already on its way.
         .then(() => undefined, () => undefined)

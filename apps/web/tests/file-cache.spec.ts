@@ -29,21 +29,21 @@ function memoryCache() {
 
 /**
  * A file cache over a memory cache and a Host stand-in. `files.respond` resolves once the answer's copy is kept, so
- * a case reads the kept copies right after it; `raw` is the cache itself, which answers before the copy is kept.
+ * a case reads the kept copies right after it; `raw` answers as the cache does, before the copy is kept.
  */
 function mount(host: (request: Request) => Promise<Response> | Response, limits: { maxBytes?: number; maxEntryBytes?: number } = {}) {
   const store = memoryCache()
   const fetch = vi.fn(async (request: Request) => await host(request))
   const pending: Promise<unknown>[] = []
   let now = 1000
-  const raw = new FileCache({
+  const cache = new FileCache({
     cache: store.cache,
     fetch,
     now: () => (now += 1),
     maxBytes: limits.maxBytes ?? 1_000_000,
     maxEntryBytes: limits.maxEntryBytes ?? 1_000_000,
-    background: (work) => { pending.push(work) },
   })
+  const raw = { respond: (request: Request): Promise<Response> => cache.respond(request, (work) => { pending.push(work) }) }
   const settled = async (): Promise<void> => { await Promise.all(pending) }
   const files = {
     respond: async (request: Request): Promise<Response> => {
@@ -51,7 +51,7 @@ function mount(host: (request: Request) => Promise<Response> | Response, limits:
       await settled()
       return response
     },
-    warm: (addresses: readonly string[], atOnce: number): Promise<void> => raw.warm(addresses, atOnce),
+    warm: (addresses: readonly string[], atOnce: number): Promise<void> => cache.warm(addresses, atOnce),
   }
   return { files, raw, fetch, keys: store.keys, settled }
 }
