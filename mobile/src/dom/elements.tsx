@@ -864,6 +864,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   if (element.nodeUnder === undefined) {
     const before = around.element.childElements.expect(element)
     element.first = before.length
+    // The box before it is drawn first, blurs and all. A box that became a layer later would mount what is in it anew.
+    if (before.at(-1)?.blursNext === true) element.under = true
     if (node.needsPosition() || style.collapses) {
       element.place = placeIn(before, before.length, tag === 'li' || node.needsCount(), node.behind())
       node = nodeUnder(around.element.node as StyleNode)
@@ -1353,7 +1355,9 @@ function Backdrop({ element, style }: { element: DomElement; style: Computed }):
       : conversation?.scroller.contains(element) === false ? conversation.view : undefined
   // A blur in a box held at the top shows the box that one lies over, as the title of a table does the table's rows.
   // That box becomes a layer a blur can show when the first blur asks for it.
-  const under = BackdropView === undefined ? undefined : heldOver(element)
+  const held = BackdropView === undefined ? undefined : heldAround(element)
+  if (held !== undefined) held.blursNext = true
+  const under = held?.nextElementSibling ?? undefined
   const mounted = useSyncExternalStore(subscribeUnder, readUnder)
   const [tag, setTag] = useState<number | null>(null)
   useLayoutEffect(() => {
@@ -1401,12 +1405,9 @@ function noteUnder(): void {
   underMounted++
   for (const listener of [...underListeners]) listener()
 }
-/** The box after the `position: sticky` box an element lies in: what that box lies over while it is held at the top. */
-function heldOver(element: DomElement): DomElement | undefined {
-  for (let node: DomElement | null = element; node !== null && node !== document.body; node = node.parentElement) {
-    if (node.node === undefined || compute(node.node).sticky?.top === undefined) continue
-    return node.nextElementSibling ?? undefined
-  }
+/** The `position: sticky` box an element lies in, which lies over the box after it while it is held at the top. */
+function heldAround(element: DomElement): DomElement | undefined {
+  for (let node: DomElement | null = element; node !== null && node !== document.body; node = node.parentElement) if (node.node !== undefined && compute(node.node).sticky?.top !== undefined) return node
   return undefined
 }
 /** The solid colour a box is seen on: its own, or that of an empty layer beside it that fills their parent, as a sidebar draws its panel. */

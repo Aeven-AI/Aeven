@@ -21,6 +21,12 @@ import { beforePaint } from './priority'
 /** Distances from the scrollport, in scrollport heights, at which a row's content mounts and is dropped. */
 const MOUNT_WITHIN = 1.5
 const DROP_BEYOND = 12
+/**
+ * How far below the reader a conversation's rows mount while the scroll is at rest, and stay, in scrollport heights: a
+ * travel to the end has them as its lead over the rows that mount on its way. Each screen of them takes two to three
+ * megabytes. A reader at the end has none there.
+ */
+const BELOW_WITHIN = 24
 /** The same for rows of a stated height. */
 const DROP_LINE_BEYOND = 12
 /** How far out rows mount while the scroll is at rest, in scrollport heights, and how long after its last move that is. */
@@ -44,6 +50,10 @@ const AHEAD_MOST = 5
  * frames, so a tall answer holds no frame up. The next ones follow once these are in. A row in sight mounts at once.
  */
 const NEAREST = 3
+/** The same on the way of a travel, which the native side moves: a larger share holds no frame up and has fewer commits. */
+const ON_THE_WAY = 24
+/** How many milliseconds longer a travel takes for each screen of its way that has to mount first. */
+const LONGER_MS = 30
 /** Of how many updates one looks for rows to drop. */
 const SWEEP_EVERY = 8
 /** The height a row is expected to have when its style does not say. */
@@ -160,9 +170,6 @@ function keyOf(element: DomElement, own: string | undefined): string | undefined
 
 interface Row { readonly element: DomElement; shown: boolean; /** Asked to mount ahead of the reader, and not in yet. */ ahead: boolean; height: number | undefined; readonly stated: boolean; guess: number; chars: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
 
-/** How many milliseconds a row takes to mount on the way of a travel, as the last ones did. */
-let rowTime = 12
-
 /** The windowed rows of one scroller. */
 class Rows {
   private readonly rows = new Map<DomElement, Row>()
@@ -210,7 +217,7 @@ class Rows {
   }
 
   /** A travel to the end under way: the rows before it that are not in yet, the last one first, and where the native side last heard they are. */
-  private way: { left: readonly Row[]; /** Whether its first scroll event has come. */ moves: boolean; /** Whether no scroll event came for {@link REST_MS}. */ rests: boolean; /** The rows mounting now. */ batch?: { readonly at: number; readonly rows: number } | undefined; told: string; readonly tell: (holes: readonly number[]) => void } | undefined
+  private way: { left: readonly Row[]; /** Whether its first scroll event has come. */ moves: boolean; /** Whether no scroll event came for {@link REST_MS}. */ rests: boolean; told: string; readonly tell: (holes: readonly number[]) => void } | undefined
   private readonly fill = (tell: (holes: readonly number[]) => void): { readonly holes: readonly number[]; readonly ms: number } => {
     const way = this.way = { left: [] as readonly Row[], moves: false, rests: false, told: '', tell }
     // Mounting waits for the travel's first scroll event: until the page has heard it, a change of height would put a
@@ -219,7 +226,8 @@ class Rows {
     this.resting ??= setTimeout(this.rest, REST_MS)
     const holes = this.look()
     way.told = holes.join()
-    return { holes, ms: way.left.length * rowTime }
+    const empty = holes.reduce((sum, edge, at) => at % 2 === 0 ? sum - edge : sum + edge, 0)
+    return { holes, ms: empty / Math.max(this.scroller.clientHeight, 1) * LONGER_MS }
   }
   /**
    * Find the rows between the reader and the end that are not in. A long answer is a row whose blocks are rows of their
@@ -263,16 +271,17 @@ class Rows {
     way.tell(holes)
   }
   private reporting = false
-  /** Mount the next rows of the way: what it ends on at once, then the others from there back to the reader. */
+  /**
+   * Mount the next rows of the way: what it ends on at once, then the ones next ahead of the reader, who had the rows
+   * {@link BELOW_WITHIN} to begin with and does not catch up with them. What the reader has passed can stay out.
+   */
   private mountWay(frame: { readonly bottom: number; readonly height: number }): void {
     const way = this.way
     if (way?.moves !== true || this.ahead.size > 0) return
     const waiting = way.left.filter(row => !row.shown)
     const end = frame.bottom + this.scroller.scrollHeight - this.scroller.clientHeight - this.scroller.scrollTop
-    if (way.batch !== undefined) rowTime += ((performance.now() - way.batch.at) / way.batch.rows - rowTime) / 4
     const landing = waiting.filter(row => row.element.getBoundingClientRect().bottom > end - LANDING * frame.height)
-    const next = landing.length > 0 ? landing : waiting.slice(0, 2 * NEAREST)
-    way.batch = next.length === 0 ? undefined : { at: performance.now(), rows: next.length }
+    const next = landing.length > 0 ? landing : waiting.filter(row => row.element.getBoundingClientRect().top > frame.bottom + frame.height / 2).slice(-ON_THE_WAY)
     for (const row of next) { row.ahead = true; this.ahead.add(row) }
     if (landing.length === 0) { startTransition(() => { for (const row of next) this.show(row, true) }); return }
     // Its pictures are wanted before the scroll that shows them is heard of.
@@ -291,11 +300,14 @@ class Rows {
    * together anew on every frame of a scroll cost more the longer the conversation was.
    */
   private kept: readonly { readonly list: DomElement; readonly children: readonly DomElement[]; readonly count: number; readonly first: DomElement | undefined; readonly last: DomElement | undefined; readonly rows: readonly Row[]; readonly inner: boolean; readonly drop: number }[] | undefined
+  /** {@link BELOW_WITHIN} where the scroller holds a conversation, whose list `keeps-rows`. */
+  private below = 0
   private lists(): NonNullable<Rows['kept']> {
     const kept = this.kept
     if (kept?.every(({ list, children, count, first, last }) => { const now = list.children; return now === children && now.length === count && now[0] === first && now[now.length - 1] === last }) === true) return kept
     const lists = new Set<DomElement>()
     for (const row of this.rows.values()) if (row.element.parentElement !== null) lists.add(row.element.parentElement)
+    this.below = [...lists].some(list => list.computedCss?.()['keeps-rows'] !== undefined) ? BELOW_WITHIN : 0
     return this.kept = [...lists].map((list) => {
       const children = list.children
       const rows = children.map(child => this.rows.get(child)).filter(row => row !== undefined)
@@ -407,10 +419,10 @@ class Rows {
     const out: Row[] = []
     const far: Row[] = []
     const still = performance.now() - this.moved >= REST_MS
-    const sweep = this.updates++ % SWEEP_EVERY === 0
+    const sweep = this.updates++ % SWEEP_EVERY === 0 || still
     for (const { list, rows, inner, drop } of this.lists()) {
       // A list inside a row that is far from the reader has nothing to mount, and its row drops it whole.
-      if (inner) { const around = list.getBoundingClientRect(); if (around.bottom < frame.top - screen * drop || around.top > frame.bottom + screen * drop) continue }
+      if (inner) { const around = list.getBoundingClientRect(); if (around.bottom < frame.top - screen * drop || around.top > frame.bottom + screen * Math.max(drop, this.below)) continue }
       // Rows are in flow order, so the first one in reach is found by halving and the rest follow it.
       const box = (at: number): { top: number; bottom: number } => (rows[at] as Row).element.getBoundingClientRect()
       const first = (limit: number): number => {
@@ -432,13 +444,13 @@ class Rows {
       }
       if (still) {
         const outFrom = first(frame.top - screen * REST_WITHIN)
-        const outTo = Math.min(first(frame.bottom + screen * REST_WITHIN), rows.length - 1)
+        const outTo = Math.min(first(frame.bottom + screen * Math.max(REST_WITHIN, this.below)), rows.length - 1)
         for (let at = outFrom; at <= outTo; at++) if ((at < from || at > to) && !(rows[at] as Row).shown) out.push(rows[at] as Row)
       }
       // Dropping what the reader left far behind can wait a few frames; finding it measures rows.
       if (!sweep || this.way !== undefined) continue
       const keepFrom = first(frame.top - screen * drop)
-      const keepTo = first(frame.bottom + screen * drop)
+      const keepTo = first(frame.bottom + screen * Math.max(drop, this.below * 1.05))
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
     this.report()

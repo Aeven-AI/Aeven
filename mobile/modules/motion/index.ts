@@ -242,9 +242,9 @@ export const canGlide = native?.glide !== undefined
  * @param by - the distance in points.
  * @param holes - the stretches of the way without rows yet, as the top and bottom of each in the content, in points.
  *   Those still there when the travel arrives are passed over, so that no screen of it is empty.
- * @param longer - how many milliseconds more it may take for such rows to come in; 2.6 s in all at most.
+ * @param longer - how many milliseconds more it may take for such rows to come in; 4 s in all at most.
  */
-export function glideView(tag: number, y: number, floor: boolean, by: number, holes: readonly number[] = [], longer = 0): void { native?.glide?.(tag, y, floor, Math.min(Math.min(Math.sqrt(Math.abs(by)) * 25, 1500) + longer, 2600), holes) }
+export function glideView(tag: number, y: number, floor: boolean, by: number, holes: readonly number[] = [], longer = 0): void { native?.glide?.(tag, y, floor, Math.min(Math.min(Math.sqrt(Math.abs(by)) * 25, 1500) + longer, 4000), holes) }
 /**
  * Tell the travel under way which stretches are without rows now.
  * @param tag - the scroll view's native tag.
