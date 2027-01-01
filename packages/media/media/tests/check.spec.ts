@@ -197,7 +197,8 @@ describe('the frames of a clip', () => {
   it('come from the configured program, else the bundled one', () => {
     expect(resolveFfmpeg('/opt/ffmpeg')).toBe('/opt/ffmpeg')
     const bundled = resolveFfmpeg(undefined)
-    if (bundled !== undefined) expect(bundled).toContain(`ffmpeg-${process.platform}-${process.arch}`)
+    // `ffmpeg-<platform>-<arch>` from the registry, `ffmpeg/packages/<platform>-<arch>` linked from this repository.
+    if (bundled !== undefined) expect(bundled).toMatch(new RegExp(`ffmpeg.*${process.platform}-${process.arch}.*ffmpeg`))
   })
 
   it('leave nothing behind when the program fails', async () => {
