@@ -12,7 +12,7 @@ Aeven Web 的 Service Worker 为一个账户保留一个 `FileCache`，而该缓
 
 ## 决定
 
-`waitUntil` 只属于一个请求（`apps/web`）：`FileCache.respond` 以参数接收它，缓存中没有可以保留它的字段。在同样的测量中，影片只发送一次，共 63.3 MB，每张图片也只请求一次。
+`waitUntil` 只属于一个请求（`apps/web`）：`FileCache.respond` 以参数接收它，缓存中没有可以保留它的字段。在同样的测量中，这部索引在前、从头读到尾的影片只发送一次，共 63.3 MB，每张图片也只请求一次。播放器会跳转的影片见[后续的 Agent Note](2027-01-01-a-clip-s-parts-share-one-download.zh.md)。
 
 ## 考虑过的替代方案
 
