@@ -10,7 +10,7 @@
     "ios": "expo run:ios --device",
     "android": "expo run:android --device",
     "postinstall": "cd node_modules/react-native-reanimated && (patch -p1 -R -s -f --dry-run -i ../../patches/react-native-reanimated-android-colour-blend.patch >/dev/null 2>&1 || patch -p1 -N -i ../../patches/react-native-reanimated-android-colour-blend.patch)",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node scripts/typecheck.mjs",
     "bundle": "expo export --platform ios --platform android --output-dir .expo-export"
   },
   "dependencies": {
@@ -51,7 +51,7 @@
     "react-native": "0.88.1",
     "react-native-gesture-handler": "~3.3.0",
     "react-native-keyboard-controller": "^1.25.1",
-    "react-native-reanimated": "^4.7.1",
+    "react-native-reanimated": "4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "^4.31.0",
     "react-native-svg": "^15.16.2",

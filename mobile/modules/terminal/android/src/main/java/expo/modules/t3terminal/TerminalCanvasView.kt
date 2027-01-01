@@ -54,6 +54,8 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     const val FLAG_OVERLINE = 1 shl 6
     const val FLAG_UNDERLINE = 1 shl 7
     const val FLAG_SELECTED = 1 shl 8
+    /** What draws a line over, under or through a cell. */
+    const val FLAG_LINES = FLAG_STRIKETHROUGH or FLAG_OVERLINE or FLAG_UNDERLINE
 
     private const val MENU_COPY = 1
     private const val MENU_SELECT_ALL = 2
@@ -164,9 +166,20 @@ internal class TerminalCanvasView(context: Context) : View(context) {
     frame = value
     cursorOn = true
     updateSelectionEndpoints()
-    removeCallbacks(cursorBlink)
-    if (value.cursorBlinking && value.cursorVisible) postDelayed(cursorBlink, 500)
+    blink()
     invalidate()
+  }
+
+  /** The cursor blinks only while the window shows. */
+  private fun blink() {
+    removeCallbacks(cursorBlink)
+    val shown = frame ?: return
+    if (windowVisibility == VISIBLE && shown.cursorBlinking && shown.cursorVisible) postDelayed(cursorBlink, 500)
+  }
+
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(visibility)
+    blink()
   }
 
   fun resetSelectionState() {
@@ -220,7 +233,8 @@ internal class TerminalCanvasView(context: Context) : View(context) {
         }
 
         val text = currentFrame.cellText[index]
-        if (text.isNotEmpty() && flags and FLAG_INVISIBLE == 0) {
+        // Most of a screen is spaces, which draw nothing unless a line goes over, under or through them.
+        if (text.isNotEmpty() && flags and FLAG_INVISIBLE == 0 && (text != " " || flags and FLAG_LINES != 0)) {
           configureTextPaint(flags, currentFrame.cellForegrounds[index])
           canvas.drawText(text, left, top + baselineOffsetPx, paint)
           drawOverline(canvas, flags, left, top, right)

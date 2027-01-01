@@ -3,6 +3,7 @@
    the slide from the panel's own edge. */
 :global([data-rightbar-overlay]) .root .content {
   pointer-events: auto;
+  stands-aside: yes;
 }
 :global([data-rightbar-overlay]) .root.visible .content {
   slides-off: right;

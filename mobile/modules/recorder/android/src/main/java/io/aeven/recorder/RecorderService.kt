@@ -36,21 +36,23 @@ class RecorderService : Service() {
       .setContentTitle(getString(R.string.recorder_running)).setContentIntent(open).setOngoing(true).build()
     val kind = if (Build.VERSION.SDK_INT < 30) 0 else ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
     val failure = runCatching { ServiceCompat.startForeground(this, 1601, notice, kind) }.exceptionOrNull()
-    started?.invoke(failure)
-    started = null
+    val told = started.toList()
+    started.clear()
+    for (tell in told) tell(failure)
     if (failure != null) stopSelf() else awake.acquire()
     return START_NOT_STICKY
   }
 
   companion object {
     private const val CHANNEL = "recorder"
-    private var started: ((Throwable?) -> Unit)? = null
+    /** Who waits for the service to run; main thread only. */
+    private val started = ArrayList<(Throwable?) -> Unit>()
 
     /** @param done called on the main thread once the service runs, with what kept it from running. */
     fun start(context: Context, done: (Throwable?) -> Unit) {
-      started = done
+      started.add(done)
       runCatching { ContextCompat.startForegroundService(context, Intent(context, RecorderService::class.java)) }
-        .onFailure { started = null; done(it) }
+        .onFailure { started.remove(done); done(it) }
     }
 
     fun stop(context: Context) {

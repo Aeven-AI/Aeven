@@ -29,21 +29,44 @@ const pending = new Map<string, { readonly make: () => unknown; readonly timer: 
 let folder: Directory | undefined
 AppState.addEventListener('change', (state) => {
   if (state !== 'background') return
-  for (const name of [...pending.keys()]) store(name)
+  // The system may stop the app at any moment from here on, so nothing is left to another thread.
+  for (const name of [...pending.keys()]) { const made = take(name); if (made !== undefined) { turns.set(name, {}); made.file.writeSync(made.text) } }
   // Who leaves the app has seen it work, however short that was.
   if (starting.exists) starting.delete()
 })
 
-function store(name: string): void {
+/** The latest write of each value; an older one that ends later is dropped. */
+const turns = new Map<string, object>()
+let writes = 0
+
+/** Take a value off the waiting ones, with the file it goes to; undefined when nothing is to be written. */
+function take(name: string): { readonly file: File; readonly text: string } | undefined {
   const entry = pending.get(name)
-  if (entry === undefined || folder === undefined) return
+  if (entry === undefined || folder === undefined) return undefined
   clearTimeout(entry.timer)
   pending.delete(name)
   const file = new File(folder, plain(name))
   const value = entry.make()
-  if (value === undefined) { if (file.exists) file.delete(); return }
+  if (value === undefined) { turns.set(name, {}); if (file.exists) file.delete(); return undefined }
   const text = JSON.stringify(value)
-  if (text.length <= LONGEST) file.writeSync(text)
+  return text.length <= LONGEST ? { file, text } : undefined
+}
+
+/** Store a value on the storage's own thread, beside its file, whose place it takes once it is whole. */
+async function store(name: string): Promise<void> {
+  const made = take(name)
+  const own = folder
+  if (made === undefined || own === undefined) return
+  const turn = {}
+  turns.set(name, turn)
+  // No value's own name holds a dot.
+  const aside = new File(own, `${plain(name)}.${String(++writes)}`)
+  try {
+    await aside.write(made.text)
+    // The reader may have signed out meanwhile, or a newer value been stored.
+    if (folder === own && turns.get(name) === turn) aside.moveSync(made.file, { overwrite: true })
+    else if (aside.exists) aside.delete()
+  } catch { /* The folder was deleted under the write, or the storage is full: the next start asks the server. */ }
 }
 
 /**
@@ -66,7 +89,7 @@ export function keptValues(reader: string): KeptValues {
     write: (name, make) => {
       clearTimeout(pending.get(name)?.timer)
       const idle = window.requestIdleCallback as (run: () => void) => number
-      pending.set(name, { make, timer: setTimeout(() => { idle(() => { store(name) }) }, STILL_MS) })
+      pending.set(name, { make, timer: setTimeout(() => { idle(() => { void store(name) }) }, STILL_MS) })
     },
   }
 }
@@ -75,7 +98,10 @@ export function keptValues(reader: string): KeptValues {
 export function started(): void {
   if (starting.exists) starting.delete()
   if (folder === undefined) return
-  const files = folder.list().filter(entry => entry instanceof File)
+  const all = folder.list().filter(entry => entry instanceof File)
+  // Left by an app that ended during a write. One of this start that is under way fails for it and is made again at the next change.
+  for (const file of all) if (file.name.includes('.')) file.delete()
+  const files = all.filter(file => !file.name.includes('.'))
   if (files.length <= MOST) return
   files.sort((a, b) => (b.modificationTime ?? 0) - (a.modificationTime ?? 0))
   for (const file of files.slice(MOST)) file.delete()
@@ -85,6 +111,7 @@ export function started(): void {
 export function forgetKept(): void {
   for (const { timer } of pending.values()) clearTimeout(timer)
   pending.clear()
+  turns.clear()
   folder = undefined
   if (root.exists) root.delete()
 }

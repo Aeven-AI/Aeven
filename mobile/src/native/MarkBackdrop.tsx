@@ -6,11 +6,14 @@
  * because the app has no blur or cut-out in its styles. Sizes, times and curves are the web's: change them together.
  */
 
-import MaskedView from '@react-native-masked-view/masked-view'
-import { useEffect, useRef, type ComponentRef, type ReactNode } from 'react'
-import { Image, StyleSheet, useWindowDimensions, View } from 'react-native'
+import PackagedMaskedView from '@react-native-masked-view/masked-view'
+import { useEffect, useRef, type ComponentRef, type ComponentType, type ReactElement, type ReactNode } from 'react'
+import { Image, StyleSheet, useWindowDimensions, View, type ViewProps } from 'react-native'
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withDelay, withRepeat, withTiming } from 'react-native-reanimated'
 import { window as page, type DomEvent } from '../dom/document'
+
+// The package's own types build on `NativeMethods`, which React Native does not export; these are the properties used.
+const MaskedView = PackagedMaskedView as unknown as ComponentType<ViewProps & { readonly maskElement: ReactElement }>
 
 /** Below this width the form stands alone, as on the web. */
 const BESIDE_FORM = 1024

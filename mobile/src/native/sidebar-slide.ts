@@ -31,9 +31,10 @@ const FLIPS = ['[class*="navFold"] button[aria-expanded],[class*="contentBlocker
 /** Whether a tap in the open left sidebar opens something, which folds it (`opensInPlace` in ui-sidebar's SidebarRoot). */
 function opens(target: DomElement): boolean {
   const activator = target.closest('a[href], button, [role="treeitem"]')
-  if (activator === null || document.querySelector(TOGGLES[0] ?? '') === null) return false
-  if (document.querySelector('[class*="contentBlocker"]')?.parentElement?.contains(activator) !== true) return false
-  return activator.matches('a[href]') ? activator.getAttribute('target') !== '_blank' : activator.matches('[role="treeitem"]:not([aria-expanded])')
+  if (activator === null) return false
+  // What the tapped element says of itself comes first: the two searches below go through the whole page.
+  if (activator.matches('a[href]') ? activator.getAttribute('target') === '_blank' : !activator.matches('[role="treeitem"]:not([aria-expanded])')) return false
+  return document.querySelector(TOGGLES[0] ?? '') !== null && document.querySelector('[class*="contentBlocker"]')?.parentElement?.contains(activator) === true
 }
 document.addEventListener('tap', (event) => {
   const target = event.target as DomElement | null

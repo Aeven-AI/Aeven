@@ -20,6 +20,9 @@ const LABELS = { keep: '', revert: '' }
 /** A run of lines of one of the two texts, or of unchanged ones folded away. */
 interface Block { readonly kind: 'same' | 'added' | 'removed' | 'fold'; readonly from: number; readonly to: number }
 
+/** One line of the text before or after. */
+interface Line { readonly kind: Exclude<Block['kind'], 'fold'>; readonly line: number }
+
 /** The numbers of the lines a changed run covers; none in a text without any. */
 function covered(doc: Text, from: number, to: number, end: number): readonly [number, number] | undefined {
   return from === to || doc.length === 0 ? undefined : [doc.lineAt(from).number, doc.lineAt(end).number]
@@ -72,20 +75,20 @@ export function VersionDiff({ place, glyph, before, now, t }: Parameters<typeof 
   useSyncExternalStore(made.now.subscribe, () => made.now.colours)
   useSyncExternalStore(made.before.subscribe, () => made.before.colours)
   useEffect(() => () => { made.before.dispose(); made.now.dispose() }, [made])
-  const rows = useMemo(() => made.blocks.flatMap(block => block.kind === 'fold' && !opened.has(block)
+  const rows = useMemo(() => made.blocks.flatMap((block): readonly (Block | Line)[] => block.kind === 'fold' && !opened.has(block)
     ? [block]
-    : Array.from({ length: block.to - block.from + 1 }, (_, index) => ({ kind: block.kind === 'fold' ? 'same' as const : block.kind, line: block.from + index }))), [made, opened])
+    : Array.from({ length: block.to - block.from + 1 }, (_, index) => ({ kind: block.kind === 'fold' ? 'same' : block.kind, line: block.from + index }))), [made, opened])
   useEffect(() => {
     if (drawn >= rows.length) return
     const frame = requestAnimationFrame(() => { setDrawn(drawn + BATCH) })
     return () => { cancelAnimationFrame(frame) }
   }, [drawn, rows.length])
-  const visible = rows.slice(0, drawn)
+  const visible = useMemo(() => rows.slice(0, drawn), [rows, drawn])
   useEffect(() => {
     const last = (removed: boolean): number => visible.reduce((most, row) => 'line' in row && (row.kind === 'removed') === removed ? Math.max(most, row.line) : most, 0)
     made.now.colour(last(false))
     made.before.colour(last(true))
-  })
+  }, [made, visible])
   const slash = place.lastIndexOf('/') + 1
   return (
     <section className={css['file']} aria-label={place}>

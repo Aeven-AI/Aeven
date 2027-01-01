@@ -467,11 +467,44 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   about a second: the rows on the way are not mounted. A travel of more than two screens now mounts the rows it ends on
   first, starts one and a half screens before them and glides the rest (`document.ts` `glide`, `rows.ts` `bring`).
   iPhone simulator recording: no empty frame, no standstill. Not yet seen on the Android phone.
+- [~] Native: scroll to end leaves screens out on a long way (user 2027-01-01: "scroll to end leaves screens out on long
+  scrolls. i think it could be improved so it includes all screens on native"). Above two screens it jumps to one and a
+  half screens before the end on purpose, as the rows on the way are not mounted (entry above). Wanted: it travels
+  through every screen, as on the web, without empty ones. Changed: it travels the whole way from where the reader is, in
+  at most 2.6 s, and mounts the rows on the way from both ends. What is not mounted in time is passed over at top speed
+  (`rows.ts` `fill`, `document.ts` `glide`, `Glide` in both `MotionModule`s). Measured on the simulators, no frame with an
+  empty row: iPhone 32 of 32 rows over 11 screens, 80 of 80 over 28, 85 of 240 over 66; Android 32 of 32 over 13, 60 of 80
+  over 32, 70 of 240 over 70. So a very long chat still passes over its middle. Not yet seen on a phone.
+- [~] Switching the appearance between light, dark and system lags (user 2027-01-01: "also the appearnce light dat and
+  systme ode switch lags a ton!!"). Every mounted element was restyled at once. Now what is in the window is, and far rows
+  and closed sidebars (`stands-aside`) follow in the next half second, a few per frame (`elements.tsx` `restylePage`,
+  `canWait`). iPhone simulator, signed out: 115 ms before, 18 to 31 ms after. Android emulator, signed in: 91 ms with the
+  sidebars restyled at once, 47 ms after. First switch of the system's theme after a start on Android: 261 ms before the
+  insets were compared side by side, about 90 ms after; once per start a second frame of 80 to 110 ms follows, cause
+  unknown. No wrong colour in any check. The switch in Settings was not tried, nor a phone.
+- [~] Streamed words: each piece of a reply rendered every earlier word again, and each word stayed a run of its own in the
+  paragraph after its fade, which costs Android's text layout time with the square of their number. Now an element with the
+  same props is left alone, and a word joins the text around it once it stands in full (`fade.tsx`). Per piece at 50, 150
+  and 300 words in one paragraph: Android emulator 18, 60 and 174 ms with only the first change, 10, 16 and 27 ms with both;
+  iPhone simulator 17, 37 and 68 ms before, 10, 18 and 30 ms after. Films show no shift as words join. Not yet seen on a
+  phone.
 - [x] Re-renders during a scroll, counted by element on the iPhone simulator (inspect build, `__renders`): a repeat pass
   over the same seven screens renders no row, picture or composer again; only the chat's frame (8 elements, at each
   scroll sample, which the web chat view uses to hold the reader's place).
 - [ ] Android: the two blurred header buttons cost about 1 ms each per frame while the chat scrolls (they redraw the part
   of the page behind them); with far rows resting this needs measuring again.
+- [~] Smoothness audit of another agent (given by the user 2027-01-01), each claim checked in the code. Changed: a glide
+  started while the list still flings no longer ends at once (both systems); a flicked sheet no longer stops dead when a
+  frame falls right on its end (2,999 of 16,471 simulated flicks before, none after); a row stays mounted for good only
+  after a tap or a long press, no longer after every stroke that scrolls; the keyboard no longer has every rule matched
+  again unless a height query changes its answer; rows and columns no longer work out their children's styles for a grid
+  check; taps on buttons no longer search the page for the sidebar; iOS asks for 80 to 120 frames a second while
+  something moves. Types and the iOS motion files compile; not built, not seen on a simulator or a phone.
+  Refuted, do not take up again: `targetTimestamp` (each motion counts from its own first frame, so nothing is late, and
+  a tapped sidebar whose tap JavaScript does not follow would no longer come back), the missing 120 Hz key (Expo's
+  template sets it), `masksToBounds` for folds (it clips at the full height), a fixed 17 ms step on Android (it is an
+  upper limit), sidebars a frame behind the finger (touches come before the frame), a click without `setImmediate` (the
+  pressed look is drawn first on purpose).
 - [~] Pictures in the thread open in the sidebar; they should open in the lightbox (user 2026-12-28). A produced picture
   the Turn holds no stored reference for opened as its file row does; it now opens the lightbox, with the group's other
   such pictures to step through (`ProducedFiles.tsx`, web and app). Seen on the iPhone simulator; not yet on a phone.
@@ -590,6 +623,22 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
 - [~] Credit is a number of credits, never dollars (user 2026-12-30: "$5 credit becomes 5 credits. leave $ out of it. do that everywhere"): balance, amounts to add, plan allowance, payment details and account deletion say "5 credits", on web, desktop and phone; prices, fees, VAT and totals stay money. The "Credits added" and plan mails and the gateway's refusal text say the same (servers/node, not deployed). Left: the App Store product names ("5 Credits")
 - [~] Consent screen (user 2026-12-30: "make the consent screen like the sign in screen. Title is WAAAAAAY to big. also center the title", "make it look nice!", "UX wise it sucks as well"): it now has the sign-in screens' frame, title, button and footer, three short points with glyphs, and Sign out as a link. The title was too big because the app's cascade does not read `:has()`; the choice screens (restoring an account, app sign-in) name their style with a class instead. Seen on the iPhone simulator: agree opens the app, a restart does not ask again, Withdraw in Settings brings the screen back. Sign out not pressed
 - [~] Touch screens, web and native: the New Session and options buttons of a workspace show only on hover (user 2026-12-23, 18:37: "Touch screens on web.. yes no hover. What would be the most elegant solution"). Proposed: an open folder shows both, a closed one stays clean; one CSS rule for both, which replaces the app's own `keeps-hover`. The user: put it at the end of the list, the bugs come first (2026-12-23, 18:44). Done 2026-12-25 as proposed: on a screen without hover an open folder shows its options and New Session buttons (`Rows.module.css`, web and app); the app's own `keeps-hover` is gone. Seen on the emulator: Chats and ZenWax (open) show them, closed folders none; a tap on the options button opens the menu and leaves the folder open. iPhone simulator 2026-12-25: the same (open folders show both, closed none). On pink since 2026-12-25 03:07 UTC (#1272; the rule is in the built file there). Not seen: web on a touch screen
+
+## Code audit, 2027-01-01
+
+Two rounds of findings from reading the code, each fixed or disproved. `[x]` = seen in the app on the Android emulator or the iPhone simulator. All need the next store build.
+
+- [x] iPhone, terminal: Paste did nothing, because nothing listened to the native event. Found while checking the audit. The event was sent to the running app on the simulator: two pasted lines wait for Enter. The Paste command of the press-and-hold menu itself is to be pressed on a phone
+- [x] Android, terminal: pasted lines ran at once. They now go in as one paste and wait for Enter when the program asks for that; long output is drawn once per frame (20,000 lines in 26 frames); an unusual character cannot crash it
+- [x] Recorder: recordings back to back, a recording whose app was closed, and a damaged file (zeros, cut short, only zeros) end right, without an empty sound file. Seen on Android; on the iPhone only finishing the files, not recording itself
+- [x] Android, sidebars: a second finger no longer takes over the pull, and with both open the direction of the finger decides which one moves
+- [x] Editing in the middle of the message text keeps the caret there
+- [~] Linked folders: a folder with more than 2,000 entries is listed only in part, and the phone took the rest for deleted and removed its copies. Such a folder is now left alone on both sides. A check script fails on the old code and passes on the new; not seen with a real folder of that size
+- [~] Two accounts on one phone shared one workspaces folder. Each account has its own now; not seen with two accounts
+- [~] Android: backups of the app's data are off, the permission to draw over other apps is gone, and unused resources are left out (APK 62.9 to 61.8 MB). Read from the installed app; not seen in a store build
+- [~] iPhone, recorder: an interruption or a changed microphone no longer leaves the recording standing still. Needs a phone with a call coming in
+- [~] Camera clips ask for the microphone only when a clip starts. Needs a phone
+- [~] Android: the release APK was signed with React Native's public debug key, so anyone could sign an update that installs over it. A private key exists since 2027-01-01 (user: "yes, create the private Android signing key") and a release build takes it from `AEVEN_ANDROID_SIGNING_FILE`; Gradle's signing report names it. No APK with it is handed out yet. Installed APKs must be removed once and installed again
 
 ## Reported 2026-12-22, 19:40 (performance session)
 

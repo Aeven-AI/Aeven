@@ -14,12 +14,11 @@ export interface Detection {
 /** The latest samples of a source, as a waveform or level meter reads them. */
 export class Meter {
   readonly fftSize = 1024
-  private latest = new Float32Array(1024)
+  private readonly latest = new Float32Array(1024)
   push(samples: Float32Array): void {
-    const next = new Float32Array(1024)
-    if (samples.length >= 1024) next.set(samples.subarray(samples.length - 1024))
-    else { next.set(this.latest.subarray(samples.length)); next.set(samples, 1024 - samples.length) }
-    this.latest = next
+    if (samples.length >= 1024) { this.latest.set(samples.subarray(samples.length - 1024)); return }
+    this.latest.copyWithin(0, samples.length)
+    this.latest.set(samples, 1024 - samples.length)
   }
   getFloatTimeDomainData(out: Float32Array): void { out.set(this.latest.subarray(Math.max(0, 1024 - out.length))) }
   getByteTimeDomainData(out: Uint8Array): void { for (let at = 0; at < out.length; at++) out[at] = Math.max(0, Math.min(255, Math.round(128 + (this.latest[at] ?? 0) * 128))) }
@@ -27,9 +26,13 @@ export class Meter {
 
 /** Cuts one mono source into the frames that hold speech. */
 export class SpeechFrames {
-  private rest = new Float32Array(0)
+  /** Filtered samples: first the `rest` ones left from the last call, then the new ones. It grows to the longest call. */
+  private merged = new Float32Array(0)
+  private rest = 0
   private at = 0
-  private frame: number[] = []
+  /** The frame being filled, in doubles as the resampling computes them, and how many samples it has. */
+  private readonly frame = new Float64Array(FRAME)
+  private filled = 0
   private before = 0
   private filtered = 0
   private talking = false
@@ -51,28 +54,34 @@ export class SpeechFrames {
   take(mono: Float32Array, sampleRate: number): void {
     const rc = 1 / (2 * Math.PI * this.detection.highPassHz)
     const pass = rc / (rc + 1 / sampleRate)
-    const merged = new Float32Array(this.rest.length + mono.length)
-    merged.set(this.rest)
+    const length = this.rest + mono.length
+    if (this.merged.length < length) {
+      const wider = new Float32Array(length)
+      wider.set(this.merged.subarray(0, this.rest))
+      this.merged = wider
+    }
+    const merged = this.merged
     for (let at = 0; at < mono.length; at++) {
       const sample = mono[at] ?? 0
       this.filtered = sample - this.before + pass * this.filtered
       this.before = sample
-      merged[this.rest.length + at] = this.filtered
+      merged[this.rest + at] = this.filtered
     }
     const ratio = sampleRate / 16000
-    while (this.at + 1 < merged.length) {
+    while (this.at + 1 < length) {
       const index = Math.floor(this.at)
       const low = merged[index] ?? 0
-      this.frame.push(low + ((merged[index + 1] ?? low) - low) * (this.at - index))
-      if (this.frame.length === FRAME) this.detect(this.frame.splice(0, FRAME))
+      this.frame[this.filled++] = low + ((merged[index + 1] ?? low) - low) * (this.at - index)
+      if (this.filled === FRAME) { this.filled = 0; this.detect(this.frame) }
       this.at += ratio
     }
     const from = Math.max(0, Math.floor(this.at))
-    this.rest = merged.slice(from)
+    merged.copyWithin(0, from, length)
+    this.rest = Math.max(0, length - from)
     this.at -= from
   }
 
-  private detect(frame: readonly number[]): void {
+  private detect(frame: Float64Array): void {
     const rms = Math.sqrt(frame.reduce((sum, sample) => sum + sample * sample, 0) / FRAME)
     const wasTalking = this.talking
     if (!this.talking && rms >= this.detection.startThreshold) { this.talking = true; this.silence = 0 } else if (this.talking) {

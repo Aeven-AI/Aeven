@@ -30,6 +30,11 @@ internal object Resting {
    * yet may bring a resting row close: within a screen of the window it is shown whatever the app last said.
    */
   private fun hold() {
+    if (views.isEmpty()) {
+      watched?.takeIf { it.isAlive }?.removeOnPreDrawListener(watch)
+      watched = null
+      return
+    }
     val tops = HashMap<View, Float>()
     val each = views.entries.iterator()
     while (each.hasNext()) {

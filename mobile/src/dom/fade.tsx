@@ -5,6 +5,9 @@
  * fades it: Android draws the word's strength on every frame, iOS fades a mask over the paragraph. Where neither can, one
  * clock steps every fading word together: a tick changes only the words that reached their next step, in one commit, and
  * their colour leaves the paragraph's measured layout alone.
+ *
+ * A word that stands in full is plain text again where nothing sets it apart. Each run of a paragraph costs its layout
+ * time, on Android with the square of their number, and a reply lays its paragraph out with every piece that arrives.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
@@ -39,7 +42,32 @@ export function fadeOf(style: Computed): { readonly duration: number; readonly d
   return { duration: play.timing.ms, delay: play.timing.delayMs }
 }
 
-interface Fading { readonly fade: { readonly duration: number; readonly delay: number }; readonly style: { readonly color?: unknown; readonly backgroundColor?: unknown }; readonly children?: ReactNode; readonly ref?: Ref<Text> }
+interface Fading { readonly fade: { readonly duration: number; readonly delay: number }; /** Whether the run looks and acts like the text around it, and so can join it. */ readonly plain: boolean; readonly style: { readonly color?: unknown; readonly backgroundColor?: unknown }; readonly children?: ReactNode; readonly ref?: Ref<Text> }
+
+/** Words that wait to become plain text, and when each stands in full. */
+const standing = new Map<() => void, number>()
+/** So many at once: each time lays the paragraph out again. */
+const TOGETHER = 24
+/** The native fade starts a little after the word's first commit. */
+const LATE_MS = 100
+let waking: ReturnType<typeof setTimeout> | undefined
+
+/** Have a word join the text around it some time after its fade: with others, or as the last. */
+function joinAfter(ms: number, join: () => void): () => void {
+  standing.set(join, performance.now() + ms + LATE_MS)
+  waking ??= setTimeout(joinAll, ms + LATE_MS)
+  return () => { standing.delete(join) }
+}
+function joinAll(): void {
+  waking = undefined
+  const now = performance.now()
+  const ready = [...standing].filter(([, at]) => at <= now).map(([join]) => join)
+  if (ready.length >= TOGETHER || ready.length === standing.size) for (const join of ready) { standing.delete(join); join() }
+  if (standing.size === 0) return
+  // The word that makes the group full, or the last one.
+  const times = [...standing.values()].sort((a, b) => a - b)
+  waking = setTimeout(joinAll, Math.max((times[TOGETHER - 1] ?? times.at(-1) ?? now) - now, 16))
+}
 
 /** A run of text that arrives transparent and becomes opaque. */
 export const FadingRun: (props: Fading) => ReactNode = canInk ? props => NativeTextEffect === undefined && props.style.backgroundColor !== undefined ? <SteppedRun {...props} /> : <InkedRun {...props} /> : SteppedRun
@@ -48,9 +76,13 @@ const numbered = (id: number): string => `rgba(${id >> 16 & 255},${id >> 8 & 255
 
 let words = 0
 /** The native side fades the run as it draws the paragraph; it only has to know the run is new, and which paragraph to draw. */
-function InkedRun({ fade, style, children, ref, ...rest }: Fading): ReactNode {
+function InkedRun({ fade, plain, style, children, ref, ...rest }: Fading): ReactNode {
   const [effect] = useState(() => ({ id: ++words, ms: Math.max(fade.duration, 1), delay: fade.delay }))
   const text = useRef<Text | null>(null)
+  const [stands, setStands] = useState(false)
+  useEffect(() => plain && !stands ? joinAfter(Math.max(fade.duration + fade.delay, 0), () => { setStands(true) }) : undefined
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- a fade runs once, from the word's arrival
+  , [plain, stands])
   useLayoutEffect(() => {
     if (fade.duration <= 0) return
     let node = text.current as unknown as { nodeName: string; parentNode: unknown; __nativeTag: number } | null
@@ -59,6 +91,7 @@ function InkedRun({ fade, style, children, ref, ...rest }: Fading): ReactNode {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- a fade runs once, from the word's arrival
   }, [])
   const merged = useMergedRefs(text, ref)
+  if (stands && plain) return children
   if (NativeTextEffect === undefined) return <Text ref={merged as never} {...rest} style={[style, { backgroundColor: numbered(effect.id) }] as never}>{children}</Text>
   return <NativeTextEffect effectName="aevenInk" effectProps={effect}><Text ref={merged as never} {...rest} style={style as never}>{children}</Text></NativeTextEffect>
 }
@@ -74,7 +107,7 @@ function useMergedRefs(own: { current: Text | null }, given: Ref<Text> | undefin
 }
 
 /** Where the native side has no such effect, the run's colour goes up in steps. */
-function SteppedRun({ fade, style, children, ref, ...rest }: Fading): ReactNode {
+function SteppedRun({ fade, plain: _plain, style, children, ref, ...rest }: Fading): ReactNode {
   const [step, setStep] = useState(() => fade.duration <= 0 || -fade.delay >= fade.duration ? STEPS : 0)
   useEffect(() => {
     if (fade.duration <= 0) return

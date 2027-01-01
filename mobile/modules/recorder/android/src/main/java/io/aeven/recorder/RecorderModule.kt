@@ -8,6 +8,7 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactContext
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
@@ -26,12 +27,12 @@ import kotlin.concurrent.thread
 private const val RATE = 16_000
 /** A tenth of a second. */
 private const val PART = RATE / 10
+private const val TAG = "AevenRecorder"
 
 /** Records the microphone: it reaches JavaScript as 16 kHz mono 16-bit parts of a tenth of a second, and goes to one AAC file. */
 class RecorderModule : Module() {
   private val main = Handler(Looper.getMainLooper())
   @Volatile private var microphone: AudioRecord? = null
-  @Volatile private var reader: Thread? = null
   /** Guards the file against the reader thread. */
   private val lock = Any()
   private var file: SoundFile? = null
@@ -65,7 +66,8 @@ class RecorderModule : Module() {
     /** End the file and make the M4A file: its address, size and seconds. */
     AsyncFunction("stopFile") {
       val done = synchronized(lock) { file.also { file = null } } ?: return@AsyncFunction null
-      done.close()
+      // What was written until a failure can still be read.
+      runCatching { done.close() }.onFailure { Log.w(TAG, "The sound file did not end as it should", it) }
       finish(done.file)
     }
 
@@ -86,7 +88,7 @@ class RecorderModule : Module() {
     if (microphone != null) return
     val record = AudioRecord(MediaRecorder.AudioSource.MIC, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, PART * 2 * 10)
     microphone = record.begin()
-    read()
+    read(record)
   }
 
   private fun AudioRecord.begin(): AudioRecord {
@@ -95,18 +97,18 @@ class RecorderModule : Module() {
     return this
   }
 
-  private fun read() {
-    if (reader != null) return
-    reader = thread(name = "recorder") {
+  /** Each recording has a thread of its own, which lets go of the microphone once it no longer reads it. */
+  private fun read(record: AudioRecord) {
+    thread(name = "recorder") {
       val sound = ShortArray(PART)
-      while (true) {
-        val source = microphone ?: break
-        val count = runCatching { source.read(sound, 0, PART) }.getOrDefault(-1)
+      while (microphone === record) {
+        val count = runCatching { record.read(sound, 0, PART) }.getOrDefault(-1)
         if (count <= 0) { Thread.sleep(20); continue }
         tell(sound, count)
-        synchronized(lock) { file?.write(sound, count) }
+        // A full disk ends neither the app nor the transcript.
+        synchronized(lock) { runCatching { file?.write(sound, count) }.onFailure { Log.w(TAG, "A part of the sound was not written", it) } }
       }
-      reader = null
+      record.release()
     }
   }
 
@@ -118,7 +120,8 @@ class RecorderModule : Module() {
 
   private fun release() {
     val record = microphone.also { microphone = null }
-    if (record != null) { runCatching { record.stop() }; main.postDelayed({ record.release() }, 300) }
+    // Ends a read under way; the thread that reads may have released it already.
+    runCatching { record?.stop() }
     RecorderService.stop(appContext.reactContext ?: return)
     task?.let { HeadlessJsTaskContext.getInstance(appContext.reactContext as ReactContext).finishTask(it) }
     task = null

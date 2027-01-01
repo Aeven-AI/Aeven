@@ -12,10 +12,27 @@ const root = new Directory(Paths.cache, 'recording')
 let folder = root
 let current: string | undefined
 
-const part = (name: string, kind: 'aac' | 'json' | 'm4a'): File => new File(folder, `${name}.${kind}`)
+/** `next` is the transcript while it is being written; it takes the place of `json` once it is whole. */
+type Kind = 'aac' | 'json' | 'next' | 'm4a'
+const part = (name: string, kind: Kind): File => new File(folder, `${name}.${kind}`)
 /** Delete a recording's files, all of them unless told which. */
-function drop(name: string, kinds: readonly ('aac' | 'json' | 'm4a')[] = ['aac', 'json', 'm4a']): void {
+function drop(name: string, kinds: readonly Kind[] = ['aac', 'json', 'next', 'm4a']): void {
   for (const kind of kinds) { const file = part(name, kind); if (file.exists) file.delete() }
+}
+
+/** Keep the words beside the sound. The last whole transcript stays until the new one is written. */
+function keepWords(name: string, recording: unknown): void {
+  try {
+    // The system may empty the cache folder while the app runs; the sound already written is then gone with it.
+    folder.create({ intermediates: true, idempotent: true })
+    const next = part(name, 'next')
+    next.create({ overwrite: true })
+    next.writeSync(JSON.stringify(recording))
+    next.moveSync(part(name, 'json'), { overwrite: true })
+  } catch (error) {
+    // A full or refused storage costs the kept copy; the recording goes on, and the next words try again.
+    console.warn('[recording] keep', error instanceof Error ? error.message : error)
+  }
 }
 
 /** Address of the sound file of a recording that starts now. */
@@ -35,13 +52,14 @@ export function recordingKeep(reader: string): RecordingKeep {
   current = undefined
   const before = folder.exists ? [...new Set(folder.list().map(entry => entry.name.replace(/\.\w+$/u, '')))] : []
   return {
-    keep: (recording) => { if (current !== undefined) part(current, 'json').writeSync(JSON.stringify(recording)) },
+    keep: (recording) => { if (current !== undefined) keepWords(current, recording) },
     // The finished sound stays for the Recorder's player.
-    drop: () => { if (current !== undefined) drop(current, ['aac', 'json']); current = undefined },
+    drop: () => { if (current !== undefined) drop(current, ['aac', 'json', 'next']); current = undefined },
     left: async () => {
       const found: LeftRecording[] = []
       for (const name of before) {
-        const words = part(name, 'json')
+        // An app that ended between the two steps of a write left the whole transcript under its other name.
+        const words = part(name, part(name, 'json').exists ? 'json' : 'next')
         // Without words there is nothing to save; one that was saved left only its finished sound, for its player.
         const sound = words.exists && part(name, 'aac').exists ? await recorder?.finishFile(part(name, 'aac').uri) : undefined
         if (sound == null) { drop(name); continue }

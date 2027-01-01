@@ -5,14 +5,15 @@ import { Appearance } from 'react-native'
 
 export type Preference = 'light' | 'dark' | 'system'
 
-const native = requireOptionalNativeModule<{ setPreference(preference: Preference): void }>('AppAppearance')
+const native = requireOptionalNativeModule<{ setPreference(preference: Preference): Promise<void> }>('AppAppearance')
 
-let applied: Preference = 'system'
+/** Undefined until the first call of a start: Android keeps the last start's choice, which the app's own may no longer be. */
+let applied: Preference | undefined
 
 /** Apply a mode now, and on Android to the next cold start's splash screen. */
 export function setAppearance(preference: Preference): void {
   if (preference === applied) return
   applied = preference
   Appearance.setColorScheme(preference === 'system' ? 'unspecified' : preference)
-  native?.setPreference(preference)
+  void native?.setPreference(preference)
 }

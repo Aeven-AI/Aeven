@@ -1,6 +1,9 @@
 /* Added to the web's SidebarRoot.module.css, which slides the overlaying sidebar at its open width. A finger moves that
    slide from the sidebar's own edge. */
 @media screen and (max-width: 1024px) {
+  .root .content {
+    stands-aside: yes;
+  }
   .root.visible .content {
     slides-off: left;
   }

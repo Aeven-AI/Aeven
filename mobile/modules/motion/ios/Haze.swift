@@ -25,6 +25,14 @@ final class Haze: ExpoView, Ticking, Returning {
 
   deinit { animator?.stopAnimation(true) }
 
+  /// The system drops a stopped animator's look with its window.
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window == nil { return }
+    redraw()
+    if strength.moving { Ticker.shared.add(self) }
+  }
+
   /// - Parameter given: `{ strength, dark, timing? }` as JSON; the strength is a share of the system's own blur.
   func take(_ given: String) {
     guard let data = given.data(using: .utf8), let json = (try? JSONSerialization.jsonObject(with: data)) as? Json else { return }

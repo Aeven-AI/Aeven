@@ -26,6 +26,8 @@ internal class Caret private constructor(field: EditText, private val edge: Int)
   private var last: Place? = null
   /** Whether the text changed since the field lost the focus: only then is its end followed. */
   private var arrived = false
+  /** Where the scroller stood after the last look; anywhere else now, and the reader has scrolled it. */
+  private var stood: Int? = null
 
   init {
     field.addOnAttachStateChangeListener(this)
@@ -68,6 +70,8 @@ internal class Caret private constructor(field: EditText, private val edge: Int)
     val bottom = y + layout.getLineBottom(line)
     val place = Place(at, layout.text.length, top, bottom, content, scroller.height, field.isFocused)
     val before = last
+    if (stood != null && stood != scroller.scrollY) arrived = false
+    stood = scroller.scrollY
     if (place == before) return
     last = place
     arrived = !field.isFocused && (arrived || before == null || before.length != place.length)
@@ -82,6 +86,7 @@ internal class Caret private constructor(field: EditText, private val edge: Int)
       else -> now
     }.coerceIn(0, end)
     if (next != now) scroller.scrollTo(scroller.scrollX, next)
+    stood = scroller.scrollY
   }
 
   companion object {

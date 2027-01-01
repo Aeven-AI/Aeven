@@ -29,7 +29,7 @@ const ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan'
 
 type Channels = readonly [number, number, number]
 function channels(color: string): Channels {
-  const hex = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})/iu.exec(color)
+  const hex = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})/iu.exec(color.replace(/^#([\da-f])([\da-f])([\da-f])[\da-f]?$/iu, '#$1$1$2$2$3$3'))
   if (hex !== null) return [Number.parseInt(hex[1] ?? '0', 16), Number.parseInt(hex[2] ?? '0', 16), Number.parseInt(hex[3] ?? '0', 16)]
   const [red = 0, green = 0, blue = 0] = (color.match(/[\d.]+/gu) ?? []).map(Number)
   return [red, green, blue]
@@ -71,7 +71,7 @@ export class Terminal {
   grid: readonly number[] = []
   /** The grid the native view has room for. */
   room: { readonly cols: number; readonly rows: number } | undefined
-  readonly modes = { applicationCursorKeysMode: false }
+  readonly modes = { applicationCursorKeysMode: false, bracketedPasteMode: false }
   /** Stands for the field xterm takes the keyboard's input in: it hears focus. */
   readonly textarea = new DomElement('textarea')
   readonly options: Options
@@ -121,10 +121,15 @@ export class Terminal {
   reset(): void {
     this.clears = true
     this.modes.applicationCursorKeysMode = false
+    this.modes.bracketedPasteMode = false
   }
 
   write(data: string, done?: () => void): void {
-    for (const [, modes = '', set] of data.matchAll(/\u001B\[\?([\d;]+)([hl])/gu)) if (modes.split(';').includes('1')) this.modes.applicationCursorKeysMode = set === 'h'
+    for (const [, modes = '', set] of data.matchAll(/\u001B\[\?([\d;]+)([hl])/gu)) {
+      const named = modes.split(';')
+      if (named.includes('1')) this.modes.applicationCursorKeysMode = set === 'h'
+      if (named.includes('2004')) this.modes.bracketedPasteMode = set === 'h'
+    }
     const reset = this.clears
     this.clears = false
     if (this.handle === null) { this.pending.push({ data, reset, done }); return }
@@ -132,7 +137,11 @@ export class Terminal {
   }
 
   private send(handle: TerminalHandle, data: string, reset: boolean, done: (() => void) | undefined): void {
-    void handle.writeOutput(data, reset).then(() => { done?.(); this.render.fire(undefined) }, (error: unknown) => { console.warn('[terminal] output was not drawn', error) })
+    void handle.writeOutput(data, reset).then(() => { done?.(); this.render.fire(undefined) }, (error: unknown) => {
+      console.warn('[terminal] output was not drawn', error)
+      // The shell's next output waits for this one to be reported done.
+      done?.()
+    })
   }
 
   resize(cols: number, rows: number): void {
@@ -149,6 +158,12 @@ export class Terminal {
   }
 
   typed(data: string): void { if (!this.options.disableStdin) this.data.fire(data) }
+
+  /** Text from the clipboard, sent as xterm does: lines end as Enter does, and a program that asks for it learns where the paste starts and ends. */
+  pasted(text: string): void {
+    const lines = text.replace(/\r?\n/gu, '\r')
+    this.typed(this.modes.bracketedPasteMode ? `\u001B[200~${lines.replaceAll('\u001B', '\u241B')}\u001B[201~` : lines)
+  }
 
   /** Take the keys without raising the keyboard, as a browser does for a focus no touch asked for. */
   focus(): void { this.focused(true) }
@@ -201,6 +216,7 @@ function Screen({ element }: { readonly element: DomElement }): ReactNode {
     <TerminalView ref={view} style={StyleSheet.absoluteFill} terminalKey="screen" fontSize={terminal.options.fontSize} fontFamily="monospace" backgroundColor={background} foregroundColor={foreground}
       themeConfig={config} readOnly={terminal.options.disableStdin} focusRequest={0} sharedGrid={terminal.grid}
       onInput={(event) => { terminal.typed(event.nativeEvent.data) }}
+      onPaste={(event) => { terminal.pasted(event.nativeEvent.text) }}
       onResize={(event) => { terminal.fits(event.nativeEvent.cols, event.nativeEvent.rows) }}
       onFocused={(event) => { terminal.focused(event.nativeEvent.focused) }}
     />

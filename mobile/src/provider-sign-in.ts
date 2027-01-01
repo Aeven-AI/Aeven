@@ -24,7 +24,7 @@ export interface ProviderLanding {
   readonly challenge: string
 }
 
-/** Stops the one sign-in in flight; a newer one replaces it. */
+/** Stops the one sign-in in flight, which then ends as `replaced`. */
 let cancelActive: (() => void) | undefined
 
 /** Rewrite standard base64 as unpadded base64url. */
@@ -70,7 +70,13 @@ async function collect(claimUrl: string, verifier: string, signal: AbortSignal):
   if (response.status !== 202) trace('claim answered', String(response.status))
   if (response.status === 202 || response.status >= 500) return 'pending'
   if (response.status !== 200) return 'refused'
-  const body = await response.json() as { session?: unknown; challenge?: unknown } | null
+  let body: { session?: unknown; challenge?: unknown } | null
+  try {
+    body = await response.json() as typeof body
+  } catch {
+    // The answer was cut short on its way, or is not the site's; the site keeps the result, so the next attempt asks again.
+    return 'pending'
+  }
   return typeof body?.session === 'string' && typeof body.challenge === 'string'
     ? { session: body.session, challenge: body.challenge }
     : 'refused'
@@ -78,16 +84,20 @@ async function collect(claimUrl: string, verifier: string, signal: AbortSignal):
 
 /**
  * Run one provider sign-in in the system browser. Starting another ends the one in flight.
+ *
+ * On Android nothing says whether the browser's tab was closed, and a reader who comes back to the app can still
+ * finish in the tab, so the collection goes on there. The page gives its form back by itself when the reader returns.
  * @param providerUrl - the provider route the page asked for.
- * @returns the pair to exchange, or undefined when the sign-in ended without one.
+ * @returns the pair to exchange, `replaced` when a newer sign-in ended this one, or undefined when it ended without one.
  */
-export async function runProviderSignIn(providerUrl: string): Promise<ProviderLanding | undefined> {
+export async function runProviderSignIn(providerUrl: string): Promise<ProviderLanding | 'replaced' | undefined> {
   cancelActive?.()
   const controller = new AbortController()
   const { signal } = controller
-  const cancel = (): void => { controller.abort() }
+  let replaced = false
+  const cancel = (): void => { replaced = true; controller.abort() }
   cancelActive = cancel
-  const timer = setTimeout(cancel, SIGN_IN_TIMEOUT_MS)
+  const timer = setTimeout(() => { controller.abort() }, SIGN_IN_TIMEOUT_MS)
 
   const verifier = base64Url(btoa(String.fromCharCode(...Crypto.getRandomBytes(32))))
   const nonce = base64Url(await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, {
@@ -102,14 +112,11 @@ export async function runProviderSignIn(providerUrl: string): Promise<ProviderLa
   let collectSoon: (() => void) | undefined
   // On iOS the promise settles when the browser sheet closes; on Android it settles as soon as the tab opens.
   let closed = false
+  const close = (): void => { closed = true; collectSoon?.() }
   void WebBrowser.openBrowserAsync(startUrl.href).then(
-    (result) => { trace('browser sheet settled', result.type) },
-    (error: unknown) => { trace('browser sheet failed', String(error)) },
-  ).finally(() => {
-    if (Platform.OS !== 'ios') return
-    closed = true
-    collectSoon?.()
-  })
+    (result) => { trace('browser sheet settled', result.type); if (Platform.OS === 'ios') close() },
+    (error: unknown) => { trace('browser sheet failed', String(error)); close() },
+  )
   // Returning to the app is the moment a finished sign-in is most likely waiting.
   const appState = AppState.addEventListener('change', (state) => { if (state === 'active') collectSoon?.() })
 
@@ -117,6 +124,7 @@ export async function runProviderSignIn(providerUrl: string): Promise<ProviderLa
     while (!signal.aborted) {
       const lastAttempt = closed
       const result = await collect(claimUrl, verifier, signal)
+      if (replaced) return 'replaced'
       if (typeof result === 'object') return result
       if (result === 'refused' || lastAttempt) return undefined
       await new Promise<void>((resolve) => {
@@ -131,7 +139,7 @@ export async function runProviderSignIn(providerUrl: string): Promise<ProviderLa
         signal.addEventListener('abort', wake, { once: true })
       })
     }
-    return undefined
+    return replaced ? 'replaced' : undefined
   } finally {
     clearTimeout(timer)
     appState.remove()

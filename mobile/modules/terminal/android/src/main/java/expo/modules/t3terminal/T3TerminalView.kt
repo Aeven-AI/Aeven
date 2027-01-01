@@ -1,5 +1,6 @@
 package expo.modules.t3terminal
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
@@ -29,6 +30,15 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   private val inputView = object : EditText(context) {
     override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
 
+    // A paste is told apart from typing, as on iOS.
+    override fun onTextContextMenuItem(id: Int): Boolean {
+      if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return super.onTextContextMenuItem(id)
+      val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip
+      val text = if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(context).toString() else ""
+      if (!readOnly && text.isNotEmpty()) onPaste(mapOf("text" to text))
+      return true
+    }
+
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? =
       super.onCreateInputConnection(outAttrs)?.let { connection ->
         TerminalInputConnection(connection, sentText, { !readOnly }) { count ->
@@ -37,6 +47,7 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
       }
   }
   private val onInput by EventDispatcher()
+  private val onPaste by EventDispatcher()
   private val onResize by EventDispatcher()
   private val onCapture by EventDispatcher()
   private val onFocused by EventDispatcher()
@@ -73,6 +84,12 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
   private var measuredRows = 0
   private var clearingInput = false
   private var isCleanedUp = false
+  // A burst of output is read from the engine and drawn once per frame, not once per part.
+  private var drawsOutput = false
+  private val drawOutput = Runnable {
+    drawsOutput = false
+    renderSnapshot()
+  }
   private var backgroundColorValue = Color.parseColor("#24292E")
   private var foregroundColorValue = Color.parseColor("#D1D5DA")
   private var mutedForegroundColorValue = Color.parseColor("#959DA5")
@@ -83,6 +100,8 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
     set(value) {
       if (field == value) return
       field = value
+      // What was streamed belongs to the terminal before.
+      streamedOutput = null
       recreateTerminal()
     }
 
@@ -458,7 +477,10 @@ class T3TerminalView(context: Context, appContext: AppContext) : ExpoView(contex
       recreateTerminal()
     } else if (terminalHandle != 0L) {
       feedOutput(bytes)
-      renderSnapshot()
+      if (!drawsOutput) {
+        drawsOutput = true
+        postOnAnimation(drawOutput)
+      }
     }
   }
 

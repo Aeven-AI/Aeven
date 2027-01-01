@@ -34,6 +34,8 @@ const REST_MS = 120
 const PICTURES_WITHIN = 3
 /** How long a jump waits at most for the rows it lands on. */
 const BRING_MS = 400
+/** How much of the end of a travel mounts at once, in scrollport heights. */
+const LANDING = 2.5
 /** How far ahead of a scroll rows mount, in milliseconds of its speed, and the most that adds in scrollport heights. */
 const AHEAD_MS = 500
 const AHEAD_MOST = 5
@@ -115,7 +117,6 @@ function forget(): void {
   if (Array.isArray(index)) for (const name of index) if (typeof name === 'string') window.localStorage.removeItem(name)
   window.localStorage.removeItem(KEPT_BEFORE)
 }
-forget()
 function pageName(): string { return `${KEPT}.${String(Math.round(getEnv().width))}.${window.location.pathname}` }
 function pageOf(name: string): Map<string, number> {
   let page = pages.get(name)
@@ -136,6 +137,8 @@ function remember(name: string, key: string, height: number): void {
 }
 function write(): void {
   writing = undefined
+  // Here and not as the module loads: the storage is filled after that.
+  forget()
   let index: unknown
   // As above: an index in another form starts again.
   try { index = JSON.parse(window.localStorage.getItem(KEPT) ?? '[]') } catch {}
@@ -157,6 +160,9 @@ function keyOf(element: DomElement, own: string | undefined): string | undefined
 
 interface Row { readonly element: DomElement; shown: boolean; /** Asked to mount ahead of the reader, and not in yet. */ ahead: boolean; height: number | undefined; readonly stated: boolean; guess: number; chars: number | undefined; kept: boolean; readonly drop: number; show(next: boolean): void }
 
+/** How many milliseconds a row takes to mount on the way of a travel, as the last ones did. */
+let rowTime = 12
+
 /** The windowed rows of one scroller. */
 class Rows {
   private readonly rows = new Map<DomElement, Row>()
@@ -166,6 +172,9 @@ class Rows {
     scroller.addEventListener('scroll', this.move)
     scroller.contentListeners.add(this.queue)
     scroller.bring = this.bring
+    scroller.fill = this.fill
+    // A finger ends the travel: what is around it mounts first again.
+    scroller.addEventListener('pointerdown', () => { this.way = undefined })
   }
 
   /** The rows a jump waits for, and what follows once they are in. */
@@ -200,6 +209,77 @@ class Rows {
     setTimeout(() => { if (this.brought === brought) this.arrive() }, BRING_MS)
   }
 
+  /** A travel to the end under way: the rows before it that are not in yet, the last one first, and where the native side last heard they are. */
+  private way: { left: readonly Row[]; /** Whether its first scroll event has come. */ moves: boolean; /** Whether no scroll event came for {@link REST_MS}. */ rests: boolean; /** The rows mounting now. */ batch?: { readonly at: number; readonly rows: number } | undefined; told: string; readonly tell: (holes: readonly number[]) => void } | undefined
+  private readonly fill = (tell: (holes: readonly number[]) => void): { readonly holes: readonly number[]; readonly ms: number } => {
+    const way = this.way = { left: [] as readonly Row[], moves: false, rests: false, told: '', tell }
+    // Mounting waits for the travel's first scroll event: until the page has heard it, a change of height would put a
+    // reader it takes to be at the end there at once.
+    this.moved = performance.now()
+    this.resting ??= setTimeout(this.rest, REST_MS)
+    const holes = this.look()
+    way.told = holes.join()
+    return { holes, ms: way.left.length * rowTime }
+  }
+  /**
+   * Find the rows between the reader and the end that are not in. A long answer is a row whose blocks are rows of their
+   * own, so one that is in can hold some that are not.
+   * @returns the stretches of content they take, two with less than a screen between them as one.
+   */
+  private look(): number[] {
+    const way = this.way
+    const holes: number[] = []
+    if (way === undefined) return holes
+    const frame = this.scroller.getBoundingClientRect()
+    const found: { readonly row: Row; readonly top: number; readonly bottom: number }[] = []
+    for (const { rows } of this.lists()) {
+      for (let at = rows.length - 1; at >= 0; at--) {
+        const row = rows[at] as Row
+        if (row.shown && !row.ahead) continue
+        const { top, bottom } = row.element.getBoundingClientRect()
+        if (bottom <= frame.top) break
+        found.push({ row, top, bottom })
+      }
+    }
+    found.sort((a, b) => b.top - a.top)
+    way.left = found.map(({ row }) => row)
+    const down = this.scroller.scrollTop - frame.top
+    for (const { top, bottom } of found.reverse()) {
+      if (bottom <= top) continue
+      const last = holes.length - 1
+      if (last > 0 && top + down - (holes[last] as number) < frame.height) holes[last] = Math.max(holes[last] as number, Math.round(bottom + down))
+      else holes.push(Math.round(top + down), Math.round(bottom + down))
+    }
+    return holes
+  }
+  /** Look again, and tell the native side where rows are missing when that has changed. */
+  private report(): void {
+    const way = this.way
+    if (way === undefined) return
+    const holes = this.look()
+    const told = holes.join()
+    if (told === way.told) return
+    way.told = told
+    way.tell(holes)
+  }
+  private reporting = false
+  /** Mount the next rows of the way: what it ends on at once, then the others from there back to the reader. */
+  private mountWay(frame: { readonly bottom: number; readonly height: number }): void {
+    const way = this.way
+    if (way?.moves !== true || this.ahead.size > 0) return
+    const waiting = way.left.filter(row => !row.shown)
+    const end = frame.bottom + this.scroller.scrollHeight - this.scroller.clientHeight - this.scroller.scrollTop
+    if (way.batch !== undefined) rowTime += ((performance.now() - way.batch.at) / way.batch.rows - rowTime) / 4
+    const landing = waiting.filter(row => row.element.getBoundingClientRect().bottom > end - LANDING * frame.height)
+    const next = landing.length > 0 ? landing : waiting.slice(0, 2 * NEAREST)
+    way.batch = next.length === 0 ? undefined : { at: performance.now(), rows: next.length }
+    for (const row of next) { row.ahead = true; this.ahead.add(row) }
+    if (landing.length === 0) { startTransition(() => { for (const row of next) this.show(row, true) }); return }
+    // Its pictures are wanted before the scroll that shows them is heard of.
+    for (const row of landing) { setFar(row.element, false); this.show(row, true) }
+    flushRest()
+  }
+
   add(row: Row): () => void {
     this.rows.set(row.element, row)
     this.kept = undefined
@@ -228,6 +308,7 @@ class Rows {
   private resting: ReturnType<typeof setTimeout> | undefined
   private readonly move = (): void => {
     this.moved = performance.now()
+    if (this.way !== undefined) { this.way.moves = true; this.way.rests = false }
     this.resting ??= setTimeout(this.rest, REST_MS)
     this.queue()
   }
@@ -235,7 +316,11 @@ class Rows {
   private readonly rest = (): void => {
     const left = REST_MS - (performance.now() - this.moved)
     this.resting = left > 0 ? setTimeout(this.rest, left) : undefined
-    if (left <= 0) this.queue()
+    if (left > 0) return
+    // Events that came while JavaScript was busy are heard after this: a travel is over when none has come by the next look.
+    if (this.way?.rests === false) { this.way.rests = true; this.resting = setTimeout(this.rest, REST_MS); return }
+    this.way = undefined
+    this.queue()
   }
   private readonly queue = (): void => {
     if (this.queued) return
@@ -296,6 +381,10 @@ class Rows {
     // A row that came in far from the reader had no view to rest when it was found far.
     if (row.element.far) { rest(row.element); flushRest() }
     if (this.ahead.delete(row) && this.ahead.size === 0) this.queue()
+    // With the commit that changes it: the native side mounts that commit's layout first.
+    if (this.way === undefined || this.reporting) return
+    this.reporting = true
+    queueMicrotask(() => { this.reporting = false; this.report() })
   }
 
   private seen = { top: 0, at: 0 }
@@ -347,21 +436,24 @@ class Rows {
         for (let at = outFrom; at <= outTo; at++) if ((at < from || at > to) && !(rows[at] as Row).shown) out.push(rows[at] as Row)
       }
       // Dropping what the reader left far behind can wait a few frames; finding it measures rows.
-      if (!sweep) continue
+      if (!sweep || this.way !== undefined) continue
       const keepFrom = first(frame.top - screen * drop)
       const keepTo = first(frame.bottom + screen * drop)
       rows.forEach((row, at) => { if ((at < keepFrom || at > keepTo) && row.shown && !row.kept && row.height !== undefined) far.push(row) })
     }
+    this.report()
+    const travels = this.way !== undefined && this.way.left.length > 0
     let missing = near.filter(row => !row.shown || row.ahead)
     // With the reader's rows in, the ones further out follow while nothing moves.
     if (missing.length === 0) missing = out
-    if (missing.length === 0 && far.length === 0) return
+    if (missing.length === 0 && far.length === 0 && !travels) return
     const away = missing.map((row) => { const { top, bottom } = row.element.getBoundingClientRect(); return { row, away: Math.max(frame.top - bottom, top - frame.bottom, 0) } }).sort((a, b) => a.away - b.away)
     const next: Row[] = []
     for (const { row, away: distance } of away) {
       // What the reader sees mounts at once, also a row that was on its way in.
-      if (distance === 0) { row.shown = true; row.show(true) } else if (!row.shown && this.ahead.size === 0 && next.length < NEAREST) next.push(row)
+      if (distance === 0) { row.shown = true; row.show(true) } else if (!travels && !row.shown && this.ahead.size === 0 && next.length < NEAREST) next.push(row)
     }
+    if (travels) this.mountWay(frame)
     if (next.length > 0) {
       for (const row of next) { row.ahead = true; this.ahead.add(row) }
       startTransition(() => { for (const row of next) this.show(row, true) })
@@ -414,6 +506,15 @@ function rowsAround(element: DomElement): DomElement[] {
 }
 
 const scrollers = new WeakMap<DomElement, Rows>()
+/** The lists whose rows arrive in this commit. */
+const opening = new Set<DomElement>()
+/** Open a list once for all the rows a commit brings. */
+function openSoon(rows: Rows, list: DomElement): void {
+  if (opening.has(list)) return
+  opening.add(list)
+  queueMicrotask(() => { opening.delete(list); beforePaint(() => { rows.open(list) }) })
+}
+
 function rowsOf(element: DomElement): Rows | undefined {
   let scroller = element.parentElement
   while (scroller !== null && scroller.scrollPart === undefined) scroller = scroller.parentElement
@@ -466,14 +567,16 @@ export function useRow(element: DomElement, around: DomElement, enabled: boolean
       row.height = height
       if (key !== undefined) remember(name, key, Math.round(height * 10) / 10)
     }
-    // A row the reader touched holds state of its own, such as an opened tool call: it stays.
+    // A row the reader tapped or held holds state of its own, such as an opened tool call: it stays. A finger that only
+    // scrolls leaves none, and would keep a row with every stroke.
     const keep = (): void => { row.kept = true }
     element.layoutListeners.add(measure)
-    element.addEventListener('pointerdown', keep)
+    element.addEventListener('tap', keep)
+    element.addEventListener('contextmenu', keep)
     const list = element.parentElement
     // Runs once the whole list is in: a microtask still precedes the paint.
-    if (list !== null) queueMicrotask(() => { beforePaint(() => { rows.open(list) }) })
-    return () => { remove(); element.layoutListeners.delete(measure); element.removeEventListener('pointerdown', keep) }
+    if (list !== null) openSoon(rows, list)
+    return () => { remove(); element.layoutListeners.delete(measure); element.removeEventListener('tap', keep); element.removeEventListener('contextmenu', keep) }
   }, [element, around, enabled, keeps, hidden, stated, row, key, name])
   const counted = useRef(shown)
   useLayoutEffect(() => {

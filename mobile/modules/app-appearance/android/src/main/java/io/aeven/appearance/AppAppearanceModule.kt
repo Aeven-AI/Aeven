@@ -14,7 +14,7 @@ class AppAppearanceModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("AppAppearance")
 
-    Function("setPreference") { preference: String ->
+    AsyncFunction("setPreference") { preference: String ->
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = appContext.reactContext
         val manager = context?.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager

@@ -32,6 +32,8 @@ export class Capture {
     if (!permission.granted) throw new CaptureError('permission')
     if (this.released) return
     await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
+    // Released meanwhile, which has set the mode back: the microphone stays shut.
+    if (this.released) return
     const stream = new AudioModule.AudioStream({ sampleRate: 16000, channels: 1, encoding: 'float32' })
     this.stream = stream
     this.meter = new Meter()

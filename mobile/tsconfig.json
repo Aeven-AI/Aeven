@@ -2,7 +2,13 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
-    "noUncheckedIndexedAccess": true
+    "noUncheckedIndexedAccess": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "noUncheckedSideEffectImports": false,
+    "typeRoots": ["../scripts/types", "./node_modules/@types", "../node_modules/@types"],
+    "types": ["node", "client-build-environment"]
   },
   "include": ["index.ts", "app.config.ts", "src"]
 }

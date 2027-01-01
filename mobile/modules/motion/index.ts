@@ -115,7 +115,8 @@ interface Native {
   carry?(orders: string): void
   scroll?(tag: number, y: number | null, by: number, content: number): void
   scrollAcross?(tag: number, x: number, content: number): void
-  glide?(tag: number, y: number, floor: boolean, ms: number): void
+  glide?(tag: number, y: number, floor: boolean, ms: number, holes: readonly number[]): void
+  glidePast?(tag: number, holes: readonly number[]): void
   rest?(hide: readonly number[], show: readonly number[]): void
   sheet?(tag: number, pulls: boolean): void
   codeField?(tag: number, columns: number): void
@@ -239,8 +240,17 @@ export const canGlide = native?.glide !== undefined
  * @param y - the offset in points.
  * @param floor - whether that is the content's end, which the scroller then follows and stays at.
  * @param by - the distance in points.
+ * @param holes - the stretches of the way without rows yet, as the top and bottom of each in the content, in points.
+ *   Those still there when the travel arrives are passed over, so that no screen of it is empty.
+ * @param longer - how many milliseconds more it may take for such rows to come in; 2.6 s in all at most.
  */
-export function glideView(tag: number, y: number, floor: boolean, by: number): void { native?.glide?.(tag, y, floor, Math.min(Math.sqrt(Math.abs(by)) * 25, 1500)) }
+export function glideView(tag: number, y: number, floor: boolean, by: number, holes: readonly number[] = [], longer = 0): void { native?.glide?.(tag, y, floor, Math.min(Math.min(Math.sqrt(Math.abs(by)) * 25, 1500) + longer, 2600), holes) }
+/**
+ * Tell the travel under way which stretches are without rows now.
+ * @param tag - the scroll view's native tag.
+ * @param holes - as for {@link glideView}.
+ */
+export function glidePast(tag: number, holes: readonly number[]): void { native?.glidePast?.(tag, holes) }
 
 /**
  * Have a text field lay its line out as text that is only read: tab stops of its own font where the platform draws
@@ -314,11 +324,16 @@ export function onFolded(tag: number, listener: () => void): () => void {
  * Two frames are waited for where the module cannot tell.
  * @param tag - the view's native tag, if it has one.
  * @param listener - told once.
+ * @returns stops it.
  */
-export function onSeen(tag: number | undefined, listener: () => void): void {
-  if (native?.canSee !== true || tag === undefined) { requestAnimationFrame(() => { requestAnimationFrame(listener) }); return }
+export function onSeen(tag: number | undefined, listener: () => void): () => void {
+  if (native?.canSee !== true || tag === undefined) {
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(listener) })
+    return () => { cancelAnimationFrame(frame) }
+  }
   const events = native.addListener?.('onSeen', (event) => { if (event.tag === tag) { events?.remove(); listener() } })
   order([tag, 'seen'])
+  return () => { events?.remove() }
 }
 
 /**
@@ -341,7 +356,7 @@ export function lowerColour(tag: number, found: (colour: string) => void): void 
  * Cut the middle square out of a picture and set it on white, the way up it was taken.
  * @param address - the picture's file.
  * @param side - the width and height of the result, in pixels.
- * @returns the address of a PNG without transparency, which the next call overwrites. Rejects when the file is no picture.
+ * @returns the address of a PNG without transparency, a file of its own in the system's folder for temporary ones. Rejects when the file is no picture.
  */
 export async function squarePicture(address: string, side: number): Promise<string> {
   if (native?.square === undefined) throw new Error('This build cannot draw pictures.')

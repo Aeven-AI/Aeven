@@ -4,7 +4,7 @@
  * (`window.avnMobile` and `ReactNativeWebView.postMessage`); here the same process answers it.
  */
 
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { BackHandler, Linking, PixelRatio, Platform } from 'react-native'
 import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
@@ -26,7 +26,7 @@ import { NativeAudioContext } from './audio-context'
 import { mediaDevices, SoundRecorder, wakeLock } from './sound-streams'
 import { pickFiles } from './picking'
 import { canClearCookies } from '../../modules/cookies'
-import { answerPushRegister, tappedTarget, type PushTarget } from '../push'
+import { answerPushRegister, linkedTarget, tappedTarget, type PushTarget } from '../push'
 
 /** What this binary does for the client, by the names its features ask for. */
 /** `browser-cookies` is listed only where the phone can clear the browser's cookies and keep the app's sign-in. */
@@ -39,6 +39,8 @@ function pageFacts(): PageFacts { return (window['__AVN_AEVEN__'] as PageFacts |
 
 async function signInWithProvider(url: string): Promise<void> {
   const pair = await runProviderSignIn(url)
+  // The newer sign-in reports for both: the page would take an end reported now for the newer one's.
+  if (pair === 'replaced') return
   if (pair === undefined) { emit('aeven:provider-sign-in-ended'); return }
   const response = await fetch(`${(pageFacts().apiUrl ?? '').replace(/\/+$/u, '')}/check-oauth-token`, {
     method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify(pair),
@@ -139,7 +141,15 @@ export function installShell(): void {
 /** Open what a tapped notification names, once the client listens. */
 function follow(target: PushTarget | undefined): void { if (target !== undefined) emit('aeven:push-open', target) }
 
-/** Answers what the client asks while it is on screen: its browsers, back presses and tapped notifications. */
+/** What the last link into the app opens, until the client listens. */
+let linked: PushTarget | undefined
+/** The address that started the app counts once, also when the client starts again after a sign-out. */
+let startRead = false
+
+/**
+ * Answers what the client asks while it is on screen: its browsers, back presses, tapped notifications and links.
+ * @param props - `ready` says that the client is mounted for a signed-in reader, so it hears what a tap opens.
+ */
 export function ShellLayer({ ready }: { ready: boolean }): ReactNode {
   const layer = useBrowserLayer(detail => { emit('aeven:browser', detail) })
   useEffect(() => {
@@ -158,5 +168,24 @@ export function ShellLayer({ ready }: { ready: boolean }): ReactNode {
     const taps = Notifications.addNotificationResponseReceivedListener((response) => { follow(tappedTarget(response)) })
     return () => { taps.remove() }
   }, [ready])
+  const listening = useRef(ready)
+  useEffect(() => {
+    listening.current = ready
+    if (ready) { follow(linked); linked = undefined }
+  }, [ready])
+  useEffect(() => {
+    const open = (url: string): void => {
+      const target = linkedTarget(url)
+      if (target === undefined) return
+      if (listening.current) follow(target)
+      else linked = target
+    }
+    const links = Linking.addEventListener('url', ({ url }) => { open(url) })
+    if (!startRead) {
+      startRead = true
+      void Linking.getInitialURL().then((url) => { if (url != null) open(url) })
+    }
+    return () => { links.remove() }
+  }, [])
   return <DiagramPage />
 }

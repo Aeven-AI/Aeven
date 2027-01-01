@@ -7,7 +7,8 @@
  * which case it comes back. A file changed on both sides keeps the cloud's version under its name and the phone's
  * beside it as `<name>.sync-conflict-<date>-<time>-<device><ext>`, the name file sync gives such a copy on every device,
  * so the account's other devices list it as a conflict too. Folders follow their files; an empty folder is made or
- * removed like a file. The names file sync leaves out on a Host are left out here.
+ * removed like a file. The names file sync leaves out on a Host are left out here; a folder of the phone that holds such
+ * files stays there when the cloud's is deleted, because no other device has them.
  *
  * The pass itself touches no storage and no network: both come in as `MirrorPort`, so the same pass runs between a
  * phone folder and a Host and, for its checks, between two folders.
@@ -20,6 +21,8 @@ export interface MirrorEntry { readonly name: string; readonly type: 'file' | 'd
 export interface MirrorSide {
   /** @returns the entries of a folder that exists. */
   list(path: string): Promise<readonly MirrorEntry[]>
+  /** The folders listed so far that hold more than their listing showed: what is missing from one may still be there. */
+  readonly partial?: ReadonlySet<string>
   /** @returns the stamp of a file now, or undefined when none is there. */
   stamp(path: string): Promise<string | undefined>
   /** Make a folder and the folders above it; one that exists stays. */
@@ -32,8 +35,13 @@ export interface MirrorSide {
 export interface MirrorPort {
   readonly cloud: MirrorSide
   readonly phone: MirrorSide
-  /** Copy a file of the cloud's folder over the phone's. */
-  pull(path: string): Promise<void>
+  /**
+   * Copy a file of the cloud's folder over the phone's, whole or not at all.
+   * @param path - the file.
+   * @param replaces - the stamp of the phone's file the pass saw, or undefined when there was none; the copy is refused
+   * when the phone holds anything else by then.
+   */
+  pull(path: string, replaces: string | undefined): Promise<void>
   /** Copy a file of the phone's folder over the cloud's. */
   push(path: string): Promise<void>
   /** @returns whether a file present on both sides holds the same bytes. */
@@ -56,7 +64,7 @@ export interface MirrorResult {
   readonly conflicts: Readonly<Record<string, string>>
   /** Files larger than the pass moves, left as they are on both sides. */
   readonly tooLarge: readonly string[]
-  /** Files a step failed for, with the reason; the next pass takes them up again. */
+  /** Files and folders a step failed for, with the reason; the next pass takes them up again. */
   readonly failed: Readonly<Record<string, string>>
 }
 
@@ -66,6 +74,8 @@ const IGNORED = new Set([
   '.aeven-projects', '.aeven-cli', '.DS_Store', 'Thumbs.db', '.stversions', '.stfolder', '.stignore', '.aeven-workspace',
 ])
 const ignored = (name: string): boolean => IGNORED.has(name) || name.endsWith('.tmp')
+/** Names a system writes by itself, which keep no folder alive. */
+const LITTER = new Set(['.DS_Store', 'Thumbs.db'])
 
 type Found = Omit<MirrorEntry, 'name'>
 type Tree = Map<string, Found>
@@ -110,17 +120,26 @@ export function conflictPath(path: string, at: Date, device: string): string {
  * @param port - both folders.
  * @param before - what the last pass left; empty for folders never mirrored.
  * @param options - `signal` ends the pass between two files; `now` and `device` name conflict copies; a file above
- * `maxBytes` on either side is not moved; `atOnce` files are moved at the same time.
+ * `maxBytes` on either side is not moved; `atOnce` files are moved at the same time, of which one at most is above
+ * `aloneBytes`, since a file's bytes are in memory while it moves.
  * @returns the state to keep for the next pass and what was done. A file whose step fails keeps the state it had, and
  * the pass goes on with the next. A pass the signal ends throws and keeps nothing, so the next one finds the files it
  * moved unchanged on both sides and only records them.
  */
 export async function mirror(
   port: MirrorPort, before: MirrorState,
-  options: { readonly signal: AbortSignal; readonly now: () => Date; readonly device: string; readonly maxBytes: number; readonly atOnce: number },
+  options: { readonly signal: AbortSignal; readonly now: () => Date; readonly device: string; readonly maxBytes: number; readonly atOnce: number; readonly aloneBytes: number },
 ): Promise<MirrorResult> {
   const { signal } = options
   const [cloud, phone] = await Promise.all([walk(port.cloud, signal), walk(port.phone, signal)])
+  const partial = port.cloud.partial ?? new Set<string>()
+  /** Whether the cloud may hold a path its listings did not show. */
+  const unseen = (path: string): boolean => {
+    if (partial.size === 0 || cloud.has(path)) return false
+    let folder = path
+    do { folder = folder.slice(0, Math.max(0, folder.lastIndexOf('/'))) } while (folder !== '' && !cloud.has(folder))
+    return partial.has(folder)
+  }
   const state: MirrorState = {}
   const pulled: string[] = []
   const pushed: string[] = []
@@ -132,8 +151,8 @@ export async function mirror(
 
   /** Files sent this pass with the phone's stamp they had; the cloud's stamps are read per folder once all are sent. */
   const sent = new Map<string, string>()
-  const pull = async (path: string, inCloud: string): Promise<void> => {
-    await port.pull(path)
+  const pull = async (path: string, inCloud: string, replaces?: string): Promise<void> => {
+    await port.pull(path, replaces)
     pulled.push(path)
     const onPhone = await port.phone.stamp(path)
     if (onPhone !== undefined) state[path] = { cloud: inCloud, phone: onPhone }
@@ -150,6 +169,21 @@ export async function mirror(
   for (const [path, entry] of phone) if (entry.type === 'file') files.add(path)
   for (const [path, kept] of Object.entries(before)) if (kept !== 'folder') files.add(path)
 
+  /** Keep what a failed step had, for the next pass. */
+  const fail = (path: string, error: unknown): void => {
+    signal.throwIfAborted()
+    failed[path] = error instanceof Error ? error.message : String(error)
+    const kept = before[path]
+    if (kept !== undefined) state[path] = kept
+  }
+  let large: Promise<unknown> = Promise.resolve()
+  /** Run a large file's step after the one before it. */
+  const alone = (run: () => Promise<void>): Promise<void> => {
+    const turn = large.then(run)
+    large = turn.catch(() => { /* Reported by its own step. */ })
+    return turn
+  }
+
   const step = async (path: string): Promise<void> => {
     const inCloud = cloud.get(path)
     const onPhone = phone.get(path)
@@ -157,17 +191,19 @@ export async function mirror(
     const last = kept === undefined || kept === 'folder' ? undefined : kept
     // A name that is a file on one side and a folder on the other is left as it is.
     if (inCloud?.type === 'directory' || onPhone?.type === 'directory') return
-    if ((inCloud?.size ?? 0) > options.maxBytes || (onPhone?.size ?? 0) > options.maxBytes) {
+    // Neither gone from the cloud nor new to it, as far as the pass can tell: both sides stay as they are.
+    if (unseen(path)) { fail(path, new Error('The cloud lists this folder only in part')); return }
+    const size = Math.max(inCloud?.size ?? 0, onPhone?.size ?? 0)
+    if (size > options.maxBytes) {
       tooLarge.push(path)
       if (last !== undefined) state[path] = last
       return
     }
     try {
-      await one(path, inCloud, onPhone, last)
+      const run = (): Promise<void> => one(path, inCloud, onPhone, last)
+      await (size > options.aloneBytes ? alone(run) : run())
     } catch (error) {
-      signal.throwIfAborted()
-      failed[path] = error instanceof Error ? error.message : String(error)
-      if (last !== undefined) state[path] = last
+      fail(path, error)
     }
   }
   const paths = [...files].sort()
@@ -178,7 +214,8 @@ export async function mirror(
       await step(paths[next++] as string)
     }
   }
-  await Promise.all(Array.from({ length: Math.max(1, options.atOnce) }, worker))
+  // All of them end before the pass does, so no step of a pass that was ended runs beside the next one's.
+  for (const ended of await Promise.allSettled(Array.from({ length: Math.max(1, options.atOnce) }, worker))) if (ended.status === 'rejected') throw ended.reason
 
   // One listing per folder that received files gives the stamps the cloud keeps for them.
   const listed = new Map<string, Promise<readonly MirrorEntry[]>>()
@@ -198,7 +235,7 @@ export async function mirror(
       const cloudChanged = last === undefined || inCloud.stamp !== last.cloud
       const phoneChanged = last === undefined || onPhone.stamp !== last.phone
       if (!cloudChanged && !phoneChanged && last !== undefined) state[path] = last
-      else if (cloudChanged && !phoneChanged) await pull(path, inCloud.stamp)
+      else if (cloudChanged && !phoneChanged) await pull(path, inCloud.stamp, onPhone.stamp)
       else if (!cloudChanged && phoneChanged) await push(path)
       else if (await port.same(path)) state[path] = { cloud: inCloud.stamp, phone: onPhone.stamp }
       else {
@@ -213,7 +250,8 @@ export async function mirror(
       if (last !== undefined && inCloud.stamp === last.cloud) { await port.cloud.remove(path); removedInCloud.push(path) }
       else await pull(path, inCloud.stamp)
     } else if (onPhone !== undefined) {
-      if (last !== undefined && onPhone.stamp === last.phone) { await port.phone.remove(path); removedOnPhone.push(path) }
+      // The stamp is read again: a change made since the folder was listed is the only copy of it.
+      if (last !== undefined && onPhone.stamp === last.phone && await port.phone.stamp(path) === last.phone) { await port.phone.remove(path); removedOnPhone.push(path) }
       else await push(path)
     }
   }
@@ -232,10 +270,25 @@ export async function mirror(
     if (inCloud && onPhone) { state[path] = 'folder'; continue }
     const [tree, side, removed] = inCloud ? [cloud, port.cloud, removedInCloud] as const : [phone, port.phone, removedOnPhone] as const
     const other = inCloud ? port.phone : port.cloud
-    // It was on both sides and one removed it: it goes from the other too, once nothing is left in it.
-    if (before[path] === 'folder' && !holds(tree, path)) { await side.remove(path); removed.push(path); gone.add(path); continue }
-    await other.createFolder(path)
-    state[path] = 'folder'
+    // A folder with more in it than the cloud showed is not empty, and one the cloud may not have shown is not gone.
+    if (unseen(path) || (before[path] === 'folder' && [...partial].some(folder => folder === path || folder.startsWith(`${path}/`)))) {
+      fail(path, new Error('The cloud lists this folder only in part'))
+      continue
+    }
+    try {
+      // It was on both sides and one removed it: it goes from the other too, once nothing is left in it.
+      if (before[path] === 'folder' && !holds(tree, path)) {
+        // Files the mirror leaves out are on the phone alone. The folder counts as gone for the ones above it, which the same files keep.
+        if (!inCloud && (await side.list(path)).some(entry => !LITTER.has(entry.name))) state[path] = 'folder'
+        else { await side.remove(path); removed.push(path) }
+        gone.add(path)
+        continue
+      }
+      await other.createFolder(path)
+      state[path] = 'folder'
+    } catch (error) {
+      fail(path, error)
+    }
   }
 
   return { state, pulled, pushed, removedOnPhone, removedInCloud, conflicts, tooLarge, failed }

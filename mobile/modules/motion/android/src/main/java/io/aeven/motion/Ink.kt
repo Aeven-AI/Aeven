@@ -27,12 +27,15 @@ internal object Ink : Choreographer.FrameCallback {
   /** The paragraphs with fading words, and until when. */
   private val drawn = WeakHashMap<View, Long>()
   private var runs = false
+  /** One filter per strength: every fading word asks for one with each frame. */
+  private val filters = arrayOfNulls<PorterDuffColorFilter>(256)
 
   private class Word(private val id: Int) : CharacterStyle(), TextEffectSpan {
     override fun updateDrawState(paint: TextPaint) {
       val fade = fades[id] ?: return
       // The span that sets the colour comes after this one and would undo an alpha; a filter holds whatever the colour.
-      paint.colorFilter = PorterDuffColorFilter((fade.share(SystemClock.uptimeMillis()) * 255).toInt() shl 24, PorterDuff.Mode.DST_IN)
+      val strength = (fade.share(SystemClock.uptimeMillis()) * 255).toInt()
+      paint.colorFilter = filters[strength] ?: PorterDuffColorFilter(strength shl 24, PorterDuff.Mode.DST_IN).also { filters[strength] = it }
     }
   }
 

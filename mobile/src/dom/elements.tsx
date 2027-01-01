@@ -14,7 +14,7 @@ import { BlurView } from 'expo-blur'
 import { Canvas } from './canvas'
 import { compute, depth, easing, firstBaseline, handedApart, inFlow, sag, sameStyle, transitionRows, type Computed } from './computed'
 import { slideLeft } from '../native/sidebar-slide'
-import { busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, LayoutObserver, noteArrived, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
+import { addressOf, busyFor, checkVisibility, dispatch, document, DomElement, DomEvent, LayoutObserver, noteArrived, noteProps, trackMounted, window, type NativeHandle, shifted } from './document'
 import { BackdropSource, BackdropView, canMove, foldView, HazeView, keepRows, maskView, moveView, onFolded, rideView, slideView, stickView, type Mask } from '../../modules/motion'
 import { expectPortal, landPortal } from './effects'
 import { fadeOf, FadingRun } from './fade'
@@ -22,7 +22,7 @@ import { Check, Range, Select, type Option } from './fields'
 import { markup } from './html'
 import { Sound, Video } from './media'
 import { Frame } from './frame'
-import { getEnv, setRem, styleVersion, subscribeStyles } from './env'
+import { getEnv, matchVersion, setRem, styleVersion, subscribeStyles } from './env'
 import { LIKELY, useFar, useRow } from './rows'
 import { earlier, EMPTY, FOCUS, FOCUS_WITHIN, MatchNode, Reach, relevantAttributes, StyleNode, type Position } from './sheet'
 import { SVG_TAGS, SvgElement } from './svg'
@@ -93,6 +93,9 @@ function drawsSame(element: DomElement, next: readonly unknown[]): boolean {
     && ((element.localName !== 'svg' && element.localName !== 'iframe') || !element.readsVars || (next[0] as Computed).vars === (drawn[0] as Computed | undefined)?.vars)
 }
 
+/** How many elements a restyle has had render. */
+let redrawn = 0
+
 /** Give an element the style its place and parent now call for; it renders again only when it draws something else. */
 function restyle(element: DomElement, around?: Reach): boolean {
   const parent = element.parentElement?.node
@@ -108,6 +111,7 @@ function restyle(element: DomElement, around?: Reach): boolean {
   element.drawn = next
   const now = next[0] as Computed
   if (!same) {
+    redrawn++
     element.update?.()
     // The parent's arrangement depends on which of its children are blocks.
     if (now.display !== before?.display) element.parentElement?.update?.()
@@ -135,20 +139,114 @@ function passOn(element: DomElement, reach: Reach | undefined, around?: Reach | 
   if (reach === undefined) { restyleInside(element); return }
   element.leaveBehind()
   if (around !== undefined && around !== null && reach.within(around)) return
+  restyleMet(metIn(element, reach, false, repaints), reach)
+}
+
+/**
+ * The elements inside one that a change can reach.
+ * @param inside - whether the change reaches every element in this one.
+ * @param later - whether rows out of sight are left for {@link restyleLater}.
+ */
+function metIn(element: DomElement, reach: Reach, inside: boolean, later: boolean): DomElement[] {
   const met: DomElement[] = []
   // A rule that styles elements it does not name, as `.actions > * > *` does, reaches what stands in the element it names.
-  const visit = (parent: DomElement, inside: boolean): void => {
+  const visit = (parent: DomElement, within: boolean): void => {
     const list = parent.childElements.ordered()
     for (let at = 0; at < list.length; at++) {
       const child = list[at] as DomElement
-      if (child.held !== undefined && (inside || reach.meets(child.held, child.readsVars && (child.localName === 'svg' || child.localName === 'iframe')))) met.push(child)
-      if (child.childElements.size > 0) visit(child, inside || (child.held !== undefined && reach.holds(child.held)))
+      if (later && canWait(child)) { restyleLater(child, reach, within); continue }
+      if (child.held !== undefined && (within || reach.meets(child.held, child.readsVars && (child.localName === 'svg' || child.localName === 'iframe')))) met.push(child)
+      if (child.childElements.size > 0) visit(child, within || (child.held !== undefined && reach.holds(child.held)))
     }
   }
-  visit(element, false)
+  visit(element, inside)
+  return met
+}
+
+function restyleMet(met: readonly DomElement[], reach: Reach): void {
   const moved = new Set<DomElement>()
   for (const child of met) if (restyle(child, reach) && child.parentElement !== null) moved.add(child.parentElement)
   for (const parent of moved) for (const child of parent.childElements) followPlace(child)
+}
+
+/**
+ * Whether the pass under way changes what the page looks like and no size in it, as another theme does. Its rows out of
+ * sight can follow in the frames after it: what reads their style meanwhile, as a render does, is given the new one.
+ */
+let repaints = false
+let sizesPassed = ''
+/** Bring the page up to the window, the theme and the sheets as they are now. */
+export function restylePage(): void {
+  const { dark: _dark, insets: { top, right, bottom, left }, ...window } = getEnv()
+  const sizes = JSON.stringify([window, top, right, bottom, left, matchVersion(), ...[document.documentElement, document.body].map(({ inlineStyle }) => Object.entries(inlineStyle).filter(([name]) => name.includes('font-size')))])
+  repaints = sizes === sizesPassed
+  sizesPassed = sizes
+  try { restyleInside(document.body) } finally { repaints = false }
+}
+
+/** How far a box is from the window, in points, and whether that is further than a short scroll brings into it. */
+function awayFrom({ top, bottom, left, right }: DOMRectReadOnly): number { const { width, height } = getEnv(); return Math.max(0, top - height, -bottom, left - width, -right) }
+/** A panel that stands beside the window, as a closed sidebar does. What is in it may lie inside the window and be cut off. */
+function isBeside(panel: DomElement): boolean { const { left, right } = panel.getBoundingClientRect(); return right <= 0 || left >= getEnv().width }
+/** Whether the element that has its turn is such a panel: each row in it has a turn of its own. */
+let beside = false
+/** Whether an element can follow a change of the whole page later: nobody sees it. */
+function canWait(element: DomElement): boolean { return element.isRow ? beside || outOfSight(element) : element.isAside && isBeside(element) }
+function outOfSight(row: DomElement): boolean { return row.far || awayFrom(row.getBoundingClientRect()) > getEnv().height / 4 }
+
+/**
+ * Rows and closed panels that still have to follow changes of the whole page, each with the changes and whether they reach all that is in
+ * it. Undefined stands for a change that may reach everything; such a row has the style it had until its turn comes.
+ */
+const late = new Map<DomElement, Map<Reach | undefined, boolean>>()
+/** Elements brought up to such a change in one frame: what a phone renders in about that time. */
+const LATE_AT_ONCE = 16
+let following = false
+function restyleLater(row: DomElement, reach: Reach | undefined, inside: boolean): void {
+  if (!following) { following = true; requestAnimationFrame(followLate) }
+  let changes = late.get(row)
+  if (changes === undefined) late.set(row, changes = new Map())
+  changes.set(reach, inside || changes.get(reach) === true)
+}
+/** The reader may have scrolled meanwhile: the row nearest the window is next. */
+function nextLate(): DomElement | undefined {
+  let nearest: DomElement | undefined
+  let least = Infinity
+  for (const row of late.keys()) {
+    if (!row.isConnected) { late.delete(row); continue }
+    const away = awayFrom(row.getBoundingClientRect())
+    if (away < least) { least = away; nearest = row }
+  }
+  return nearest
+}
+function followLate(): void {
+  const until = redrawn + LATE_AT_ONCE
+  // Rows inside a row, as the blocks of a long answer are, have a turn of their own.
+  repaints = true
+  try {
+    for (let row = nextLate(); row !== undefined && redrawn < until; row = nextLate()) {
+      const changes = late.get(row)
+      late.delete(row)
+      beside = row.isAside && isBeside(row)
+      if (changes?.has(undefined) === true) { if (!restyle(row)) catchUpInside(row); continue }
+      for (const [reach, inside] of changes ?? []) {
+        if (reach === undefined) continue
+        const held = row.held
+        const met = metIn(row, reach, inside || (held !== undefined && reach.holds(held)), true)
+        restyleMet(held !== undefined && (inside || reach.meets(held, false)) ? [row, ...met] : met, reach)
+      }
+    }
+  } finally { repaints = false; beside = false }
+  following = late.size > 0
+  if (following) requestAnimationFrame(followLate)
+}
+/** A row that took a change over by itself meanwhile has left what is in it behind: reading their nodes brings them up. */
+function catchUpInside(element: DomElement): void {
+  for (const child of element.childElements) {
+    if (canWait(child)) { restyleLater(child, undefined, true); continue }
+    void child.node
+    catchUpInside(child)
+  }
 }
 
 /** Take over the changes around an element that passed it by. */
@@ -159,7 +257,7 @@ DomElement.prototype.catchUp = function catchUp(this: DomElement): void {
   const node = this.nodeUnder(parent)
   if (node === this.held) return
   const next = drawing(node)
-  if (!drawsSame(this, next)) this.update?.()
+  if (!drawsSame(this, next)) { redrawn++; this.update?.() }
   this.held = node
   this.passed = node
   this.drawn = next
@@ -169,7 +267,10 @@ DomElement.prototype.catchUp = function catchUp(this: DomElement): void {
 /** Restyle everything inside an element whose style node changed, visiting elements directly instead of rendering. */
 export function restyleInside(element: DomElement): void {
   let changed = false
-  for (const child of element.childElements) if (restyle(child)) changed = true
+  for (const child of element.childElements) {
+    if (repaints && canWait(child)) restyleLater(child, undefined, true)
+    else if (restyle(child)) changed = true
+  }
   if (changed) for (const child of element.childElements) followPlace(child)
 }
 
@@ -351,6 +452,12 @@ function contentText(node: StyleNode, element: DomElement): string | undefined {
   return content.replaceAll(CONTENT_PART, (_part, _quote, text: string | undefined, attribute: string | undefined, counter: string | undefined) =>
     text !== undefined ? text.replaceAll(/\\([\da-f]{1,6})\s?/giu, (_match, code: string) => String.fromCodePoint(Number.parseInt(code, 16)))
       : attribute !== undefined ? element.getAttribute(attribute) ?? '' : counter !== undefined ? String(itemNumber(element)) : '')
+}
+
+/** A pseudo-element that is drawn. A rule for every element's gives each one both, nearly always without content. */
+function contentful(node: StyleNode | undefined): StyleNode | undefined {
+  const content = node === undefined ? undefined : compute(node).css['content']
+  return content === undefined || content === 'none' || content === 'normal' ? undefined : node
 }
 
 function PseudoElement({ node, element, inText }: { node: StyleNode; element: DomElement; inText: boolean }): ReactNode {
@@ -571,8 +678,11 @@ function gridTracks(template: string): readonly { grow: number; basis: number | 
 }
 
 /** Whether every item of a grid lies on its first cell, one over the other. */
-function isPile(style: Computed, known: readonly (Computed | undefined)[]): boolean {
-  return style.columns === undefined && /grid$/u.test(style.display) && known.length > 1 && known.some(item => item?.css['grid-area'] === '1 / 1') && known.every(item => item === undefined || item.css['grid-area'] === '1 / 1')
+function isPile(style: Computed, node: StyleNode, items: readonly ReactNode[]): boolean {
+  // Asked of every row and column: only a grid's items are looked at.
+  if (style.columns !== undefined || items.length < 2 || !/grid$/u.test(style.display)) return false
+  const known = items.map(child => childDisplay(node, child))
+  return known.some(item => item?.css['grid-area'] === '1 / 1') && known.every(item => item === undefined || item.css['grid-area'] === '1 / 1')
 }
 /** Whether a pile is as wide as the widest of its items. */
 function fitsAll({ fits, box }: Computed): boolean { return fits && box.justifyContent === undefined }
@@ -822,6 +932,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   useKeptRows(element, style.css['keeps-rows'] !== undefined)
   useRides(element, style.css['rides-keyboard'] !== undefined)
   useMarkedEnds(element, style.css['marks-ends'] !== undefined)
+  element.isAside = style.css['stands-aside'] !== undefined
   const mover = useRef<ComponentRef<typeof View>>(null)
   // A box in a line of text is part of that text's view.
   const written = around.inText && (style.display === 'inline' || style.display === 'inline-block') && !hasBox(style)
@@ -873,17 +984,30 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   const rendered = useRef(props)
   useLayoutEffect(() => { const before = rendered.current; rendered.current = props; noteProps(element, before, props) })
   const previousBox = useRef(style)
+  /** The transitions whose end is still to be told, each with the change of style that started it. */
+  const ending = useRef(new Map<string, object>())
   useLayoutEffect(() => {
     const before = previousBox.current
     previousBox.current = style
     if (before === style) return
+    // A transition ends untold where its box goes, or where its property changed again; another property's goes on.
+    if (style.display === 'none') ending.current.clear()
+    else for (const property of ending.current.keys()) if (before.css[property] !== style.css[property]) ending.current.delete(property)
     if (typeof rendered.current['onTransitionEnd'] !== 'function' && !element.hasListener('transitionend')) return
     const rows = transitionRows(style.css).filter(row => row.property === 'all' || before.css[row.property] !== style.css[row.property] || (before.css[row.property] === undefined && /^(?:background|border|margin|padding|inset|flex|font)/u.test(row.property)))
     if (rows.length === 0) return
     const after = Math.max(...rows.map(row => milliseconds(row.duration) + milliseconds(row.delay))) + MOUNTING_MS
-    const timer = setTimeout(() => { for (const row of rows) dispatch(element, new DomEvent('transitionend', { bubbles: true, propertyName: row.property })) }, after)
-    return () => { clearTimeout(timer) }
+    const change = {}
+    for (const row of rows) ending.current.set(row.property, change)
+    setTimeout(() => {
+      for (const { property } of rows) {
+        if (ending.current.get(property) !== change) continue
+        ending.current.delete(property)
+        dispatch(element, new DomEvent('transitionend', { bubbles: true, propertyName: property }))
+      }
+    }, after)
   }, [style, element])
+  useLayoutEffect(() => { const told = ending.current; return () => { told.clear() } }, [element])
   // `@starting-style` has no native equivalent: a box whose entry fades on the web stands there at once, and its entry's
   // end is told to a page that waits for it. The native stylesheet names the property as `entered`.
   useLayoutEffect(() => {
@@ -956,8 +1080,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   if (tag === 'img') return <Picture element={element} style={style} box={box} props={props} shared={shared} />
   if (/^(?:style|script|meta|link|title|template|source|track|datalist|option)$/u.test(tag)) return null
 
-  const before = node.pseudo('before')
-  const after = node.pseudo('after')
+  const before = contentful(node.pseudo('before'))
+  const after = contentful(node.pseudo('after'))
   // CSS blurs what a box itself has painted along with what lies behind it. A native blur sees only the latter and would
   // cover the box's gradient, so the gradient goes over it.
   const veil = before !== undefined && compute(before).blur > 0 ? style.box['experimental_backgroundImage'] : undefined
@@ -983,7 +1107,8 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
     const fade = fadeOf(style)
     if ((fade !== undefined || faded.current)) {
       faded.current = true
-      return <FadingRun {...shared as object} fade={fade ?? NO_FADE} style={{ ...style.text, ...inlinePaint(style) } as object}>{inner(true, texts(content))}</FadingRun>
+      const plain = tag === 'span' && Object.keys(shared).length === 1 && style.box.backgroundColor === undefined && before === undefined && after === undefined && around.element.node !== undefined && sameProps(style.text, compute(around.element.node).text)
+      return <FadingRun {...shared as object} fade={fade ?? NO_FADE} plain={plain} style={{ ...style.text, ...inlinePaint(style) } as object}>{inner(true, texts(content))}</FadingRun>
     }
     return <Text {...shared} style={[style.text, inlinePaint(style)] as never}>{inner(true, texts(content))}</Text>
   }
@@ -1002,7 +1127,7 @@ function HostElement({ tag, props: asked, made }: { tag: string; props: Props; m
   // A line of next to no height draws nothing natively; it gets one, and gives it back around itself.
   const oneLine = height !== undefined && height < style.fontSize / 2 ? { lineHeight: height + 2 * out, marginVertical: -out }
     : out > 0 ? { paddingVertical: out, marginVertical: -out } : { minHeight: height }
-  const piled = style.flex && isPile(style, list.map(child => childDisplay(node, child)))
+  const piled = style.flex && isPile(style, node, list)
   let body: ReactElement
   if (strings && !style.flex && (wide !== '' || list.some(child => isBlock(childDisplay(node, child))))) {
     // Text beside blocks: each stretch of inline content is a line box of its own between them.
@@ -1146,6 +1271,7 @@ function TopLayer({ element, inside, children }: { element: DomElement; inside: 
   // The box is sized by the window, so a window that changed draws it again even where the frame stayed.
   const [, redraw] = useReducer((count: number) => count + 1, 0)
   const sized = useRef(getEnv())
+  const following = useRef<() => void>(undefined)
   useLayoutEffect(() => {
     const follow = (): void => {
       const now = getEnv()
@@ -1154,12 +1280,16 @@ function TopLayer({ element, inside, children }: { element: DomElement; inside: 
       // Between two commits a box has no view for a moment; it is still where it was.
       if (next !== undefined) setFrame(before => before !== undefined && before.left === next.left && before.top === next.top && before.width === next.width && before.height === next.height ? before : next)
     }
+    following.current = follow
     // A box drawn in this same commit gets its view after the effects of what is inside it.
     if (frameOf(anchor) === undefined) queueMicrotask(follow)
     else follow()
+  })
+  useLayoutEffect(() => {
+    const follow = (): void => { following.current?.() }
     window.addEventListener('resize', follow)
     return () => { window.removeEventListener('resize', follow) }
-  })
+  }, [])
   // Without a box in the app to stand in, a popup is among the body's own already.
   if (anchor === undefined) return children
   return frame === undefined ? null : (
@@ -1402,12 +1532,17 @@ function inColumn<Box extends object>(box: Box, width: number): Box {
   return { ...box, boxSizing: 'border-box', minWidth: width, maxWidth: typeof maxWidth === 'number' ? Math.max(width, maxWidth + pads) : maxWidth }
 }
 
+/** How much a cell holds: its characters by the size of its letters. */
+function extentOf(cell: DomElement): number { return cell.textContent.length * (cell.node === undefined ? 1 : compute(cell.node).fontSize) }
+
 /**
  * Give the cells of a table the width of their columns: the widest cell's, and a share of what the table has left, as a
  * browser lays a table out. The widths are set before the table is first shown.
  */
 function useColumns(element: DomElement, tag: string): void {
   const widest = useRef<number[]>([])
+  /** The cell each column is as wide as, with what it held then. */
+  const holders = useRef<({ readonly cell: DomElement; readonly extent: number } | undefined)[]>([])
   // The room to share is the box around the table, which has no width yet when the table is first laid out.
   const [, shareAgain] = useReducer((count: number) => count + 1, 0)
   useLayoutEffect(() => {
@@ -1421,10 +1556,28 @@ function useColumns(element: DomElement, tag: string): void {
     if (tag !== 'table') return
     const rows = element.children.flatMap(part => part.localName === 'tr' ? [part] : part.children.filter(row => row.localName === 'tr')).map(row => row.children)
     const columns = widest.current
+    // A column whose widest cell holds less now, or is gone, is measured anew. Its cells are held as wide as it was, so
+    // they are drawn without that width first.
+    let held = false
+    holders.current.forEach((holder, index) => {
+      if (holder === undefined || (rows.some(cells => cells[index] === holder.cell) && extentOf(holder.cell) >= holder.extent)) return
+      holders.current[index] = undefined
+      columns[index] = 0
+      for (const cells of rows) {
+        const cell = cells[index]
+        if (cell?.columnWidth === undefined) continue
+        held = true
+        cell.columnWidth = undefined
+        cell.update?.()
+      }
+    })
+    if (held) { shareAgain(); return }
     for (const cells of rows) cells.forEach((cell, index) => {
       const { width } = cell.getBoundingClientRect()
       // A pixel's rounding is no wider content.
-      if (width > Math.max(columns[index] ?? 0, cell.columnWidth ?? 0) + 0.5) columns[index] = width
+      if (width <= Math.max(columns[index] ?? 0, cell.columnWidth ?? 0) + 0.5) return
+      columns[index] = width
+      holders.current[index] = { cell, extent: extentOf(cell) }
     })
     const total = columns.reduce((sum, width) => sum + width, 0)
     const room = element.parentElement?.getBoundingClientRect().width ?? 0
@@ -1522,7 +1675,7 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
   const { height, minHeight, paddingTop, paddingBottom, borderTopWidth, borderBottomWidth, borderWidth } = style.box
   const lines = multiline ? Number(props['rows'] ?? 2) : 1
   const natural = [paddingTop, paddingBottom, borderTopWidth ?? borderWidth, borderBottomWidth ?? borderWidth]
-    .reduce<number>((sum, part) => sum + (typeof part === 'number' ? part : 0), lines * (style.text.lineHeight ?? 0))
+    .reduce<number>((sum, part) => sum + (typeof part === 'number' ? part : 0), lines * (style.text.lineHeight ?? (multiline ? style.fontSize * 1.252 : 0)))
   const tall = height !== undefined || style.css['field-sizing'] === 'content' ? undefined
     : multiline ? { height: natural } : minHeight === undefined ? { minHeight: natural } : undefined
   const send = (name: string, fields: Record<string, unknown> = {}): DomEvent => { const event = new DomEvent(name, { bubbles: true, ...fields }); dispatch(element, event); return event }
@@ -1564,7 +1717,7 @@ function Field({ element, style, box, props, attach, onLayout, onFocused, multil
         if (Platform.OS === 'android' && !pinned(element)) element.scrollIntoView({ block: 'nearest' })
         send('focus')
       }}
-      onBlur={() => { writing.current = false; element.rangeOnFocus = undefined; if (document.activeElement === element) document.activeElement = document.body; if (document.activeElement === document.body) mark(FOCUS_WITHIN, null); onFocused(false); rewind(); send('blur') }}
+      onBlur={() => { writing.current = false; element.rangeOnFocus = undefined; if (document.activeElement === element) document.activeElement = document.body; if (marked.get(FOCUS_WITHIN)?.at(-1) === element) mark(FOCUS_WITHIN, null); onFocused(false); rewind(); send('blur') }}
       onKeyPress={(event) => { send('keydown', { key: event.nativeEvent.key, code: event.nativeEvent.key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, isComposing: false, keyCode: event.nativeEvent.key === 'Enter' ? 13 : 0 }) }}
       onSubmitEditing={() => {
         if (multiline) return
@@ -1716,7 +1869,7 @@ function Picture({ element, style, box, props, shared }: { element: DomElement; 
   const unsized = source !== undefined && natural === undefined && (width === undefined || height === undefined) && aspectRatio === undefined
   // An address that carries the picture itself is whole already, and reading through it takes time for each of a long list.
   const carried = source?.startsWith('data:') === true
-  const served = source === undefined || carried ? source : new URL(source, window.location.href).href
+  const served = source === undefined || carried ? source : addressOf(source)
   // A picture of a workspace that is kept on the phone is read from the phone.
   const uri = served === undefined || carried || typeof window.fileOnPhone !== 'function' ? served : (window.fileOnPhone as (url: string) => string)(served)
   const headers = uri === served && source !== undefined && typeof window.imageHeaders === 'function' ? (window.imageHeaders as (url: string) => Record<string, string>)(source) : undefined
@@ -1917,13 +2070,30 @@ export class Portal extends Component<{ container: DomElement; children?: ReactN
 
 const components = new Map<string, (props: Props) => ReactNode>()
 
+/**
+ * What an element drew for the same props: React leaves it as it is then. Each word of a reply that is being written is
+ * an element, and every piece that arrives writes all of them out again.
+ */
+function useUnchanged(props: Props, draw: (props: Props) => ReactNode): ReactNode {
+  const last = useRef<{ readonly props: Props; readonly drawn: ReactNode }>(undefined)
+  if (last.current === undefined || !sameProps(last.current.props, props)) last.current = { props, drawn: draw(props) }
+  return last.current.drawn
+}
+function sameProps(a: Props, b: Props): boolean {
+  if (a === b) return true
+  let count = 0
+  for (const name in a) { if (a[name] !== b[name]) return false; count++ }
+  for (const _name in b) count--
+  return count === 0
+}
+
 /** The component drawing one HTML tag. */
 export function elementType(tag: string): (props: Props) => ReactNode {
   let component = components.get(tag)
   if (component === undefined) {
     component = (SVG_TAGS.has(tag)
       ? (props: Props) => props.children
-      : tag === 'details' ? (props: Props) => <Details props={props} /> : (props: Props) => <HostElement tag={tag} props={props} />)
+      : tag === 'details' ? (props: Props) => <Details props={props} /> : (props: Props) => useUnchanged(props, given => <HostElement tag={tag} props={given} />))
     Object.defineProperty(component, 'name', { value: tag })
     components.set(tag, component)
     tags.set(component, tag)

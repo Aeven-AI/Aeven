@@ -61,14 +61,17 @@ export function SvgElement({ element, style, box, moving, props, attach }: { ele
     const own = style.box[name]
     if (own !== undefined) return own as number
     const value = props[name]
-    return typeof value === 'number' ? value : typeof value === 'string' ? value === '1em' ? style.fontSize : value.endsWith('%') ? value : Number.parseFloat(value) : undefined
+    if (typeof value !== 'string') return typeof value === 'number' ? value : undefined
+    // `auto` states no size.
+    return value === '1em' ? style.fontSize : value.endsWith('%') ? value : Number.isNaN(Number.parseFloat(value)) ? undefined : Number.parseFloat(value)
   }
-  const [, , boxWidth = 24, boxHeight = 24] = String(props['viewBox'] ?? '0 0 24 24').split(/[\s,]+/u).map(Number)
+  const [, , boxWidth = 24, boxHeight = 24] = String(props['viewBox'] ?? '0 0 24 24').trim().split(/[\s,]+/u).map(Number)
   const height = size('height')
   // A drawing without any size of its own is as wide as the box around it.
   const width = size('width') ?? (height === undefined && style.box.position !== 'absolute' ? '100%' : undefined)
   const Box = moving ? Animated.View : View
-  const frame = { ...box, ...width === undefined ? {} : { width }, ...height === undefined ? {} : { height }, ...width === undefined || height === undefined ? { aspectRatio: boxWidth / boxHeight } : {} }
+  const shaped = (width === undefined || height === undefined) && boxWidth > 0 && boxHeight > 0
+  const frame = { ...box, ...width === undefined ? {} : { width }, ...height === undefined ? {} : { height }, ...shaped ? { aspectRatio: boxWidth / boxHeight } : {} }
   const { width: _width, height: _height, ...rest } = attributes(props, undefined, undefined)
   const paint: Record<string, unknown> = {}
   for (const name of ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin'] as const) {

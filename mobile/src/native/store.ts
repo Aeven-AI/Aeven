@@ -31,10 +31,14 @@ const granted = new Set<string>()
 const known = new Map<string, ProductOrSubscription>()
 let connection: Promise<unknown> | undefined
 
-/** The connection to the store, made once and made again after a failure. */
+/**
+ * The connection to the store. Google's service can end it at any time, and only a new call to the library makes it
+ * again; that call answers at once while the connection stands, so every use asks. Apple's has no service to lose.
+ */
 async function connected(): Promise<void> {
-  connection ??= initConnection().then((open) => { if (!open) throw new Error('store_unavailable') })
-  try { await connection } catch (error) { connection = undefined; throw error }
+  const own = connection ??= initConnection().then((open) => { if (!open) throw new Error('store_unavailable') })
+  let open = false
+  try { await own; open = true } finally { if (connection === own && !(open && Platform.OS === 'ios')) connection = undefined }
 }
 
 /** What identifies one payment: Apple signs a transaction anew at each report, Google keeps one token. */
@@ -120,8 +124,10 @@ async function prices(products: readonly StoreProduct[]): Promise<readonly Store
 /** Open the store's payment sheet. */
 async function ask(product: StoreProduct, { accountToken, replaces }: StorePermit): Promise<readonly Purchase[]> {
   const { productId, kind } = product
-  if (kind === 'plan' && !known.has(productId)) await read([product])
+  // Google takes the token of an offer it named lately, and without one it sells the first offer, whatever its terms.
+  if (kind === 'plan' && (Platform.OS === 'android' || !known.has(productId))) await read([product])
   const offer = offerOf(known.get(productId))
+  if (kind === 'plan' && Platform.OS === 'android' && offer === undefined) throw Object.assign(new Error('store_unavailable'), { code: ErrorCode.ItemUnavailable })
   const answer = kind === 'credit'
     ? await requestPurchase({
         type: 'in-app',
@@ -177,7 +183,10 @@ async function restore(): Promise<void> {
     throw error
   }
   granted.clear()
-  await Promise.all([...await getAvailablePurchases(), ...await unfinished()].map(hand))
+  const results = await Promise.allSettled([...await getAvailablePurchases(), ...await unfinished()].map(hand))
+  // One purchase Aeven refuses does not undo the others; it stays open, and the next sweep hands it over again.
+  const refused = results.find(each => each.status === 'rejected')
+  if (refused !== undefined && !results.some(each => each.status === 'fulfilled' && each.value)) throw refused.reason
 }
 
 async function manage(productId?: string): Promise<void> {

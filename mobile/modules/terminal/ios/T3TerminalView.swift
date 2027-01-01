@@ -229,6 +229,8 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   var terminalKey: String = "" {
     didSet {
       if oldValue != terminalKey {
+        // What was streamed belongs to the terminal before.
+        streamedOutput = nil
         resetSurface()
       }
     }
@@ -506,7 +508,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     let unsent = String(String.UnicodeScalarView(sentScalars.dropFirst(commonCount)))
     let added = String(String.UnicodeScalarView(fieldScalars.dropFirst(commonCount)))
     // Some software keyboards deliver Return as an inserted newline instead of textFieldShouldReturn.
-    emitInput(String(repeating: "\u{7F}", count: unsent.count) + TerminalInputSequence.normalizingReturn(added))
+    emitInput(String(repeating: "\u{7F}", count: unsent.unicodeScalars.count) + TerminalInputSequence.normalizingReturn(added))
     sentInput = text
     // A Hangul syllable never spans whitespace; past the cap, keep the last character to compose onto.
     if text.isEmpty || text.last?.isWhitespace == true {

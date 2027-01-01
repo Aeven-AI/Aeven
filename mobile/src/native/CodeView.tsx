@@ -4,7 +4,7 @@
  * browser's page; here CodeMirror keeps the text, its history, colours and change marks, and native lines show them.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, type MouseEvent, type ReactElement } from 'react'
 import { MAX_HIGHLIGHT_CHARS, PALETTE, type CodeView as WebCodeView, type CodeViewHandle } from '@aeven/client-ui-sidebar-files/src/client/CodeView.tsx'
 import type { HeldMark } from '@aeven/client-ui-sidebar-files/src/client/change-marks.ts'
 import css from '@aeven/client-ui-sidebar-files/src/client/FilesPane.module.css'
@@ -18,8 +18,7 @@ type Props = Parameters<typeof WebCodeView>[0]
 const Lines = 'avn-code' as 'div'
 
 export function CodeView({ text, loads, name, label, editable, markLabels, clipped, numberOf, showLineNumbers, wrapLines, onContextMenu, onEdited, onReady }: Props): ReactElement {
-  const first = useRef(text)
-  const source = useMemo(() => new CodeSource(first.current, name, markLabels), [name]) // eslint-disable-line react-hooks/exhaustive-deps -- a file keeps its editor, as on the web
+  const source = useMemo(() => new CodeSource(text, name, markLabels), [name]) // eslint-disable-line react-hooks/exhaustive-deps -- a file keeps its editor, as on the web
   const [edges, setEdges] = useState({ left: false, right: false, gutter: 0 })
   source.onEdited = onEdited
   useEffect(() => {

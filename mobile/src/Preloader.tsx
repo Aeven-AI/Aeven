@@ -20,12 +20,13 @@ export function Preloader({ shown, onDrawn }: { shown: boolean; onDrawn: () => v
   useEffect(() => {
     if (logo.current === null) { onDrawn(); return }
     const mark = logo.current as unknown as { readonly native?: { readonly __nativeTag?: number } }
+    let forget: (() => void) | undefined
     const watch = new ResizeObserver(() => {
       watch.disconnect()
-      onSeen(mark.native?.__nativeTag, onDrawn)
+      forget = onSeen(mark.native?.__nativeTag, onDrawn)
     })
     watch.observe(logo.current)
-    return () => { watch.disconnect() }
+    return () => { watch.disconnect(); forget?.() }
   }, [onDrawn])
   const [present, setPresent] = useState(shown)
   useEffect(() => {

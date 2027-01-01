@@ -123,8 +123,8 @@ async function takePlace(): Promise<string> {
 /** Fill the synchronous storage and keep it written through. */
 async function loadStorage(): Promise<void> {
   const keys = (await AsyncStorage.getAllKeys()).filter(key => key.startsWith(STORAGE_PREFIX))
-  const entries = await Promise.all(keys.map(async key => [key.slice(STORAGE_PREFIX.length), await AsyncStorage.getItem(key)] as const))
-  window.localStorage.hydrate(entries)
+  const entries = Object.entries(await AsyncStorage.getMany(keys))
+  window.localStorage.hydrate(entries.map(([key, value]) => [key.slice(STORAGE_PREFIX.length), value] as const))
   window.localStorage.write = (key, value) => {
     void (value === null ? AsyncStorage.removeItem(STORAGE_PREFIX + key) : AsyncStorage.setItem(STORAGE_PREFIX + key, value))
   }
@@ -206,7 +206,9 @@ async function runOnce(): Promise<void> {
   const ctx = new Context()
   trace('[boot] session')
   followTheme(ctx)
-  await Promise.all(ROSTER.map(([name, plugin]) => ctx.plugin(plugin as never).then(() => {}, (error: unknown) => {
+  // The roster's modules differ in what they are configured with, and none is given anything.
+  const host = ctx as unknown as { plugin(plugin: unknown): PromiseLike<unknown> }
+  await Promise.all(ROSTER.map(([name, plugin]) => host.plugin(plugin).then(() => {}, (error: unknown) => {
     console.error(`[boot] ${name}:`, error instanceof Error ? error.stack : error)
   })))
   if (__DEV__) reportPending(ctx)
@@ -239,8 +241,11 @@ export async function boot(): Promise<void> {
   try {
     container.parentElement = document.body
     trace('[boot] start')
-    await paintTheme()
-    const place = `${APP_ORIGIN}${await takePlace()}`
+    // None of these reads needs another's answer. The first frame waits for the theme alone, which `paintTheme` reports itself.
+    const values = Promise.all([loadPage(), loadStorage()])
+    values.catch(() => { /* Reported where the values are awaited below. */ })
+    const [path] = await Promise.all([takePlace(), paintTheme()])
+    const place = `${APP_ORIGIN}${path}`
     window.location.move(new URL(place))
     window.history.replaceState(null, '', place)
     // A path is relative to the page in the web client; native fetch needs the whole address.
@@ -258,7 +263,7 @@ export async function boot(): Promise<void> {
     window.left = auth.pageIsLeaving
     installShell()
     trace('[boot] painted')
-    const [page] = await Promise.all([loadPage(), loadStorage()])
+    const [page] = await values
     for (const [name, value] of Object.entries(page)) window[name] = value
     // The sign-in screens are the app's own first page: their mark leads to sign-in, not to the website the served page names.
     delete (window['__AVN_AEVEN__'] as { brandUrl?: string } | undefined)?.brandUrl

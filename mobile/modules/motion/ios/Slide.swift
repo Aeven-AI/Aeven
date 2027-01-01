@@ -28,6 +28,8 @@ final class Scrub {
     if self.timing != nil { return }
     self.timing = timing
     begun = nowMs()
+    // What moves with the view is ordered together with it. Anything ordered later in the pull keeps its own time.
+    DispatchQueue.main.asyncAfter(deadline: .now() + Scrub.catchUpMs / 1000) { [weak self] in if let own = self, Scrub.current === own { Scrub.current = nil } }
   }
 
   func elapsed(_ now: Double) -> Double {
@@ -82,10 +84,17 @@ final class Slides: NSObject, UIGestureRecognizerDelegate {
   private var pull: (side: Side, scrub: Scrub, width: Double, moved: [Returning]?)?
   private var next: Side?
   private let windows = NSHashTable<UIWindow>.weakObjects()
+  private var pans: [UIPanGestureRecognizer] = []
   /// How long, in milliseconds, a finger's speed counts on after it lets go.
   private static let coast = 200.0
 
   init(told: @escaping (Int, String) -> Void) { self.told = told }
+
+  /// A reload of the app makes new ones: the window must not keep a gesture that answers to nobody.
+  deinit {
+    let pans = self.pans
+    DispatchQueue.main.async { for pan in pans { pan.view?.removeGestureRecognizer(pan) } }
+  }
 
   func side(_ tag: Int, _ view: UIView, _ side: String?) {
     guard let side = side else {
@@ -101,6 +110,7 @@ final class Slides: NSObject, UIGestureRecognizerDelegate {
     made.maximumNumberOfTouches = 1
     made.delegate = self
     window.addGestureRecognizer(made)
+    pans.append(made)
   }
 
   /// A tap on a sidebar's button: open or close it the way it last closed or opened, now. JavaScript comes after with the
@@ -123,7 +133,8 @@ final class Slides: NSObject, UIGestureRecognizerDelegate {
     var inside: [UIView] = []
     var at = window.hitTest(pan.location(in: window), with: nil)
     while let view = at {
-      let near = beside[view.tag].flatMap { $0.view === view ? sides.values.first { $0.view?.window != nil } : nil }
+      // Between two open sidebars, the finger's direction says which of them it pulls.
+      let near = beside[view.tag].flatMap { $0.view === view ? sides.values.first { $0.view?.window != nil && Double(speed.x) * $0.way > 0 } : nil }
       if let side = sides[view.tag].flatMap({ $0.view === view ? $0 : nil }) ?? near {
         // A thumb moves in an arc: a pull may begin a little steep.
         if Double(speed.x) * side.way <= abs(Double(speed.y)) * 0.85 { return false }

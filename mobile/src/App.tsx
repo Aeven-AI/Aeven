@@ -51,7 +51,8 @@ export function App(): ReactElement {
           <StatusBar hidden={isSideways(width, height) || (signingIn && width > 1024)} barStyle={dark && !signingIn ? 'light-content' : 'dark-content'} />
           {/* Percentages count from the padding box, as in CSS; React Native's own default leaves the padding out. */}
           {fonts && <Recover><Page><LayoutConformance mode="strict"><DomRoot container={container}><Preloader shown={cover === 'shown'} onDrawn={hideSplash} /></DomRoot></LayoutConformance></Page></Recover>}
-          <ShellLayer ready={cover === 'hidden'} />
+          {/* A sign-in screen lifts the cover too, and nothing there hears a tapped notification or a link. */}
+          <ShellLayer ready={cover === 'hidden' && !signingIn} />
           {failure === undefined ? null : <View style={styles.failure}><Text style={{ color: dark ? '#fff' : '#000' }}>{failure}</Text></View>}
         </KeyboardProvider>
       </SafeAreaProvider>

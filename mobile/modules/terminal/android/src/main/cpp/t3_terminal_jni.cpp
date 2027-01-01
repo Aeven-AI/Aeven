@@ -103,12 +103,14 @@ GhosttyColorRgb Blend(GhosttyColorRgb foreground, GhosttyColorRgb background,
 }
 
 void AppendUtf8(std::vector<uint8_t>* output, uint32_t codepoint) {
+  // Half a surrogate pair is no character.
+  if (codepoint >= 0xD800 && codepoint <= 0xDFFF) codepoint = 0xFFFD;
   if (codepoint <= 0x7F) {
     output->push_back(static_cast<uint8_t>(codepoint));
   } else if (codepoint <= 0x7FF) {
     output->push_back(static_cast<uint8_t>(0xC0 | (codepoint >> 6)));
     output->push_back(static_cast<uint8_t>(0x80 | (codepoint & 0x3F)));
-  } else if (codepoint <= 0xFFFF && !(codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
+  } else if (codepoint <= 0xFFFF) {
     output->push_back(static_cast<uint8_t>(0xE0 | (codepoint >> 12)));
     output->push_back(static_cast<uint8_t>(0x80 | ((codepoint >> 6) & 0x3F)));
     output->push_back(static_cast<uint8_t>(0x80 | (codepoint & 0x3F)));
@@ -445,6 +447,9 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeSnapshot(JNIEnv* env, jclass,
     return env->NewByteArray(0);
   }
 
+  // Used again for every cell.
+  std::vector<uint8_t> utf8;
+  std::vector<uint32_t> codepoints;
   uint16_t written_rows = 0;
   while (written_rows < rows &&
          ghostty_render_state_row_iterator_next(session->row_iterator)) {
@@ -479,9 +484,9 @@ Java_expo_modules_t3terminal_GhosttyBridge_nativeSnapshot(JNIEnv* env, jclass,
       ghostty_render_state_row_cells_get(
           session->row_cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN,
           &grapheme_count);
-      std::vector<uint8_t> utf8;
+      utf8.clear();
       if (grapheme_count > 0) {
-        std::vector<uint32_t> codepoints(grapheme_count);
+        codepoints.resize(grapheme_count);
         GhosttyCodepointBuffer buffer{};
         buffer.ptr = codepoints.data();
         buffer.cap = codepoints.size();

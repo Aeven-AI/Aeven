@@ -6,6 +6,7 @@ import android.text.TextWatcher
 import android.text.style.TabStopSpan
 import android.text.style.UpdateLayout
 import android.widget.EditText
+import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
@@ -38,14 +39,15 @@ internal class TabStops(private val field: EditText, private val columns: Int) :
   companion object {
     /** Android reads stops one by one; past the last of these a tab falls back to the platform's width. */
     private const val STOPS = 128
-    private val fields = WeakHashMap<EditText, TabStops>()
+    /** The field holds its stops as a listener; held strongly here they would keep the field, which they know. */
+    private val fields = WeakHashMap<EditText, WeakReference<TabStops>>()
 
     /** Gives a field its stops, or with no columns takes them away. */
     fun give(field: EditText, columns: Int) {
-      fields.remove(field)?.let { field.removeTextChangedListener(it) }
+      fields.remove(field)?.get()?.let { field.removeTextChangedListener(it) }
       if (columns <= 0) return
       val stops = TabStops(field, columns)
-      fields[field] = stops
+      fields[field] = WeakReference(stops)
       field.addTextChangedListener(stops)
       field.text?.let { stops.set(it) }
     }

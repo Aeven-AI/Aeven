@@ -36,7 +36,9 @@ export default function PanZoom({ enabled, fullscreen, svg, ui = defaultUi }: Pa
   const scale = useSharedValue(INITIAL_ZOOM)
   const x = useSharedValue(0)
   const y = useSharedValue(0)
-  const from = useSharedValue({ scale: INITIAL_ZOOM, x: 0, y: 0 })
+  // Each gesture starts from its own: a second finger begins the pinch while the drag goes on.
+  const dragged = useSharedValue({ x: 0, y: 0 })
+  const pinched = useSharedValue(INITIAL_ZOOM)
   const hold = useRef<{ wait?: ReturnType<typeof setTimeout>; repeat?: ReturnType<typeof setInterval>; repeated: boolean }>({ repeated: false })
 
   const step = (delta: number): void => {
@@ -73,11 +75,11 @@ export default function PanZoom({ enabled, fullscreen, svg, ui = defaultUi }: Pa
   useEffect(() => { if (!enabled) reset() }, [enabled]) // eslint-disable-line react-hooks/exhaustive-deps -- a diagram that can no longer move returns to its place
 
   const drag = Gesture.Pan().enabled(enabled).maxPointers(2)
-    .onBegin(() => { from.value = { scale: scale.value, x: x.value, y: y.value } })
-    .onUpdate((event) => { x.value = from.value.x + event.translationX; y.value = from.value.y + event.translationY })
+    .onBegin(() => { dragged.value = { x: x.value, y: y.value } })
+    .onUpdate((event) => { x.value = dragged.value.x + event.translationX; y.value = dragged.value.y + event.translationY })
   const pinch = Gesture.Pinch().enabled(enabled)
-    .onBegin(() => { from.value = { scale: scale.value, x: x.value, y: y.value } })
-    .onUpdate((event) => { scale.value = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, from.value.scale * event.scale)) })
+    .onBegin(() => { pinched.value = scale.value })
+    .onUpdate((event) => { scale.value = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, pinched.value * event.scale)) })
     .onEnd(() => { scheduleOnRN(setZoom, Number(scale.value.toFixed(4))) })
   const moved = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }, { translateY: y.value }, { scale: scale.value }] }))
 

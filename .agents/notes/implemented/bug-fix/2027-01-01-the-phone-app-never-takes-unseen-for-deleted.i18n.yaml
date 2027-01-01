@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-the-phone-app-never-takes-unseen-for-deleted.md
+2027-01-01-the-phone-app-never-takes-unseen-for-deleted.md: 65bf4a7b96b8a9ae7d27aa18a72252243f368681
+2027-01-01-the-phone-app-never-takes-unseen-for-deleted.zh.md: 61ebc183e04bd18d9ab3a8de63827f8c28f503dc

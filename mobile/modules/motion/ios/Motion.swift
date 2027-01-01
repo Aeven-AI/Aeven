@@ -298,8 +298,14 @@ private final class Spring {
     let seconds = since < 0 ? 0 : (now - since) / 1000
     return (-1 + (pace - omega) * seconds) * exp(-omega * seconds)
   }
+  /// Its speed, in ways per second.
+  private func rate(_ now: Double) -> Double {
+    let seconds = since < 0 ? 0 : (now - since) / 1000
+    return (pace - omega * (pace - omega) * seconds) * exp(-omega * seconds)
+  }
   func at(_ now: Double) -> Double { done(now) ? to : from + (to - from) * (1 + left(now)) }
-  func done(_ now: Double) -> Bool { since >= 0 && now > since && (abs(left(now)) * span < 0.5 || now - since > 1000) }
+  /// At its end and slow: a fast flick takes it past its end and back, and a frame can fall right on the end meanwhile.
+  func done(_ now: Double) -> Bool { since >= 0 && now > since && ((abs(left(now)) * span < 0.5 && abs(rate(now)) * span < 30) || now - since > 1000) }
 }
 
 private final class Playing {
@@ -365,7 +371,7 @@ final class Ticker: NSObject {
     moving[ObjectIdentifier(item)] = item
     if link == nil {
       let made = CADisplayLink(target: self, selector: #selector(frame(_:)))
-      if #available(iOS 15.0, *) { made.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120) }
+      if #available(iOS 15.0, *) { made.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120) }
       made.add(to: .main, forMode: .common)
       link = made
     }
@@ -408,6 +414,8 @@ private func canShow(_ view: UIView) -> Bool {
 /// the view draws later shows only once the blur has gone, and a blurred view takes no touches.
 final class Soft {
   private static let context = CIContext(options: [.cacheIntermediates: false])
+  /// The blur, in points, from which on the picture is blurred at one pixel a point.
+  private static let coarse = 4.0
   private weak var view: UIView?
   private let layer = CALayer()
   private var picture: CIImage?
@@ -455,8 +463,12 @@ final class Soft {
     layer.transform = matrix
     layer.opacity = Float(alpha)
     if alpha <= 0 || abs(sigma - drawn) < 0.02 { return true }
-    let scale = Double(picture.extent.width / layer.bounds.width)
-    layer.contents = Soft.context.createCGImage(picture.applyingGaussianBlur(sigma: sigma * scale).cropped(to: picture.extent), from: picture.extent)
+    // A strong blur leaves nothing a picture of one pixel a point could not show, at a ninth of the work.
+    let own = picture.extent
+    let drawing = sigma < Soft.coarse ? own : CGRect(x: 0, y: 0, width: layer.bounds.width.rounded(), height: layer.bounds.height.rounded())
+    let source = sigma < Soft.coarse ? picture : picture.transformed(by: CGAffineTransform(scaleX: drawing.width / own.width, y: drawing.height / own.height))
+    let scale = Double(drawing.width / layer.bounds.width)
+    layer.contents = Soft.context.createCGImage(source.applyingGaussianBlur(sigma: sigma * scale).cropped(to: drawing), from: drawing)
     drawn = sigma
     return true
   }
@@ -865,6 +877,15 @@ final class Worn {
   var rider: Rider?
 
   private init(_ view: UIView) { self.view = view; tag = view.tag }
+
+  /// A view React Native does not take back into its pool goes without a word, and this with it.
+  deinit {
+    rider?.strip()
+    if let masking = masking { Ticker.shared.remove(masking) }
+    guard let motion = motion else { return }
+    Ticker.shared.remove(motion)
+    motion.strip()
+  }
 
   static func known(_ view: UIView) -> Worn? { objc_getAssociatedObject(view, &key) as? Worn }
   static func of(_ view: UIView) -> Worn {

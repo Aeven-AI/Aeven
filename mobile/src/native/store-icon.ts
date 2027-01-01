@@ -9,7 +9,7 @@ const ICON_SIZE = 1024
 /**
  * Cut a picture square and set it on white.
  * @param file - the picture the person chose.
- * @returns the icon, a PNG with nothing transparent; it is to be read before the next one is made.
+ * @returns the icon, a PNG with nothing transparent.
  */
 export async function iconOf(file: Blob): Promise<Blob> {
   const url = createObjectURL(file as unknown as NativeBlob)

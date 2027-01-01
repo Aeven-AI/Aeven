@@ -147,7 +147,7 @@ function parseLength(text: string, context: LengthContext): Length | undefined {
       const token = read(false)
       if (token?.op !== '*' && token?.op !== '/') { at = saved; return left }
       const right = primary()
-      if (right === undefined) return undefined
+      if (right === undefined || (token.op === '/' && right.n.px === 0)) return undefined
       if (token.op === '/') left = { n: scale(left.n, 1 / right.n.px), unitless: left.unitless }
       else left = left.unitless ? { n: scale(right.n, left.n.px), unitless: right.unitless } : { n: scale(left.n, right.n.px), unitless: false }
     }
