@@ -114,8 +114,7 @@
 
 /* The alert trigger a failed generation carries: the prompt control's own disc
  * — white face, the product's black glyph — in the frame's upper-left corner.
- * It rides above the loading sheet exactly as the prompt control does, and the
- * failure's own message lives behind it rather than in the frame. */
+ * The failure's own message lives behind it rather than in the frame. */
 .errorTrigger {
   top: 12px;
   bottom: auto;
@@ -216,12 +215,24 @@
   width: 45%;
 }
 
-/* A failed video frame has no player along its bottom edge, and the alert
-   trigger owns its upper-left corner: the prompt trigger returns to the
-   gallery's own lower-left position. */
-.frame[data-generated-video-frame][data-failed] .promptTrigger {
-  top: auto;
-  bottom: 12px;
+/* A failed generation has no image to keep room for: its frame is the row of its controls and nothing else. */
+.root[data-state='error'] .frames[data-frames] {
+  justify-content: flex-start;
+}
+
+.root[data-state='error'] .frames[data-frames] .frame {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  width: auto;
+  aspect-ratio: auto;
+  overflow: visible;
+  border-radius: 0;
+  background: none;
+}
+
+.root[data-state='error'] .frames[data-frames] .frame .promptTrigger {
+  position: static;
 }
 
 /* Headline cards: a square thumbnail with the headline beside it, one result per

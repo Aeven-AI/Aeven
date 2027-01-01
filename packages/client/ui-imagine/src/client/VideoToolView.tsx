@@ -101,7 +101,7 @@ export function VideoToolView({ block, sessionId, laterFile, t, film = false, pr
           data-generated-video-frame=""
           data-failed={failed ? '' : undefined}
           data-orientation={ratio < 1 ? 'portrait' : 'landscape'}
-          style={{ aspectRatio: String(ratio) }}
+          style={failed ? undefined : { aspectRatio: String(ratio) }}
         >
           {failed ? (
             <ErrorDetailControl title={t(film ? 'motion.failed' : 'video.failed')} message={failureMessage(block, t)} t={t} />

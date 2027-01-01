@@ -1,0 +1,5 @@
+/* Added to the web's ImageToolView.module.css. A video still being made holds only absolute layers. Natively such a frame,
+   stretched to its row, takes no height; standing at the row's start it takes its width's share, as on the web. */
+.frames[data-frames='1'] .frame {
+  align-self: flex-start;
+}

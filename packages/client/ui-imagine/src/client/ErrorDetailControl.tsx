@@ -6,10 +6,9 @@ import type {} from './locales.ts'
 import css from './ImageToolView.module.css'
 
 /**
- * The failure state of one generation call: a round alert trigger in the
- * frame's upper-left corner that opens the call's error message in the same
- * dialog the prompt control uses. The frame itself carries no message, so a
- * failed call keeps the box its image or clip would have filled.
+ * The failure state of one generation call: a round alert trigger that opens
+ * the call's error message in the same dialog the prompt control uses. It
+ * stands beside the prompt control, without the box an image or clip fills.
  * @param props.title - the localized failure the call ended in.
  * @param props.message - the error text the call reported; empty when it reported none.
  * @param props.t - the Imagine translator.
