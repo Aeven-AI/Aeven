@@ -377,6 +377,8 @@ export class DomElement extends DomTarget {
   solid = false
   /** Whether a blur in the `position: sticky` box before it shows this one on Android, which then draws as a layer of its own. */
   under = false
+  /** Whether a blur in this `position: sticky` box shows the box after it on Android. */
+  blursNext = false
   /** Whether its content is dropped while it is far from the reader; it still counts as having some. */
   skipped = false
   /** A row of a windowed list that is far from the reader: its pictures let go of their bitmaps. */

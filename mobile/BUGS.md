@@ -471,17 +471,20 @@ Asked for on 2026-12-22. The desktop app is the reference for what the app can d
   scrolls. i think it could be improved so it includes all screens on native"). Above two screens it jumps to one and a
   half screens before the end on purpose, as the rows on the way are not mounted (entry above). Wanted: it travels
   through every screen, as on the web, without empty ones. Changed: it travels the whole way from where the reader is, in
-  at most 2.6 s, and mounts the rows on the way from both ends. What is not mounted in time is passed over at top speed
-  (`rows.ts` `fill`, `document.ts` `glide`, `Glide` in both `MotionModule`s). Measured on the simulators, no frame with an
-  empty row: iPhone 32 of 32 rows over 11 screens, 80 of 80 over 28, 85 of 240 over 66; Android 32 of 32 over 13, 60 of 80
-  over 32, 70 of 240 over 70. So a very long chat still passes over its middle. Not yet seen on a phone.
+  at most 4 s. The rows it ends on mount first, then the ones next ahead of the reader, 24 at a time, and it takes 30 ms
+  longer for each screen that has to mount (`rows.ts` `mountWay`, `fill`; `Glide` in both `MotionModule`s). 24 screens below
+  the reader mount at rest and stay. Measured on the simulators, started one second after the chat opened: no row passed
+  over and none missing on arrival, Android over 32, 69 and 95 screens (1.7, 2.9 and 3.6 s), iPhone over 28, 62 and 85; films
+  on Android without an empty frame. Android's memory levels off near 570 MB over six trips through 95 screens, from 220
+  before the first. Not yet seen on a phone.
 - [~] Switching the appearance between light, dark and system lags (user 2027-01-01: "also the appearnce light dat and
   systme ode switch lags a ton!!"). Every mounted element was restyled at once. Now what is in the window is, and far rows
   and closed sidebars (`stands-aside`) follow in the next half second, a few per frame (`elements.tsx` `restylePage`,
   `canWait`). iPhone simulator, signed out: 115 ms before, 18 to 31 ms after. Android emulator, signed in: 91 ms with the
   sidebars restyled at once, 47 ms after. First switch of the system's theme after a start on Android: 261 ms before the
-  insets were compared side by side, about 90 ms after; once per start a second frame of 80 to 110 ms follows, cause
-  unknown. No wrong colour in any check. The switch in Settings was not tried, nor a phone.
+  insets were compared side by side, about 90 ms after. A second frame of 80 to 110 ms followed the first
+  switch in every chat with code: the box under a code block's blurred title became a layer only when it was drawn again, and
+  mounted its code anew. It is one from its first drawing now (`blursNext`), which also shows that blur from the start. No wrong colour in any check. The switch in Settings was not tried, nor a phone.
 - [~] Streamed words: each piece of a reply rendered every earlier word again, and each word stayed a run of its own in the
   paragraph after its fade, which costs Android's text layout time with the square of their number. Now an element with the
   same props is left alone, and a word joins the text around it once it stands in full (`fade.tsx`). Per piece at 50, 150
