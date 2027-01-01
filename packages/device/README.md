@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The device group lets a session see and drive the iOS Simulators and Android Emulators on the machine Aeven runs on, from the model's `device_*` tools and from the right sidebar's Device pane. Hosts join through `ctx.devices`, and the shipped composition registers this machine. Nothing installs or starts until the user enables device support in the pane, and model control is a second, separate consent. Three packages split the family: the service that owns sessions and consent, the host that runs the toolchain, and the tools.
+The device group lets a session see and drive the iOS Simulators and Android Emulators on the machine Aeven runs on, from the model's `device_*` tools and from the right sidebar's Device pane. Hosts join through `ctx.devices`, and the shipped composition registers this machine. Nothing installs or starts until the user enables device support in the pane, and model control is a second, separate consent that the pane's setup or a question in the chat grants. Three packages split the family: the service that owns sessions and consent, the host that runs the toolchain, and the tools.
 
 ## Table of Contents
 
@@ -26,7 +26,7 @@ The seam package owns device sessions and consent; the other two packages provid
 |---|---|
 | [`device/`](device/README.md) | Owns `ctx.devices`: host registration, per-session device sessions, the consent switches, and the authenticated hub proxy a device screen reaches the browser through |
 | [`device-local/`](device-local/README.md) | The host that is this machine: supervises `expo-device-hub` and the `agent-device` daemon for the local simulators and emulators |
-| [`tool-device/`](tool-device/README.md) | The model-facing `device_list`, `device_open`, `device_screenshot`, and `device_close` tools |
+| [`tool-device/`](tool-device/README.md) | The model-facing `device_list`, `device_open`, `device_screenshot`, `device_close`, and `device_revoke_access` tools |
 
 <a id="related-documentation"></a>
 ## Related documentation

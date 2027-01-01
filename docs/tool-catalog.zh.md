@@ -56,7 +56,7 @@
 | `@aeven/tool-desktop-handoff` | `offer_desktop` | `ctx.tools`, `ctx.agents`, `a desktop-handoff/offer listener (execution time)` | `tool/call`, `tool/result` | - | Aeven Web mounts it: the call opens the Available in Aeven Desktop dialog in the window showing the session and changes nothing on the Host. |
 | `@aeven/tool-location` | `get_location` | `ctx.tools`、`ctx.agents`、`a location/request listener (execution time)` | `tool/call`、`tool/result` | - | get_location 由显示该会话的客户端在读者做出选择后应答；该调用受工具超时上限约束。 |
 | `@aeven/tool-capability` | `capability_manage` | `ctx.tools`、`ctx.systemPrompt`、`ctx.capabilities`、`ctx.llm`、`ctx.memory (default store)`、`an Agent whose session has an owner at execution time` | `tool/call`、`tool/result`、`capabilities/changed for the capabilities store`、`long-term memory for a learned procedure under the default store` | - | 注册的 action 取决于加载时的 `store` 配置：默认的 `memory` 会把学到的流程保存为长期记忆，且只注册 `learn` 与 `import`；`capabilities` 则把它保存为能力文件，并注册 list、view、learn、update、write_file、report、retire 与 restore。学习器与流程回忆都运行在同一包内，本身不贡献任何工具。 |
-| `@aeven/tool-device` | `device_close`、`device_list`、`device_open`、`device_screenshot` | `ctx.tools`、`ctx.devices (execution time)`、`ctx.attachments + ctx.llm on an image-capable route (device_screenshot)`、`a calling Agent for per-session device ownership` | `tool/call`、`tool/result`、`the session's device pane state`、`a durable image attachment for a screenshot` | - | 这 4 个工具在每个 Host 上都会注册；缺少 `ctx.devices`、关闭设备支持或没有 agent 访问权限的部署会返回各自的固定语句，而不是隐藏该工具。驱动设备要通过 `device_open` 返回的 agent-device CLI，而不是为每种设备操作提供一个工具。 |
+| `@aeven/tool-device` | `device_close`, `device_list`, `device_open`, `device_revoke_access`, `device_screenshot` | `ctx.tools`, `ctx.devices (execution time)`, `ctx.userQuestions while agent access is off (execution time)`, `ctx.attachments + ctx.llm on an image-capable route (device_screenshot)`, `a calling Agent for per-session device ownership` | `tool/call`, `tool/result`, `the session's device pane state`, `a durable image attachment for a screenshot` | - | All five tools register on every host; a deployment without `ctx.devices` or with device support turned off answers with its own fixed sentence instead of hiding the tool. While agent access is off, every tool but `device_revoke_access` asks the user for it through `ctx.userQuestions`. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation. |
 | `@aeven/tool-elevation` | - | `ctx.tools`、`ctx.approval`、`ctx.subprocess`、`a Windows host` | `tool/call`、`tool/result` | `elevated` | 仅限 Windows 的工具：用户在 Aeven 中批准这次运行，并在操作系统的授权提示中再次批准；拒绝会使调用失败，而不会以调用方自身的权限运行该命令。在非 Windows 上挂载本包的组合不会向模型提供任何内容。 |
 | `@aeven/tool-image-search` | `find_images`, `show_map` | `ctx.tools`, `ctx.attachments`, `ctx.llm`, `ctx.web (execution time)` | `tool/call`, `one durable image attachment per photograph or card`, `tool/result` | - | `find_images` reads Wikimedia Commons first and the web seam second, so a deployment without a web provider still answers and cites what Commons holds. Every photograph and news card becomes a durable image attachment the client shows in the transcript. |
 | `@aeven/tool-mail` | `mail_accounts`、`mail_read`、`mail_search`、`mail_send`、`mail_update` | `ctx.tools`、`ctx.mail`、`a session owner with at least one usable mail account`、`a calling Agent for account addressing and approval routing` | `tool/call`、`tool/result`、`mail folder and message changes through ctx.mail`、`a saved attachment file inside the workspace` | - | 只有当某个 agent 的会话所有者至少有一个可用邮箱账户时，这些工具才会为该 agent 注册，因此未登录的会话或没有邮箱的所有者看不到任何邮件工具；发送与永久删除通过 ctx.approval 询问，其他策略给出的拒绝仍然优先。 |
@@ -4330,6 +4330,19 @@ get_location 由显示该会话的客户端在读者做出选择后应答；该�
 
 来源：[`packages/device/tool-device/src/index.ts`](../packages/device/tool-device/src/index.ts)
 
+### `device_revoke_access`
+
+Turn off your own access to the user's simulators and emulators. Call it when the user asks you to stop controlling their devices. You cannot turn access back on: a later device tool call asks the user first.
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+来源：[`packages/device/tool-device/src/index.ts`](../packages/device/tool-device/src/index.ts)
+
 ### `device_screenshot`
 
 捕获本会话旁已打开设备的当前画面。用它查看用户所看到的内容；点击与文本输入请使用 device_open 返回的 agent-device 命令。
@@ -4352,7 +4365,7 @@ get_location 由显示该会话的客户端在读者做出选择后应答；该�
 
 来源：[`packages/device/tool-device/src/index.ts`](../packages/device/tool-device/src/index.ts)
 
-这 4 个工具在每个 Host 上都会注册；缺少 `ctx.devices`、关闭设备支持或没有 agent 访问权限的部署会返回各自的固定语句，而不是隐藏该工具。驱动设备要通过 `device_open` 返回的 agent-device CLI，而不是为每种设备操作提供一个工具。
+All five tools register on every host; a deployment without `ctx.devices` or with device support turned off answers with its own fixed sentence instead of hiding the tool. While agent access is off, every tool but `device_revoke_access` asks the user for it through `ctx.userQuestions`. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation.
 
 <a id="aeventool-elevation"></a>
 

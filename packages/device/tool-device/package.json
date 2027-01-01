@@ -32,6 +32,7 @@
     "@aeven/host-app-preview": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/tools": "workspace:^",
+    "@aeven/user-questions": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "devDependencies": {
@@ -40,6 +41,7 @@
     "@aeven/host-app-preview": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/tools": "workspace:^",
+    "@aeven/user-questions": "workspace:^",
     "@aeven/util-values": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
