@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-a-tree-walk-reads-names-not-metadata.md
+2027-01-01-a-tree-walk-reads-names-not-metadata.md: b2ae2fab83137346bc9fafc6b070aff61016fd7e
+2027-01-01-a-tree-walk-reads-names-not-metadata.zh.md: ea3cd7a8e4617a382c39bb1015b10fa30a986614

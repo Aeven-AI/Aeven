@@ -7,7 +7,7 @@
  * @module
  */
 
-import { RangeSet, StateEffect, StateField, type ChangeSpec, type Extension, type Range, type Text } from '@codemirror/state'
+import { RangeSet, StateEffect, StateField, type ChangeSpec, type EditorState, type Extension, type Range, type Text } from '@codemirror/state'
 import { Decoration, EditorView, GutterMarker, WidgetType, gutter, type DecorationSet } from '@codemirror/view'
 import { Chunk, diff } from '@codemirror/merge'
 
@@ -156,6 +156,9 @@ let nextId = 1
 export const marks = StateField.define<{ readonly held: readonly HeldMark[]; readonly open: number | null }>({
   create: () => ({ held: [], open: null }),
   update(value, transaction) {
+    // The same value tells readers that nothing moved, so a caret move redraws no mark.
+    const acted = transaction.effects.some(effect => effect.is(addChangeMarks) || effect.is(dropMark) || effect.is(toggleMark))
+    if (!acted && (!transaction.docChanged || value.held.length === 0)) return value
     let held: HeldMark[] = transaction.docChanged
       ? value.held.map(mark => ({
         ...mark,
@@ -194,6 +197,34 @@ class ChangeBar extends GutterMarker {
     return bar
   }
 }
+
+/**
+ * The margin bars of every marked line.
+ * @param state - the editor state.
+ * @returns one bar per line of each mark, in document order.
+ */
+function barsOf(state: EditorState): RangeSet<GutterMarker> {
+  const { doc } = state
+  const bars: Array<Range<GutterMarker>> = []
+  for (const mark of state.field(marks).held) {
+    const first = doc.lineAt(Math.min(mark.from, doc.length))
+    if (mark.kind === 'removed') {
+      bars.push(new ChangeBar(mark.kind, mark.id).range(first.from))
+      continue
+    }
+    for (let line = first; ; line = doc.line(line.number + 1)) {
+      bars.push(new ChangeBar(mark.kind, mark.id).range(line.from))
+      if (line.to >= mark.to || line.number === doc.lines) break
+    }
+  }
+  return RangeSet.of(bars, true)
+}
+
+/** The margin bars, built again only when a mark or the text changed: the gutter asks for them on every view update. */
+const bars = StateField.define<RangeSet<GutterMarker>>({
+  create: barsOf,
+  update: (value, { state, startState }) => state.field(marks) === startState.field(marks) ? value : barsOf(state),
+})
 
 /** The lines a mark's review shows as they were, with its actions. */
 class ChangeReview extends WidgetType {
@@ -275,25 +306,11 @@ export function changeMarks(labels: ChangeMarkLabels): Extension {
   })
   return [
     marks,
+    bars,
     decorations,
     gutter({
       class: 'cm-changeGutter',
-      markers: (view) => {
-        const { doc } = view.state
-        const bars: Array<Range<GutterMarker>> = []
-        for (const mark of view.state.field(marks).held) {
-          const first = doc.lineAt(Math.min(mark.from, doc.length))
-          if (mark.kind === 'removed') {
-            bars.push(new ChangeBar(mark.kind, mark.id).range(first.from))
-            continue
-          }
-          for (let line = first; ; line = doc.line(line.number + 1)) {
-            bars.push(new ChangeBar(mark.kind, mark.id).range(line.from))
-            if (line.to >= mark.to || line.number === doc.lines) break
-          }
-        }
-        return RangeSet.of(bars, true)
-      },
+      markers: view => view.state.field(bars),
       domEventHandlers: {
         mousedown: (view, line) => {
           const mark = view.state.field(marks).held.find((candidate) => {

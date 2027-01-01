@@ -1935,7 +1935,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       listed += 1
       // A directory that vanished or refuses listing mid-walk is skipped; the
       // rest of the tree still answers.
-      const children = await this.ctx.fs.listDir(next.target, signal).catch(() => [])
+      const children = await this.ctx.fs.listNames(next.target, signal).catch(() => [])
       for (const child of children) {
         const path = next.path === '' ? child.name : `${next.path}/${child.name}`
         if (child.type === 'directory' && !skip.has(child.name)) queue.push({ target: child.target, path })

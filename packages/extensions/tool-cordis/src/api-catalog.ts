@@ -2212,6 +2212,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one entry per direct child, in stable name order.',
       },
       {
+        signature: 'listNames(target: FsTarget, signal?: AbortSignal): Promise<FsDirName[]>',
+        description: 'List direct children as listDir does, for a caller that reads only names, types, and targets, such as a walk of a whole tree. A backend overrides this when it can answer without reading each child\'s metadata.',
+        parameters: [{ name: 'target', description: 'the resolved directory target.' }, { name: 'signal', description: 'aborts the listing.' }],
+        returns: 'one entry per direct child, in the order and with the types {@link listDir} gives.',
+      },
+      {
         signature: 'abstract writeText( target: FsTarget, content: string, expected?: FsWriteIntent, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy, ): Promise<FsWriteOutcome>',
         description: 'Atomically create or replace UTF-8 text. `expected` guards intent and staleness; omission allows unconditional overwrite.',
         parameters: [{ name: 'target', description: 'the resolved target to write.' }, { name: 'content', description: 'the full new file content.' }, { name: 'expected', description: 'the write intent guarding the write; omit for unconditional.' }, { name: 'signal', description: 'aborts before atomic publication takes effect.' }, { name: 'sandboxPolicy', description: 'the per-call mode and workspace root this write runs under; a sandboxing backend fences the write by it, the bare backend ignores it. Omit to leave the backend its own default.' }],
@@ -9093,6 +9099,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'FsDirEntry',
     declaration: 'export interface FsDirEntry {\n    name: string;\n    type: \'file\' | \'directory\' | \'other\';\n    target: FsTarget;\n    version?: FsVersion;\n    size?: number;\n}',
+  },
+  {
+    name: 'FsDirName',
+    declaration: 'export type FsDirName = Pick<FsDirEntry, \'name\' | \'type\' | \'target\'>;',
   },
   {
     name: 'FsEditOutcome',
