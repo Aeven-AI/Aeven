@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
+import { finished } from 'node:stream/promises'
 import {
   DESKTOP_HOST_PROTOCOL_VERSION,
   DESKTOP_PIPE_CHUNK_BYTES,
@@ -21,6 +22,12 @@ import {
   type DesktopHostResponseFrame,
 } from './host-protocol.ts'
 import { hostProxyRoutesFor, type ChromiumProxyResolver } from './system-proxy.ts'
+
+/** How long the child's error output may stay open after its exit: a process it started can inherit the pipe. */
+const STDERR_DRAIN_MS = 1_000
+
+/** How long a closed response pipe waits for the child's exit, which carries the cause. */
+const EXIT_REPORT_MS = 3_000
 
 interface PendingResponse {
   readonly resolve: (response: Response) => void
@@ -190,12 +197,18 @@ export class DesktopHostProcess {
     child.stdout?.pipe(process.stdout)
     responsePipe.on('data', (chunk: Buffer) => { this.acceptResponseBytes(chunk) })
     responsePipe.once('end', () => {
+      let failure: Error
       try {
         this.responseDecoder.finish()
-        this.fail(new Error('avn desktop host response pipe ended'))
+        failure = new Error('avn desktop host response pipe ended')
       } catch (error) {
-        this.fail(errorOf(error, 'avn desktop host response pipe failed'))
+        failure = errorOf(error, 'avn desktop host response pipe failed')
       }
+      // No request can be answered any more, and a Host that waits to read its next one cannot exit.
+      requestPipe.destroy()
+      // A dying Host closes this pipe before its exit is reported. The exit names the cause, so it reports first;
+      // the pipe failure stands only for a child that closed the pipe and kept running.
+      void exitsWithin(this.exitPromise ?? Promise.resolve(), EXIT_REPORT_MS).then(() => { this.fail(failure) })
     })
     requestPipe.once('error', (error) => { this.fail(error) })
     responsePipe.once('error', (error) => { this.fail(error) })
@@ -208,12 +221,17 @@ export class DesktopHostProcess {
       this.handleMessage(message)
     })
     child.once('error', (error) => { this.fail(error) })
+    const stderrRead = child.stderr === null ? Promise.resolve() : finished(child.stderr).catch(() => undefined)
     this.exitPromise = new Promise<void>((resolve) => {
-      child.once('exit', (code) => {
-        const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
-        if (code !== 0 && code !== null) this.fail(new Error(`avn desktop host exited with ${String(code)}${suffix}`))
-        else this.fail(new Error(`avn desktop host stopped${suffix}`))
-        resolve()
+      child.once('exit', (code, signal) => {
+        // The exit can arrive before the last of the error output, which holds the reason for a crash.
+        void settlesWithin(stderrRead, STDERR_DRAIN_MS).then(() => {
+          const suffix = this.stderr.trim() === '' ? '' : `: ${this.stderr.trim()}`
+          const how = signal !== null ? `stopped by ${signal}`
+            : code === 0 || code === null ? 'stopped' : `exited with ${String(code)}`
+          this.fail(new Error(`avn desktop host ${how}${suffix}`))
+          resolve()
+        })
       })
     })
     return this.readyPromise

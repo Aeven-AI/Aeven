@@ -263,7 +263,22 @@ function onRequestFrame(frame) {
 function onRequestFrame() {}
 process.exit(0)
 `), tmpdir())
-    await expect(earlyExit.start()).rejects.toThrow(/response pipe ended/u)
+    await expect(earlyExit.start()).rejects.toThrow(/host stopped/u)
+  })
+
+  it.each([
+    ['exits with an error', 'process.exit(3)', /host exited with 3: the store is broken/u],
+    ['is stopped by a signal', "process.kill(process.pid, 'SIGKILL')", /host stopped by SIGKILL: the store is broken/u],
+    // Windows has no signals: a process stopped that way exits with a code.
+  ].slice(0, process.platform === 'win32' ? 1 : 2) as Array<[string, string, RegExp]>)('names the cause when the Host %s', async (_how, end, message) => {
+    // The byte pipe closes first and the error output arrives last, as they can for a Host that crashes.
+    const host = new DesktopHostProcess(process.execPath, projectWithHost(`
+function onRequestFrame() {}
+closeSync(4)
+process.stderr.write('the store is broken')
+setTimeout(() => { ${end} }, 50)
+`), tmpdir())
+    await expect(host.start()).rejects.toThrow(message)
   })
 
   it('runs the Host from its working directory rather than its profile', async () => {
