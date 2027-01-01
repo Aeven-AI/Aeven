@@ -1886,7 +1886,9 @@ describe('attachments of synced conversations', () => {
     const id = storeA.hold(new Uint8Array([7, 7, 7]))
     const homeA = new MemoryPersistence()
     homeA.start('unrelated', Date.now(), 1)
-    const a = new SessionMirror(OWNER, network.device().asSync(), homeA as never, tuning, vi.fn(), storeA as never)
+    // Without its own scans the device publishes the attachment only for the request, never with the changed conversation.
+    const asked = { ...tuning, scanMs: 0 }
+    const a = new SessionMirror(OWNER, network.device().asSync(), homeA as never, asked, vi.fn(), storeA as never)
     const quick = { ...tuning, attachmentWaitMs: 50 }
     const storeB = new MemoryAttachments()
     const b = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, quick, vi.fn(), storeB as never)
@@ -1896,15 +1898,15 @@ describe('attachments of synced conversations', () => {
     const reads = vi.spyOn(homeA, 'readFrom')
     const searches = (): number => reads.mock.calls.filter(([session, from]) => session === 'unrelated' && from === 0).length
     await expect(b.fetchAttachment(id)).resolves.toBe(false)
+    await vi.waitFor(() => { expect(searches()).toBeGreaterThan(0) }, { timeout: 4_000 })
     const first = searches()
-    expect(first).toBeGreaterThan(0)
     // The device repeats its request for as long as the attachment is missing.
     await expect(b.fetchAttachment(id)).resolves.toBe(false)
     await expect(b.fetchAttachment(id)).resolves.toBe(false)
     expect(searches()).toBe(first)
     // A conversation that changed may cite it now, so it is read again.
     await homeA.append('unrelated', [{ seq: homeA.logs.get('unrelated')!.events.length, type: 'note', data: { attachmentId: id } }] as never)
-    await expect(b.fetchAttachment(id)).resolves.toBe(true)
+    await vi.waitFor(async () => { expect(await b.fetchAttachment(id)).toBe(true) }, { timeout: 4_000 })
     expect(searches()).toBeGreaterThan(first)
   })
 

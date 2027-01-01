@@ -79,6 +79,8 @@ export interface CurrentBuild {
   readonly folder: string
   /** Names the build: its index page's time and size. */
   readonly tag: string
+  /** The source the build was found current for, as its {@link Source.stamp}. */
+  readonly stamp: string
 }
 
 /**
@@ -166,7 +168,7 @@ export async function currentBuild(project: DevProject, limit: number): Promise<
     // did at its change time, long after it was written.
     const arrived = index.ctimeMs - index.mtimeMs > ARRIVAL_MS ? index.ctimeMs + ARRIVAL_MS : index.ctimeMs
     if (source.changedAt >= index.mtimeMs || source.movedAt > arrived) return undefined
-    return { folder, tag: `${String(index.mtimeMs)}:${String(index.size)}` }
+    return { folder, tag: `${String(index.mtimeMs)}:${String(index.size)}`, stamp: source.stamp }
   } catch {
     // No build, or one being written now.
     return undefined
@@ -177,14 +179,16 @@ export async function currentBuild(project: DevProject, limit: number): Promise<
  * Wait for a project's source to change.
  * @param root - the project folder.
  * @param limit - the most source files read.
+ * @param known - the {@link Source.stamp} of the source as last seen; a source that differs from it has changed already.
+ * Undefined waits for a change to the source as it is now.
  * @param signal - ends the wait.
  * @returns `changed` once a source file was added, removed or written, or the signal aborted; `unknown` at once when the
  * source cannot be read or followed.
  */
-async function sourceChanged(root: string, limit: number, signal: AbortSignal): Promise<'changed' | 'unknown'> {
+async function sourceChanged(root: string, limit: number, known: string | undefined, signal: AbortSignal): Promise<'changed' | 'unknown'> {
   const before = await readSource(root, limit)
   if (before === undefined) return 'unknown'
-  if (signal.aborted) return 'changed'
+  if (signal.aborted || (known !== undefined && before.stamp !== known)) return 'changed'
   const watchers: FSWatcher[] = []
   let timer: NodeJS.Timeout | undefined
   let done = (): void => {}
@@ -276,7 +280,8 @@ export class BuildPages {
     let failed = false
     let changed = now === undefined
     for (;;) {
-      if (!changed && await sourceChanged(project.root, limit, signal) === 'unknown' && failed) return false
+      // The build was found current for one source, and a change since then counts although nothing followed it yet.
+      if (!changed && await sourceChanged(project.root, limit, failed ? undefined : now?.stamp, signal) === 'unknown' && failed) return false
       if (signal.aborted) return false
       if (await start(project)) return true
       failed = true
