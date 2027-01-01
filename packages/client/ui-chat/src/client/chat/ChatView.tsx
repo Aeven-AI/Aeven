@@ -7,17 +7,17 @@ import { MemberNamesContext } from './member-names.ts'
 import type { PendingSubmission } from '@aeven/api-session-controller/client'
 import type { ImageAttachmentRef } from '@aeven/attachment'
 import type { RenderMessageImages } from '@aeven/client-ui-conversation/client'
-import { Button, IconChevronDownOutline14, Modal, Spinner, TextAnimationContext } from '@aeven/client-ui-primitives'
+import { Button, IconChevronDownOutline14, Modal, Spinner, TextAnimationContext, useSafetyActions } from '@aeven/client-ui-primitives'
 import type { ChatViewSlotProps, UserActionOwnerProps } from '../contract/slots.ts'
 import type { ChatSnapshot } from '../contract/snapshot.ts'
 import { MissingFileError } from '../contract/missing-file.ts'
 import type { ChatNode } from '../contract/chat-nodes.ts'
 import { turnImagesOf } from '../contract/turn-images.ts'
-import { PendingSteeringBubble, PendingSubmissionBubble, QueuedMessageBubble } from './MessageItem.tsx'
+import { otherSender, PendingSteeringBubble, PendingSubmissionBubble, QueuedMessageBubble, readerAccount } from './MessageItem.tsx'
 import { latestTranscriptSend, TurnPendingRow } from './TurnProcessNodeView.tsx'
 import { ChatNodeSeat } from './ChatNodeSeat.tsx'
 import { TurnRail } from './TurnRail.tsx'
-import { turnRailMarks, type TurnRailMark } from './turn-rail-marks.ts'
+import { turnRailMarks, withoutBlockedWords, type TurnRailMark } from './turn-rail-marks.ts'
 import { callsAeven } from '@aeven/session/group'
 import type { SessionSeq } from '@aeven/session/types'
 import a11yCss from './accessibility.module.css'
@@ -263,6 +263,28 @@ function groupChatOf(order: readonly string[], nodes: ChatSnapshot['nodes']): bo
     const node = nodes.get(key)
     return node?.kind === 'user' && (node.data as ChatNode<'user'>['data']).group === true
   })
+}
+
+/**
+ * The loaded turns people the reader blocked wrote in.
+ * @param order - the rows in flow order.
+ * @param nodes - the rows by key.
+ * @param blocked - the blocked people's account ids.
+ * @returns the turns joined by commas, so equal answers compare equal; undefined when no loaded row is another member's.
+ */
+function blockedTurnsOf(order: readonly string[], nodes: ChatSnapshot['nodes'], blocked: ReadonlySet<string>): string | undefined {
+  const turns = new Set<number>()
+  let shared = false
+  const reader = readerAccount()
+  for (const key of order) {
+    const node = nodes.get(key)
+    if (node?.kind !== 'user' && node?.kind !== 'steering') continue
+    const sender = otherSender((node.data as ChatNode<'user' | 'steering'>['data']).source, reader)
+    if (sender === undefined) continue
+    shared = true
+    if (blocked.has(sender.account) && (node.location.kind === 'turn' || node.location.kind === 'step')) turns.add(node.location.turn.turn)
+  }
+  return shared ? [...turns].join(',') : undefined
 }
 
 type ChatNodeListProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey' | 'submission'> & {
@@ -1008,10 +1030,15 @@ export const ChatView = memo(function ChatView({
   // `timeline.turnOrder` is reference-stable and moves only when a turn enters
   // or leaves, so this recomputes on real membership changes rather than on
   // every streaming delta.
-  const railMarks = useMemo(
-    () => turnRailMarks(turnOutline, new Set(timeline.turnOrder)),
-    [turnOutline, timeline.turnOrder],
+  const blocked = useSafetyActions()?.blocked
+  const blockedTurns = useMemo(
+    () => blocked === undefined || blocked.size === 0 ? undefined : blockedTurnsOf(order, nodeStore, blocked),
+    [blocked, order, nodeStore],
   )
+  const railMarks = useMemo(() => {
+    const marks = turnRailMarks(turnOutline, new Set(timeline.turnOrder))
+    return blockedTurns === undefined ? marks : withoutBlockedWords(marks, new Set(blockedTurns.split(',').filter(turn => turn !== '').map(Number)))
+  }, [turnOutline, timeline.turnOrder, blockedTurns])
   railMarksRef.current = railMarks
   /** The tracking effect's mark resolver, rerun when the marks it resolves against change. */
   const publishMarkRef = useRef<() => void>(() => {})

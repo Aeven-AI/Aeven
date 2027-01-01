@@ -1,0 +1,32 @@
+/* At the far end of the person's line. */
+.root {
+  flex: none;
+  margin-left: auto;
+}
+
+/* The round icon button of a member's row in the Work together dialog. */
+.trigger {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.trigger:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.trigger svg {
+  width: 16px;
+  height: 16px;
+}

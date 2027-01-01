@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { publishSafetyActions, type SafetyActions } from '@aeven/client-ui-primitives'
 import { bindSnapshotSelector, makeTranslate } from '@aeven/client-test-runtime'
 import type {
   SessionListState, SessionSummary,
@@ -22,7 +23,10 @@ import { WorkspaceHeaderActions } from '../src/client/HeaderActions.tsx'
 import { WorkspaceBrowser } from '../src/client/rows/WorkspaceBrowser.tsx'
 import { zh } from '../src/client/locales.ts'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  publishSafetyActions(undefined)
+})
 const scrollIntoView = vi.fn()
 beforeEach(() => {
   localStorage.clear()
@@ -1544,6 +1548,36 @@ describe('WorkspaceBrowser', () => {
         expect(dialog.textContent).toContain('Elizabeth')
         expect(dialog.querySelector('[role="status"], [aria-busy="true"]')).toBeNull()
         await waitFor(() => { expect(together.load).toHaveBeenCalledTimes(2) })
+      })
+
+      it('offers Report and Block on every other member in the iPhone and iPad app only', async () => {
+        const together = togetherWith(owned())
+        mount({ useWorkspaces: hook(workspaceState([shared])), canSendCopy: () => true, together })
+        await waitFor(() => { expect(together.load).toHaveBeenCalled() })
+        fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: '共同协作' }))
+        await waitFor(() => { expect(together.load).toHaveBeenCalledTimes(2) })
+        const dialog = screen.getByRole('dialog')
+        const before = dialog.innerHTML
+        const actions: SafetyActions = {
+          labels: { report: 'Report', block: 'Block', blocked: 'Blocked', more: name => `More for ${name}` },
+          blocked: new Set(['u-client']), report: vi.fn(), block: vi.fn(),
+        }
+        act(() => { publishSafetyActions({ ...actions, blocked: new Set() }) })
+        expect(within(dialog).getAllByRole('button', { name: /^More for/ })).toHaveLength(1)
+        fireEvent.click(within(dialog).getByRole('button', { name: 'More for Elizabeth' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Report' }))
+        expect(actions.report).toHaveBeenCalledWith({ kind: 'person', subject: { userId: 'u-client', projectId: 'p1' } })
+        fireEvent.click(within(dialog).getByRole('button', { name: 'More for Elizabeth' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Block' }))
+        expect(actions.block).toHaveBeenCalledWith({ userId: 'u-client', name: 'Elizabeth', projectId: 'p1' }, undefined)
+        // Once blocked the row says so, and its menu no longer offers Block.
+        act(() => { publishSafetyActions(actions) })
+        expect(dialog.textContent).toContain('Blocked')
+        fireEvent.click(within(dialog).getByRole('button', { name: 'More for Elizabeth' }))
+        expect(screen.queryByRole('menuitem', { name: 'Block' })).toBeNull()
+        act(() => { publishSafetyActions(undefined) })
+        expect(dialog.innerHTML).toBe(before)
       })
 
       it('offers its owner Transfer to one of its members, who stays named in the dialog', async () => {

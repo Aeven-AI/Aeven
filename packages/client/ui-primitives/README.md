@@ -39,6 +39,10 @@ Modal footers stack three or more actions full width in their original order. Se
 
 `DisclosureRow` defaults to `trailingChevron`: the leading icon stays visible, and the right chevron appears only on hover or while expanded.
 
+### Report and block
+
+`useSafetyActions()` answers the report and block actions [`ui-safety`](../ui-safety/README.md) publishes in the iPhone and iPad app, and undefined everywhere else, where `PersonSafetyMenu` and the viewer's Report button render nothing.
+
 ### Rendering agent output
 
 `MarkdownText` renders untrusted GFM and TeX math through the [HyperMarkdown](../hypermarkdown/README.md) engine, blocks unsafe link and image schemes, and can turn resolved file mentions into explicit controls. A link whose destination has no scheme names a local file, never a page of this app: it opens through the caller's `fileLinks` resolver, and without one, or when the resolver declines, it renders as its text, so a click never asks this app's origin for the path. Raw HTML is never parsed, so authored markup reaches the reader as characters rather than elements, and a ```` ```mermaid ```` fence renders as a diagram pinned to Mermaid's strict security level. While a reply streams the component writes only the appended text into the engine's store, which caches per code line, table row, and list item; finalization calls the engine's streaming finalize operation, whose external-store hook publishes and retains the final animated render. `TerminalBlock`, `ReadBlock`, `DiffBlock`, `SearchBlock`, and `WebBlock` render the matching tool-result intent with copy controls, overflow handling, and ANSI processing where applicable. `JsonTree` and `JsonBlock` inspect JSON values read-only, while `projectUserText` projects sent user text into inline plain runs and reference chips for the message bubble and queue rows; given a shared chat's member names, it marks `@Name` as a member mention chip without an icon that outranks a file reference starting at the same `@`.

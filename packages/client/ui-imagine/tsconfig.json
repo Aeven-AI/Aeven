@@ -24,6 +24,9 @@
       "path": "../locale"
     },
     {
+      "path": "../store"
+    },
+    {
       "path": "../ui-commands"
     },
     {

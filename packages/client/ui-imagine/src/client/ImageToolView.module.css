@@ -121,6 +121,12 @@
   bottom: auto;
 }
 
+/* The report control: the prompt control's disc, at the frame's right edge. */
+.reportTrigger {
+  left: auto;
+  right: 12px;
+}
+
 /* The prompt dialog: the connectors skill popup's card — a sheet centred under
    the modal mask, its title row over one scrolling body. The attribute
    selector outranks the primitive's own card width, padding and gap, which a

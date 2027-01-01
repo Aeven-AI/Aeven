@@ -7,8 +7,9 @@
  */
 import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { makeTranslate } from '@aeven/client-test-runtime'
+import { publishSafetyActions } from '@aeven/client-ui-primitives'
 import type { Artifact, ArtifactCursor, ArtifactId, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
 import { ArtifactsPage } from '../src/client/ArtifactsPage.tsx'
 import { en } from '../src/client/locales.ts'
@@ -42,6 +43,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup()
+  publishSafetyActions(undefined)
   history.replaceState(null, '', '/created')
 })
 
@@ -65,6 +67,7 @@ function mount(
   previewUrls: (artifact: Artifact) => readonly string[] = () => [],
   prepareFilm: (artifact: Artifact) => void = () => {},
   shareLinks: () => unknown = () => undefined,
+  originalUrl: (artifact: Artifact) => string | undefined = () => undefined,
 ) {
   const open = vi.fn()
   render(
@@ -79,7 +82,7 @@ function mount(
       search={search}
       lastList={lastList}
       shareLinks={shareLinks}
-      originalUrl={() => undefined}
+      originalUrl={originalUrl}
       openFile={() => {}}
       readText={async () => ''}
       lightboxLabels={() => ({})}
@@ -296,5 +299,33 @@ describe('video cards', () => {
     fireEvent.mouseLeave(cardOf('hover.mp4'))
     await waitFor(() => { expect(cardOf('hover.mp4').querySelector('video')).toBeNull() })
     expect(cardOf('hover.mp4').querySelector('img')).not.toBeNull()
+  })
+})
+
+describe('reporting a picture of the page', () => {
+  it('offers Report in the viewer in the iPhone and iPad app only', async () => {
+    const picture = artifact('vase.png', 'image')
+    mount(
+      async () => ({ items: [picture], nextCursor: null, scanned: 1, total: 1 }),
+      undefined, undefined, undefined, undefined, undefined, () => 'https://aeven.test/vase.png',
+    )
+    fireEvent.click(await screen.findByRole('link', { name: 'Open vase.png' }))
+    const viewer = await screen.findByRole('dialog')
+    const before = viewer.innerHTML
+    expect(within(viewer).queryByRole('button', { name: 'Report' })).toBeNull()
+
+    const report = vi.fn()
+    act(() => {
+      publishSafetyActions({
+        labels: { report: 'Report', block: '', blocked: '', more: () => '' }, blocked: new Set(), report, block: () => {},
+      })
+    })
+    fireEvent.click(within(viewer).getByRole('button', { name: 'Report' }))
+    expect(report).toHaveBeenCalledWith({
+      kind: 'picture', subject: { sessionId: 'session-1' }, excerpt: 'vase.png', pictures: ['https://aeven.test/vase.png'],
+    })
+
+    act(() => { publishSafetyActions(undefined) })
+    expect(viewer.innerHTML).toBe(before)
   })
 })

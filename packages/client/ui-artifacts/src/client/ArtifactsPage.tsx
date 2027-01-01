@@ -10,7 +10,7 @@ import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo
 import type { PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import {
   IconLucideGlobeCheck, IconLucideSearch, IconLucideShare2, IconLucideX, ImageLightbox, OutlineFileIcon, outlineFileKind, Spinner,
-  useNarrowerThan,
+  useNarrowerThan, useSafetyActions,
   type ImageLightboxLabels, type LightboxImage, type MarkdownLabels,
 } from '@aeven/client-ui-primitives'
 import type {} from '@aeven/client-ui-conversation/client'
@@ -461,6 +461,7 @@ export function ArtifactsPage({
   // The file whose share dialog is open over the popup or lightbox.
   const [sharing, setSharing] = useState<Artifact | undefined>(undefined)
   const links = shareLinks()
+  const safety = useSafetyActions()
   const shared = useSharedLinks(links, onPage, sharing === undefined)
   const close = useCallback(() => { setOpened(undefined) }, [])
   // A picture opens in the lightbox paging through every picture the page lists, and a clip through every clip, in the
@@ -704,6 +705,21 @@ export function ArtifactsPage({
             open: (index) => {
               const artifact = opened.artifacts[index]
               if (artifact !== undefined) setSharing(artifact)
+            },
+          }}
+          report={safety === undefined ? undefined : {
+            label: safety.labels.report,
+            open: (index) => {
+              const artifact = opened.artifacts[index]
+              const entry = opened.entries[index]
+              if (artifact === undefined || entry === undefined) return
+              const picture = entry.kind === 'video' ? entry.poster : entry.src
+              safety.report({
+                kind: 'picture',
+                subject: { sessionId: String(artifact.sessionId) },
+                excerpt: artifact.title,
+                ...picture === undefined ? {} : { pictures: [picture] },
+              })
             },
           }}
         />

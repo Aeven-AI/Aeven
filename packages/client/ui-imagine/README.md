@@ -36,6 +36,8 @@ Image generation in chat is rendered at its tool call by `ImageToolView`, regist
 
 `VideoToolView` also plays the MP4 that `render_motion` attaches. `FilmToolView`, registered for `show_motion`, shows a call whose film is a stored video, named as `film` in its metadata or added after it by a `tool/result-file` event that reaches the card as `laterFile`, and a call still running or failed, as that same video card, framed at the width and height the result recorded and worded with the film's copy. A settled call whose film is still only a page stays on the card's loader and posts once to `/api/motion/film-video`, which renders the video and adds it to the conversation; when the Host refuses, the card shows the video card's unavailable state.
 
+In the iPhone and iPad app each picture, clip and film also carries a round Report button, and a generation the content check stopped states the reason in the app's words (`blocked-media.ts`) in place of the call's text.
+
 ## Table of Contents
 
 - [Model Experience](#model-experience)

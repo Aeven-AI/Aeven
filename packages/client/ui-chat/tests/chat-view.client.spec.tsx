@@ -21,6 +21,7 @@ import type { SessionId } from '@aeven/session/types'
 import type { SessionPendingInteractionSnapshot } from '@aeven/client-ui-session/client'
 import type { KeyedSnapshotSelectorHook, SnapshotSelectorHook } from '@aeven/client-ui-slots'
 import { bindSnapshotSelector, makeTranslate } from '@aeven/client-test-runtime'
+import { publishSafetyActions } from '@aeven/client-ui-primitives'
 import { createSnapshotStore, type ObservableSnapshot } from '@aeven/client-store'
 import { EMPTY_CONVERSATION_SNAPSHOT } from '@aeven/client-ui-conversation/client'
 import { en as commonEn } from '@aeven/client-locale/src/locales/en.ts'
@@ -41,13 +42,14 @@ import { MissingFileError } from '../src/client/contract/missing-file.ts'
 import { TurnProcessNodeView } from '../src/client/chat/TurnProcessNodeView.tsx'
 import { SystemPromptNodeView } from '../src/client/chat/SystemPromptRow.tsx'
 import { formatRunDuration } from '../src/client/chat/message-chrome.ts'
-import { MAX_RAIL_MARKS } from '../src/client/chat/turn-rail-marks.ts'
+import { MAX_RAIL_MARKS, turnRailMarks, withoutBlockedWords } from '../src/client/chat/turn-rail-marks.ts'
 import { ChatSnapshotBuilder } from '../src/client/conversation-nodes/chat-snapshot-builder.ts'
 import type { TurnProcessSpec } from '../src/client/contract/turn-process.ts'
 import { chatSnapshotFixture } from './chat-snapshot-fixture.client.ts'
 
 afterEach(() => {
   cleanup()
+  publishSafetyActions(undefined)
   vi.unstubAllGlobals()
 })
 // Keyless create() persists under the bare declared key; clear between cases
@@ -1433,6 +1435,72 @@ describe('ChatView', () => {
     const mine = view.getByText('my later').closest('[data-queued]') as HTMLElement
     expect(mine.getAttribute('data-sender')).toBeNull()
     expect(within(mine).getByRole('button', { name: '编辑排队消息' })).toBeDefined()
+  })
+
+  it('takes a blocked member\'s words, and those no loaded row names a writer of, off the rail', () => {
+    const marks = turnRailMarks([1, 2, 3].map(turn => ({ turn, seq: turn * 10, prompt: `words ${turn}`, response: '' })), new Set([2, 3]))
+    expect(withoutBlockedWords(marks, new Set([3])).map(mark => mark.prompt)).toEqual(['', 'words 2', ''])
+  })
+
+  it('shows no words of a blocked member in the rail preview, and all of them where nobody is blocked', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'ada' })
+    const snapshot = chatSnapshotFixture({
+      nodes: [
+        { ...userInTurn(1, 'sent by cas', 1), source: { kind: 'user', sender: { account: 'cas', name: 'Cas Test' } } } as unknown as ConversationNode,
+        assistant(2, 'first response', 1),
+        userInTurn(4, 'sent by me', 2),
+        assistant(5, 'second response', 2),
+      ],
+      turnEnds: new Map([[1, 3], [2, 6]]),
+    })
+    const h = makeHarness({}, {}, snapshot)
+    h.setOutline(turnOutline([{ turn: 1, seq: 1, prompt: 'sent by cas' }, { turn: 2, seq: 4, prompt: 'sent by me' }]))
+    installIntersectionObserver()
+    const view = render(<h.ChatView {...h.props} />)
+    const preview = (message: number): string => {
+      fireEvent.focus(view.getByRole('button', { name: `跳转到第 ${String(message)} 条消息` }))
+      return view.getByRole('tooltip').textContent
+    }
+    expect(preview(1)).toContain('sent by cas')
+    act(() => {
+      publishSafetyActions({
+        labels: { report: '', block: '', blocked: '', more: () => '' }, blocked: new Set(['cas']), report: () => {}, block: () => {},
+      })
+    })
+    expect(preview(1)).not.toContain('sent by cas')
+    expect(preview(2)).toContain('sent by me')
+  })
+
+  it('leaves out what a blocked member wrote, only while the iPhone and iPad app publishes who is blocked', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'ada' })
+    const message = (id: string, placement: 'steering' | 'queued', account: string) => ({
+      id: id as never, messageId: `${id}-message` as never, placement, content: [{ type: 'text' as const, text: id }], preview: id, text: id,
+      sender: { account, name: account },
+    })
+    const h = makeHarness(
+      {
+        nodes: [
+          { ...user(1, 'sent by cas'), source: { kind: 'user', sender: { account: 'cas', name: 'Cas Test' } } },
+          { ...user(2, 'sent by eli'), source: { kind: 'user', sender: { account: 'eli', name: 'Eli Test' } } },
+          assistant(3, 'the reply'),
+        ],
+      },
+      { queue: [message('cas-queued', 'queued', 'cas'), message('cas-steer', 'steering', 'cas'), message('eli-queued', 'queued', 'eli')], running: true },
+    )
+    const view = render(<h.ChatView {...h.props} />)
+    const theirs = ['sent by cas', 'cas-queued', 'cas-steer']
+    for (const text of theirs) expect(view.getByText(text)).toBeDefined()
+
+    act(() => {
+      publishSafetyActions({
+        labels: { report: '', block: '', blocked: '', more: () => '' }, blocked: new Set(['cas']), report: () => {}, block: () => {},
+      })
+    })
+    for (const text of theirs) expect(view.queryByText(text)).toBeNull()
+    for (const text of ['sent by eli', 'eli-queued', 'the reply']) expect(view.getByText(text)).toBeDefined()
+
+    act(() => { publishSafetyActions(undefined) })
+    for (const text of theirs) expect(view.getByText(text)).toBeDefined()
   })
 
   it('renders Host-pending steering at the flow tail and hands off to the durable node', () => {

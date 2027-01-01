@@ -9,7 +9,8 @@
  */
 
 import { helpCenterUrl, pictureUrl, webUrl } from './config.ts'
-import { account, cloud, cloudResponse, mfa, removeAvatar, setDisplayName, setLocale as storeLocale, signOut, uploadAvatar } from './api.ts'
+import { account, cloud, cloudResponse, mfa, removeAvatar, safety, setDisplayName, setLocale as storeLocale, signOut, uploadAvatar } from './api.ts'
+import type { SafetyRoute } from './api.ts'
 import { session } from './session.ts'
 import { readInvitation, type Invitation } from './invitation.ts'
 import { tellFileCache } from './file-cache.ts'
@@ -124,6 +125,13 @@ export interface AevenReader {
    */
   readonly account: <T>(path: string, init?: RequestInit) => Promise<T>
   /**
+   * Call one of Aeven's `/api/reports` and `/api/blocks` routes as this reader.
+   * @param route - the route below `/api`, starting with `/`.
+   * @param init - method and body; the credential is supplied.
+   * @returns the decoded response body.
+   */
+  readonly safety: <T>(route: SafetyRoute, init?: RequestInit) => Promise<T>
+  /**
    * What an Install item would do on this page.
    * @returns the offer, or undefined off a phone and inside the installed app.
    */
@@ -215,6 +223,7 @@ export function publishReader(): void {
     cloud,
     cloudResponse,
     account,
+    safety,
     mfa,
     installOffer,
     installApp,

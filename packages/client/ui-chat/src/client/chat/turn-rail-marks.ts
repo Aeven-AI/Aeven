@@ -46,6 +46,17 @@ export interface TurnRailMark {
  */
 export const MAX_RAIL_MARKS = 200
 
+/**
+ * The marks without the words of people the reader blocked. The outline does not say who wrote a message, so in a chat
+ * with other members a turn the window has not loaded reads by its number too.
+ * @param marks - the rail's marks.
+ * @param turns - the loaded turns a blocked person wrote in.
+ * @returns the marks.
+ */
+export function withoutBlockedWords(marks: readonly TurnRailMark[], turns: ReadonlySet<number>): readonly TurnRailMark[] {
+  return marks.map(mark => mark.prompt !== '' && (!mark.loaded || turns.has(mark.turn)) ? { ...mark, prompt: '' } : mark)
+}
+
 const EMPTY_MARKS: readonly TurnRailMark[] = []
 
 /**

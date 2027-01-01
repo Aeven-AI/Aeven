@@ -86,12 +86,12 @@ export function imageLightboxLabels(t: (key: ImageLightboxLabelKey, params?: { v
   }
 }
 
-/** A control that acts on one image or video, for an opener showing media outside its chat: open its chat, share it. */
+/** A control that acts on one image or video: open its chat, share it, report it. */
 export interface LightboxChatAction {
   /** Accessible label and tooltip of the control. */
   label: string
   /**
-   * Act on one image or video: open its chat, or its share dialog.
+   * Act on one image or video: open its chat, its share dialog, or the report dialog.
    * @param index - the shown entry's index in `images`.
    */
   open: (index: number) => void
@@ -260,17 +260,19 @@ function LightboxIcon({ children }: { children: ReactNode }) {
  * @param props.labels - control, info, and dialog strings.
  * @param props.chat - a control left of download that opens the shown entry's chat; absent shows none.
  * @param props.share - a control left of the chat control that opens the shown entry's share dialog; absent shows none.
+ * @param props.report - a control left of the share control that opens the report dialog for the shown entry; absent shows none.
  * @param props.covered - another dialog is open over the lightbox, so its keys are that dialog's: Escape and the
  * arrow keys do nothing here while it is set.
  * @param props.onClose - dismiss callback owned by the opener; runs after the fade-out.
  * @returns the modal gallery dialog.
  */
-export function ImageLightbox({ images, index: startIndex, labels, chat, share, covered = false, onClose }: {
+export function ImageLightbox({ images, index: startIndex, labels, chat, share, report, covered = false, onClose }: {
   images: readonly LightboxImage[]
   index: number
   labels: ImageLightboxLabels
   chat?: LightboxChatAction | undefined
   share?: LightboxChatAction | undefined
+  report?: LightboxChatAction | undefined
   covered?: boolean | undefined
   onClose: () => void
 }) {
@@ -619,6 +621,16 @@ export function ImageLightbox({ images, index: startIndex, labels, chat, share, 
       </div>
 
       <div className={css.actions}>
+        {report !== undefined && (
+          <Tooltip label={report.label} side="bottom">
+            <button type="button" className={css.button} aria-label={report.label} onClick={() => { report.open(Math.min(index, count - 1)) }}>
+              {/* lucide `flag` */}
+              <LightboxIcon>
+                <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" /><path d="M4 22v-7" />
+              </LightboxIcon>
+            </button>
+          </Tooltip>
+        )}
         {share !== undefined && (
           <Tooltip label={share.label} side="bottom">
             <button type="button" className={css.button} aria-label={share.label} onClick={() => { share.open(Math.min(index, count - 1)) }}>

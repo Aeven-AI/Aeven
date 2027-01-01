@@ -8,7 +8,7 @@ import type {
 import { SessionSeq } from '@aeven/session/types'
 import {
   Button, IconCheckOutline16, IconCloseOutline16, IconEditOutline16, IconRefreshOutline16, IconSendOutline14, IconTrashOutline16,
-  JsonBlock, Modal, projectUserText, StateDot, Tooltip, useTextAnimation,
+  JsonBlock, Modal, projectUserText, StateDot, Tooltip, useSafetyActions, useTextAnimation,
 } from '@aeven/client-ui-primitives'
 import type { ChatNodeOwnerProps, ChatNodeViewProps, ChatViewInjected, ChatViewSlotProps } from '../contract/slots.ts'
 import type { ChatKey } from '../locale.ts'
@@ -276,6 +276,8 @@ function sourceRpcId(source: unknown): string | undefined {
 
 /** Another account that sent a message the reader reads, as a shared project's chat shows it. */
 export interface OtherSender {
+  /** The sender's account id. */
+  readonly account: string
   readonly name: string | undefined
   readonly image: string | undefined
 }
@@ -295,12 +297,26 @@ export function otherSender(source: unknown, reader: string | undefined): OtherS
   }
   if (sender === undefined || typeof sender.account !== 'string' || sender.account === reader) return undefined
   const name = typeof sender.name === 'string' ? sender.name : typeof clientDisplayName === 'string' ? clientDisplayName : undefined
-  return { name, image: typeof sender.image === 'string' ? sender.image : undefined }
+  return { account: sender.account, name, image: typeof sender.image === 'string' ? sender.image : undefined }
 }
 
-/** The signed-in reader's account id, as the Æven page publishes it. */
-function readerAccount(): string | undefined {
+/**
+ * The signed-in reader's account id, as the Æven page publishes it.
+ * @returns the id, or undefined while nobody is signed in.
+ */
+export function readerAccount(): string | undefined {
   return (globalThis as { __AVN_AEVEN_READER__?: { readonly userId?: string } }).__AVN_AEVEN_READER__?.userId
+}
+
+/**
+ * Whether the reader blocked the sender of a message, which leaves the message out. Only the iPhone and iPad app has
+ * blocked people; everywhere else the answer is no.
+ * @param sender - the sender, absent for the reader's own message.
+ * @returns whether the message is left out.
+ */
+function useSenderBlocked(sender: OtherSender | undefined): boolean {
+  const safety = useSafetyActions()
+  return sender !== undefined && safety?.blocked.has(sender.account) === true
 }
 
 /** Another member's picture beside their name, or the first letter of the name while there is none or it fails. */
@@ -447,6 +463,8 @@ export function PendingSteeringBubble({ content, source, sentAt, renderMessageIm
 }): ReactNode {
   const arrivalAge = useArrivalAge(sentAt)
   const sender = useMemo(() => otherSender(source, readerAccount()), [source])
+  const blocked = useSenderBlocked(sender)
+  if (blocked) return null
   return (
     <UserStyleBubble
       content={content}
@@ -567,6 +585,7 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
   const arrivalAge = useArrivalAge(sentAt)
   // Another member's queued message waits under its name; only its sender changes it.
   const sender = useMemo(() => otherSender(row, readerAccount()), [row])
+  const blocked = useSenderBlocked(sender)
   const changeable = mutable && sender === undefined
   const apply = async (action: Parameters<ChatViewInjected['updateQueue']>[1], failure: string): Promise<boolean> => {
     setBusy(true)
@@ -601,6 +620,7 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
       }}
     />
   )
+  if (blocked) return null
   return (
     <UserStyleBubble
       content={row.content}
@@ -737,6 +757,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   const [busy, setBusy] = useState(false)
   const original = useMemo(() => contentParts(data.content).text, [data.content])
   const sender = useMemo(() => otherSender(data.source, readerAccount()), [data.source])
+  const blocked = useSenderBlocked(sender)
   // Only its sender edits a message.
   const edit = submission === undefined && sender === undefined ? editMessage : undefined
   // The owner and admins remove other people's messages; an author deletes their own message to the other members.
@@ -755,6 +776,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
       setBusy(false)
     }
   }
+  if (blocked) return null
   return (
     <UserStyleBubble
       content={data.content}
@@ -804,7 +826,9 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
               // The removal hides the row for every member; a refusal leaves it in place.
               remove(SessionSeq(data.seq)).catch(() => undefined)
             }}
-            beforeCopy={submission === undefined ? renderUserActions?.({ seq: data.seq, text: original }) : undefined}
+            beforeCopy={submission === undefined ? renderUserActions?.({
+              seq: data.seq, text: original, ...sender === undefined ? {} : { sender: { account: sender.account, name: sender.name } },
+            }) : undefined}
             className={css.actions}
             t={t}
           />
