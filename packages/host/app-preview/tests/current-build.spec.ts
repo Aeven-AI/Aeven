@@ -1,5 +1,5 @@
 /** Which builds are shown in place of a dev server, and what an open page of one is told when its source changes. */
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import type { IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -22,6 +22,18 @@ const put = async (path: string, text: string, seconds = -3600): Promise<void> =
 const at = async (path: string, seconds: number): Promise<void> => {
   const time = new Date(Date.now() + seconds * 1000)
   await utimes(join(root, path), time, time)
+}
+/**
+ * Save a file in one step, as last changed so many seconds from now. {@link put} writes it and then sets its time,
+ * which a watcher on a busy computer sees as two changes.
+ */
+const save = async (path: string, text: string, seconds: number): Promise<void> => {
+  const aside = await mkdtemp(join(tmpdir(), 'avn-current-build-aside-'))
+  const time = new Date(Date.now() + seconds * 1000)
+  await writeFile(join(aside, 'file'), text)
+  await utimes(join(aside, 'file'), time, time)
+  await rename(join(aside, 'file'), join(root, path))
+  await rm(aside, { recursive: true })
 }
 const manifest = (dev: string, packages: Record<string, string> = {}): string =>
   JSON.stringify({ scripts: { dev }, devDependencies: { vite: '^8.0.0', ...packages } })
@@ -101,15 +113,29 @@ describe('an open page of such a build', () => {
   it('keeps the build where the dev server does not start, and tries again at the next change', async () => {
     const start = vi.fn(() => Promise.resolve(false))
     const page = connect(new BuildPages({ limit: LIMIT, start }), await tagNow())
-    await put('src/main.ts', 'two', 0)
+    await save('src/main.ts', 'two', 0)
     await vi.waitFor(() => { expect(start).toHaveBeenCalledOnce() }, 5000)
     await new Promise((resolve) => { setTimeout(resolve, 400) })
     expect(start).toHaveBeenCalledOnce()
-    await put('src/main.ts', 'three', 1)
+    await save('src/main.ts', 'three', 1)
     await vi.waitFor(() => { expect(start).toHaveBeenCalledTimes(2) }, 5000)
     expect(page.text()).not.toContain('reload')
     page.socket.destroy()
   })
+
+  it('starts the dev server for a change made while the page connects', async () => {
+    for (let wait = 0; wait < 12; wait += 1) {
+      await at('src/main.ts', -3600)
+      await at('src', -3600)
+      const start = vi.fn(() => Promise.resolve(false))
+      const page = connect(new BuildPages({ limit: LIMIT, start }), await tagNow())
+      // Each round saves a little later, between the page's own reads of the source.
+      await new Promise((resolve) => { setTimeout(resolve, wait / 4) })
+      await save('src/main.ts', `round ${String(wait)}`, 0)
+      await vi.waitFor(() => { expect(start).toHaveBeenCalled() }, 2000)
+      page.socket.destroy()
+    }
+  }, 30_000)
 
   it('loads again at once when it shows another build than there is now, and starts nothing once it is closed', async () => {
     const start = vi.fn(() => Promise.resolve(true))

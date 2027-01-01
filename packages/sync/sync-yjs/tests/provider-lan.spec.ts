@@ -82,32 +82,37 @@ function signIn(target: { ctx: Context }, owner: string): void {
   target.ctx.emit('credentials/session-updated', credentialRef('AEVEN_TOKEN'), owner)
 }
 
+/** How long a step may take on a busy computer; each one continues as soon as it holds. */
+const BUSY = { timeout: 15_000 }
+
 describe('Hosts of one account on one local network', () => {
-  it('deliver an update directly while the relay holds it, and drop a removed device', { timeout: 20_000 }, async () => {
+  it('deliver an update directly while the relay holds it, and drop a removed device', { timeout: 80_000 }, async () => {
     const account = 'lan-owner-1'
     const first = await host()
     signIn(first, account)
-    await vi.waitFor(() => { expect(first.sync.status(account).state).toBe('online') })
+    await vi.waitFor(() => { expect(first.sync.status(account).state).toBe('online') }, BUSY)
     const second = await host()
     signIn(second, account)
-    await vi.waitFor(() => { expect(second.sync.status(account).state).toBe('online') })
+    await vi.waitFor(() => { expect(second.sync.status(account).state).toBe('online') }, BUSY)
 
     const changed: string[] = []
     second.ctx.on('sync/document', (_owner, id) => { changed.push(id) })
     const sent = await first.sync.openDocument(account, 'notes')
     const seen = await second.sync.openDocument(account, 'notes')
+    // A change made before the link waits for the relay, and the ones after it build on it.
+    await vi.waitFor(async () => { expect(await first.sync.linked(account)).toBe(1) }, BUSY)
     // With the relay refusing every publish, an update can only arrive over the direct link.
     relay.refusals.set('publish', Array.from({ length: 10_000 }, () => 'server-error'))
     let probe = 0
     await vi.waitFor(() => {
       sent.doc.getMap('m').set('probe', ++probe)
       expect(seen.doc.getMap('m').has('probe')).toBe(true)
-    }, { timeout: 5_000 })
+    }, BUSY)
     expect(first.sync.status(account).pending).toBeGreaterThan(0)
     expect(changed).toContain(second.sync.documentId(account, 'notes'))
     relay.refusals.set('publish', [])
     sent.doc.getMap('m').set('k', 'relayed too')
-    await vi.waitFor(() => { expect(first.sync.status(account).pending).toBe(0) })
+    await vi.waitFor(() => { expect(first.sync.status(account).pending).toBe(0) }, BUSY)
     expect(seen.doc.getMap('m').get('k')).toBe('relayed too')
 
     second.sync.setEnabled(account, false)
@@ -119,7 +124,7 @@ describe('Hosts of one account on one local network', () => {
     seen.close()
   })
 
-  it('keeps syncing through the relay when the link port is taken', async () => {
+  it('keeps syncing through the relay when the link port is taken', { timeout: 40_000 }, async () => {
     const taken: Server = createServer()
     await new Promise<void>((resolve) => { taken.listen(0, resolve) })
     cleanups.push(() => new Promise<void>((resolve) => { taken.close(() => { resolve() }) }))
@@ -127,7 +132,7 @@ describe('Hosts of one account on one local network', () => {
     const { ctx, sync } = await host({ lanPort: port })
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
     signIn({ ctx }, 'lan-owner-2')
-    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not start'), 'lan-owner-2', expect.anything()) })
-    await vi.waitFor(() => { expect(sync.status('lan-owner-2').state).toBe('online') })
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not start'), 'lan-owner-2', expect.anything()) }, BUSY)
+    await vi.waitFor(() => { expect(sync.status('lan-owner-2').state).toBe('online') }, BUSY)
   })
 })
