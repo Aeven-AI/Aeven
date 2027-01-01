@@ -1,13 +1,9 @@
 /* Recorder pane. Colors come from the theme's alias tokens, and every button wears the composer's
    glass disc (`.record, .side, .iconButton, .stop` below). Text is the sidebar's
    14px throughout, and the side gutters follow the page inset (24px, 16px on narrow windows).
-   `--level*` variables are written per frame by MeetingPane's useLevels. */
+   `--level-*` variables are written per frame on `.meters` by MeetingPane's useLevels. */
 
 .root {
-  --level: 0;
-  --level-me: 0;
-  --level-them: 0;
-
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -236,6 +232,9 @@
 }
 
 .meters {
+  --level-me: 0;
+  --level-them: 0;
+
   display: flex;
   gap: 16px;
 }

@@ -1470,6 +1470,31 @@ describe('LocalPtySession bounds, signals, and teardown', () => {
     expect(tiny.read({ offset: 0, count: 1 }).text).toBe('')
   })
 
+  it('keeps the end of a long noisy output without measuring all of it again for every chunk', async () => {
+    vi.useFakeTimers()
+    const terminal = new FakeTerminal()
+    const limit = 4 * 1024
+    const session = new LocalPtySession(terminal, config({ scrollbackLines: 100_000, scrollbackMaxBytes: limit, maxReadBytes: limit }))
+    await initialize(session, terminal)
+    const operation = session.startSend({ text: '', submit: false })
+    const measured = vi.spyOn(Buffer, 'byteLength')
+    const chunk = `${'é'.repeat(99)}\n`
+    const chunks = 400
+    for (let index = 0; index < chunks; index++) terminal.emitData(chunk)
+    await vi.advanceTimersByTimeAsync(60)
+    const calls = measured.mock.calls.length
+    const characters = measured.mock.calls.reduce((sum, [text]) => sum + (typeof text === 'string' ? text.length : 0), 0)
+    measured.mockRestore()
+    const { viewport, truncated } = await operation.done
+    expect(truncated).toBe(true)
+    // The longest end of the output that fits, starting between two characters.
+    expect(viewport).toBe(chunk.repeat(chunks).slice(-viewport.length))
+    expect(Buffer.byteLength(viewport)).toBeGreaterThan(limit - 2)
+    expect(Buffer.byteLength(viewport)).toBeLessThanOrEqual(limit)
+    expect(calls).toBeLessThan(chunks * 10)
+    expect(characters).toBeLessThan(chunk.length * chunks * 20)
+  })
+
   it('signals verified groups and refuses unresolved or shell-targeted hard kills', async () => {
     const terminal = new FakeTerminal()
     const inspector = new FakeInspector()

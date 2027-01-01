@@ -375,23 +375,33 @@ export default class YjsSync extends Sync {
       if (!account.store.reclaimable(this.config.reclaimFreeRatio)) return
       this.reclaims = this.reclaims.then(() => {
         if (!this.live(owner, account)) return
-        account.reclaiming = this.reclaim(account.store)
+        account.reclaiming = this.reclaim(owner, account)
         return account.reclaiming
       })
     }, this.config.reclaimDelayMs)
     account.reclaimTimer.unref()
   }
 
-  /** Rewrite one store's file on a worker of its own, so received frames of every account are still opened meanwhile. */
-  private async reclaim(store: SyncStore): Promise<void> {
+  /**
+   * Copy one store without its free pages on a worker of its own and put the copy in place of the file. The store is
+   * read and written as usual meanwhile; a write makes the copy outdated, and the store is considered again later.
+   */
+  private async reclaim(owner: string, account: Account): Promise<void> {
+    const { store } = account
     const worker = new SyncOffload()
-    store.expectRewrite(true)
+    const copy = `${store.path}.compact`
     try {
-      await worker.reclaim(store.path, this.config.reclaimFreeRatio)
+      const mark = store.writeMark()
+      await worker.copy(store.path, copy)
+      await this.offload.release(store.path)
+      // From here to the replaced file nothing else runs on this thread, so the shared worker receives no request either.
+      if (this.offload.serves(store.path) || !store.replaceFile(copy, mark)) {
+        if (this.live(owner, account)) this.reclaimLater(owner, account)
+      }
     } catch (error) {
       this.ctx.logger.warn('sync: recovering the free space of %s failed: %s', store.path, error)
     } finally {
-      store.expectRewrite(false)
+      rmSync(copy, { force: true })
       await worker.dispose()
     }
   }

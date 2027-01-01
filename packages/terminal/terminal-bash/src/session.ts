@@ -28,23 +28,38 @@ import { CONTROLLED_PROMPT, TerminalSanitizer } from './sanitize.ts'
 // Node exposes this package's CommonJS main as default-only, so load its named export through require.
 const { Terminal: HeadlessTerminal } = createRequire(import.meta.url)('@xterm/headless') as typeof import('@xterm/headless')
 
+/** The longest end of `text` that fits `maxBytes` of UTF-8, cut between characters. */
 function utf8Tail(text: string, maxBytes: number): { text: string; truncated: boolean } {
-  if (Buffer.byteLength(text) <= maxBytes) return { text, truncated: false }
-  const chars = Array.from(text)
-  let bytes = 0
-  let start = chars.length
-  while (start > 0) {
-    const next = Buffer.byteLength(chars[start - 1] as string)
-    if (bytes + next > maxBytes) break
-    bytes += next
-    start -= 1
+  let excess = Buffer.byteLength(text) - maxBytes
+  if (excess <= 0) return { text, truncated: false }
+  let start = 0
+  while (excess > 0) {
+    const point = text.codePointAt(start) as number
+    start += point > 0xffff ? 2 : 1
+    excess -= point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x1_0000 ? 3 : 4
   }
-  return { text: chars.slice(start).join(''), truncated: true }
+  return { text: text.slice(start), truncated: true }
 }
 
+/** The last `maxLines` lines of `text`. */
+function lineTail(text: string, maxLines: number): { text: string; truncated: boolean } {
+  let excess = 1 - maxLines
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) excess += 1
+  if (excess <= 0) return { text, truncated: false }
+  let start = 0
+  for (; excess > 0; excess -= 1) start = text.indexOf('\n', start) + 1
+  return { text: text.slice(start), truncated: true }
+}
+
+/**
+ * The end of a text stream within a byte and a line limit. Trimming reads the whole kept text, so it runs when the
+ * text is read, and otherwise once per `maxBytes` of appended characters rather than for every chunk.
+ */
 class BoundedTextBuffer {
   private value = ''
   private dropped = false
+  /** Characters appended since the value was last trimmed. */
+  private untrimmed = 0
 
   constructor(
     private readonly maxBytes: number,
@@ -52,21 +67,22 @@ class BoundedTextBuffer {
   ) {}
 
   append(text: string): void {
-    if (text.length === 0) return
     this.value += text
-    if (this.maxLines !== undefined) {
-      const lines = this.value.split('\n')
-      if (lines.length > this.maxLines) {
-        this.value = lines.slice(lines.length - this.maxLines).join('\n')
-        this.dropped = true
-      }
-    }
-    const tail = utf8Tail(this.value, this.maxBytes)
+    this.untrimmed += text.length
+    if (this.untrimmed >= this.maxBytes) this.trim()
+  }
+
+  private trim(): void {
+    if (this.untrimmed === 0) return
+    this.untrimmed = 0
+    const lines = this.maxLines === undefined ? { text: this.value, truncated: false } : lineTail(this.value, this.maxLines)
+    const tail = utf8Tail(lines.text, this.maxBytes)
     this.value = tail.text
-    this.dropped ||= tail.truncated
+    this.dropped ||= lines.truncated || tail.truncated
   }
 
   consume(): TerminalSendRead {
+    this.trim()
     const delta = this.value
     const truncated = this.dropped
     this.value = ''
@@ -75,6 +91,7 @@ class BoundedTextBuffer {
   }
 
   snapshot(): { text: string; truncated: boolean } {
+    this.trim()
     return { text: this.value, truncated: this.dropped }
   }
 }

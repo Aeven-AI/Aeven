@@ -133,6 +133,22 @@ describe('starter prompt popup', () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the preview of a staged photo when another is added, until the popup closes', () => {
+    const revoke = vi.fn<(url: string) => void>()
+    URL.revokeObjectURL = revoke
+    const { unmount } = render(<PromptDialog prompt={prompt('instagram-retouch')} inputActions={inputFace()} t={t} onClose={vi.fn()} />)
+    const add = (name: string): void => {
+      fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File([Uint8Array.of(1)], name, { type: 'image/png' })] } })
+    }
+    add('first.png')
+    add('second.png')
+    const previews = images().map(image => image.src).filter(src => src.startsWith('blob:'))
+    expect(previews).toHaveLength(2)
+    expect(revoke).not.toHaveBeenCalled()
+    unmount()
+    expect(revoke.mock.calls.map(([url]) => url)).toEqual(previews)
+  })
+
   it('keeps the popup open with the reason when the draft refuses the photo', () => {
     const actions = inputFace()
     actions.addImageFiles.mockReturnValue('Files cannot be added right now')
