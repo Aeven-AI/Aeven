@@ -25,11 +25,6 @@
   gap: 12px;
 }
 
-/* The ink of the workspace dialogs' delete and remove actions. */
-.blockAction:not(:disabled) {
-  color: var(--dsw-alias-state-error-primary);
-}
-
 /* The member rows of the Work together dialog. */
 .people {
   display: flex;

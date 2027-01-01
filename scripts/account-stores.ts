@@ -37,6 +37,10 @@ export const ACCOUNT_STORES: Readonly<Record<string, AccountStore>> = {
   'packages/core/automations: domain automation_webhooks': {
     devices: { other: 'the secret of an address only this Host answers' }, pages: polled,
   },
+  'packages/core/automations: domain automation_origins': {
+    devices: { other: 'which bots were made in the phone app on this Host, read by this Host when it runs them' },
+    pages: { other: 'no page shows it' },
+  },
   'packages/credentials/credentials-local: files by account': {
     devices: { other: 'provider keys and tokens stay on the device they were entered on' },
     pages: { event: 'credentials/reference-updated' },

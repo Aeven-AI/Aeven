@@ -25,7 +25,7 @@ import { accountNow, laterThan, LeaseHolder } from '@aeven/sync'
 import type { Domain } from '@aeven/storage-domain'
 import type { ToolCallView } from '@aeven/tools'
 import { setApprovalPolicy, type ApprovalRequestId } from '@aeven/user-approval'
-import { automationDomain, webhookDomain, inputSchema, patchSchema, boardInputSchema, CONNECTOR_IDS, definitionSchema } from './domain.ts'
+import { automationDomain, originDomain, webhookDomain, inputSchema, patchSchema, boardInputSchema, CONNECTOR_IDS, definitionSchema } from './domain.ts'
 import { bound, connectorOf, connectorRefusal } from './connectors.ts'
 import { matchesGitHub, summarizeGitHub, verifiesGitHub } from './github.ts'
 import { describeMail, matchesMail, newMail } from './mail-events.ts'
@@ -338,6 +338,7 @@ export class Automations extends Service<Config> {
   })
   private readonly ready: Promise<Domain<typeof automationDomain>>
   private readonly hooks: Promise<Domain<typeof webhookDomain>>
+  private readonly origins: Promise<Domain<typeof originDomain>>
   private tail: Promise<unknown> = Promise.resolve()
   private timer: ReturnType<typeof setTimeout> | undefined
   private stopped = false
@@ -406,6 +407,7 @@ export class Automations extends Service<Config> {
     // Inbound secrets open before definitions, so a rejected trigger record cannot
     // leave the definition domain open without its owner.
     this.hooks = ctx.storageDomain.open(webhookDomain)
+    this.origins = ctx.storageDomain.open(originDomain)
     this.ready = ctx.storageDomain.open(automationDomain).then(async (domain) => {
       if (domain.table('runners').get('local') === undefined) await domain.table('runners').put('local', { id: brandString<AutomationRunnerId>(randomUUID()) })
       // Every run conversation belongs to the Automations workspace, including one a crash left unattached.
@@ -441,6 +443,10 @@ export class Automations extends Service<Config> {
       const hooks = await this.hooks
       for (const [id] of [...hooks.table('webhooks').entries()]) {
         if (domain.table('definitions').get(id) === undefined) await hooks.table('webhooks').delete(id)
+      }
+      const origins = (await this.origins).table('origins')
+      for (const [id] of [...origins.entries()]) {
+        if (domain.table('definitions').get(id) === undefined) await origins.delete(id)
       }
       // A definition another device synced here before this Host created inbound keys for synced definitions has none.
       for (const [, definition] of domain.table('definitions').entries()) await this.alignCredential(definition)
@@ -791,6 +797,7 @@ export class Automations extends Service<Config> {
    */
   create(input: AutomationInput, agent?: Agent): Promise<AutomationDefinition> {
     const owner = agent?.session.header.owner ?? this.ctx.identityUsers.actingUser()?.id
+    const app = agent?.session.turnClientApp()
     if (!this.ctx.identityUsers.mayAccess(owner)) return Promise.reject(new Error('Sign in to create an automation.'))
     return this.transaction(async (domain) => {
       const parsed = this.whereNumberIs(owner, withDesktop(inputSchema.parse(input)))
@@ -809,6 +816,7 @@ export class Automations extends Service<Config> {
         id, ...owner === undefined ? {} : { owner }, revision: 1, status: 'active', agentPreset, grants: [],
         model, createdAt: now, updatedAt: now, lastAdmittedAt: {}, executionTarget: { kind: 'local', runnerId: this.runnerId(domain) },
       }
+      if (app !== undefined) await (await this.origins).table('origins').put(id, { clientApp: app })
       await this.store(domain, definition)
       await this.alignCredential(definition)
       this.arm(domain)
@@ -1100,6 +1108,7 @@ export class Automations extends Service<Config> {
       // The credential dies with its definition; an interrupted second write leaves
       // an orphan secret that the startup sweep removes.
       await (await this.hooks).table('webhooks').delete(id)
+      await (await this.origins).table('origins').delete(id)
       // A removed bot leaves every board, and the work handed to it that no run carries is released, not reassigned.
       for (const [, board] of domain.table('boards').entries()) {
         if (!board.members.includes(id)) continue
@@ -2270,6 +2279,7 @@ export class Automations extends Service<Config> {
         if (current === undefined) return
         await domain.table('definitions').delete(id)
         await (await this.hooks).table('webhooks').delete(id)
+        await (await this.origins).table('origins').delete(id)
         this.arm(domain)
         return
       }
@@ -2532,6 +2542,9 @@ export class Automations extends Service<Config> {
       this.ctx.sessionTitle.rename(handle.agent.session, run.definition.name)
       await handle.agent.whenIdle()
       if (stopRequested()) throw new Error(STOPPED)
+      const origin = (await this.origins).table('origins').get(run.definition.id)
+      // The run has no person's message that names the app, so its conversation records it before the turn opens.
+      if (origin !== undefined) handle.agent.session.append('client/app', { app: origin.clientApp }, { ignorable: true })
       handle.agent.followup(createUserMessage({ content: [{ type: 'text', text: runNotice(run) }], source: { kind: 'plugin', plugin: 'automations', form: 'notice', summary: boundContextSummary(run.definition.name) } }))
       timeout = setTimeout(() => { timedOut = true; handle.agent.cancel({ kind: 'user' }) }, this.config.runTimeoutMinutes * 60_000)
       await handle.agent.whenIdle()

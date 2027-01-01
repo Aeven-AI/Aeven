@@ -26,6 +26,6 @@ Apple's review guideline 1.2 asks an app with user-generated content to filter o
 
 ## Consequences
 
-Only turns started in the app are checked. Pictures the same account makes on the web, on desktop or on Android appear in the app, in the chat, on the Created page and among files, without a check at generation. Scheduled, bot and webhook turns carry no mark. A linked desktop with an older build ignores it. External agents that run as their own process, MCP servers a user adds, and scripts that call an image service generate outside `ctx.media` and are not checked. A Grok video job is forgotten as marked when the Host restarts. A clip's sound is not checked.
+Only turns started in the app are checked. Pictures the same account makes on the web, on desktop or on Android appear in the app, in the chat, on the Created page and among files, without a check at generation. A bot made in the app has its runs marked by the Host that made it, which keeps that fact in its own `automation_origins` storage domain and not in the synced definition, whose readers include devices on earlier builds; a run on another Host, a bot made elsewhere and a webhook ingress turn carry no mark. A linked desktop with an older build ignores it. External agents that run as their own process, MCP servers a user adds, and scripts that call an image service generate outside `ctx.media` and are not checked. A Grok video job is forgotten as marked when the Host restarts. A clip's sound is not checked.
 
 A block is visible in the iPhone and iPad app only.

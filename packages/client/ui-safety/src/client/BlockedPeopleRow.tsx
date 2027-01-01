@@ -53,7 +53,7 @@ export function BlockedPeopleRow({ usePeople, unblock, t }: BlockedPeopleRowProp
               <li key={person.userId} className={css.person}>
                 <span className={css.name}>{person.name}</span>
                 <Button
-                  variant="outline"
+                  variant="primary"
                   size="sm"
                   disabled={waiting !== undefined && waiting !== person.userId}
                   busy={waiting === person.userId}

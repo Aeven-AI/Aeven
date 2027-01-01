@@ -76,7 +76,7 @@ async function host(sync: MemorySyncDevice, profile: Partial<HostProfile> = {}) 
 
 /** Create one automation as the account's signed-in user on this Host. */
 function create(harness: AutomationHarness, overrides: Partial<AutomationInput> = {}) {
-  const agent = { ctx: harness.ctx, session: { id: SessionId('bot-placement-root'), header: { owner: OWNER } } }
+  const agent = { ctx: harness.ctx, session: { id: SessionId('bot-placement-root'), header: { owner: OWNER }, turnClientApp: () => undefined } }
   return harness.automations.create({
     name: 'Nightly report',
     prompt: 'Write the nightly report and verify its numbers.',

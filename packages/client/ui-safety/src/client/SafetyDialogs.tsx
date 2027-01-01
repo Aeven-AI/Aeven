@@ -129,7 +129,7 @@ export function SafetyDialogs({ useDialog, useFailure, useBusy, report, block, c
         footer={(
           <>
             <Button variant="outline" onClick={close}>{t('cancel')}</Button>
-            <Button variant="outline" className={css.blockAction} busy={busy} onClick={block}>{t('block')}</Button>
+            <Button variant="primary" busy={busy} onClick={block}>{t('block')}</Button>
           </>
         )}
       />
