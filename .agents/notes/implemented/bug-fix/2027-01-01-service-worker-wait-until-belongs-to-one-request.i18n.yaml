@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-service-worker-wait-until-belongs-to-one-request.md
-2027-01-01-service-worker-wait-until-belongs-to-one-request.md: 54862a602ec6d3db583ac7ab33cedec6a7927a19
-2027-01-01-service-worker-wait-until-belongs-to-one-request.zh.md: c83ff6caeaad900e2dfac076fdd97cc64014dc4d
+2027-01-01-service-worker-wait-until-belongs-to-one-request.md: 8e52d71205a96ff7bb2cf65d4f03670937536e2b
+2027-01-01-service-worker-wait-until-belongs-to-one-request.zh.md: 16f185e74c3869fc6d535f4ded47f1e7b043eadb

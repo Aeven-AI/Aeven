@@ -12,7 +12,7 @@ The second request costs most for a video. With the desktop Host behind a counti
 
 ## Decision
 
-`waitUntil` belongs to one request (`apps/web`): `FileCache.respond` takes it as an argument, and the cache has no field to keep it in. In the same measurement the film is sent once, 63.3 MB, and each picture is requested once.
+`waitUntil` belongs to one request (`apps/web`): `FileCache.respond` takes it as an argument, and the cache has no field to keep it in. In the same measurement the film, which has its index first and is read from start to end, is sent once, 63.3 MB, and each picture is requested once. Films whose player jumps are covered by [a later note](2027-01-01-a-clip-s-parts-share-one-download.md).
 
 ## Alternatives considered
 
