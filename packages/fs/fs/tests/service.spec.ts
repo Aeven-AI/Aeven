@@ -144,6 +144,13 @@ describe('FileSystem provider seam', () => {
     }])
   })
 
+  it('listNames answers from listDir when the backend has no cheaper listing', async () => {
+    const ctx = new Context()
+    await ctx.plugin(FakeFileSystem)
+    const entries = await ctx.fs.listNames(await ctx.fs.resolve('skills'))
+    expect(entries.map(({ name, type }) => [name, type])).toEqual([['alpha.md', 'file']])
+  })
+
   it('stat returns undefined for an absent target', async () => {
     const ctx = new Context()
     await ctx.plugin(FakeFileSystem)

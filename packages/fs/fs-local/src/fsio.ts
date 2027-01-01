@@ -157,6 +157,9 @@ export interface LocalDirEntry {
   size?: number
 }
 
+/** One local directory child without its metadata. */
+export type LocalDirName = Pick<LocalDirEntry, 'name' | 'type' | 'target'>
+
 /**
  * Resolve a path to its absolute display path and realpath identity. For a missing target,
  * realpath the nearest existing ancestor and append the missing suffix, preserving identity
@@ -289,15 +292,17 @@ function listingIoError(displayPath: string, error: unknown): FsError {
 }
 
 async function resolveListedChildTarget(parent: LocalTarget, entry: Dirent): Promise<LocalTarget> {
-  if (!entry.isSymbolicLink()) {
-    // `parent.targetKey` is already canonical; a non-symlink direct child needs no extra `realpath()`.
-    return {
-      displayPath: join(parent.displayPath, entry.name),
-      targetKey: FsTargetKey(join(parent.targetKey, entry.name)),
-    }
-  }
+  if (!entry.isSymbolicLink()) return directChildTarget(parent, entry)
   const identity = await resolveLocalTarget(parent.targetKey, entry.name)
   return { displayPath: join(parent.displayPath, entry.name), targetKey: identity.targetKey }
+}
+
+/** The target of a child that is no symbolic link: `parent.targetKey` is canonical, so it needs no `realpath()`. */
+function directChildTarget(parent: LocalTarget, entry: Dirent): LocalTarget {
+  return {
+    displayPath: join(parent.displayPath, entry.name),
+    targetKey: FsTargetKey(join(parent.targetKey, entry.name)),
+  }
 }
 
 /**
@@ -328,7 +333,7 @@ export async function listDirectory(target: LocalTarget, signal?: AbortSignal): 
   }
   throwIfAborted(signal, 'list')
 
-  const sorted = entries.sort((left, right) => left.name.localeCompare(right.name))
+  const sorted = sortedByName(entries)
   const slots = Array.from<LocalDirEntry | undefined>({ length: sorted.length })
   const concurrency = Math.min(24, sorted.length)
   let nextIndex = 0
@@ -338,26 +343,76 @@ export async function listDirectory(target: LocalTarget, signal?: AbortSignal): 
       const index = nextIndex++
       const entry = sorted[index] as Dirent
       try {
-        const childTarget = await resolveListedChildTarget(target, entry)
-        const childInfo = await probe(childTarget.targetKey)
-        slots[index] = {
-          name: entry.name,
-          type: childInfo?.type ?? 'other',
-          target: childTarget,
-          ...(childInfo ? { version: childInfo.version } : {}),
-          ...(childInfo?.type === 'file' ? { size: childInfo.size } : {}),
-        }
+        slots[index] = await readListedChild(target, entry)
       } catch (error: unknown) {
-        // A child can leave the directory between readdir and its stat, and a
-        // descriptor directory like /dev/fd names a handle whose number belongs to
-        // this process. Skipping one unusable child keeps the listing usable; any
-        // other failure still names the path that caused it.
-        if (!isENOENT(error) && !isEBADF(error)) throw listingIoError(join(target.displayPath, entry.name), error)
+        skipUnusableChild(target, entry, error)
       }
       throwIfAborted(signal, 'list')
     }
   }))
   return slots.filter((entry): entry is LocalDirEntry => entry !== undefined)
+}
+
+/**
+ * List direct children of a directory as {@link listDirectory} does, reading metadata only for a child whose type the
+ * directory itself does not tell: a symbolic link, whose type is its target's, or an entry of a file system that
+ * reports no types.
+ * @param target - the resolved directory to list; a missing or non-directory target throws.
+ * @param signal - aborts the listing (`FS_ABORTED`).
+ * @returns one entry per direct child, sorted by name.
+ */
+export async function listDirectoryNames(target: LocalTarget, signal?: AbortSignal): Promise<LocalDirName[]> {
+  throwIfAborted(signal, 'list')
+  let entries: Dirent[]
+  try {
+    entries = await readdir(target.targetKey, { withFileTypes: true, encoding: 'utf8' })
+  } catch (error: unknown) {
+    if (isENOTDIR(error)) {
+      throw new FsError(`cannot list "${target.displayPath}": not a directory`, 'FS_NOT_DIRECTORY', { cause: error })
+    }
+    throw listingIoError(target.displayPath, error)
+  }
+  throwIfAborted(signal, 'list')
+  const names: LocalDirName[] = []
+  for (const entry of sortedByName(entries)) {
+    if (entry.isFile() || entry.isDirectory()) {
+      names.push({ name: entry.name, type: entry.isFile() ? 'file' : 'directory', target: directChildTarget(target, entry) })
+      continue
+    }
+    try {
+      const { name, type, target: resolved } = await readListedChild(target, entry)
+      names.push({ name, type, target: resolved })
+    } catch (error: unknown) {
+      skipUnusableChild(target, entry, error)
+    }
+    throwIfAborted(signal, 'list')
+  }
+  return names
+}
+
+function sortedByName(entries: Dirent[]): Dirent[] {
+  return entries.sort((left, right) => left.name.localeCompare(right.name))
+}
+
+async function readListedChild(target: LocalTarget, entry: Dirent): Promise<LocalDirEntry> {
+  const childTarget = await resolveListedChildTarget(target, entry)
+  const childInfo = await probe(childTarget.targetKey)
+  return {
+    name: entry.name,
+    type: childInfo?.type ?? 'other',
+    target: childTarget,
+    ...(childInfo ? { version: childInfo.version } : {}),
+    ...(childInfo?.type === 'file' ? { size: childInfo.size } : {}),
+  }
+}
+
+/**
+ * Leave a child out of its listing when it is gone or no longer a live handle, and fail the listing otherwise.
+ * A child can leave the directory between readdir and its stat, and a descriptor directory like /dev/fd names a
+ * handle whose number belongs to this process.
+ */
+function skipUnusableChild(target: LocalTarget, entry: Dirent, error: unknown): void {
+  if (!isENOENT(error) && !isEBADF(error)) throw listingIoError(join(target.displayPath, entry.name), error)
 }
 
 // --- Reading ---

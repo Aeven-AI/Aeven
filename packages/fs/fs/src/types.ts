@@ -133,6 +133,9 @@ export interface FsDirEntry {
   size?: number
 }
 
+/** One direct child returned by {@link FileSystem.listNames}: the entry without its version and size. */
+export type FsDirName = Pick<FsDirEntry, 'name' | 'type' | 'target'>
+
 /**
  * Guarded write intent. `createIfAbsent` rejects an existing target with
  * `FS_NOT_OBSERVED`; `replaceIfVersion` rejects absence or mismatch with

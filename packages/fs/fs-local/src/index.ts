@@ -12,6 +12,7 @@ import z from '@deepseek-ai/schemastery'
 import { FileSystem, FsError, FsVersion, editRequests } from '@aeven/fs'
 import type {
   FsDirEntry,
+  FsDirName,
   FsEditOutcome,
   FsEditRequest,
   FsInfo,
@@ -24,6 +25,7 @@ import {
   applyLiteralEdit,
   expandHomePrefix,
   listDirectory,
+  listDirectoryNames,
   normalizeLineEndings,
   probe,
   probeNoFollow,
@@ -166,6 +168,10 @@ export class LocalFileSystem extends FileSystem {
       ...(entry.version !== undefined ? { version: entry.version } : {}),
       ...(entry.size !== undefined ? { size: entry.size } : {}),
     }))
+  }
+
+  override listNames(target: FsTarget, signal?: AbortSignal): Promise<FsDirName[]> {
+    return listDirectoryNames({ displayPath: target.displayPath, targetKey: target.targetKey }, signal)
   }
 
   override async writeText(

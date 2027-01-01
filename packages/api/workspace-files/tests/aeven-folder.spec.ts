@@ -5,7 +5,7 @@
  * and a file this Host does not hold yet asks the workspace syncs to bring the workspace before the read gives up.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,11 +15,11 @@ import { SandboxPolicyService } from '@aeven/sandbox-policy'
 import SessionProjectionRegistry from '@aeven/session-projection'
 import TypertRegistry from '@aeven/typert-registry'
 import { SessionId } from '@aeven/session'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ENTITY_TAG_HEADER, toLocal, WorkspaceFiles } from '../src/index.ts'
 
 const dirs: string[] = []
-afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
+afterEach(() => { vi.restoreAllMocks(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 
 /** The other device's Aeven folder and project root, as its paths name them. */
 const DEVICE_FOLDER = '/Users/someone/Documents/Aeven'
@@ -187,6 +187,29 @@ describe('workspace file reads of paths another device recorded', () => {
     await expect(files.list(SessionId('s1'), '/Users/someone/elsewhere', signal)).rejects.toMatchObject({ code: 'workspace-file/outside-workspace' })
     await expect(files.search(SessionId('s1'), 'x', '/Users/someone/elsewhere', signal)).rejects.toMatchObject({ code: 'workspace-file/outside-workspace' })
     expect((await files.search(SessionId('s1'), 'readme', '', signal)).hits).toEqual([{ path: 'README.md', type: 'file' }])
+  })
+})
+
+describe('name search', () => {
+  it('finds names in walk order, links followed, without reading the metadata of every file', async () => {
+    const { files, workspace } = await harness()
+    mkdirSync(join(workspace, 'src', 'pages'), { recursive: true })
+    mkdirSync(join(workspace, 'node_modules', 'page-kit'), { recursive: true })
+    writeFileSync(join(workspace, 'src', 'page.ts'), '')
+    writeFileSync(join(workspace, 'src', 'pages', 'home-page.ts'), '')
+    symlinkSync(join(workspace, 'src', 'pages'), join(workspace, 'linked-pages'), 'junction')
+    const listed = vi.spyOn(LocalFileSystem.prototype, 'listDir')
+    expect(await files.search(SessionId('s1'), 'PAGE', '', signal)).toEqual({
+      hits: [
+        { path: 'linked-pages', type: 'directory' },
+        { path: 'linked-pages/home-page.ts', type: 'file' },
+        { path: 'src/page.ts', type: 'file' },
+        { path: 'src/pages', type: 'directory' },
+        { path: 'src/pages/home-page.ts', type: 'file' },
+      ],
+      truncated: false,
+    })
+    expect(listed).not.toHaveBeenCalled()
   })
 })
 

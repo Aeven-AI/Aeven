@@ -13,6 +13,7 @@ import type { SandboxExecutionPolicy, SandboxMode } from '@aeven/sandbox'
 import { FsError } from './types.ts'
 import type {
   FsDirEntry,
+  FsDirName,
   FsEditOutcome,
   FsEditRequest,
   FsInfo,
@@ -33,6 +34,7 @@ export type {
   FsEditOutcome,
   FsEditRequest,
   FsDirEntry,
+  FsDirName,
   FsErrorCode,
   FsInfo,
   FsLineRange,
@@ -242,6 +244,17 @@ export abstract class FileSystem extends Service {
    * @returns one entry per direct child, in stable name order.
    */
   abstract listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]>
+
+  /**
+   * List direct children as {@link listDir} does, for a caller that reads only names, types, and targets, such as a
+   * walk of a whole tree. A backend overrides this when it can answer without reading each child's metadata.
+   * @param target - the resolved directory target.
+   * @param signal - aborts the listing.
+   * @returns one entry per direct child, in the order and with the types {@link listDir} gives.
+   */
+  listNames(target: FsTarget, signal?: AbortSignal): Promise<FsDirName[]> {
+    return this.listDir(target, signal)
+  }
 
   /**
    * Atomically create or replace UTF-8 text. `expected` guards intent and
