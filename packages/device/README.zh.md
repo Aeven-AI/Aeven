@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-device 组让会话看到并操作 Aeven 所在机器上的 iOS 模拟器与 Android 模拟器，入口是模型的 `device_*` 工具和右侧栏的设备面板。宿主通过 `ctx.devices` 加入，内置组合注册本机作为宿主。用户未在面板中启用设备支持之前，不会安装或启动任何内容；模型控制是另一项独立同意。三个包分担该家族：持有会话与同意的服务、运行工具链的宿主，以及工具。
+device 组让会话看到并操作 Aeven 所在机器上的 iOS 模拟器与 Android 模拟器，入口是模型的 `device_*` 工具和右侧栏的设备面板。宿主通过 `ctx.devices` 加入，内置组合注册本机作为宿主。用户未在面板中启用设备支持之前，不会安装或启动任何内容；模型控制是另一项独立同意，可在面板设置中或通过对话中的提问授予。三个包分担该家族：持有会话与同意的服务、运行工具链的宿主，以及工具。
 
 ## 目录
 
@@ -26,7 +26,7 @@ seam 包持有设备会话与同意；另外两个包分别提供运行工具链
 |---|---|
 | [`device/`](device/README.zh.md) | 持有 `ctx.devices`：宿主注册、按会话的设备会话、同意开关，以及设备画面抵达浏览器所经过的已认证 hub 代理 |
 | [`device-local/`](device-local/README.zh.md) | 本机宿主：为本地 iOS 模拟器与 Android 模拟器监管 `expo-device-hub` 与 `agent-device` 守护进程 |
-| [`tool-device/`](tool-device/README.zh.md) | 面向模型的 `device_list`、`device_open`、`device_screenshot` 与 `device_close` 工具 |
+| [`tool-device/`](tool-device/README.zh.md) | 面向模型的 `device_list`、`device_open`、`device_screenshot`、`device_close` 与 `device_revoke_access` 工具 |
 
 <a id="related-documentation"></a>
 ## 相关文档

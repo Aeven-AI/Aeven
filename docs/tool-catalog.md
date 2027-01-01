@@ -52,7 +52,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@aeven/tool-desktop-handoff` | `offer_desktop` | `ctx.tools`, `ctx.agents`, `a desktop-handoff/offer listener (execution time)` | `tool/call`, `tool/result` | - | Aeven Web mounts it: the call opens the Available in Aeven Desktop dialog in the window showing the session and changes nothing on the Host. |
 | `@aeven/tool-location` | `get_location` | `ctx.tools`, `ctx.agents`, `a location/request listener (execution time)` | `tool/call`, `tool/result` | - | get_location is answered by the Client showing the session, after the reader chooses; the call is bounded by the tool timeout. |
 | `@aeven/tool-capability` | `capability_manage` | `ctx.tools`, `ctx.systemPrompt`, `ctx.capabilities`, `ctx.llm`, `ctx.memory (default store)`, `an Agent whose session has an owner at execution time` | `tool/call`, `tool/result`, `capabilities/changed for the capabilities store`, `long-term memory for a learned procedure under the default store` | - | The registered actions depend on the load-time `store` config: the default `memory` stores a learned procedure as a long-term memory and registers only `learn` and `import`, while `capabilities` keeps it as a capability file and registers list, view, learn, update, write_file, report, retire, and restore. The learner and procedure recall run behind the same package and contribute no tool of their own. |
-| `@aeven/tool-device` | `device_close`, `device_list`, `device_open`, `device_screenshot` | `ctx.tools`, `ctx.devices (execution time)`, `ctx.attachments + ctx.llm on an image-capable route (device_screenshot)`, `a calling Agent for per-session device ownership` | `tool/call`, `tool/result`, `the session's device pane state`, `a durable image attachment for a screenshot` | - | All four tools register on every host; a deployment without `ctx.devices`, with device support turned off, or without agent access answers with its own fixed sentence instead of hiding the tool. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation. |
+| `@aeven/tool-device` | `device_close`, `device_list`, `device_open`, `device_revoke_access`, `device_screenshot` | `ctx.tools`, `ctx.devices (execution time)`, `ctx.userQuestions while agent access is off (execution time)`, `ctx.attachments + ctx.llm on an image-capable route (device_screenshot)`, `a calling Agent for per-session device ownership` | `tool/call`, `tool/result`, `the session's device pane state`, `a durable image attachment for a screenshot` | - | All five tools register on every host; a deployment without `ctx.devices` or with device support turned off answers with its own fixed sentence instead of hiding the tool. While agent access is off, every tool but `device_revoke_access` asks the user for it through `ctx.userQuestions`. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation. |
 | `@aeven/tool-elevation` | - | `ctx.tools`, `ctx.approval`, `ctx.subprocess`, `a Windows host` | `tool/call`, `tool/result` | `elevated` | A Windows-only tool: the user approves the run in Aeven and again in the operating-system consent prompt, and a refusal fails the call instead of running the command at the caller's own privilege. Compositions that mount the package off Windows offer the model nothing. |
 | `@aeven/tool-image-search` | `find_images`, `show_map` | `ctx.tools`, `ctx.attachments`, `ctx.llm`, `ctx.web (execution time)` | `tool/call`, `one durable image attachment per photograph or card`, `tool/result` | - | `find_images` reads Wikimedia Commons first and the web seam second, so a deployment without a web provider still answers and cites what Commons holds. Every photograph and news card becomes a durable image attachment the client shows in the transcript. |
 | `@aeven/tool-mail` | `mail_accounts`, `mail_read`, `mail_search`, `mail_send`, `mail_update` | `ctx.tools`, `ctx.mail`, `a session owner with at least one usable mail account`, `a calling Agent for account addressing and approval routing` | `tool/call`, `tool/result`, `mail folder and message changes through ctx.mail`, `a saved attachment file inside the workspace` | - | The tools register for an agent only while its session owner has at least one usable mail account, so a signed-out session or a mailbox-less owner sees none; sending and permanent deletion ask through ctx.approval, where a deny from another policy still wins. |
@@ -4326,6 +4326,19 @@ Open a simulator or emulator for this session: boots it if needed, starts its li
 
 Source: [`packages/device/tool-device/src/index.ts`](../packages/device/tool-device/src/index.ts)
 
+### `device_revoke_access`
+
+Turn off your own access to the user's simulators and emulators. Call it when the user asks you to stop controlling their devices. You cannot turn access back on: a later device tool call asks the user first.
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+Source: [`packages/device/tool-device/src/index.ts`](../packages/device/tool-device/src/index.ts)
+
 ### `device_screenshot`
 
 Capture the current screen of a device open beside this session. Use it to see what the user sees; for taps and text use the agent-device command from device_open.
@@ -4348,7 +4361,7 @@ Capture the current screen of a device open beside this session. Use it to see w
 
 Source: [`packages/device/tool-device/src/index.ts`](../packages/device/tool-device/src/index.ts)
 
-All four tools register on every host; a deployment without `ctx.devices`, with device support turned off, or without agent access answers with its own fixed sentence instead of hiding the tool. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation.
+All five tools register on every host; a deployment without `ctx.devices` or with device support turned off answers with its own fixed sentence instead of hiding the tool. While agent access is off, every tool but `device_revoke_access` asks the user for it through `ctx.userQuestions`. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation.
 
 <a id="aeventool-elevation"></a>
 

@@ -1,7 +1,8 @@
 /**
  * Model-facing `device_*` tools, ported from t3code's device toolkit: list the
  * simulators and emulators, open one where the user watches it in the right
- * sidebar, see its screen, and close it.
+ * sidebar, see its screen, close it, and give up model access when the user
+ * asks. A tool called while model access is off asks the user for it first.
  *
  * The surface is deliberately small. Driving a device (taps, typing,
  * installs, logs) goes through the agent-device CLI that `device_open`
@@ -24,6 +25,7 @@ import type { PhoneOpenRefusal } from '@aeven/host-app-preview'
 import type {} from '@aeven/llm'
 import { HarnessError } from '@aeven/llm'
 import { defineTool, type ToolRunContext } from '@aeven/tools'
+import type {} from '@aeven/user-questions'
 import type { JsonValue } from '@aeven/util-values'
 
 export const name = 'tool-device'
@@ -31,6 +33,24 @@ export const inject = ['tools']
 
 const hostId = { type: 'string', description: 'Device host from device_list. Defaults to this machine.' } as const
 const text = { render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }] }
+
+/** Option that grants standing model access in the device-access question. */
+const ACCESS_ALLOW = 'Allow'
+/** Option that declines the device-access question. */
+const ACCESS_DECLINE = 'Not now'
+
+/**
+ * The question a device tool asks when the user has not allowed model control.
+ * Choosing {@link ACCESS_ALLOW} turns on the same standing consent as the
+ * Device pane's setup switch; `device_revoke_access` turns it off again.
+ */
+export const ACCESS_QUESTION = {
+  id: 'device-access',
+  header: 'Devices',
+  question: 'Let Æven control your simulators and emulators?',
+  detail: 'Æven can then open, watch, and operate them beside your chats. This stays on until you ask Æven to stop.',
+  options: [{ label: ACCESS_ALLOW }, { label: ACCESS_DECLINE }],
+}
 
 /**
  * Just-in-time guidance returned from `device_open`: the one place the model
@@ -112,14 +132,33 @@ export function apply(ctx: Context): void {
     if (exec.agent === undefined) throw new HarnessError('device tools need a calling agent', 'DEVICE_NO_AGENT')
     return exec.agent.id
   }
-  const requireAccess = (service: DeviceService): void => {
+  /**
+   * Require device support and model access, asking the user for access when
+   * it is off. Their "Allow" is written through `configure`, the consent the
+   * device service itself enforces, so it outlives this call.
+   * @param service - the device service.
+   * @param exec - the running tool call, carrying the agent and signal.
+   * @throws {HarnessError} when support is off, nobody can be asked, or the user declines.
+   */
+  const requireAccess = async (service: DeviceService, exec: ToolRunContext): Promise<void> => {
     const state = service.snapshot()
     if (state.status === 'disabled') {
       throw new HarnessError('Device support is off. Ask the user to enable it in the device pane of the right sidebar.', 'DEVICE_DISABLED')
     }
-    if (!state.agentAccessEnabled) {
-      throw new HarnessError('The user has not allowed the model to control devices. Ask them to allow agent access in the device pane.', 'DEVICE_NO_ACCESS')
+    if (state.agentAccessEnabled) return
+    const questions = ctx.get('userQuestions')
+    if (questions === undefined || exec.agent === undefined) {
+      throw new HarnessError('The user has not allowed you to control devices, and they cannot be asked here.', 'DEVICE_NO_ACCESS')
     }
+    const answer = await questions.ask({ agent: exec.agent, signal: exec.signal, questions: [ACCESS_QUESTION] })
+    const reply = answer.answers.find(item => item.id === ACCESS_QUESTION.id)
+    if (reply?.selected.includes(ACCESS_ALLOW) !== true) {
+      // A typed answer is not a grant: only the Allow option turns access on.
+      throw new HarnessError(reply?.custom === undefined
+        ? 'The user declined device control. Do not retry it; continue without devices or say briefly what remains undone.'
+        : `The user did not choose Allow for device control and wrote: ${JSON.stringify(reply.custom)}. Do not control devices until they choose Allow on a later request.`, 'DEVICE_NO_ACCESS')
+    }
+    await service.configure({ agentAccessEnabled: true })
   }
   const pick = (all: readonly DeviceSummary[], input: { deviceId?: string; platform?: DevicePlatform; hostId?: string }): DeviceSummary => {
     const host = (input.hostId ?? LOCAL_DEVICE_HOST_ID) as DeviceHostId
@@ -179,7 +218,7 @@ export function apply(ctx: Context): void {
       output: { schema: { type: 'string' }, ...text },
       async execute(args, exec) {
         const service = devices()
-        requireAccess(service)
+        await requireAccess(service, exec)
         const sessionId = sessionOf(exec)
         const state = await service.list()
         const only = args.hostId
@@ -204,7 +243,7 @@ export function apply(ctx: Context): void {
       output: { schema: { type: 'string' }, ...text },
       async execute(args, exec) {
         const service = devices()
-        requireAccess(service)
+        await requireAccess(service, exec)
         const sessionId = sessionOf(exec)
         const state = await service.list()
         const target = pick(state.devices, args)
@@ -248,7 +287,7 @@ export function apply(ctx: Context): void {
       },
       async execute(args, exec) {
         const service = devices()
-        requireAccess(service)
+        await requireAccess(service, exec)
         const sessionId = sessionOf(exec)
         const target = args.deviceId !== undefined
           ? { hostId: (args.hostId ?? LOCAL_DEVICE_HOST_ID) as DeviceHostId, deviceId: args.deviceId as DeviceId }
@@ -285,13 +324,23 @@ export function apply(ctx: Context): void {
       output: { schema: { type: 'string' }, ...text },
       async execute(args, exec) {
         const service = devices()
-        requireAccess(service)
+        await requireAccess(service, exec)
         await service.close(sessionOf(exec), {
           ...args.hostId === undefined ? {} : { hostId: args.hostId as DeviceHostId },
           ...args.deviceId === undefined ? {} : { deviceId: args.deviceId as DeviceId },
           ...args.shutdown === undefined ? {} : { shutdown: args.shutdown },
         })
         return 'Closed.'
+      },
+    }),
+    defineTool({
+      name: 'device_revoke_access',
+      description: "Turn off your own access to the user's simulators and emulators. Call it when the user asks you to stop controlling their devices. You cannot turn access back on: a later device tool call asks the user first.",
+      parameters: {},
+      output: { schema: { type: 'string' }, ...text },
+      async execute() {
+        await devices().configure({ agentAccessEnabled: false })
+        return 'Device control is off. A later device tool call asks the user before it runs.'
       },
     }),
   ]

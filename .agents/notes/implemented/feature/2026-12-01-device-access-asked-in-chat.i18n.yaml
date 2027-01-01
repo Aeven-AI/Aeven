@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-01-device-access-asked-in-chat.md
+2026-12-01-device-access-asked-in-chat.md: 1fd385d189842174366a8c157da2195fffdcd0b5
+2026-12-01-device-access-asked-in-chat.zh.md: a8421e7956feada935eb9d1eb09157ffba9c79f5

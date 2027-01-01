@@ -833,6 +833,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     requires: [
       'ctx.tools',
       'ctx.devices (execution time)',
+      'ctx.userQuestions while agent access is off (execution time)',
       'ctx.attachments + ctx.llm on an image-capable route (device_screenshot)',
       'a calling Agent for per-session device ownership',
     ],
@@ -841,7 +842,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       await ctx.plugin(ToolDevice)
     },
     note:
-      'All four tools register on every host; a deployment without `ctx.devices`, with device support turned off, or without agent access answers with its own fixed sentence instead of hiding the tool. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation.',
+      'All five tools register on every host; a deployment without `ctx.devices` or with device support turned off answers with its own fixed sentence instead of hiding the tool. While agent access is off, every tool but `device_revoke_access` asks the user for it through `ctx.userQuestions`. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation.',
   },
   {
     pkg: '@aeven/tool-elevation',

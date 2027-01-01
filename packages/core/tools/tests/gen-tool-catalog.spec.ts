@@ -28,7 +28,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     const expected = [
       'ask_user_question', 'bash', 'bash', 'capability_manage', 'cordis_define', 'cordis_inspect_list',
       'cordis_inspect_query', 'cordis_inspect_self', 'cordis_run', 'cordis_stop',
-      'cordis_undefine', 'create_goal', 'create_worktree', 'device_close', 'device_list', 'device_open', 'device_screenshot',
+      'cordis_undefine', 'create_goal', 'create_worktree', 'device_close', 'device_list', 'device_open', 'device_revoke_access', 'device_screenshot',
       'edit', 'exit_plan_mode', 'find_images', 'generate_image',
       'generate_video', 'get_goal', 'get_location', 'git_branch', 'git_commit', 'git_diff', 'git_log',
       'git_merge', 'git_remote', 'git_status', 'glob', 'grep',

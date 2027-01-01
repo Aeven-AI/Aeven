@@ -7690,6 +7690,9 @@ importers:
       '@aeven/tools':
         specifier: workspace:^
         version: link:../../core/tools
+      '@aeven/user-questions':
+        specifier: workspace:^
+        version: link:../../interaction/user-questions
       '@aeven/util-values':
         specifier: workspace:^
         version: link:../../util/values
